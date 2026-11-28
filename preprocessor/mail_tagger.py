@@ -57,6 +57,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -502,6 +503,7 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     cwd = str(_owner_state_dir())
     # No MCP server and no claude.ai connector in the run.
     env = {**os.environ, **claude_cli.no_connector_env(args)}
+    t0 = time.monotonic()
     try:
         res = subprocess.run(cmd, capture_output=True, text=True,
                              timeout=MODEL_TIMEOUT_S, cwd=cwd, env=env)
@@ -512,6 +514,15 @@ def ask_model(prompt: str, model: str | None = None) -> tuple[dict, dict]:
     try:
         env = json.loads(out[out.find("{"):out.rfind("}") + 1])
     except ValueError:
+        env = None
+    # The tagger's own Claude call, for the work record (tool-less).
+    import item_work
+    got = env if isinstance(env, dict) else {}
+    item_work.hosted_call("tagging", prompt, {"text": str(got.get("result") or ""), "rc": res.returncode,
+                                              "usage": got.get("usage"), "cost_usd": got.get("total_cost_usd"),
+                                              "model_used": model},
+                          model=model, seconds=time.monotonic() - t0, harness="claude-code")
+    if not isinstance(env, dict):
         print(f"mail_tagger: model returned no JSON (rc={res.returncode}): "
               f"{(res.stderr or out)[:300]}", file=sys.stderr)
         return {}, {}

@@ -78,7 +78,7 @@ switched.
 | `briefing_rooms` | `true` `false` | unset: off on the web chat, on Slack | `true`: each briefing item that belongs to a project with a room (`#ea-<project>`) is also posted there, one message per room in a new topic, each thread once, with the project's other open rows; the EA post names those rooms in one line. Unset, the web chat posts no slice (Home lists every item, and a room keeps its conversations) and Slack posts them. `false`: no slice on any chat frontend. |
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
-| `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
+| `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until` (2026-11-02). `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
 | `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
 
@@ -2042,6 +2042,32 @@ their rows, their thread and their keep level, and is marked work, tuning
 or evaluation, so a training set can take only what it needs. Tuning runs
 and evaluation runs are kept too.
 
+**Turns that use tools.** Every run in which a model works with tools is
+kept as a `turn`: each chat turn, in any room, thread or direct message,
+on Claude or on Codex; the turn that drafts a reply from the Replies list
+and the turn your note on a Home item starts (each names its item); the
+scheduled lanes and plugins; Codex's practice runs; and the turns your own
+model takes through the tool gateway. A turn keeps the prompt Tacitus built
+for it, the instructions the harness added (its tool list, the operating
+file, and, where the harness writes them to its session file, its system
+prompt and the context it attached), and the whole exchange in order: each
+message the model wrote, each tool it called with the arguments, each
+result, and the answer. It also keeps the model and effort, the session and
+the turn's place in it, the time, tokens and cost the harness reported, how
+the turn ended, and what it did as its tool calls show: drafts made or
+changed, cards staged, list changes, files written. Long texts are stored
+once: the instructions that repeat from turn to turn are kept once a month,
+and a tool result of 4 KiB or more is its own file. A result longer than
+128 KiB keeps its first 128 KiB with the size and a fingerprint of the
+whole; nearly every result a model sees is shorter.
+
+A turn is written after it ends, never while you wait for the answer: the
+bot hands it to a background writer, and the other processes leave it in a
+waiting folder (`pending/` in the store) that the bot or the nightly job
+records. A restart between a turn and its recording loses nothing in that
+folder. A turn whose process ended in the instant before it reached the
+folder, and every turn run while the record is off, is not recorded.
+
 **Where.** `<owner home>/.ea-private/item-work/`, readable by you alone
 (folders 0700, files 0600). Each month is a folder; a past month is
 compressed, given checksums and made read-only (`close-month`). The
@@ -2051,20 +2077,31 @@ the store has no backup job of its own.
 
 **For good.** Nothing expires. By the measured call volume the store grows
 by about 150 to 250 MB a year compressed (an estimate: output sizes and
-the compression ratio were not measured).
+the compression ratio were not measured). Turns add about 16 KB for a turn
+in an ongoing conversation and about 54 KB for the first turn of a new one
+(measured on made-up turns); at 19 to 39 chat turns a day that is 0.6 to
+1.2 MB a day, 0.2 to 0.45 GB a year.
 
 **Kept mail.** Records about mail kept from hosted models are stored here
 like any other, owner-private, with their keep level. They may train and
 score your own model on this machine. They never reach a hosted model: the
 store has no path to one, and a later export gives `local` and `facts`
-records to your own model alone.
+records to your own model alone. A turn on your own model is marked
+`export: local`: its tool results may hold mail text, so it trains or
+scores your own model only. A turn on a hosted model is marked
+`export: as-sent`: it holds what already went to that provider, kept mail
+at its keep level.
 
 **Never kept.** One-time confirmation tokens and button payloads; OAuth
 and API tokens, passwords, cookies and authorization headers; the code in
 a sign-in link; the pairing token, push and relay keys; secret values from
 the environment and from your secrets file. A scrubber takes them out
 before anything is written. Attachment and image bytes are never stored:
-a hash, the name and the size stand in for them.
+a hash, the name and the size stand in for them. In a turn, a tool call
+that reads a secrets file or prints the environment keeps its arguments,
+and its result is replaced by a fixed line; the environment Tacitus gives
+the harness is never kept; the model's thinking keeps its text, not its
+signature.
 
 **Removing one item.** `item_work.py forget --item <key>` names what it
 would remove and changes nothing; add `--yes` to remove it. The key is
@@ -2086,7 +2123,8 @@ python3 /opt/ea-system/preprocessor/item_work.py close-month        # close ever
 python3 /opt/ea-system/preprocessor/item_work.py verify             # check the closed months
 python3 /opt/ea-system/preprocessor/item_work.py rebuild-index      # recreate the index from the months
 python3 /opt/ea-system/preprocessor/item_work.py outcomes [--day D] # the outcomes join (default: 3 days ago)
-python3 /opt/ea-system/preprocessor/item_work.py nightly            # close-month, then outcomes
+python3 /opt/ea-system/preprocessor/item_work.py nightly            # close-month, outcomes, waiting turns
+python3 /opt/ea-system/preprocessor/item_work.py drain-turns        # record the turns waiting in pending/
 python3 /opt/ea-system/preprocessor/item_work.py replay --day D --task plan --offline
 ```
 
@@ -2101,10 +2139,12 @@ installed for you. To run it, add this line to the owner's crontab (and to
 15 3 * * *         python3 /opt/ea-system/preprocessor/item_work.py nightly >> $HOME/.ea-private/logs/item-work.log 2>&1
 ```
 
-Not yet recorded: the Claude chat and cron lanes that use tools (their
-context is built by the harness) and the tagger's own Claude run.
-A writing failure never stops the work it records: it is counted and its
-place noted in `failures.jsonl`.
+Not yet recorded: the export command's one Claude run, the usage refresh,
+and the scheduling agent's own loop on your model (each of its steps is
+kept as a call, with no turn around them). Codex's own built-in
+instructions are not visible to Tacitus, and Claude Code's system prompt is
+kept only when its session file has it. A writing failure never stops the
+work it records: it is counted and its place noted in `failures.jsonl`.
 
 ## 3. What Claude sees now
 

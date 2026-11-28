@@ -451,7 +451,12 @@ def replay_exchange(ex: dict, prep: dict, *, model: str = REPLAY_MODEL, runner=N
     prompt = REPLAY_PROMPT.format(profile=_profile_line(), user=_user_message(ex.get("user") or ""),
                                   sealed=_render_reads(prep["reads"], "sealed"),
                                   briefs=_render_briefs(prep["briefs"]))
+    t0 = time.monotonic()
     r = claude(prompt, model)
+    # The replay's call for the work record (an evaluation; tool-less).
+    import item_work
+    item_work.hosted_call("ghost-backtest-replay", prompt, {**r, "model_used": model}, model=model,
+                          seconds=time.monotonic() - t0, harness="claude-code")
     b = str(r.get("text") or "")
     out = {"replay_ok": bool(b), "replay_cost_usd": r.get("cost_usd"), "replay": b[:REPLY_CAP]}
     if not b:

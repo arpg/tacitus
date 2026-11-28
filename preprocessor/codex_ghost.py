@@ -1021,10 +1021,13 @@ def run_job(job: dict, *, codex_run=None, scratch_runner=None, keep: bool = Fals
             prefix = _bot_env({"EA_DIR": str(scratch), "EA_RUN_ID": rid, "EA_BOT_HOME": str(BOT_HOME),
                                "EA_TURN_MODEL": "codex",
                                "EA_GRAPH_LANE": "background"})
+            started = time.time()
             res = (codex_run or codex_cli.run)(
                 prompt, cwd=scratch, sandbox="workspace-write",
                 add_dirs=[BOT_HOME / ".ea" / "state" / "mail-queue"], tmp_dir=ensure_codex_tmp(),
                 timeout=RUN_TIMEOUT_S.get(kind, 600), prefix=prefix, last_message_dir=scratch)
+            _work_record_lane(res, prompt, started=started, lane=f"ghost:{kind}", run_id=rid,
+                              purpose="evaluation")
             rec["staged"] = _staged_in(scratch)
         rec["codex"] = {"output": (res.get("output") or "")[:12000],
                         "tool_calls": [{"command": str((c.get("input") or {}).get("command", ""))[:300],
@@ -1102,10 +1105,31 @@ def run_lane_live(prompt: str, *, agent: str, run_id: str, codex_run=None) -> di
     prefix = _bot_env({"EA_DIR": str(real), "EA_RUN_ID": run_id, "EA_BOT_HOME": str(BOT_HOME),
                        "EA_TURN_MODEL": "codex",
                        "EA_GRAPH_LANE": "background"})
-    return (codex_run or codex_cli.run)(
+    started = time.time()
+    res = (codex_run or codex_cli.run)(
         full, cwd=cwd, sandbox="workspace-write",
         add_dirs=[real / "state", real / "docs"], tmp_dir=ensure_codex_tmp(), timeout=RUN_TIMEOUT_S["briefing"],
         prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes")
+    _work_record_lane(res, full, started=started, lane=f"cron:{agent}", run_id=run_id, purpose="")
+    return res
+
+
+def _work_record_lane(res, prompt: str, *, started: float, lane: str, run_id: str, purpose: str) -> None:
+    """A lane run on Codex for the work record (item_work.turn_capture): its
+    prompt and its event stream, as a spool the bot or the nightly job
+    records. Never raises."""
+    try:
+        import item_work
+        if not item_work.enabled() or not isinstance(res, dict):
+            return
+        cap = item_work.Capture.of_text("codex-json", str(res.get("stream") or ""), prompt=prompt)
+        cap.started = started
+        item_work.turn_capture(cap, harness="codex", meta={
+            "task": "lane", "lane": lane, "run_id": run_id, "purpose": purpose, "persisted": False,
+            "rc": res.get("exit_code"), "ok": not res.get("harness_error"),
+            "error": str(res.get("harness_error") or "")[:200]})
+    except Exception:
+        pass
 
 
 # ── grading ───────────────────────────────────────────────────────────

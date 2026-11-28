@@ -2367,9 +2367,14 @@ def _claude_bin() -> str:
 
 def _run_claude(prompt: str, model: str, tools: str, *,
                 timeout: float = SAMPLE_TIMEOUT_S) -> dict:
+    """One Claude run as the resident: {"text", "cost_usd", "rc",
+    "stderr"}. A run with tools streams its events, and the work record
+    keeps it as a turn (item_work); a tool-less run is one call, which
+    hosted_text records where it is the caller."""
     claude_bin = _claude_bin()
-    args = ["-p", prompt, "--model", model, "--output-format", "json",
-            "--strict-mcp-config", "--no-session-persistence"]
+    stream = bool(tools)
+    args = ["-p", prompt, "--model", model, "--output-format", "stream-json" if stream else "json",
+            "--strict-mcp-config", "--no-session-persistence"] + (["--verbose"] if stream else [])
     if tools:
         args += ["--allowedTools", tools,
                  "--disallowedTools", "Bash,Write,Edit,WebFetch,WebSearch,Agent,NotebookEdit"]
@@ -2381,15 +2386,44 @@ def _run_claude(prompt: str, model: str, tools: str, *,
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
            + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()] + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
+    started = time.time()
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                        cwd=str(EA_BOT_HOME))
     out = p.stdout or ""
-    try:
-        data = json.loads(out[out.find("{"):out.rfind("}") + 1])
-    except ValueError:
-        data = {}
+    data = {}
+    if stream:
+        for line in out.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "result":
+                data = ev
+        _work_record_turn(out, prompt, model=model, started=started, rc=p.returncode)
+    if not data:
+        try:
+            data = json.loads(out[out.find("{"):out.rfind("}") + 1])
+        except ValueError:
+            data = {}
     return {"text": str(data.get("result") or ""), "cost_usd": data.get("total_cost_usd"),
             "rc": p.returncode, "stderr": (p.stderr or "")[-300:]}
+
+
+def _work_record_turn(stream: str, prompt: str, *, model: str, started: float, rc: int) -> None:
+    """A run with tools for the work record: its prompt and its event
+    stream, as a spool the bot or the nightly job records (an evaluation:
+    the mail shadow's sample). Never raises."""
+    try:
+        import item_work
+        if not item_work.enabled():
+            return
+        cap = item_work.Capture.of_text("claude-stream-json", stream, prompt=prompt)
+        cap.started = started
+        item_work.turn_capture(cap, harness="claude-code", meta={
+            "task": "sample", "lane": "mail-sample", "model": model, "purpose": "evaluation",
+            "persisted": False, "rc": rc, "ok": rc == 0})
+    except Exception:
+        pass
 
 
 def claude_sample() -> dict:

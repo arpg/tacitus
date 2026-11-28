@@ -7,6 +7,10 @@ Reads stream-json events on stdin, writes the final assistant text on stdout
 one-line cost record per invocation to ~/.ea/logs/claude-cost.log. A
 `rate_limit_event` in the stream is saved as the plan's latest usage reading
 (rate_limits.py), which the chat bot's reply footer and `usage` command read.
+With the work record on (item_work), the stream and the prompt the lane
+built (`--prompt-file`, the owner's own file) are handed to it as a spool
+after the final text is written; the bot's recorder or the nightly job
+records it.
 
 Log line format (parseable; mirrors ea-chat-bot's `[mono] done` summary):
 
@@ -45,7 +49,9 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--agent", required=True, help="Agent name (e.g., morning-briefing)")
     p.add_argument("--model", default="?", help="Model identifier passed to claude")
+    p.add_argument("--prompt-file", default="", help="the prompt the lane sent, for the work record")
     args = p.parse_args()
+    capture = _work_capture(args)
 
     result_event: dict | None = None
     tool_count = 0
@@ -54,6 +60,8 @@ def main() -> int:
         line = raw.strip()
         if not line:
             continue
+        if capture is not None:
+            capture.add(line)
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
@@ -84,6 +92,7 @@ def main() -> int:
         # but log a partial record so the gap is visible.
         _append_log(args, duration_ms=0, n_turns=0, usage={},
                     cost=0.0, tool_count=tool_count, rc=1)
+        _work_record(capture, args, ok=False)
         return 1
 
     final_text = result_event.get("result", "")
@@ -100,7 +109,45 @@ def main() -> int:
         tool_count=tool_count,
         rc=0,
     )
+    sys.stdout.flush()
+    _work_record(capture, args, ok=not result_event.get("is_error"))
     return 0
+
+
+def _work_capture(args):
+    """The work record's capture of this run's stream, or None (the record
+    is off). The prompt comes from --prompt-file, read as the owner's own
+    file (owner_trust: not a link, this user's, not writable by others).
+    Never raises."""
+    try:
+        import item_work
+        import owner_trust
+        if not item_work.enabled():
+            return None
+        prompt = ""
+        if args.prompt_file:
+            try:
+                prompt = owner_trust.read_owner_file(args.prompt_file).decode("utf-8", "replace")
+            except (OSError, owner_trust.OwnerTrustError):
+                prompt = ""
+        plugin = args.agent.startswith("plugin:")
+        lane = args.agent if ":" in args.agent else f"cron:{args.agent}"
+        return item_work.Capture("claude-stream-json", prompt=prompt, meta={
+            "task": "plugin" if plugin else "lane", "lane": lane, "model": args.model,
+            "persisted": True, "tree_run": False})
+    except Exception:
+        return None
+
+
+def _work_record(capture, args, *, ok: bool) -> None:
+    """Hand the run to the work record as a spool. Never raises."""
+    if capture is None:
+        return
+    try:
+        import item_work
+        item_work.turn_capture(capture, harness="claude-code", meta={"ok": bool(ok)})
+    except Exception:
+        pass
 
 
 def _append_log(args, *, duration_ms: int, n_turns: int, usage: dict,

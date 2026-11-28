@@ -805,6 +805,20 @@ ALLOWED_TOOLS+=",Bash(cat *),Bash(ls *),Read,Agent"
 # here: no retry, no validation, no Slack post, no failure line in the log,
 # and the run log just stops after "Invoking Claude Code with skill: …".
 # Capture the status instead and let the validate/retry ladder below run.
+# The work record (preprocessor/item_work.py, off by default): with it on,
+# each Claude run's prompt reaches log_claude_cost.py in an owner-only temp
+# file in the owner's log dir, removed after the run; with it off no file
+# is written.
+WORK_RECORD_ON=$("$PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import item_work; print(1 if item_work.enabled() else 0)' \
+    "$SCRIPT_DIR/preprocessor" 2>/dev/null) || WORK_RECORD_ON=0
+work_prompt_file() {
+    # $1 the prompt. Prints the temp file's path, or nothing.
+    [[ "$WORK_RECORD_ON" == 1 ]] || return 0
+    local f
+    f=$(umask 077 && mktemp "$LOG_DIR/.work-prompt.XXXXXX" 2>/dev/null) || return 0
+    printf '%s' "$1" > "$f" && printf '%s' "$f"
+}
+
 if [[ "$CODEX_LANE" == 1 ]]; then
     set +e
     CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" run-lane \
@@ -818,6 +832,7 @@ fi
 
 if [[ "$REMOTE_BRIEFING" == 0 ]]; then
 set +e
+WORK_PROMPT=$(work_prompt_file "$PROMPT")
 # EA_RUN_ID labels every draft this run creates, so the bot can give
 # each its Send block without a Slack dispatch to claim it.
 # The prompt goes in on stdin (printf is a builtin, so no exec argument
@@ -841,10 +856,11 @@ CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | sudo -u ea-bot env \
     ${CLAUDE_FLAGS[@]+"${CLAUDE_FLAGS[@]}"} \
     2>>"$LOG_FILE" \
     | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
-        --agent "$AGENT" --model "$MODEL" 2>>"$LOG_FILE")
+        --agent "$AGENT" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE")
 # pipefail is still in force here (set +e only cleared errexit), so this is
 # the status of the failing stage, not just of log_claude_cost.py.
 CLAUDE_RC=$?
+[[ -z "$WORK_PROMPT" ]] || rm -f "$WORK_PROMPT"
 set -e
 if [[ "$CLAUDE_RC" != "0" ]]; then
     log "WARNING: Claude invocation exited rc=$CLAUDE_RC (stderr in $LOG_FILE)."
@@ -973,6 +989,7 @@ You MUST write the briefing content as your text output. Start with :sunny: for 
     # Same `set +e` reasoning as the first invocation: a dying retry must
     # not take the Slack post and the sentinel marker down with it.
     set +e
+    WORK_PROMPT=$(work_prompt_file "$RETRY_PROMPT")
     CLAUDE_OUTPUT=$(printf '%s' "$RETRY_PROMPT" | sudo -u ea-bot env \
         HOME="$EA_BOT_HOME" \
         EA_DIR="$EA_DIR" \
@@ -991,8 +1008,9 @@ You MUST write the briefing content as your text output. Start with :sunny: for 
         ${CLAUDE_FLAGS[@]+"${CLAUDE_FLAGS[@]}"} \
         2>>"$LOG_FILE" \
         | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
-            --agent "${AGENT}-retry" --model "$MODEL" 2>>"$LOG_FILE")
+            --agent "${AGENT}-retry" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE")
     RETRY_RC=$?
+    [[ -z "$WORK_PROMPT" ]] || rm -f "$WORK_PROMPT"
     set -e
     if [[ "$RETRY_RC" != "0" ]]; then
         log "WARNING: retry invocation exited rc=$RETRY_RC (stderr in $LOG_FILE)."
@@ -1045,6 +1063,8 @@ invoke_claude() {
     # A tool-less call (no allowed tools: the audit's verdict) loads no
     # MCP server and no claude.ai connector.
     local -a mcp_env=() mcp_flags=()
+    local work_prompt rc
+    work_prompt=$(work_prompt_file "$1")
     if [[ -z "$3" ]]; then
         mcp_env=(ENABLE_CLAUDEAI_MCP_SERVERS=false)
         mcp_flags=(--strict-mcp-config)
@@ -1069,7 +1089,10 @@ invoke_claude() {
         ${mcp_flags[@]+"${mcp_flags[@]}"} \
         2>>"$LOG_FILE" \
         | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
-            --agent "$5" --model "$2" 2>>"$LOG_FILE"
+            --agent "$5" --model "$2" ${work_prompt:+--prompt-file "$work_prompt"} 2>>"$LOG_FILE"
+    rc=$?
+    [[ -z "$work_prompt" ]] || rm -f "$work_prompt"
+    return "$rc"
 }
 
 AUDIT_SUMMARY=""

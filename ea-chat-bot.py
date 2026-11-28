@@ -674,6 +674,7 @@ def _run_claude_streaming(
     cwd: "Path | None" = None,
     progress: "_turn_progress.Progress | None" = None,
     stall: "float | None" = STALL_SECONDS,
+    record: "dict | None" = None,
 ) -> ClaudeResult:
     """Run Claude subprocess with stream-json, logging tool calls in real-time.
     `progress` gets each tool call as it starts and ends, for the heartbeat.
@@ -689,6 +690,10 @@ def _run_claude_streaming(
     at INFO level as it happens, giving full visibility into what Claude is doing.
 
     Retries automatically on transient API errors (500, 529 overloaded).
+
+    With the work record on, the stream is kept as it passes and handed to
+    it when the run ends (_turn_record_begin, _turn_record_end); `record`
+    is what the dispatcher knows of the turn (its lane, room, thread).
     """
     # Swap or inject output format for streaming
     args = list(claude_args)
@@ -708,6 +713,8 @@ def _run_claude_streaming(
         prompt_text = args.pop(args.index("-p") + 1)
 
     cmd = _sudo_claude_cmd(args, run_id=run_id, extra_env=extra_env)
+    capture = _turn_record_begin(args, prompt_text, label=label, run_id=run_id,
+                                 extra_env=extra_env, cwd=cwd, record=record)
 
     # Transient API errors worth retrying
     _RETRYABLE = ("500", "api_error", "Internal server error",
@@ -751,6 +758,11 @@ def _run_claude_streaming(
                 line = line.strip()
                 if not line:
                     continue
+                if capture is not None:
+                    try:
+                        capture.add(line)
+                    except Exception:
+                        capture = None
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
@@ -859,8 +871,9 @@ def _run_claude_streaming(
             if _LIVE_RUNS.cancelled(run_id):
                 log.info(f"[{label}] stopped by the user after {time.monotonic() - t0:.1f}s "
                          f"(tool_calls: {[t[0] for t in tool_calls]})")
-                return ClaudeResult(output="", tool_calls=tool_calls, returncode=-3, stderr="",
-                                    gmail_draft_ids=gmail_draft_ids, cancelled=True)
+                return _turn_record_end(capture, ClaudeResult(
+                    output="", tool_calls=tool_calls, returncode=-3, stderr="",
+                    gmail_draft_ids=gmail_draft_ids, cancelled=True))
             stderr_text = proc.stderr.read() if proc.stderr else ""
             stderr_lines = stderr_text.strip().splitlines()
 
@@ -871,13 +884,14 @@ def _run_claude_streaming(
                 _stop_claude(proc)
             _LIVE_RUNS.unregister(run_id)
             if _LIVE_RUNS.cancelled(run_id):
-                return ClaudeResult(output="", tool_calls=tool_calls, returncode=-3, stderr="",
-                                    gmail_draft_ids=gmail_draft_ids, cancelled=True)
+                return _turn_record_end(capture, ClaudeResult(
+                    output="", tool_calls=tool_calls, returncode=-3, stderr="",
+                    gmail_draft_ids=gmail_draft_ids, cancelled=True))
             elapsed = time.monotonic() - t0
             stalled = bool(watchdog is not None and watchdog.stalled)
             log.error(f"[{label}] {'stalled' if stalled else 'timed out'} after {elapsed:.1f}s "
                       f"(tool_calls: {[t[0] for t in tool_calls]})")
-            return ClaudeResult(
+            return _turn_record_end(capture, ClaudeResult(
                 output=(f"No output for {int(stall or 0)}s" if stalled
                         else f"Timed out after {timeout}s"),
                 tool_calls=tool_calls,
@@ -885,7 +899,7 @@ def _run_claude_streaming(
                 stderr="",
                 timed_out=True,
                 stalled=stalled,
-            )
+            ))
         except Exception as e:
             if watchdog:
                 watchdog.cancel()
@@ -893,11 +907,12 @@ def _run_claude_streaming(
                 _stop_claude(proc)
             _LIVE_RUNS.unregister(run_id)
             if _LIVE_RUNS.cancelled(run_id):
-                return ClaudeResult(output="", tool_calls=tool_calls, returncode=-3, stderr="",
-                                    gmail_draft_ids=gmail_draft_ids, cancelled=True)
+                return _turn_record_end(capture, ClaudeResult(
+                    output="", tool_calls=tool_calls, returncode=-3, stderr="",
+                    gmail_draft_ids=gmail_draft_ids, cancelled=True))
             elapsed = time.monotonic() - t0
             log.error(f"[{label}] error after {elapsed:.1f}s: {e}")
-            return ClaudeResult(output=f"Error: {e}", returncode=-1, stderr="")
+            return _turn_record_end(capture, ClaudeResult(output=f"Error: {e}", returncode=-1, stderr=""))
 
         elapsed = time.monotonic() - t0
 
@@ -961,7 +976,7 @@ def _run_claude_streaming(
                 continue
             log.error(f"[{label}] transient API error persisted after {_max_retries} attempts")
 
-        return ClaudeResult(
+        return _turn_record_end(capture, ClaudeResult(
             output=output_text,
             cost_usd=cost,
             usage=usage,
@@ -971,10 +986,47 @@ def _run_claude_streaming(
             returncode=proc.returncode,
             stderr="\n".join(stderr_lines),
             gmail_draft_ids=gmail_draft_ids,
-        )
+        ))
 
     # Should never reach here, but satisfy the return type
-    return ClaudeResult(output="Max retries exceeded", returncode=-1, stderr="")
+    return _turn_record_end(capture, ClaudeResult(output="Max retries exceeded", returncode=-1,
+                                                  stderr=""))
+
+
+def _turn_record_begin(args, prompt, *, label, run_id, extra_env, cwd, record):
+    """The work record's capture of one Claude run's stream, or None: the
+    record is off, or the run is the one-word usage refresh. What the
+    command line says of the run (item_work.claude_meta: model, effort,
+    session, on the gateway or not) and what the dispatcher knows
+    (`record`) ride on it; never an environment value. Never raises."""
+    if label == "usage":
+        return None
+    try:
+        from preprocessor import item_work as _iw
+        if not _iw.enabled():
+            return None
+        meta = {**_iw.claude_meta(args, extra_env), "label": label, "run_id": run_id,
+                "tree_run": cwd is None or str(cwd) == str(EA_BOT_SCRIPT_DIR),
+                **({"cwd": str(cwd)} if cwd is not None else {}), **(record or {})}
+        return _iw.Capture("claude-stream-json", prompt=prompt or "", meta=meta)
+    except Exception:
+        return None
+
+
+def _turn_record_end(capture, result):
+    """Hand the finished run to the work record (item_work.turn_capture,
+    an in-memory hand-off to its recorder thread) and give back `result`
+    as it came. Never raises, never waits on the store."""
+    if capture is not None:
+        try:
+            from preprocessor import item_work as _iw
+            _iw.turn_capture(capture, harness="claude-code", meta={
+                "rc": result.returncode, "ok": result.returncode == 0 and not result.timed_out,
+                "timed_out": bool(result.timed_out), "cancelled": bool(result.cancelled),
+                "error": (result.output if result.returncode not in (0,) else "")[:200]})
+        except Exception:
+            pass
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -7050,6 +7102,20 @@ def _reply_owner_said(row: dict, decided: bool) -> str:
                    "question with note-reply --outcome decision.\n\n")
 
 
+def _work_about(task: str, *, row: dict | None = None, **item_kw):
+    """The work record's frame for the turns run inside it: their task and
+    the one item they are about (a Replies row, a Home item), which the
+    turn's record names (item_work.about). A no-op context when the module
+    cannot be loaded."""
+    import contextlib
+    try:
+        from preprocessor import item_work as _iw
+        d = _iw.item_of(row) if row is not None else _iw.item(**item_kw)
+        return _iw.about(task=task, items=[d] if d.get("key") else [])
+    except Exception:
+        return contextlib.nullcontext()
+
+
 def _dispatch_reply_draft(row: dict, channel: str, thread_ts: str, user_id: str,
                           answer: str = "", words: str = "",
                           started: "Callable[[str], None] | None" = None) -> bool:
@@ -7089,7 +7155,7 @@ def _dispatch_reply_draft(row: dict, channel: str, thread_ts: str, user_id: str,
         started(ts)
 
     def run() -> None:
-        with _reply_tagged(row["id"]):
+        with _reply_tagged(row["id"]), _work_about("reply_draft", row=row):
             handle_message_async(channel, thread_ts or ts, ts, prompt, user_id, True,
                                  session_key=key)
         if started is not None:
@@ -8014,7 +8080,9 @@ def _home_note(item: dict, words: str) -> dict:
     prompt = _home_note_prompt(item, words)
 
     def run() -> None:
-        handle_message_async(channel, thread, ts, prompt, OWNER_SLACK_USER_ID, True)
+        with _work_about("home_note", rows=[lid], conv=conv, case=str(item.get("case") or ""),
+                         keep=str(item.get("kept") or "")):
+            handle_message_async(channel, thread, ts, prompt, OWNER_SLACK_USER_ID, True)
     threading.Thread(target=run, daemon=True).start()
     log.info(f"home note: a turn started for {lid or ref}")
     _home_tell(ref)
@@ -15895,7 +15963,11 @@ Reminders:
                 args = _claude_cli.plugin_dir_flags() + args
             return args
 
-        run_kw = {"extra_env": arm_env,
+        # What the work record keeps of the turn beside its stream (a
+        # Replies row's or a Home note's item comes from item_work.about).
+        turn_record = {"lane": "chat", "room": _turn_lane(channel, user_id), "side": bool(session_key),
+                       "channel": channel, "thread": thread_ts}
+        run_kw = {"extra_env": arm_env, "record": turn_record,
                   "result_chars": BACKSTOP_RESULT_CHARS if arm == "remote" else 300}
         # The arm's harness is bare: the three tools its prompt names and
         # nothing else, no CLAUDE.md or memory discovery, no hooks (the
@@ -15953,7 +16025,7 @@ Reminders:
             remote_turn = {"cr": cr, "elapsed_s": elapsed, "model": run_model,
                            "backstop": arm_backstop, "withdrawn": int(withdrawn)}
             arm, arm_env, arm_args = "claude", None, []
-            run_kw = {"extra_env": None, "result_chars": 300}
+            run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}
             run_timeout = full_timeout
             from preprocessor import ea_config as _ea_config
             run_model = (_ea_config.get_models().get("scheduler") or MODEL) if sched_lane else MODEL
@@ -15963,7 +16035,8 @@ Reminders:
             session_id, resuming, session_meta = _sessions.lookup(skey)
             r = _run_claude_streaming(
                 _claude_args_for(claude_prompt, ["--session-id", session_id]),
-                timeout=run_timeout, label="mono", run_id=run_id, cwd=prompt_cwd, progress=progress)
+                timeout=run_timeout, label="mono", run_id=run_id, cwd=prompt_cwd, progress=progress,
+                record=turn_record)
             elapsed = time.monotonic() - t0
             return r
 
@@ -18028,6 +18101,13 @@ if __name__ == "__main__":
     threading.Thread(target=_restart_catchup, daemon=True).start()
     threading.Thread(target=_home_publisher_loop, daemon=True).start()
     threading.Thread(target=_room_hygiene_loop, daemon=True).start()
+    # The work record's recorder: tool-using turns are written off the
+    # reply path, and spools a restart or a cron left are recorded.
+    try:
+        from preprocessor import item_work as _item_work
+        _item_work.start_turn_worker()
+    except Exception as e:
+        log.warning(f"work record: the turn recorder did not start: {e}")
 
     import signal as _signal
     _signal.signal(_signal.SIGTERM, _on_sigterm)

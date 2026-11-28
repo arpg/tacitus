@@ -685,6 +685,15 @@ fi
 # so the prompt's parens, asterisks, etc. aren't interpreted by the
 # outer shell). Mirrors run-agent.sh's invocation shape.
 set +e
+# The work record (preprocessor/item_work.py, off by default): with it on,
+# the prompt reaches log_claude_cost.py in an owner-only temp file in the
+# owner's log dir, removed after the run.
+WORK_PROMPT=""
+if "$PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import item_work; sys.exit(0 if item_work.enabled() else 1)' \
+        "$SCRIPT_DIR/preprocessor" 2>/dev/null; then
+    WORK_PROMPT=$(umask 077 && mktemp "$LOG_DIR/.work-prompt.XXXXXX" 2>/dev/null) || WORK_PROMPT=""
+    [[ -z "$WORK_PROMPT" ]] || printf '%s' "$PROMPT" > "$WORK_PROMPT" || WORK_PROMPT=""
+fi
 CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
@@ -700,8 +709,9 @@ CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
     ${MCP_FLAGS[@]+"${MCP_FLAGS[@]}"} \
     2>>"$LOG_FILE" \
   | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
-        --agent "plugin:$PLUGIN_NAME" --model "$MODEL" 2>>"$LOG_FILE")
+        --agent "plugin:$PLUGIN_NAME" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE")
 rc="${PIPESTATUS[0]}"
+[[ -z "$WORK_PROMPT" ]] || rm -f "$WORK_PROMPT"
 set -e
 # Every chat post below takes its channel key (from the ea-bot-writable
 # manifest) and its text through the environment, never inside the

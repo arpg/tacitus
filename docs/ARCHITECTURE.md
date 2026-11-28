@@ -888,7 +888,8 @@ harness, settings, run id, tokens, latency, input and output hashes),
 `decision` (a rail or a hard check, with its inputs), `verdict` (kept,
 refused or rewritten, and why), `shown` (surface, section, rank; Home's
 own also `change`, `since`, `ref`), `act` (the owner's choice on Home),
-`outcome`, `tombstone`.
+`outcome`, `tombstone`, and `turn` (one tool-using run of a harness;
+below).
 
 **What Home lists.** With the record on, each tick asks
 `item_registry.shown_changes` what changed since the last look and writes
@@ -930,9 +931,116 @@ that name the items in `remote_briefing.ask_plan` and `ask_backlog`,
 review's `check_verdicts` and hard checks, `check_answer` and the writer's
 post-processing; the plan's draft rails as decisions; and each item a live
 briefing post lists as `shown` (`remote_briefing.note_shown`); what Home
-lists and the owner's choices there (above). Not hooked: the Claude chat
-and cron lanes that use tools (the harness builds their context) and the
-tagger's own Claude run.
+lists and the owner's choices there (above); the direct tool-less Claude
+calls that bypass `hosted_text` (the tagger's own run, the ghost judge, the
+backtest replay, the tuning reference) as `call`s. Every tool-using run is
+a `turn` (below).
+
+**Tool-using turns.** A `turn` is one run of a harness that uses tools: a
+chat turn in any room, thread or DM (`_run_claude_streaming`, every run of
+`handle_message_async`, the reply check's second pass included), a Replies
+row's side session and a Home note's turn (their row or item named by an
+`item_work.about` frame), the Codex arm's turn and its ghost
+(`codex_turn.run_turn`), a cron or plugin lane on Claude
+(`log_claude_cost.py`, given the lane's prompt in an owner-only temp file by
+`run-agent.sh` and `run-plugin.sh`) or on Codex (`codex_ghost.run_lane_live`
+and its replays), the mail sample's run with tools, the arm backtest, and
+the on-prem model's turns through the tool gateway (Claude Code is the
+harness, so they come through the same runner; the gateway's own model
+calls are `call`s as before). It is a kind of its own because one turn is
+many model requests and tool runs: `replay` and the call statistics keep
+their meaning. Its source is the event stream an owner process already
+reads while the turn runs (Claude Code's stream-json, Codex's `--json`),
+which the runner keeps (`item_work.Capture`, at most 16 MiB) and hands over
+when the run ends (`turn_capture`). In the bot the hand-over is an
+in-memory queue to the recorder thread (`start_turn_worker`), which writes
+the spool at once; every other process writes the spool itself. A spool is
+`<store>/pending/<id>.spool`, owner-only: one header line (the
+dispatcher's facts: lane, room, model, effort, session id and whether it
+was resumed or kept on disk, run id, purpose, items, exit; the prompt it
+composed) and the raw event lines. A drainer records it and deletes it: the
+bot's thread (on each hand-over and every 30 seconds), else `item_work.py
+drain-turns` or the nightly job. One drainer runs at a time (a lock in
+`pending/`); a spool already recorded is deleted without a second record
+(a drain that stopped between the write and the delete); one that fails is
+tried three times, then deleted with its place noted in `failures.jsonl`.
+So a restart between a turn and its recording loses nothing written to
+`pending/`; a turn handed over in the last milliseconds before the process
+ended, before its spool was written, is lost to the record (the harness's
+own session file still holds it; nothing reads it back), and a turn run
+with the switch off is never recorded. With the switch off a drain records
+nothing and deletes spools older than a day.
+
+**What a turn record keeps.** The record (`item_work.record_turn`, an adapter per stream:
+`ClaudeStreamAdapter`, `CodexJsonAdapter`) keeps: time, task, lane, room
+kind, harness and its version, model (as dispatched and as reported),
+effort, the session id, whether it was resumed, the turn's place among the
+session's recorded turns (`turn-sessions.json`), run id, items, purpose,
+tokens, cost and latency as the harness reports them, and the exit; `input`
+is the prompt as code built it, cut into paragraph runs at boundaries
+chosen by content (`prompt_chunks`) so a run of 2 KiB or more (the
+operating text, guides, skills) is stored once a month by hash; `steering`
+lists the texts the harness itself added, each stored once by hash: its
+init line (tools, agents, skills, settings), the operating file a run in
+the deployed tree loads (`CLAUDE.md` read from the owner's own code tree,
+the same commit; its hash is its version), and from the resident's session
+file the system prompt and tool list of each request shape the turn used
+and the context the harness attached (`api-request-shape` and `attachment`
+lines; Claude Code 2.1.322 writes them in print mode); `output` is the
+transcript: each assistant message (text, thinking without its signature,
+tool calls with their arguments), each tool result, subagent messages with
+their parent call, and the result line, in order. A tool result of 4 KiB or
+more is its own blob, stored once a month by hash; any text over 128 KiB
+keeps its head, the sha256 of the whole and its true size (Claude Code
+hands a model at most about 30,000 characters of a command's output and
+25,000 tokens of a file, so nearly every result is kept whole; what is
+lost is the tail of a longer one, which the model saw only from Codex's
+full command output). `effects` is what the turn did, read from its tool
+calls in code: each EA script and verb with the call's success, the drafts
+made or changed (with the draft id from the result), ledger verbs that
+write, cards staged (`pending-*.json`), files written, subagents and web
+tools. The threads and rows its commands name (`--conversation-id`,
+`--ledger-id`, a ledger verb's `--id`) join its items with `via: tool`, so
+`forget` finds the turn by them; a turn's parts are listed in its `blobs`,
+and forget removes them with any item the turn named.
+
+**Untrusted reads.** The resident's session file is read with the resident's own access
+(`resident_io.read_bytes`: a child as `ea-bot`, the final name never
+followed, only a single-linked regular file), so a link planted there can
+hand the owner nothing the resident could not read; its path is built only
+from a session id that is a UUID and the working directory with every
+other character a `-`; a file over 8 MiB is not used; it is parsed as JSON
+lines and nothing else, a torn last line is left out, and the turn is found
+by the uuids its stream carried, so a file replaced under the name gives no
+steering, never another turn's. A spool is read back the same way an owner
+file is (`read_spool`: not a link, this user's single-linked file in its
+own directory, at most 48 MiB, unchanged while read, the shape it must
+have). Nothing is written to the resident's space.
+
+**Turns and privacy.** The scrubber runs on the prompt, the steering, every event and
+the record line before a byte is hashed or stored. A tool call that reads a
+secrets file (by name: `.env`, `secrets.*`, credentials, keys, token files
+and caches; or by folder: `.ea-private`, `auth`, `.ssh`, `.gnupg`, `.aws`)
+or dumps the environment (`env`, `printenv`, `/proc/*/environ`) keeps its
+arguments, scrubbed, and its result becomes a fixed withheld line
+(`reads_secrets`). The environment the runner gives the harness (the
+gateway's token among it) is never recorded: only whether
+`ANTHROPIC_BASE_URL` was set. A turn on the on-prem model through the
+gateway is `where: local`, `export: local` (its tool results may hold raw
+mail text; it may train or score the owner's own model only); a hosted
+turn is `where: hosted`, `export: as-sent` (it holds only what went to that
+provider at each mail's keep level, since the resident's tools read kept
+mail through the mediator's sealed records).
+
+**Sizes of turns**, measured on made-up fixtures (no live data was read;
+the day counts are counts of log lines): a fresh-session chat turn with eight tool calls (about 190 KB of
+stream and prompt) stores about 54 KB once the month's steering exists (84
+KB for the first, which stores the operating file and the guides); a
+resumed turn with four calls (47 KB) stores about 16 KB. The bot's log
+shows 19 chat turns on a median day of October and November, 39 at the
+90th percentile and 73 at most, plus a few lane runs: about 0.6 MB a day,
+1.2 MB at the 90th percentile, so 0.2 to 0.45 GB a year, and about six
+small files a turn.
 
 **Outcomes.** `item_work.py outcomes [--day D]` (default three days back,
 so every window has closed; `nightly` closes the past months first, the

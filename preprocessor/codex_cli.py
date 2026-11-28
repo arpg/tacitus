@@ -295,7 +295,8 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
     names why the run was not measured (no binary, a non-zero exit with no
     message, a timeout, an error item); `thread_id` is the Codex thread,
     which a later run continues with `resume=` (started with
-    ephemeral=False, or Codex keeps nothing).
+    ephemeral=False, or Codex keeps nothing); `stream` is the run's JSONL
+    events as codex wrote them, for the work record (item_work).
 
     `prefix` goes before the command (`sudo -u ea-bot env ...` runs codex
     as the resident; the binary is then the resident's, found on the PATH
@@ -378,7 +379,8 @@ def run(prompt: str, *, cwd, model: str = "", sandbox: str = "read-only", add_di
             "exit_code": r.returncode, "duration_s": duration, "harness_error": harness_error,
             "warnings": parsed["errors"] if output else [],
             "num_turns": parsed["turns"], "usage": parsed["usage"], "files": parsed["files"],
-            "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"]}
+            "stderr": (r.stderr or "")[-500:], "thread_id": parsed["thread_id"],
+            "stream": r.stdout or ""}
 
 
 def _others_can_write_above(d: Path) -> str:
