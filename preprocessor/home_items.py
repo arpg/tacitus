@@ -157,6 +157,12 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
 DEFERRED = ("done", "not_needed", "later", "waiting")
+# The choices whose words the work record keeps with the choice (his note,
+# his words for a draft, his answer).
+WORDED = ("say", "answer", "note")
+WORDS_MAX = 2000
+# Who and where a choice on Home happened, for the row's history.
+OWNER_ON_HOME = ("--actor", "owner", "--surface", "home")
 # The web chat's store file (web_frontend.STORE_FILE), read by pending_rows.
 STORE_FILE = "webchat.sqlite"
 
@@ -1542,6 +1548,30 @@ def _threads():
     return mod
 
 
+def _work_record():
+    """item_work, beside this module (the work record)."""
+    if __package__:
+        from . import item_work
+    else:
+        import item_work
+    return item_work
+
+
+def _undo_mark(token: str) -> str:
+    """A choice's undo token as the work record names it: a hash, never
+    the token."""
+    return hashlib.sha256(str(token).encode()).hexdigest()[:16] if token else ""
+
+
+def _work_item(f: Found) -> dict:
+    """The item a choice is about, as the work record names it: its rows
+    (a case's too), its thread, its case and its keep level."""
+    case = str(f.item.get("_case") or "")
+    rows = [f.lid] + [str(r) for r in f.item.get("case_rows") or f.item.get("letter_rows") or []]
+    return _work_record().item(rows=list(dict.fromkeys(r for r in rows if r)), conv=f.conv, case=case,
+                               keep=f.keep)
+
+
 def thread_key(f: Found) -> str:
     """The key an item's conversation is kept under."""
     if f.item.get("_case"):
@@ -1625,7 +1655,8 @@ class Acts:
     """The choices made on Home's items: the immediate ones (a draft, a
     conversation, a link) and the ones that wait UNDO_S seconds for an
     Undo (Done, No reply needed, Waiting, Later), kept in Home's store as
-    `acts` until written."""
+    `acts` until written. With the work record on, each choice and each
+    Undo is recorded there too (_record)."""
 
     STORE = "acts"
 
@@ -1689,8 +1720,34 @@ class Acts:
             # his line says only that no reply is needed: No reply needed, never a draft
             choice, arg = "not_needed", ""
         if choice in DEFERRED:
-            return self._defer(f, src, now_item, choice, arg), None
-        return self._now(f, src, now_item, choice, arg)
+            out = self._defer(f, src, now_item, choice, arg)
+            self._record(f, choice, arg, out, stepped)
+            return out, None
+        out, after = self._now(f, src, now_item, choice, arg)
+        self._record(f, choice, arg, out, stepped)
+        return out, after
+
+    def _record(self, f: Found, choice: str, arg: str, out: dict, stepped: bool) -> None:
+        """The owner's choice in the work record (item_work.act), with the
+        record on: what he chose on which item, when; a choice that waits
+        for its undo carries the undo's mark (a hash of its token), so an
+        Undo takes it back in the outcomes join. A choice refused records
+        nothing. Never raises."""
+        if not out.get("ok"):
+            return
+        try:
+            work = _work_record()
+            if not work.enabled():
+                return
+            fields = {"home_ref": str(f.item.get("id") or ""), "item_kind": str(f.item.get("kind") or ""),
+                      "step": stepped}
+            if choice in DEFERRED:
+                fields.update(deferred=True, undo=_undo_mark(out.get("undo") or ""))
+            if arg and (choice in WORDED or choice.startswith(("answer:", "which:", "letter:", "case:"))):
+                fields["words"] = str(arg)[:WORDS_MAX]
+            work.act("home", choice, _work_item(f), **fields)
+        except Exception as e:
+            log.warning("home: the choice on %s was not recorded: %s", f.lid or f.item.get("id"), e)
 
     def _now(self, f: Found, src, it: dict, choice: str, arg: str) -> tuple[dict, Callable | None]:
         home, fe = self.home, self.home.fe
@@ -1826,7 +1883,8 @@ class Acts:
         if not rec or rec.get("ended"):
             return
         try:
-            res = _wts().RUN("ledger.py", "unhold", "--id", f.lid, "--why", f"the owner's {what} on Home")
+            res = _wts().RUN("ledger.py", "unhold", "--id", f.lid, "--why", f"the owner's {what} on Home",
+                             "--surface", "home")
             log.info("home: the hold on %s ended: %s", f.lid, "ok" if res.get("ok") else res.get("error"))
         except Exception as e:
             log.warning("home: the hold on %s did not end: %s", f.lid, e)
@@ -1941,6 +1999,13 @@ class Acts:
             self._save(acts)
         self.home.changed()
         log.info("home: %s on %s undone", rec.get("op"), rec.get("lid"))
+        try:
+            work = _work_record()
+            if work.enabled():
+                work.act("home", "undo", work.item(rows=[rec.get("lid") or ""]), undo=_undo_mark(token),
+                         undid=str(rec.get("op") or ""), home_ref=str(rec.get("ref") or ""))
+        except Exception as e:
+            log.warning("home: the undo on %s was not recorded: %s", rec.get("lid"), e)
         return {"ok": True, "said": "Undone. It is back on your list."}
 
     def commit_due(self, now: float | None = None) -> list[dict]:
@@ -2003,7 +2068,8 @@ class Acts:
                 ok = bool((hooks.close(lid, False) or {}).get("ok"))
             elif op == "done":
                 proposal = isinstance((f.row or {}).get("close_proposal"), dict)
-                done = wts.run_writeback({"ops": [("confirm" if proposal else "close", lid)]})
+                done = wts.run_writeback({"ops": [("confirm" if proposal else "close", lid)],
+                                          "surface": "home"})
                 ok = any(d.get("ok") for d in done)
             elif op == "not_needed":
                 if hooks.not_needed is None:
@@ -2013,12 +2079,13 @@ class Acts:
                 ok = bool(got.get("ok"))
             elif op == "later":
                 res = wts.RUN("ledger.py", "update", "--id", lid, "--status", "snoozed", "--snooze-until",
-                              rec["day"], "--last-action", f"{today}: snoozed until {rec['day']} on Home")
+                              rec["day"], "--last-action", f"{today}: snoozed until {rec['day']} on Home",
+                              *OWNER_ON_HOME)
                 ok = (res.get("entry") or {}).get("status") == "snoozed"
             elif op == "waiting":
                 res = wts.RUN("ledger.py", "update", "--id", lid, "--status", "waiting", "--follow-up-after",
                               rec["day"], "--last-action",
-                              f"{today}: waiting on someone else, per the owner on Home")
+                              f"{today}: waiting on someone else, per the owner on Home", *OWNER_ON_HOME)
                 ok = _ledger().is_waiting(res.get("entry") or {})
             else:
                 return {"op": op, "id": lid, "ok": False, "why": "unknown"}

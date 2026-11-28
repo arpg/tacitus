@@ -222,6 +222,31 @@ def _wr():
     return mod
 
 
+def key_of(*, case: str = "", conv: str = "", row: str = "") -> str:
+    """The key rule's one spelling, first match wins: `case:<id>` for a
+    work case, else `conv:<conversation id>`, else `row:<ledger id>`; ''
+    for none. The caller gives what it knows (a row already followed to
+    its primary, a case already found); item_work builds its keys here."""
+    case, conv, row = str(case or ""), str(conv or ""), str(row or "")
+    if case:
+        return f"case:{case}"
+    if conv:
+        return f"conv:{conv}"
+    return f"row:{row}" if row else ""
+
+
+def primary(lid: str, merges: dict | None) -> str:
+    """Where a merged row leads (project_store's item_merges, merged id ->
+    its primary), followed to the end; the row itself when it is not
+    merged. A loop stops where it closes."""
+    lid = str(lid or "")
+    seen = {lid}
+    while merges and lid in merges and str(merges[lid]) not in seen:
+        lid = str(merges[lid])
+        seen.add(lid)
+    return lid
+
+
 class _Keys:
     """The key rule over one snapshot: which open case owns a row or a
     thread, where a merge leads, the rows on each thread."""
@@ -253,11 +278,7 @@ class _Keys:
                 self.on_conv.setdefault(conv, []).append(row)
 
     def primary(self, lid: str) -> str:
-        seen = {lid}
-        while lid in self.merges and self.merges[lid] not in seen:
-            lid = self.merges[lid]
-            seen.add(lid)
-        return lid
+        return primary(lid, self.merges)
 
     def _row_case(self, row: dict) -> str:
         try:
@@ -276,9 +297,7 @@ class _Keys:
         conv = str(row.get("conversation_id") or "")
         if not cid and conv:
             cid = self.case_of_conv.get(conv, "")
-        if cid:
-            return f"case:{cid}"
-        return f"conv:{conv}" if conv else f"row:{lid}"
+        return key_of(case=cid, conv=conv, row=lid)
 
     def row_id(self, lid: str, conv: str = "") -> str:
         lid = str(lid or "")
@@ -291,12 +310,12 @@ class _Keys:
         if not conv:
             return ""
         if conv in self.case_of_conv:
-            return f"case:{self.case_of_conv[conv]}"
+            return key_of(case=self.case_of_conv[conv])
         keys = {self.row(r) for r in self.on_conv.get(conv, [])}
-        return keys.pop() if len(keys) == 1 else f"conv:{conv}"
+        return keys.pop() if len(keys) == 1 else key_of(conv=conv)
 
     def case(self, cid: str) -> str:
-        return f"case:{cid}" if cid else ""
+        return key_of(case=cid)
 
 
 def _keys(snap: Snap) -> _Keys:
@@ -848,6 +867,131 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
     state["refs"] = refs_of(placed(left, held, done, snap))
     return append(found, day=snap.today.isoformat(), at=now, state=state,
                   path=path if path is not None else log_path())
+
+
+# ── Home's lists in the work record ─────────────────────────────────
+# With the work record on (item_work.py), Home records what it lists as
+# `shown` records (home_screen.Home._record_shown), on change and never on
+# every tick. shown_changes() says what changed since the last look:
+#   new    an item appears on Home
+#   moved  it changes section: left (Left for you), held (Open, not now),
+#          done (So far today)
+#   rank   its rank moved RANK_STEP or more from the rank last recorded
+#   day    the first look of a new day finds it still listed: one showing
+#          a day, as a briefing post is one, so the outcomes join gives a
+#          long-listed item a window every day
+#   gone   it has been off Home for GONE_TICKS looks in a row
+# Three places: one finished item above another moves it one place, and
+# two in a row two; three or more changes what the first screen of a phone
+# shows (about five lines). Two looks: a choice on Home hides its item for
+# its 30-second undo, and an Undo brings it back before a second look, so
+# an undone choice records nothing. A key on two lines is recorded at its
+# first (left before held before done). A look whose ledger read failed
+# records nothing. At most SHOWN_DAY_MAX records a day (the expected day is
+# about 100 to 300: see docs/ARCHITECTURE.md, The work record).
+
+SHOWN_SURFACE = "home"
+RANK_STEP = 3
+GONE_TICKS = 2
+SHOWN_DAY_MAX = 1500
+
+
+def home_lines(listed: dict) -> list[tuple[str, int, dict]]:
+    """(section, rank, line) of every line Home shows: Left for you as the
+    app draws it (`shown`, after travel; else `left`), Open, not now
+    (what travel holds, then what the owner holds), So far today."""
+    left = listed.get("shown")
+    if left is None:
+        left = listed.get("left") or []
+    held = list(listed.get("away") or []) + list(listed.get("held") or [])
+    out = []
+    for section, lines in (("left", left), ("held", held), ("done", listed.get("done") or [])):
+        for rank, x in enumerate((x for x in lines if isinstance(x, dict)), 1):
+            out.append((section, rank, x))
+    return out
+
+
+def _parts(key: str, x: dict, it: Item | None, snap: Snap) -> dict:
+    """What a `shown` record names of the item: its key, its rows, its
+    thread, its case and its keep level (item_work.item's fields)."""
+    rows = list(it.rows) + [str(r["id"]) for r in it.closed] if it is not None else []
+    if not rows and x.get("_lid"):
+        rows = [str(x["_lid"])]
+    convs = sorted(it.convs) if it is not None else []
+    conv = str(x.get("_conv") or (key[5:] if key.startswith("conv:") else "") or (convs[0] if convs else ""))
+    case = key[5:] if key.startswith("case:") else ""
+    lead = (snap.rows.get(it.lead) or {}) if it is not None and it.lead else {}
+    return {"key": key, "rows": rows, "conv": conv, "case": case,
+            "keep": str(lead.get("keep_level") or x.get("keep_level") or "")}
+
+
+def _stamp(ts: float) -> str:
+    return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def shown_changes(src, state: dict, *, now: float | None = None,
+                  extras: Callable[[Any], dict] | None = None) -> list[tuple[dict, str, int | None, dict]]:
+    """What changed on Home since the last look (see above), as the
+    `shown` records to write: [(parts, section, rank, {"change", "since",
+    "ref", "was"?})]. `state` is the caller's to keep (and to store across
+    a restart); a look with nothing changed builds no items and returns
+    []."""
+    now = float(src.now if now is None else now)
+    listed = getattr(src, "listed", None) or {}
+    if not listed or src.rows is None:
+        return []
+    day = datetime.fromtimestamp(now, src.zone).date().isoformat()
+    lines = home_lines(listed)
+    fp = hashlib.sha1(json.dumps([day, [(sec, rank, str(x.get("id") or "")) for sec, rank, x in lines]])
+                      .encode()).hexdigest()[:16]
+    have = state.setdefault("items", {})
+    if fp == state.get("fp") and not any(v.get("miss") for v in have.values()):
+        return []
+    if state.get("day") != day:
+        state.update(day_count=0)
+    snap = snapshot(src, **(extras or live_extras)(src))
+    by_key = {it.key: it for it in build(snap)}
+    current: dict = {}
+    for section, rank, x in lines:
+        key, _named = entry_key(x, snap)
+        if key and key not in current:
+            current[key] = (section, rank, x)
+    new_day = bool(state.get("day")) and state.get("day") != day
+    out: list = []
+    for key, (section, rank, x) in current.items():
+        was = have.get(key)
+        extra: dict = {}
+        if was is None:
+            change, since = "new", now
+        else:
+            since = float(was.get("since") or now)
+            if was.get("section") != section:
+                change, extra = "moved", {"was": was.get("section")}
+            elif abs(rank - int(was.get("rank") or 0)) >= RANK_STEP:
+                change, extra = "rank", {"was": was.get("rank")}
+            elif new_day:
+                change = "day"
+            else:
+                was["miss"] = 0
+                continue
+        parts = _parts(key, x, by_key.get(key), snap)
+        have[key] = {"section": section, "rank": rank, "since": since, "parts": parts, "miss": 0}
+        out.append((parts, section, rank, {"change": change, "since": _stamp(since),
+                                           "ref": str(x.get("id") or ""), **extra}))
+    for key in [k for k in have if k not in current]:
+        rec = have[key]
+        rec["miss"] = int(rec.get("miss") or 0) + 1
+        if rec["miss"] >= GONE_TICKS:
+            parts = rec.get("parts") or {"key": key}
+            out.append((parts, str(rec.get("section") or ""), None,
+                        {"change": "gone", "since": _stamp(float(rec.get("since") or now))}))
+            del have[key]
+    room = max(0, SHOWN_DAY_MAX - int(state.get("day_count") or 0))
+    if len(out) > room:
+        state["dropped"] = int(state.get("dropped") or 0) + len(out) - room
+        out = out[:room]
+    state.update(fp=fp, day=day, day_count=int(state.get("day_count") or 0) + len(out))
+    return out
 
 
 # ── the report ───────────────────────────────────────────────────────

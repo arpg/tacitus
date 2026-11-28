@@ -399,8 +399,9 @@ def _ledger(rows, events):
                  "updated_at TEXT, last_action TEXT)")
     conn.executemany("INSERT INTO ledger VALUES (?,?,?,?,?)", rows)
     closure.ensure_schema(conn)
-    for ts, eid, kind, signal, note, actor in events:
-        closure.record_event(conn, eid, kind, signal=signal, note=note, actor=actor, ts=ts)
+    for ts, eid, kind, signal, note, actor, *ev in events:
+        closure.record_event(conn, eid, kind, signal=signal, note=note, actor=actor, ts=ts,
+                             evidence=ev[0] if ev else None)
     return conn
 
 
@@ -414,7 +415,7 @@ def test_outcomes_join_each_shown_item_to_the_owners_first_act(store, clock):
         (iw.item(rows=["r-a"], conv="c-a"), "top", 1),       # no reply needed, 3 hours later
         (iw.item(rows=["r-b"], conv="c-b"), "needs", 1),     # acted after 50 hours: nothing
         (iw.item(rows=["r-c"], conv="c-c"), "top", 2),       # sent as written
-        (iw.item(rows=["r-d"], conv="c-d"), "flex", 1),      # snoozed: later
+        (iw.item(rows=["r-d"], conv="c-d"), "flex", 1),      # Later on Home: its update event
     ])
     conn = _ledger(
         rows=[("r-a", "c-a", "closed", _z(T0), ""), ("r-b", "c-b", "closed", _z(T0), ""),
@@ -427,7 +428,9 @@ def test_outcomes_join_each_shown_item_to_the_owners_first_act(store, clock):
                 (_z(T0 + timedelta(hours=1)), "r-c", "close", "linked_send", "Email sent via EA Send button", "bot"),
                 (_z(T0 + timedelta(hours=2)), "r-m", "close", "user_stated", "handled it", "chat"),
                 (_z(T0 + timedelta(hours=2)), "r-m2", "close", "user_stated", "handled it", "chat"),
-                (_z(T0 + timedelta(hours=4)), "r-a", "close", "llm:reconcile", "looks done", "reconcile")])
+                (_z(T0 + timedelta(hours=4)), "r-a", "close", "llm:reconcile", "looks done", "reconcile"),
+                (_z(T0 + timedelta(hours=5)), "r-d", "update", "", "", "owner",
+                 {"what": "later", "changed": {"status": ["open", "snoozed"]}, "surface": "home"})])
     sends = ([{"ts": _z(T0 + timedelta(hours=1, minutes=1)), "draft_id": "d-c", "outcome": "sent",
                "unchanged": True}], {"d-c": "c-c"})
     clock.at = T0 + timedelta(days=4)
@@ -478,6 +481,14 @@ def test_the_owners_acts_are_his_alone():
     acts = [iw.act_of({"kind": k, "signal": s, "note": n, "actor": a}) for k, s, n, a in rows]
     assert acts == ["done", "sent", "no_reply_needed", "", "", "done", "not_done", "not_done",
                     "", "not_done", ""]
+    # Later and Waiting on them are update events; a lane's or code's is not his
+    later, waiting = json.dumps({"what": "later"}), {"what": "waiting"}
+    assert iw.act_of({"kind": "update", "actor": "owner", "evidence": later}) == "later"
+    assert iw.act_of({"kind": "update", "actor": "unknown", "evidence": waiting}) == "waiting"
+    assert iw.act_of({"kind": "update", "actor": "lane:morning-briefing", "evidence": later}) == ""
+    assert iw.act_of({"kind": "update", "actor": "code:resurrect", "evidence": later}) == ""
+    assert iw.act_of({"kind": "update", "actor": "owner", "evidence": {"changed": {}}}) == ""
+    assert iw.act_of({"kind": "add", "actor": "owner"}) == "" and iw.act_of({"kind": "carded"}) == ""
 
 
 # ── forget ───────────────────────────────────────────────────────────

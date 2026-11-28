@@ -1797,7 +1797,7 @@ def test_mark_done_closes_the_open_row_on_the_owner_s_word(writeback):
     calls = writeback([_row("task-Ab1=")], "done")
     assert calls == [
         ("ledger.py", "close", "--id", "task-Ab1=", "--user-said", wts.WEB_DONE_PHRASE,
-         "--note", wts.WEB_DONE_NOTE),
+         "--note", wts.WEB_DONE_NOTE, "--surface", "chat"),
         ("log_missed_closure.py", "--ledger-id", "task-Ab1=", "--user-message",
          wts.WEB_DONE_PHRASE, "--source", "web-chat", "--quiet")]
     # the close archives the row's mail as any close does (ledger.py), so
@@ -1846,17 +1846,21 @@ def test_needs_me_rejects_a_proposal_and_reopens_a_recent_auto_close(writeback):
              closed_by={"signal": "duplicate_of"}),
         _row("task-Open=")]
     calls = writeback(rows, "needs_you")
-    note = next(c[-1] for c in calls if c[:2] == ("ledger.py", "update"))
+    up = next(c for c in calls if c[:2] == ("ledger.py", "update"))
+    note = up[up.index("--last-action") + 1]
     assert "reopened" in note and "web chat" in note
-    # Not done is "still open, not now": each row kept open or opened again is held
+    # Not done is "still open, not now": each row kept open or opened again
+    # is held; the row's history says the owner did it in the web chat
+    chat = ("--surface", "chat")
     assert [c for c in calls if c[0] == "ledger.py"] == [
-        ("ledger.py", "reject", "--id", "deadline-Ac1=", "--actor", "web-chat"),
-        ("ledger.py", "hold", "--id", "deadline-Ac1=", "--actor", "web-chat"),
+        ("ledger.py", "reject", "--id", "deadline-Ac1=", "--actor", "web-chat", *chat),
+        ("ledger.py", "hold", "--id", "deadline-Ac1=", "--actor", "web-chat", *chat),
         ("ledger.py", "update", "--id", "response-Aa1=", "--status", "open", "--last-action",
-         note),
-        ("ledger.py", "hold", "--id", "response-Aa1=", "--actor", "web-chat"),
-        ("ledger.py", "update", "--id", "task-Ab1=", "--status", "open", "--last-action", note),
-        ("ledger.py", "hold", "--id", "task-Ab1=", "--actor", "web-chat")]
+         note, "--actor", "web-chat", *chat),
+        ("ledger.py", "hold", "--id", "response-Aa1=", "--actor", "web-chat", *chat),
+        ("ledger.py", "update", "--id", "task-Ab1=", "--status", "open", "--last-action", note,
+         "--actor", "web-chat", *chat),
+        ("ledger.py", "hold", "--id", "task-Ab1=", "--actor", "web-chat", *chat)]
     assert [c for c in calls if c[0] == "item_feedback.py"] == [
         ("item_feedback.py", "--id", rid, "--kind", "still_open", "--source", "web-chat")
         for rid in ("deadline-Ac1=", "response-Aa1=", "task-Ab1=")]
@@ -1940,7 +1944,8 @@ def test_a_settled_card_or_one_that_names_no_rows_writes_nothing_more(store, mon
 def test_mark_done_confirms_a_linked_row_that_looked_done(writeback):
     calls = writeback([_row("task-Ab1=", close_proposal={"signal": "calendar_event_match"})],
                       "done")
-    assert calls == [("ledger.py", "confirm", "--id", "task-Ab1=", "--actor", "web-chat")]
+    assert calls == [("ledger.py", "confirm", "--id", "task-Ab1=", "--actor", "web-chat",
+                      "--surface", "chat")]
     assert _labels()[-1]["features"]["writeback"] == "confirm"
 
 

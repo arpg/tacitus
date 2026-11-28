@@ -983,7 +983,9 @@ applies what it may change.
   (each section's lines, the "Follow-up due" lines as `F` refs, each
   room's "Also open here" rows as `A` refs) with its ledger row (type,
   status, deadline, last action, notes), the row's history
-  (`ledger_events`), the other rows on its conversation, closed ones too,
+  (`ledger_events`: its closes, reopens, proposals and their answers,
+  holds and placements, never the field changes every write records),
+  the other rows on its conversation, closed ones too,
   with the owner's own words from their close, the rows whose history
   names it (a duplicate folded into it), the owner's word on the thread
   (`owner_said`, the draft gate's own record) where no closed row
@@ -2027,10 +2029,15 @@ states, the nightly reconcile, the scheduling backstop, the deeper
 briefing on Home, tagging on Codex); the choices code made without a model
 (a rail that turned a draft into a question, a hard check in the review);
 what code kept, cut or refused from each answer; each item a briefing
-listed for you; and, once a night, what you did with each listed item in
-the next 48 hours (sent as written, sent after an edit, cancelled, done,
-not done, later, waiting, no reply needed, or nothing) and what you acted
-on that no list showed. Each record names the items it is about, with
+listed for you; what Home lists, recorded when it changes (an item comes,
+moves to another list, moves three places or more, is still there on a
+new day, or goes), never on every look, about 100 to 300 lines a day;
+each choice you make on Home and each Undo; and, once a night, what you
+did with each listed item in the next 48 hours (sent as written, sent
+after an edit, cancelled, done, not done, later, waiting, no reply needed,
+told Tacitus, answered, or nothing), what came after it, and what you
+acted on that no list showed. A choice on Home and the change it makes to
+your list are counted once. Each record names the items it is about, with
 their rows, their thread and their keep level, and is marked work, tuning
 or evaluation, so a training set can take only what it needs. Tuning runs
 and evaluation runs are kept too.
@@ -2095,8 +2102,7 @@ installed for you. To run it, add this line to the owner's crontab (and to
 ```
 
 Not yet recorded: the Claude chat and cron lanes that use tools (their
-context is built by the harness), the tagger's own Claude run, what Home
-lists (it joins with the item registry), and "told Tacitus" as an outcome.
+context is built by the harness) and the tagger's own Claude run.
 A writing failure never stops the work it records: it is counted and its
 place noted in `failures.jsonl`.
 

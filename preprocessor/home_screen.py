@@ -86,6 +86,9 @@ DEFAULT_BRIEFING = "home"
 # nothing. Set in the web block's `home` by hand; Settings keeps it.
 REGISTRY_MODES = ("off", "shadow")
 DEFAULT_REGISTRY = "off"
+# Home's store record of what the work record last kept of Home's lists
+# (Home._record_shown).
+SHOWN_STATE = "work-shown"
 # The agents whose report Home carries, and how Home names each.
 REPORTS = {"morning-briefing": "This morning's briefing", "afternoon-catchup": "This afternoon's update"}
 REPORT_PUSH = {"morning-briefing": "Your morning is ready.",
@@ -265,6 +268,8 @@ class Sources:
     # left, travel's own included), "held" (what the owner holds), "done",
     # and "hidden" (the items a choice took off while its undo runs). The
     # item registry's shadow compares them (Home.tick, item_registry).
+    # "shown" (Left for you as the app draws it) and "away" (what travel
+    # holds) are what the work record keeps (Home._record_shown).
     listed: dict = field(default_factory=dict)
 
 
@@ -1427,7 +1432,8 @@ def build(src: Sources) -> dict:
     mine = [x for x in holding if x["id"] not in src.hidden]
     held = away + mine
     src.listed = {"left": todo, "held": mine, "done": got,
-                  "hidden": [x for x in every + holding if x["id"] in src.hidden]}
+                  "hidden": [x for x in every + holding if x["id"] in src.hidden],
+                  "shown": shown, "away": away}
     gap = next_gap(src, evs, shown)
     f = facts(src, todo, got, md, gap, shown)
     tone = src.tone if src.tone in TONES else DEFAULT_TONE
@@ -1611,6 +1617,11 @@ class Home:
         # what the shadow keeps between ticks (_shadow).
         self._registry_src: Sources | None = None
         self._registry_state: dict = {}
+        # The work record of Home's lists: the sources of the tick's build,
+        # and what the last look recorded (kept in Home's store, so a
+        # restart records nothing again).
+        self._listed_src: Sources | None = None
+        self._shown_state: dict | None = None
         items = _items()
         # What only the bot runs for a choice on an item (the Replies card's
         # draft turn and No reply needed, an Outlook link): ea-chat-bot.py sets them.
@@ -1735,6 +1746,8 @@ class Home:
         p = build(src)
         if not key and self.settings.get("registry") == "shadow":
             self._registry_src = src
+        if not key:
+            self._listed_src = src
         self._greet(p)
         self._cache[key] = (now, p)
         return p
@@ -1806,7 +1819,34 @@ class Home:
         if self.background:
             _prewarm(self.fe, p.get("left"))
         self._shadow()
+        self._record_shown()
         return p
+
+    def _record_shown(self) -> None:
+        """Home's own lists in the work record (item_work.py), with the
+        record on: a `shown` record when an item appears, changes section,
+        moves three places or more, is still listed on a new day, or
+        leaves (item_registry.shown_changes). A look where nothing changed
+        writes nothing and builds no items; a failure in it never stops the
+        tick. Only an owner process writes (item_work.enabled)."""
+        src = self._listed_src
+        if src is None:
+            return
+        try:
+            work = _work()
+            if not work.enabled():
+                return
+            if self._shown_state is None:
+                self._shown_state = dict(self._meta(SHOWN_STATE) or {})
+            was = self._shown_state.get("fp")
+            got = _registry().shown_changes(src, self._shown_state, now=self.clock())
+            if got:
+                work.shown(_registry().SHOWN_SURFACE,
+                           [(work.item(**parts), section, rank, extra) for parts, section, rank, extra in got])
+            if got or self._shown_state.get("fp") != was:
+                self._meta_set(SHOWN_STATE, self._shown_state)
+        except Exception as e:
+            log.warning("home: the work record of what Home lists failed: %s", e)
 
     def _shadow(self) -> None:
         """The item registry in shadow (item_registry.shadow): with the web
@@ -1911,8 +1951,18 @@ def _items():
     return home_items
 
 
+def _work():
+    """item_work, beside this module (the work record)."""
+    if __package__:
+        from . import item_work
+    else:  # preprocessor/ on sys.path
+        import item_work
+    return item_work
+
+
 def _registry():
-    """item_registry, beside this module (imported only while its shadow is on)."""
+    """item_registry, beside this module (imported only while its shadow or
+    the work record is on)."""
     if __package__:
         from . import item_registry
     else:  # preprocessor/ on sys.path
