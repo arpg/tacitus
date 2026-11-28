@@ -228,8 +228,7 @@ writable to the run.
 
 The config folder is not a root (`NO_WRITE_DIRS`): a folder root would
 cover `ea-config.json`, `github.json` and `CLAUDE.install.md`, which
-steer every later run, and `config/autonomy-tiers.json` in the Claude
-write paths does not open it. The two verbs that write there from a
+steer every later run. The two verbs that write there from a
 turn, `preferences.py add|calibrate|retire` and `onboarding.py answer`,
 meet a `PermissionError` in the sandbox and stage the write instead
 (`~/.ea/state/preferences-staged.jsonl`, the argv and the run id),
@@ -240,9 +239,13 @@ only when the words it quotes (`--quote`, `--text`) are in that message,
 so a rule lifted from a mail body is refused and kept in
 `preferences-staged-refused.jsonl` with the reason; a calibration or a
 retirement carries no quote and is applied as it is. The turn's record
-carries the outcome (`preferences`). A tier promotion is a verb too,
-`autonomy_tiers.py promote --task <task> --tier <tier> [--contact <addr>]
---quote "<words>"` (CLAUDE.md rule 12), staged and applied the same way.
+carries the outcome (`preferences`). A privacy rule, a privacy
+onboarding answer and a tier promotion (`autonomy_tiers.py promote --task
+<task> --tier <tier> [--contact <addr>] --quote "<words>"`, CLAUDE.md
+rule 12) are not part of that replay, which runs as the resident: in
+every lane they stage into `~/.ea/state/owner-staged.jsonl`, and the bot
+applies them after the turn as the owner, on the owner's own words
+(`owner_staged.py`), Codex and Claude turns alike.
 A close or a reject on the user's word (`ledger.py close|reject
 --user-said`) writes the ledger directly, as a claim under the turn's run
 id; after the turn the bot checks it against the user's own messages in

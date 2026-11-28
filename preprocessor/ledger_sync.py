@@ -7,8 +7,9 @@ mobile, etc.), this script detects the change and marks the corresponding
 ledger item as completed. The inbox is treated as an alternate completion
 signal: if you moved it out, you handled it.
 
-This behavior is controlled by the `inbox_as_completion` preference in
-`~/.ea/config/autonomy-tiers.json`. When enabled (default), archiving
+This behavior is controlled by the `inbox_as_completion` block of the
+autonomy tiers (the owner's own copy, autonomy_tiers.py; the cron reads
+nothing from ~/.ea/config/autonomy-tiers.json). When enabled (default), archiving
 an email closes the ledger item. When disabled, ledger items stay open
 regardless of inbox state.
 
@@ -69,6 +70,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import ledger as ledger_mod
 import closure  # noqa: E402
 import ea_moves  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 AUTONOMY_FILE = EA_DIR / "config" / "autonomy-tiers.json"
@@ -168,7 +170,23 @@ def _load_env():
 
 
 def _inbox_as_completion_enabled() -> bool:
-    """Check if inbox-as-completion is enabled in autonomy config."""
+    """Check if inbox-as-completion is enabled in the autonomy tiers: the
+    owner's own tiers in an owner process (the cron), never the copy in
+    resident space."""
+    if _owner_trust.is_owner_process():
+        try:
+            import autonomy_tiers
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import autonomy_tiers
+        try:
+            if autonomy_tiers.read_store() is None and not AUTONOMY_FILE.exists():
+                return True  # Default: enabled
+            config = autonomy_tiers.owner_load()
+        except Exception as e:
+            print(f"ledger_sync: the owner's tiers are unreadable ({str(e)[:120]}); "
+                  "inbox-as-completion is off this run", file=sys.stderr)
+            return False
+        return (config.get("inbox_as_completion") or {}).get("enabled", True)
     if not AUTONOMY_FILE.exists():
         return True  # Default: enabled
     config = json.loads(AUTONOMY_FILE.read_text())

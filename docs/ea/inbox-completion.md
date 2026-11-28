@@ -18,11 +18,12 @@ needs no button.
 `mark-unread` (same flags) flips it back, for a message the user wants
 kept on an unread to-do list after a reply was drafted.
 
-This behavior is configurable via `inbox_as_completion` in
-`~/.ea/config/autonomy-tiers.json`. When `enabled: false`, ledger
-items stay open regardless of inbox state and must be closed explicitly
-through the EA. If the user says "don't auto-close from inbox" or
-similar, set `enabled: false`.
+This behavior is configurable via `inbox_as_completion` in the autonomy
+tiers. When it is off, ledger items stay open regardless of inbox state
+and must be closed explicitly through the EA. If the user says "don't
+auto-close from inbox" or similar, run `autonomy_tiers.py
+inbox-completion --enabled off --quote "<their words>"` (`on` turns it
+back on); it is applied after the turn on the user's own words.
 
 Items with status `snoozed` are also checked — if the user manually
 moves a snoozed email back and then archives it, the item closes.

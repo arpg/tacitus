@@ -556,15 +556,14 @@ def materials_plan(case: dict, want: list[str] | None = None, extra_present=None
 # ── tiers and rules ───────────────────────────────────────────────────
 
 def tier(task: str) -> str:
-    """The task's tier in autonomy-tiers.json, else its default here."""
+    """The task's tier (autonomy_tiers.tier_of: the owner's tiers, or the
+    copy the owner keeps for the resident), else its default here."""
     try:
-        data = json.loads((EA_DIR / "config" / "autonomy-tiers.json").read_text())
-        row = (data.get("task_tiers") or {}).get(task)
-        if isinstance(row, dict) and row.get("tier"):
-            return str(row["tier"])
-    except (OSError, ValueError, AttributeError):
-        pass
-    return DEFAULT_TIERS.get(task, "ask-first")
+        import autonomy_tiers  # noqa: PLC0415
+    except ModuleNotFoundError:
+        from preprocessor import autonomy_tiers  # noqa: PLC0415
+    return (autonomy_tiers.tier_of(task, EA_DIR / "config" / "autonomy-tiers.json")
+            or DEFAULT_TIERS.get(task, "ask-first"))
 
 
 def owner_rules() -> list[str]:

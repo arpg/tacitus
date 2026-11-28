@@ -16,14 +16,16 @@ CLAUDE.md, docs/ea/*.md and the skills tell the EA to write:
   <ea>/receipts/**     receipts and trip.json (reimbursement)
   <ea>/exports/**      context exports, poll screenshots
   <ea>/plugins/*/state/**   a plugin's own state, never its code
-  <ea>/config/autonomy-tiers.json   a tier promotion (CLAUDE.md rule 12)
   <home>/presentations/**   decks and the public site clones
   <home>/doc-review/**      the doc-review clone
   <home>/proposals/**, <home>/letters-of-recommendation/**   Overleaf clones
   /tmp/**              scratch files and attachments the mediator accepts
 
-Every other config file has its own verb (preferences.py, onboarding.py,
-project_store.py), so the file tools never need it. Claude Code matches only
+Every config file has its own verb (preferences.py, onboarding.py,
+project_store.py, autonomy_tiers.py), so the file tools never need it. A
+tier promotion is the verb `autonomy_tiers.py promote`, which the owner's
+process applies on the user's own words (owner_staged.py); the tiers file
+in config is the owner's copy, never a write path. Claude Code matches only
 `Edit(path)` rules for its file permission checks, and an Edit rule covers
 Write too; `//` starts an absolute path.
 
@@ -56,7 +58,6 @@ WRITE_PATHS: tuple[tuple[str, str, bool], ...] = (
     ("ea", "receipts", True),
     ("ea", "exports", True),
     ("ea", "plugins/*/state", True),
-    ("ea", "config/autonomy-tiers.json", False),
     ("home", "presentations", True),
     ("home", "doc-review", True),
     ("home", "proposals", True),

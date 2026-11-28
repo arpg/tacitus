@@ -488,12 +488,15 @@ Codex or one added later, and each check keys on the class
 the machine: no cron lane sees it, a chat turn gets the remote record, never
 the text), `facts` (`mail_privacy.FACT_FIELDS` alone), `summary` (the remote
 record, no text, no verbatim quote) or `full`. The level is decided in code at
-every read from the facts the extraction stored, the rules in the user's
-preferences store (scope `privacy`, the built-in ones seeded there) and the
-engagement now (the user wrote in the thread or to the person, the
-engaged-person store, the project store's people, the admissions filter's
-exemptions). The keep list in the owner-private config is a floor no stored
-rule raises. Applicant mail is `local` until the user writes back, then
+every read from the facts the extraction stored, the rules in force (the
+owner-private `privacy-rules.json` beside the keep list, the built-in ones
+seeded there; a resident process only stages a change, which the bot
+applies after the turn on the owner's own words, `owner_staged.py`) and the
+engagement now, from evidence the resident cannot write (the user wrote in
+the thread or to the person: the engaged-person store, filled from sent
+mail; a sender the user moved back out of the admissions folder; the
+filter's exemptions read from the message). The keep list in the
+owner-private config is a floor no stored rule raises. Applicant mail is `local` until the user writes back, then
 `summary`, the owner's ceiling, so the ledger, the scheduling sweep and the
 thread brief track it. The files of kept mail, and of applicant mail at every
 level, reach no lane. The mail gate, the mediator's reads, the tagger, the
@@ -2646,7 +2649,7 @@ Runs before Claude, consumes zero Claude tokens.
        +--- ledger.py (SQLite) --> Open obligations
        |                           Stale obligations (no action > N days)
        |
-       +--- config files --------> autonomy-tiers.json
+       +--- config files --------> autonomy-tiers.json (the owner's copy)
        |                           scheduling-preferences.json
        |                           preprocessor-config.json
        |                           vip_senders.txt
@@ -3031,8 +3034,9 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
 | `preprocessor/preprocess.py` | Zero-token briefing generation from mail/calendar/Slack; the sent-reply index (same thread, recipient+subject, and recipient alone: mail to the sender in another thread after theirs sets `wrote_to_since` on the open item, which the afternoon update holds out of "since this morning") |
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
-| `preprocessor/autonomy_tiers.py` | A task's autonomy tier (`~/.ea/config/autonomy-tiers.json`): `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. Written through resident_io; from a Codex turn staged like a preference and applied after the turn when the quote is the user's words |
-| `preprocessor/preferences.py` | Personalization layer: the user's scoped rules (`~/.ea/config/preferences.json`), rendered into every skill that declares matching scopes; written from any lane under a lock |
+| `preprocessor/autonomy_tiers.py` | A task's autonomy tier: `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. The tiers are the owner's (`<private_dir>/autonomy-tiers.json`, adopted from the copy on the first owner read); `~/.ea/config/autonomy-tiers.json` is the copy the resident reads, rewritten by the owner after each change and kept in step after chat turns. From any process but the owner's a promotion is staged (`owner_staged.py`) and applied after the turn on the user's own words |
+| `preprocessor/owner_staged.py` | The changes only the owner's process makes: a privacy rule (`preferences.py add|retire --scope privacy`, a privacy onboarding answer) and a tier promotion. A resident process stages them (`state/owner-staged.jsonl`, with the run id); after each chat turn the bot applies the turn's records as the owner, each only when its quote is the owner's own words in the message as he typed it (`remember`; the whole message, or three words or more as whole words), logs each to `<private_dir>/owner-staged.jsonl` and adds a line to the reply |
+| `preprocessor/preferences.py` | Personalization layer: the user's scoped rules (`~/.ea/config/preferences.json`), rendered into every skill that declares matching scopes; written from any lane under a lock. Privacy rules are not stored here: `add` and `retire` on scope `privacy` change the owner's privacy store in an owner process and are staged in any other (`owner_staged.py`); `list`, `show` and `digest` show that store's rules |
 | `preprocessor/policy_switches.py` | The owner's copy of the policy switches (`~/.ea-private/policy.json`): drafting, guestless events, the closure hill climb, the admissions filter; an owner process takes one as on only when both copies say on; adopted once from `ea-config.json` |
 | `preprocessor/admissions_filter.py` | Moves prospective-student mail to the `admissions-inquiries` folder (5-min cron + every preprocess mode), never a known contact or internal thread; `collect` feeds the weekly admissions-digest agent |
 | `preprocessor/list_digest.py` | list-digest agent's code half: splits digests and newsletters into items, resolves tracking redirects, drops job posts, attaches the user's rules per list, archives after the post |

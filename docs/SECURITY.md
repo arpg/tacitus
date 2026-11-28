@@ -17,8 +17,11 @@ implementation (data flow, prompt construction, tool whitelists), see
 
 ## Autonomy Tiers
 
-Every action the EA can take falls into one of four tiers, configured
-in `~/.ea/config/autonomy-tiers.json`:
+Every action the EA can take falls into one of four tiers. The owner
+holds them (`<private_dir>/autonomy-tiers.json`); `~/.ea/config/autonomy-tiers.json`
+is the copy the EA reads, and a promotion from any lane is staged and
+applied by the owner's process only on the user's own words
+(`preprocessor/owner_staged.py`):
 
 | Tier | Approval | Example |
 |------|----------|---------|
@@ -1747,4 +1750,4 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `~/.ea/state/pending-confirmations.json` | One-time token store (30-min TTL); ea-bot-writable, not a trust anchor (Layer 3) |
 | `~/.ea/auth/scheduled-send-hmac.key` | owner-only `0600` signing key for deferred sends |
 | `~/.ea/logs/fetch-url.log` | Per-fetch JSONL audit trail (URL, resolved IP, outcome) |
-| `~/.ea/config/autonomy-tiers.json` | Per-action autonomy configuration |
+| `~/.ea/config/autonomy-tiers.json` | The EA's copy of the per-action autonomy tiers; the owner's own copy is `<private_dir>/autonomy-tiers.json`, and an edit here is overwritten |

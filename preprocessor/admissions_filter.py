@@ -26,7 +26,10 @@ conversation the user has sent in; a message with an internal colleague on it
 (an introduction); a message that answers something the user wrote; a
 configured mailing list; a VIP. A message the user drags back to the
 inbox is recognised on the next sweep and its sender and conversation
-are never moved again.
+are never moved again; one the EA moved back itself (ea_moves) is not
+the user's restore. The keep levels (privacy_rules.py) reuse `exclusion`
+with a context of their own, which holds none of the resident-space
+sources above.
 
 The feature is per install: off unless ea-config.json sets
 `admissions_filter.enabled` to true. Off, the cron sweep, the preprocess
@@ -425,6 +428,14 @@ def classify(msg: dict, body: str, ctx: dict) -> dict:
     return {"match": score >= MATCH_SCORE, "score": score, "kinds": kinds, "excluded": ""}
 
 
+def _moved_in_by_ea(message_id: str) -> bool:
+    try:
+        import ea_moves
+        return ea_moves.moved_in_by_ea(message_id)
+    except Exception:
+        return False
+
+
 def _prefilter(msg: dict, ctx: dict) -> bool:
     """Worth a body fetch? Outside, not excluded by header facts."""
     return not exclusion(msg, ctx)
@@ -539,10 +550,19 @@ def sweep(*, days: int = SWEEP_DAYS, dry_run: bool = False, graph=None,
     ctx = build_context(sent, lists, style_db, state)
 
     # A message we moved that is back in the inbox was put there by the
-    # user: never move its sender or conversation again.
+    # user: never move its sender or conversation again. One the EA itself
+    # moved back (a snooze waking, which a resident turn can ask for) is no
+    # restore by the user: it stays where it is, and its sender and thread
+    # earn nothing, since a restore lifts applicant mail to the engaged keep
+    # level (privacy_rules).
     restored = []
     for m in inbox:
         rec = state["moved"].get(message_key(m))
+        if rec and not dry_run and _moved_in_by_ea(m.get("id") or ""):
+            state["moved"].pop(message_key(m), None)
+            _append_log({"ts": _iso(now), "event": "returned by the assistant", "from": _addr(m.get("from")),
+                         "subject": (m.get("subject") or "")[:120]}, log_path)
+            continue
         if rec and not dry_run:
             frm = _addr(m.get("from"))
             if frm and frm not in state["allowed_senders"]:

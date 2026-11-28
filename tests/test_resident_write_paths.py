@@ -66,7 +66,6 @@ def test_workflow_paths_covered():
         f"{EA}/receipts/trip/trip.json",
         f"{EA}/exports/topic-2026/context-export.md",
         f"{EA}/plugins/demo/state/state.json",
-        f"{EA}/config/autonomy-tiers.json",
         f"{HOME}/presentations/decks/talk/slides.md",
         f"{HOME}/presentations/sites/csci5942/index.md",
         f"{HOME}/doc-review/drafts/x.md",
@@ -90,6 +89,9 @@ def test_behaviour_stores_not_covered():
         f"{EA}/config/user-profile.json",
         f"{EA}/config/vip_senders.txt",
         f"{EA}/config/preferences.json",
+        # The owner's copy of the tiers: a promotion is the verb, applied
+        # by the owner's process on the user's words (owner_staged.py).
+        f"{EA}/config/autonomy-tiers.json",
         f"{EA}/plugins/demo/chat_skill.md",
         f"{EA}/plugins/demo/collect.py",
         f"{EA}/plugins/demo/plugin.json",

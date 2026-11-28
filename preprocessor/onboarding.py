@@ -10,7 +10,10 @@ from the question, the answer as the quote, source `onboarding`). The
 morning briefing in a chat mode ends with the question of the day
 (the preprocessor puts it in the briefing JSON as `onboarding_question`);
 the reviewer mode answers the bank in one sitting (`ask --count N`,
-`scripts/install/user_init.py --phase preferences`).
+`scripts/install/user_init.py --phase preferences`). The answer to a
+privacy question is a privacy rule, which only the owner's process
+records (privacy_rules.py): from a turn, `answer` stages it and the bot
+records it after the turn when --text holds the user's own words.
 
 State is `~/.ea/state/onboarding.json`, written through resident_io like
 the other state files:
@@ -287,11 +290,20 @@ def privacy_answer(question: dict, answer: str) -> tuple[str, str]:
     return level, (question.get("rule_texts") or {}).get(level) or rule_text(question, answer)
 
 
+class Staged(Exception):
+    """A privacy answer in a process other than the owner's: it waits for
+    the owner's process (owner_staged.py)."""
+
+
 def record_answer(qid: str, text: str, ea_dir=None, now: datetime | None = None,
                   questions: list[dict] | None = None) -> dict:
     """Record the user's answer as a rule in the preferences store and mark
     the question answered. A second answer to the same question retires
-    the first rule. Returns {"question": <bank row>, "rule": <rule>}."""
+    the first rule. Returns {"question": <bank row>, "rule": <rule>}.
+
+    A privacy question's answer is a privacy rule: it goes to the owner's
+    privacy store (privacy_rules.change), so only an owner process records
+    it; any other raises Staged after checking the answer."""
     bank = bank_by_id(questions)
     if qid not in bank:
         raise KeyError(f"no onboarding question with id {qid!r}")
@@ -306,9 +318,18 @@ def record_answer(qid: str, text: str, ea_dir=None, now: datetime | None = None,
         level, text = privacy_answer(q, answer)
         match = q["privacy"].get("match") or ""
     prior = load_state(ea_dir)["answered"].get(qid, {}).get("rule_id")
+    privacy = isinstance(q.get("privacy"), dict)
 
     def mutate(data: dict) -> dict:
-        if prior:
+        if privacy:
+            # One active rule per question in the privacy store: every
+            # earlier answer's rule gives way.
+            base = RULE_PREFIX + qid
+            for r in list(data["rules"]):
+                rid = str(r.get("id") or "")
+                if (rid in (base, prior) or rid.startswith(base + "-")) and r.get("status", "active") == "active":
+                    _prefs.retire_rule(data, rid, "replaced by a later onboarding answer")
+        elif prior:
             try:
                 _prefs.retire_rule(data, prior, "replaced by a later onboarding answer")
             except KeyError:
@@ -321,7 +342,17 @@ def record_answer(qid: str, text: str, ea_dir=None, now: datetime | None = None,
         rule["source"] = SOURCE
         return rule
 
-    rule = _prefs.update(mutate, prefs_file(ea_dir))
+    if privacy:
+        try:
+            import privacy_rules
+        except ModuleNotFoundError:
+            from preprocessor import privacy_rules
+        mutate({"rules": []})              # the answer checked first
+        if not privacy_rules.owner():
+            raise Staged(qid)
+        rule = privacy_rules.change(mutate)
+    else:
+        rule = _prefs.update(mutate, prefs_file(ea_dir))
     stamp = _now(now)
 
     def mark(s):
@@ -425,9 +456,21 @@ def _cmd_ask(args) -> int:
     return 0
 
 
-def _cmd_answer(args) -> int:
+def _cmd_answer(args, argv: list | None = None) -> int:
     try:
         res = record_answer(args.id, args.text)
+    except Staged:
+        # A privacy answer from a turn: the owner's process records it after
+        # the turn when --text holds the user's own words.
+        try:
+            import owner_staged
+        except ModuleNotFoundError:
+            from preprocessor import owner_staged
+        rec = owner_staged.stage("onboarding", argv or [])
+        print(json.dumps({"status": "staged", "file": str(owner_staged.STAGED_FILE), "run_id": rec["run_id"],
+                          "note": "a privacy answer is recorded only on the user's own words: it is applied "
+                                  "after this turn when --text holds the user's words from this message"}))
+        return 0
     except (KeyError, ValueError) as e:
         print(json.dumps({"error": str(e)}))
         return 2
@@ -487,6 +530,8 @@ def main(argv=None) -> int:
     handler = {"next": _cmd_next, "ask": _cmd_ask, "answer": _cmd_answer,
                "skip": _cmd_skip, "stop": _cmd_stop, "status": _cmd_status}[args.cmd]
     try:
+        if args.cmd == "answer":
+            return handler(args, argv)
         return handler(args)
     except OSError as e:
         # A Codex turn cannot write the preferences store: the answer waits

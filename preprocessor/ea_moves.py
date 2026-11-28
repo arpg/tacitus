@@ -97,3 +97,14 @@ def moved_out_by_ea(ids, since: str = "", after: str = "") -> dict | None:
             continue
         hit = None if (rec.get("dest") or "").lower() in _INBOX_NAMES else rec
     return hit
+
+
+def moved_in_by_ea(message_id: str) -> bool:
+    """Whether the message with this id is in the inbox by an EA move (a
+    snooze waking): the journal has an EA move into the inbox that left it
+    under this id. The resident can ask for such a move, so the admissions
+    filter never reads it as the user's own restore."""
+    if not message_id:
+        return False
+    return any(rec.get("to_id") == message_id and (rec.get("dest") or "").lower() in _INBOX_NAMES
+               for rec in _records())

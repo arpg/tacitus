@@ -246,6 +246,29 @@ def test_a_message_dragged_back_is_never_moved_again():
     assert "restored" in lg.read_text()
 
 
+def test_a_message_the_assistant_moved_back_is_no_restore_by_the_user():
+    """A snooze that wakes moves mail into the inbox, and a resident turn
+    can ask for one: the EA's own move (its journal, ea_moves) is not the
+    user's restore, so the sender and the thread earn nothing (a restore
+    lifts applicant mail to the engaged keep level). The mail stays where
+    it is."""
+    import ea_moves
+    st, lg = _paths("returned")
+    g = FakeGraph([_msg("r", "sky.okafor51@example.org", "Prospective PhD Student (Fall 2027)", conv="cr")])
+    g.bodies = {"r": APPLICANT}
+    af.sweep(graph=g, lists=[], style_db=_style_db(), state_path=st, log_path=lg, now=NOW, closer=lambda c: [])
+    moved_msg, _ = g.moves[0]
+    ea_moves.record("new-r", "r2", "inbox", "cr")       # the assistant's wake, journaled by graph_client
+    g.inbox.append(dict(moved_msg, id="r2"))
+    g.bodies["r2"] = APPLICANT
+    res = af.sweep(graph=g, lists=[], style_db=_style_db(), state_path=st, log_path=lg, now=NOW, closer=lambda c: [])
+    assert res["restored"] == [] and res["moved"] == [] and any(m["id"] == "r2" for m in g.inbox)
+    state = json.loads(st.read_text())
+    assert "sky.okafor51@example.org" not in state["allowed_senders"] and "cr" not in state["allowed_conversations"]
+    assert "returned by the assistant" in lg.read_text()
+    assert ea_moves.moved_in_by_ea("r2") and not ea_moves.moved_in_by_ea("new-r") and not ea_moves.moved_in_by_ea("")
+
+
 def test_dry_run_moves_nothing_and_writes_no_state():
     st, lg = _paths("dry")
     g = FakeGraph([_msg("a", "drew.stavros88@example.org", "Prospective PhD Student (Fall 2027)")])
