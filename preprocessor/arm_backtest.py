@@ -242,6 +242,24 @@ def _lane_env(i: int, variant: str = "") -> list[str]:
     return [f"{k}={v}" for k, v in env.items()]
 
 
+def _work_record(stream, prompt: str, *, variant: str, rc, seconds: float) -> None:
+    """The arm's turn for the work record (item_work.turn_capture): an
+    evaluation on the on-prem model through the gateway, its prompt and its
+    event stream. Never raises."""
+    try:
+        import item_work
+        if not item_work.enabled():
+            return
+        cap = item_work.Capture.of_text("claude-stream-json", str(stream or ""), prompt=prompt)
+        cap.started = time.time() - float(seconds or 0)
+        item_work.turn_capture(cap, harness="claude-code", meta={
+            "task": "chat", "lane": "arm-backtest", "purpose": "evaluation", "gateway": True,
+            "model": f"remote{('+' + variant) if variant else ''}", "bare": True, "persisted": False,
+            "rc": rc, "ok": rc == 0, "timed_out": rc == -1})
+    except Exception:
+        pass
+
+
 def run_arm(prompt: str, i: int, *, runner=None, timeout: float = TURN_TIMEOUT_S,
             variant: str = "") -> dict:
     """One turn on the on-prem arm, as ea-bot through the gateway, the
@@ -268,6 +286,7 @@ def run_arm(prompt: str, i: int, *, runner=None, timeout: float = TURN_TIMEOUT_S
         except subprocess.TimeoutExpired as e:
             rc, out, err = -1, (e.stdout or b"").decode(errors="ignore") if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
     seconds = round(time.monotonic() - t0, 1)
+    _work_record(out, prompt, variant=variant, rc=rc, seconds=seconds)
     tools, results, reply, pending = [], [], "", {}
     for line in (out or "").splitlines():
         try:

@@ -490,8 +490,13 @@ def _judge(prompt: str, schema: dict, *, judge: str, runner=None) -> tuple[dict,
         obj, meta = remote_llm.chat_json([{"role": "user", "content": prompt}],
                                          purpose="ghost-judge", schema=schema)
         return obj, {"cost_usd": None, "latency_ms": meta.get("latency_ms")}
+    import item_work
     import mail_privacy
+    t0 = time.monotonic()
     r = mail_privacy._run_claude(prompt, JUDGE_MODEL, "")
+    # The judge's call for the work record (an evaluation; tool-less).
+    item_work.hosted_call("ghost-judge", prompt, {**r, "model_used": JUDGE_MODEL}, model=JUDGE_MODEL,
+                          seconds=time.monotonic() - t0, harness="claude-code")
     if r.get("rc") or not r.get("text"):
         raise RuntimeError(f"judge failed (rc={r.get('rc')}): {r.get('stderr', '')[-160:]}")
     return _parse_json(r["text"]), {"cost_usd": r.get("cost_usd")}

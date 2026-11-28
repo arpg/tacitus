@@ -402,6 +402,7 @@ def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> st
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
            + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()] + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
+    t0 = time.monotonic()
     try:
         p = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                            timeout=timeout, cwd=str(home))
@@ -409,9 +410,17 @@ def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> st
         return ""
     out = p.stdout or ""
     try:
-        return str(json.loads(out[out.find("{"):out.rfind("}") + 1]).get("result") or "")
+        data = json.loads(out[out.find("{"):out.rfind("}") + 1])
     except ValueError:
-        return ""
+        data = {}
+    text = str(data.get("result") or "") if isinstance(data, dict) else ""
+    # A tuning run's reference label, for the work record (a tool-less call).
+    import item_work
+    item_work.hosted_call("mail-tune-reference", prompt,
+                          {"text": text, "rc": p.returncode, "cost_usd": data.get("total_cost_usd")
+                           if isinstance(data, dict) else None, "model_used": model},
+                          model=model, seconds=time.monotonic() - t0, harness="claude-code")
+    return text
 
 
 def _json_in(text: str) -> dict:

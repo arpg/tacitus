@@ -34,6 +34,9 @@ level, the view sent):
               Undo (its `undo` names the choice it took back)
     outcome   the owner's first act within 48 hours of a `shown`, or a miss
     tombstone what forget removed: the key's hash, the date, the count
+    turn      one tool-using run of a harness (a chat turn, a lane): the
+              prompt code built, the harness's steering, the transcript and
+              what it did (the block "tool-using turns" below)
 
 A scrubber runs before every write and takes out one-time tokens, button
 payloads, OAuth and API tokens, passwords, cookies, authorization headers,
@@ -60,7 +63,8 @@ CLI (as the owner):
                                             (default: three days ago)
     item_work.py replay --day D --task T --offline
                                             score stored outputs against outcomes
-    item_work.py nightly                    close-month, then outcomes: the owner's cron
+    item_work.py nightly                    close-month, outcomes, drain-turns: the owner's cron
+    item_work.py drain-turns                record the turns waiting in pending/
     item_work.py forget --item <key> [--yes]
                                             remove one item's records
 """
@@ -1272,6 +1276,10 @@ def _forget_month(base: Path, month: str, key: str, *, dry: bool) -> dict:
             rec["results"] = [r for r in rec["results"] if not (
                 isinstance(r, dict) and (matches(r, key) or r.get("ref") in [d.get("ref") for d in hit]))]
         refs = [d["ref"] for d in hit if d.get("ref")]
+        if rec.get("blobs"):
+            # A turn's parts carry no item markers: they go with any item it was about.
+            rec["blobs"], rec.setdefault("cut", {})["blobs"] = [], "a turn's parts go with any item it named"
+            refs = []
         for name in ("input", "output"):
             sha = rec.get(name)
             if not sha:
@@ -1291,6 +1299,7 @@ def _forget_month(base: Path, month: str, key: str, *, dry: bool) -> dict:
             rec[name] = new_sha
         kept.append(rec)
     used = {r.get(n) for r in kept for n in ("input", "output") if r.get(n)}
+    used |= {b for r in kept for b in r.get("blobs") or []}
     on_disk = {p.name for p in (mdir / BLOBS).glob("*")} if (mdir / BLOBS).is_dir() else set()
     gone = sorted(b for b in on_disk - used if not b.startswith("."))
     out = {"month": month, "removed": removed, "changed": changed, "blobs_removed": len(gone)}
@@ -1776,9 +1785,12 @@ def _lag_day() -> date:
 
 def nightly(*, base: Path | None = None, **kw) -> dict:
     """The owner's nightly job: every past month closed, then the outcomes
-    of OUTCOME_LAG_DAYS ago (keywords go to outcomes)."""
+    of OUTCOME_LAG_DAYS ago (keywords go to outcomes), then the turns no
+    bot recorded (drain_turns)."""
     base = base or root()
-    return {"closed": close_month(base=base), "outcomes": outcomes(_lag_day(), base=base, **kw)}
+    out = {"closed": close_month(base=base), "outcomes": outcomes(_lag_day(), base=base, **kw)}
+    out["turns"] = _safe(drain_turns, "turn_drain", {}, base=base)
+    return out
 
 
 def _day(s: str) -> date:
@@ -1804,7 +1816,8 @@ def main(argv=None) -> int:
     p.add_argument("--day", type=_day, required=True)
     p.add_argument("--task", required=True)
     p.add_argument("--offline", action="store_true", help="score stored outputs; call no model")
-    sub.add_parser("nightly", help="close every past month, then the outcomes of three days ago")
+    sub.add_parser("nightly", help="close every past month, the outcomes of three days ago, the waiting turns")
+    sub.add_parser("drain-turns", help="record the tool-using turns waiting in pending/")
     p = sub.add_parser("forget", help="remove one item's records (asks for --yes)")
     p.add_argument("--item", required=True, help="case:<id>, conv:<conversation id> or row:<ledger id>")
     p.add_argument("--yes", action="store_true", help="do it; without it, only say what would go")
@@ -1827,6 +1840,8 @@ def main(argv=None) -> int:
             out = outcomes(a.day or _lag_day(), dry_run=a.dry_run)
         elif a.cmd == "nightly":
             out = nightly()
+        elif a.cmd == "drain-turns":
+            out = drain_turns()
         elif a.cmd == "replay":
             if not a.offline:
                 print("item_work: only --offline is built; a replay that calls a model is a later step",
@@ -1843,6 +1858,1062 @@ def main(argv=None) -> int:
     print(json.dumps(out, indent=2, default=str))
     return 0
 
+
+
+# ── tool-using turns ──────────────────────────────────────────────────
+#
+# A `turn` is one tool-using run of a harness: a chat turn in any room or
+# thread, a reply-draft side session, a Home note turn, a cron or plugin
+# lane, an owner-side run with tools, and the on-prem model's turns
+# through the tool gateway (Claude Code is the harness there too). It is a
+# kind of its own, not a `call`: one turn is many model requests and tool
+# runs, its input is the harness's steering plus the prompt code composed,
+# and its output is a transcript, so `replay` and the call statistics keep
+# their meaning and an export picks turns by kind.
+#
+# The source is the event stream an owner process already reads while the
+# turn runs (Claude Code's stream-json, Codex's --json), handed over when
+# it ends (turn_capture). The hand-over is a spool in <store>/pending/,
+# owner-private: the bot hands it to its recorder thread in memory and that
+# thread writes it at once; any other process writes it itself. A drainer
+# records each spool and deletes it: the bot's thread, the nightly job, or
+# `item_work.py drain-turns`. So a turn is recorded after a restart that
+# came between its end and its recording, and nothing on the reply path
+# waits for the store. The steering the harness itself sent (Claude Code's
+# system prompt and tool list) is read from the resident's session file
+# with the resident's own access (resident_io), as untrusted data.
+
+TURN = "turn"
+PENDING = "pending"
+TURN_SESSIONS = "turn-sessions.json"
+TURN_FORMATS = ("claude-stream-json", "codex-json")
+# Raw event bytes one run keeps while it streams; past it only result lines
+# are kept and the rest is counted.
+STREAM_CAP = 16 * 1024 * 1024
+# A spool larger than this is refused when it is read back.
+SPOOL_CAP = 48 * 1024 * 1024
+# A tool result (or any other text in a transcript) is kept whole up to
+# this; past it, its head, the sha256 of the whole and its true size.
+BLOB_CAP = 128 * 1024
+# A tool result at least this long is its own blob, stored once a month.
+RESULT_BLOB_MIN = 4 * 1024
+# A run of the composed prompt's paragraphs at least this long is its own
+# blob: the operating text, guides and skills repeat from turn to turn.
+CHUNK_MIN = 2 * 1024
+CHUNK_MAX = 16 * 1024
+# The resident's session file is used for steering only up to this size.
+SESSION_CAP = 8 * 1024 * 1024
+# A spool that failed this many times is deleted (its failure is noted).
+SPOOL_TRIES = 3
+# With the switch off, a spool this old is deleted unrecorded.
+SPOOL_STALE_S = 86400.0
+DRAIN_EVERY_S = 30.0
+# What stands in for a tool result that read a secrets file or the
+# environment: the result never reaches the store.
+WITHHELD = "<withheld: the call read a secrets file or the environment>"
+# The items a turn's tool calls name (a thread, a row): at most this many.
+TOUCHED_MAX = 20
+
+_SPOOL_NAME = re.compile(r"^([0-9a-f]{6,16}-[0-9a-f]{8})(?:\.(\d))?\.spool$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_TURN_Q: dict = {"queue": None, "thread": None}
+
+
+class Capture:
+    """The raw event lines of one run, up to STREAM_CAP bytes. `meta` and
+    `prompt` are the dispatcher's: what it knows of the run, and the prompt
+    it composed. Adding never raises."""
+
+    def __init__(self, fmt: str, *, cap: int = STREAM_CAP, prompt: str = "", meta: dict | None = None):
+        self.fmt, self.cap = fmt, cap
+        self.prompt = prompt or ""
+        self.meta = dict(meta or {})
+        self.lines: list[str] = []
+        self.bytes = 0
+        self.dropped = 0
+        self.started = time.time()
+
+    def add(self, line) -> None:
+        try:
+            s = line if isinstance(line, str) else str(line)
+            s = s.strip()
+            if not s:
+                return
+            if self.bytes + len(s) <= self.cap or '"result"' in s[:40]:
+                self.lines.append(s)
+                self.bytes += len(s)
+            else:
+                self.dropped += 1
+        except Exception:
+            pass
+
+    @classmethod
+    def of_text(cls, fmt: str, text: str, **kw) -> "Capture":
+        c = cls(fmt, **kw)
+        for line in str(text or "").splitlines():
+            c.add(line)
+        return c
+
+
+def claude_meta(args, extra_env: dict | None = None) -> dict:
+    """What a Claude Code command line says of its run: model, effort, the
+    session (its id, resumed or new, kept on disk or not), whether it runs
+    bare, and whether it runs on the on-prem model through the tool gateway
+    (ANTHROPIC_BASE_URL in its environment). Never an environment value."""
+    a = [str(x) for x in (args or [])]
+
+    def after(flag):
+        try:
+            i = a.index(flag)
+            return a[i + 1] if i + 1 < len(a) else ""
+        except ValueError:
+            return ""
+    resume, new = after("--resume"), after("--session-id")
+    return {"model": after("--model"), "effort": after("--effort"),
+            "session_id": resume or new, "resumed": bool(resume),
+            "persisted": "--no-session-persistence" not in a, "bare": "--bare" in a,
+            "gateway": bool((extra_env or {}).get("ANTHROPIC_BASE_URL"))}
+
+
+def turn_capture(capture: Capture | None, *, harness: str, meta: dict | None = None) -> str:
+    """Hand one finished run to the recorder: in the bot to its recorder
+    thread, in memory; in any other process as a spool file. The frame
+    `about` set in this thread names its task, items and purpose. The spool
+    id, or ''. Never raises, never waits on the store, and does nothing
+    with the switch off."""
+    try:
+        if capture is None or not enabled():
+            return ""
+        frame = _FRAME.get() or {}
+        m = {**capture.meta, **(meta or {})}
+        for k in ("task", "purpose", "template"):
+            if not m.get(k) and frame.get(k):
+                m[k] = frame[k]
+        if "items" not in m and frame.get("items"):
+            m["items"] = list(frame["items"])
+        if frame.get("extra"):
+            m["context"] = {**(frame["extra"] or {}), **(m.get("context") or {})}
+        if not m.get("run_id") and os.environ.get("EA_RUN_ID"):
+            m["run_id"] = os.environ["EA_RUN_ID"][:64]
+        # Decided here, in the process that ran the turn: its environment
+        # (EA_WORK_PURPOSE) is not the drainer's.
+        m["purpose"] = purpose_of(str(m.get("lane") or ""), {"purpose": m.get("purpose")})
+        m.setdefault("started", capture.started)
+        m.setdefault("ended", time.time())
+        now = _now()
+        spool = {"v": 1, "id": _new_id(now), "fmt": capture.fmt, "harness": harness, "meta": m,
+                 "prompt": capture.prompt, "dropped": capture.dropped, "lines": list(capture.lines)}
+        q = _TURN_Q["queue"]
+        t = _TURN_Q["thread"]
+        if q is not None and t is not None and t.is_alive():
+            q.put(spool)
+        else:
+            _spool_write(spool)
+        return spool["id"]
+    except Exception as e:
+        _fail("turn_capture", e)
+        return ""
+
+
+def _spool_bytes(spool: dict) -> bytes:
+    head = {k: v for k, v in spool.items() if k != "lines"}
+    return (json.dumps(head, ensure_ascii=False, default=str) + "\n"
+            + "".join(line + "\n" for line in spool.get("lines") or [])).encode("utf-8")
+
+
+def _spool_write(spool: dict, base: Path | None = None) -> Path:
+    """The spool as <store>/pending/<id>.spool, owner-only: one header line
+    (the dispatcher's facts and the prompt), then the raw event lines."""
+    base = base or root()
+    pdir = _subdir(base, PENDING)
+    path = pdir / f"{spool['id']}.spool"
+    owner_trust.write_owner_file(path, _spool_bytes(spool), mode=0o600)
+    return path
+
+
+def read_spool(path: Path) -> dict:
+    """A spool read back without trusting it: not a link, this process's
+    own single-linked file in its own directory (owner_trust), no larger
+    than SPOOL_CAP, unchanged while it was read, and the shape it must
+    have. Raises ValueError, OwnerTrustError or OSError."""
+    st = owner_trust.check_owner_file(path)
+    if st.st_nlink != 1:
+        raise owner_trust.OwnerTrustError(f"{path} has more than one name")
+    if st.st_size > SPOOL_CAP:
+        raise ValueError(f"the spool is {st.st_size} bytes, over {SPOOL_CAP}")
+    raw = owner_trust.read_owner_file(path)
+    after = os.lstat(path)
+    if len(raw) != st.st_size or (after.st_size, after.st_mtime_ns, after.st_ino) != \
+            (st.st_size, st.st_mtime_ns, st.st_ino):
+        raise ValueError("the spool changed while it was read")
+    head, _, rest = raw.partition(b"\n")
+    spool = json.loads(head)
+    if not isinstance(spool, dict) or spool.get("fmt") not in TURN_FORMATS \
+            or not isinstance(spool.get("meta"), dict) or not isinstance(spool.get("prompt", ""), str):
+        raise ValueError("not a spool")
+    m = _SPOOL_NAME.match(Path(path).name)
+    if not m or spool.get("id") != m.group(1):
+        raise ValueError("the spool's id is not its name")
+    spool["lines"] = [x for x in rest.decode("utf-8", errors="replace").split("\n") if x]
+    return spool
+
+
+# ── the adapters: one per harness's event stream ──────────────────────
+
+class TurnAdapter:
+    """Reads one harness's event lines into the parts of a turn record:
+    `events` (the transcript, in order, as the harness wrote it less what
+    is noise), `calls` (each tool call: id, tool, input, ok, result text,
+    parent), `final`, `usage`, `cost_usd`, `num_turns`, `duration_ms`,
+    `duration_api_ms`, `is_error`, `errors`, `session_id`, `model`,
+    `version`, `init`, `uuids`, `bad_lines`. Input is untrusted data: each
+    line is parsed as JSON and nothing else."""
+    fmt = ""
+    harness = ""
+
+    def parse(self, lines) -> dict:
+        raise NotImplementedError
+
+    @staticmethod
+    def _blank() -> dict:
+        return {"events": [], "calls": [], "final": "", "usage": {}, "cost_usd": None, "num_turns": 0,
+                "duration_ms": None, "duration_api_ms": None, "is_error": False, "errors": [],
+                "session_id": "", "model": "", "version": "", "init": None, "uuids": [], "bad_lines": 0}
+
+    @staticmethod
+    def _load(line):
+        try:
+            ev = json.loads(line)
+        except (ValueError, TypeError):
+            return None
+        return ev if isinstance(ev, dict) else None
+
+
+def _result_text(content) -> str:
+    """A tool result's text: a string, or the text parts of a list."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text") or "") for c in content
+                         if isinstance(c, dict) and c.get("type") == "text")
+    return "" if content is None else str(content)
+
+
+class ClaudeStreamAdapter(TurnAdapter):
+    """Claude Code's `--output-format stream-json --verbose`: a system init
+    line (session id, model, version, tools), assistant lines (text,
+    thinking, tool_use), user lines (tool_result), subagent lines carrying
+    `parent_tool_use_id`, and one or more result lines."""
+    fmt = "claude-stream-json"
+    harness = "claude-code"
+    # Noise for the record: the plan's usage windows, partial deltas.
+    SKIP = frozenset({"rate_limit_event", "stream_event"})
+
+    def parse(self, lines) -> dict:
+        out = self._blank()
+        calls: dict[str, dict] = {}
+        for line in lines or []:
+            ev = self._load(line)
+            if ev is None:
+                out["bad_lines"] += 1
+                continue
+            t = ev.get("type")
+            if t in self.SKIP:
+                continue
+            if ev.get("uuid"):
+                out["uuids"].append(str(ev["uuid"]))
+            if t == "system" and ev.get("subtype") == "init":
+                out["session_id"] = out["session_id"] or str(ev.get("session_id") or "")
+                out["model"] = out["model"] or str(ev.get("model") or "")
+                out["version"] = out["version"] or str(ev.get("claude_code_version") or "")
+                if out["init"] is None:
+                    out["init"] = {k: v for k, v in ev.items() if k not in ("session_id", "uuid")}
+                out["events"].append({"type": "system", "subtype": "init", "steering": "harness"})
+                continue
+            if t == "assistant":
+                msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+                blocks = []
+                for b in msg.get("content") or []:
+                    if not isinstance(b, dict):
+                        continue
+                    b = dict(b)
+                    if b.get("type") in ("thinking", "redacted_thinking"):
+                        sig = b.pop("signature", None) or b.pop("data", None)
+                        if sig:
+                            b["signature_bytes"] = len(str(sig))
+                    if b.get("type") == "tool_use":
+                        calls[str(b.get("id") or "")] = {
+                            "id": str(b.get("id") or ""), "tool": str(b.get("name") or ""),
+                            "input": b.get("input") if isinstance(b.get("input"), dict) else {"value": b.get("input")},
+                            "ok": None, "result": "", "parent": ev.get("parent_tool_use_id") or ""}
+                    blocks.append(b)
+                out["model"] = out["model"] or str(msg.get("model") or "")
+                out["events"].append({
+                    "type": "assistant", "uuid": ev.get("uuid"), "ts": ev.get("timestamp"),
+                    "parent": ev.get("parent_tool_use_id"), "model": msg.get("model"),
+                    "id": msg.get("id"), "stop_reason": msg.get("stop_reason"),
+                    "usage": msg.get("usage"), "content": blocks})
+                continue
+            if t == "user":
+                msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+                content = msg.get("content")
+                blocks = []
+                for b in content if isinstance(content, list) else [{"type": "text", "text": content}]:
+                    if not isinstance(b, dict):
+                        continue
+                    b = dict(b)
+                    if b.get("type") == "tool_result":
+                        c = calls.get(str(b.get("tool_use_id") or ""))
+                        if c is not None:
+                            c["ok"] = not b.get("is_error")
+                            c["result"] = _result_text(b.get("content"))
+                    blocks.append(b)
+                rec = {"type": "user", "uuid": ev.get("uuid"), "ts": ev.get("timestamp"),
+                       "parent": ev.get("parent_tool_use_id"), "content": blocks}
+                tur = ev.get("tool_use_result")
+                if isinstance(tur, dict):
+                    # The harness's own copy of the result: only its small
+                    # facts (sizes, codes); the text the model saw is above.
+                    rec["result_facts"] = {k: (v if not isinstance(v, str) else f"<{len(v)} chars>")
+                                           for k, v in tur.items()
+                                           if isinstance(v, (int, float, bool, str)) or v is None}
+                out["events"].append(rec)
+                continue
+            if t == "result":
+                out["final"] = str(ev.get("result") or "")
+                out["usage"] = ev.get("usage") if isinstance(ev.get("usage"), dict) else out["usage"]
+                for k in ("num_turns", "duration_ms", "duration_api_ms"):
+                    if ev.get(k) is not None:
+                        out[k] = ev.get(k)
+                if ev.get("total_cost_usd") is not None:
+                    out["cost_usd"] = ev.get("total_cost_usd")
+                out["is_error"] = bool(ev.get("is_error"))
+                out["session_id"] = out["session_id"] or str(ev.get("session_id") or "")
+                out["events"].append({k: v for k, v in ev.items() if k not in ("session_id",)})
+                continue
+            out["events"].append(ev)
+        out["calls"] = list(calls.values())
+        return out
+
+
+class CodexJsonAdapter(TurnAdapter):
+    """Codex's `codex exec --json`: thread.started, item.completed for each
+    agent message, reasoning, command, file change, tool call, web search
+    and error, turn.completed with the usage, turn.failed or error."""
+    fmt = "codex-json"
+    harness = "codex"
+
+    def parse(self, lines) -> dict:
+        out = self._blank()
+        usage: dict = {}
+        messages = []
+        for line in lines or []:
+            ev = self._load(line)
+            if ev is None:
+                out["bad_lines"] += 1
+                continue
+            t = ev.get("type")
+            if t == "thread.started":
+                out["session_id"] = str(ev.get("thread_id") or "")
+                continue
+            if t in ("turn.started", "item.started", "item.updated"):
+                continue
+            if t == "turn.completed":
+                out["num_turns"] += 1
+                u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+                for k, v in u.items():
+                    if isinstance(v, (int, float)):
+                        usage[k] = usage.get(k, 0) + v
+                out["events"].append(ev)
+                continue
+            if t in ("turn.failed", "error"):
+                err = ev.get("error") if isinstance(ev.get("error"), dict) else ev
+                out["is_error"] = True
+                out["errors"].append(str(err.get("message") or "the turn failed")[:300])
+                out["events"].append(ev)
+                continue
+            if t != "item.completed":
+                out["events"].append(ev)
+                continue
+            item = dict(ev.get("item") or {})
+            kind = item.get("type")
+            iid = str(item.get("id") or "")
+            if kind == "agent_message":
+                messages.append(str(item.get("text") or ""))
+            elif kind == "command_execution":
+                out["calls"].append({"id": iid, "tool": "Bash", "input": {"command": str(item.get("command") or "")},
+                                     "ok": item.get("exit_code") == 0, "result": str(item.get("aggregated_output") or ""),
+                                     "parent": ""})
+            elif kind == "mcp_tool_call":
+                out["calls"].append({"id": iid, "tool": f"mcp:{item.get('server')}.{item.get('tool')}",
+                                     "input": item.get("arguments") if isinstance(item.get("arguments"), dict)
+                                     else {"value": item.get("arguments")},
+                                     "ok": item.get("status") == "completed" and not item.get("error"),
+                                     "result": json.dumps(item.get("result"), default=str)[:BLOB_CAP]
+                                     if item.get("result") is not None else "", "parent": ""})
+            elif kind == "file_change":
+                out["calls"].append({"id": iid, "tool": "file_change",
+                                     "input": {"paths": [str(c.get("path") or "") for c in item.get("changes") or []
+                                                         if isinstance(c, dict)]},
+                                     "ok": item.get("status") != "failed", "result": "", "parent": ""})
+            elif kind == "web_search":
+                out["calls"].append({"id": iid, "tool": "web_search", "input": {"query": item.get("query")},
+                                     "ok": True, "result": "", "parent": ""})
+            elif kind == "error":
+                out["errors"].append(str(item.get("message") or "")[:300])
+            out["events"].append({"type": "item", "item": item})
+        out["final"] = messages[-1].strip() if messages else ""
+        out["usage"] = usage
+        return out
+
+
+TURN_ADAPTERS = {a.fmt: a for a in (ClaudeStreamAdapter(), CodexJsonAdapter())}
+
+
+# ── secrets files: their contents never reach the store ───────────────
+
+_SECRET_BASENAME = re.compile(
+    r"(?i)^(?:\.env(?:\.[\w.-]+)?|[\w.-]*secrets?[\w.-]*\.(?:env|json|ya?ml|txt|toml|ini)|"
+    r"[\w.-]*credentials?[\w.-]*|\.netrc|\.pgpass|\.git-credentials|id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?|"
+    r"[\w.-]+\.(?:pem|key|p12|pfx|keystore|jks)|[\w.-]*tokens?[\w.-]*\.(?:json|txt|bin|cache|db)|"
+    r"[\w.-]+\.token|[\w.-]*token[_.-]?cache[\w.-]*|auth\.json|cookies?(?:\.[\w]+)?)$")
+_SECRET_DIR = re.compile(r"(?i)(?:^|/)(?:\.ea-private|\.ssh|\.gnupg|\.aws|\.password-store|auth)(?:/|$)")
+_ENV_DUMP = re.compile(r"(?:^|[;&|(]\s*|\bsudo\s+)(?:env|export\s+-p|declare\s+-x|set)\s*(?:$|[;&|)>])"
+                       r"|\bprintenv\b|/proc/(?:self|\d+)/environ")
+_PATHISH = re.compile(r"[^\s'\"`=<>|;&()]+")
+
+
+def reads_secrets(call: dict) -> bool:
+    """True when a tool call reads a secrets file (by name or by folder) or
+    dumps the environment: its result must not be stored."""
+    inp = call.get("input") if isinstance(call.get("input"), dict) else {}
+    texts = [str(v) for k, v in inp.items() if isinstance(v, (str, int, float)) and
+             k in ("command", "file_path", "path", "pattern", "glob", "notebook_path", "value", "url")]
+    texts += [str(p) for p in inp.get("paths") or [] if isinstance(inp.get("paths"), list)]
+    for text in texts:
+        if _ENV_DUMP.search(text):
+            return True
+        for tok in _PATHISH.findall(text):
+            tok = tok.rstrip(",.:")
+            base = tok.rsplit("/", 1)[-1]
+            if base and _SECRET_BASENAME.match(base):
+                return True
+            if "/" in tok and _SECRET_DIR.search(tok):
+                return True
+    return False
+
+
+def _withhold(parsed: dict) -> int:
+    """Each result of a call that reads secrets replaced by WITHHELD, in
+    the calls and in the transcript. The number withheld."""
+    bad = {c["id"] for c in parsed.get("calls") or [] if reads_secrets(c)}
+    if not bad:
+        return 0
+    for c in parsed["calls"]:
+        if c["id"] in bad:
+            c["result"] = WITHHELD
+    for ev in parsed.get("events") or []:
+        if ev.get("type") == "user":
+            for b in ev.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_result" and str(b.get("tool_use_id")) in bad:
+                    b["content"] = WITHHELD
+            if ev.get("result_facts") and any(isinstance(b, dict) and str(b.get("tool_use_id")) in bad
+                                              for b in ev.get("content") or []):
+                ev["result_facts"] = {}
+        elif ev.get("type") == "item":
+            item = ev.get("item") or {}
+            if str(item.get("id")) in bad:
+                for k in ("aggregated_output", "result", "output"):
+                    if k in item:
+                        item[k] = WITHHELD
+    return len(bad)
+
+
+# ── what a turn did, read from its tool calls (code, no model) ────────
+
+_SCRIPT_VERB = re.compile(r"preprocessor/([a-z_][a-z0-9_]*)\.py\s+([a-z][a-z0-9-]*)")
+_DRAFT_VERBS = frozenset({"create-draft", "create-reply", "update-draft", "create-forward", "delete-draft",
+                          "attach-file", "remove-attachment"})
+_DRAFT_SCRIPTS = frozenset({"mail_actions", "gmail_client", "graph_actions"})
+_LEDGER_READS = frozenset({"list", "get", "search", "types", "show", "export", "stats"})
+_STAGED = re.compile(r"(pending-[a-z0-9-]+\.json)")
+_DRAFT_ID = re.compile(r'"(?:draft_id|draftId|id)"\s*:\s*"([A-Za-z0-9+/=_.-]{8,200})"')
+_CONV_ARG = re.compile(r"--conversation-id[= ]['\"]?([A-Za-z0-9+/=_.:-]{6,300})")
+_ROW_ARG = re.compile(r"(?:--ledger-id|ledger\.py\s+[a-z-]+\s+(?:[^|;&]*?\s)?--id)[= ]['\"]?([A-Za-z0-9_.:-]{2,120})")
+
+
+def turn_effects(calls) -> dict:
+    """What a turn did as far as its tool calls show: each EA script and
+    verb it ran (with the call's success), the drafts it made or changed,
+    the ledger verbs that write, the cards it staged (pending-*.json), the
+    files it wrote, the subagents and web tools it used."""
+    out: dict = {"scripts": [], "drafts": [], "ledger": [], "cards": [], "writes": [], "subagents": [],
+                 "web": []}
+    for c in calls or []:
+        tool = str(c.get("tool") or "")
+        inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        ok = c.get("ok")
+        if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit", "file_change"):
+            paths = [str(inp.get("file_path") or inp.get("notebook_path") or "")] + \
+                [str(p) for p in inp.get("paths") or []]
+            for p in (p for p in paths if p):
+                base = p.rsplit("/", 1)[-1]
+                out["writes"].append(base)
+                if _STAGED.fullmatch(base):
+                    out["cards"].append(base)
+        elif tool in ("Agent", "Task"):
+            out["subagents"].append(str(inp.get("subagent_type") or "general"))
+        elif tool in ("WebFetch", "WebSearch", "web_search"):
+            out["web"].append(tool)
+        cmd = str(inp.get("command") or "")
+        if not cmd:
+            continue
+        for script, verb in _SCRIPT_VERB.findall(cmd):
+            out["scripts"].append([script, verb, ok])
+            if script in _DRAFT_SCRIPTS and verb in _DRAFT_VERBS:
+                d = {"script": script, "verb": verb, "ok": ok}
+                m = _DRAFT_ID.search(str(c.get("result") or ""))
+                if m and verb != "delete-draft":
+                    d["id"] = m.group(1)
+                out["drafts"].append(d)
+            elif script == "ledger" and verb not in _LEDGER_READS:
+                out["ledger"].append({"verb": verb, "ok": ok})
+        if (">" in cmd or "tee " in cmd) and _STAGED.search(cmd):
+            out["cards"] += _STAGED.findall(cmd)
+    for k in ("scripts", "drafts", "ledger"):
+        out[k] = out[k][:80]
+    for k in ("cards", "writes", "subagents", "web"):
+        out[k] = list(dict.fromkeys(out[k]))[:40]
+    return {k: v for k, v in out.items() if v}
+
+
+def touched_items(calls) -> list[dict]:
+    """The threads and rows a turn's tool calls name (`--conversation-id`,
+    `--ledger-id`, a ledger verb's `--id`), as item descriptors marked
+    `via: tool`, so forget finds the turn by them. A command that names a
+    thread and rows together names one item."""
+    found: dict[str, dict] = {}
+    for c in calls or []:
+        inp = c.get("input") if isinstance(c.get("input"), dict) else {}
+        cmd = str(inp.get("command") or "")
+        convs = list(dict.fromkeys(_CONV_ARG.findall(cmd)))
+        rows = list(dict.fromkeys(_ROW_ARG.findall(cmd)))
+        if not convs and not rows:
+            continue
+        pairs = [(conv, rows) for conv in convs] if convs else [("", [r]) for r in rows]
+        for conv, rs in pairs:
+            d = item(rows=rs, conv=conv, via="tool")
+            have = found.get(d["key"])
+            if have is None:
+                found[d["key"]] = d
+            else:
+                have["rows"] = list(dict.fromkeys(have["rows"] + d["rows"]))
+    return list(found.values())[:TOUCHED_MAX]
+
+
+# ── the steering the harness sent, from the resident's session file ───
+
+def _claude_home() -> str:
+    try:
+        import pwd
+        return pwd.getpwnam("ea-bot").pw_dir
+    except (KeyError, ImportError):
+        return "/home/ea-bot"
+
+
+def session_file_path(session_id: str, cwd: str, home: str | None = None) -> Path | None:
+    """Claude Code's transcript of a session in the resident's home: the
+    folder named after the working directory (every character outside
+    [A-Za-z0-9] a '-'), the file named after the session id. None when the
+    id is not a UUID or there is no working directory."""
+    if not _UUID.match(str(session_id or "")) or not cwd:
+        return None
+    folder = re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+    return Path(home or _claude_home()) / ".claude" / "projects" / folder / f"{session_id}.jsonl"
+
+
+def session_steering(path: Path | None, uuids, *, reader=None) -> tuple[list[tuple[str, object]], str]:
+    """The harness's own steering for one turn, from its session file read
+    with the resident's access (resident_io.read_bytes: the final name is
+    never followed, only a single-linked regular file is read): the system
+    prompt and tool list of each request shape the turn's requests used
+    (`api-request-shape` lines, which recent Claude Code versions write),
+    and the context the harness attached in the turn (`attachment` lines).
+    The turn is found by the uuids its stream carried; a torn last line is
+    left out; a file over SESSION_CAP, missing, or without the turn gives
+    nothing. ([(name, value)], what happened)."""
+    if path is None:
+        return [], "no session file"
+    uuids = [u for u in uuids or [] if u]
+    if not uuids:
+        return [], "no turn in the stream"
+    if reader is None:
+        import resident_io
+        reader = resident_io.read_bytes
+    data = reader(str(path))
+    if data is None:
+        return [], "unread"
+    if len(data) > SESSION_CAP:
+        return [], f"over {SESSION_CAP} bytes; not used"
+    body = bytes(data)
+    if not body.endswith(b"\n"):
+        body = body[:body.rfind(b"\n") + 1]     # the last line is being written
+    rows = []
+    for raw in body.split(b"\n"):
+        if not raw:
+            continue
+        try:
+            d = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(d, dict):
+            rows.append(d)
+    pos = {str(d.get("uuid")): i for i, d in enumerate(rows) if d.get("uuid")}
+    hits = [pos[u] for u in uuids if u in pos]
+    if not hits:
+        return [], "the turn is not in the session file"
+    start, end = min(hits), max(hits)
+    for i in range(start - 1, -1, -1):
+        d = rows[i]
+        if d.get("type") == "user" and not any(
+                isinstance(b, dict) and b.get("type") == "tool_result"
+                for b in ((d.get("message") or {}).get("content") or [] if isinstance(d.get("message"), dict)
+                          and isinstance((d.get("message") or {}).get("content"), list) else [])):
+            start = i
+            break
+    shapes = {str(d.get("shapeHash")): d.get("shape") for d in rows[:end + 1]
+              if d.get("type") == "api-request-shape" and isinstance(d.get("shape"), dict)}
+    used = list(dict.fromkeys(str(d.get("shapeHash")) for d in rows[start:end + 1]
+                              if d.get("type") in ("api-request", "api-request-shape") and d.get("shapeHash")))
+    out: list[tuple[str, object]] = []
+    for h in used:
+        shape = shapes.get(h) or {}
+        for part in ("system", "tools"):
+            if shape.get(part) is not None:
+                out.append((part, shape[part]))
+    for d in rows[start:end + 1]:
+        if d.get("type") == "attachment" and d.get("attachment") is not None and not d.get("isSidechain"):
+            out.append(("attachment", d["attachment"]))
+    return out, "read"
+
+
+def operating_file(tree_run: bool, *, bare: bool = False, tree: Path | None = None) -> tuple[str, str] | None:
+    """(name, text) of the operating file a Claude Code run in the deployed
+    tree loads by itself (CLAUDE.md), read from this process's own code
+    tree, which is the same commit; None for a bare run or a run elsewhere
+    (a lane directory, the resident's home), whose prompt carries its
+    rules and is kept whole."""
+    if bare or not tree_run:
+        return None
+    tree = tree or Path(__file__).resolve().parent.parent
+    try:
+        return "operating file", (tree / "CLAUDE.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+# ── recording ─────────────────────────────────────────────────────────
+
+def prompt_chunks(text: str) -> list[str]:
+    """`text` cut into runs of whole paragraphs, the cuts chosen by each
+    paragraph's own content, so a block that repeats cuts the same way
+    wherever it sits. Joined, they give back `text`."""
+    if not text:
+        return []
+    parts = re.split(r"(\n{2,})", text)
+    units = [parts[i] + (parts[i + 1] if i + 1 < len(parts) else "") for i in range(0, len(parts), 2)]
+    out, cur, size = [], [], 0
+    for u in units:
+        cur.append(u)
+        size += len(u)
+        if (hashlib.sha256(u.encode("utf-8", "replace")).digest()[0] & 3) == 0 or size >= CHUNK_MAX:
+            out.append("".join(cur))
+            cur, size = [], 0
+    if cur:
+        out.append("".join(cur))
+    return [c for c in out if c]
+
+
+class _Parts:
+    """The blobs one turn record puts in its month: each stored once by the
+    hash of its scrubbed text, and listed in the record's `blobs`."""
+
+    def __init__(self, mdir: Path):
+        self.mdir = mdir
+        self.shas: list[str] = []
+
+    def put(self, value) -> tuple[str, int]:
+        raw = _canon(value)
+        sha = _put_blob(self.mdir, raw)
+        if sha not in self.shas:
+            self.shas.append(sha)
+        return sha, len(raw)
+
+    def text(self, text: str, cap: int = BLOB_CAP) -> dict:
+        """A long text as a blob: its head up to `cap`, with the sha256 and
+        size of the whole."""
+        whole = text.encode("utf-8", "replace")
+        head = text if len(whole) <= cap else whole[:cap].decode("utf-8", "ignore")
+        sha, _n = self.put(head)
+        ref = {"blob": sha, "bytes": len(whole)}
+        if len(whole) > cap:
+            ref.update(kept=len(head.encode("utf-8")), sha256=hashlib.sha256(whole).hexdigest())
+        return ref
+
+
+def _cap_strings(obj, counts: dict):
+    """Every string longer than BLOB_CAP cut to its head with a note of its
+    true size and hash."""
+    if isinstance(obj, str):
+        raw = obj.encode("utf-8", "replace")
+        if len(raw) <= BLOB_CAP:
+            return obj
+        counts["cut"] = counts.get("cut", 0) + 1
+        counts["bytes_cut"] = counts.get("bytes_cut", 0) + len(raw) - BLOB_CAP
+        return raw[:BLOB_CAP].decode("utf-8", "ignore") + \
+            f"\n[cut: {len(raw)} bytes in all, sha256 {hashlib.sha256(raw).hexdigest()}]"
+    if isinstance(obj, dict):
+        return {k: _cap_strings(v, counts) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_cap_strings(v, counts) for v in obj]
+    return obj
+
+
+def _blob_results(events, parts: _Parts, counts: dict):
+    """Each long tool result in the transcript as its own blob (capped), in
+    place: Claude's tool_result content, Codex's command output."""
+    def move(text):
+        n = len(text.encode("utf-8", "replace"))
+        if n < RESULT_BLOB_MIN:
+            return text
+        ref = parts.text(text)
+        counts["result_blobs"] = counts.get("result_blobs", 0) + 1
+        if ref.get("kept"):
+            counts["cut"] = counts.get("cut", 0) + 1
+            counts["bytes_cut"] = counts.get("bytes_cut", 0) + ref["bytes"] - ref["kept"]
+        return ref
+    for ev in events:
+        if ev.get("type") == "user":
+            for b in ev.get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    c = b.get("content")
+                    if isinstance(c, str):
+                        b["content"] = move(c)
+                    elif isinstance(c, list):
+                        for part in c:
+                            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                                part["text"] = move(part["text"])
+        elif ev.get("type") == "item":
+            item = ev.get("item") or {}
+            for k in ("aggregated_output", "result"):
+                if isinstance(item.get(k), str):
+                    item[k] = move(item[k])
+
+
+def _place(base: Path, session_id: str, *, persisted: bool) -> int | None:
+    """The turn's place among the recorded turns of its session (0 for the
+    first), counted in <store>/turn-sessions.json; None for no session."""
+    if not session_id or not persisted:
+        return None
+    path = base / TURN_SESSIONS
+    try:
+        seen = json.loads(owner_trust.read_owner_file(path))
+        seen = seen if isinstance(seen, dict) else {}
+    except FileNotFoundError:
+        seen = {}
+    except (ValueError, OSError, owner_trust.OwnerTrustError):
+        seen = {}
+    n = int(seen.get(session_id) or 0)
+    seen[session_id] = n + 1
+    owner_trust.write_owner_file(path, json.dumps(seen, separators=(",", ":")).encode(), mode=0o600)
+    return n
+
+
+def _iso_ts(t) -> str:
+    try:
+        return _iso(datetime.fromtimestamp(float(t), timezone.utc))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def record_turn(spool: dict, *, base: Path | None = None, reader=None, tree: Path | None = None,
+                home: str | None = None) -> str:
+    """One `turn` record from a spool: the transcript (scrubbed, secrets
+    files' results withheld, long tool results as capped blobs), the
+    prompt as code built it (paragraph runs stored once by hash), the
+    steering (the harness's tools and settings, the operating file, the
+    system prompt and tool list from the session file, each stored once by
+    hash), what the turn did, and the dispatcher's facts. The record id
+    (the spool's). Raises."""
+    base = base or root()
+    adapter = TURN_ADAPTERS[spool["fmt"]]
+    meta = dict(spool.get("meta") or {})
+    parsed = adapter.parse(spool.get("lines") or [])
+    withheld = _withhold(parsed)
+    gateway = bool(meta.get("gateway"))
+    where = "local" if gateway or meta.get("where") == "local" else "hosted"
+    session_id = str(meta.get("session_id") or parsed["session_id"] or "")
+    persisted = bool(meta.get("persisted", True))
+    steering: list[tuple[str, object]] = []
+    if parsed.get("init"):
+        steering.append(("harness", parsed["init"]))
+    # The folder Claude Code names after its own working directory, as its
+    # init line reports it; the dispatcher's, when the stream had no init.
+    cwd = str((parsed.get("init") or {}).get("cwd") or meta.get("cwd") or "")
+    if adapter.harness == "claude-code":
+        op = operating_file(bool(meta.get("tree_run")), bare=bool(meta.get("bare")), tree=tree)
+        if op:
+            steering.append(op)
+    note = ""
+    if adapter.harness == "claude-code" and persisted and meta.get("session_file", True):
+        try:
+            found, note = session_steering(session_file_path(session_id, cwd, home),
+                                           parsed["uuids"], reader=reader)
+            steering += found
+        except Exception as e:
+            note = f"unread ({type(e).__name__})"
+    # Scrub first: every hash and every cap is of scrubbed text.
+    events = scrub(parsed["events"])
+    calls = scrub(parsed["calls"])
+    prompt = scrub_text(spool.get("prompt") or "")
+    steering = [(name, scrub(value)) for name, value in steering]
+    u = parsed.get("usage") or {}
+    now = datetime.fromtimestamp(float(meta.get("ended") or time.time()), timezone.utc)
+    counts = {"events": len(events), "tool_calls": len(calls), "withheld": withheld,
+              "bad_lines": parsed["bad_lines"], "dropped_lines": int(spool.get("dropped") or 0)}
+    items = [d for d in meta.get("items") or [] if isinstance(d, dict)]
+    known = {d.get("key") for d in items}
+    items += [d for d in touched_items(calls) if d.get("key") not in known]
+    rid = str(spool.get("id") or _new_id(now))
+    with _store_lock(base, False, BUSY_WAIT_S):
+        mdir = _subdir(base, _month_of(now))
+        if _closed(mdir):
+            mdir = _subdir(base, _month_of(_now()))
+            if _closed(mdir):
+                raise RuntimeError("the month is closed")
+        parts = _Parts(mdir)
+        steer = []
+        for name, value in steering:
+            sha, n = parts.put(value)
+            steer.append({"name": name, "sha": sha, "bytes": n})
+        rope = []
+        for chunk in prompt_chunks(prompt):
+            if len(chunk) >= CHUNK_MIN:
+                sha, n = parts.put(chunk)
+                rope.append({"h": sha, "n": n})
+            else:
+                rope.append({"t": chunk})
+        _blob_results(events, parts, counts)
+        events = _cap_strings(events, counts)
+        prompt_sha, prompt_n = parts.put(rope)
+        transcript_sha, transcript_n = parts.put(events)
+        rec = {
+            "kind": TURN, "id": rid, "task": str(meta.get("task") or "chat"),
+            "lane": str(meta.get("lane") or ""), "room": str(meta.get("room") or ""),
+            "harness": adapter.harness, "via_gateway": gateway,
+            "harness_version": parsed.get("version") or "", "format": adapter.fmt,
+            "model": str(meta.get("model") or parsed.get("model") or ""),
+            "model_reported": str(parsed.get("model") or ""), "effort": str(meta.get("effort") or ""),
+            "where": where, "export": "local" if where == "local" else "as-sent",
+            "session": {"id": session_id, "resumed": bool(meta.get("resumed")), "persisted": persisted,
+                        "place": _place(base, session_id, persisted=persisted)},
+            "run_id": str(meta.get("run_id") or "")[:64],
+            "purpose": meta.get("purpose") if meta.get("purpose") in PURPOSES else "work",
+            "items": items, "started": _iso_ts(meta.get("started")),
+            "latency_ms": int(max(0.0, float(meta.get("ended") or 0) - float(meta.get("started") or 0)) * 1000)
+            if meta.get("started") and meta.get("ended") else None,
+            "duration_ms": parsed.get("duration_ms"), "duration_api_ms": parsed.get("duration_api_ms"),
+            "num_turns": parsed.get("num_turns"),
+            "tokens": {"in": u.get("input_tokens") or u.get("prompt_tokens"),
+                       "out": u.get("output_tokens") or u.get("completion_tokens"),
+                       "cache_read": u.get("cache_read_input_tokens") or u.get("cached_input_tokens"),
+                       "cache_write": u.get("cache_creation_input_tokens")},
+            "cost_usd": parsed.get("cost_usd"),
+            "exit": {"rc": meta.get("rc"), "ok": bool(meta.get("ok", not parsed.get("is_error"))),
+                     "timed_out": bool(meta.get("timed_out")), "cancelled": bool(meta.get("cancelled")),
+                     "error": str(meta.get("error") or "; ".join(parsed.get("errors") or []))[:300]},
+            "steering": steer, "input": prompt_sha, "prompt_bytes": len(prompt.encode("utf-8", "replace")),
+            "output": transcript_sha, "reply_bytes": len(parsed.get("final") or ""),
+            "effects": turn_effects(calls), "counts": counts, "blobs": parts.shas,
+        }
+        if note:
+            rec["steering_note"] = note
+        for k in ("context", "template", "label"):
+            if meta.get(k):
+                rec[k] = meta[k]
+        out = {"v": SCHEMA, "id": rid, "ts": _iso(now)}
+        out.update({k: v for k, v in rec.items() if k != "id"})
+        line = _canon(scrub(out)) + b"\n"
+        fd = _open_append(mdir / RECORDS)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            _write_all(fd, line)
+        finally:
+            os.close(fd)
+    COUNTS["written"] += 1
+    return rid
+
+
+def _recorded(base: Path, rid: str) -> bool:
+    try:
+        return bool(_query(base, "SELECT 1 FROM records WHERE id = ?", (rid,)))
+    except Exception:
+        return False
+
+
+def drain_turns(*, base: Path | None = None, limit: int = 500, reader=None, tree: Path | None = None,
+                home: str | None = None) -> dict:
+    """Record the spools in <store>/pending/, oldest first, and delete each
+    once its record is written; one drainer at a time (a lock in the
+    folder). A spool whose turn is already in the store is deleted (a
+    drain that stopped between the write and the delete). A spool that
+    cannot be read back is deleted with its failure noted; one that fails
+    to record is tried SPOOL_TRIES times, then deleted. With the switch
+    off nothing is recorded and a spool older than a day is deleted.
+    Counts of what happened."""
+    out = {"recorded": 0, "skipped": 0, "failed": 0, "deleted": 0, "left": 0, "busy": False}
+    if not _owner():
+        raise owner_trust.OwnerTrustError("only an owner process drains the work record")
+    base = base or root()
+    pdir = base / PENDING
+    if not pdir.is_dir():
+        return out
+    owner_trust.check_owner_dir(pdir)
+    fd = os.open(pdir / ".drain.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            out["busy"] = True
+            return out
+        names = sorted(n for n in os.listdir(pdir) if _SPOOL_NAME.match(n))
+        if not names:
+            return out
+        on = enabled()
+        if on:
+            try:
+                sync(base)
+            except Exception:
+                pass
+        for name in names[:limit]:
+            path = pdir / name
+            m = _SPOOL_NAME.match(name)
+            rid, tries = m.group(1), int(m.group(2) or 0)
+            if not on:
+                try:
+                    if time.time() - os.lstat(path).st_mtime > SPOOL_STALE_S:
+                        os.unlink(path)
+                        out["deleted"] += 1
+                    else:
+                        out["left"] += 1
+                except OSError:
+                    pass
+                continue
+            try:
+                spool = read_spool(path)
+            except Exception as e:
+                _fail("turn_spool_read", e)
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                out["failed"] += 1
+                out["deleted"] += 1
+                continue
+            if _recorded(base, rid):
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                out["skipped"] += 1
+                continue
+            try:
+                record_turn(spool, base=base, reader=reader, tree=tree, home=home)
+            except BlockingIOError:
+                COUNTS["busy"] += 1
+                out["busy"] = True
+                break
+            except Exception as e:
+                _fail("turn_record", e)
+                out["failed"] += 1
+                with contextlib.suppress(OSError):
+                    if tries + 1 >= SPOOL_TRIES:
+                        os.unlink(path)
+                        out["deleted"] += 1
+                    else:
+                        os.replace(path, pdir / f"{rid}.{tries + 1}.spool")
+                continue
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            out["recorded"] += 1
+        return out
+    finally:
+        os.close(fd)
+
+
+def start_turn_worker() -> bool:
+    """The bot's recorder thread: each turn handed over (turn_capture) is
+    written as a spool at once, then every spool is recorded, the ones
+    other processes left too; with nothing handed over it drains every
+    DRAIN_EVERY_S. Started once; True when it runs. Never raises."""
+    try:
+        import queue
+        import threading
+        t = _TURN_Q["thread"]
+        if t is not None and t.is_alive():
+            return True
+        q = queue.Queue()
+        t = threading.Thread(target=_turn_worker, args=(q,), name="work-record-turns", daemon=True)
+        _TURN_Q.update(queue=q, thread=t)
+        t.start()
+        return True
+    except Exception as e:
+        _fail("turn_worker", e)
+        return False
+
+
+def _turn_worker(q) -> None:
+    import queue
+    while True:
+        try:
+            batch = []
+            try:
+                batch.append(q.get(timeout=DRAIN_EVERY_S))
+            except queue.Empty:
+                pass
+            while True:
+                try:
+                    batch.append(q.get_nowait())
+                except queue.Empty:
+                    break
+            for spool in batch:
+                _safe(_spool_write, "turn_spool", None, spool)
+            if batch or enabled():
+                _safe(drain_turns, "turn_drain", {})
+        except Exception as e:
+            _fail("turn_worker", e)
+            time.sleep(1.0)
+
+
+def turn_parts(rec: dict, base: Path | None = None) -> dict:
+    """A turn record read back whole: {"prompt": the composed prompt,
+    "transcript": the events with each result blob's text in place,
+    "steering": {name: [values]}}. For an export or a check; the owner's."""
+    base = base or root()
+    month = rec.get("_month") or str(rec.get("ts") or "")[:7]
+    rope = blob(month, rec.get("input") or "", base) or []
+    prompt = "".join(p["t"] if "t" in p else (blob(month, p.get("h") or "", base) or "")
+                     for p in rope if isinstance(p, dict))
+
+    def fill(obj):
+        if isinstance(obj, dict):
+            if set(obj) >= {"blob", "bytes"} and isinstance(obj.get("blob"), str):
+                return blob(month, obj["blob"], base)
+            return {k: fill(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [fill(v) for v in obj]
+        return obj
+    steering: dict = {}
+    for s in rec.get("steering") or []:
+        steering.setdefault(s.get("name") or "", []).append(blob(month, s.get("sha") or "", base))
+    return {"prompt": prompt, "transcript": fill(blob(month, rec.get("output") or "", base) or []),
+            "steering": steering}
 
 if __name__ == "__main__":
     raise SystemExit(main())

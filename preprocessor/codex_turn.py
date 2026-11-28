@@ -436,6 +436,27 @@ def _shape(res: dict, thread_id: str, mode: str, staged: dict | None = None) -> 
             "staged": staged or {}, "files": res.get("files") or []}
 
 
+def _work_record(res: dict, sent: str, *, started: float, run_id: str, live: bool, lane: str,
+                 model: str) -> None:
+    """The turn for the work record (item_work.turn_capture): the prompt
+    Codex got and its event stream. A live turn is work; a ghost turn is
+    evaluation. Never raises."""
+    try:
+        import item_work
+        if not item_work.enabled() or not isinstance(res, dict):
+            return
+        cap = item_work.Capture.of_text("codex-json", str(res.get("stream") or ""), prompt=sent)
+        cap.started = started
+        item_work.turn_capture(cap, harness="codex", meta={
+            "lane": f"chat:{lane}" if lane else "chat", "room": lane, "model": model, "run_id": run_id,
+            "purpose": "" if live else "evaluation", "persisted": True, "session_file": False,
+            "rc": res.get("exit_code"), "ok": not res.get("harness_error"),
+            "timed_out": "timed out" in str(res.get("harness_error") or ""),
+            "error": str(res.get("harness_error") or "")[:200]})
+    except Exception:
+        pass
+
+
 def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_prompt: str = "",
              lane: str = "", model: str = "", timeout: int | None = None, codex_run=None,
              scratch_runner=None, clear_runner=None, on_event=None, persist: bool = True,
@@ -500,8 +521,11 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         extra["summarize"] = summarize
     if live:
         extra["search"] = True
-    res = runner(wrap(text), cwd=root, sandbox="workspace-write", add_dirs=add_dirs, tmp_dir=tmp_dir, model=model,
+    sent = wrap(text)
+    started = time.time()
+    res = runner(sent, cwd=root, sandbox="workspace-write", add_dirs=add_dirs, tmp_dir=tmp_dir, model=model,
                  timeout=timeout, prefix=prefix, last_message_dir=last_dir, ephemeral=False, resume="", **extra)
+    _work_record(res, sent, started=started, run_id=run_id, live=live, lane=lane, model=model)
     tid = res.get("thread_id") or ""
     if tid and persist and not res.get("harness_error"):
         remember_thread(thread_key, mode, tid, root)
