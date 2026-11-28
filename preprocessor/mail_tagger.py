@@ -473,7 +473,7 @@ def ask_hosted(prompt: str, model: str) -> tuple[dict, dict] | None:
     mail text, which stays in the owner's processes); None when it gave no
     answer, and Claude tags instead."""
     import hosted_text
-    r = hosted_text.call(model, prompt, timeout=MODEL_TIMEOUT_S, as_owner=True)
+    r = hosted_text.call(model, prompt, task="tagging", timeout=MODEL_TIMEOUT_S, as_owner=True)
     if r.get("rc") or not r.get("text"):
         print(f"mail_tagger: {model} did not answer ({r.get('stderr')}); Claude tags", file=sys.stderr)
         return None

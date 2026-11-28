@@ -55,7 +55,9 @@ script's: mail_mediation's shim exits 3 when the owner-side mediator does
 not answer in time, and the caller treats it as a fallback too.
 
 Store: <private_dir>/remote-llm/draft-writer.jsonl, one record per call
-that reaches the writer. Each brief sent to the endpoint is also recorded
+that reaches the writer. With the work record on (item_work.py), the
+calls carry the thread as their item and code's verdict on the body is
+recorded beside them. Each brief sent to the endpoint is also recorded
 in the owner-private outbound log (outbound_log.py: size, hash, first 200
 characters, size of the whole request), which the daily outbound review
 counts. `recent_bodies(since)` reads the bodies back, so
@@ -84,6 +86,7 @@ if __name__ == "__main__":
     _retry_policy.set_graph_lane(_retry_policy.INTERACTIVE, only_if_unset=True)
 
 import draft_ab  # noqa: E402
+import item_work  # noqa: E402
 import outbound_log  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
@@ -525,12 +528,15 @@ def write(to: str, brief: str, out: str, *, conversation_id: str = "", draft_id:
            "recipient_domain": to.rsplit("@", 1)[-1],
            "conversation_id": conversation_id, "draft_id": draft_id,
            "brief": brief[:20000]}
+    frame: dict = {"calls": []}
     try:
         with _budget(budget):
             if graph is None and (conversation_id or draft_id):
                 import graph_client as graph
-            body, meta = _compose_and_write(brief, to, conversation_id, draft_id, rec,
-                                            graph=graph, chat=chat, t0=t0, budget=budget)
+            with item_work.about(task="draft", items=_work_items(conversation_id),
+                                 draft_id=draft_id) as frame:
+                body, meta = _compose_and_write(brief, to, conversation_id, draft_id, rec,
+                                                graph=graph, chat=chat, t0=t0, budget=budget)
     except _Late:
         body, meta = "", {"reason": f"late: no body within {int(budget)} seconds",
                           "kind": "timeout"}
@@ -562,7 +568,31 @@ def write(to: str, brief: str, out: str, *, conversation_id: str = "", draft_id:
         remote_llm.append(STORE, rec)
     except OSError as e:
         print(f"email_writer: record not written: {e}", file=sys.stderr)
+    _work_verdict(rec, frame)
     return answer, code
+
+
+def _work_items(conversation_id: str) -> list[dict]:
+    return [item_work.item(conv=conversation_id)] if conversation_id else []
+
+
+def _work_verdict(rec: dict, frame: dict) -> None:
+    """What code did with the writer's answer, in the work record: kept
+    (the body went to --out as written), rewritten (dashes fixed, a KNOW
+    line revised or cut), or refused (a fallback, with its reason)."""
+    try:
+        if not item_work.enabled():
+            return
+        ok = rec.get("status") == "ok"
+        changed = bool(rec.get("dashes_fixed") or rec.get("know_leaks") or rec.get("know_fix"))
+        d = item_work.item(conv=rec.get("conversation_id") or "")
+        item_work.verdict([{"key": d["key"], "verdict": "refused" if not ok else "rewritten" if changed else "kept",
+                            "why": rec.get("reason") or ("dashes fixed or a KNOW line cut" if changed else ""),
+                            "need": rec.get("need") or "", "draft_id": rec.get("draft_id") or ""}],
+                          calls=(frame or {}).get("calls") or [], items=[d] if d["key"] else [],
+                          task="draft", what="email body")
+    except Exception:
+        pass
 
 
 def recent_bodies(since_iso: str) -> list[dict]:

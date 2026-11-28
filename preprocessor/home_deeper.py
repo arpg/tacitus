@@ -62,6 +62,8 @@ the first PREWARM_TOP items of "Left for you" only where the call runs on
 the owner's own model, never on a hosted plan. Each job is one line in
 <private_dir>/remote-llm/home-deeper.jsonl (no content: the route, the
 model, the time, the tokens, what code refused); `usage` prints the day.
+With the work record on (item_work.py), each call also carries its item
+(row, thread, keep level) and code's verdict on the answer is recorded.
 
 The hook (docs/webchat.md, Home): home_items calls state(), start() and
 step(); Home.tick calls prewarm(); mail_privacy.tick calls refresh();
@@ -1198,7 +1200,9 @@ def write_one(row: dict, *, now: float, level: str | None = None, order: list[st
     if not order:
         return {"ok": False, "via": "", "calls": 0, "note": NOTE_KEPT_NO_LOCAL, "level": level,
                 "seconds": 0.0, "usage": {}, "unchecked": 0, "rejected": []}
-    res = run_model(prep["prompt"], order)
+    work = _work_item(row, item, level)
+    with _work_about(work) as frame:
+        res = run_model(prep["prompt"], order)
     out = {"ok": False, "via": res["via"], "model": res["model"], "usage": res["usage"], "calls": res["calls"],
            "note": res["note"], "level": level, "unchecked": 0, "rejected": [], "tries": res["tries"],
            "prompt_chars": len(prep["prompt"])}
@@ -1207,6 +1211,7 @@ def write_one(row: dict, *, now: float, level: str | None = None, order: list[st
         today = datetime.fromtimestamp(now, zone).date()
         got = check_answer(obj, prep["packet"], allowed=prep["allowed"], today=today, due=prep["due"],
                            cand=prep["cand"]) if obj else None
+        _work_verdict(work, got, frame)
         if got and got["ok"]:
             (store or Store()).put(str(row.get("id")), {
                 "version": row_version(row), "by": res["via"], "at": time.time(), "level": level,
@@ -1385,8 +1390,14 @@ def hosted_pass(items: list[dict], *, briefing: dict | None = None, rows: list[d
         return out
     store = store or Store()
     answered: dict[str, dict] = {}
+    works = {lid: _work_item(by_id[lid], None, preps[lid]["level"]) for lid in preps}
+    frames: dict[str, list] = {}
     for batch in _batches([preps[lid]["packet"] for lid in preps], HOSTED_PROMPT_MAX):
-        r = (call or HOSTED_BATCH)(hosted_prompt(batch))
+        lids = [str((p.get("item") or {}).get("ref") or "")[5:] for p in batch]
+        with _work_about([works[x] for x in lids if x in works]) as frame:
+            r = (call or HOSTED_BATCH)(hosted_prompt(batch))
+        for x in lids:
+            frames[x] = frame["calls"]
         out["calls"] += 0 if r.get("reason") == "limit" and not r.get("usage") else 1
         u = r.get("usage") or {}
         out["tokens_in"] += int(u.get("in") or 0)
@@ -1406,6 +1417,7 @@ def hosted_pass(items: list[dict], *, briefing: dict | None = None, rows: list[d
             continue
         got = check_answer(a, prep["packet"], allowed=prep["allowed"], today=today, due=prep["due"],
                            cand=prep["cand"])
+        _work_verdict(works.get(lid), got, {"calls": frames.get(lid) or []})
         if not got["ok"]:
             out["refused"] += 1
             continue
@@ -1907,7 +1919,9 @@ def _work(j: Jobs, ref: str, item: dict, row: dict | None, sig: str, *, prewarm:
         return
     if prewarm:
         order = ["local"]
-    res = run_model(prep["prompt"], order)
+    work = _work_item(row, item, level)
+    with _work_about(work) as frame:
+        res = run_model(prep["prompt"], order)
     j._count(calls=res["calls"], **{res["via"] or "failed": 1}, **({"prewarm": 1} if prewarm else {}))
     rec.update(via=res["via"], model=res["model"], tries=res["tries"], usage=res["usage"])
     if not res["ok"]:
@@ -1920,6 +1934,7 @@ def _work(j: Jobs, ref: str, item: dict, row: dict | None, sig: str, *, prewarm:
     got = check_answer(obj, prep["packet"], allowed=prep["allowed"], today=today, due=prep["due"],
                        cand=prep["cand"]) if obj else {"ok": False, "text": "", "steps": [],
                                                        "unchecked": 0, "rejected": []}
+    _work_verdict(work, got if obj else None, frame)
     rec.update(unchecked=got["unchecked"], rejected=got["rejected"], steps=[s["kind"] for s in got["steps"]],
                seconds=round(time.monotonic() - t0, 1))
     if not got["ok"]:
@@ -1959,6 +1974,52 @@ def _work_row(j: Jobs, ref: str, item: dict, row: dict, sig: str, *, prewarm: bo
     else:
         j._put(ref, {"ref": ref, "sig": sig, "state": "failed", "note": got.get("note") or NOTE_FAILED,
                      "at": j.clock()})
+
+
+# ── the work record (item_work.py) ───────────────────────────────────
+# Each briefing call is about its item: the row, its thread, its keep
+# level; the packet holds records, never mail text, so the view is
+# `summary` at every level. Code's check of the answer is the verdict.
+
+def _work_item(row: dict | None, item: dict | None, level: str) -> dict:
+    try:
+        lid = str((row or {}).get("id") or "")
+        conv = str((row or {}).get("conversation_id") or (item or {}).get("conversation_id") or "")
+        return _mod("item_work").item(rows=[lid] if lid else [], conv=conv, keep=level or "",
+                                      view="summary", ref=f"item:{lid}" if lid else str((item or {}).get("ref") or ""))
+    except Exception:
+        return {}
+
+
+def _work_about(items):
+    """The work record's frame for one call (or one batch), or a frame
+    that records nothing when the module cannot load."""
+    items = items if isinstance(items, list) else [items]
+    try:
+        return _mod("item_work").about(task="deeper", items=[d for d in items if d and d.get("key")])
+    except Exception:
+        import contextlib
+        return contextlib.nullcontext({"calls": []})
+
+
+def _work_verdict(work: dict | None, got: dict | None, frame: dict) -> None:
+    """kept: the answer passed whole; rewritten: sentences code could not
+    check or steps it refused were taken out; refused: nothing passed."""
+    try:
+        iw = _mod("item_work")
+        if not work or not work.get("key") or not iw.enabled():
+            return
+        ok = bool(got and got.get("ok"))
+        changed = bool(got and (got.get("unchecked") or got.get("rejected")))
+        v = "refused" if not ok else "rewritten" if changed else "kept"
+        why = ("unreadable" if got is None else "nothing checked") if not ok else \
+            (f"{got.get('unchecked') or 0} sentences not checked; steps refused: "
+             f"{', '.join(str(x) for x in got.get('rejected') or []) or 'none'}" if changed else "")
+        iw.verdict([{"key": work["key"], "ref": work.get("ref") or "", "verdict": v, "why": why,
+                     "steps": [s.get("kind") for s in (got or {}).get("steps") or []]}],
+                   calls=(frame or {}).get("calls") or [], items=[work], task="deeper", what="deeper briefing")
+    except Exception:
+        pass
 
 
 def _log(rec: dict) -> None:

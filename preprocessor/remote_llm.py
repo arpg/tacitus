@@ -77,7 +77,9 @@ briefing and the reports can show what an enforce mode would keep.
 
 Store: <private_dir>/remote-llm/ (0700), JSONL files (0600). calls.jsonl
 holds one line per request with purpose, sizes, timings and errors; it
-never holds prompt or completion text.
+never holds prompt or completion text. With `"work_record": "on"` each
+request, its prompt and its answer also go to the work record
+(item_work.py), owner-private, kept for good.
 
 CLI (as the owner):
     remote_llm.py switches        each switch: the value set and the one in effect
@@ -160,7 +162,7 @@ def _off() -> dict:
     return {"endpoint": "", "model": "", "image_model": "", "shadow_until": "", "ghost": {},
             "mail": "off", "scheduling": "off", "drafting": "off", "digests": "off",
             "briefings": "off", "audits": "off", "reconcile": "off",
-            "voice_examples": "off", "writer_sampling": "off",
+            "voice_examples": "off", "writer_sampling": "off", "work_record": "off",
             "embed_endpoint": "", "embed_model": "",
             "ea_drafting_since": "",
             "qwen_share": 0.5,
@@ -233,6 +235,9 @@ def config() -> dict:
     cfg["voice_examples"] = "on" if raw.get("voice_examples") == "on" else "off"
     ws = raw.get("writer_sampling")
     cfg["writer_sampling"] = ws if ws in ("warm", "hot") else "off"
+    # The work record (item_work.py): `on` keeps every model call, code's
+    # choices and the owner's outcomes in the owner-private store.
+    cfg["work_record"] = "on" if raw.get("work_record") == "on" else "off"
     emb = str(raw.get("embed_endpoint") or "").strip().rstrip("/")
     cfg["embed_endpoint"] = emb if emb.startswith(("http://", "https://")) else ""
     cfg["embed_model"] = str(raw.get("embed_model") or "").strip()
@@ -548,6 +553,27 @@ def _log_call(rec: dict) -> None:
         pass
 
 
+def _work_record(messages: list[dict], payload: dict, rec: dict, *, timeout: float,
+                 contents: list | None = None, usage: dict | None = None) -> None:
+    """The call, its input and its output in the work record (item_work.py),
+    when the owner turned it on. Never raises."""
+    try:
+        import item_work
+        if not item_work.enabled():
+            return
+        fmt = payload.get("response_format") or {}
+        settings = {k: payload.get(k) for k in ("temperature", "max_tokens", "n", "top_p", "top_k",
+                                                "presence_penalty", "repetition_penalty", "min_p")}
+        settings.update(thinking=bool((payload.get("chat_template_kwargs") or {}).get("enable_thinking")),
+                        schema=(fmt.get("json_schema") or {}).get("name"), timeout=timeout)
+        item_work.local_call(messages, lane=rec.get("purpose") or "", model=rec.get("model") or "",
+                             settings=settings, ok=bool(rec.get("ok")), contents=contents, usage=usage,
+                             latency_ms=rec.get("latency_ms"), queue_ms=rec.get("queue_ms"),
+                             error=rec.get("error") or "", finish=rec.get("finish"))
+    except Exception:
+        pass
+
+
 def _post(url: str, key: str, payload: dict, timeout: float, opener=None) -> dict:
     data = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, method="POST", headers={
@@ -689,6 +715,7 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
             rec.update(ok=False, error=str(e)[:300],
                        latency_ms=int((time.monotonic() - t0) * 1000))
             _log_call(rec)
+            _work_record(messages, payload, rec, timeout=timeout)
             # A bad request (4xx other than too-many-requests) is this
             # caller's fault, not the endpoint's: it does not count
             # toward opening the breaker.
@@ -708,6 +735,7 @@ def chat(messages: list[dict], *, purpose: str, schema: dict | None = None,
                completion_tokens=usage.get("completion_tokens"),
                finish=choice.get("finish_reason"))
     _log_call(rec)
+    _work_record(messages, payload, rec, timeout=timeout, contents=contents, usage=usage)
     if breaker is not None:
         breaker.record_success()
     return {"content": content, "contents": contents, "usage": usage,
@@ -755,7 +783,10 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             # (sent_index.py, email_writer.voice_examples).
             "voice_examples": ("off", "on"),
             # The writer's decoding (email_writer.SAMPLING): off is greedy.
-            "writer_sampling": ("off", "warm", "hot")}
+            "writer_sampling": ("off", "warm", "hot"),
+            # The work record (item_work.py): every model call, code's
+            # choices and the owner's outcomes, kept owner-private.
+            "work_record": ("off", "on")}
 
 
 # The switches the routing table can move (model_routing.py): the task

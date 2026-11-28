@@ -26,6 +26,11 @@ reply) hands the call to Claude once (`run`), and the result says so
 Codex. The result is _run_claude's shape: {"text", "cost_usd", "rc",
 "stderr"}, plus "model_used" (claude | codex) and "fell_back".
 
+With `"work_record": "on"` each call, its prompt and its answer go to the
+work record (item_work.py), owner-private. The callers are owner
+processes (the bot, the briefing run, the nightly reconcile, the tagger);
+in any other process the record is off and nothing is written.
+
 The call goes by the model's harness (CALLS), never by its name: a second
 hosted model on the Codex CLI takes the same call, and a new harness is
 one function here and one CALLS entry. Claude is the base
@@ -40,6 +45,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -80,16 +86,43 @@ def is_base(model: str) -> bool:
     return _routing().is_base(model)
 
 
-def call(model: str, prompt: str, **kw) -> dict:
-    """One tool-less call on `model`'s harness (CALLS), with `codex`'s
-    keywords (`timeout`, `as_owner`). rc 127 and the reason in stderr when
-    the harness has no tool-less call here."""
+def _call(model: str, prompt: str, **kw) -> dict:
     name = CALLS.get(_routing().harness_of(model), "")
     fn = getattr(sys.modules[__name__], name, None) if name else None
     if fn is None:
         return {"text": "", "cost_usd": None, "rc": 127, "stderr": f"no tool-less call for {model}",
                 "usage": {}}
     return fn(prompt, **kw)
+
+
+def call(model: str, prompt: str, *, task: str = "", **kw) -> dict:
+    """One tool-less call on `model`'s harness (CALLS), with `codex`'s
+    keywords (`timeout`, `as_owner`). rc 127 and the reason in stderr when
+    the harness has no tool-less call here. The call goes to the work
+    record under `task` (default: the model's name)."""
+    t0 = time.monotonic()
+    r = _call(model, prompt, **kw)
+    _work_record(task or model, prompt, {**r, "model_used": model}, model=model,
+                 seconds=time.monotonic() - t0, timeout=kw.get("timeout"))
+    return r
+
+
+def _work_record(task: str, prompt: str, result: dict, *, model: str, seconds: float,
+                 timeout=None) -> None:
+    """The call, its prompt and its answer in the work record (item_work.py),
+    when the owner turned it on. Never raises."""
+    try:
+        import item_work
+        if item_work.enabled():
+            harness = ""
+            try:
+                harness = _routing().harness_of(str(result.get("model_used") or model))
+            except Exception:
+                pass
+            item_work.hosted_call(task, prompt, result, model=model, seconds=seconds,
+                                  timeout=timeout, harness=harness)
+    except Exception:
+        pass
 
 
 def _resident():
@@ -174,10 +207,17 @@ def run(task: str, prompt: str, model: str, *, timeout: float | None = None,
         def claude(p, m, **kw):
             return mail_privacy._run_claude(p, m, "", **kw)
     ckw = {"timeout": timeout} if timeout else {}
+    t0 = time.monotonic()
+    out = _run(task, prompt, model, claude, codex_call, ckw)
+    _work_record(task, prompt, out, model=model, seconds=time.monotonic() - t0, timeout=timeout)
+    return out
+
+
+def _run(task: str, prompt: str, model: str, claude, codex_call, ckw: dict) -> dict:
     base = _routing().BASE
     used = model_for(task)
     if not is_base(used):
-        r = codex_call(prompt, **ckw) if codex_call else call(used, prompt, **ckw)
+        r = codex_call(prompt, **ckw) if codex_call else _call(used, prompt, **ckw)
         if not r.get("rc") and r.get("text"):
             return {**r, "model_used": used, "fell_back": ""}
         why = str(r.get("stderr") or "no answer")[:200]
