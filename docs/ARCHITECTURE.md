@@ -818,6 +818,36 @@ GO, NO-GO or NOT ENOUGH DATA per part, and `remote_llm.py set` refuses
 `mail sealed` and `scheduling enforce` without a GO. `ghost_backtest.py`
 runs the same judge on past exchanges from the EA's transcripts.
 
+## One item: the registry in shadow
+
+An item is one obligation: the ledger rows the owner would settle as one
+thing, with the work case, the waiting cards and the conversations that
+name them. It is a view over the ledger, not a store of its own
+(`preprocessor/item_registry.py`). One function gives its key, first
+match wins: `case:<case id>` when the row or its mail thread belongs to
+an open work case, else `conv:<conversation id>` when the row has a mail
+thread (a Gmail thread id likewise), else `row:<ledger id>`. A row merged
+into another (`item_merges`) is followed to its primary first. Two asks
+on one thread are one item: a lead row decides its state, the others are
+its parts. A draft resolves through the rows its journal records name
+(`draft_events`), a card through its values (`web_requests._keys`), a
+chat conversation through the rows and threads it names; one that names
+two items attaches to none. Each item has one state in code (done, looks
+done, held, later, waiting, confirm, working, needs you; held wins over
+confirm) and one next step.
+
+No surface reads the registry yet. With `"registry": "shadow"` in the web
+block's `home` (owner-private `chat.json`; `"off"`, the default, runs
+nothing), Home's tick builds the items at most every five minutes and
+compares them with the lists it built: an item in two places, a held
+item whose card still shows (`held_card_left`), a ref that moved, a state
+Home places elsewhere, a line that names no item, a draft with no row
+behind it, an item that needs the owner and shows nowhere. Each goes once
+a day, codes and keys only (row ids hashed), to
+`<private dir>/item-registry/disagreements.jsonl`; `item_registry.py
+report --days N` counts them. A failure in it is logged and never stops
+the tick.
+
 ## Operating instructions: core plus topic guides
 
 `CLAUDE.md` is the short core every lane reads: identity, voice rules,
@@ -2758,6 +2788,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/home_screen.py` | The web chat's Home (docs/webchat.md, Home): what is left for the owner, as the post lists it (waiting requests, the post's sections after its pre-send review as the remote run kept them, else the briefing's ranking with the upstream rules, replies owed a day or more), what got done today and by whom, every item kept from hosted models in keep_gate's fixed words (`mark_keep`, failing closed), the calendar's next gap, travel and vacation from the calendar, travel mode and the device's zone, what changed since the last visit, the greeting (templates, or one line from the owner's own model from the numbers alone, checked), the vote on it (a calibration line, scope `home`), the `home` event and its Settings page; all built in code, read-only |
 | `preprocessor/home_deeper.py` | The deeper briefing on a Home item (docs/webchat.md, Home, "The deeper briefing"): one stored briefing per open row in an owner-private file, never the ledger, written by the owner's own model when the row or its thread changes (`refresh`, from the mail tick; `backfill`) and by the hosted model for the day's list after each briefing run (`hosted_pass`, in a process of its own, kept mail left out); a read-only packet built in code at the item's keep level; a strict answer shape; code's check of every number, day, name and moment word against the packet and of every step against the draft and keep gates; the tap's read (stored, stale or missing), its refresh job and bounds, the moment's lines added in code, the `home-item` event, and a conversation seeded with the briefing |
 | `preprocessor/case_briefing.py` | The briefing on a work case of any kind (docs/webchat.md, Home, "The briefing on a case"): the case, its events, its version and its moves from the case store (`cases.py`) and every word from the kind's declaration and `case_surface.words`, with no code for one kind; code's lines read at the tap (the nearest date, what changed since the owner's last look, what was asked, the parts, what came in and what is missing) above a stored model part checked against a read-only packet; next steps that run the case card's own answers through `home_items` (never a decline); the same owner-private file as the row briefings, written at the mail tick and by the hosted pass; a look on opening the Home item or the case's block in Action requests (the web front end's `thread_opened` hook, `web_requests.looked`) |
+| `preprocessor/item_registry.py` | One item (One item: the registry in shadow): the key rule (case, else mail thread, else row after its merge), what each thing resolves to (a row, a conversation, a draft, a card, a close proposal, a view item, a case, a chat conversation), the items of one snapshot with a lead row and parts, each item's state and next step in code, and the shadow Home's tick runs with `home.registry` "shadow": its disagreements with Home's lists, once a day, codes and keys only, in an owner-private log; `report --days N`; pure but for that log |
 | `preprocessor/home_briefing_queue.py` | ledger.py's row-written hook for Home's stored briefings: in the resident's process it appends the id of an open row it added or changed to a small file in the resident's state, which the owner's refresh (home_deeper) writes first; standard library only, about 1 ms a write |
 | `preprocessor/log_redact.py` | The masking the doctor's `--share` report and the status light's log lines share: credential shapes, secret values, addresses, home-path names, URLs, hosts, long ids |
 | `preprocessor/web_notify_settings.py` | The web chat's Notifications settings (`/api/settings/notify`): the `notify_push` switches read from the running front end and written into the owner-private `chat.json` through `owner_trust.write_owner_file`, in force at once; debug mode (`/api/settings/debug`), the chat block's `diagnostics` in the same file; and Show agent and model details (`/api/settings/details`), the web block's `show_details` |

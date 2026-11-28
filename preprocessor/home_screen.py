@@ -81,6 +81,11 @@ DEFAULT_TONE = "breezy"
 # it posts in Ask Tacitus as before ("post").
 BRIEFING_PLACES = ("home", "post")
 DEFAULT_BRIEFING = "home"
+# The item registry (item_registry.py): "off" runs nothing; "shadow" builds
+# the items on Home's tick and logs where Home's lists disagree, showing
+# nothing. Set in the web block's `home` by hand; Settings keeps it.
+REGISTRY_MODES = ("off", "shadow")
+DEFAULT_REGISTRY = "off"
 # The agents whose report Home carries, and how Home names each.
 REPORTS = {"morning-briefing": "This morning's briefing", "afternoon-catchup": "This afternoon's update"}
 REPORT_PUSH = {"morning-briefing": "Your morning is ready.",
@@ -256,6 +261,11 @@ class Sources:
     # "conv", "case", "state" (working, answered, drafted, failed),
     # "asked", "said", "at", "route", "card"?}. note_of() finds an item's.
     notes: list = field(default_factory=list)
+    # What build() listed, before the app's copy (_public): "left" (what is
+    # left, travel's own included), "held" (what the owner holds), "done",
+    # and "hidden" (the items a choice took off while its undo runs). The
+    # item registry's shadow compares them (Home.tick, item_registry).
+    listed: dict = field(default_factory=dict)
 
 
 def _today(src: Sources) -> date:
@@ -1399,7 +1409,8 @@ def build(src: Sources) -> dict:
     the greeting and the mode line say are travel's alone."""
     evs = events(src)
     md = mode(src, evs)
-    todo = [x for x in left(src) if x["id"] not in src.hidden]
+    every = left(src)
+    todo = [x for x in every if x["id"] not in src.hidden]
     got = done(src)
     today = _today(src)
     if md["kind"] == "normal":
@@ -1412,7 +1423,11 @@ def build(src: Sources) -> dict:
         shown = [x for x in todo if x["fire"]]
     away = [x for x in todo if x not in shown]
     # what the owner holds (his Not done) folds in after what travel holds
-    held = away + [x for x in on_hold(src) if x["id"] not in src.hidden]
+    holding = on_hold(src)
+    mine = [x for x in holding if x["id"] not in src.hidden]
+    held = away + mine
+    src.listed = {"left": todo, "held": mine, "done": got,
+                  "hidden": [x for x in every + holding if x["id"] in src.hidden]}
     gap = next_gap(src, evs, shown)
     f = facts(src, todo, got, md, gap, shown)
     tone = src.tone if src.tone in TONES else DEFAULT_TONE
@@ -1544,12 +1559,17 @@ def home_settings(cfg: dict | None) -> dict:
     "briefing", "one_list"}. `one_list` (true unless the block says false)
     is where the owner answers: on Home, with Action requests holding only
     what needs the lock (WebFrontend.one_list), or the cards in Action
-    requests as before."""
+    requests as before. `registry` (REGISTRY_MODES) is there only when the
+    block sets it to other than "off"; the Settings page never shows it and
+    a save keeps it."""
     block = (cfg or {}).get("home") if isinstance(cfg, dict) else None
     block = block if isinstance(block, dict) else {}
     tone = block.get("tone") if block.get("tone") in TONES else DEFAULT_TONE
     place = block.get("briefing") if block.get("briefing") in BRIEFING_PLACES else DEFAULT_BRIEFING
-    return {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False}
+    out = {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False}
+    if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
+        out["registry"] = block["registry"]
+    return out
 
 
 # The Settings page's words for one list (a radio's value), and back.
@@ -1558,8 +1578,8 @@ ANSWER_PLACES = {"home": True, "requests": False}
 
 def _page(settings: dict) -> dict:
     """The settings as the Settings page reads them: `answers` "home" or
-    "requests" for one list."""
-    out = {k: v for k, v in settings.items() if k != "one_list"}
+    "requests" for one list; never `registry`."""
+    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry")}
     out["answers"] = "home" if settings.get("one_list", True) else "requests"
     return out
 
@@ -1587,6 +1607,10 @@ class Home:
         self._asked: dict[str, float] = {}
         self._asking: set = set()
         self.settings = home_settings(getattr(fe, "cfg", {}))
+        # The item registry's shadow: the sources of the tick's build and
+        # what the shadow keeps between ticks (_shadow).
+        self._registry_src: Sources | None = None
+        self._registry_state: dict = {}
         items = _items()
         # What only the bot runs for a choice on an item (the Replies card's
         # draft turn and No reply needed, an Outlook link): ea-chat-bot.py sets them.
@@ -1709,6 +1733,8 @@ class Home:
         src = self.sources(key)
         src.hidden = self._hidden()
         p = build(src)
+        if not key and self.settings.get("registry") == "shadow":
+            self._registry_src = src
         self._greet(p)
         self._cache[key] = (now, p)
         return p
@@ -1779,7 +1805,22 @@ class Home:
             self.fe.home_changed()
         if self.background:
             _prewarm(self.fe, p.get("left"))
+        self._shadow()
         return p
+
+    def _shadow(self) -> None:
+        """The item registry in shadow (item_registry.shadow): with the web
+        block's `home.registry` "shadow", the items built from this tick's
+        sources against the lists Home built, each disagreement logged in
+        the owner-private directory. It changes nothing Home shows, and a
+        failure in it never stops the tick. "off" (the default) runs
+        nothing."""
+        if self.settings.get("registry") != "shadow" or self._registry_src is None:
+            return
+        try:
+            _registry().shadow(self._registry_src, self._registry_state, now=self.clock())
+        except Exception as e:
+            log.warning("home: the item registry's shadow failed: %s", e)
 
     # the owner's vote on the greeting
 
@@ -1868,6 +1909,15 @@ def _items():
     else:  # preprocessor/ on sys.path
         import home_items
     return home_items
+
+
+def _registry():
+    """item_registry, beside this module (imported only while its shadow is on)."""
+    if __package__:
+        from . import item_registry
+    else:  # preprocessor/ on sys.path
+        import item_registry
+    return item_registry
 
 
 def _prewarm(fe, left) -> None:
