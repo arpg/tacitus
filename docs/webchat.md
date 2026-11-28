@@ -91,7 +91,10 @@ Home's (Home, below): how its greeting sounds, whether the briefing
 goes to Home (the default) or posts in Ask Tacitus, and where the owner
 answers (`one_list`, true by default: Home, "One list"; false keeps the
 cards in Action requests); the app's Settings (Home) writes it the same
-way. An optional `relay` block
+way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
+a Settings save and never shown there) runs the item registry in shadow
+on Home's tick: it logs where Home's lists disagree with the items and
+changes nothing Home shows (docs/ARCHITECTURE.md, One item). An optional `relay` block
 turns on the relay (`docs/webchat-relay.md`, Config); it counts only from
 the owner-private `chat.json`.
 `"shadow": "web"` with any primary wraps the primary in `ShadowFrontend`.
