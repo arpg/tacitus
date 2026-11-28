@@ -302,13 +302,16 @@ def test_done_and_duplicate_propose_and_never_close(priv, db):
     conn.close()
 
 
-def test_a_verdict_the_hill_climb_promoted_closes_at_once(priv, db):
+def test_a_verdict_the_hill_climb_promoted_closes_at_once(priv, db, monkeypatch):
     """A signal the owner keeps confirming (closure_policy.py) closes at
-    once: the bot's note with its Reopen tells him, and the run says so."""
+    once: the bot's note with its Reopen tells him, and the run says so.
+    The reconcile is an owner process, which reads the owner's file."""
     import closure_policy as cp
+    monkeypatch.setattr(cp, "_is_owner", lambda: True)
     path = cp.policy_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"signals": {lr.SIGNAL: {"state": cp.PROMOTED}}}))
+    assert path == priv / cp.POLICY_FILE
+    owner_trust.write_owner_file(path, json.dumps(
+        {"signals": {lr.SIGNAL: {"state": cp.PROMOTED}}}).encode(), mode=0o600)
     cp.forget()
     try:
         _records()

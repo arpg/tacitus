@@ -109,6 +109,11 @@ log = logging.getLogger("chat.web.state")
 STATES = ("needs_you", "working", "waiting", "done", "none")
 # The states the owner sets with the override route.
 SETTABLE = ("done", "needs_you", "waiting")
+# The overrides a host may carry back to its own records: Done can be a
+# close card's Done, close a linked item and archive its mail; Not done can
+# be the card's Not done or open a closed item again. A device kept off the
+# card buttons may not set them (web_frontend).
+WRITES_BACK = ("done", "needs_you")
 BY = ("rule", "model", "owner")
 # The owner's last message counts as unanswered for this long.
 WORKING_WINDOW_S = 20 * 60

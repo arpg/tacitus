@@ -18,11 +18,12 @@ The checks:
       process's euid, not writable by group or others, and a file with one
       link (macOS has no fs.protected_hardlinks, so there the resident can
       give any file it can reach a second name).
-  read_owner_file / write_owner_file / set_owner_file_mode
+  read_owner_file / write_owner_file / set_owner_file_mode / update_owner_file
       the same checks on open descriptors (the directory opened with
       O_NOFOLLOW, the file opened relative to it with O_NOFOLLOW), so the
       object checked is the object read or replaced, and a rename in the
       resident's directories between the check and the use changes nothing.
+      update_owner_file is a read-modify-write under a lock file beside it.
 
 The limit: the checks see who owns an object now, not who wrote it. A file
 the resident wrote and root later chowned to the owner passes them. So no
@@ -415,6 +416,40 @@ def write_owner_file(path, data, *, mode: int = 0o600, allow_private_group: bool
             except OSError:
                 pass
             raise
+
+
+def update_owner_file(path, fn, *, mode: int = 0o600) -> bool:
+    """Read-modify-write `path` under an exclusive lock on `.<name>.lock`
+    beside it, so two owner processes never lose each other's change. The
+    lock file is opened through the checked directory without following a
+    symlink. fn(old text, "" when the file is absent) returns the new text,
+    or None to keep the file as it is. True when the file was written.
+    Raises OwnerTrustError or OSError as read_owner_file and
+    write_owner_file do; an exception from fn leaves the file as it was."""
+    import fcntl
+    p = Path(path)
+    with open_owner_dir(p.parent) as dfd:
+        lock = os.open(f".{p.name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | _O_CLOEXEC,
+                       0o600, dir_fd=dfd)
+        try:
+            _check_stat(os.fstat(lock), p.parent / f".{p.name}.lock", "file", False)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                fd = _open_checked_file(p.name, p, dfd, False)
+            except FileNotFoundError:
+                old = ""
+            else:
+                try:
+                    old = _read_fd(fd).decode("utf-8", errors="replace")
+                finally:
+                    os.close(fd)
+            new = fn(old)
+            if new is None:
+                return False
+            write_owner_file(p, new, mode=mode)
+            return True
+        finally:
+            os.close(lock)
 
 
 def set_owner_file_mode(path, mode: int, *, gid: int | None = None,

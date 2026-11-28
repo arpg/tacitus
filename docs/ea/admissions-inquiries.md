@@ -1,7 +1,8 @@
 ### Prospective-student inquiries (the admissions-inquiries folder)
 
 This feature is on only where `~/.ea/config/ea-config.json` sets
-`"admissions_filter": {"enabled": true}`; elsewhere none of this runs.
+`"admissions_filter": {"enabled": true}` and the user's own copy of the
+switch allows it (`policy_switches.py`); elsewhere none of this runs.
 
 Cold email from prospective PhD and MS students is not an obligation and
 is not triaged in a briefing, a dispatch or the ledger.

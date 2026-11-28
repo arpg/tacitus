@@ -340,7 +340,7 @@ def writeback_plan(ctx: dict, state: str, *, now: float,
     answers. op is confirm, close, reject or reopen. The action says why
     nothing is written when the ops are empty (none, automated,
     ambiguous)."""
-    if state not in ("done", "needs_you"):
+    if state not in _ts.WRITES_BACK:
         return {"action": "none", "ops": []}
     card = _card_plan(ctx, state, now, entries)
     if card is not None:

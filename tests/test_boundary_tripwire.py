@@ -112,6 +112,29 @@ def _stage_publish_in(m, ea_dir: Path) -> None:
         m.EA_DIR = keep
 
 
+def _closure_mirror(m, p: Path) -> None:
+    """closure_policy's refresh of the resident's copy after an owner's
+    write (the owner's file is in the sandbox's private dir)."""
+    keep = m.mirror_path
+    m.mirror_path = lambda: p
+    try:
+        m._write(lambda cur: {**cur, "frozen": True})
+    finally:
+        m.mirror_path = keep
+        m.forget()
+
+
+def _open_switch(m, p: Path) -> None:
+    """policy_switches' `set ... on`, which turns the resident's copy on."""
+    ec = m._ea_config()
+    keep = ec.CONFIG_FILE
+    ec.CONFIG_FILE = p
+    try:
+        m._open_resident("guestless_events")
+    finally:
+        ec.CONFIG_FILE = keep
+
+
 def _plugin_ctx(m, plugins_dir: Path):
     """An ea-plugin context whose resident tree is the case directory."""
     return m.Context(private=PRIV, agent_dir=plugins_dir, ea_dir=plugins_dir.parent,
@@ -150,8 +173,9 @@ WRITERS = [
     W("quiet_hours", lambda m, p: m.defer("ea-assistant", "x"), attr="QUEUE_FILE"),
     W("quiet_hours", lambda m, p: m.set_hour_override("morning-briefing", "2026-09-29", 7), attr="HOUR_OVERRIDE_FILE"),
     W("ea_channels", lambda m, p: m._mutate(lambda rows: rows.update(C1={"a": 1}), p), name="config/ea-channels.json"),
-    W("closure_policy", lambda m, p: m._write(lambda cur: {**cur, "frozen": True}, p),
-      name="state/closure-policy.json"),
+    W("closure_policy", lambda m, p: _closure_mirror(m, p), name="state/closure-policy.json",
+      owner_seam="_is_owner"),
+    W("policy_switches", lambda m, p: _open_switch(m, p), name="config/ea-config.json"),
     # resident_io: replace
     W("draft_events", lambda m, p: m._write_cursor(7), attr="JOURNAL", name="draft-events.jsonl.cursor"),
     W("draft_capture", lambda m, p: m.capture("d1", BODY), attr="STORE", name=lambda m: f"draft-bodies/{m._key('d1')}.json"),

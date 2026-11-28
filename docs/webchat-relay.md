@@ -125,6 +125,8 @@ buys).
 
 **What such a device may do.** Once approved, it reads and chats
 (`"chat"`: everything but the card actions), whether or not it attested.
+A conversation's Done and Not done count as card actions (either can
+answer a close card or close an item); it may still mark one as waiting.
 The record of its check grants nothing; the list under "Add a device"
 shows it ("app not checked" beside a device whose check did not pass).
 The device presses card buttons (Send, Create, Publish) only when the

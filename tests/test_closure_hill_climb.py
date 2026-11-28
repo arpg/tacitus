@@ -46,11 +46,17 @@ def _iso(dt: datetime) -> str:
 
 @pytest.fixture
 def ea(tmp_path, monkeypatch):
-    """A scratch EA_DIR with a ledger, and no cached policy."""
+    """A scratch EA_DIR with a ledger, and no cached policy. This process
+    plays the owner's (the hill climb's file is the owner's, in a scratch
+    private dir); a CLI run in a subprocess is the resident's."""
     d = tmp_path / "ea"
     (d / "state").mkdir(parents=True)
     (d / "config").mkdir()
+    priv = tmp_path / "priv"
+    priv.mkdir(mode=0o700)
     monkeypatch.setenv("EA_DIR", str(d))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(cp, "_is_owner", lambda: True)
     cp.forget()
     yield d
     cp.forget()
@@ -89,9 +95,13 @@ def _ev(conn, eid, kind, ts, *, signal="", tier="", actor="t", evidence=None):
 
 
 def _policy(ea: Path, signals: dict, **extra) -> None:
+    """The owner's file and the resident's copy, both saying `signals`."""
     data = {"version": 1, "signals": {s: {"state": st, "since": "2026-09-01T00:00:00Z"}
                                       for s, st in signals.items()}, **extra}
     (ea / "state" / cp.POLICY_FILE).write_text(json.dumps(data))
+    owner = cp.owner_path()
+    owner.write_text(json.dumps(data))
+    owner.chmod(0o600)
     cp.forget()
 
 
@@ -473,7 +483,7 @@ def test_the_nightly_run_does_nothing_with_the_switch_off_and_dry_run_writes_not
                                                                                     monkeypatch):
     _db(ea).close()
     assert cp.update(dry_run=True) == {"decisions": 0, "changes": [], "signals": {}}
-    assert not (ea / "state" / cp.POLICY_FILE).exists()
+    assert not (ea / "state" / cp.POLICY_FILE).exists() and not cp.owner_path().exists()
     import ea_config
     (ea / "config" / "ea-config.json").write_text(json.dumps({"closure": {"hill_climb": False}}))
     monkeypatch.setattr(ea_config, "CONFIG_FILE", ea / "config" / "ea-config.json")
@@ -487,17 +497,24 @@ def _run(ea: Path, *args) -> subprocess.CompletedProcess:
                           text=True, timeout=60)
 
 
-def test_show_freeze_and_reset(ea):
+def test_show_freeze_and_reset(ea, capsys):
+    """The owner's process changes the file and the resident's copy
+    follows; the resident's CLI shows its copy and changes nothing."""
     r = _run(ea, POLICY, "show")
     assert r.returncode == 0 and "No closure policy yet" in r.stdout
+    assert "the assistant's copy" in r.stdout
     _policy(ea, {"llm:reconcile": cp.PROMOTED})
     assert "llm:reconcile" in _run(ea, POLICY, "show").stdout
-    assert json.loads(_run(ea, POLICY, "freeze").stdout) == {"frozen": True}
+    r = _run(ea, POLICY, "freeze")
+    assert r.returncode == 1 and json.loads(r.stdout)["refused"] == cp.NOT_OWNER
+    assert cp.main(["freeze"]) == 0 and json.loads(capsys.readouterr().out) == {"frozen": True}
     assert "(frozen)" in _run(ea, POLICY, "show").stdout
-    assert json.loads(_run(ea, POLICY, "freeze", "--off").stdout) == {"frozen": False}
-    assert json.loads(_run(ea, POLICY, "reset").stdout) == {"reset": True}
+    assert cp.main(["freeze", "--off"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"frozen": False}
+    assert cp.main(["reset"]) == 0 and json.loads(capsys.readouterr().out) == {"reset": True}
     data = json.loads(_run(ea, POLICY, "show", "--json").stdout)
     assert data["signals"] == {} and data["changes"][-1]["why"] == "the policy was reset"
+    assert cp.load() == data
 
 
 def test_the_closure_report_shows_the_policy_column(ea):

@@ -132,12 +132,25 @@ row the owner kept open and a row that waits on someone else are never
 promoted.
 
 The nightly `collect --report` runs `closure_policy.update` after the
-eval. It writes `~/.ea/state/closure-policy.json` (each signal's state,
-the numbers behind it, the last changes) and, in debug mode, posts each
-change as one line to the health channel. `ledger.py closure-report` shows each
-signal's `policy` (promoted, demoted, base, or never). The switch is
-`closure.hill_climb` in `ea-config.json` (on; false turns every move
-off), and an install with no chat buttons gets no promotion (no Not done button).
+eval. It writes `~/.ea-private/closure-policy.json` (each signal's state,
+the numbers behind it, the last changes), copies it to
+`~/.ea/state/closure-policy.json` for the assistant and, in debug mode,
+posts each change as one line to the health channel. The file steers
+owner processes, so only they read and write the owner's file; a
+resident process reads the copy, takes a demotion from it and never a
+promotion. The first owner read with no owner's file adopts the copy
+once, bounded to what the climb could have written from the owner's
+record: a promotion stands only when the proposals known by its `since`
+earn it, the adoption makes no new promotion and keeps any move the
+record makes toward proposing, a time after now is now, and `frozen`
+stands only with no signal promoted. `update`, `freeze`, `reset` and the
+at-once demotion of a reopen run in an owner process only; a reopen from
+a resident lane moves its signal at the next nightly run.
+`ledger.py closure-report` shows each signal's `policy` (promoted,
+demoted, base, or never). The switch is `closure.hill_climb` in
+`ea-config.json` (on; false turns every move off; an owner process also
+needs the owner's copy, `policy_switches.py`), and an install with no chat
+buttons gets no promotion (no Not done button).
 
 ```
 python3 /opt/ea-system/preprocessor/closure_policy.py show [--json]

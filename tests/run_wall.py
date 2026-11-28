@@ -23,6 +23,7 @@ named at the end: split it by area before it nears TIMEOUT.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,14 +102,24 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
         cmd = [sys.executable, str(path)]
     else:
         cmd = [sys.executable, "-m", "pytest", str(path), "-q"]
+    run_env = dict(env or _test_env())
+    priv = ""
+    if not run_env.get("EA_PRIVATE_DIR"):
+        # As tests/conftest.py does under pytest: no file reads or writes the
+        # real owner-private dir, a script-style file (no conftest) included.
+        priv = tempfile.mkdtemp(prefix="ea-private-test-")
+        run_env["EA_PRIVATE_DIR"] = priv
     try:
         # No terminal: code that would prompt (a Graph sign-in started from a
         # terminal waits for a browser) fails fast instead of hanging the wall.
         r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                           timeout=TIMEOUT, cwd=str(TESTS.parent), env=env or _test_env())
+                           timeout=TIMEOUT, cwd=str(TESTS.parent), env=run_env)
     except subprocess.TimeoutExpired as e:
         out = e.stdout or b""  # bytes, whatever `text` says
         return False, f"TIMEOUT after {TIMEOUT}s", out.decode(errors="replace") if isinstance(out, bytes) else out
+    finally:
+        if priv:
+            shutil.rmtree(priv, ignore_errors=True)
     out = r.stdout + r.stderr
     m = re.search(r"(\d+) passed(?:, (\d+) failed)?", out)
     skipped = re.search(r"(\d+) skipped", out)

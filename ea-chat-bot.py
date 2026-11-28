@@ -3037,7 +3037,8 @@ def _load_disallowed_tools() -> str:
     path = SCRIPT_DIR / "scripts" / "disallowed-tools.txt"
     paths = [path]
     # "drafting": false in ea-config.json adds every drafting verb, as in
-    # the other launchers; a failed read counts as off.
+    # the other launchers, and so does the owner's copy of the switch
+    # (policy_switches.py); a failed read counts as off.
     try:
         from preprocessor import ea_config as _ea_config
         drafting = _ea_config.profile_features()["drafting"]
@@ -11272,8 +11273,9 @@ def _guestless_release(key: str) -> None:
 
 
 def _guestless_enabled() -> bool:
-    """ea-config.json "guestless_events": {"enabled": false} turns this off;
-    then every staged event gets its Create card."""
+    """ea-config.json "guestless_events": {"enabled": false} turns this off,
+    and so does the owner's copy of the switch (policy_switches.py); then
+    every staged event gets its Create card."""
     from preprocessor import ea_config as _ea_config
     return _ea_config.guestless_events_enabled()
 

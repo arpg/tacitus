@@ -283,6 +283,20 @@ def _ea_config():
     return ea_config
 
 
+def record_switches(values: dict) -> bool:
+    """A switch setup turns on, allowed in the owner's copy of the policy
+    switches too (preprocessor/policy_switches.py), so the answer holds:
+    an owner process takes a switch as on only when the owner's copy
+    allows it. Nothing happens outside the install's owner process (a
+    scratch tree, a test, the resident's setup in a container), where the
+    first owner read copies the answer from the config."""
+    pre = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if pre not in sys.path:
+        sys.path.insert(0, pre)
+    import policy_switches
+    return policy_switches.record_setup(values)
+
+
 def has_chat(ctx: dict) -> bool:
     """The install's mode has a chat (assistant or collaborator)."""
     return ctx.get("profile") != "reviewer"
@@ -612,6 +626,8 @@ def write_profile(values: dict, ctx: dict) -> dict:
         ack["responsibility"] = date.today().isoformat()
         data["acknowledged"] = ack
     save_config("ea-config.json", data)
+    if values.get("drafting") is True:
+        record_switches({"drafting": True})
     return data
 
 

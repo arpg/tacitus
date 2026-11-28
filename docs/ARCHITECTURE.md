@@ -275,7 +275,9 @@ for every reschedule or delete.
 
 On by default; `"guestless_events": {"enabled": false}` in
 `ea-config.json` turns it off, and then every staged event gets its
-Create card.
+Create card. The bot takes it as on only when the owner's copy of the
+switch allows it too (Policy switches, below), so an edit of
+`ea-config.json` can turn it off but never on.
 
 A staged Outlook event with no attendees and no optional attendees mails
 no one, so `_post_staged_action` creates it through
@@ -295,6 +297,28 @@ sees them, so the morning briefing's drafts are reviewable the moment
 the briefing lands. The morning briefing drafts every routine reply and
 scheduling proposal itself and surfaces only the decisions it cannot
 make.
+
+## Policy switches: the owner's copy
+
+Four on and off switches in `ea-config.json` open or close a gate an
+owner process applies: `drafting`, `guestless_events`, `closure_hill_climb`
+(the closure hill climb) and `admissions_filter`. Their usual home is the
+resident's file. An owner process (the bot, the launchers, the owner
+crons) takes a switch as on only when the owner's copy,
+`~/.ea-private/policy.json` (0600), allows it too
+(`preprocessor/policy_switches.py`; `ea_config.owner_allows` for the
+accessors that read the install's own file). So an edit of the resident's
+file can turn a switch off, never on past the owner's copy. A resident
+process reads its own file, as before.
+
+The owner's copy starts as the resident's: the first owner process that
+reads a switch the copy does not name writes every unnamed switch from
+the resident's file, the value every process used until then. Setup
+records a switch it turns on in the owner's copy too (when it runs as the
+owner), and `policy_switches.py set <switch> on|off` changes one as the
+owner; `on` also turns the resident's copy on. A copy that fails the owner
+checks reads as off for every switch. `policy_switches.py show` lists both
+copies and what applies.
 
 ## Timed alerts and page watches
 
@@ -380,7 +404,9 @@ chat front end (`chat` on the CLI). A stored name without
 `ea_config.py normalize-profile` renames it after a yes; the doctor
 warns until then. `"drafting": false` turns drafting off in any mode:
 every launcher, the chat bot included, then adds
-`scripts/disallowed-tools.no-drafting.txt` to its deny list.
+`scripts/disallowed-tools.no-drafting.txt` to its deny list. The
+launchers and the bot run as the owner and take drafting as on only when
+the owner's copy of the switch allows it too (Policy switches, below).
 `scripts/install/setup.sh --profile` installs the cron lines for the mode
 (the report agents follow `reports.schedule`: weekdays, daily or none;
 the bot's system unit comes from `deploy/harden-permissions.sh`),
@@ -1604,7 +1630,8 @@ surfaces on the desk / App Home rather than in Slack).
 **admissions filter and admissions-digest** (prospective-student mail,
 `preprocessor/admissions_filter.py` + `skills/admissions-digest.md`;
 optional per install, off unless ea-config.json sets
-`admissions_filter.enabled`): `admissions_filter.py sweep` runs from a five-minute owner cron and at
+`admissions_filter.enabled` and the owner's copy of the switch allows it,
+`policy_switches.py set admissions_filter on`): `admissions_filter.py sweep` runs from a five-minute owner cron and at
 the start of every inbox-reading preprocess mode (`ADMISSIONS_SWEEP_MODES`
 in preprocess.py). It judges each new outside inbox message in code
 (applicant-intent patterns on the subject and the new body text) and
@@ -3006,6 +3033,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
 | `preprocessor/autonomy_tiers.py` | A task's autonomy tier (`~/.ea/config/autonomy-tiers.json`): `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. Written through resident_io; from a Codex turn staged like a preference and applied after the turn when the quote is the user's words |
 | `preprocessor/preferences.py` | Personalization layer: the user's scoped rules (`~/.ea/config/preferences.json`), rendered into every skill that declares matching scopes; written from any lane under a lock |
+| `preprocessor/policy_switches.py` | The owner's copy of the policy switches (`~/.ea-private/policy.json`): drafting, guestless events, the closure hill climb, the admissions filter; an owner process takes one as on only when both copies say on; adopted once from `ea-config.json` |
 | `preprocessor/admissions_filter.py` | Moves prospective-student mail to the `admissions-inquiries` folder (5-min cron + every preprocess mode), never a known contact or internal thread; `collect` feeds the weekly admissions-digest agent |
 | `preprocessor/list_digest.py` | list-digest agent's code half: splits digests and newsletters into items, resolves tracking redirects, drops job posts, attaches the user's rules per list, archives after the post |
 | `CLAUDE.md` | Operating instructions; conditionally stripped per-message |
@@ -3215,9 +3243,17 @@ bot archives the mail and posts a note with a Not done button that waits on
 nobody); a signal whose at-once closes he reopened (one in the last 5, or
 precision under 0.85) is demoted and proposes. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
-decisive and out of the loop. The state is in
-`~/.ea/state/closure-policy.json`; each move posts one line to the health
-channel; `closure.hill_climb` in `ea-config.json` turns it off. A new
+decisive and out of the loop. The state steers owner processes, so it is
+the owner's: `~/.ea-private/closure-policy.json`, read and written only by
+owner processes, copied after each change to
+`~/.ea/state/closure-policy.json` for what the resident shows. A resident
+process takes a demotion from that copy and never a promotion. The first
+owner read with no owner's file adopts the resident's copy once, bounded
+to what the climb could have written from the owner's record (a promotion
+the record does not earn is dropped). Each move posts one line to the
+health channel; `closure.hill_climb` in `ea-config.json` turns it off, and
+the owner's copy of the switch (Policy switches, below) decides whether it
+may be on. A new
 message on a closed row's thread reopens it as a `renew`: the close stood
 (no false close, no veto on its signal), older evidence is refused, and
 newer evidence proposes, since on the owner's record a reply or an

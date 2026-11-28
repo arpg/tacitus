@@ -75,7 +75,8 @@ MATCH_SCORE = 2
 
 
 def enabled() -> bool:
-    """The install's switch (ea-config.json `admissions_filter.enabled`).
+    """The install's switch (ea-config.json `admissions_filter.enabled`,
+    and in an owner process the owner's copy, ea_config.owner_allows).
     Every entry point that moves or reads the folder checks it."""
     try:
         import ea_config
@@ -851,7 +852,8 @@ def main(argv=None) -> int:
                 _print(res)
         elif args.cmd == "backfill" or args.dry_run:
             print("admissions filter is off for this install "
-                  "(ea-config.json admissions_filter.enabled)")
+                  "(ea-config.json admissions_filter.enabled; your own copy: "
+                  "policy_switches.py show)")
         return 0
     if args.cmd in ("sweep", "backfill"):
         res = sweep(days=args.days, dry_run=args.dry_run)

@@ -5668,10 +5668,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return None
             if n == 4 and segs[0] == "threads" and segs[3] == "state":
                 # The owner's override is a chat action, like a message: a
-                # device the relay lets chat may set it (it sends nothing).
+                # device the relay lets chat may mark a thread waiting. Done
+                # and Not done can answer a close card or reach the host's
+                # records (_ts.WRITES_BACK), so they take the card buttons'
+                # lock.
                 state = self._read_json().get("state")
                 if not isinstance(state, str):
                     raise _HttpError(400, "state is done, needs_you or waiting")
+                if state in _ts.WRITES_BACK:
+                    self._refuse_relay_deny("act on a card")
                 self._json(200, fe.web_set_state(segs[1], segs[2], state))
                 return None
             if segs == ["diag"]:

@@ -2071,6 +2071,49 @@ def test_a_relayed_device_that_may_chat_may_set_a_state(fe):
     assert status == 200 and [r["state"] for r in json.loads(body)["threads"]] == ["waiting"]
 
 
+def test_done_and_not_done_take_the_card_buttons_lock(fe):
+    """Done and Not done on a conversation can answer a close card, close
+    its items and archive their mail, or open one again (the host's write
+    back): a device the relay keeps off the card buttons gets the card
+    route's refusal, and the host never hears the tap. The same device
+    with card buttons allowed, and the owner's own browser, still set them."""
+    from botcore.chat import thread_state as ts
+    assert ts.WRITES_BACK == ("done", "needs_you") and "waiting" not in ts.WRITES_BACK
+    taps = []
+
+    class Host:
+        def owner_tap(self, channel, key, row, before):
+            taps.append((channel, key, row["state"]))
+
+        def stop(self):
+            pass
+    fe.thread_states = Host()
+    a = fe.post("main", "a")
+    path = f"/api/threads/main/{a.thread_key}/state"
+    deny = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"}
+    for state in ("done", "needs_you"):
+        status, _h, body = owner(fe, "POST", path, {"state": state}, deny)
+        assert status == 403, state
+        assert json.loads(body)["error"] == \
+            "a device paired on the relay's origin may not act on a card"
+    assert fe.store.thread_state("main", a.thread_key) is None and taps == []
+    # the card route refuses the same device with the same words
+    c = fe.post_card("dm", card())
+    status, _h, body = owner(fe, "POST", f"/api/cards/dm/{c.id}/actions",
+                             {"action_id": "approve_send"}, deny)
+    assert status == 403 and json.loads(body)["error"] == \
+        "a device paired on the relay's origin may not act on a card"
+    # waiting writes nothing back: still a chat action
+    assert owner(fe, "POST", path, {"state": "waiting"}, deny)[0] == 200
+    allow = {**deny, "X-Tacitus-Relay-Cards": "allow"}
+    status, _h, body = owner(fe, "POST", path, {"state": "done"}, allow)
+    assert status == 200 and json.loads(body)["state"] == "done"
+    # the owner's own browser (no relay marks) sets Not done
+    status, _h, body = owner(fe, "POST", path, {"state": "needs_you"})
+    assert status == 200 and json.loads(body)["state"] == "needs_you"
+    assert [t[2] for t in taps] == ["waiting", "done", "needs_you"]
+
+
 # ── rooms: the owner renames, archives and brings back a room ─────────
 
 def _new_events(f: WebFrontend, since: int) -> list[tuple[str, dict]]:

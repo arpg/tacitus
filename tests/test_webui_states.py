@@ -159,6 +159,42 @@ def test_the_override_posts_and_the_sticker_follows_the_event(app):
     assert not errors, errors
 
 
+def test_a_relayed_phone_kept_off_the_card_buttons_is_told_so_on_done(app):
+    """Done can answer a close card or close an item, so the bot refuses
+    it from a phone the relay keeps off the card buttons (403). The app
+    shows the plain words the card buttons use, and the sticker goes back."""
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    open_thread(page, "Draft a reply")
+    btn = page.locator("#thread-state")
+    expect(btn).to_have_text("Done")
+    page.evaluate("""() => {
+        T = { ...DIRECT, relay: true, rec: { hosted: false },
+              api: (m, p, b) => p.endsWith('/state')
+                  ? Promise.resolve(new Response(JSON.stringify(
+                      { error: "a device paired on the relay's origin may not act on a card" }),
+                      { status: 403, headers: { 'content-type': 'application/json' } }))
+                  : DIRECT.api(m, p, b) };
+    }""")
+    btn.click()
+    expect(page.locator("#toast")).to_have_text(
+        "Approve this in Tacitus on your computer: this phone does not press card buttons "
+        "unless you allow it there.")
+    expect(btn).to_have_text("Done")
+    expect(_card(page, "Draft a reply").locator(".sticker")).not_to_have_text("Done")
+    assert stub.state_posts == []
+    # the owner's own browser is told what failed, as before
+    page.evaluate("T = DIRECT")
+    page.evaluate("""() => { const real = DIRECT.api; DIRECT.api = (m, p, b) => p.endsWith('/state')
+        ? Promise.resolve(new Response(JSON.stringify({ error: 'no such thread' }),
+                                       { status: 404, headers: { 'content-type': 'application/json' } }))
+        : real(m, p, b); }""")
+    page.wait_for_timeout(1600)  # the header's tap guard after a label change
+    btn.click()
+    expect(page.locator("#toast")).to_have_text("Not changed: no such thread")
+    assert not errors, errors
+
+
 def test_a_long_press_on_a_phone_marks_a_thread(app):
     from playwright.sync_api import expect
     import webui_stub_server as W

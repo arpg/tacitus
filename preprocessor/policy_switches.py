@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""The policy switches: the install's on and off settings that open or close
+a gate an owner process applies.
+
+  drafting             the EA writes reply drafts (off: every launcher denies
+                       the drafting verbs, scripts/disallowed-tools.no-drafting.txt)
+  guestless_events     a staged Outlook event with no guests is created with
+                       no Create card (ea-chat-bot.py _create_guestless_event)
+  closure_hill_climb   a signal the owner keeps confirming closes at once
+                       (closure_policy.py)
+  admissions_filter    applicant mail leaves the inbox for its folder and its
+                       detector rows close (admissions_filter.py)
+
+(inbox_as_completion, an archive closing a detector row, is an autonomy
+tiers setting, autonomy_tiers.py, and not one of these.)
+
+Each switch has two copies. The resident's copy is where it always was,
+ea-config.json, and the resident can write it. The owner's copy is `<private_dir>/policy.json`
+(0600), which only the owner can write. An owner process takes a switch as
+on only when both copies say on: the resident's copy can turn a switch off,
+never on past the owner's. Any other process (the resident) reads its own
+copy as before; there it shapes what the resident shows and what it denies
+itself.
+
+The owner's copy starts as the resident's. The first owner process that
+reads a switch the owner's copy does not name copies every switch it does
+not name from the resident's copy (the value every process used until
+then) and writes policy.json, under its lock. From then on an edit of the
+resident's copy can only turn a switch off. A policy.json that fails the
+owner checks or is not a JSON object of switches reads as off for every
+switch, and says so once on stderr; a switch whose value is not true or
+false reads as off.
+
+ea_config.py's accessors (guestless_events_enabled,
+closure_hill_climb_enabled, admissions_filter_enabled, profile_features'
+drafting) apply the owner's copy when they read the install's own file in
+an owner process.
+
+    policy_switches.py show [--json]
+    policy_switches.py set <switch> on|off
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+
+POLICY_FILE = "policy.json"
+VERSION = 1
+SWITCHES = ("drafting", "guestless_events", "closure_hill_climb", "admissions_filter")
+# What each switch does, in plain words (show).
+SAYS = {
+    "drafting": "Tacitus writes reply drafts",
+    "guestless_events": "a meeting with no guests goes on your calendar without a card",
+    "closure_hill_climb": "a kind of evidence you keep confirming closes items at once",
+    "admissions_filter": "mail from prospective students moves to its own folder",
+}
+# Where the resident's copy of each switch is, for the words a person reads.
+WHERE = {s: "ea-config.json" for s in SWITCHES}
+
+_WARNED: set[str] = set()
+
+
+class Refused(RuntimeError):
+    """The owner's copy cannot be used: every switch reads as off."""
+
+
+def _default_is_owner() -> bool:
+    return _owner_trust.is_owner_process()
+
+
+# A seam for tests: whether this process is the install's owner.
+_is_owner = _default_is_owner
+
+
+def _owner() -> bool:
+    try:
+        return bool(_is_owner())
+    except Exception:
+        return False
+
+
+def _warn(msg: str) -> None:
+    if msg not in _WARNED:
+        _WARNED.add(msg)
+        print(f"policy_switches: {msg}", file=sys.stderr)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def path() -> Path:
+    return _owner_trust.private_dir() / POLICY_FILE
+
+
+def _ea_config():
+    try:
+        import ea_config
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import ea_config
+    return ea_config
+
+
+def resident_values() -> dict[str, bool]:
+    """Each switch as the resident's copy says it now, read from the files
+    with their paths named, so no owner copy applies."""
+    ec = _ea_config()
+    cfg = ec.CONFIG_FILE
+    return {
+        "drafting": bool(ec.profile_features(config_path=cfg)["drafting"]),
+        "guestless_events": bool(ec.guestless_events_enabled(cfg)),
+        "closure_hill_climb": bool(ec.closure_hill_climb_enabled(cfg)),
+        "admissions_filter": bool(ec.admissions_filter_enabled(cfg)),
+    }
+
+
+def _parse(text: str) -> dict:
+    """policy.json's text as {"version", "switches", "adopted"}; raises
+    Refused when it is not a JSON object with a switches object."""
+    try:
+        doc = json.loads(text)
+    except ValueError as e:
+        raise Refused(f"{POLICY_FILE} is not valid JSON: {e}") from None
+    if not isinstance(doc, dict) or not isinstance(doc.get("switches"), dict):
+        raise Refused(f"{POLICY_FILE} must be a JSON object with a \"switches\" object")
+    return doc
+
+
+def _render(doc: dict) -> str:
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
+def _filled(old: str, extra: dict[str, bool] | None = None) -> str | None:
+    """The new text of policy.json: every switch it does not name copied
+    from the resident's copy, then `extra` laid over it. None when nothing
+    changes."""
+    doc = _parse(old) if old.strip() else {"version": VERSION, "switches": {}}
+    sw = doc["switches"]
+    missing = [s for s in SWITCHES if s not in sw]
+    if missing:
+        res = resident_values()
+        adopted = doc.get("adopted") if isinstance(doc.get("adopted"), dict) else {}
+        stamp = _now()
+        for s in missing:
+            sw[s] = bool(res[s])
+            adopted[s] = stamp
+        doc["adopted"] = adopted
+    changed = bool(missing)
+    for s, on in (extra or {}).items():
+        if sw.get(s) is not bool(on):
+            sw[s] = bool(on)
+            changed = True
+    if not changed:
+        return None
+    doc["version"] = VERSION
+    return _render(doc)
+
+
+def _read() -> dict:
+    """The owner's copy as written; {} when there is none yet. Raises
+    Refused when it fails the owner checks or does not parse."""
+    try:
+        raw = _owner_trust.read_owner_file(path())
+    except FileNotFoundError:
+        return {}
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        raise Refused(f"{path()} refused: {e}") from None
+    return _parse(raw.decode("utf-8", errors="replace"))
+
+
+def owner_copy() -> dict[str, bool]:
+    """Every switch as the owner's copy says it, copying the ones it does
+    not name from the resident's copy first (once). Owner processes only.
+    Raises Refused when the copy cannot be used."""
+    doc = _read()
+    sw = doc.get("switches") or {}
+    if any(s not in sw for s in SWITCHES):
+        try:
+            _owner_trust.update_owner_file(path(), _filled)
+        except (_owner_trust.OwnerTrustError, OSError) as e:
+            raise Refused(f"{path()} could not be written: {e}") from None
+        sw = _read().get("switches") or {}
+    return {s: sw.get(s) is True for s in SWITCHES}
+
+
+def allows(name: str) -> bool:
+    """Whether the owner's copy lets `name` be on. True in any process that
+    is not the owner's, where the resident's copy alone decides. In an
+    owner process the copy is made on the first read; a copy that cannot
+    be used allows nothing."""
+    if name not in SWITCHES:
+        raise ValueError(f"{name} is not a policy switch ({', '.join(SWITCHES)})")
+    if not _owner():
+        return True
+    try:
+        return owner_copy()[name]
+    except Refused as e:
+        _warn(f"{e}; every policy switch reads as off until it is fixed "
+              f"(policy_switches.py show)")
+        return False
+
+
+# ── the owner's changes ───────────────────────────────────────────────
+
+def _open_resident(name: str) -> bool:
+    """Turn the resident's copy of `name` on (resident_io: as the resident
+    when the owner runs this). False when the write failed."""
+    try:
+        import resident_io as _rio
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import resident_io as _rio
+    target = Path(_ea_config().CONFIG_FILE)
+
+    def fn(old: str) -> str | None:
+        try:
+            doc = json.loads(old) if old.strip() else {}
+        except ValueError:
+            raise ValueError(f"{target} is not valid JSON; fix it by hand") from None
+        if not isinstance(doc, dict):
+            raise ValueError(f"{target} is not a JSON object; fix it by hand")
+        before = json.dumps(doc, sort_keys=True)
+        if name == "drafting":
+            doc["drafting"] = True
+        else:
+            block, key = {"guestless_events": ("guestless_events", "enabled"),
+                          "closure_hill_climb": ("closure", "hill_climb"),
+                          "admissions_filter": ("admissions_filter", "enabled")}[name]
+            cur = doc.get(block) if isinstance(doc.get(block), dict) else {}
+            doc[block] = {**cur, key: True}
+        if json.dumps(doc, sort_keys=True) == before:
+            return None
+        return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    try:
+        return _rio.update_text(target, fn, mode=0o664)
+    except ValueError as e:
+        _warn(str(e))
+        return False
+
+
+def set_switch(name: str, on: bool) -> dict:
+    """The owner turns a switch on or off. Off writes the owner's copy;
+    on writes it and turns the resident's copy on too, so the switch opens.
+    Owner processes only: raises Refused in any other."""
+    if name not in SWITCHES:
+        raise ValueError(f"{name} is not a policy switch ({', '.join(SWITCHES)})")
+    if not _owner():
+        raise Refused("only the part of Tacitus that runs as you may change this")
+    try:
+        _owner_trust.update_owner_file(path(), lambda old: _filled(old, {name: on}))
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        raise Refused(f"{path()} could not be written: {e}") from None
+    out = {"switch": name, "owner": bool(on)}
+    if on:
+        out["resident_opened"] = _open_resident(name)
+    return out
+
+
+def record_setup(values: dict[str, bool]) -> bool:
+    """Setup's answers for the owner's copy: a switch setup turns on is
+    allowed there too, so the answer holds once the owner's copy exists.
+    Only in the install's owner process (on a scratch tree, in a test or as
+    the resident it does nothing: the first owner read copies the answer).
+    True when the owner's copy was written."""
+    on = {s: True for s, v in values.items() if s in SWITCHES and v is True}
+    if not on or not _owner():
+        return False
+    try:
+        return _owner_trust.update_owner_file(path(), lambda old: _filled(old, on))
+    except (Refused, _owner_trust.OwnerTrustError, OSError) as e:
+        _warn(f"setup's answer was not recorded in {path()}: {e}")
+        return False
+
+
+# ── the CLI ───────────────────────────────────────────────────────────
+
+def report() -> dict:
+    """Each switch: the owner's copy (None when this is not an owner
+    process or the copy cannot be used), the resident's copy and what an
+    owner process applies."""
+    res = resident_values()
+    owner, why = None, ""
+    if _owner():
+        try:
+            owner = owner_copy()
+        except Refused as e:
+            why = str(e)
+    rows = {}
+    for s in SWITCHES:
+        mine = owner.get(s) if owner is not None else None
+        rows[s] = {"owner": mine, "resident": res[s],
+                   "applied": bool(res[s] and (mine if owner is not None else not why))}
+    return {"owner_process": _owner(), "refused": why, "switches": rows,
+            "file": str(path()) if _owner() else ""}
+
+
+def render(rep: dict) -> str:
+    on = lambda v: "on" if v else "off"  # noqa: E731
+    lines = []
+    if not rep["owner_process"]:
+        lines.append("This is not your own part of Tacitus: it shows the assistant's copy only. "
+                     "Run it as yourself to see your copy.")
+    elif rep["refused"]:
+        lines.append(f"Your copy cannot be read, so every switch is off: {rep['refused']}")
+    for s, r in rep["switches"].items():
+        mine = "" if r["owner"] is None else f"yours {on(r['owner'])}, "
+        lines.append(f"{s}: {on(r['applied']) if rep['owner_process'] else on(r['resident'])} "
+                     f"({mine}assistant's {on(r['resident'])} in {WHERE[s]}). "
+                     f"On means {SAYS[s]}.")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], allow_abbrev=False)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("show", help="each switch: yours, the assistant's, and what applies",
+                       allow_abbrev=False)
+    s.add_argument("--json", action="store_true")
+    t = sub.add_parser("set", help="turn a switch on or off (as yourself)", allow_abbrev=False)
+    t.add_argument("switch", choices=SWITCHES)
+    t.add_argument("value", choices=("on", "off"))
+    a = ap.parse_args(argv)
+    if a.cmd == "show":
+        rep = report()
+        print(json.dumps(rep, indent=1, sort_keys=True) if a.json else render(rep))
+        return 0
+    try:
+        out = set_switch(a.switch, a.value == "on")
+    except Refused as e:
+        print(f"Nothing changed: {e}.")
+        return 1
+    print(json.dumps(out, sort_keys=True))
+    if out.get("resident_opened") is False:
+        print(f"Your copy is on, but the assistant's copy in {WHERE[a.switch]} could not be "
+              f"changed; turn it on there too.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

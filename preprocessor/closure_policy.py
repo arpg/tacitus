@@ -46,13 +46,34 @@ when an owner process makes it (LLM_LOOP). closure.hill_move never
 promotes a resident's request, a row the owner kept open or a row that
 waits on someone else.
 
-The policy file, <EA_DIR>/state/closure-policy.json, holds each signal's
-state, the numbers that justified it and the last changes. The nightly
-`closure_labels.py collect --report` runs update() after the closure eval,
-and each change posts one plain line to the health channel. closure.settle
-reads state(): a missing file, `closure.hill_climb` false in
-ea-config.json, or an install without chat buttons (no Not done) reads as no
-promotion; `freeze` keeps every state as it is.
+The policy file holds each signal's state, the numbers that justified it
+and the last changes. It steers owner processes (a promoted signal's
+proposals close at once), so it is the owner's: <private_dir>/closure-policy.json
+(0600), read and written only by owner processes (owner_trust). After each
+change an owner process copies it to <EA_DIR>/state/closure-policy.json,
+the resident's copy, which the resident reads for what it shows. The
+resident can write its copy, so a resident process takes a demotion from it
+(a signal proposes instead of closing) and never a promotion, and no owner
+process reads it again once the owner's file exists.
+
+The owner's file starts from the resident's copy: the first owner read
+with no owner's file adopts it once (adopt()), bounded to what the hill
+climb could have written from the owner's record in ledger_events. A
+promotion stands only when the proposals known when it was made earn it by
+the promotion test; the adoption makes no new promotion and keeps any move
+the record makes toward proposing; a time after now is no time; `frozen`
+stands only when no signal is promoted; the history is kept as already
+told. A forged promotion is dropped, and the nightly run says so.
+
+The nightly `closure_labels.py collect --report` runs update() after the
+closure eval, and each change posts one plain line to the health channel.
+closure.settle reads state(): no file, the switch off (`closure.hill_climb`
+in ea-config.json, and in an owner process the owner's copy of it,
+policy_switches.py) or an install without chat buttons (no Not done) reads
+as no promotion; `freeze` keeps every state as it is. update, freeze, reset
+and the at-once demotion of a reopen (demote_now) write in an owner process
+only; a reopen a resident process records moves its signal at the next
+nightly run, which reads it from the events.
 
     closure_policy.py show [--json]
     closure_policy.py update [--dry-run] [--no-post]
@@ -77,10 +98,12 @@ from pathlib import Path
 try:
     import closure as _closure
     import ledger as _ledger
+    import owner_trust as _owner_trust
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import closure as _closure
     from preprocessor import ledger as _ledger
+    from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
 
 POLICY_FILE = "closure-policy.json"
@@ -326,12 +349,48 @@ def step(policy: dict, ds: list[Decision], now: str) -> tuple[dict, list[dict]]:
 
 # ── the file ──────────────────────────────────────────────────────────
 
+def _default_is_owner() -> bool:
+    return _owner_trust.is_owner_process()
+
+
+# A seam for tests: whether this process is the install's owner.
+_is_owner = _default_is_owner
+
+
+def _owner() -> bool:
+    try:
+        return bool(_is_owner())
+    except Exception:
+        return False
+
+
+_WARNED: set[str] = set()
+
+
+def _warn(msg: str) -> None:
+    if msg not in _WARNED:
+        _WARNED.add(msg)
+        print(f"closure_policy: {msg}", file=sys.stderr)
+
+
 def _state_dir() -> Path:
     return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea"))) / "state"
 
 
-def policy_path() -> Path:
+def mirror_path() -> Path:
+    """The resident's copy, which the owner writes after each change."""
     return _state_dir() / POLICY_FILE
+
+
+def owner_path() -> Path:
+    """The owner's file, the one owner processes trust."""
+    return _owner_trust.private_dir() / POLICY_FILE
+
+
+def policy_path() -> Path:
+    """The file this process reads: the owner's in an owner process, the
+    resident's copy in any other."""
+    return owner_path() if _owner() else mirror_path()
 
 
 def ledger_path() -> Path:
@@ -339,7 +398,8 @@ def ledger_path() -> Path:
     return _state_dir() / _ledger.DB_PATH.name
 
 
-_CACHE: dict = {"at": -1e18, "path": "", "data": {}, "on": True, "buttons": True}
+_CACHE: dict = {"at": -1e18, "path": "", "data": {}, "on": True, "buttons": True,
+                "owner": False}
 
 
 def _clean(data) -> dict:
@@ -356,15 +416,152 @@ def _clean(data) -> dict:
     return data
 
 
-def load(path: Path | None = None) -> dict:
-    """The policy file, or {} when it is missing or unreadable. The file is
-    in the resident's space: an owner process reads it with the resident's
-    access (resident_io)."""
-    p = path or policy_path()
+def _read_mirror(path: Path | None = None) -> dict:
     try:
-        text = _rio.read_text(p)
+        text = _rio.read_text(path or mirror_path())
         return _clean(json.loads(text)) if text else {}
     except (ValueError, TypeError):
+        return {}
+
+
+def load(path: Path | None = None) -> dict:
+    """The policy this process goes by, or {} when there is none. An owner
+    process reads the owner's file (adopting the resident's copy once when
+    there is none, adopt()); a file that fails the owner checks or does not
+    parse reads as {}, so nothing is promoted. Any other process reads the
+    resident's copy with the resident's access; `path` names another file
+    read that way."""
+    if path is not None:
+        return _read_mirror(path)
+    if not _owner():
+        return _read_mirror()
+    try:
+        raw = _owner_trust.read_owner_file(owner_path())
+    except FileNotFoundError:
+        return adopt()
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        _warn(f"{owner_path()} refused, so nothing is promoted: {e}")
+        return {}
+    try:
+        return _clean(json.loads(raw.decode("utf-8", errors="replace")))
+    except ValueError as e:
+        _warn(f"{owner_path()} is not valid JSON, so nothing is promoted: {e}")
+        return {}
+
+
+# ── adopting the resident's copy ──────────────────────────────────────
+
+# How far toward proposing each state is: an adoption keeps a move the
+# record makes only in this direction.
+_RANK = {PROMOTED: 0, "": 1, DEMOTED: 2}
+
+
+def _stamp(value, now: datetime) -> str:
+    """An ISO time no later than `now`, or "" for anything else."""
+    dt = _parse(value) if isinstance(value, str) else None
+    return _iso(dt) if dt is not None and dt <= now else ""
+
+
+def _text(value, limit: int = 300) -> str:
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def bounded(raw, ds: list[Decision], now: datetime) -> dict:
+    """The resident's copy as an owner process may adopt it: only what the
+    hill climb could have written from the owner's record `ds` (decisions(),
+    oldest first). Per signal (loop signals with a known state only):
+
+      - a promotion stands when the proposals known by its `since` earn it
+        by the promotion test (judge()); else the signal is back to what
+        closure.tier says, and a change says why;
+      - judge() then reads the record as the nightly run would, and the
+        adoption takes its move only toward proposing: it never promotes,
+        and never lets a demoted signal close at once again;
+      - a time after `now`, or no time, is `now`; the numbers are the
+        record's, not the file's; `why` is plain text, trimmed.
+
+    `frozen` stands only when no signal is promoted (a freeze would keep a
+    promotion past every reopen). The history keeps the well-formed changes,
+    marked as already told; `updated_at` and `renewals_repaired` keep a time
+    no later than `now`."""
+    stamp = _iso(now)
+    data = _clean(raw)
+    by: dict[str, list[Decision]] = defaultdict(list)
+    for d in ds:
+        if d.known <= stamp:
+            by[d.signal].append(d)
+    signals: dict[str, dict] = {}
+    changes: list[dict] = []
+    for sig, rec in sorted(data.get("signals", {}).items()):
+        claimed = rec.get("state") or ""
+        since = _stamp(rec.get("since"), now)
+        why = _text(rec.get("why"))
+        sds = by.get(sig, [])
+        st = claimed
+        if st == PROMOTED:
+            pre = [d for d in sds if d.track in PROPOSING and since and d.known <= since]
+            if not (any(d.track == "proposal" for d in pre) and _earns(pre)):
+                st, since, why = "", stamp, "the owner's record does not hold this promotion"
+        since = since or stamp
+        judged = judge(sds, {"state": st, "since": since, "why": why}, stamp)
+        out = judged if _RANK[judged["state"]] > _RANK[st] else \
+            {**judged, "state": st, "since": since, "why": why}
+        if out["state"] != claimed:
+            changes.append({"at": stamp, "signal": sig, "from": claimed, "to": out["state"],
+                            "why": out["why"], "posted": False})
+        signals[sig] = out
+    told = []
+    for c in data.get("changes") or []:
+        if not isinstance(c, dict):
+            continue
+        sig, fr, to = c.get("signal"), c.get("from") or "", c.get("to") or ""
+        at = _stamp(c.get("at"), now)
+        if isinstance(sig, str) and in_loop(sig) and fr in _RANK and to in _RANK and at:
+            told.append({"at": at, "signal": sig, "from": fr, "to": to,
+                         "why": _text(c.get("why")), "posted": True})
+    return {"version": VERSION,
+            "frozen": bool(data.get("frozen"))
+            and not any(r["state"] == PROMOTED for r in signals.values()),
+            "signals": signals, "changes": (told + changes)[-CHANGES_KEEP:],
+            "updated_at": _stamp(data.get("updated_at"), now),
+            "renewals_repaired": _stamp(data.get("renewals_repaired"), now),
+            "thresholds": thresholds(), "adopted_at": stamp}
+
+
+def adopt(*, write: bool = True, now: datetime | None = None) -> dict:
+    """The owner's file made from the resident's copy, once: an owner
+    process with no owner's file. The copy is bounded (bounded()) by the
+    owner's record in the ledger; a ledger that does not read leaves no
+    promotion standing. With `write`, the result becomes the owner's file
+    unless another owner process made one first, and that file is the
+    answer then. {} when the resident has no copy (the nightly run writes
+    the first file). The resident's copy itself is left as it is."""
+    text = _rio.read_text(mirror_path())
+    try:
+        raw = json.loads(text) if text else None
+    except ValueError:
+        raw = None
+    if not isinstance(raw, dict):
+        return {}
+    now = now or _now_dt()
+    try:
+        conn = _ledger.guarded_connect(ledger_path(), read_only=True)
+        try:
+            ds = decisions(conn, since=_iso(now - timedelta(days=LOOKBACK_DAYS)), now=now)
+        finally:
+            conn.close()
+    except Exception as e:
+        _warn(f"the ledger did not read, so the adopted copy keeps no promotion: {e}")
+        ds = []
+    data = bounded(raw, ds, now)
+    if not write:
+        return data
+    try:
+        _owner_trust.update_owner_file(owner_path(),
+                                       lambda old: None if old.strip() else _render(data))
+        return _clean(json.loads(_owner_trust.read_owner_file(owner_path())))
+    except (_owner_trust.OwnerTrustError, OSError, ValueError) as e:
+        _warn(f"{owner_path()} was not written, so nothing is promoted: {e}")
         return {}
 
 
@@ -373,8 +570,8 @@ def _cached() -> dict:
     p = str(policy_path())
     now = time.monotonic()
     if _CACHE["path"] != p or now - _CACHE["at"] > CACHE_S:
-        _CACHE.update(at=now, path=p, on=enabled(), buttons=_buttons(),
-                      data=load(Path(p)))
+        _CACHE.update(at=now, path=p, on=enabled(), buttons=_buttons(), owner=_owner(),
+                      data=load())
     return _CACHE
 
 
@@ -384,7 +581,8 @@ def forget() -> None:
 
 
 def enabled() -> bool:
-    """The switch: `closure.hill_climb` in ea-config.json; only a literal
+    """The switch: `closure.hill_climb` in ea-config.json (and, in an owner
+    process, the owner's copy of it, policy_switches.py); only a literal
     false turns it off."""
     try:
         try:
@@ -409,8 +607,10 @@ def _buttons() -> bool:
         return True
 
 
-def state(signal: str) -> str:
-    """PROMOTED, DEMOTED or "" for this signal now (closure.hill_move)."""
+def recorded(signal: str) -> str:
+    """PROMOTED, DEMOTED or "" as the file this process reads records it
+    for this signal, with the switch and the buttons applied: what the
+    closure report shows."""
     if not in_loop(signal):
         return ""
     got = _cached()
@@ -423,32 +623,60 @@ def state(signal: str) -> str:
     return st if st in STATES else ""
 
 
+def state(signal: str) -> str:
+    """PROMOTED, DEMOTED or "" for this signal now (closure.hill_move). A
+    promotion holds only in an owner process: any other reads the
+    resident's copy, which the resident can write."""
+    st = recorded(signal)
+    if st == PROMOTED and not _CACHE["owner"]:
+        return ""
+    return st
+
+
 def _render(data: dict) -> str:
     return json.dumps(data, indent=1, sort_keys=True) + "\n"
 
 
-def _write(fn, path: Path | None = None) -> bool:
-    """Read-modify-write the file under its lock with the resident's
-    access; fn(old policy) returns the new one."""
-    p = path or policy_path()
+# Why a write in a process that is not the owner's does nothing.
+NOT_OWNER = "only the part of Tacitus that runs as you changes the closure policy"
+
+
+def _write(fn) -> bool:
+    """Read-modify-write the owner's file under its lock (an owner process
+    only; False in any other); fn(old policy) returns the new one. The
+    resident's copy then gets the new text, with the resident's access."""
+    if not _owner():
+        return False
+    load()  # the resident's copy is adopted first when there is no owner's file
+    text: list[str] = []
 
     def apply(old: str) -> str:
         try:
             cur = _clean(json.loads(old)) if old.strip() else {}
         except ValueError:
             cur = {}
-        return _render(fn(cur))
-    ok = _rio.update_text(p, apply, mode=0o664)
+        text.append(_render(fn(cur)))
+        return text[-1]
+    try:
+        ok = _owner_trust.update_owner_file(owner_path(), apply)
+    except (_owner_trust.OwnerTrustError, OSError) as e:
+        _warn(f"{owner_path()} was not written: {e}")
+        ok = False
+    if ok and text and not _rio.replace_text(mirror_path(), text[-1], 0o664):
+        _warn(f"the resident's copy {mirror_path()} was not refreshed")
     forget()
     return ok
 
 
 def _base(data: dict) -> dict:
-    return {"version": VERSION, "frozen": bool(data.get("frozen")),
-            "signals": data.get("signals") or {}, "changes": data.get("changes") or [],
-            "updated_at": data.get("updated_at") or "",
-            "renewals_repaired": data.get("renewals_repaired") or "",
-            "thresholds": thresholds()}
+    out = {"version": VERSION, "frozen": bool(data.get("frozen")),
+           "signals": data.get("signals") or {}, "changes": data.get("changes") or [],
+           "updated_at": data.get("updated_at") or "",
+           "renewals_repaired": data.get("renewals_repaired") or "",
+           "thresholds": thresholds()}
+    if data.get("adopted_at"):
+        out["adopted_at"] = data["adopted_at"]
+    return out
 
 
 def thresholds() -> dict:
@@ -527,7 +755,10 @@ def update(*, db_path: Path | None = None, now: datetime | None = None, post: bo
     """The nightly run: read the decisions, move the signals, write the
     file, post each change not posted yet (a reopen's demote_now too) to
     the health channel. Rows that intake renewed before note_renew get
-    their vetoes repaired once (closure.repair_renewals)."""
+    their vetoes repaired once (closure.repair_renewals). Only an owner
+    process runs it (a dry run anywhere)."""
+    if not dry_run and not _owner():
+        return {"skipped": NOT_OWNER}
     if not enabled():
         return {"skipped": "closure.hill_climb is off"}
     now = now or _now_dt()
@@ -554,7 +785,7 @@ def update(*, db_path: Path | None = None, now: datetime | None = None, post: bo
         result["signals"] = {s: r["state"] for s, r in signals.items() if r["state"]}
         return data
     if dry_run:
-        fn(load())
+        fn(adopt(write=False, now=now) if _owner() and not owner_path().exists() else load())
         return result
     if not load().get("renewals_repaired"):
         conn = _ledger.guarded_connect(path)
@@ -584,8 +815,10 @@ def update(*, db_path: Path | None = None, now: datetime | None = None, post: bo
 
 
 def freeze(on: bool = True) -> dict:
-    """Keep every state as it is (on), or let the nightly run move them."""
-    _write(lambda cur: {**_base(cur), "frozen": bool(on)})
+    """Keep every state as it is (on), or let the nightly run move them.
+    An owner process only."""
+    if not _write(lambda cur: {**_base(cur), "frozen": bool(on)}):
+        return {"refused": NOT_OWNER if not _owner() else "the policy file was not written"}
     return {"frozen": bool(on)}
 
 
@@ -601,7 +834,8 @@ def reset() -> dict:
         data["changes"] = data["changes"][-CHANGES_KEEP:]
         data["signals"] = {}
         return data
-    _write(fn)
+    if not _write(fn):
+        return {"refused": NOT_OWNER if not _owner() else "the policy file was not written"}
     return {"reset": True}
 
 
@@ -778,9 +1012,11 @@ def render_backtest(rep: dict) -> str:
 
 
 def render_show(data: dict) -> str:
+    copy = "" if _owner() else (" This is the assistant's copy; only your own copy closes "
+                                "anything at once.")
     if not data:
         return ("No closure policy yet: every signal does what closure.py says. "
-                "The nightly run writes it.")
+                "The nightly run writes it." + copy)
     lines = [f"Closure policy, updated {data.get('updated_at') or 'never'}"
              f"{' (frozen)' if data.get('frozen') else ''}"
              f"{'' if enabled() else ' (off: closure.hill_climb is false)'}."]
@@ -800,6 +1036,8 @@ def render_show(data: dict) -> str:
         lines += ["", "Last changes:"] + [f"  {c.get('at', '')[:16]} {c.get('signal')}: "
                                           f"{c.get('from') or 'base'} -> {c.get('to') or 'base'}"
                                           for c in ch]
+    if copy:
+        lines += ["", copy.strip()]
     return "\n".join(lines)
 
 
@@ -825,12 +1063,12 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "show":
         data = load()
         print(json.dumps(data, indent=1, sort_keys=True) if a.json else render_show(data))
-    elif a.cmd == "update":
-        print(json.dumps(update(post=not a.no_post, dry_run=a.dry_run), sort_keys=True))
-    elif a.cmd == "freeze":
-        print(json.dumps(freeze(not a.off)))
-    elif a.cmd == "reset":
-        print(json.dumps(reset()))
+    elif a.cmd in ("update", "freeze", "reset"):
+        out = (update(post=not a.no_post, dry_run=a.dry_run) if a.cmd == "update"
+               else freeze(not a.off) if a.cmd == "freeze" else reset())
+        print(json.dumps(out, sort_keys=True))
+        if out.get("refused") or out.get("skipped") == NOT_OWNER:
+            return 1
     else:
         rep = backtest(days=a.days)
         print(json.dumps(rep, indent=1, sort_keys=True) if a.json else render_backtest(rep))
