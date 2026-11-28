@@ -502,7 +502,12 @@ Plugin rows live in the main ledger with `source = 'plugin:<name>'`. EA
 core filters them out of its briefings; a plugin sees its own rows. The
 lifecycle (snooze, follow-up, deadline-watchdog, closing a row when its
 email is archived) works for plugin rows unchanged, as long as the plugin
-stores `source_message_id`.
+stores `source_message_id`. The source is set once: `ledger.py add` takes
+a source only when it is the running plugin's own tag
+(`plugin:$EA_PLUGIN_NAME`, as the `ea_plugins.ledger` helper passes it),
+and `ledger.py update` never changes one. A close of a plugin's row that
+names no signal is recorded as the plugin's (`plugin_closed`), never as
+the owner's word.
 
 A plugin row keeps any type. A v2 plugin may also declare its types under
 `capabilities.ledger_types`, in the shape of `ledger_types` in
@@ -526,8 +531,9 @@ the owner consents to.
 3. Install it with `ea-plugin.py install`, check the plugin works, then
    delete the core copy. Grep core for the feature's terms; only generic
    plugin plumbing may remain.
-4. Retag the feature's ledger rows (`UPDATE ledger SET source =
-   'plugin:<name>' WHERE ...`) and swap the cron line to `run-plugin.sh`.
+4. Retag the feature's ledger rows by hand, as the owner (`UPDATE ledger
+   SET source = 'plugin:<name>' WHERE ...` in `sqlite3`; the ledger CLI
+   never retags a row) and swap the cron line to `run-plugin.sh`.
 
 ## Code map
 

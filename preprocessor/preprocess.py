@@ -2479,13 +2479,13 @@ def _letter_rows_for(recs: list[dict]) -> dict:
         for i in range(0, len(mids), 400):
             part = mids[i:i + 400]
             marks = ",".join("?" * len(part))
-            for r in db.execute(f"SELECT id, source_message_id FROM ledger WHERE source IS NULL "
+            for r in db.execute(f"SELECT id, source_message_id FROM ledger WHERE {_ledger_mod.CORE_ROW_SQL} "
                                 f"AND source_message_id IN ({marks})", part):
                 out[r["source_message_id"]] = r["id"]
         for mid, conv in convs.items():
             if mid in out or not conv:
                 continue
-            r = db.execute("SELECT id FROM ledger WHERE conversation_id = ? AND source IS NULL AND "
+            r = db.execute("SELECT id FROM ledger WHERE conversation_id = ? AND (source IS NULL OR source = '') AND "
                            "status IN ('open', 'snoozed', 'follow_up') AND metadata NOT LIKE "
                            "'%\"letter\"%' ORDER BY created_at DESC", (conv,)).fetchone()
             if r and str(r["id"]).startswith(_ledger_mod.INTAKE_PREFIXES):

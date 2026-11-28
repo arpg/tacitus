@@ -243,6 +243,10 @@ retirement carries no quote and is applied as it is. The turn's record
 carries the outcome (`preferences`). A tier promotion is a verb too,
 `autonomy_tiers.py promote --task <task> --tier <tier> [--contact <addr>]
 --quote "<words>"` (CLAUDE.md rule 12), staged and applied the same way.
+A close or a reject on the user's word (`ledger.py close|reject
+--user-said`) writes the ledger directly, as a claim under the turn's run
+id; after the turn the bot checks it against the user's own messages in
+the conversation (`ledger.py check-claims`), as for a Claude turn.
 
 **The network.** The sandbox has none, and a live turn needs none of its
 own. Each tool that reaches the web hands its call to the mediator

@@ -413,13 +413,13 @@ meeting confirmation is the body.
    the user said it is done (`ledger.py close --id <id> --note "reason"
    --user-said "<their exact words>"`); it repeats another row
    (`--duplicate-of <id>`); or a standing user rule says such mail is no
-   work (`--user-rule "<rule>"`). With evidence that a row is done, run
+   work (`--user-rule <rule id>`). With evidence that a row is done, run
    `ledger.py propose --id <id> --why "<evidence>"`: the row stays open
    and the user confirms on a card. A bare `close` records a proposal.
    Never report a proposed row as closed. When the user says it is still
-   open, `ledger.py reject --id <id>`. A close archives the email; do not
-   call archive-message (`--skip-archive` if already archived). A close is
-   do-and-tell.
+   open, `ledger.py reject --id <id> --user-said "<their words>"`. A close
+   archives the email; do not call archive-message (`--skip-archive` if
+   already archived). A close is do-and-tell.
 8a. RECORD THE WORK IN THE SAME TURN YOU DO IT. When you produce a
    deliverable for a tracked item (a document in `~/.ea/docs/`, a
    section, a form, a sent file), run `ledger.py update --id <id>

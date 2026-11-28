@@ -117,7 +117,9 @@ a `--choice` for each). Skip this step when the list is empty.
 
 ### 5. Update state (do this BEFORE writing the update)
 
-- Rows the user said are done: `python3 /home/ea-bot/ea-system/preprocessor/ledger.py close --id <id> --note "reason" --user-said "<their words>"`.
+- Rows the user said are done: `python3 /home/ea-bot/ea-system/preprocessor/ledger.py close --id <id> --note "reason" --user-said "<their words>"`;
+  this run has no message of his to check the words against, so the row
+  goes on his confirm card. Report it as waiting for his OK, not closed.
   Rows that only look done: `python3 /home/ea-bot/ea-system/preprocessor/ledger.py propose --id <id> --why "<evidence>"`;
   they stay open and go on the user's confirm card (CLAUDE.md rule 8).
 - Do NOT reset delta tracking — that happens at weekly audit

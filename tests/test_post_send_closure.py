@@ -168,6 +168,7 @@ def _closure_ns():
                                      warning=lambda *a, **k: None,
                                      error=lambda *a, **k: None),
         "FRONTEND": frontend,
+        "_load_draft_confirms": lambda: {},
     }
     _exec_block("_LEDGER_OPEN_STATUSES = (", "def _execute_send", ns)
     return ns, frontend.posts
@@ -271,8 +272,9 @@ def test_helper_covers_the_statuses_the_briefing_treats_as_open():
     assert tuple(ns["_LEDGER_OPEN_STATUSES"]) == ledger_mod.OPEN_STATUSES
 
 
-def test_after_send_falls_back_to_the_draft_id_in_notes():
-    """Strategy 2 survives: outbound-email entries carry the draft id."""
+def test_a_row_whose_notes_quote_the_draft_is_proposed_not_closed():
+    """A row's notes are the resident's to write, so a draft id quoted
+    there never closes the row on a send: it goes on the card."""
     ns, posted = _closure_ns()
     calls = []
     draft_id = "AAMkAGRAFT-1234567890"
@@ -292,8 +294,9 @@ def test_after_send_falls_back_to_the_draft_id_in_notes():
 
     with patch("subprocess.run", side_effect=run):
         ns["_close_ledger_for_draft"]("C1", "T1", CONV, draft_id)
-    assert any(c[2] == "close" and c[4] == "outbound-x" for c in calls), calls
-    assert posted and "Off your list" in posted[0]["text"]
+    assert not any(c[2] == "close" and c[4] == "outbound-x" for c in calls), calls
+    assert any(c[2] == "propose" and c[4] == "outbound-x" for c in calls), calls
+    assert posted == []
 
 
 def test_a_send_in_a_thread_leaves_a_deadline_row_open():
@@ -366,6 +369,8 @@ def test_a_draft_that_names_its_row_closes_it_and_the_reply_row():
                   "conversation_id": CONV, "status": "open"}]
     with patch.object(draft_events, "ledger_ids_of",
                       return_value=["send-zion-doc", "no-such-row"]), \
+            patch.object(draft_events, "owner_ledger_ids",
+                         return_value=["send-zion-doc", "no-such-row"]), \
             patch("subprocess.run", side_effect=_linked_cli(calls, {task["id"]: task}, conv_rows)):
         ns["_close_ledger_for_draft"]("C1", "T1", CONV, "AAMkAGRAFT-1")
     assert _closed_ids(calls) == ["send-zion-doc", "response-zion"], calls
@@ -413,6 +418,7 @@ def test_a_named_row_closes_once_even_when_it_is_the_reply_row():
     row = {"id": "response-pat", "type": "response_needed", "conversation_id": CONV,
            "status": "open"}
     with patch.object(draft_events, "ledger_ids_of", return_value=["response-pat"]), \
+            patch.object(draft_events, "owner_ledger_ids", return_value=["response-pat"]), \
             patch("subprocess.run", side_effect=_linked_cli(calls, {row["id"]: row}, [row])):
         ns["_close_ledger_for_draft"]("C1", "T1", CONV, "AAMkAGRAFT-2")
     assert _closed_ids(calls) == ["response-pat"], calls
@@ -426,6 +432,7 @@ def test_a_named_row_that_waits_on_someone_else_stays_open():
     calls = []
     wait = {"id": "lab-contractor-drawings", "type": "waiting", "status": "open"}
     with patch.object(draft_events, "ledger_ids_of", return_value=[wait["id"]]), \
+            patch.object(draft_events, "owner_ledger_ids", return_value=[wait["id"]]), \
             patch("subprocess.run", side_effect=_linked_cli(calls, {wait["id"]: wait}, [])):
         ns["_close_ledger_for_draft"]("C1", "T1", CONV, "AAMkAGRAFT-3")
     assert _closed_ids(calls) == [] and posted == []
@@ -437,6 +444,7 @@ def test_a_closed_named_row_is_not_closed_again():
     calls = []
     done = {"id": "send-x", "type": "task", "status": "completed"}
     with patch.object(draft_events, "ledger_ids_of", return_value=["send-x"]), \
+            patch.object(draft_events, "owner_ledger_ids", return_value=["send-x"]), \
             patch("subprocess.run", side_effect=_linked_cli(calls, {"send-x": done}, [])):
         ns["_close_ledger_for_draft"]("C1", "T1", "", "AAMkAGRAFT-4")
     assert _closed_ids(calls) == []

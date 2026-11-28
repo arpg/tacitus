@@ -725,7 +725,7 @@ def case_for_conversation(conn, conversation_id: str, *, open_only: bool = True,
     def fits(c):
         return c and (c["status"] == "open" or not open_only) and (not kind or c["kind"] == kind)
     for r in conn.execute("SELECT id, status, metadata FROM ledger WHERE conversation_id = ? "
-                          "AND source IS NULL", (conversation_id,)):
+                          "AND (source IS NULL OR source = '')", (conversation_id,)):
         if open_only and r["status"] == "completed":
             continue
         cid = case_link({"metadata": r["metadata"]}).get("case")
@@ -969,7 +969,7 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     nine (a row a reply would finish becomes a `task`). A plugin's row is
     never a core case's."""
     r = _row(conn, ledger_id)
-    if r is None or str(r["source"] or "").startswith("plugin:"):
+    if r is None or not _ledger().is_core_row(r):
         return False
     _writable(conn)
     k = _kind_for_case(conn, case_id)
@@ -1148,7 +1148,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
     did = _id(k.prefixes[1], case_id, norm_part(name) or sender or link or now, now,
               os.urandom(4).hex())
     lid = ledger_id if ledger_id and _row(conn, ledger_id) is not None else ""
-    if lid and str(_row(conn, lid)["source"] or "").startswith("plugin:"):
+    if lid and not _ledger().is_core_row(_row(conn, lid)):
         lid = ""  # a plugin's row stays the plugin's
     if not lid:
         lid = _new_row(conn, c, name, due, conversation_id=conversation_id,
@@ -2199,7 +2199,7 @@ def ingest_record(conn, rec: dict, *, ledger_id: str = "", keep_level: str = "fu
     _writable(conn)
     k = _kind_of(found.get("case_kind") or "letter")
     row = _row(conn, ledger_id)
-    if row is not None and str(row["source"] or "").startswith("plugin:"):
+    if row is not None and not _ledger().is_core_row(row):
         return {"action": "none", "why": "a plugin's row"}
     sender = str(rec.get("from") or "").lower()
     conv = str(rec.get("conversation_id") or "")

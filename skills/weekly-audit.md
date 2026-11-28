@@ -105,8 +105,9 @@ Look across the full week's context log for patterns:
 ### 6. Obligations ledger maintenance
 - Review all open items: are any actually resolved? Propose the ones that
   look done (`ledger.py propose --id <id> --why "<evidence>"`), fold
-  duplicates (`close --duplicate-of <id>`); close only what the user said
-  is done (`close --user-said`). CLAUDE.md rule 8.
+  duplicates (`close --duplicate-of <id>`: at once on one thread, else a
+  proposal); the user's word (`close --user-said`) is a proposal in this
+  run, with no message of his to check it. CLAUDE.md rule 8.
 - Add deadline estimates where possible
 - Re-prioritize based on this week's findings
 - Archive completed items older than 30 days

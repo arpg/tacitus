@@ -107,11 +107,12 @@ def _plain(value) -> bool:
 #     signal. The predicate is deliberately identical to
 #     ledger.resurrect_due_follow_ups so the two never disagree about
 #     when a follow-up is due.
-#   * source IS NULL: main-EA rows only. source_message_id semantics here
+#   * no source (NULL or blank, ledger.CORE_ROW_SQL): main-EA rows only.
+#     source_message_id semantics here
 #     are Outlook-specific (Graph checks the owner's Outlook inbox) and
 #     plugin rows may use other id namespaces. Each plugin handles its
 #     own lifecycle, which is why the sibling co-close in cmd_check
-#     carries the same `source IS NULL` predicate.
+#     carries the same core-row predicate.
 CANDIDATE_WHERE = """
         (
             status IN ('open', 'follow_up')
@@ -121,7 +122,7 @@ CANDIDATE_WHERE = """
         AND (follow_up_after IS NULL OR follow_up_after <= date('now'))
         AND source_message_id IS NOT NULL
         AND source_message_id != ''
-        AND source IS NULL
+        AND (source IS NULL OR source = '')
 """
 
 CANDIDATE_SQL = f"""

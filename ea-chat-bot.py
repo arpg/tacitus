@@ -3394,6 +3394,21 @@ def _save_draft_confirms(data: dict) -> None:
         log.warning(f"draft-confirmation registry write failed: {e}")
 
 
+def _owner_draft_rows(draft_id: str) -> list[str]:
+    """The rows the owner's record says a draft delivers: its `--ledger-id`
+    on a draft verb an owner process ran (draft_events.owner_ledger_ids,
+    written by the mediator's child or the bot, never by the resident).
+    [] when there are none or the record cannot be read."""
+    if not draft_id:
+        return []
+    try:
+        from preprocessor import draft_events as _de
+        return list(_de.owner_ledger_ids(draft_id))
+    except Exception as e:
+        log.warning(f"the owner's record of draft ...{draft_id[-12:]} is unreadable: {e}")
+        return []
+
+
 def _note_draft_confirmation(draft_id: str, confirm_channel: str,
                              confirm_ts: str | None, ea_channel: str,
                              thread_ts: str | None,
@@ -3425,6 +3440,9 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
             "gmail_email": gmail_email or "",
             "fingerprint": fingerprint or "",
             "summary": dict(summary or {}),
+            # The rows a send of this draft closes, as the owner's record
+            # has them when the card goes up (_ledger_rows_for_draft).
+            "rows": _owner_draft_rows(draft_id),
         }
         _save_draft_confirms(data)
     try:
@@ -3453,6 +3471,7 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
             return
         entry["fingerprint"] = fingerprint or ""
         entry["summary"] = dict(summary or {})
+        entry["rows"] = _owner_draft_rows(draft_id)
         _save_draft_confirms(data)
 
 
@@ -3838,6 +3857,83 @@ def _propose_ledger_row(entry: dict, why: str, signal: str, evidence_ts: str = "
     log.info(f"Proposed closing ledger item {entry['id']} ({signal}): {action or out[:120]}")
 
 
+# The claim check after a chat turn reads this many of the conversation's
+# messages, and this much of each.
+CLAIM_CHECK_MESSAGES = 500
+CLAIM_CHECK_CHARS = 8000
+
+
+def _owner_words(channel: str, thread_ts: str) -> list[str]:
+    """The owner's own messages in a conversation, oldest first: never the
+    bot's, never a line the bot posted for him (a desk ask, a status), so a
+    model lane's claim of his words is checked against what he typed."""
+    if not channel or not thread_ts or not OWNER_SLACK_USER_ID:
+        return []
+    try:
+        msgs = FRONTEND.thread_replies(channel, thread_ts, CLAIM_CHECK_MESSAGES)
+    except Exception as e:
+        log.warning(f"claim check: the conversation could not be read: {e}")
+        return []
+    return [str(m.text or "")[:CLAIM_CHECK_CHARS] for m in msgs
+            if m.user_id == OWNER_SLACK_USER_ID and not m.is_bot and not m.is_self
+            and (m.text or "").strip()]
+
+
+def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
+    """After a chat turn, Claude's or Codex's (both carry the run id): the
+    closes and rejects the turn made on the owner's word (ledger.py close or
+    reject --user-said, from the resident) are checked against his own
+    messages in this conversation (ledger.py check-claims, as the owner).
+    Words found: the row closes, or stays open, as the turn said, with no
+    post of its own. Words not found: the row stays as it was, a close goes
+    on his card, and one line here says so. Returns the check's answer ({}
+    when the turn made no claim)."""
+    import subprocess as sp
+    if not run_id:
+        return {}
+    if not (_ledger_cli("claims", "--run", run_id).get("entries")):
+        return {}
+    said = _owner_words(channel, thread_ts)
+    r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "ledger.py"), "check-claims",
+                "--run", run_id, "--said-file", "-"],
+               input=json.dumps({"said": said}), capture_output=True, text=True,
+               timeout=180, cwd=str(SCRIPT_DIR))
+    text = r.stdout or ""
+    try:
+        out = json.loads(text[text.find("{"):]) if "{" in text else {}
+    except ValueError:
+        out = {}
+    if not out.get("ok"):
+        log.warning(f"claim check of run {run_id} failed: "
+                    f"{out.get('error') or (r.stderr or '')[-200:]}")
+        return out
+    inert = _chat.card_text.inert
+    lines = [f":pushpin: Still on your list: {inert(k.get('description') or k.get('id') or '', 110)}. "
+             f"I couldn't find where you said it's done, so it's waiting for your OK."
+             for k in out.get("kept") or []]
+    lines += [f":information_source: {inert(k.get('description') or k.get('id') or '', 110)} "
+              f"still looks done to me: I couldn't find where you said it isn't. "
+              f"Tap Not done on it to keep it."
+              for k in out.get("unheard") or []]
+    if lines:
+        FRONTEND.post(channel=channel, thread_ts=thread_ts, text="\n".join(lines))
+    log.info(f"claim check of run {run_id}: closed {[c.get('id') for c in out.get('closed') or []]}, "
+             f"kept {[k.get('id') for k in out.get('kept') or []]}, "
+             f"rejected {[k.get('id') for k in out.get('rejected') or []]}, "
+             f"unheard {[k.get('id') for k in out.get('unheard') or []]}")
+    return out
+
+
+def _check_turn_claims(run_id: str, channel: str, thread_ts: str) -> None:
+    """_settle_turn_claims off the turn's own thread, once the turn ended."""
+    def run() -> None:
+        try:
+            _settle_turn_claims(run_id, channel, thread_ts)
+        except Exception as e:
+            log.warning(f"claim check of run {run_id} failed: {e}")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _close_ledger_for_conversation(channel: str, thread_ts: str,
                                    conversation_id: str, note: str,
                                    *, skip_archive: bool,
@@ -3915,22 +4011,35 @@ def _file_admissions_after_send(conversation_id: str) -> int:
         return 0
 
 
-def _ledger_rows_for_draft(draft_id: str) -> list[dict]:
-    """The open rows a draft names: the rows its create and update records
-    carry (`--ledger-id` on the draft verbs), then a row whose notes or
-    last action quote the draft id."""
+def _ledger_rows_for_draft(draft_id: str) -> tuple[list[dict], list[dict]]:
+    """(the open rows a send of the draft closes, the open rows only the
+    resident's data names). The first come from the owner's record of the
+    draft's rows, as the card's registry row kept it when the card went up
+    (`rows`), else as it is now; the draft-events journal, the resident's
+    file, may narrow that list and never adds to it. The second are the
+    rows the journal alone names, the rows it narrowed away, and a row
+    whose notes or last action quote the draft id: a send proposes them,
+    and the owner confirms on the card."""
     import subprocess as sp
     if not draft_id:
-        return []
+        return [], []
     ledger_py = str(SCRIPT_DIR / "preprocessor" / "ledger.py")
-    rows: list[dict] = []
+    try:
+        shown = (_load_draft_confirms().get(draft_id) or {}).get("rows")
+    except Exception:
+        shown = None
     try:
         from preprocessor import draft_events as _draft_events
-        linked = _draft_events.ledger_ids_of(draft_id)
+        owner = (_draft_events.parse_ledger_ids(shown) if isinstance(shown, list)
+                 else _draft_events.owner_ledger_ids(draft_id))
+        journal = _draft_events.ledger_ids_of(draft_id)
     except Exception as e:
         log.warning(f"draft ledger links unreadable for ...{draft_id[-12:]}: {e}")
-        linked = []
-    for lid in linked:
+        owner, journal = [], []
+    named_ids = [lid for lid in owner if not journal or lid in journal]
+    hinted_ids = [lid for lid in [*owner, *journal] if lid not in named_ids]
+
+    def open_row(lid: str) -> dict | None:
         got = sp.run(["python3", ledger_py, "get", "--id", lid],
                      capture_output=True, text=True, timeout=10, cwd=str(SCRIPT_DIR))
         out = got.stdout or ""
@@ -3940,18 +4049,29 @@ def _ledger_rows_for_draft(draft_id: str) -> list[dict]:
             entry = {}
         if entry.get("id") != lid:
             log.info(f"Draft ...{draft_id[-12:]} names ledger row {lid}, which does not exist")
-            continue
-        if entry.get("status") in _LEDGER_OPEN_STATUSES:
-            rows.append(entry)
+            return None
+        return entry if entry.get("status") in _LEDGER_OPEN_STATUSES else None
+
+    rows: list[dict] = []
+    hinted: list[dict] = []
+    for ids, into in ((named_ids, rows), (dict.fromkeys(hinted_ids), hinted)):
+        for lid in ids:
+            entry = open_row(lid)
+            if entry is not None:
+                into.append(entry)
+    seen = {r["id"] for r in rows + hinted}
     search = sp.run(["python3", ledger_py, "search", "--query", draft_id[-30:]],
                     capture_output=True, text=True, timeout=10, cwd=str(SCRIPT_DIR))
     results = json.loads(search.stdout) if search.stdout.strip() else {}
     for entry in results.get("entries", []):
         quoted = draft_id in (entry.get("notes") or "") or draft_id in (entry.get("last_action") or "")
-        if (quoted and entry.get("status") in _LEDGER_OPEN_STATUSES
-                and entry.get("id") not in {r["id"] for r in rows}):
-            rows.append(entry)
-    return rows
+        if quoted and entry.get("status") in _LEDGER_OPEN_STATUSES and entry.get("id") not in seen:
+            hinted.append(entry)
+            seen.add(entry.get("id"))
+    if hinted:
+        log.info(f"Draft ...{draft_id[-12:]}: {', '.join(e['id'] for e in hinted)} named only by "
+                 f"the draft journal or a row's notes; a send proposes them")
+    return rows, hinted
 
 
 # How a draft left the card, and what each says about the rows: (note,
@@ -3979,6 +4099,15 @@ _LEFT_OPEN_WHY = {
     "sent_myself": "you sent a reply in its thread from Outlook",
     "handled": "you marked a draft in its thread handled",
 }
+# The proposal line for a row only the resident's data says the draft
+# delivers (_ledger_rows_for_draft): the send proposes it with the signal
+# its close would carry, never closes it.
+_HINTED_WHY = {
+    "send": "you sent a draft written for it",
+    "outlook_send": "you sent a draft written for it from Outlook",
+    "sent_myself": "you sent a draft written for it from Outlook",
+    "handled": "you marked handled a draft written for it",
+}
 
 
 def _close_ledger_for_draft(channel: str, thread_ts: str,
@@ -3988,22 +4117,25 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
     """Settle the ledger rows a draft finishes, once it is sent (the Send
     button, "Done: I sent it", a send found in Outlook) or marked handled.
 
-    The rows the draft names close whatever their type, except a row
+    The rows the draft names, as the owner's record has them
+    (_ledger_rows_for_draft), close whatever their type, except a row
     waiting on someone else; a named row on another thread closes alone,
     since the send did not answer that thread's other asks. Then the reply
     row on its conversation, if there is one (_close_ledger_for_conversation).
     Every other open row on the thread gets a proposal: the send may have
-    finished it, and the user confirms on the card. `sent_at` is the send's
-    UTC time (default now), the proposal's evidence clock. With
-    `announced`, the closed rows are listed there for the outcome's status
-    line (_with_closed) instead of each posting in the thread.
+    finished it, and the user confirms on the card; so does a row only the
+    resident's data names. `sent_at` is the send's UTC time (default now),
+    the proposal's evidence clock. With `announced`, the closed rows are
+    listed there for the outcome's status line (_with_closed) instead of
+    each posting in the thread.
     """
     from preprocessor.ledger import is_waiting
     note, skip_archive, named_sig, reply_sig, left_sig = _DRAFT_OUTCOMES[how]
     sent_at = sent_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         closed: list[str] = []
-        for entry in _ledger_rows_for_draft(draft_id):
+        named, hinted = _ledger_rows_for_draft(draft_id)
+        for entry in named:
             if is_waiting(entry):
                 log.info(f"Left open: {entry['id']} waits on someone else; "
                          f"the draft that names it does not deliver it")
@@ -4021,6 +4153,10 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
         for entry in left:
             if not is_waiting(entry):
                 _propose_ledger_row(entry, _LEFT_OPEN_WHY[how], left_sig, sent_at)
+        proposed = {e.get("id") for e in left}
+        for entry in hinted:
+            if entry.get("id") not in proposed and not is_waiting(entry):
+                _propose_ledger_row(entry, _HINTED_WHY[how], named_sig, sent_at)
         if not closed:
             # INFO, not debug: the live log level drops debug, and
             # "nothing matched" is the signal that closure is broken.
@@ -5320,8 +5456,13 @@ def _post_close_proposals(force: bool = False) -> int:
     if not force and now - _LAST_PROPOSAL_CHECK[0] < CLOSE_PROPOSAL_CHECK_S:
         return 0
     _LAST_PROPOSAL_CHECK[0] = now
+    with _dispatch_lock:
+        live_runs = set(_active_dispatches)
+    # A close on the owner's word that waits for its turn's check
+    # (_settle_turn_claims) is carded only once that turn is over.
     rows = [r for r in (_ledger_cli("proposals").get("entries") or [])
-            if not (r.get("proposal") or {}).get("carded")]
+            if not (r.get("proposal") or {}).get("carded")
+            and not (r.get("claim_run") and r["claim_run"] in live_runs)]
     if not rows:
         return 0
     oldest = min(_epoch((r.get("proposal") or {}).get("first_at")
@@ -16535,6 +16676,10 @@ Reminders:
             _unregister_dispatch(run_id)
         if held_session_lock is not None:
             held_session_lock.release()
+        if run_id:
+            # What the turn closed on the owner's word closes now if his
+            # messages here hold the words (_settle_turn_claims).
+            _check_turn_claims(run_id, channel, thread_ts or msg_ts)
         if turn_end:
             try:
                 _reply_turn_ended(msg_ts, turn_end, run_drafts)

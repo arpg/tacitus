@@ -3167,13 +3167,43 @@ or put in front of the user. Every closer names a signal and calls
 
 | Evidence | Closes on its own | Otherwise |
 |---|---|---|
-| The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule`) | every row | |
-| A sent draft, scheduled send or event that names the row (`--ledger-id`) | every row but a wait | proposal |
+| The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
+| A sent draft, scheduled send or event that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal |
 | A submission acknowledgement in the row's thread; the user's answer to the invite | a row declared `closes_on: submission` / `event` | proposal |
-| A duplicate folded into a row that stays open (`--duplicate-of`) | every row | |
+| A duplicate folded into a row that stays open (`--duplicate-of`) | every row (from a model lane: a row on the same thread or work case) | proposal |
+| An owner-set rule applied by owner code (`admissions_filter`); a plugin's own close of its row (`plugin_closed`) | every row; the plugin's row | |
 | Anything else: calendar match, cross-thread confirmation, a project member's note, sibling or identifier closes, a model's verdict (the briefing, the pre-send audit, the mail tick) | never | proposal |
+
+A model lane's word is a claim until it is checked. A chat turn's
+`close --user-said "<words>"` leaves the row open with the claim
+(`close_claim`) and a proposal; when the turn ends the bot (an owner
+process) reads the owner's own messages in that conversation from the
+chat and runs `ledger.py check-claims`: words found close the row on them
+(`user_stated`, its mail archived), words not found leave the proposal
+for his tap, with a line in the thread and an `update` event that says
+why. A lane with no message of his (a cron lane, a plugin run, a shell)
+only proposes. `reject --user-said` from a lane is checked the same way;
+without his words a lane cannot reject, and `proposals --mark-carded`,
+`confirm` and `hold` are the owner's alone. `--user-rule` takes the id of
+an active rule in the preferences store (`preferences.py list`); a lane's
+`--duplicate-of` closes at once only for two rows of one thread or work
+case whose row it repeats is open. An owner process names the signal of
+its close (`--signal`, or the word it passes); a close that names none is
+refused, never recorded as the owner's word. A row's `source` is set once,
+by the plugin helper in its plugin's run (`ea_plugins/ledger.py`), and
+`update --set source=` is refused; `ledger.is_core_row` and
+`ledger.CORE_ROW_SQL` are the one test of a core row (a blank source is
+one).
+
+The rows a send closes come from the owner's record of the draft: the
+mediator's child (or the bot) that ran the draft verb keeps its
+`--ledger-id` rows in the owner-private `draft-ledger-links.json`
+(`draft_events.owner_ledger_ids`), the Send card's registry row keeps
+them as they were when the card went up, and the resident's
+`draft-events.jsonl` may narrow them, never widen them. A row only the
+journal names, or whose notes quote the draft id, is proposed instead.
 
 A proposal leaves the row open with `close_proposal` in its metadata. The
 bot's router puts new proposals on one card in the owner's DM (Close all,
@@ -3275,7 +3305,8 @@ thread asks the user something, and the briefing's line for it is
 code's, never an action a model made up. A row closed with
 `--duplicate-of` hands the row it repeats its date when its mail is
 newer, and closes it too when the close carries the user's words
-(`--user-said`); a confirmed duplicate proposal hands over the date only.
+(`--user-said`, from a model lane once they are found); a confirmed
+duplicate proposal hands over the date only.
 
 Every transition (close, reopen, renew, propose, confirm, reject) is a
 row in `ledger_events` with its signal, actor and evidence, and `ledger.py

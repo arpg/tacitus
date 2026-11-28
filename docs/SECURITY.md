@@ -192,6 +192,13 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   change. That journal is ea-bot-writable, so it only keeps the cards
   current; it is not the guard. A draft changed with no journal record,
   or with a forged one, still fails the fingerprint check at click time.
+- **What a send closes.** The rows a sent draft closes come from the
+  owner's record of the draft (the owner-private
+  `draft-ledger-links.json`, written by the mediator's child or the bot
+  when it runs a draft verb with `--ledger-id`), as the card's registry
+  row kept it when the card went up. The journal may narrow that list,
+  never widen it: a row only the journal names, or whose notes quote the
+  draft id, gets a close proposal for the owner to confirm.
 
 The same pattern applies for calendar invites (Create/Cancel),
 rescheduling (Reschedule/Cancel), and deletion (Delete/Cancel): the click

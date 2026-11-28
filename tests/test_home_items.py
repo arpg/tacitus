@@ -952,7 +952,16 @@ def test_add_and_update_tell_the_briefings_writer_of_an_open_row(ledger_db, monk
                  "Order the poster tubes", "--deadline", "2026-12-04") == 0
     assert _verb(monkeypatch, "update", "--id", "task-z1", "--last-action", "asked for a quote") == 0
     assert told == [("task-z1", True), ("task-z1", False)]
-    assert _verb(monkeypatch, "close", "--id", "task-z1", "--user-said", "done", "--skip-archive") == 0
+    # Closed on the user's word, as an owner process records it (this
+    # process is a model lane, whose word is a claim until it is checked).
+    import sqlite3
+    import closure
+    conn = sqlite3.connect(str(ledger_db))
+    conn.row_factory = sqlite3.Row
+    assert closure.settle(conn, "task-z1", signal="user_stated", actor="cli:owner", note="done",
+                          evidence={"quote": "done"})["action"] == "closed"
+    conn.commit()
+    conn.close()
     assert _verb(monkeypatch, "update", "--id", "task-z1", "--notes", "a note on a closed row") == 0
     assert _verb(monkeypatch, "add", "--id", "plug-1", "--type", "review", "--description", "x",
                  "--set", "source=plugin:reviews") in (0, 1)

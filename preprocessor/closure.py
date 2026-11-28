@@ -45,6 +45,10 @@ changed); a reader keeps to the kinds it knows (HISTORY_KINDS are the
 transitions). An event is written in the same transaction as its row
 change, and a failed event never fails the change.
 
+A model lane's close on the user's word is a claim, never his word
+itself (claim(), check_claims()): it waits, open, until the bot finds
+the words in the user's own messages of the chat turn's conversation.
+
 The policy lives here and nowhere else: a closer names its signal and
 `settle()` decides what that signal may do to this row.
 """
@@ -56,6 +60,7 @@ import json
 import re
 import sqlite3
 import sys
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -99,6 +104,13 @@ ARCHIVE_SIGNALS = frozenset({"user_archived"})
 # Bookkeeping that loses no obligation: a duplicate folded into a row that
 # stays open, a detector sibling answered by the same evidence.
 STRUCTURAL_SIGNALS = frozenset({"duplicate_of", "detector_sibling"})
+# A rule the owner turned on in the install's settings, applied by code
+# that runs as the owner: the admissions filter moved an applicant's mail
+# to its folder, and such mail is no work. Only an owner process names it.
+RULE_SIGNALS = frozenset({"admissions_filter"})
+# A plugin's own row closed with no other signal named: the plugin's
+# lifecycle, never the owner's word (ledger._close_signal).
+PLUGIN_CLOSE = "plugin_closed"
 
 # How long a rejected model proposal stays quiet for that row. A model has
 # no evidence clock, so a rejection cannot be compared with the evidence.
@@ -180,7 +192,8 @@ LAPSE_SIGNALS = frozenset({"lapsed"})
 
 
 def is_plugin_row(entry: dict) -> bool:
-    return str(entry.get("source") or "").startswith("plugin:")
+    """A plugin's row: the one predicate's other side (ledger.is_core_row)."""
+    return not _ledger.is_core_row(entry)
 
 
 def tier(signal: str, entry: dict) -> str:
@@ -195,7 +208,7 @@ def tier(signal: str, entry: dict) -> str:
         # settle() refuses every other signal before it gets here
         # (cases.signal_allowed).
         return DECISIVE if cases.signal_allowed(signal, entry) else PROPOSAL
-    if signal in USER_SIGNALS or signal in STRUCTURAL_SIGNALS:
+    if signal in USER_SIGNALS or signal in STRUCTURAL_SIGNALS or signal in RULE_SIGNALS:
         return DECISIVE
     if _ledger.is_waiting(entry):
         # Someone else owes this row's deliverable: nothing the user sends
@@ -367,6 +380,8 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
     if tier_ == PROMOTED:
         meta["closed_by"]["why"] = (why or note or "")[:300]
     meta.pop("close_proposal", None)
+    meta.pop(CLAIM_KEY, None)
+    meta.pop(REJECT_CLAIM_KEY, None)
     conn.execute(
         "UPDATE ledger SET status = 'completed', closed_at = ?, last_action = ?, "
         "updated_at = ?, metadata = ? WHERE id = ?",
@@ -391,7 +406,9 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
         return []
     keys = row.keys()
     source = row["source"] if "source" in keys else None
-    pred, args = ("AND source = ?", (source,)) if source else ("AND source IS NULL", ())
+    if _ledger.is_core_row(row if "source" in keys else None):
+        source = None
+    pred, args = ("AND source = ?", (source,)) if source else ("AND " + _ledger.CORE_ROW_SQL, ())
     sibs = conn.execute(
         f"SELECT * FROM ledger WHERE conversation_id = ? AND id != ? "
         f"AND status IN ('open', 'snoozed', 'follow_up') {pred}",
@@ -465,11 +482,18 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
                    evidence=evidence, evidence_ts=evidence_ts, _row=row)
 
 
-# A model's proposal that a row repeats another (ledger_reconcile); its
-# evidence names the other row (`of`), and older ones say it in the why.
+# A model's proposal that a row repeats another (ledger_reconcile, or a
+# model lane's `close --duplicate-of` that cannot close at once, signal
+# `llm:<lane>-duplicate`); its evidence names the other row (`of`), and
+# older ones say it in the why.
 DUPLICATE_PROPOSALS = frozenset({"llm:reconcile-duplicate"})
 _DUPLICATE_WHY = re.compile(r"^duplicate of (\S+?):")
 _DUE_LABEL = re.compile(r"^Due \d{4}-\d{2}-\d{2}:")
+
+
+def is_duplicate_proposal(signal: str) -> bool:
+    s = str(signal or "")
+    return s in DUPLICATE_PROPOSALS or (s.startswith("llm:") and s.endswith("-duplicate"))
 
 
 def fold_duplicate(conn: sqlite3.Connection, dup_row, primary_id: str, *, actor: str,
@@ -627,7 +651,7 @@ def confirm(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> 
            "ids": _close_row(conn, row, signal="user_confirmed", actor=actor,
                              note=f"Confirmed done in chat: {why}"[:600],
                              evidence={"proposal": prop}, evidence_ts="", tier_=DECISIVE)}
-    if ({prop.get("signal")} | set(prop.get("signals") or [])) & DUPLICATE_PROPOSALS:
+    if any(is_duplicate_proposal(s) for s in {prop.get("signal")} | set(prop.get("signals") or [])):
         ev = prop.get("evidence") if isinstance(prop.get("evidence"), dict) else {}
         m = _DUPLICATE_WHY.match(str(prop.get("why") or ""))
         primary = str(ev.get("of") or (m.group(1) if m else ""))
@@ -636,23 +660,257 @@ def confirm(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> 
     return out
 
 
-def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> dict:
+def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user",
+           quote: str = "") -> dict:
     """The user says the row is still open: drop the proposal, and refuse
-    its signals, and any other evidence no newer than now, for this row."""
+    its signals, and any other evidence no newer than now, for this row. A
+    claim on the row waiting for its check goes too: his word now is newer.
+    `quote` is his words, when a model lane's reject claimed them and the
+    check found them (check_claims)."""
     conn.row_factory = sqlite3.Row
     row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
     if row is None:
         return {"action": "skipped", "why": "no such row"}
     meta = _meta(row)
     prop = meta.pop("close_proposal", None) or {}
+    meta.pop(CLAIM_KEY, None)
+    meta.pop(REJECT_CLAIM_KEY, None)
     now = _now()
     for sig in prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []):
         _veto(meta, sig, now)
     _veto(meta, KEPT_OPEN, now)
     _write_meta(conn, row["id"], meta)
+    evidence = {"signals": prop.get("signals")}
+    if quote:
+        evidence["quote"] = quote
     record_event(conn, row["id"], "reject", tier=PROPOSAL, signal=prop.get("signal") or "",
-                 actor=actor, evidence={"signals": prop.get("signals")}, note=prop.get("why") or "")
+                 actor=actor, evidence=evidence, note=prop.get("why") or "")
     return {"action": "kept_open", "ids": [row["id"]], "vetoed": prop.get("signals") or []}
+
+
+# ── a model lane's claim of the user's word ─────────────────────────────
+# A model lane runs as the resident, and its account of what the user said
+# is a claim until it is checked against what he did say. `close
+# --user-said` from such a lane (ledger.py) records:
+#   - a proposal (signal llm:<lane>, or llm:<lane>-duplicate when the
+#     claim also names a repeat), the row's state if no check ever comes:
+#     a cron lane, a plugin run or a shell has no message of his to check;
+#   - in a chat turn (a run id the bot gave it), the claim itself, under
+#     CLAIM_KEY: the words, the run, the closing note.
+# When the turn ends, the bot (an owner process) reads the user's own
+# messages in that conversation from the chat and runs check_claims: words
+# found close the row on them (user_stated, the same close as before, its
+# mail archived by the caller); words not found leave the proposal for his
+# tap, its line saying so, with an event. A reject on his words (`reject
+# --user-said`) is checked the same way (REJECT_CLAIM_KEY).
+CLAIM_KEY = "close_claim"
+REJECT_CLAIM_KEY = "reject_claim"
+CLAIM_QUOTE_CHARS = 500
+# The proposal's line for the user (a card, Home): the words a claim gave,
+# and, after a check that did not find them, that they were not his.
+CLAIM_WHY = 'said to be done: "{quote}"'
+UNFOUND_WHY = 'not found in your messages: "{quote}"'
+_QUOTE_MARKS = str.maketrans({"‘": "'", "’": "'", "‛": "'", "′": "'",
+                              "“": '"', "”": '"', "‟": '"', "″": '"'})
+_ELLIPSIS = re.compile(r"\.\.\.+|…")
+
+
+def _words(text: str) -> str:
+    """`text` as its words: Unicode-folded, case-folded, curly quotes made
+    straight, every run of other marks one space."""
+    t = unicodedata.normalize("NFKC", str(text or "")).casefold().translate(_QUOTE_MARKS)
+    return " ".join(re.findall(r"[^\W_]+", t))
+
+
+def said_in(quote: str, texts) -> bool:
+    """True when the words of `quote` are in one of `texts` (the user's own
+    messages), whole words, in order. preferences._said's test (case and
+    spacing set aside) with punctuation and curly quotes set aside too; an
+    ellipsis in the quote may stand for words left out between its parts.
+    A quote with no words is never found."""
+    parts = [p for p in (_words(x) for x in _ELLIPSIS.split(str(quote or ""))) if p]
+    if not parts:
+        return False
+    for text in texts or ():
+        hay, pos = f" {_words(text)} ", 0
+        for part in parts:
+            i = hay.find(f" {part} ", pos)
+            if i < 0:
+                break
+            pos = i + len(part) + 1
+        else:
+            return True
+    return False
+
+
+def _cut(text: str, n: int = 160) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane: str,
+          actor: str, note: str, duplicate_of: str = "", skip_archive: bool = False,
+          sweep: bool | None = None) -> dict:
+    """A model lane's close of `entry_id` on the user's words `quote`: the
+    proposal, and with `run` (its chat turn's run id) the claim that
+    check_claims settles when the turn ends. `duplicate_of` is a row the
+    claim says this one repeats (it closes as that repeat, his words
+    folded in, once found). Returns {"action": "claimed"} (a claim waits
+    for its check) or the proposal's result. The caller commits."""
+    ensure_schema(conn)
+    conn.row_factory = sqlite3.Row
+    before = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    if before is None or before["status"] not in _ledger.OPEN_STATUSES:
+        return {"action": "skipped", "why": "not an open row"}
+    quote = " ".join(str(quote or "").split())[:CLAIM_QUOTE_CHARS]
+    evidence = {"quote": quote, "claim": run or ""}
+    if duplicate_of:
+        evidence["of"] = duplicate_of
+    signal = f"llm:{lane or 'cli'}" + ("-duplicate" if duplicate_of else "")
+    res = propose(conn, entry_id, signal=signal, actor=actor,
+                  note=CLAIM_WHY.format(quote=_cut(quote)), evidence=evidence)
+    if not run:
+        return res
+    row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    meta = _meta(row)
+    meta[CLAIM_KEY] = {"quote": quote, "run": run, "lane": lane, "actor": actor, "at": _now(),
+                       "note": str(note or "closed")[:600], "duplicate_of": duplicate_of or "",
+                       "skip_archive": bool(skip_archive), "sweep": sweep}
+    _write_meta(conn, entry_id, meta)
+    _ledger.record_change(conn, entry_id, "update", before=before,
+                          after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                             (entry_id,)).fetchone(),
+                          actor=actor, verb="claim", skip=("meta.close_proposal",),
+                          note="closes when the turn ends, once the user's words are found")
+    return {"action": "claimed", "ids": [entry_id], "signal": signal,
+            "proposal": res.get("action")}
+
+
+def claim_reject(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str,
+                 actor: str) -> dict:
+    """A model lane's reject of `entry_id` on the user's words: the claim
+    check_claims settles when the chat turn `run` ends. The row and its
+    proposal stay as they are until then. The caller commits."""
+    ensure_schema(conn)
+    conn.row_factory = sqlite3.Row
+    before = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    if before is None:
+        return {"action": "skipped", "why": "no such row"}
+    meta = _meta(before)
+    meta[REJECT_CLAIM_KEY] = {"quote": " ".join(str(quote or "").split())[:CLAIM_QUOTE_CHARS],
+                              "run": run, "actor": actor, "at": _now()}
+    _write_meta(conn, entry_id, meta)
+    _ledger.record_change(conn, entry_id, "update", before=before,
+                          after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                             (entry_id,)).fetchone(),
+                          actor=actor, verb="reject-claim",
+                          note="kept open when the turn ends, once the user's words are found")
+    return {"action": "claimed", "ids": [entry_id]}
+
+
+def claims(conn: sqlite3.Connection, run: str = "") -> list[dict]:
+    """The claims waiting for their check ({"id", "kind": close|reject,
+    "quote", "run", "description", "status"}), those of the turn `run`
+    when given."""
+    ensure_schema(conn)
+    conn.row_factory = sqlite3.Row
+    out = []
+    for row in conn.execute("SELECT * FROM ledger WHERE metadata LIKE '%\\_claim%' ESCAPE '\\'"
+                            ).fetchall():
+        meta = _meta(row)
+        for kind, key in (("close", CLAIM_KEY), ("reject", REJECT_CLAIM_KEY)):
+            c = meta.get(key)
+            if not isinstance(c, dict) or not c.get("run") or (run and str(c["run"]) != run):
+                continue
+            out.append({"id": row["id"], "kind": kind, "quote": str(c.get("quote") or ""),
+                        "run": str(c["run"]), "description": row["description"] or "",
+                        "status": row["status"]})
+    return out
+
+
+def check_claims(conn: sqlite3.Connection, run: str, said, *,
+                 checker: str = "code:claim-check") -> dict:
+    """Settle the claims the chat turn `run` made, against `said`: the
+    user's own messages in that conversation, as the bot read them from
+    the chat. Only an owner process calls it (ledger.py check-claims).
+
+    A close claim whose words are found closes its row on them (settle,
+    user_stated; duplicate_of with them when the claim named a repeat), as
+    the lane's own close did before claims; one whose words are not found
+    leaves the row open with its proposal, the line saying so, and an
+    update event with why. A reject claim found rejects the proposal; not
+    found, it is dropped with its event. Returns {"closed": [{"id", "ids",
+    "folded", "skip_archive"}], "kept": [{"id", "quote", "description"}],
+    "rejected": [...], "unheard": [...]} (unheard: reject claims not
+    found). The caller commits and archives the closed rows' mail."""
+    out: dict = {"closed": [], "kept": [], "rejected": [], "unheard": []}
+    if not run:
+        return out
+    for found in claims(conn, run):
+        rid, kind = found["id"], found["kind"]
+        row = conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
+        meta = _meta(row)
+        key = CLAIM_KEY if kind == "close" else REJECT_CLAIM_KEY
+        c = meta.pop(key, None)
+        if not isinstance(c, dict):
+            continue
+        quote = str(c.get("quote") or "")
+        heard = said_in(quote, said)
+        actor = str(c.get("actor") or checker)
+        if kind == "close" and row["status"] not in _ledger.OPEN_STATUSES:
+            _write_meta(conn, rid, meta)   # closed another way meanwhile
+            continue
+        if kind == "reject":
+            _write_meta(conn, rid, meta)
+            if heard:
+                reject(conn, rid, actor=actor, quote=quote)
+                out["rejected"].append({"id": rid, "description": row["description"] or ""})
+            else:
+                _ledger.record_change(conn, rid, "update", before=row,
+                                      after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                                         (rid,)).fetchone(),
+                                      actor=checker, verb="claim-check",
+                                      note="not kept open: the user's words were not found",
+                                      extra={"claim": run, "found": False})
+                out["unheard"].append({"id": rid, "quote": quote,
+                                       "description": row["description"] or ""})
+            continue
+        if heard:
+            _write_meta(conn, rid, meta)
+            ev = {"quote": quote, "claim": run, "found": True}
+            dup = str(c.get("duplicate_of") or "")
+            target = conn.execute("SELECT status FROM ledger WHERE id = ?", (dup,)).fetchone() \
+                if dup else None
+            if target is not None:
+                res = settle(conn, rid, signal="duplicate_of", actor=actor,
+                             note=str(c.get("note") or "closed"),
+                             evidence={**ev, "duplicate_of": dup}, sweep=c.get("sweep"))
+            else:
+                res = settle(conn, rid, signal="user_stated", actor=actor,
+                             note=str(c.get("note") or "closed"), evidence=ev,
+                             sweep=c.get("sweep"))
+            if res.get("action") == "closed":
+                out["closed"].append({"id": rid, "ids": res.get("ids") or [rid],
+                                      "folded": res.get("folded") or {},
+                                      "skip_archive": bool(c.get("skip_archive"))})
+                continue
+            out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or "",
+                                "why": res.get("why") or res.get("action") or ""})
+            continue
+        prop = meta.get("close_proposal")
+        why = UNFOUND_WHY.format(quote=_cut(quote))
+        if isinstance(prop, dict) and isinstance(prop.get("evidence"), dict) \
+                and prop["evidence"].get("claim") == run:
+            prop["why"] = why
+            prop["evidence"] = {**prop["evidence"], "found": False}
+        _write_meta(conn, rid, meta)
+        _ledger.record_change(conn, rid, "update", before=row,
+                              after=conn.execute("SELECT * FROM ledger WHERE id = ?",
+                                                 (rid,)).fetchone(),
+                              actor=checker, verb="claim-check", note=why,
+                              extra={"claim": run, "found": False})
+        out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or ""})
+    return out
 
 
 _LEGACY_NOTES = (
@@ -741,7 +999,7 @@ def is_renewal(kind: str, actor: str) -> bool:
 def pending_proposals(conn: sqlite3.Connection, *, include_plugins: bool = False) -> list[dict]:
     """Open rows that carry a close proposal, oldest proposal first."""
     conn.row_factory = sqlite3.Row
-    src = "" if include_plugins else " AND source IS NULL"
+    src = "" if include_plugins else " AND " + _ledger.CORE_ROW_SQL
     rows = conn.execute(
         "SELECT * FROM ledger WHERE status IN ('open', 'snoozed', 'follow_up') "
         "AND metadata LIKE '%close_proposal%'" + src).fetchall()
