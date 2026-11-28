@@ -848,6 +848,89 @@ a day, codes and keys only (row ids hashed), to
 report --days N` counts them. A failure in it is logged and never stops
 the tick.
 
+## The work record: every model call, kept for good
+
+`preprocessor/item_work.py` keeps what the models were asked, what they
+answered, what code did with it and what the owner did next, so the owner's
+own model can be scored and later tuned on his own work. It changes no
+surface and is off by default (`"work_record": "on"` in the private
+`remote-llm.json`; `remote_llm.py set work_record on`).
+
+**Store.** `<private dir>/item-work/` (0700, files 0600), written only by
+`item_work.py`: `YYYY-MM/records.jsonl`, one JSON line per record, appended
+and never rewritten; `YYYY-MM/blobs/<sha256>`, each input and output once,
+gzip, named by the hash of its scrubbed text (an identical prompt is stored
+once a month); `index.sqlite`, derived (item key, task, month, offset,
+record id, time) and caught up by each reader, so `rebuild-index` recreates
+it from the months and it is never backed up or trusted. `close-month`
+compresses a past month to `records.jsonl.gz`, writes `SHA256SUMS` and makes
+the month read-only; `verify` checks it.
+
+**Records.** Each carries `purpose` (work, tuning or evaluation: a frame's
+word, then `EA_WORK_PURPOSE`, then the lane: `mail-tune*` is tuning,
+`voice-eval*`, `ghost-*`, `draft-backtest` and pings are evaluation, a
+briefing `--dry-run` is evaluation) and its items: the key (case, else
+thread, else row; `item_work.item_key`, which `item_registry`'s key
+function replaces once both are merged), the member row ids and the thread,
+so a later key change still resolves, and where the caller knows them each
+item's keep level and the view it got (full, summary, fixed line, none).
+Kinds: `call` (task, lane, model, local or hosted, harness, settings, run
+id, tokens, latency, input and output hashes), `decision` (a rail or a hard
+check, with its inputs), `verdict` (kept, refused or rewritten, and why),
+`shown` (surface, section, rank), `outcome`, `tombstone`.
+
+**Hooks**, each behind the switch, none of which changes what its caller
+returns: `remote_llm.chat` (the local model's one call logger, so every
+local lane), `hosted_text.run` and `hosted_text.call` (every tool-less
+hosted call: the review, thread states, the reconcile, the scheduling
+backstop, the deeper briefing, Codex tagging), `item_work.about` frames
+that name the items in `remote_briefing.ask_plan` and `ask_backlog`,
+`briefing_review.review_briefing` and `home_deeper.write_one`, `_work` and
+`hosted_pass`, and `email_writer.write`; verdicts after `check_plan`, the
+review's `check_verdicts` and hard checks, `check_answer` and the writer's
+post-processing; the plan's draft rails as decisions; and each item a live
+briefing post lists as `shown` (`remote_briefing.note_shown`). Not hooked:
+the Claude chat and cron lanes that use tools (the harness builds their
+context), the tagger's own Claude run, and Home's own list.
+
+**Outcomes.** `item_work.py outcomes [--day D]` (default three days back,
+so every window has closed; `nightly` closes the past months first, the
+one cron line the owner adds) joins each `shown` to the owner's first act
+within 48 hours: the ledger's events (a user or linked close, a confirm,
+a reject, a hold, a reopen by him; `act_of`), the rows' later and waiting
+states, and the send measure's sends (as written or after edits) and
+cancels (`draft_ab`, with `draft_events` naming the rows). No act is
+`nothing`; an act of his on an item nothing showed in the 48 hours before
+it is a miss. A rerun writes nothing twice. Told Tacitus is not yet read.
+
+**Privacy.** Only an owner process writes or reads the store: the switch
+reads off in any other process, the CLI refuses one, and the store is
+refused inside a resident tree. The local model's calls, the writer and the
+deeper briefing run in owner processes (the crons, the mediator's child,
+the bot); hosted calls are recorded in the owner process that makes them,
+so no mail text reaches the resident's space on the record's account. A
+scrubber runs before every write (one-time tokens, button payloads, OAuth
+and API tokens, passwords, cookies, authorization headers, sign-in links'
+codes, pairing, push and relay keys, the environment's secret values); an
+image or attachment's bytes become a hash, a name and a size. Every writer
+swallows its failure, counts it and notes the place in `failures.jsonl`;
+an append waits at most a second for `forget` or `close-month`. Records of
+kept mail are stored like any other, with their keep level, so an export
+can give `local` and `facts` records to the owner's own model alone; the
+store has no path to a hosted model. `replay --offline` scores stored
+outputs against outcomes and sends nothing; a replay that calls a model is
+a later step, and its hosted half must rebuild the packet through
+`briefing_review.item_record` at the stricter of the levels then and now.
+
+**Forget.** `item_work.py forget --item <key> [--yes]` is the one rewrite:
+a record about the item alone goes, a record about several keeps the others
+with this item's entries cut from its input and output (by the `ref` each
+item carries; a blob whose item cannot be cut is dropped), a blob no record
+names is deleted, a closed month gets new checksums, and a tombstone (the
+key's hash, the date, the count) is appended. Without `--yes` it only says
+what would go. The nightly mirror and any backup checkpoint keep the old
+months until they age out.
+
 ## Operating instructions: core plus topic guides
 
 `CLAUDE.md` is the short core every lane reads: identity, voice rules,

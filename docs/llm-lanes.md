@@ -78,6 +78,7 @@ switched.
 | `briefing_rooms` | `true` `false` | unset: off on the web chat, on Slack | `true`: each briefing item that belongs to a project with a room (`#ea-<project>`) is also posted there, one message per room in a new topic, each thread once, with the project's other open rows; the EA post names those rooms in one line. Unset, the web chat posts no slice (Home lists every item, and a room keeps its conversations) and Slack posts them. `false`: no slice on any chat frontend. |
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
+| `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until` (2026-11-02). `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
 | `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
 
@@ -2008,6 +2009,97 @@ rows are not read; a plugin's rows are its own. The run record
 row ids, never text. `run --dry-run` judges and writes nothing;
 `run --project <id>` does one project.
 
+### 2.20 The work record (`work_record = on`)
+
+The work record is a diary of the models' work for you: what each one was
+asked, what it answered, what code did with the answer, and what you did
+next. It exists so your own model can be scored against your real work and
+later trained on it. It changes nothing you see, and it is off until you
+turn it on:
+
+```text
+python3 /opt/ea-system/preprocessor/remote_llm.py set work_record on
+```
+
+**What is kept.** Every call to your own model, from every lane; every
+tool-less call to a hosted model (the pre-send review, the conversation
+states, the nightly reconcile, the scheduling backstop, the deeper
+briefing on Home, tagging on Codex); the choices code made without a model
+(a rail that turned a draft into a question, a hard check in the review);
+what code kept, cut or refused from each answer; each item a briefing
+listed for you; and, once a night, what you did with each listed item in
+the next 48 hours (sent as written, sent after an edit, cancelled, done,
+not done, later, waiting, no reply needed, or nothing) and what you acted
+on that no list showed. Each record names the items it is about, with
+their rows, their thread and their keep level, and is marked work, tuning
+or evaluation, so a training set can take only what it needs. Tuning runs
+and evaluation runs are kept too.
+
+**Where.** `<owner home>/.ea-private/item-work/`, readable by you alone
+(folders 0700, files 0600). Each month is a folder; a past month is
+compressed, given checksums and made read-only (`close-month`). The
+resident (`ea-bot`) cannot read it, and nothing in it is written from a
+resident process. A backup of your home folder copies it with the rest;
+the store has no backup job of its own.
+
+**For good.** Nothing expires. By the measured call volume the store grows
+by about 150 to 250 MB a year compressed (an estimate: output sizes and
+the compression ratio were not measured).
+
+**Kept mail.** Records about mail kept from hosted models are stored here
+like any other, owner-private, with their keep level. They may train and
+score your own model on this machine. They never reach a hosted model: the
+store has no path to one, and a later export gives `local` and `facts`
+records to your own model alone.
+
+**Never kept.** One-time confirmation tokens and button payloads; OAuth
+and API tokens, passwords, cookies and authorization headers; the code in
+a sign-in link; the pairing token, push and relay keys; secret values from
+the environment and from your secrets file. A scrubber takes them out
+before anything is written. Attachment and image bytes are never stored:
+a hash, the name and the size stand in for them.
+
+**Removing one item.** `item_work.py forget --item <key>` names what it
+would remove and changes nothing; add `--yes` to remove it. The key is
+`conv:<conversation id>`, `row:<ledger id>` or `case:<case id>`; a row id
+or a thread id finds the item's records even after its key changed.
+Records about that item alone go; a record about several items keeps the
+others with this one's lines cut out; files no record needs any more are
+deleted; a closed month gets new checksums; one line notes that something
+was removed (a hash of the key, the date and the count, never the key).
+The nightly mirror and any backup checkpoint still hold the old months
+until they are replaced; remove the item there too if it must be gone
+everywhere.
+
+**The other verbs**, all as the owner:
+
+```text
+python3 /opt/ea-system/preprocessor/item_work.py stats              # records and bytes by month, task, purpose
+python3 /opt/ea-system/preprocessor/item_work.py close-month        # close every past month
+python3 /opt/ea-system/preprocessor/item_work.py verify             # check the closed months
+python3 /opt/ea-system/preprocessor/item_work.py rebuild-index      # recreate the index from the months
+python3 /opt/ea-system/preprocessor/item_work.py outcomes [--day D] # the outcomes join (default: 3 days ago)
+python3 /opt/ea-system/preprocessor/item_work.py nightly            # close-month, then outcomes
+python3 /opt/ea-system/preprocessor/item_work.py replay --day D --task plan --offline
+```
+
+`replay --offline` scores a day's stored answers against what you did and
+calls no model. A replay that runs a model is a later step.
+
+The nightly job (close the past months, then the outcomes join) is not
+installed for you. To run it, add this line to the owner's crontab (and to
+`crontab.master`):
+
+```text
+15 3 * * *         python3 /opt/ea-system/preprocessor/item_work.py nightly >> $HOME/.ea-private/logs/item-work.log 2>&1
+```
+
+Not yet recorded: the Claude chat and cron lanes that use tools (their
+context is built by the harness), the tagger's own Claude run, what Home
+lists (it joins with the item registry), and "told Tacitus" as an outcome.
+A writing failure never stops the work it records: it is counted and its
+place noted in `failures.jsonl`.
+
 ## 3. What Claude sees now
 
 | Path | Before 2026-10-09 | Now |
@@ -2147,6 +2239,7 @@ Each row is independent. Turning back needs no code change and no restart.
 | `preprocessor/remote_digests.py` | The list and admissions digests |
 | `preprocessor/mail_tagger.py` | `ask_remote` in enforce |
 | `preprocessor/remote_briefing.py` | The briefings: candidates, the plan check, the rails, drafts, hand-offs, the render, the audit with Claude verdicts |
+| `preprocessor/item_work.py` | The work record: the store, the scrubber, the call hooks' entry points (`local_call`, `hosted_call`, `about`), `decision`, `verdict`, `shown`, the index, `close_month`, `verify`, `outcomes`, `replay`, `forget` |
 | `preprocessor/ledger_reconcile.py` | The nightly reconcile: `groups`, `candidate_threads`, `items_for`, `parse_verdicts`, `apply`, `run` |
 | `run-agent.sh` | The branch to `remote_briefing.py` for the two briefings; the Claude call, its retry and the Sonnet audit run only when it exits 3 |
 | `ea-chat-bot.py` | `_remote_escalation_tick` (one topic per briefing's hand-offs, the brief in its prompt), `_used_scheduling_tools` (the shadow's trigger), `_remote_scheduling_live` (the live branch in `handle_message_async`) |

@@ -75,7 +75,10 @@ webhook on Slack (chat_notify.post_digest).
 
 Store: <private_dir>/remote-llm/briefings.jsonl, one record per run, and
 escalated.jsonl, the threads handed to Claude (one hand-off per thread a
-week).
+week). With the work record on (item_work.py), the plan's and the reply
+queue's calls carry their candidates as items, code's verdict on the plan
+and its rails are recorded, and a live run records each item the post
+lists as shown; a --dry-run's calls are marked evaluation.
 """
 from __future__ import annotations
 
@@ -98,6 +101,7 @@ import institution as _institution  # noqa: E402
 import keep_gate  # noqa: E402
 import ledger as _ledger  # noqa: E402
 import case_surface  # noqa: E402
+import item_work  # noqa: E402
 import letter_surface  # noqa: E402,F401  (the letters' own layer; tests reach it here)
 import remote_llm  # noqa: E402
 import sched_render  # noqa: E402
@@ -597,12 +601,43 @@ def ask_plan(agent: str, b: dict, cands: dict[str, dict], *, rules: str, now: da
             "today_calendar": _calendar(b, local.date()), "free_today": _free(b, local.date()),
             "recently_closed": [_clean(r.get("description"), 120)
                                 for r in (b.get("recently_closed") or [])][:20]}
-    obj, _meta = chat([{"role": "system", "content": system},
-                       {"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
-                      purpose=f"briefing-{'morning' if morning else 'afternoon'}",
-                      schema=MORNING_SCHEMA if morning else AFTERNOON_SCHEMA,
-                      schema_name="briefing_plan", max_tokens=3000)
-    return check_plan(obj, cands, morning=morning)
+    # The work record (item_work.py): the call is about every candidate,
+    # by ref; the local model reads each candidate's whole prompt entry.
+    items = [item_work.item_of(c, ref=r, view="full") for r, c in cands.items()]
+    with item_work.about(task="plan", items=items) as frame:
+        obj, _meta = chat([{"role": "system", "content": system},
+                           {"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
+                          purpose=f"briefing-{'morning' if morning else 'afternoon'}",
+                          schema=MORNING_SCHEMA if morning else AFTERNOON_SCHEMA,
+                          schema_name="briefing_plan", max_tokens=3000)
+    plan = check_plan(obj, cands, morning=morning)
+    plan_verdict(obj, plan, cands, calls=frame["calls"])
+    return plan
+
+
+def plan_verdict(obj: dict, plan: dict, cands: dict[str, dict], *, calls=()) -> None:
+    """The work record's verdict on a plan: each ref the model picked, kept
+    where it put it, moved by code (rewritten), or dropped (refused)."""
+    try:
+        if not item_work.enabled():
+            return
+        placed = {p["ref"]: k for k, v in plan.items() for p in v or [] if isinstance(p, dict) and p.get("ref")}
+        results = []
+        for key, picks in (obj or {}).items():
+            for p in picks if isinstance(picks, list) else []:
+                ref = p.get("ref") if isinstance(p, dict) else None
+                if ref not in cands:
+                    continue
+                d = item_work.item_of(cands[ref], ref=ref)
+                now = placed.get(ref)
+                results.append({"key": d["key"], "ref": ref, "picked": key,
+                                "verdict": "kept" if now == key else "rewritten" if now else "refused",
+                                "why": "" if now == key else (f"code put it in {now}" if now else
+                                                              "check_plan: a rule or a cap left it out")})
+        item_work.verdict(results, calls=calls, task="plan", what="plan",
+                          items=[item_work.item_of(cands[r["ref"]], ref=r["ref"]) for r in results])
+    except Exception:
+        pass
 
 
 def check_plan(obj: dict, cands: dict[str, dict], *, morning: bool) -> dict:
@@ -1039,10 +1074,12 @@ def ask_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: dat
               **{k: cands[r][k] for k in keep if cands[r].get(k)},
               **({"owner_said": _ledger.owner_said_line(cands[r]["owner_said"])}
                  if cands[r].get("owner_said") else {})} for r in refs]
-    obj, _meta = chat([{"role": "system", "content": system},
-                       {"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],
-                      purpose="briefing-backlog", schema=BACKLOG_SCHEMA,
-                      schema_name="reply_backlog", max_tokens=2000)
+    with item_work.about(task="reply_queue",
+                         items=[item_work.item_of(cands[r], ref=r, view="full") for r in refs]):
+        obj, _meta = chat([{"role": "system", "content": system},
+                           {"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],
+                          purpose="briefing-backlog", schema=BACKLOG_SCHEMA,
+                          schema_name="reply_backlog", max_tokens=2000)
     out: dict[str, dict] = {}
     for p in (obj or {}).get("replies") or []:
         if isinstance(p, dict) and p.get("ref") in refs and p["ref"] not in out \
@@ -1994,6 +2031,10 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
             c = cands[p["ref"]]
             held = gate(c, p.get("reply_must_say") or "")
             if held:
+                item_work.decision(f"draft_rail:{held.get('rule') or 'rail'}", task="plan",
+                                   inputs={"ref": p["ref"], "kind": c.get("kind") or ""},
+                                   choice="decision for the owner",
+                                   items=[item_work.item_of(c, ref=p["ref"])])
                 # Asked once: a follow-up the owner said gets no reply is
                 # not asked again for the same message.
                 if not (held["rule"] == "no_reply" and c.get("asked")):
@@ -2183,6 +2224,24 @@ def home_view(agent: str, cands: dict[str, dict], plan: dict, drafts: list[dict]
             "items": items, "gone": [g for g in gone if g["ledger_id"] or g["conversation_id"]]}
 
 
+def note_shown(agent: str, view: dict | None) -> int:
+    """Each item the post lists, by section and rank, as `shown` in the
+    work record (item_work.py); the outcomes job joins them to the owner's
+    first act. Never raises."""
+    try:
+        if not view or not item_work.enabled():
+            return 0
+        ranks: dict[str, int] = {}
+        entries = []
+        for it in view.get("items") or []:
+            sec = it.get("section") or ""
+            ranks[sec] = ranks.get(sec, 0) + 1
+            entries.append((item_work.item_of(it, keep=it.get("kept") or ""), sec, ranks[sec]))
+        return item_work.shown(f"briefing:{agent}", entries)
+    except Exception:
+        return 0
+
+
 def write_home(agent: str, run_id: str, view: dict | None) -> None:
     """Keep this run's view for Home (owner-private, one per agent)."""
     if not view:
@@ -2227,6 +2286,9 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if not active():
         return EXIT_OFF
+    if a.dry_run:
+        # A dry run's calls are evaluation in the work record, never work.
+        os.environ[item_work.PURPOSE_ENV] = "evaluation"
     try:
         briefing = _load(a.briefing)
     except Exception as e:
@@ -2240,6 +2302,7 @@ def main(argv=None) -> int:
             write_home(a.agent, a.run_id, view)
         except Exception as e:
             print(f"remote_briefing: the list for Home was not kept: {str(e)[:160]}", file=sys.stderr)
+        note_shown(a.agent, view)
         if view:
             # Home's stored briefings for the items on that list, rewritten by
             # the hosted model in a process of its own after this one ends, so

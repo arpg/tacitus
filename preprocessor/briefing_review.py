@@ -55,6 +55,11 @@ the last prompt and answer are in briefing-review-latest.json beside it.
 briefing-review-state.json counts each day's live checks; the status
 light reads it (`failing_days`), and a check that failed on FAIL_DAYS
 days in a row turns the light yellow.
+
+With the work record on (item_work.py), the review call carries each
+packet item with its keep level and the view it got (full, summary, the
+fixed line of a withheld item, none for a cut one), and code's own checks
+and its verdicts on the model's answer are recorded beside it.
 """
 from __future__ import annotations
 
@@ -70,6 +75,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import case_surface  # noqa: E402
+import item_work  # noqa: E402
 
 REVIEW_LOG = "briefing-reviews.jsonl"
 LATEST = "briefing-review-latest.json"
@@ -1504,6 +1510,9 @@ def review_briefing(agent: str, text: str, b: dict, *, cands: dict, lists: dict,
     who = who or judge()
     review: dict = {"model": who}
     checked: dict = {}
+    rejected: list[dict] = []
+    work_calls: list[str] = []
+    work_items: list[dict] = []
     if rec.get("status") != "failed":
         ev, parked = (evidence, []) if evidence is not None else \
             mail_evidence(agent, text, b, ids, no_fetch=no_fetch)
@@ -1522,7 +1531,10 @@ def review_briefing(agent: str, text: str, b: dict, *, cands: dict, lists: dict,
         rec.update(prompt_chars=len(prompt), est_prompt_tokens=len(prompt) // 4,
                    asked=[r["ref"] for r in packet["items"]], cut=meta["cut"],
                    withheld=meta["withheld"], shed_step=meta["shed_step"], judge=who)
-        answer = ask(prompt, who=who, timeout=timeout, call=call, chat=chat)
+        work_items = review_items(items, packet, meta, levels)
+        with item_work.about(task="review", items=work_items) as frame:
+            answer = ask(prompt, who=who, timeout=timeout, call=call, chat=chat)
+        work_calls = frame["calls"]
         rec.update(model=answer["model"], call_seconds=answer["seconds"], usage=answer["usage"],
                    cost_usd=answer["cost_usd"], fell_back=answer["fell_back"],
                    answer_chars=len(answer["text"] or ""),
@@ -1586,7 +1598,58 @@ def review_briefing(agent: str, text: str, b: dict, *, cands: dict, lists: dict,
                seconds=round(time.monotonic() - t0, 1))
     checked["review_record"] = rec
     record(rec, record_latest, appender=appender, state=state)
+    note_work(items, hard, model_v, rejected, calls=work_calls, work_items=work_items)
     return checked
+
+
+def review_items(items: list[dict], packet: dict, meta: dict, levels: dict) -> list[dict]:
+    """The work record's items of one review call: each item's key, row,
+    thread, keep level and the view the model got: `none` when the packet
+    cut it, `fixed line` when it was withheld (kept mail), else `full` or
+    `summary` by its level."""
+    try:
+        cut, withheld = set(meta.get("cut") or []), set(meta.get("withheld") or [])
+        out = []
+        for it in items:
+            ref, lid = it.get("ref") or "", it.get("ledger_id") or ""
+            level = levels.get(lid, "full") if lid else "full"
+            view = ("none" if ref in cut else "fixed line" if ref in withheld
+                    else "full" if level == "full" else "summary")
+            out.append(item_work.item_of(it, keep=level if lid else "", view=view, ref=ref,
+                                         section=it.get("section") or ""))
+        return out
+    except Exception:
+        return []
+
+
+def note_work(items: list[dict], hard: dict, model_v: dict, rejected: list[dict], *, calls=(),
+              work_items=()) -> None:
+    """Code's own checks (a decision each) and its verdicts on the model's
+    answer (kept, or refused with why) in the work record. Never raises."""
+    try:
+        if not item_work.enabled():
+            return
+        by_ref = {d.get("ref"): d for d in work_items or [] if d.get("ref")}
+        for it in items:
+            by_ref.setdefault(it.get("ref"), item_work.item_of(it, ref=it.get("ref") or ""))
+        if hard:
+            item_work.decision("pre_send_hard_checks", task="review",
+                               items=[by_ref[r] for r in hard if r in by_ref],
+                               results=[{"key": by_ref.get(r, {}).get("key", ""), "ref": r,
+                                         "choice": v.get("action") or "", "kind": v.get("kind") or "",
+                                         "why": v.get("why") or ""} for r, v in hard.items()])
+        results = [{"key": by_ref.get(r, {}).get("key", ""), "ref": r, "verdict": "kept",
+                    "action": v.get("action") or "", "why": v.get("why") or ""}
+                   for r, v in (model_v or {}).items()]
+        results += [{"key": by_ref.get(x.get("ref"), {}).get("key", ""), "ref": x.get("ref") or "",
+                     "verdict": "refused", "action": x.get("action") or "", "why": x.get("why") or ""}
+                    for x in rejected or []]
+        if results or calls:
+            refs = {r["ref"] for r in results}
+            item_work.verdict(results, calls=calls, task="review", what="pre-send review",
+                              items=[by_ref[r] for r in refs if r in by_ref])
+    except Exception:
+        pass
 
 
 def _rules() -> str:
