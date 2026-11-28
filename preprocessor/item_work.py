@@ -28,7 +28,10 @@ level, the view sent):
               settings, run id, tokens, latency, input and output hashes
     decision  code's own choice where no model ran: the rule and its inputs
     verdict   what code did with a model's answer: kept, refused, rewritten
-    shown     an item shown to the owner: surface, section, rank
+    shown     an item shown to the owner: surface, section, rank (Home's
+              own lists on change: `change` new, moved, rank, day, gone)
+    act       the owner's choice on Home: the choice, the act it is, an
+              Undo (its `undo` names the choice it took back)
     outcome   the owner's first act within 48 hours of a `shown`, or a miss
     tombstone what forget removed: the key's hash, the date, the count
 
@@ -93,7 +96,7 @@ INDEX = "index.sqlite"
 FAILURES = "failures.jsonl"
 LOCK = ".lock"
 SCHEMA = 1
-KINDS = ("call", "decision", "verdict", "shown", "outcome", "tombstone")
+KINDS = ("call", "decision", "verdict", "shown", "act", "outcome", "tombstone")
 PURPOSES = ("work", "tuning", "evaluation")
 VIEWS = ("full", "summary", "fixed line", "none")
 PURPOSE_ENV = "EA_WORK_PURPOSE"
@@ -110,6 +113,11 @@ WINDOW = timedelta(hours=48)
 SEND_PAIR_S = 600
 # outcomes with no --day: this many days back, so every window has closed.
 OUTCOME_LAG_DAYS = 3
+# The acts an outcome names after its first.
+THEN_MAX = 3
+# Home's `shown` records that are no showing of their own: a rank move is
+# the same showing, and `gone` says it left.
+NOT_A_SHOWING = ("rank", "gone")
 SECRET = "<secret>"
 
 BACKUP_NOTE = ("The nightly mirror and any weekly backup checkpoint still hold the old months. "
@@ -470,26 +478,27 @@ def scrub(obj, _parent: str = ""):
 # ── items and context ─────────────────────────────────────────────────
 
 def item_key(*, case: str = "", conversation_id: str = "", row_id: str = "") -> str:
-    """The item key by the one rule: `case:<id>` for a work case, else
-    `conv:<conversation id>`, else `row:<ledger id>`; '' for none.
-    item_registry.key_for_row replaces this when both are merged (it
-    also follows item_merges to the primary row, which this does not)."""
-    if case:
-        return f"case:{case}"
-    if conversation_id:
-        return f"conv:{conversation_id}"
-    if row_id:
-        return f"row:{row_id}"
-    return ""
+    """The item key by the one rule (item_registry.key_of): `case:<id>` for
+    a work case, else `conv:<conversation id>`, else `row:<ledger id>`; ''
+    for none. A record keeps its member rows too: a row merged into
+    another (item_merges) keeps its own `row:` key here, and the outcomes
+    join follows the merge to the primary (item_registry.primary)."""
+    return _registry().key_of(case=case, conv=conversation_id, row=row_id)
+
+
+def _registry():
+    import item_registry
+    return item_registry
 
 
 def item(*, rows=(), conv: str = "", case: str = "", keep: str = "", view: str = "",
-         ref: str = "", **extra) -> dict:
-    """One item descriptor: its key, member row ids, conversation id, and
-    where known its keep level, the view the model got and its ref in the
-    input (the marker forget cuts by)."""
+         ref: str = "", key: str = "", **extra) -> dict:
+    """One item descriptor: its key (`key` when the caller has the
+    registry's, else by the one rule), member row ids, conversation id,
+    and where known its keep level, the view the model got and its ref in
+    the input (the marker forget cuts by)."""
     rows = [str(r) for r in rows if r]
-    d = {"key": item_key(case=case, conversation_id=conv, row_id=rows[0] if rows else ""),
+    d = {"key": str(key or "") or item_key(case=case, conversation_id=conv, row_id=rows[0] if rows else ""),
          "rows": rows, "conv": str(conv or "")}
     if case:
         d["case"] = str(case)
@@ -762,14 +771,26 @@ def _verdict(results, *, calls=(), items=None, task: str = "", what: str = "") -
 
 def _shown(surface: str, entries) -> int:
     """One `shown` record per item a surface showed: [(item descriptor,
-    section, rank)]. The number written."""
+    section, rank)], or with a fourth part, the fields Home adds (change,
+    since, ref, was). The number written."""
     n = 0
-    for d, section, rank in entries or []:
-        if d.get("key") and write("shown", {"surface": surface, "section": section, "rank": rank,
-                                            "items": [d], "task": "shown", "purpose": "work"},
-                                  where="shown"):
+    for entry in entries or []:
+        d, section, rank = entry[:3]
+        more = entry[3] if len(entry) > 3 and isinstance(entry[3], dict) else {}
+        rec = {**more, "surface": surface, "section": section, "rank": rank, "items": [d],
+               "task": "shown", "purpose": "work"}
+        if d.get("key") and write("shown", rec, where="shown"):
             n += 1
     return n
+
+
+def _act(surface: str, choice: str, d: dict, **fields) -> str:
+    """The owner's choice on a surface (Home): its act word (home_act),
+    the item, and what the caller adds (deferred, undo, words, day)."""
+    rec = {"surface": surface, "choice": str(choice or "")[:80], "act": home_act(choice),
+           "items": [d] if d and d.get("key") else [], "task": "act", "purpose": "work"}
+    rec.update({k: v for k, v in fields.items() if v not in (None, "", [], {})})
+    return write("act", rec, where="act")
 
 
 # The public writers: each never raises into its caller.
@@ -807,6 +828,11 @@ def verdict(results, **kw) -> str:
 def shown(surface: str, entries) -> int:
     """Each item a surface showed (see _shown); the number written."""
     return _safe(_shown, "shown", 0, surface, entries)
+
+
+def act(surface: str, choice: str, d: dict, **fields) -> str:
+    """The owner's choice on Home (see _act); the record id, or ''."""
+    return _safe(_act, "act", "", surface, choice, d, **fields)
 
 
 # ── reading ───────────────────────────────────────────────────────────
@@ -1351,7 +1377,91 @@ def act_of(ev: dict) -> str:
         return "not_done"
     if kind == "reopen" and (ev.get("actor") or "") != c.RENEW_ACTOR:
         return "not_done"
+    if kind == "update":
+        # Later and Waiting on them (ledger.py update records `what`), when
+        # no lane, detector or code made the change.
+        what = _evidence(ev).get("what")
+        return what if what in ("later", "waiting") and not not_owner(ev.get("actor")) else ""
     return ""
+
+
+# Actors (a ledger event's actor column) that are not the owner: a model
+# lane, a detector, code, intake's renewal, a resident CLI's lane. The
+# owner's own shell is `cli:owner`; `unknown` may be him (a chat turn that
+# named no actor) and counts.
+NOT_OWNER_PREFIXES = ("lane:", "detector:", "code:", "intake", "cli:")
+
+
+def not_owner(actor) -> bool:
+    a = str(actor or "")
+    return a != "cli:owner" and a.startswith(NOT_OWNER_PREFIXES)
+
+
+def _evidence(ev: dict) -> dict:
+    raw = ev.get("evidence")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        got = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+# A choice on Home (home_items.Acts) as the owner's act in an outcome. A
+# link (open, outlook) is recorded and never joined: it opens a page, and
+# what he then does there is its own act.
+HOME_ACTS = {"done": "done", "not_needed": "no_reply_needed", "later": "later", "waiting": "waiting",
+             "not_done": "not_done", "reopen": "not_done", "draft": "told_tacitus", "say": "told_tacitus",
+             "answer": "told_tacitus", "note": "told_tacitus", "start": "told_tacitus", "undo": "undo"}
+HOME_ACT_HEADS = {"answer": "told_tacitus", "which": "answered", "letter": "answered", "case": "answered"}
+# A choice on Home is written to the ledger once its undo window passes (a
+# tick, at most a few minutes after a restart): a ledger event of the same
+# act on the same item this soon after it is that write, not a second act.
+# Not done writes at once, a moment before its choice is recorded: the
+# slack covers it.
+COMMIT_S = 900
+COMMIT_SLACK_S = 120
+
+
+def home_act(choice: str) -> str:
+    """The act a Home choice records ('' for a link)."""
+    choice = str(choice or "")
+    if choice in HOME_ACTS:
+        return HOME_ACTS[choice]
+    return HOME_ACT_HEADS.get(choice.split(":", 1)[0], "")
+
+
+def _merges(conn) -> dict[str, str]:
+    """merged row -> its primary, every merge (a closed primary's too: a
+    past day's join follows it); {} without the table."""
+    try:
+        return {str(a): str(b) for a, b in conn.execute("SELECT merged_id, primary_id FROM item_merges")}
+    except sqlite3.Error:
+        return {}
+
+
+def _home_acts(base: Path, start: datetime, end: datetime, merges: dict) -> list[dict]:
+    """The owner's choices on Home in [start, end) from the record, as
+    acts: an Undo takes back the choice it names, a link is no act."""
+    sync(base)
+    recs = between(base, start, end, kind="act")
+    undone = {r.get("undo") for r in recs if r.get("choice") == "undo" and r.get("undo")}
+    out = []
+    for r in recs:
+        word = str(r.get("act") or "")
+        if not word or word == "undo" or (r.get("undo") and r.get("undo") in undone):
+            continue
+        d = ((r.get("items") or [{}])[0]) or {}
+        out.append({"ts": _utc(r.get("ts")), "act": word,
+                    "rows": [_registry().primary(x, merges) for x in d.get("rows") or []],
+                    "conv": d.get("conv") or "", "seq": None, "signal": "", "surface": "home",
+                    "choice": r.get("choice") or "", "act_id": r.get("id") or ""})
+    return out
+
+
+def _same_item(a: dict, b: dict) -> bool:
+    return bool(set(a["rows"]) & set(b["rows"])) or bool(a["conv"] and a["conv"] == b["conv"])
 
 
 def _ledger_conn():
@@ -1381,19 +1491,25 @@ def _draft_outcomes() -> tuple[list[dict], dict[str, str]]:
 
 
 def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
-               draft_outcomes=None) -> list[dict]:
-    """The owner's acts in [start, end): from the ledger's events, the
-    rows' later and waiting states, and the send measure's sends and
-    cancels. [{ts, act, rows, conv, seq, signal, draft_id}], oldest first."""
+               draft_outcomes=None, base: Path | None = None, merges: dict | None = None) -> list[dict]:
+    """The owner's acts in [start, end): from the ledger's events (Later and
+    Waiting on them among them), his choices on Home (with `base`, the
+    store), and the send measure's sends and cancels. A ledger event that
+    writes a choice he made on Home (the same act on the same item within
+    COMMIT_S after it) is that choice, counted once. Rows are followed
+    through `merges` to their primary. [{ts, act, rows, conv, seq, signal,
+    draft_id?, surface?}], oldest first."""
     own = conn is None
     conn = conn or _ledger_conn()
     acts: list[dict] = []
     try:
         conn.row_factory = sqlite3.Row
+        if merges is None:
+            merges = _merges(conn)
         lo, hi = _utc_text(start), _utc_text(end)
         try:
-            evs = conn.execute("SELECT seq, ts, entry_id, kind, tier, signal, actor, note FROM ledger_events "
-                               "WHERE ts >= ? AND ts < ? ORDER BY seq", (lo, hi)).fetchall()
+            evs = conn.execute("SELECT seq, ts, entry_id, kind, tier, signal, actor, note, evidence "
+                               "FROM ledger_events WHERE ts >= ? AND ts < ? ORDER BY seq", (lo, hi)).fetchall()
         except sqlite3.OperationalError:
             evs = []    # a ledger from before the events table
         ids = sorted({e["entry_id"] for e in evs})
@@ -1406,19 +1522,24 @@ def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
         for e in evs:
             act = act_of(dict(e))
             if act:
-                acts.append({"ts": _utc(e["ts"]), "act": act, "rows": [e["entry_id"]],
+                acts.append({"ts": _utc(e["ts"]), "act": act,
+                             "rows": [_registry().primary(e["entry_id"], merges)],
                              "conv": conv_of.get(e["entry_id"], ""), "seq": e["seq"],
                              "signal": e["signal"] or ""})
-        # Later and Waiting change the row's state with no event: its
-        # update time and state now are the record (best effort).
-        for r in conn.execute("SELECT id, conversation_id, status, updated_at, last_action FROM ledger "
-                              "WHERE updated_at >= ? AND updated_at < ? AND status IN ('snoozed', 'waiting')",
-                              (lo, hi)):
-            acts.append({"ts": _utc(r["updated_at"]), "act": "later" if r["status"] == "snoozed" else "waiting",
-                         "rows": [r["id"]], "conv": r["conversation_id"] or "", "seq": None, "signal": ""})
     finally:
         if own:
             conn.close()
+    if base is not None:
+        try:
+            home = _home_acts(base, start - timedelta(seconds=COMMIT_S), end, merges)
+        except Exception as e:
+            print(f"item_work: the choices on Home are unread: {type(e).__name__}", file=sys.stderr)
+            home = []
+        acts = [a for a in acts if a["ts"] is None or not any(
+            h["act"] == a["act"] and h["ts"] is not None
+            and -COMMIT_SLACK_S <= (a["ts"] - h["ts"]).total_seconds() <= COMMIT_S and _same_item(h, a)
+            for h in home)]
+        acts += [h for h in home if h["ts"] is not None and start <= h["ts"] < end]
     try:
         rows_of = drafts_rows if drafts_rows is not None else _drafts_rows()
         if draft_outcomes is None:
@@ -1436,15 +1557,17 @@ def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
                 act = "sent_as_written" if o.get("unchanged") else "sent_after_edit"
             else:
                 continue
-            acts.append({"ts": ts, "act": act, "rows": list(rows_of.get(did) or []),
+            acts.append({"ts": ts, "act": act,
+                         "rows": [_registry().primary(r, merges or {}) for r in rows_of.get(did) or []],
                          "conv": conv_of_draft.get(did, ""), "seq": None, "signal": "", "draft_id": did})
     except Exception as e:
         print(f"item_work: the send measure is unread: {type(e).__name__}", file=sys.stderr)
     return sorted((a for a in acts if a["ts"] is not None), key=lambda a: a["ts"])
 
 
-def _acts_on(acts: list[dict], d: dict) -> list[dict]:
-    rows, conv = set(d.get("rows") or []), d.get("conv") or ""
+def _acts_on(acts: list[dict], d: dict, merges: dict | None = None) -> list[dict]:
+    rows = {_registry().primary(r, merges or {}) for r in d.get("rows") or []}
+    conv = d.get("conv") or ""
     return [a for a in acts if (rows & set(a["rows"])) or (conv and a["conv"] == conv)]
 
 
@@ -1459,6 +1582,19 @@ def _first(acts: list[dict], t0: datetime, t1: datetime) -> dict | None:
             if a["act"].startswith("sent_") and abs((a["ts"] - first["ts"]).total_seconds()) <= SEND_PAIR_S:
                 first["act"] = a["act"]
                 break
+    # What followed in the window (a send after Tell Tacitus, say): the
+    # first act alone would hide it.
+    then = []
+    for a in hits[1:]:
+        word = a["act"]
+        if word == "sent" and any(b["act"].startswith("sent_") and
+                                  abs((b["ts"] - a["ts"]).total_seconds()) <= SEND_PAIR_S for b in hits):
+            continue    # the send measure's own line names it, with its edits
+        if word == first["act"] or (then and then[-1]["act"] == word):
+            continue
+        then.append({"act": word, "seconds": int((a["ts"] - t0).total_seconds())})
+    if then:
+        first["then"] = then[:THEN_MAX]
     return first
 
 
@@ -1489,8 +1625,15 @@ def outcomes(day: date, *, base: Path | None = None, conn=None, drafts_rows=None
     sync(base)
     d0, d1 = _day_span(day)
     shown_recs = between(base, d0 - WINDOW, d1, kind="shown")
-    acts = owner_acts(d0 - WINDOW, d1 + WINDOW, conn=conn, drafts_rows=drafts_rows,
-                      draft_outcomes=draft_outcomes)
+    own = conn is None
+    conn = conn or _ledger_conn()
+    try:
+        merges = _merges(conn)
+        acts = owner_acts(d0 - WINDOW, d1 + WINDOW, conn=conn, drafts_rows=drafts_rows,
+                          draft_outcomes=draft_outcomes, base=base, merges=merges)
+    finally:
+        if own:
+            conn.close()
     done = {_outcome_key(o) for o in between(base, d0 - WINDOW, now + timedelta(days=1), kind="outcome")
             if o.get("for_day") == day.isoformat()}
     out = {"day": day.isoformat(), "shown": 0, "acted": 0, "nothing": 0, "misses": 0, "pending": 0,
@@ -1498,12 +1641,12 @@ def outcomes(day: date, *, base: Path | None = None, conn=None, drafts_rows=None
     todo: list[dict] = []
     for s in shown_recs:
         t0 = _utc(s.get("ts"))
-        if t0 is None or not (d0 <= t0 < d1):
+        if t0 is None or not (d0 <= t0 < d1) or s.get("change") in NOT_A_SHOWING:
             continue
         for d in s.get("items") or []:
             out["shown"] += 1
             t1 = t0 + WINDOW
-            a = _first(_acts_on(acts, d), t0, t1)
+            a = _first(_acts_on(acts, d, merges), t0, t1)
             if a is None and now < t1:
                 out["pending"] += 1
                 continue
@@ -1515,6 +1658,13 @@ def outcomes(day: date, *, base: Path | None = None, conn=None, drafts_rows=None
                    "shown_at": s.get("ts"), "seconds": int((a["ts"] - t0).total_seconds()) if a else None,
                    "seq": a["seq"] if a else None, "signal": (a or {}).get("signal") or "",
                    "items": [d]}
+            for k in ("change", "since"):
+                if s.get(k):
+                    rec[k] = s[k]
+            if a and a.get("then"):
+                rec["then"] = a["then"]
+            if a and a.get("act_id"):
+                rec["act_id"] = a["act_id"]
             if _outcome_key(rec) not in done:
                 todo.append(rec)
     missed: set = set()
@@ -1525,11 +1675,14 @@ def outcomes(day: date, *, base: Path | None = None, conn=None, drafts_rows=None
         if (d["key"], a["act"]) in missed:
             continue    # one send closes several rows on a thread: one miss
         missed.add((d["key"], a["act"]))
-        seen = False
-        for s in shown_recs:
+        # A choice on Home was made on a line Home showed; any record of a
+        # showing in the window before (a rank move or a leaving too) counts.
+        seen = a.get("surface") == "home"
+        for s in shown_recs if not seen else ():
             ts = _utc(s.get("ts"))
             if ts is not None and a["ts"] - WINDOW <= ts <= a["ts"] and \
-                    any(matches(x, d["key"]) or set(x.get("rows") or []) & set(a["rows"])
+                    any(matches(x, d["key"])
+                        or {_registry().primary(r, merges) for r in x.get("rows") or []} & set(a["rows"])
                         or (a["conv"] and x.get("conv") == a["conv"]) for x in s.get("items") or []):
                 seen = True
                 break

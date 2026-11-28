@@ -255,7 +255,7 @@ def test_why_is_this_here_and_the_move_that_sticks(store):
     c = conn_of(store)
     assert [r[0] for r in c.execute("SELECT project_id FROM project_ledger WHERE ledger_id=?",
                                     (ROW_A[0],))] == ["tern-geo"]
-    ev = c.execute("SELECT kind, evidence, note FROM ledger_events WHERE entry_id=?",
+    ev = c.execute("SELECT kind, evidence, note FROM ledger_events WHERE entry_id=? AND kind != 'add'",
                    (ROW_A[0],)).fetchone()
     assert ev["kind"] == "placed" and json.loads(ev["evidence"])["to"] == "tern-geo"
     assert "this belongs in the Tern room" in c.execute(

@@ -414,13 +414,13 @@ CARD_DONE = {"confirm": ":white_check_mark: Done. It is off your list.",
              "none": ":information_source: It changed since the card. Nothing was done."}
 
 
-def _hold(lid: str, kept_open) -> None:
+def _hold(lid: str, kept_open, where: tuple = ()) -> None:
     """Not done is "still open, not now": a row the tap kept open or opened
     again is held (`ledger.py hold`). A hold that is not written leaves the
     row on the list as before, and says so in the log."""
     if not kept_open:
         return
-    res = RUN("ledger.py", "hold", "--id", lid, "--actor", WEB_SOURCE)
+    res = RUN("ledger.py", "hold", "--id", lid, "--actor", WEB_SOURCE, *where)
     if not res.get("ok"):
         log.warning("web chat: ledger row %s was kept open but not held: %s", lid,
                     res.get("error") or res.get("_exit"))
@@ -428,29 +428,31 @@ def _hold(lid: str, kept_open) -> None:
 
 def run_writeback(plan: dict) -> list[dict]:
     """Carry out a plan's ops through the CLIs; one result per op. A
-    proposal card the plan answers then gives way to its status line."""
+    proposal card the plan answers then gives way to its status line. A
+    plan's `surface` (home, chat) goes to the row's history."""
     today = date.today().isoformat()
     done = []
+    where = ("--surface", str(plan["surface"])) if plan.get("surface") else ()
     for op, lid in plan.get("ops") or []:
         try:
             if op == "confirm":
-                res = RUN("ledger.py", "confirm", "--id", lid, "--actor", WEB_SOURCE)
+                res = RUN("ledger.py", "confirm", "--id", lid, "--actor", WEB_SOURCE, *where)
             elif op == "close":
                 res = RUN("ledger.py", "close", "--id", lid, "--user-said", WEB_DONE_PHRASE,
-                          "--note", WEB_DONE_NOTE)
+                          "--note", WEB_DONE_NOTE, *where)
                 if res.get("action") == "closed":
                     RUN("log_missed_closure.py", "--ledger-id", lid, "--user-message",
                         WEB_DONE_PHRASE, "--source", WEB_SOURCE, "--quiet")
             elif op == "reject":
-                res = RUN("ledger.py", "reject", "--id", lid, "--actor", WEB_SOURCE)
-                _hold(lid, res.get("ok"))
+                res = RUN("ledger.py", "reject", "--id", lid, "--actor", WEB_SOURCE, *where)
+                _hold(lid, res.get("ok"), where)
                 RUN("item_feedback.py", "--id", lid, "--kind", "still_open", "--source", WEB_SOURCE)
             elif op == "reopen":
                 res = RUN("ledger.py", "update", "--id", lid, "--status", "open", "--last-action",
                           f"{today}: reopened; the owner marked the conversation as needing "
-                          f"them (web chat)")
+                          f"them (web chat)", "--actor", WEB_SOURCE, *where)
                 _hold(lid, res.get("ok") and not res.get("warning")
-                      and (res.get("entry") or {}).get("status", "open") in _ledger.OPEN_STATUSES)
+                      and (res.get("entry") or {}).get("status", "open") in _ledger.OPEN_STATUSES, where)
                 RUN("item_feedback.py", "--id", lid, "--kind", "still_open", "--source", WEB_SOURCE)
             else:
                 continue
@@ -495,7 +497,7 @@ def observe(event: str, ctx: dict, *, now: float, store=None, **info) -> None:
                                  writeback=plan["action"])
     except Exception as e:
         log.warning("web chat: the owner tap was not recorded as a closure label: %s", e)
-    run_writeback(plan)
+    run_writeback({**plan, "surface": "chat"})
 
 
 def enable(frontend) -> bool:

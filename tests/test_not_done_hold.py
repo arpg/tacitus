@@ -506,7 +506,8 @@ def test_working_on_a_held_item_ends_the_hold_and_brings_it_back(monkeypatch):
     h, pressed = _home(src, runs)
     out, _after = h.act("item:task-s2", "note", "Send them to the chair first")
     assert out["ok"] and pressed == [("note", "task-s2", "Send them to the chair first")]
-    assert runs == [("ledger.py", "unhold", "--id", "task-s2", "--why", "the owner's note on Home")]
+    assert runs == [("ledger.py", "unhold", "--id", "task-s2", "--why", "the owner's note on Home",
+                     "--surface", "home")]
     p = H.build(src)
     assert "item:task-s2" in refs(p["left"]) and refs(p["held"]) == ["reply:response-r1"]
     # unfolding alone ends nothing, and a row that is not held runs no verb

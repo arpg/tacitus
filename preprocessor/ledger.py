@@ -27,6 +27,11 @@ Closing follows closure.py: the user's word, a standing rule, a duplicate
 or decisive evidence closes; any other close is recorded as a proposal the
 user confirms in chat, and the row stays open.
 
+Every change to a row leaves one event in `ledger_events` (the row's
+history, record_change): every verb that writes a row takes --actor (who
+acted: owner, lane:<name>, detector:<name>, code:<name>; `unknown`
+without it) and --surface (home, card, chat).
+
 A main-EA row's --type is one of TYPES (`ledger.py types` lists them with
 their meaning), built in or from ea-config.json's `ledger_types`; other
 spellings fold into them and anything else is refused. --status is open, follow_up, snoozed or completed.
@@ -35,6 +40,7 @@ All output is JSON for easy parsing by the LLM.
 """
 
 import argparse
+import hashlib
 import importlib
 import json
 import os
@@ -860,6 +866,140 @@ def _row_written(entry_id: str, *, created: bool) -> None:
             print(f"NOTE: {name} was not told of {entry_id}: {str(e)[:160]}", file=sys.stderr)
 
 
+# ── the row's history: every change is one event ───────────────────────
+# Each write path here records what it changed as one `ledger_events` row
+# (closure.record_event), in the same transaction as the change; the close
+# policy's own transitions (close, propose, confirm, reject, reopen, hold)
+# are recorded by closure.py and by the verbs as before. A new row is
+# `add`, any other change `update`, with:
+#   changed  {field: [old, new]} for short values (a status, a date, a
+#            type, a flag, a short metadata value as `meta.<key>`);
+#   text     {field: {"len": [old, new], "sha": [old, new]}} for long text
+#            and structured values (a description, notes, a last action,
+#            a sender, a thread brief): the fact of the change, never the
+#            text twice;
+#   what     the owner's act it records, where it is one (later, waiting);
+#   verb     the code path; via: the run it came from and whether the
+#            process is the owner's.
+# The actor is the caller's (`--actor`, or the library caller's word):
+# `owner` for his own tap or words, `lane:<name>`, `detector:<name>`,
+# `code:<name>`; `unknown` when the caller names none, never a guess.
+# `--surface` (home, card, chat) is where it happened, where known.
+# A failed event never fails the write (closure.record_event).
+
+UNKNOWN_ACTOR = "unknown"
+# Text a row carries (and the sender, which names a person): a length and a
+# hash in the event, never the words.
+TEXT_FIELDS = frozenset({"description", "notes", "last_action", "from_email", "from_name"})
+# Columns every write moves, or that an event never needs.
+UNRECORDED = frozenset({"updated_at", "metadata", "id"})
+# Metadata a refresh writes (not work on the item): no event of its own.
+QUIET_META = frozenset({"thread_brief", "kept_received"})
+# A value this short (and not text) is kept as it is; longer, a hash.
+SHORT_CHARS = 80
+
+
+def _as_map(row) -> dict:
+    """A row (sqlite3.Row or dict) as a plain dict with its metadata parsed
+    under "_meta"; {} for None."""
+    if row is None:
+        return {}
+    d = dict(row)
+    try:
+        meta = json.loads(d.get("metadata") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        meta = {}
+    d["_meta"] = meta if isinstance(meta, dict) else {}
+    return d
+
+
+def _digest(value) -> tuple[int, str]:
+    if value in (None, ""):
+        return 0, ""
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+    return len(text), hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _short(field: str, value) -> bool:
+    if field in TEXT_FIELDS:
+        return False
+    return value is None or isinstance(value, (bool, int, float)) or \
+        (isinstance(value, str) and len(value) <= SHORT_CHARS)
+
+
+def row_changes(before, after, *, skip=()) -> dict:
+    """What a write changed between two states of one row (sqlite3.Row,
+    dict or None for a row that did not exist): {"changed", "text"}, each
+    left out when empty. `skip` names fields (or `meta.<key>`) another
+    event records."""
+    b, a = _as_map(before), _as_map(after)
+    pairs = [(k, b.get(k), a.get(k)) for k in sorted(set(b) | set(a))
+             if not k.startswith("_") and k not in UNRECORDED]
+    bm, am = b.get("_meta") or {}, a.get("_meta") or {}
+    pairs += [(f"meta.{k}", bm.get(k), am.get(k)) for k in sorted(set(bm) | set(am))]
+    changed, text = {}, {}
+    for field, old, new in pairs:
+        if field in skip or old == new or (old in (None, "") and new in (None, "")):
+            continue
+        if _short(field, old) and _short(field, new):
+            changed[field] = [old, new]
+        else:
+            (lo, so), (ln, sn) = _digest(old), _digest(new)
+            text[field] = {"len": [lo, ln], "sha": [so, sn]}
+    out = {}
+    if changed:
+        out["changed"] = changed
+    if text:
+        out["text"] = text
+    return out
+
+
+def _via() -> dict:
+    try:
+        owner = bool(_is_owner())
+    except Exception:
+        owner = False
+    return {"run": _lane(), "owner": owner}
+
+
+def _actor(value) -> str:
+    return " ".join(str(value or "").split())[:80] or UNKNOWN_ACTOR
+
+
+def record_change(db, entry_id: str, kind: str, *, before=None, after=None, actor: str = "",
+                  surface: str = "", what: str = "", verb: str = "", skip=(), note: str = "",
+                  extra: dict | None = None) -> bool:
+    """One `add` or `update` event for a change this process just made to
+    `entry_id` (before and after as row_changes reads them), in db's open
+    transaction. Nothing is recorded when nothing changed. Never raises."""
+    try:
+        import closure
+        if kind not in closure.CHANGE_KINDS:
+            raise ValueError(f"not a change kind: {kind}")
+        diff = row_changes(before, after, skip=skip)
+        if kind != "add" and not diff:
+            return False
+        ev = {**diff, "via": _via()}
+        for k, v in (("what", what), ("verb", verb), ("surface", surface)):
+            if v:
+                ev[k] = v
+        ev.update(extra or {})
+        return closure.record_event(db, entry_id, kind, actor=_actor(actor), evidence=ev, note=note)
+    except Exception as e:
+        print(f"NOTE: the {kind} event of {entry_id} was not recorded: {type(e).__name__}: "
+              f"{str(e)[:160]}", file=sys.stderr)
+        return False
+
+
+def _read_row(db, entry_id: str):
+    return db.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+
+
+# What a reopen's own event records (closure.note_reopen): its update event
+# leaves these out.
+REOPEN_FIELDS = frozenset({"status", "closed_at", "meta.reopened_at", "meta.close_vetoes"})
+
+
 def cmd_add(args) -> int:
     """Add a new ledger entry."""
     if not args.id or not args.type:
@@ -949,6 +1089,8 @@ def cmd_add(args) -> int:
         now,
         now,
     ))
+    record_change(db, args.id, "add", after=_read_row(db, args.id), actor=getattr(args, "actor", ""),
+                  surface=getattr(args, "surface", ""), verb="add")
     db.commit()
     placed = _place(db, args.id, created=True, project=project or None)
 
@@ -1180,6 +1322,16 @@ def cmd_update(args) -> int:
 
     params.append(args.id)
     db.execute(f"UPDATE ledger SET {', '.join(sets)} WHERE id = ?", params)
+    # The event of this write: what changed, beside the reopen's own event
+    # (closure.note_reopen) and the close settle writes below.
+    what = ""
+    if raw_status and status == "snoozed":
+        what = "later"
+    elif raw_status and (implied_type == "waiting" or status == "follow_up"):
+        what = "waiting"
+    record_change(db, args.id, "update", before=row, after=_read_row(db, args.id),
+                  actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""), what=what,
+                  verb="update", skip=REOPEN_FIELDS if reopening else ())
     db.commit()
 
     settled = None
@@ -1291,6 +1443,15 @@ def _close_signal(args, row) -> tuple[str, dict, str]:
     return f"llm:{_lane()}", evidence, ""
 
 
+def _mark_archived(db, entry_id: str) -> None:
+    """The row's mail is out of the inbox (a close's archive step), with
+    its event."""
+    before = _read_row(db, entry_id)
+    db.execute("UPDATE ledger SET email_archived = 1 WHERE id = ?", (entry_id,))
+    record_change(db, entry_id, "update", before=before, after=_read_row(db, entry_id),
+                  actor="code:archive", verb="archive")
+
+
 def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
     """Move the closed rows' mail out of the inbox. The whole thread goes
     only when nothing open is left on it; otherwise only the closed rows'
@@ -1303,7 +1464,7 @@ def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
         res = _archive_email(msg_id)
         out["email_archive"] = res
         if res.get("archived"):
-            db.execute("UPDATE ledger SET email_archived = 1 WHERE id = ?", (row["id"],))
+            _mark_archived(db, row["id"])
     conv_id = (row["conversation_id"] or "").strip()
     if not conv_id:
         return out
@@ -1319,7 +1480,7 @@ def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
                 and not conv.get("errors"):
             out["email_archive"] = {"archived": True, "by": "conversation",
                                     "note": "the message had already left the inbox; its id was stale"}
-            db.execute("UPDATE ledger SET email_archived = 1 WHERE id = ?", (row["id"],))
+            _mark_archived(db, row["id"])
         return out
     out["conversation_kept"] = [r[0] for r in still_open][:10]
     for cid in closed_ids[1:]:
@@ -1419,7 +1580,8 @@ def cmd_note_reply(args) -> int:
     does not do it again. The record stands until the other side writes
     again."""
     rec = note_reply(args.id, args.outcome, draft_id=args.draft_id or "", note=args.note or "",
-                     choices=args.choice or ())
+                     choices=args.choice or (), actor=getattr(args, "actor", "") or "",
+                     surface=getattr(args, "surface", "") or "")
     if rec is None:
         _output({"error": f"Entry not found, or it names no message to answer: {args.id}"})
         return 1
@@ -1463,6 +1625,9 @@ def cmd_promoted(args) -> int:
             row = db.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
             if row is None or not closure.mark_noted(db, rid):
                 continue
+            record_change(db, rid, "update", before=row, after=_read_row(db, rid),
+                          actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
+                          verb="noted")
             arch = _archive_after_close(db, row, [rid], skip=False)
             db.commit()
             done.append({"id": rid, **arch})
@@ -1577,7 +1742,13 @@ def cmd_proposals(args) -> int:
     import closure
     db = _get_db()
     if getattr(args, "mark_carded", None):
+        before = {rid: _read_row(db, rid) for rid in args.mark_carded}
         closure.mark_carded(db, args.mark_carded)
+        for rid, row in before.items():
+            if row is not None:
+                record_change(db, rid, "update", before=row, after=_read_row(db, rid),
+                              actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
+                              verb="carded")
         db.commit()
     rows = closure.pending_proposals(db)
     db.close()
@@ -1950,6 +2121,9 @@ def cmd_import_json(args) -> int:
                 follow_up_after, snooze_until, last_action, notes,
                 priority, json.dumps(metadata), now, now, closed_at,
             ))
+            record_change(db, entry_id, "add", after=_read_row(db, entry_id),
+                          actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
+                          verb="import-json")
             imported += 1
         except Exception as e:
             errors.append(f"{entry_id}: {e}")
@@ -1992,15 +2166,21 @@ def set_metadata(entry_id: str, db_path: Path | None = None, **fields) -> bool:
     """Merge fields into one row's metadata without touching updated_at
     (a brief refresh is not activity on the item). For owner-side
     writers such as mail_privacy.sync_briefs. False when the row is
-    missing."""
+    missing. A change to anything but a refresh (QUIET_META) is an event."""
+    return _merge_meta(entry_id, db_path, fields)
+
+
+def _merge_meta(entry_id: str, db_path: Path | None, fields: dict, *, actor: str = "",
+                surface: str = "", verb: str = "set_metadata") -> bool:
     path = db_path or DB_PATH
     conn = guarded_connect(path)
     try:
-        row = conn.execute("SELECT metadata FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+        conn.row_factory = sqlite3.Row
+        row = _read_row(conn, entry_id)
         if not row:
             return False
         try:
-            meta = json.loads(row[0] or "{}")
+            meta = json.loads(row["metadata"] or "{}")
         except (json.JSONDecodeError, TypeError):
             meta = {}
         if not isinstance(meta, dict):
@@ -2008,20 +2188,29 @@ def set_metadata(entry_id: str, db_path: Path | None = None, **fields) -> bool:
         meta.update(fields)
         conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
                      (json.dumps(meta, sort_keys=True, default=str), entry_id))
+        if not set(fields) <= QUIET_META:
+            record_change(conn, entry_id, "update", before=row, after=_read_row(conn, entry_id),
+                          actor=actor, surface=surface, verb=verb)
         conn.commit()
         return True
     finally:
         conn.close()
 
 
-def set_last_action(entry_id: str, text: str, db_path: Path | None = None) -> bool:
+def set_last_action(entry_id: str, text: str, db_path: Path | None = None, *, actor: str = "",
+                    surface: str = "") -> bool:
     """Replace one row's last_action (work done on it, by an owner-side
     writer). False when the row is missing."""
     path = db_path or DB_PATH
     conn = guarded_connect(path)
     try:
+        conn.row_factory = sqlite3.Row
+        before = _read_row(conn, entry_id)
         cur = conn.execute("UPDATE ledger SET last_action = ?, updated_at = ? WHERE id = ?",
                            (str(text), _now(), entry_id))
+        if cur.rowcount > 0:
+            record_change(conn, entry_id, "update", before=before, after=_read_row(conn, entry_id),
+                          actor=actor, surface=surface, verb="set_last_action")
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -2899,9 +3088,10 @@ def carry_owner_decisions(entry_id: str, db_path: Path | None = None) -> list[di
         notes = str(entry.get("notes") or "")
         conn = guarded_connect(db_path or DB_PATH)
         try:
-            row = conn.execute("SELECT metadata FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+            conn.row_factory = sqlite3.Row
+            row = _read_row(conn, entry_id)
             try:
-                meta = json.loads((row[0] if row else "") or "{}")
+                meta = json.loads((row["metadata"] if row else "") or "{}")
             except (json.JSONDecodeError, TypeError):
                 meta = {}
             meta = meta if isinstance(meta, dict) else {}
@@ -2910,6 +3100,8 @@ def carry_owner_decisions(entry_id: str, db_path: Path | None = None) -> list[di
                 notes = f"{line} {notes}".strip()
             conn.execute("UPDATE ledger SET metadata = ?, notes = ? WHERE id = ?",
                          (json.dumps(meta, sort_keys=True, default=str), notes, entry_id))
+            record_change(conn, entry_id, "update", before=row, after=_read_row(conn, entry_id),
+                          actor="code:owner-said", verb="owner_said")
             conn.commit()
         finally:
             conn.close()
@@ -2943,7 +3135,7 @@ def reply_choices(choices) -> list[str]:
 
 def note_reply(entry_id: str, outcome: str, *, draft_id: str = "", note: str = "",
                choices=(), inbound: str = "", at: str = "",
-               db_path: Path | None = None) -> dict | None:
+               db_path: Path | None = None, actor: str = "", surface: str = "") -> dict | None:
     """Record what a run did about the reply a row owes, as the row's
     `reply_queue`: the message it was about (`inbound`, when the other
     side's last message came; read from the row when not given), the
@@ -2967,7 +3159,8 @@ def note_reply(entry_id: str, outcome: str, *, draft_id: str = "", note: str = "
     picks = reply_choices(choices) if outcome == "decision" else []
     if picks:
         rec["choices"] = picks
-    return rec if set_metadata(entry_id, db_path, reply_queue=rec) else None
+    return rec if _merge_meta(entry_id, db_path, {"reply_queue": rec}, actor=actor, surface=surface,
+                              verb="note-reply") else None
 
 
 def resurrect_due_snoozed(db_path: Path | None = None,
@@ -2999,6 +3192,8 @@ def resurrect_due_snoozed(db_path: Path | None = None,
         before = str(r["last_action"] or "").strip()
         conn.execute("UPDATE ledger SET status = 'open', updated_at = ?, last_action = ? WHERE id = ?",
                      (_now(), f"{today}: snooze ended, open again. {before}".strip(), r["id"]))
+        record_change(conn, r["id"], "update", before=r, after=_read_row(conn, r["id"]),
+                      actor="code:resurrect", verb="resurrect")
     if due:
         conn.commit()
     conn.close()
@@ -3034,6 +3229,9 @@ def resurrect_due_follow_ups(db_path: Path | None = None,
                    last_action = 'Auto-resurrected: follow_up_after date reached'
             WHERE id IN ({','.join('?' * len(ids))})
         """, [now] + ids)
+        for r in rows:
+            record_change(conn, r["id"], "update", before=r, after=_read_row(conn, r["id"]),
+                          actor="code:resurrect", verb="resurrect")
         conn.commit()
     conn.close()
     return [_row_to_dict(r) for r in rows]
@@ -3330,7 +3528,8 @@ def add_entry(entry_id: str, entry_type: str, description: str,
               source: str | None = None,
               db_path: Path | None = None,
               deadline: str | None = None,
-              metadata: dict | None = None) -> bool:
+              metadata: dict | None = None,
+              actor: str = "", surface: str = "") -> bool:
     """Programmatic API to add a ledger entry. Returns True if added, False if duplicate.
 
     `source` is NULL for main-EA rows or 'plugin:<name>' when called by
@@ -3375,6 +3574,8 @@ def add_entry(entry_id: str, entry_type: str, description: str,
         f"Auto-added by {entry_type} check", notes, priority, source,
         json.dumps(metadata or {}), now, now,
     ))
+    record_change(conn, entry_id, "add", after=_read_row(conn, entry_id), actor=actor, surface=surface,
+                  verb="add_entry")
     conn.commit()
     conn.close()
     # A follow-up on a thread the owner already decided (a second
@@ -3487,6 +3688,8 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
             report["changed"] += 1
             cols = ", ".join(f"{k} = ?" for k in upd)
             conn.execute(f"UPDATE ledger SET {cols} WHERE id = ?", (*upd.values(), row["id"]))
+            record_change(conn, row["id"], "update", before=row, after=_read_row(conn, row["id"]),
+                          actor="code:normalize", verb="normalize")
     return report
 
 
@@ -3552,9 +3755,12 @@ def cmd_repair_ids(args):
             failed.append(r["id"])
             continue
         if not args.dry_run:
+            before = _read_row(conn, r["id"])
             conn.execute(
                 "UPDATE ledger SET conversation_id = ?, updated_at = ? WHERE id = ?",
                 (cid, _now(), r["id"]))
+            record_change(conn, r["id"], "update", before=before, after=_read_row(conn, r["id"]),
+                          actor="code:repair-ids", verb="repair-ids")
         repaired.append(r["id"])
     if not args.dry_run:
         conn.commit()
@@ -3569,6 +3775,12 @@ def cmd_repair_ids(args):
                  "data and are left open by design."),
     }, indent=2))
     return 0
+
+
+# Who and where, on every verb that writes a row (the row's history).
+ACTOR_HELP = ("Who acted, for the row's history: owner (his own tap or words), lane:<name>, "
+              "detector:<name> or code:<name>. Without it the event says unknown.")
+SURFACE_HELP = "Where it happened, for the row's history: home, card, chat, dashboard"
 
 
 def main():
@@ -3603,6 +3815,8 @@ def main():
     p_add.add_argument("--project",
                        help="The project the row belongs to (an id, or none). In a project "
                             "room a new row goes under the room's project without it.")
+    p_add.add_argument("--actor", help=ACTOR_HELP)
+    p_add.add_argument("--surface", help=SURFACE_HELP)
 
     # update
     p_upd = sub.add_parser("update", help="Update an existing entry", allow_abbrev=False)
@@ -3622,6 +3836,8 @@ def main():
                        help="What finishes this row (see add --closes-on)")
     p_upd.add_argument("--set", nargs="*", metavar="KEY=VALUE",
                        help="Extra fields (core or metadata)")
+    p_upd.add_argument("--actor", help=ACTOR_HELP)
+    p_upd.add_argument("--surface", help=SURFACE_HELP)
 
     # close
     p_close = sub.add_parser("close", help="Close/complete an entry (auto-archives email)", allow_abbrev=False)
@@ -3646,6 +3862,8 @@ def main():
                               "siblings that came later stay open")
     p_close.add_argument("--no-sweep", action="store_true",
                          help="Close this row only, not the detector rows on its thread")
+    p_close.add_argument("--actor", help=ACTOR_HELP)
+    p_close.add_argument("--surface", help=SURFACE_HELP)
 
     p_prop = sub.add_parser("propose", help="Record that a row looks done (it stays open)", allow_abbrev=False)
     p_prop.add_argument("--id", required=True)
@@ -3654,6 +3872,8 @@ def main():
     p_prop.add_argument("--evidence", help="Evidence ids or text")
     p_prop.add_argument("--evidence-ts", help="When the evidence happened (UTC ISO); "
                         "evidence no newer than a 'Still open' on the row proposes nothing")
+    p_prop.add_argument("--actor", help=ACTOR_HELP)
+    p_prop.add_argument("--surface", help=SURFACE_HELP)
 
     p_note = sub.add_parser("note-reply",
                             help="Record what was done about the reply a row owes",
@@ -3669,6 +3889,8 @@ def main():
                         help="With decision: one answer the user can pick, a few words "
                              f"({REPLY_CHOICE_CHARS} characters at most). Repeat for 2 or "
                              f"{REPLY_CHOICES_MAX}; the Replies card shows each as a button")
+    p_note.add_argument("--actor", help=ACTOR_HELP)
+    p_note.add_argument("--surface", help=SURFACE_HELP)
 
     p_rq = sub.add_parser("reply-queue", help="List the replies that wait, oldest first",
                           allow_abbrev=False)
@@ -3680,25 +3902,31 @@ def main():
     p_conf.add_argument("--id", required=True)
     p_conf.add_argument("--actor", default="user")
     p_conf.add_argument("--skip-archive", action="store_true")
+    p_conf.add_argument("--surface", help=SURFACE_HELP)
 
     p_rej = sub.add_parser("reject", help="The user says a proposed row is still open", allow_abbrev=False)
     p_rej.add_argument("--id", required=True)
     p_rej.add_argument("--actor", default="user")
+    p_rej.add_argument("--surface", help=SURFACE_HELP)
 
     p_hold = sub.add_parser("hold", help="The owner's Not done: still open, not now (owner processes)",
                             allow_abbrev=False)
     p_hold.add_argument("--id", required=True)
     p_hold.add_argument("--actor", default="user")
+    p_hold.add_argument("--surface", help=SURFACE_HELP)
 
     p_unhold = sub.add_parser("unhold", help="The owner works on a held row: its hold ends",
                               allow_abbrev=False)
     p_unhold.add_argument("--id", required=True)
     p_unhold.add_argument("--actor", default="user")
     p_unhold.add_argument("--why", help="What the owner did (a note, a draft, an answer)")
+    p_unhold.add_argument("--surface", help=SURFACE_HELP)
 
     p_props = sub.add_parser("proposals", help="List open rows that carry a close proposal", allow_abbrev=False)
     p_props.add_argument("--mark-carded", nargs="*", metavar="ID",
                          help="Note these ids are on a confirm card")
+    p_props.add_argument("--actor", help=ACTOR_HELP)
+    p_props.add_argument("--surface", help=SURFACE_HELP)
 
     p_rep = sub.add_parser("closure-report",
                            help="Closes, false closes and proposals per signal",
@@ -3711,6 +3939,8 @@ def main():
     p_promo.add_argument("--noted", nargs="*", metavar="ID",
                          help="The bot posted the note for these: archive their mail "
                               "and mark them told (owner processes)")
+    p_promo.add_argument("--actor", help=ACTOR_HELP)
+    p_promo.add_argument("--surface", help=SURFACE_HELP)
 
     # get
     p_get = sub.add_parser("get", help="Get a single entry", allow_abbrev=False)
@@ -3761,6 +3991,8 @@ def main():
     # import-json
     p_import = sub.add_parser("import-json", help="Import from legacy JSON file", allow_abbrev=False)
     p_import.add_argument("path", help="Path to obligations-ledger.json")
+    p_import.add_argument("--actor", help=ACTOR_HELP)
+    p_import.add_argument("--surface", help=SURFACE_HELP)
 
     # repair-ids
     p_rep = sub.add_parser(
@@ -3810,6 +4042,13 @@ def main():
         "types": cmd_types,
     }
 
+    # The events this command writes carry where it happened and who its
+    # caller says acted (closure.tagged), beside the actor column.
+    surface, caller = getattr(args, "surface", None) or "", getattr(args, "actor", None) or ""
+    if surface or caller:
+        import closure
+        with closure.tagged(surface=surface, caller=caller):
+            return commands[args.command](args)
     return commands[args.command](args)
 
 

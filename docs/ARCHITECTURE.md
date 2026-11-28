@@ -848,6 +848,11 @@ a day, codes and keys only (row ids hashed), to
 report --days N` counts them. A failure in it is logged and never stops
 the tick.
 
+The key rule has one spelling, `item_registry.key_of`, which the work
+record's `item_work.item_key` calls, and `item_registry.primary` follows a
+merge. With the work record on, the tick also records what Home lists
+(`item_registry.shown_changes`; The work record, below).
+
 ## The work record: every model call, kept for good
 
 `preprocessor/item_work.py` keeps what the models were asked, what they
@@ -870,14 +875,49 @@ the month read-only; `verify` checks it.
 word, then `EA_WORK_PURPOSE`, then the lane: `mail-tune*` is tuning,
 `voice-eval*`, `ghost-*`, `draft-backtest` and pings are evaluation, a
 briefing `--dry-run` is evaluation) and its items: the key (case, else
-thread, else row; `item_work.item_key`, which `item_registry`'s key
-function replaces once both are merged), the member row ids and the thread,
-so a later key change still resolves, and where the caller knows them each
-item's keep level and the view it got (full, summary, fixed line, none).
-Kinds: `call` (task, lane, model, local or hosted, harness, settings, run
-id, tokens, latency, input and output hashes), `decision` (a rail or a hard
-check, with its inputs), `verdict` (kept, refused or rewritten, and why),
-`shown` (surface, section, rank), `outcome`, `tombstone`.
+thread, else row: `item_work.item_key`, which is `item_registry.key_of`,
+so the record and the registry keep one rule; Home's own records carry the
+registry's key, merges followed), the member row ids and the thread, so a
+later key change still resolves (a `conv:`, `row:` or `case:` key written
+before stays valid, and `matches` finds it by its rows), and where the
+caller knows them each item's keep level and the view it got (full,
+summary, fixed line, none). A merged row keeps its own row id in the
+record; the outcomes join follows `item_merges` to the primary for every
+row it compares. Kinds: `call` (task, lane, model, local or hosted,
+harness, settings, run id, tokens, latency, input and output hashes),
+`decision` (a rail or a hard check, with its inputs), `verdict` (kept,
+refused or rewritten, and why), `shown` (surface, section, rank; Home's
+own also `change`, `since`, `ref`), `act` (the owner's choice on Home),
+`outcome`, `tombstone`.
+
+**What Home lists.** With the record on, each tick asks
+`item_registry.shown_changes` what changed since the last look and writes
+a `shown` record (surface `home`, section `left`, `held` or `done`, rank,
+the item) only for a change: `new` (it appears), `moved` (another
+section, `was` the old one), `rank` (three places or more from the rank
+last recorded: one finished item above moves the rest one place, and
+three changes the first screen of a phone), `day` (the first look of a
+new day finds it still listed, so a long-listed item has a showing a day,
+as a briefing post is one) and `gone` (off Home two looks in a row, so a
+choice hidden for its 30-second undo and undone records nothing). A look
+where nothing changed builds no items. A look whose ledger read failed
+records nothing. The last look is kept in Home's store (`work-shown`), so
+a restart records nothing again. A key on two lines is recorded at its
+first. Volume: Home lists about 10 to 30 items in Left for you, a few to
+15 in Open, not now and up to 40 in So far today; a day brings about 15
+to 30 appearances and as many leavings, 10 to 20 moves, a few dozen rank
+moves after briefings and choices, and one `day` record per item still
+listed: about 100 to 300 records a day, about 400 bytes each (under
+50 MB a year before a month is compressed). `SHOWN_DAY_MAX` (1,500)
+bounds a day; past it nothing more is written that day (`dropped` counts
+it). It never stops or slows the tick: the guard is `_shadow`'s.
+
+**The owner's choices on Home.** `home_items.Acts.act` records each
+choice that went through (`act`: the choice, its act word, the item, the
+time; a note, his words for a draft or an answer keep his words); a
+choice that waits for its undo carries a hash of its undo token, and an
+Undo records `undo` with the same hash. A link (`open`, `outlook`) is
+recorded and never joined.
 
 **Hooks**, each behind the switch, none of which changes what its caller
 returns: `remote_llm.chat` (the local model's one call logger, so every
@@ -889,19 +929,32 @@ that name the items in `remote_briefing.ask_plan` and `ask_backlog`,
 `hosted_pass`, and `email_writer.write`; verdicts after `check_plan`, the
 review's `check_verdicts` and hard checks, `check_answer` and the writer's
 post-processing; the plan's draft rails as decisions; and each item a live
-briefing post lists as `shown` (`remote_briefing.note_shown`). Not hooked:
-the Claude chat and cron lanes that use tools (the harness builds their
-context), the tagger's own Claude run, and Home's own list.
+briefing post lists as `shown` (`remote_briefing.note_shown`); what Home
+lists and the owner's choices there (above). Not hooked: the Claude chat
+and cron lanes that use tools (the harness builds their context) and the
+tagger's own Claude run.
 
 **Outcomes.** `item_work.py outcomes [--day D]` (default three days back,
 so every window has closed; `nightly` closes the past months first, the
 one cron line the owner adds) joins each `shown` to the owner's first act
 within 48 hours: the ledger's events (a user or linked close, a confirm,
-a reject, a hold, a reopen by him; `act_of`), the rows' later and waiting
-states, and the send measure's sends (as written or after edits) and
-cancels (`draft_ab`, with `draft_events` naming the rows). No act is
-`nothing`; an act of his on an item nothing showed in the 48 hours before
-it is a miss. A rerun writes nothing twice. Told Tacitus is not yet read.
+a reject, a hold, a reopen by him, and Later and Waiting on them as the
+`update` event's `what` when no lane, detector or code made it;
+`act_of`), his choices on Home (`act`: done, no reply needed, later,
+waiting, not done, told Tacitus for a draft, his words, an answer, a note
+or Ask, answered for a question or a case's step), and the send measure's
+sends (as written or after edits) and cancels (`draft_ab`, with
+`draft_events` naming the rows). A choice on Home and the ledger write
+behind it are one act: a ledger event of the same act on the same item
+from two minutes before the choice (Not done writes at once) to 15
+minutes after it is dropped. An Undo takes its choice back. A Home `rank`
+or `gone` record is no showing of its own. The outcome names what
+followed its first act in the window (`then`, up to three: the send
+after Tell Tacitus, with its edits). No act is `nothing`; an act of his
+on an item nothing showed in the 48 hours before it is a miss, and a
+choice on Home never is. A rerun writes nothing twice. One act can answer
+several showings (a morning post and Home): count acts from the ledger
+and the choices, showings from the outcomes.
 
 **Privacy.** Only an owner process writes or reads the store: the switch
 reads off in any other process, the CLI refuses one, and the store is
@@ -3120,7 +3173,28 @@ Every transition (close, reopen, renew, propose, confirm, reject) is a
 row in `ledger_events` with its signal, actor and evidence, and `ledger.py
 closure-report` counts per signal the closes later reopened (false
 closes) or renewed, the proposals confirmed and rejected, the closes the
-user had to state, and the hill climb's state for the signal. The detector-sibling sweep takes only the asks that came before
+user had to state, and the hill climb's state for the signal. Every other
+change to a row is an event too, written in the same transaction as the
+change by each write path in `ledger.py` (`record_change`): `add` for a
+new row (`add`, `add_entry`, `import-json`) and `update` for any field
+(an update, a reply noted, a carded or noted proposal, the archive flag a
+close sets, a woken snooze or follow-up, the owner's earlier word carried
+to a row, `normalize --apply`, `repair-ids`, and `set_metadata` except a
+thread brief or kept-mail refresh). Its evidence says what changed: short
+values as `[old, new]` (`meta.<key>` for metadata), text and structured
+values (a description, notes, a last action, the sender) as their lengths
+and short hashes, never the words; `what` for the owner's act it records
+(`later`, `waiting`); `verb`; and `via` (the run and whether the process
+is the owner's). The actor is the caller's own word (`--actor` on every
+writing verb, or the library caller's: `owner`, `lane:<name>`,
+`detector:<name>`, `code:<name>`), `unknown` when it names none; `--surface`
+(home, card, chat) says where. On a verb whose actor column the close
+policy fills (close, propose, confirm, reject, a reopen), the caller's
+words go in the evidence (`caller`, `surface`). A failed event is noted
+on stderr and never fails the write. A reader keeps to the kinds it knows
+(`closure.HISTORY_KINDS` are the transitions): the review's and the deeper
+briefing's history, the hill climb, the labels, the owner's earlier word
+and `closure-report` leave `add` and `update` out. The detector-sibling sweep takes only the asks that came before
 the evidence; an archive closes one row per mail; a linked send on another
 thread closes its row alone. `graph_client` records every mail move the EA
 makes (`ea_moves.py`, owner-private), and `ledger_sync` never reads an EA

@@ -39,16 +39,23 @@ Every transition (close, reopen, renew, propose, confirm, reject)
 appends a row to `ledger_events` with its signal, actor and evidence, so
 `report()` counts, per signal, the closes later reopened (false closes),
 the closes a new message renewed, the proposals confirmed and rejected,
-and the closes the user had to state.
+and the closes the user had to state. Every other change to a row is an
+event too (`add`, `update`: ledger.py's write paths, with the fields that
+changed); a reader keeps to the kinds it knows (HISTORY_KINDS are the
+transitions). An event is written in the same transaction as its row
+change, and a failed event never fails the change.
 
 The policy lives here and nowhere else: a closer names its signal and
 `settle()` decides what that signal may do to this row.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 import re
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -123,6 +130,30 @@ CREATE TABLE IF NOT EXISTS ledger_events (
 CREATE INDEX IF NOT EXISTS idx_ledger_events_entry ON ledger_events(entry_id);
 CREATE INDEX IF NOT EXISTS idx_ledger_events_ts ON ledger_events(ts);
 """
+
+# The transitions: what a reader of a row's history (the review's packet,
+# the deeper briefing, the hill climb) knows. `placed` is project_store's.
+HISTORY_KINDS = ("close", "reopen", "renew", "propose", "confirm", "reject", "fold", "hold",
+                 "unhold", "placed")
+# Every other change to a row (ledger.py's write paths): `add` a new row,
+# `update` its fields, with what changed in the evidence (ledger.row_changes).
+CHANGE_KINDS = ("add", "update")
+
+# What the command that writes an event knows of it beyond its actor: the
+# surface (home, card, chat) and the actor its caller named (`caller`) when
+# the policy keeps its own in the actor column. ledger.py sets them for one
+# command (tagged); record_event adds them to the event's evidence.
+_TAGS: contextvars.ContextVar = contextvars.ContextVar("closure_event_tags", default=None)
+
+
+@contextlib.contextmanager
+def tagged(**tags):
+    """The events written inside carry these tags (empty ones are left out)."""
+    token = _TAGS.set({k: str(v)[:80] for k, v in tags.items() if v})
+    try:
+        yield
+    finally:
+        _TAGS.reset(token)
 
 
 def _now() -> str:
@@ -200,19 +231,50 @@ def tier(signal: str, entry: dict) -> str:
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(EVENTS_SCHEMA)
+    """The events table, created when it is missing, inside the caller's
+    transaction: an event lands in the same one as its row change."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ledger_events'"
+                    ).fetchone() is None:
+        # One statement at a time: executescript commits first, and a dry
+        # run (ledger.py normalize) must still be able to roll back.
+        for stmt in EVENTS_SCHEMA.split(";"):
+            if stmt.strip():
+                conn.execute(stmt)
+
+
+def _tagged(evidence, actor: str):
+    """`evidence` with the command's tags added (never over a key it has,
+    and `caller` only where it differs from the actor column); a copy."""
+    tags = _TAGS.get()
+    if not tags or not (evidence is None or evidence == "" or isinstance(evidence, dict)):
+        return evidence
+    out = dict(evidence or {})
+    for k, v in tags.items():
+        if k == "caller" and v == actor:
+            continue
+        out.setdefault(k, v)
+    return out or evidence
 
 
 def record_event(conn: sqlite3.Connection, entry_id: str, kind: str, *,
                  tier: str = "", signal: str = "", actor: str = "",
-                 evidence=None, note: str = "", ts: str = "") -> None:
-    ensure_schema(conn)
-    conn.execute(
-        "INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor, evidence, note) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (ts or _now(), entry_id, kind, tier, signal, actor,
-         json.dumps(evidence, sort_keys=True, default=str) if evidence not in (None, "") else "",
-         (note or "")[:2000]))
+                 evidence=None, note: str = "", ts: str = "") -> bool:
+    """Append one event in the caller's transaction. Never raises: a failed
+    event is noted on stderr and the row change stands (False)."""
+    try:
+        ensure_schema(conn)
+        evidence = _tagged(evidence, actor)
+        conn.execute(
+            "INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor, evidence, note) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts or _now(), entry_id, kind, tier, signal, actor,
+             json.dumps(evidence, sort_keys=True, default=str) if evidence not in (None, "") else "",
+             (note or "")[:2000]))
+        return True
+    except Exception as e:
+        print(f"NOTE: the {kind} event of {entry_id} was not recorded: {type(e).__name__}: "
+              f"{str(e)[:160]}", file=sys.stderr)
+        return False
 
 
 def _meta(row) -> dict:

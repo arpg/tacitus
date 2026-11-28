@@ -345,16 +345,22 @@ def read_ledger(ids, convs, *, conn=None, as_of: str = "") -> dict:
         every = sorted(set(ids) | {r["id"] for rs in by_conv.values() for r in rs})
         events: dict[str, list[dict]] = {}
         try:
+            # The row's history is its transitions (closure.HISTORY_KINDS):
+            # the field changes every write records stay out of the packet.
+            import closure
+            kinds = list(closure.HISTORY_KINDS)
+            ks = ",".join("?" * len(kinds))
             for chunk in _chunks(every):
                 q = ",".join("?" * len(chunk))
                 for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id IN ({q}) "
-                                      f"AND ts <= ? ORDER BY seq", [*chunk, cut]):
+                                      f"AND ts <= ? AND kind IN ({ks}) ORDER BY seq", [*chunk, cut, *kinds]):
                     events.setdefault(e["entry_id"], []).append(e)
             naming: dict[str, list[dict]] = {}
             for i in ids:
-                for e in conn.execute("SELECT * FROM ledger_events WHERE entry_id != ? AND ts <= ? "
-                                      "AND (note LIKE ? OR evidence LIKE ?) ORDER BY seq DESC LIMIT ?",
-                                      (i, cut, f"%{i}%", f"%{i}%", MAX_NAMING)):
+                for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id != ? AND ts <= ? "
+                                      f"AND kind IN ({ks}) AND (note LIKE ? OR evidence LIKE ?) "
+                                      f"ORDER BY seq DESC LIMIT ?",
+                                      (i, cut, *kinds, f"%{i}%", f"%{i}%", MAX_NAMING)):
                     naming.setdefault(i, []).append(e)
         except Exception:   # a ledger from before the events table
             naming = {}
