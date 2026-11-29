@@ -600,12 +600,16 @@ def cmd_people(args) -> int:
     return _out([dict(r) for r in rows])
 
 
-def _tone_line(email: str) -> str:
+def _tone_line(email: str, turn=None) -> str:
     """One line of measured voice for this contact, if the style DB has
-    them. Import is lazy and failure is silent: tone is garnish here."""
+    them. Import is lazy and failure is silent: tone is garnish here.
+    The pack goes to hosted models, so a contact with mail kept from them
+    gets the closing word alone (style_profiles.profile_for), unless
+    `turn` is item_context.owner_turn's proof of a chat turn the owner
+    started and his `chat_reads` setting is `full`."""
     try:
         import style_profiles  # noqa: PLC0415
-        p = style_profiles.get_profile(email)
+        p = style_profiles.profile_for(email, reader="hosted", purpose="chat_item", turn=turn)
         if not p or not p.get("found", True):
             return ""
         return (f"{p.get('greeting', '?')} / sign-off {p.get('sign_off', '?')}"
@@ -615,7 +619,9 @@ def _tone_line(email: str) -> str:
 
 
 def build_pack(pid: str, conn=None, max_messages: int = 8,
-               max_events: int = 10) -> dict | None:
+               max_events: int = 10, *, turn=None) -> dict | None:
+    """The project's whole context for a model. `turn` is the owner's
+    proof for a pack built into a chat turn he typed (_tone_line)."""
     conn = conn or _get_db()
     row = _project(conn, pid)
     if not row:
@@ -626,7 +632,7 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
         "AS person_notes FROM project_people pp LEFT JOIN people p "
         "ON p.email=pp.email WHERE pp.project_id=?", (pid,))]
     for p in people:
-        tone = _tone_line(p["email"])
+        tone = _tone_line(p["email"], turn)
         if tone:
             p["tone"] = tone
     try:

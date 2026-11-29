@@ -2659,11 +2659,12 @@ def _prefetch_email_body(msg: str, extract: str, injected_ids: list[str]) -> str
         return ""
 
 
-def _load_briefing_extract(msg: str) -> tuple[str, list[str]]:
+def _load_briefing_extract(msg: str, msg_id: str = "") -> tuple[str, list[str]]:
     """Load latest briefing JSON and extract data relevant to this message.
 
     Returns (extract_text, list_of_message_ids_injected).
     The ID list is used by dispatch logging to detect redundant tool calls.
+    `msg_id` is the owner's typed message, for the project pack's proof.
     """
     briefing_path = EA_DIR / "state" / "briefing-latest.json"
     briefing_text = _resident_text(briefing_path)
@@ -2703,7 +2704,7 @@ def _load_briefing_extract(msg: str) -> tuple[str, list[str]]:
         # Project pack: when the message clearly names a project (alias,
         # name, or a member), inject its monolithic context so the
         # session starts warm instead of re-deriving from mail + ledger.
-        pack_block = _project_pack_for(msg)
+        pack_block = _project_pack_for(msg, msg_id)
         if pack_block:
             extract = (pack_block + "\n\n" + extract) if extract else pack_block
         # Cross-project awareness: whenever ONE project is in hand (a pack
@@ -2880,20 +2881,26 @@ def _project_index_for(msg: str, project_in_hand: bool) -> str:
             "belong to, not the room you are in.)")
 
 
-def _project_pack_for(msg: str) -> str:
+def _project_pack_for(msg: str, msg_id: str = "") -> str:
     """Best-matching project pack for a dispatch message, or "".
 
     Threshold 3 means a deliberate signal (project id, a name-like alias,
     or the full project name) or two weaker ones (member + name word, a
     common-word alias + anything); a lone surname or common word never
     drags in a whole project. Failure-silent: the pack is an accelerant,
-    never a dependency."""
+    never a dependency. For the owner's typed message (`msg_id`), the
+    pack carries item_context.owner_turn's proof, so his `chat_reads`
+    choice applies to the voice lines of people with kept mail."""
     try:
         import project_store  # noqa: PLC0415  (preprocessor/ on sys.path)
         hits = project_store.match_projects(msg or "")
         if not hits or hits[0]["score"] < 3:
             return ""
-        pack = project_store.build_pack(hits[0]["id"])
+        turn = None
+        if msg_id:
+            import item_context  # noqa: PLC0415
+            turn = item_context.owner_turn(msg_id)
+        pack = project_store.build_pack(hits[0]["id"], turn=turn)
         if not pack:
             return ""
         stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
@@ -13197,7 +13204,7 @@ def _try_resident_dispatch(channel: str, thread_ts: str, msg_ts: str,
     # Always injected (defeats the wrong-thread staleness bug).
     briefing_blurb = ""
     try:
-        briefing_extract, _ = _load_briefing_extract(user_msg)
+        briefing_extract, _ = _load_briefing_extract(user_msg, msg_ts)
         if briefing_extract.strip():
             briefing_blurb = (f"[Current obligations data matched to this "
                               f"message — ground entities HERE before "
@@ -15844,7 +15851,7 @@ STAGED EVENTS (JSON shapes and workflows):
 {task_block}"""
         elif reply_only:
             log.info("Using SLIM reply prompt (skipping full CLAUDE.md)")
-            briefing_extract, briefing_ids = _load_briefing_extract(user_msg)
+            briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
             # Load full writing style from briefing for per-contact matching
             writing_style_block = ""
@@ -15934,7 +15941,7 @@ The user's message:
             if arm == "remote":
                 redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))
             scheduling_context = _build_scheduling_context(needed_modules)
-            briefing_extract, briefing_ids = _load_briefing_extract(user_msg)
+            briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
             prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
 

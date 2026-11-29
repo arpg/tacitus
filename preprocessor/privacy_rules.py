@@ -24,7 +24,11 @@ The level comes from matchers checked in this order:
                preferences store raises it.
   person       a rule the user gave for one address, a name or a domain.
                A domain rule only keeps mail closer (local or facts); a
-               rule that opens mail names one person.
+               rule that opens mail names one person's address. A name is
+               the sender's to choose, so a rule by name only ever makes
+               mail closer than it would be without the rule: a new one
+               that would open mail is refused (check(new=True)), and an
+               older one opens nothing (decide).
   topic        mail from outside the institution that the admissions
                filter scores as applicant mail: local by default.
   engaged      evidence the resident cannot write: the user's own message,
@@ -93,6 +97,8 @@ SCOPE = "privacy"
 MATCHES = ("participant", "topic", "engaged", "attachments", "person", "name", "domain")
 PERSON_MATCHES = ("person", "name", "domain")
 OPEN_LEVELS = ("summary", "full")
+# The levels a rule by name or by domain may set: the rest of the ladder.
+CLOSER_LEVELS = tuple(lvl for lvl in LEVELS if lvl not in OPEN_LEVELS)
 
 # The built-in rules, seeded into the preferences store. Their text is
 # what the user reads in `preferences.py list --scope privacy`.
@@ -192,9 +198,19 @@ def _in_domain(addr: str, dom: str) -> bool:
 
 # ── rules ─────────────────────────────────────────────────────────────
 
-def check(priv: dict) -> dict:
+def name_opens_refusal() -> str:
+    """Why a new rule by name may not open mail, in plain words."""
+    closer = " or ".join(plain(lvl).lower() for lvl in CLOSER_LEVELS)
+    return ("a rule that opens mail needs the person's email address, not a name: anyone can send "
+            f"mail under any name. Give the address. A rule by name can only keep mail closer ({closer}).")
+
+
+def check(priv: dict, *, new: bool = False) -> dict:
     """A privacy matcher made whole, or RuleError: a known match, a level,
-    a value where the match needs one, and no domain-wide opening."""
+    a value where the match needs one, and no domain-wide opening. With
+    `new` (a rule being made), no rule by name that opens mail either; a
+    rule already in the store is read as it is, and decide() keeps only
+    the closing effect of one by name."""
     if not isinstance(priv, dict):
         raise RuleError("a privacy rule needs a match and a level")
     match = str(priv.get("match") or "").strip().lower()
@@ -220,6 +236,8 @@ def check(priv: dict) -> dict:
         else:
             if not name_key(value):
                 raise RuleError("a name rule needs a first and a last name; or give the address")
+            if new and level in OPEN_LEVELS:
+                raise RuleError(name_opens_refusal())
         out["value"] = value
     return out
 
@@ -831,8 +849,15 @@ def decide(facts: dict, *, sender: str = "", name: str = "", conv: str = "", own
         return out("local", listed, "privacy-keep-list")
     topic = bool(facts.get("topic")) and ctx.get("keep", {}).get("admissions", True) is not False
     files = bool(topic and _first(rules, "attachments"))
-    for r in rules:
+    for i, r in enumerate(rules):
         if r.get("match") in PERSON_MATCHES and _matches(r, sender=sender, name=name, people=people):
+            if r.get("match") == "name":
+                # The sender chooses the name: the rule applies only where
+                # it keeps the mail closer than the decision without it.
+                other = decide(facts, sender=sender, name=name, conv=conv, own=own,
+                               ctx={**ctx, "rules": rules[:i] + rules[i + 1:]})
+                if rank(r["level"]) >= rank(other["level"]):
+                    return other
             return out(r["level"], "your rule", r.get("id") or "", files=files)
     if not topic:
         return out("full", "", "")
@@ -878,9 +903,18 @@ def describe(ctx: dict | None = None) -> list[str]:
             lines.append(f"Applicants you have written to: {plain(r['level'])}.")
         elif r["match"] == "attachments":
             lines.append(f"Files from applicants: {plain(r['level'])}.")
+        elif r["match"] == "name" and r["level"] in OPEN_LEVELS:
+            lines.append(f"{r.get('value')}: {plain(r['level'])} (your rule {r.get('id')}); a rule by name "
+                         "only keeps mail closer, it opens none.")
         else:
             lines.append(f"{r.get('value')}: {plain(r['level'])} (your rule {r.get('id')}).")
     return lines
+
+
+def name_openers(data: dict | None = None) -> list[str]:
+    """Ids of active rules by name at a level that opens mail: made before
+    names could not open mail, they now only keep mail closer."""
+    return [r["id"] for r in effective(data) if r.get("match") == "name" and r.get("level") in OPEN_LEVELS]
 
 
 def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
@@ -899,6 +933,10 @@ def doctor_row(cfg: dict | None = None) -> tuple[str, str, str]:
     if bad:
         fixes.append(f"rules the code cannot read: {', '.join(bad[:5])} (add --match and --level, "
                      "or retire them)")
+    by_name = name_openers()
+    if by_name:
+        fixes.append(f"rules by name that would open mail now only keep it closer: {', '.join(by_name[:5])} "
+                     "(to open a person's mail, add a rule with their address and retire these)")
     return ("WARN" if fixes else "PASS"), detail, "; ".join(fixes)
 
 
