@@ -554,6 +554,14 @@ def migration_plan(conn, *, days: int = 21, today: date | None = None) -> dict:
     return {"since": since, "cases": cases_out, "rows": len(plan_rows)}
 
 
+# The patch steps the migration's reopen leaves out (ledger.patch).
+MIGRATION_REOPEN_SKIPS = {
+    "demote": "the migration reopens letter rows a reply closed under the rule before letter "
+              "cases; that is no verdict of the owner's on the reply signal",
+    "hold": "the migration's reopen is no decision of the owner's on the row",
+}
+
+
 def apply_migration(conn, plan: dict, *, reopen: bool = False, actor: str = "migration") -> dict:
     """Write the plan: a case per person, its rows linked (the person's own
     open row as the case row, each destination row as a destination); a
@@ -589,10 +597,11 @@ def apply_migration(conn, plan: dict, *, reopen: bool = False, actor: str = "mig
                 counts["submitted"] += 1
                 continue
             if reopen_it:
-                conn.execute("UPDATE ledger SET status = 'open', closed_at = NULL, updated_at = ? "
-                             "WHERE id = ?", (_now(), x["id"]))
-                _cases._closure().record_event(conn, x["id"], "reopen", signal=x["closed_by"], actor=actor,
-                                        note="a letter closes on its submission, not on a reply")
+                # Reopened the way every reopen is (closure.note_reopen): the
+                # reply that closed it is vetoed and reopened_at stamped.
+                led.patch(x["id"], {"status": "open", "closed_at": None}, actor=actor,
+                          verb="letter-migration", skip=MIGRATION_REOPEN_SKIPS,
+                          note="a letter closes on its submission, not on a reply", conn=conn)
                 counts["reopened"] += 1
             add_destination(conn, cid, x["destination"], x["due"], x["method"], x["link"], x["id"],
                             actor=actor, **where)

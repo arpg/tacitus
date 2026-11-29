@@ -3162,7 +3162,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
-| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge` |
+| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch` |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -3450,6 +3450,41 @@ adds, unless the case's other rows are already under another project.
 `closure_harness.py` seeds closed rows into its sandbox copy directly; it
 is a replay, not the ledger.
 
+**Every change to a row comes in through one function: `ledger.patch`.**
+The CLI's `update`, the library setters (`set_metadata`,
+`set_last_action`, `note_reply`), hold and unhold, the archive flag a
+close sets, the woken snoozes and follow-ups, the owner's earlier word,
+`normalize`, `repair-ids`, intake's reopen on a newer message and its
+note on a staged draft that is gone (`preprocess.py`), a work case's
+link, dates, note and merge (`cases.py`), the letter migration's reopen,
+the mail sync's id repair and marks (`ledger_sync.py`), the nightly
+reconcile's note and thread (`ledger_reconcile.py`) and the kept-mail
+update (`mail_privacy.py`) all call it. It reads the row under the write
+lock (`BEGIN IMMEDIATE`, or inside the caller's open transaction), works
+the change out from that read (a column or a metadata key may be given as
+a function of its current value; `ledger.DROP` removes a key) and writes
+the row and its event together, so two writers that change different
+metadata keys never lose each other's. With the caller's connection it
+commits nothing. It always checks, and writes nothing when one refuses:
+the columns, `closes_on`, the status and the type (a status that names a
+type sets it), no change of source, no close-policy metadata, and no
+close of an open row (a close is `closure.settle`'s). A closed row set
+open is reopened the way every reopen is (`closure.note_reopen`: its
+event, a veto on the signal that closed it, `reopened_at`, and
+`archive_not_evidence` after an archive's close), or as intake's renew
+(`closure.note_renew`). Its other steps (`ledger.PATCH_STEPS`: a status
+or a date ends the owner's hold, a new last action on a closed row keeps
+the closing line, a closed row set completed again takes a new
+`closed_at`, a reopen of a close made at once demotes its signal) run
+unless the caller leaves one out by name, with its reason (`skip`): the
+date sweeps and intake's reopen keep a hold, `normalize` keeps a hold and
+`closed_at`, the appending writers and the owner-side setters keep no
+closing line, and the letter migration's reopen demotes no signal.
+`ledger.status_changed` is called once for each write that changes a
+row's status: the seam where a sub-item's state will roll up to its
+parent. `closure.py`'s own close, propose, fold, claim and card writes are
+the close decision and stay there.
+
 A row says what finishes it when it is written: `ledger.py add
 --closes-on reply|submission|event|manual|lapse`. That is how a task whose
 deliverable is an email closes on the reply without a click, while a portal
@@ -3496,13 +3531,16 @@ closure-report` counts per signal the closes later reopened (false
 closes) or renewed, the proposals confirmed and rejected, the closes the
 user had to state, and the hill climb's state for the signal. Every other
 change to a row is an event too, written in the same transaction as the
-change by each write path in `ledger.py` (`record_change`): `add` for a
-new row (every path, through `lodge`) and `update` for any field
-(an update, a reply noted, a carded or noted proposal, the archive flag a
-close sets, a woken snooze or follow-up, the owner's earlier word carried
-to a row, `normalize --apply`, `repair-ids`, and `set_metadata` except a
-thread brief or kept-mail refresh). Its evidence says what changed: short
-values as `[old, new]` (`meta.<key>` for metadata), text and structured
+change (`record_change`): `add` for a new row (every path, through
+`lodge`) and one `update` for each write through `patch` (every writer
+above, and a carded or noted proposal), or the transition its caller
+names there (`hold`, `unhold`). A reopen keeps its own event, and the
+update beside it leaves out what the reopen records. A refresh the syncs
+rewrite many times a day records none: `patch` takes a named reason from
+`ledger.QUIET` (the thread brief, the kept-mail stamp), and such a write
+may change that one key and nothing else. Its evidence says what changed: short
+values as `[old, new]` (`meta.<key>` for metadata), the thread ids
+(`conversation_id`, `gmail_thread_id`) whole whatever their length, text and structured
 values (a description, notes, a last action, the sender) as their lengths
 and short hashes, never the words; `what` for the owner's act it records
 (`later`, `waiting`); `verb`; and `via` (the run and whether the process

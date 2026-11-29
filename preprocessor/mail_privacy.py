@@ -1330,23 +1330,26 @@ def sync_kept_rows(*, now: datetime | None = None, index: dict | None = None,
                           "metadata": fields["metadata"]},
                          by="detector:kept-mail", verb="kept", skip=ledger.INTAKE_SKIPS)
             return
+        if verb == "update":
+            # A newer nudge on the thread: its note, its date when it gives
+            # one, and the record it was read from, in one write.
+            ledger.patch(rid, {"notes": fields["notes"],
+                               "deadline": lambda cur: (fields.get("deadline") or "") or cur,
+                               "last_action": fields["last_action"]},
+                         {"kept_received": fields.get("kept_received") or ""},
+                         actor="detector:kept-mail", verb="kept",
+                         skip={"closed_note": "a nudge updates an open kept row; the line it "
+                                              "writes was never kept beside a closing one"})
+            return
         db = ledger._get_db()
         try:
-            ts = ledger._now()
-            if verb == "update":
-                db.execute("UPDATE ledger SET notes = ?, deadline = COALESCE(NULLIF(?, ''), deadline), "
-                           "last_action = ?, updated_at = ? WHERE id = ?",
-                           (fields["notes"], fields.get("deadline") or "", fields["last_action"], ts, rid))
-            else:
-                import closure
-                closure.settle(db, rid, signal=fields.get("signal") or "llm:mail-tick",
-                               actor="mail_privacy", evidence_ts=fields.get("evidence_ts") or "",
-                               note=f"{now.date().isoformat()}: auto-closed by the mail tick: {fields['note']}")
+            import closure
+            closure.settle(db, rid, signal=fields.get("signal") or "llm:mail-tick",
+                           actor="mail_privacy", evidence_ts=fields.get("evidence_ts") or "",
+                           note=f"{now.date().isoformat()}: auto-closed by the mail tick: {fields['note']}")
             db.commit()
         finally:
             db.close()
-        if verb == "update":
-            ledger.set_metadata(rid, kept_received=fields.get("kept_received") or "")
 
     for fields in plan["create"]:
         try:

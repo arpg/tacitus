@@ -588,29 +588,24 @@ def parse_verdicts(text: str, items: list[dict], threads: dict[str, dict]) -> li
 
 # ── the writes ────────────────────────────────────────────────────────
 
+# The patch step the night's note leaves out (ledger.patch).
+NOTE_SKIPS = {"closed_note": "the night's note is appended to the last action, which keeps "
+                             "the closing line"}
+
+
 def _append_last_action(entry_id: str, line: str) -> None:
-    conn = _ledger.guarded_connect(_ledger.DB_PATH)
-    try:
-        row = conn.execute("SELECT last_action FROM ledger WHERE id = ?", (entry_id,)).fetchone()
-        if not row:
-            return
-        prev = (row[0] or "").strip()
-        new = f"{prev} {line}".strip() if prev else line
-        conn.execute("UPDATE ledger SET last_action = ?, updated_at = ? WHERE id = ?",
-                     (new, _ledger._now(), entry_id))
-        conn.commit()
-    finally:
-        conn.close()
+    def appended(prev):
+        prev = (prev or "").strip()
+        return f"{prev} {line}".strip() if prev else line
+
+    _ledger.patch(entry_id, {"last_action": appended}, actor="lane:reconcile", verb="reconcile",
+                  skip=NOTE_SKIPS)
 
 
 def _set_conversation(entry_id: str, conv: str) -> None:
-    conn = _ledger.guarded_connect(_ledger.DB_PATH)
-    try:
-        conn.execute("UPDATE ledger SET conversation_id = ? WHERE id = ? "
-                     "AND (conversation_id IS NULL OR conversation_id = '')", (conv, entry_id))
-        conn.commit()
-    finally:
-        conn.close()
+    """The thread for a row that has none; a row with one keeps it."""
+    _ledger.patch(entry_id, {"conversation_id": lambda cur: cur if cur else conv},
+                  actor="lane:reconcile", verb="reconcile-thread", touch=False)
 
 
 def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: list[dict], *,

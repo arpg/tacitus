@@ -307,11 +307,8 @@ def _heal_source_message_id(entry_id: str, live_id: str) -> None:
     really a pointer repair.
     """
     try:
-        db = ledger_mod._get_db()
-        db.execute("UPDATE ledger SET source_message_id = ? WHERE id = ?",
-                   (live_id, entry_id))
-        db.commit()
-        db.close()
+        ledger_mod.patch(entry_id, {"source_message_id": live_id}, actor="code:ledger_sync",
+                         verb="heal-id", touch=False)
     except Exception:
         pass  # Best effort: a failed heal costs one extra 404 next pass.
 
@@ -363,17 +360,15 @@ def _metadata(raw) -> dict:
 
 
 def _set_metadata(entry_id: str, raw_metadata, **fields) -> None:
-    """Merge fields into the row's metadata. Best effort."""
+    """Merge fields into the row's metadata as it stands now (ledger.patch,
+    so a key another writer set since the row was read is kept). The row
+    as read first skips a write that would change nothing. Best effort."""
     meta = _metadata(raw_metadata)
     if all(meta.get(k) == v for k, v in fields.items()):
         return
-    meta.update(fields)
     try:
-        db = ledger_mod._get_db()
-        db.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
-                   (json.dumps(meta, sort_keys=True), entry_id))
-        db.commit()
-        db.close()
+        ledger_mod.patch(entry_id, meta=fields, actor="code:ledger_sync", verb="mail-sync",
+                         touch=False)
     except Exception:
         pass
 
@@ -578,7 +573,7 @@ def cmd_check(args):
                                  note=close_note, evidence={"message_id": live_id or msg_id},
                                  sweep=False)
             if res["action"] == "closed":
-                db.execute("UPDATE ledger SET email_archived = 1 WHERE id = ?", (entry_id,))
+                ledger_mod._mark_archived(db, entry_id)
                 closed.append(description)
             elif res["action"] == "proposed":
                 proposed.append(entry_id)
