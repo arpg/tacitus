@@ -411,7 +411,7 @@ def stage(kind: str, ident: str, run_id: str, *, value_text: str = "") -> dict:
     rec = {"ts": _now_iso(), "kind": kind, "id": str(ident), "run_id": str(run_id)}
     if value_text:
         rec["value"] = _words(value_text)[:200]
-    if not _resident_io.append_text(STAGED_FILE, json.dumps(rec, ensure_ascii=False) + "\n"):
+    if not _resident_io.append_line(STAGED_FILE, json.dumps(rec, ensure_ascii=False)):
         raise OSError(f"owner_rules: could not stage the check in {STAGED_FILE}")
     return rec
 

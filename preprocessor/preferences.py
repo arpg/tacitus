@@ -100,7 +100,7 @@ import os
 import re
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -118,6 +118,11 @@ PREFS_FILE = EA_DIR / "config" / "preferences.json"
 # outside the sandbox, when the words it quotes are the user's.
 STAGED_FILE = EA_DIR / "state" / "preferences-staged.jsonl"
 REFUSED_FILE = EA_DIR / "state" / "preferences-staged-refused.jsonl"
+# Several turns can stage at once (two threads or rooms on Codex): each
+# line carries its turn's run id, and a replay takes only its own turn's
+# lines. A line no replay of its turn took within this many seconds is
+# dropped and logged (the age the owner-side staging uses).
+STAGED_STALE_S = 3600
 # A tier promotion and a privacy rule are not among them: the owner's
 # process applies those (owner_staged.py), never this replay, which runs as
 # the resident.
@@ -1033,7 +1038,7 @@ def stage(tool: str, argv) -> dict:
     tool (`preferences` or `onboarding`), its argv and the run id."""
     rec = {"ts": _now_iso(), "tool": tool, "argv": [str(a) for a in argv],
            "run_id": os.environ.get("EA_RUN_ID", "")}
-    if not _resident_io.append_text(STAGED_FILE, json.dumps(rec, ensure_ascii=False) + "\n"):
+    if not _resident_io.append_line(STAGED_FILE, json.dumps(rec, ensure_ascii=False)):
         raise OSError(f"preferences: could not stage the write in {STAGED_FILE}")
     return rec
 
@@ -1085,39 +1090,85 @@ def _recorded_output(text: str) -> str:
     return text[:OUTPUT_JSON_CAP]
 
 
-def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=None) -> dict:
-    """Replay the staged writes (STAGED_FILE, then emptied) outside the
-    sandbox. A rule or an onboarding answer is applied only when the words
+def _staged_age_s(rec, now: float) -> float:
+    try:
+        return now - datetime.fromisoformat(str(rec.get("ts") or "").replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        return float("inf")
+
+
+def take_staged(run_id: str, now: float | None = None) -> tuple[list[str], list[dict]] | None:
+    """Take out of STAGED_FILE, under its lock, the lines the turn `run_id`
+    staged and the lines that carry no run id (the older format), and the
+    lines of another turn older than STAGED_STALE_S; every other line stays
+    for its own turn's replay. ([lines to replay], [stale records]), or
+    None when the file could not be read."""
+    now = time.time() if now is None else now
+    box: dict = {"mine": [], "stale": []}
+
+    def take(text: str):
+        keep, changed = [], False
+        for ln in (text or "").splitlines():
+            if not ln.strip():
+                changed = True
+                continue
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                rec = None
+            run = str(rec.get("run_id") or "") if isinstance(rec, dict) else ""
+            if not run or run == run_id:
+                box["mine"].append(ln)
+                changed = True
+            elif _staged_age_s(rec, now) > STAGED_STALE_S:
+                box["stale"].append(rec)
+                changed = True
+            else:
+                keep.append(ln)
+        return "".join(ln + "\n" for ln in keep) if changed else None
+    if not _resident_io.update_text(STAGED_FILE, take):
+        return None
+    return box["mine"], box["stale"]
+
+
+def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=None, *,
+                 now: float | None = None) -> dict:
+    """Replay outside the sandbox the writes this turn staged (take_staged:
+    the lines of the turn in EA_RUN_ID, which the bot passes, and lines
+    with no run id; another turn's lines wait in STAGED_FILE for its own
+    replay). A rule or an onboarding answer is applied only when the words
     it quotes are in `user_text`, the message the user sent this turn: a
     rule lifted from a mail body quotes nothing the user said. Every other
     record (a calibration, a retirement) is applied as it is. A refused
-    record goes to REFUSED_FILE with its reason. Returns {"applied": [...],
-    "refused": [...]} with each record and, for a refusal, "why".
+    record goes to REFUSED_FILE with its reason, and so, once, does a line
+    whose turn never replayed it within STAGED_STALE_S, dropped. Returns
+    {"applied": [...], "refused": [...]} with each record and, for a
+    refusal, "why"; "stale" lists the lines dropped, when there are any.
 
-    The replay's own turn is the chat turn in its environment
-    (owner_rules.chat_turn_run: EA_RUN_ID, which the bot passes). A rule or
-    a setting that a record of that turn writes on quoted words is staged
-    for the owner's check after the turn (_stage_owner_check), as the
-    write itself is in a Claude turn. A record of another turn, and every
-    record in a replay with no chat turn (one run by hand), stage
-    nothing."""
+    A rule or a setting that a record of this turn writes on quoted words
+    is staged for the owner's check after the turn (_stage_owner_check), as
+    the write itself is in a Claude turn, when the turn is a chat turn
+    (owner_rules.chat_turn_run). A record with no run id, and every record
+    in a replay with no chat turn (one run by hand), stage nothing."""
     global _APPLYING, _REPLAY_RUN
     import io as _io
     from contextlib import redirect_stdout, redirect_stderr
-    box: dict = {"lines": []}
-
-    def take(text: str) -> str:   # the records, and the file emptied under the lock
-        box["lines"] = [ln for ln in (text or "").splitlines() if ln.strip()]
-        return ""
-    if not _resident_io.update_text(STAGED_FILE, take):
+    me = (os.environ.get("EA_RUN_ID") or "").strip()
+    taken = take_staged(me, now)
+    if taken is None:
         return {"applied": [], "refused": [], "error": f"could not read {STAGED_FILE}"}
-    lines = box["lines"]
+    lines, stale = taken
+    out: dict = {"applied": [], "refused": []}
+    for rec in stale:
+        out.setdefault("stale", []).append(rec)
+        _resident_io.append_text(REFUSED_FILE, json.dumps(
+            dict(rec, why=f"no replay of its own turn came within {STAGED_STALE_S // 60} minutes"),
+            ensure_ascii=False) + "\n")
     if not lines:
-        return {"applied": [], "refused": []}
+        return out
     runners = {"preferences": run_preferences or main,
                "onboarding": run_onboarding or _onboarding_main,
                "doc_review": _doc_review_main, "site_tools": _site_tools_main}
-    out = {"applied": [], "refused": []}
 
     def refuse(rec, why):
         rec = dict(rec, why=why)

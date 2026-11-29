@@ -109,7 +109,7 @@ def stage(tool: str, argv) -> dict:
     if tool not in VERBS or not argv or argv[0] not in VERBS[tool]:
         raise ValueError(f"{tool} {argv[:1]} is not a change the owner's process applies")
     rec = {"ts": _now_iso(), "tool": tool, "argv": argv, "run_id": os.environ.get("EA_RUN_ID", "")}
-    if not _resident_io.append_text(STAGED_FILE, json.dumps(rec, ensure_ascii=False) + "\n"):
+    if not _resident_io.append_line(STAGED_FILE, json.dumps(rec, ensure_ascii=False)):
         raise OSError(f"owner_staged: could not stage the change in {STAGED_FILE}")
     return rec
 

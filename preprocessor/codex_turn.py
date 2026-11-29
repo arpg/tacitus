@@ -220,6 +220,9 @@ def _apply_staged(user_text: str, runner=None, run_id: str = "") -> dict:
         return {}
     for rec in out.get("refused") or []:
         log.warning("codex turn: a staged %s write was refused: %s", rec.get("tool"), rec.get("why"))
+    for rec in out.get("stale") or []:
+        log.warning("codex turn: a staged write of turn %s was dropped: no replay of its own came",
+                    str((rec or {}).get("run_id") or "")[:40])
     return out
 
 
