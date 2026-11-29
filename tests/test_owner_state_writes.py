@@ -469,6 +469,24 @@ def test_the_style_report_replaces_a_link_and_reads_with_the_residents_access(
     assert sa.load_previous()["window"]["to"] == "2026-09-30"
 
 
+def test_the_style_reports_are_swept_with_the_residents_access(owner, child, monkeypatch, tmp_path):
+    rep = owner.state / "style-analysis"
+    monkeypatch.setattr(sa, "REPORT_DIR", rep)
+    monkeypatch.setattr(sa, "LATEST", rep / "latest.json")
+    rep.mkdir()
+    pair = {"to": ["lee@kept.example.org"], "sent_at": "2026-09-01T10:00:00Z", "sent": "kept words"}
+    (rep / "2026-09.json").write_text(json.dumps({"keep_checked": True, "draft_edits": {"most_edited": [pair]}}))
+    linked = json.dumps({"draft_edits": {"most_edited": [pair]}})
+    victim = _victim(tmp_path, linked)
+    (rep / "2026-08.json").symlink_to(victim)
+    keep = types.SimpleNamespace(message=lambda m: "local", contact=lambda a: "local", ctx={})
+    assert sa.sweep(keep) == {"reports": 1, "pairs": 1, "closings": 0, "failed": 0}
+    assert json.loads((rep / "2026-09.json").read_text())["draft_edits"] == {"most_edited": [], "kept": 1}
+    # a link at a report's name is neither read nor rewritten
+    assert (rep / "2026-08.json").is_symlink() and victim.read_text() == linked
+    assert {"list", "read", "replace"} <= set(_ops(child))
+
+
 def test_the_digest_history_is_appended_with_the_residents_access(owner, child, monkeypatch, tmp_path):
     hist = owner.state / "list-digest-history.jsonl"
     monkeypatch.setattr(ld, "HISTORY_FILE", hist)

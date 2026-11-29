@@ -96,7 +96,7 @@ _HEDGE_RE = re.compile(
     r"(?i)\b(?:i think|i believe|as i see it|imo|in my (?:view|opinion)|"
     r"it seems|seems like|my sense|i suspect|i'd say|i would say|my read|"
     r"i don't follow|not sure|perhaps|maybe|probably|i'm inclined)\b")
-# Outlook quoted-history dividers — everything after is not the user's text
+# Outlook quoted-history dividers: everything after is not the user's text
 _QUOTE_SPLIT_RE = re.compile(
     r"_{10,}|(?:^|\n)From: .+?(?:\n|$)|(?:^|\n)On .{10,80} wrote:",
     re.IGNORECASE)
@@ -177,7 +177,7 @@ _SIG_DELIM_RE = re.compile(r"(?m)^\s*-{2,}\s*$|^\s*-{2,}\s*(?:[A-Z][\w.\'-]*\s*)
 # The two forms the no-em-dash rule covers. Counted apart because they
 # behave differently: the true character is almost always pasted in,
 # while the double hyphen is something he actually types in casual mail.
-_TRUE_EM_DASH_RE = re.compile(r"—")
+_TRUE_EM_DASH_RE = re.compile("\u2014")
 _DOUBLE_HYPHEN_RE = re.compile(r"(?<=\s)--(?=\s)|(?<=\w)--(?=\w)")
 _MARKDOWN_RE = re.compile(r"\*\*\w|^#{2,}\s|^\s*```", re.MULTILINE)
 # Meeting-invite boilerplate. Outlook sends it over the user's signature on
@@ -194,7 +194,7 @@ def _html_to_text(body: str) -> str:
     """Markup to text, preserving line structure.
 
     Collapsing block tags to spaces would leave the whole email on one
-    line, and the closing lives on the last line — every contact would
+    line, and the closing lives on the last line: every contact would
     then look like they get a bare sign-off.
     """
     if "<" not in (body or ""):
@@ -208,7 +208,7 @@ def _html_to_text(body: str) -> str:
 
 
 def _own_text(body: str) -> str:
-    """The user's text only — cut at the first quoted-history divider."""
+    """The user's text only, cut at the first quoted-history divider."""
     text = _QUOTE_SPLIT_RE.split(body or "", maxsplit=1)[0].strip()
     for pattern in (_QUOTE_TAIL_RE, _INVITE_BOILERPLATE_RE):
         m = pattern.search(text)
@@ -493,7 +493,7 @@ def update_from_messages(sent: list, db_path: Path | None = None,
                          reprocess: bool = False, matcher=None) -> dict:
     """Incrementally fold a batch of sent messages into the profiles.
 
-    Idempotent via the sentDateTime watermark — safe to call with the
+    Idempotent via the sentDateTime watermark, so it is safe to call with the
     same briefing batch repeatedly. Returns {"processed": n, "skipped": n}.
 
     `reprocess` ignores the watermark so a full-body sync can revisit
@@ -893,7 +893,7 @@ def _reduce_msgs(con: sqlite3.Connection, contact: str, lines: dict | None = Non
         "max_words": words[-1],
         # The instruction, not the raw field: most contacts get no
         # closing word at all, just the name on its own line.
-        "sign_off": ("bare — just the name, no closing word"
+        "sign_off": ("bare: just the name, no closing word"
                      if bare > n / 2 else
                      f"{closings.most_common(1)[0][0]}, then the name"),
         "bare_close_rate": round(bare / n, 2),

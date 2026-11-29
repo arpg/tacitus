@@ -305,6 +305,13 @@ reads the kept samples back as the owner; a hosted reader gets them only
 in a chat turn the owner started, with `owner_turn`'s proof and
 `chat_reads` at `full` (the project pack the bot adds to that turn).
 
+The monthly style report (`state/style-analysis/`, which the resident's
+hosted session reads) takes the same decision: a draft-vs-sent pair whose
+mail is kept below full stays out of it and is only counted, or read by
+the local model as the owner when one is set up (its notes go to
+`<private_dir>/style-analysis-kept.json`). Each run also takes such pairs
+out of the reports saved before.
+
 ### Questions about mail (`preprocessor/mail_ask.py`)
 
 A lane that gets the record (sealed mail, or kept mail in any mode)

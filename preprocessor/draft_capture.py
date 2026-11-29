@@ -261,7 +261,8 @@ def pair_with_sent(sent: list, captures: list | None = None) -> list:
 
     Keyed on conversationId, which survives the send; the draft's own id
     does not. Falls back to an exact subject match for a fresh draft that
-    had no conversation yet.
+    had no conversation yet. `sent_message` is the sent message itself,
+    for the caller's keep decision; it is never saved.
     """
     import style_profiles as sp
 
@@ -279,7 +280,7 @@ def pair_with_sent(sent: list, captures: list | None = None) -> list:
         content = body.get("content") if isinstance(body, dict) else ""
         entry = {"sent_at": when,
                  "text": sp._own_text(sp._html_to_text(content or "")),
-                 "subject": m.get("subject") or ""}
+                 "subject": m.get("subject") or "", "message": m}
         if not entry["text"]:
             continue
         # keep the earliest send after a capture, so a later message in
@@ -322,5 +323,6 @@ def pair_with_sent(sent: list, captures: list | None = None) -> list:
             "overlap_pct": round(100 * kept / len(set(dw))),
             "drafted": drafted,
             "sent": final,
+            "sent_message": after[0]["message"],
         })
     return sorted(pairs, key=lambda p: p["overlap_pct"])

@@ -3065,7 +3065,7 @@ enough to be learned from, not long enough to accumulate. The corpus
 rates say how the user writes; these pairs say what they take *out* of
 what the EA writes, which is the part a style guide keeps getting wrong.
 
-**`style_analysis.py` — the whole corpus, monthly.**
+**`style_analysis.py`: the whole corpus, monthly.**
 Fetches ~90 days of sent mail with full bodies, reuses the same
 extraction, and segments by audience (domain, with per-address
 overrides in `~/.ea/config/style-audiences.json`). Snapshots to
@@ -3080,6 +3080,21 @@ deciding whether a drift is durable or a one-month artifact is not, and
 that judgment is the only part that reaches a model. If the pane is
 unreachable the digest posts to Slack directly, so a report is never
 silently lost.
+
+The report folder is resident space and the resident's hosted session
+reads the report, so it holds no text of mail kept from hosted models.
+The monthly run is an owner process: it asks the style profiles' keep
+decision (`mail_privacy.row_decision` for each sent message, and the keep
+list and the owner's rules for each address the draft went to) and
+`item_context.view` for a hosted reader of a lane that runs on its own,
+so `chat_reads` never applies. A kept pair stays out of
+`draft_edits.most_edited` and `draft_edits.kept` counts it; with a local
+model set up the owner's own model reads the kept pairs and its notes go
+to the owner-private `style-analysis-kept.json` (`show`, run as the
+owner, prints them). A kept message gives the corpus figures its closing
+word alone. Each run first sweeps the saved reports: a pair the decision
+keeps now comes out, and a report saved before the decision has its
+closing lines cut to their closing words once (`keep_checked`).
 
 ```bash
 python3 preprocessor/style_profiles.py get --contact name@example.edu
