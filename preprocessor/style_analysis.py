@@ -4,7 +4,7 @@
 `style_profiles.py` answers "how does the user write to THIS person" at
 drafting time. This answers the questions that only a whole corpus can:
 how long is a typical email, how often does the user sign off bare, how does
-hedging move between a faculty argument and a sponsor report — and,
+hedging move between a faculty argument and a sponsor report, and,
 across months, which of those have drifted away from what the drafting
 guide (docs/ea/drafting-voice.md) claims.
 
@@ -22,7 +22,30 @@ live in ~/.ea/config/style-audiences.json so the mapping is visible and
 editable rather than buried in this file:
 
     {"chair@example.edu": "leadership/peers", ...}
+
+Mail kept from hosted models. The report folder is resident space and the
+resident's hosted session reads the report, so no text of mail kept below
+full goes into it. The monthly run is an owner process (the cron) and asks
+the one keep decision (style_profiles._Keep: mail_privacy.row_decision for
+each sent message, with the keep list and the owner's rules on each of the
+draft's recipients; item_context.view for a hosted reader of a lane that
+runs on its own, so the owner's `chat_reads` choice, which needs a chat turn
+he started, never applies here):
+  * a kept pair stays out of `draft_edits.most_edited`; `draft_edits.kept`
+    counts it. With a local model set up (an endpoint, a model and its key)
+    the owner's own model reads the kept pairs here and its notes go to the
+    owner-private KEPT_NOTES, which `show` prints for the owner; without
+    one the pairs are only counted;
+  * a kept message gives the corpus figures its numbers and its closing
+    word alone (`Thanks`, never `Thanks, Lee`), as in the style profiles;
+  * each run first sweeps the saved reports: a pair the keep decision keeps
+    now comes out, and in a report saved before the decision existed the
+    closing lines, which no longer say whose mail they came from, are cut
+    to their closing words once (CHECKED_KEY marks a checked report).
+In any other process nothing is decided (the resident cannot read the keep
+list or the rules) and the report is what it always was.
 """
+from __future__ import annotations
 
 import argparse
 import json
@@ -40,6 +63,8 @@ if str(_HERE) not in sys.path:
 import style_profiles as sp  # noqa: E402
 import atomic_io as _atomic  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
+import privacy_rules as _pr  # noqa: E402
+import remote_llm as _rl  # noqa: E402
 import resident_io as _rio  # noqa: E402
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
@@ -54,6 +79,20 @@ MIN_SEGMENT_MESSAGES = 12
 # month-to-month wobble does not read as a finding.
 DRIFT_FRACTION = 0.25
 
+# Mail kept from hosted models (the module's doc). The purpose the keep
+# decision is asked for: the resident's check of the drafts against what
+# was sent, a lane that runs on its own.
+VIEW_PURPOSE = "review"
+# On a saved report whose closing figures the owner's pass has checked.
+CHECKED_KEY = "keep_checked"
+# The local model's notes on the last run's kept pairs, owner-private.
+KEPT_NOTES = "style-analysis-kept.json"
+# How many kept pairs the local model reads (as many as most_edited holds),
+# how much of each text, and how many notes are kept.
+KEPT_PAIRS_READ = 5
+KEPT_TEXT_CHARS = 4000
+KEPT_LESSONS_MAX = 8
+
 
 # ---------------------------------------------------------------------------
 # Corpus
@@ -63,7 +102,7 @@ def fetch(days: int = DEFAULT_DAYS) -> list:
     """Sent mail with real bodies.
 
     Deliberately not `graph.get_sent`, which selects bodyPreview and
-    caps every message at 255 characters — the endings would all be
+    caps every message at 255 characters: the endings would all be
     missing, and endings are half of what this measures.
     """
     import graph_client as graph
@@ -86,12 +125,13 @@ def _addresses(msg: dict, field: str) -> list:
     return out
 
 
-def build_rows(msgs: list) -> list:
+def build_rows(msgs: list, keep=None) -> list:
     """One feature row per usable message.
 
     Shares `style_profiles`' text extraction, so quoted history, Outlook
     disclaimers and Zoom invite boilerplate come out the same way here
-    as they do in the per-contact profiles.
+    as they do in the per-contact profiles. With `keep` (keep_decision())
+    a kept message's closing line is cut to its closing word.
     """
     rows = []
     for m in msgs or []:
@@ -106,12 +146,115 @@ def build_rows(msgs: list) -> list:
         if len(text.split()) < 5:
             continue
         f = sp._extract_features(text)
+        if (keep is not None and f["closing"] != sp.closing_word(f["closing"])
+                and not hosted_may_read(keep.message(m))):
+            f["closing"] = sp.closing_word(f["closing"])
         rows.append({
             "to": to,
             "sent_at": (m.get("sentDateTime") or "")[:10],
             **f,
         })
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Mail kept from hosted models (the module's doc)
+# ---------------------------------------------------------------------------
+
+def keep_decision():
+    """The keep decision for this run (style_profiles._Keep, the one the
+    style profiles use), or None outside an owner process: the resident
+    cannot read the keep list or the owner's rules, so there every message
+    reads full, as in the style profiles. A decision that fails reads
+    `local`, so a pair is held back rather than shown."""
+    return sp._Keep() if sp._owner() else None
+
+
+def hosted_may_read(level: str) -> bool:
+    """True when a hosted reader gets the whole of mail at `level`
+    (item_context.view, for a lane that runs on its own: no owner turn)."""
+    import item_context
+    level = level if level in _pr.LEVELS else "local"
+    part = item_context.make_part("outcomes", "drafts", None, keep=level, provenance="mail")
+    return item_context.view(part, level, "hosted", VIEW_PURPOSE) == "full"
+
+
+def pair_level(pair: dict, keep, msg: dict) -> str:
+    """The keep level of one draft-vs-sent pair: the sent message's
+    (mail_privacy.row_decision: the keep list on any participant, the
+    owner's rules, the thread's level), and each of the draft's recipients'
+    as the keep list and the rules give that address."""
+    level = keep.message(msg)
+    for addr in pair.get("to") or []:
+        level = _pr.stricter(level, keep.contact(addr))
+    return level
+
+
+def _as_sent(pair: dict, keep) -> dict:
+    """A saved pair as the sent message it came from, in the Graph shape
+    the keep decision reads: the owner's address, the draft's recipients,
+    the subject and the sent text."""
+    user = sorted((getattr(keep, "ctx", None) or {}).get("user") or [""])[0]
+    return {"id": "", "conversationId": "", "sentDateTime": pair.get("sent_at") or "",
+            "subject": pair.get("subject") or "",
+            "from": {"emailAddress": {"address": user}},
+            "toRecipients": [{"emailAddress": {"address": a}} for a in pair.get("to") or []],
+            "body": {"contentType": "text", "content": pair.get("sent") or ""}}
+
+
+KEPT_PROMPT = """\
+Each pair below is an email draft that an assistant wrote for the user, and
+the email the user sent in its place. Say what the user changes in the
+assistant's drafts, as short lessons the assistant can follow next time:
+what the user cuts, adds, softens or rewords, and how the length moves.
+Write each lesson in general terms. Do not name a person, a place, a
+project or an organization, and do not quote the emails. Answer with JSON
+only."""
+
+KEPT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["lessons"],
+               "properties": {"lessons": {"type": "array", "items": {"type": "string"}}}}
+
+
+def read_kept(pairs: list) -> int:
+    """Hand the kept pairs, most edited first, to the owner's own model
+    here, when one is set up (an endpoint and a model, as the writer's
+    switch reads them, and the key), and keep its notes in the
+    owner-private KEPT_NOTES. Returns how many pairs it read: 0 with no
+    local model or when the call fails, and the pairs are then only
+    counted."""
+    try:
+        import model_routing
+        cfg = _rl.config()
+        if not (model_routing.local_ready(cfg) and _rl.api_key()):
+            return 0
+        chosen = pairs[:KEPT_PAIRS_READ]
+        text = "\n\n".join(
+            f"PAIR {i}\nDRAFT:\n{p['drafted'][:KEPT_TEXT_CHARS]}\n\nSENT:\n{p['sent'][:KEPT_TEXT_CHARS]}"
+            for i, p in enumerate(chosen, 1))
+        obj, meta = _rl.chat_json([{"role": "system", "content": KEPT_PROMPT},
+                                   {"role": "user", "content": text}],
+                                  purpose="style-kept-edits", schema=KEPT_SCHEMA, max_tokens=1200, cfg=cfg)
+        lessons = [str(x).strip() for x in obj.get("lessons") or [] if str(x).strip()]
+        _owner_trust.write_owner_file(_owner_trust.private_dir() / KEPT_NOTES, json.dumps({
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "pairs": len(pairs), "read": len(chosen), "model": meta.get("model") or "",
+            "lessons": lessons[:KEPT_LESSONS_MAX]}, indent=2), mode=0o600)
+        return len(chosen)
+    except Exception as exc:
+        print(f"  the kept pairs were not read: {str(exc)[:160]}", file=sys.stderr)
+        return 0
+
+
+def kept_notes() -> dict:
+    """The local model's notes on the last run's kept pairs; {} outside an
+    owner process or when there are none."""
+    if not sp._owner():
+        return {}
+    try:
+        data = json.loads(_owner_trust.read_owner_file(_owner_trust.private_dir() / KEPT_NOTES))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 # ---------------------------------------------------------------------------
@@ -298,36 +441,110 @@ def _resident_space(path: Path) -> bool:
     return any(parent == r or parent.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
 
 
+def _write_report(target: Path, text: str) -> None:
+    """One report file. The report directory is resident space (the
+    resident pane reads the report), so an owner process writes it with
+    the resident's access and never creates the directory itself;
+    elsewhere the write is an atomic replace."""
+    if _resident_space(target):
+        if not _rio.replace_text(target, text, mode=0o664):
+            raise OSError(f"could not write {target}")
+    else:
+        _atomic.write_text(target, text, mode=0o664)
+
+
+def _read_report(path: Path) -> str | None:
+    """One report file's text, read by an owner process with the
+    resident's access (resident_io, which refuses a link at the name)."""
+    if _resident_space(path):
+        return _rio.read_text(path)
+    return path.read_text(encoding="utf-8")
+
+
 def save(report: dict) -> Path:
-    """Write the month's snapshot and latest.json. The report directory is
-    resident space (the resident pane reads the report), so an owner
-    process writes each file with the resident's access and never creates
-    the directory itself; elsewhere the write is an atomic replace."""
+    """Write the month's snapshot and latest.json (_write_report)."""
     stamp = (report.get("window", {}).get("to") or "")[:7] or "unknown"
     path = REPORT_DIR / f"{stamp}.json"
     text = json.dumps(report, indent=2)
     for target in (path, LATEST):
-        if _resident_space(target):
-            if not _rio.replace_text(target, text, mode=0o664):
-                raise OSError(f"could not write {target}")
-        else:
-            _atomic.write_text(target, text, mode=0o664)
+        _write_report(target, text)
     return path
 
 
 def load_previous() -> dict:
     """The last report. It feeds the drift digest the resident reads, so an
-    owner process reads it with the resident's access (resident_io, which
-    refuses a link at the name); anything but a JSON object is no report."""
+    owner process reads it with the resident's access; anything but a JSON
+    object is no report."""
     try:
-        if _resident_space(LATEST):
-            text = _rio.read_text(LATEST)
-        else:
-            text = LATEST.read_text(encoding="utf-8")
+        text = _read_report(LATEST)
         data = json.loads(text) if text else {}
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _report_files() -> list:
+    """The saved reports: the regular *.json files of the report folder,
+    listed with the resident's access in an owner process."""
+    if _resident_space(LATEST):
+        names = [n for kind, n in (_rio.list_dir(REPORT_DIR) or []) if kind == "f"]
+    else:
+        try:
+            names = [p.name for p in REPORT_DIR.iterdir() if p.is_file() and not p.is_symlink()]
+        except OSError:
+            names = []
+    return [REPORT_DIR / n for n in sorted(names) if n.endswith(".json")]
+
+
+def sweep(keep, msgs: list = ()) -> dict:
+    """Take out of the saved reports what mail kept from hosted models put
+    there (the module's doc), in an owner process with `keep`
+    (keep_decision()). A pair the decision keeps now comes out, judged with
+    its sent message when this run fetched it, else with what the pair
+    holds, and `draft_edits.kept` counts it. A report not checked before
+    (no CHECKED_KEY) has its closing lines cut to their closing words once.
+    Returns the counts: reports rewritten, pairs and closing lines taken
+    out, reports that could not be rewritten."""
+    sent = {m.get("sentDateTime"): m for m in msgs or [] if m.get("sentDateTime")}
+    counts = {"reports": 0, "pairs": 0, "closings": 0, "failed": 0}
+    for path in _report_files():
+        try:
+            data = json.loads(_read_report(path) or "")
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        changed = False
+        edits = data.get("draft_edits")
+        if isinstance(edits, dict) and isinstance(edits.get("most_edited"), list):
+            stay = [p for p in edits["most_edited"] if isinstance(p, dict) and hosted_may_read(
+                pair_level(p, keep, sent.get(p.get("sent_at")) or _as_sent(p, keep)))]
+            gone = len(edits["most_edited"]) - len(stay)
+            if gone:
+                edits["most_edited"] = stay
+                edits["kept"] = int(edits.get("kept") or 0) + gone
+                counts["pairs"] += gone
+                changed = True
+        if not data.get(CHECKED_KEY):
+            closings = data.get("closings")
+            if isinstance(closings, dict):
+                words = Counter()
+                for line, n in closings.items():
+                    word = sp.closing_word(str(line))
+                    if word:
+                        words[word] += n if isinstance(n, int) else 0
+                    counts["closings"] += word != line
+                data["closings"] = dict(words.most_common())
+            data[CHECKED_KEY] = True
+            changed = True
+        if changed:
+            try:
+                _write_report(path, json.dumps(data, indent=2))
+                counts["reports"] += 1
+            except OSError as exc:
+                print(f"  {path.name}: not rewritten: {exc}", file=sys.stderr)
+                counts["failed"] += 1
+    return counts
 
 
 def render(report: dict, changes: list) -> str:
@@ -340,11 +557,11 @@ def render(report: dict, changes: list) -> str:
         f"median {o.get('median_words')}w | p90 {o.get('p90_words')}w | "
         f"bare sign-off {o.get('bare_sign_off_pct')}% | "
         f"hedges {o.get('hedges_per_1k')}/1k",
-        f"em-dash '—': {(d.get('true_em_dash') or {}).get('occurrences', 0)}"
+        f"em-dash: {(d.get('true_em_dash') or {}).get('occurrences', 0)}"
         f" in {(d.get('true_em_dash') or {}).get('messages', 0)}"
         f"/{d.get('corpus_messages', 0)} msgs "
         f"({(d.get('true_em_dash') or {}).get('in_pasted_markdown', 0)} pasted)"
-        f" | ' -- ': "
+        f" | double hyphen: "
         f"{(d.get('double_hyphen') or {}).get('occurrences', 0)} in "
         f"{(d.get('double_hyphen') or {}).get('messages', 0)} msgs",
         "",
@@ -365,7 +582,7 @@ def render(report: dict, changes: list) -> str:
 
     edits = report.get("draft_edits") or {}
     if edits.get("pairs"):
-        lines += ["", f"*Draft vs sent* — {edits['pairs']} pairs, "
+        lines += ["", f"*Draft vs sent*: {edits['pairs']} pairs, "
                       f"{edits.get('untouched', 0)} sent unedited, "
                       f"median length change "
                       f"{edits.get('median_length_change_pct', 0):+d}%"]
@@ -373,7 +590,19 @@ def render(report: dict, changes: list) -> str:
             lines.append(f"  {p['subject'][:48]:48s} "
                          f"{p['draft_words']}w -> {p['sent_words']}w "
                          f"({p['overlap_pct']}% kept)")
+        if edits.get("kept"):
+            lines.append(kept_line(edits["kept"], edits.get("kept_local") or 0))
     return "\n".join(lines)
+
+
+def kept_line(kept: int, read: int) -> str:
+    """The digest's line on the pairs left out of the report."""
+    one = kept == 1
+    line = (f"  {kept} {'pair is' if one else 'pairs are'} left out: "
+            f"{'its' if one else 'their'} mail is kept away from hosted models.")
+    if read:
+        return line + f" Your own model read {read}; its notes stay on this computer."
+    return line + " No model of your own read them."
 
 
 RESIDENT_PROMPT = """\
@@ -393,7 +622,8 @@ of the drafts the user changed most before sending. Read those first. Corpus
 rates say how the user writes; these say what the user takes OUT of what we write,
 which is the thing the guide keeps getting wrong. They are kept for one
 month only and this run purged the rest, so anything you do not draw out
-of them now is gone.
+of them now is gone. `draft_edits.kept` counts pairs left out of the report
+because their mail is kept away from hosted models; do not look for them.
 
 Post a short note to the EA Slack channel: which figures still hold,
 which have moved, and for anything that moved, whether it looks durable
@@ -448,13 +678,18 @@ def dispatch(report_path: Path, digest: str) -> str:
     return "undelivered"
 
 
-def harvest_edits(msgs: list) -> dict:
+def harvest_edits(msgs: list, keep=None) -> dict:
     """Pair EA drafts against what the user actually sent, then purge.
 
     This is the only signal that shows what the user *changed* rather than
     what the user writes, so the pairs are the most valuable thing in the
     report. They are also a shadow copy of outgoing mail, so they live
     exactly one harvest cycle and no longer.
+
+    With `keep` (keep_decision()) a pair whose mail is kept below full
+    stays out of `most_edited` (the module's doc): `kept` counts those
+    pairs and `kept_local` says how many the local model read. The
+    numbers (pairs, untouched, the median change) cover every pair.
     """
     try:
         import draft_capture
@@ -465,6 +700,11 @@ def harvest_edits(msgs: list) -> dict:
     except Exception as exc:
         print(f"  draft pairing failed: {exc}", file=sys.stderr)
         pairs = []
+    shown, held = pairs, []
+    if keep is not None:
+        shown = []
+        for p in pairs:
+            (shown if hosted_may_read(pair_level(p, keep, p["sent_message"])) else held).append(p)
     summary = {"pairs": len(pairs)}
     if pairs:
         summary["median_length_change_pct"] = int(statistics.median(
@@ -477,7 +717,10 @@ def harvest_edits(msgs: list) -> dict:
                                "draft_words", "sent_words",
                                "length_change_pct", "overlap_pct",
                                "drafted", "sent")}
-            for p in pairs[:5]]
+            for p in shown[:5]]
+    if held:
+        summary["kept"] = len(held)
+        summary["kept_local"] = read_kept(held)
     try:
         summary["purged"] = draft_capture.purge()
     except Exception:
@@ -490,7 +733,9 @@ def cmd_run(args) -> int:
         msgs = json.loads(Path(args.corpus).read_text(encoding="utf-8"))
     else:
         msgs = fetch(args.days)
-    rows = build_rows(msgs)
+    keep = keep_decision()
+    swept = sweep(keep, msgs) if keep is not None else None
+    rows = build_rows(msgs, keep)
     if not rows:
         print(json.dumps({"error": "no usable messages",
                           "fetched": len(msgs)}))
@@ -500,14 +745,20 @@ def cmd_run(args) -> int:
         import institution
         args.own_domain = institution.own_domain()
     report = analyze(rows, args.own_domain)
+    if keep is not None:
+        report[CHECKED_KEY] = True
     changes = drift(report, previous)
     report["drift"] = changes
-    report["draft_edits"] = harvest_edits(msgs)
+    report["draft_edits"] = harvest_edits(msgs, keep)
     path = save(report)
     digest = render(report, changes)
     result = {"messages": report["overall"]["messages"],
               "report": str(path), "drift": len(changes),
               "draft_pairs": report["draft_edits"].get("pairs", 0)}
+    if keep is not None:
+        result["kept_pairs"] = report["draft_edits"].get("kept", 0)
+        result["kept_read_locally"] = report["draft_edits"].get("kept_local", 0)
+        result["swept"] = swept
     if args.dispatch:
         result["delivery"] = dispatch(path, digest)
     else:
@@ -522,6 +773,12 @@ def cmd_show(args) -> int:
         print(json.dumps({"error": "no report yet"}))
         return 1
     print(render(report, report.get("drift") or []))
+    notes = kept_notes()
+    if notes.get("lessons"):
+        print(f"\nYour own model on {notes.get('read', 0)} of the {notes.get('pairs', 0)} pairs "
+              f"kept away from hosted models ({str(notes.get('generated_at') or '')[:10]}):")
+        for lesson in notes["lessons"]:
+            print(f"  - {lesson}")
     return 0
 
 

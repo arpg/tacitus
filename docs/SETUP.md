@@ -1114,7 +1114,9 @@ chat mode) measures the whole corpus, snapshots to
 month and hands what moved to the resident session (or posts the digest
 to chat when the session is down). The same run harvests draft-vs-sent
 pairs from `~/.ea/state/draft-bodies/` (written inline by
-`graph_actions.py`, purged after each monthly read). That store is shared
+`graph_actions.py`, purged after each monthly read); a pair whose mail you
+keep away from hosted models stays out of the report and is only counted,
+or read by your own model when one is set up. That store is shared
 between the two users, so create it setgid:
 
 ```bash
