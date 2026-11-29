@@ -978,21 +978,23 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     _writable(conn)
     k = _kind_for_case(conn, case_id)
     role = "case" if role == "case" else "part"
-    meta = _json(r["metadata"], {})
-    if k.name == "letter":
-        meta[LETTER_KEY] = {"case": case_id, "destination": part_id,
-                            "role": "case" if role == "case" else "destination"}
-    else:
-        meta[WORK_KEY] = {"kind": k.name, "case": case_id, "part": part_id, "role": role}
-    meta["closes_on"] = "submission" if role == "part" else "manual"
-    meta["response_mode"] = k.response_mode if role == "part" else meta.get("response_mode", "other")
-    meta.pop("close_proposal", None)
+
+    def linked(meta: dict) -> dict:
+        if k.name == "letter":
+            meta[LETTER_KEY] = {"case": case_id, "destination": part_id,
+                                "role": "case" if role == "case" else "destination"}
+        else:
+            meta[WORK_KEY] = {"kind": k.name, "case": case_id, "part": part_id, "role": role}
+        meta["closes_on"] = "submission" if role == "part" else "manual"
+        meta["response_mode"] = k.response_mode if role == "part" else meta.get("response_mode", "other")
+        meta.pop("close_proposal", None)
+        return meta
+
     led = _ledger()
-    rtype = r["type"]
-    if led.canonical_type(rtype) in led.REPLY_TYPES:
-        rtype = "task"
-    conn.execute("UPDATE ledger SET metadata = ?, type = ?, updated_at = ? WHERE id = ?",
-                 (json.dumps(meta, sort_keys=True, default=str), rtype, _now(), ledger_id))
+    # The type changes only for a row a reply would finish: any other type
+    # stays as it is written.
+    fields = {"type": "task"} if led.canonical_type(r["type"]) in led.REPLY_TYPES else {}
+    led.patch(ledger_id, fields, linked, actor=actor or "code:cases", verb="case-link", conn=conn)
     if role == "case":
         conn.execute("UPDATE cases SET case_ledger_id = ?, updated_at = ? WHERE id = ?",
                      (ledger_id, _now(), case_id))
@@ -1148,15 +1150,15 @@ def same_part(conn, case_id: str, name: str, *, sender: str = "", link: str = ""
     return ""
 
 
-def _sync_row_date(conn, part_id: str) -> None:
+def _sync_row_date(conn, part_id: str, *, actor: str = "") -> None:
     """The part's row carries the part's due date."""
     d = conn.execute("SELECT * FROM case_parts WHERE id = ?", (part_id,)).fetchone()
     if not d or not d["ledger_id"] or not d["due"]:
         return
     r = _row(conn, d["ledger_id"])
     if r is not None and r["status"] != "completed" and not r["deadline"]:
-        conn.execute("UPDATE ledger SET deadline = ?, updated_at = ? WHERE id = ?",
-                     (d["due"], _now(), d["ledger_id"]))
+        _ledger().patch(d["ledger_id"], {"deadline": d["due"]}, actor=actor or "code:cases",
+                        verb="case-date", conn=conn)
 
 
 def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknown",
@@ -1202,8 +1204,9 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
                 sets["ledger_id"] = ledger_id
                 link_row(conn, ledger_id, case_id, existing, actor=actor)
                 if old_row["deadline"] and not new_row["deadline"]:
-                    conn.execute("UPDATE ledger SET deadline = ? WHERE id = ?",
-                                 (old_row["deadline"], ledger_id))
+                    _ledger().patch(ledger_id, {"deadline": old_row["deadline"]},
+                                    actor=actor or "code:cases", verb="case-part", touch=False,
+                                    conn=conn)
                 _closure().settle(conn, lid, signal="duplicate_of", actor=actor or "cases",
                                   note=f"the same {noun} {k.part_noun} as {ledger_id}",
                                   evidence={"duplicate_of": ledger_id})
@@ -1217,7 +1220,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
         sets["updated_at"] = now
         conn.execute(f"UPDATE case_parts SET {', '.join(x + ' = ?' for x in sets)} WHERE id = ?",
                      (*sets.values(), existing))
-        _sync_row_date(conn, existing)
+        _sync_row_date(conn, existing, actor=actor)
         pull_date(conn, case_id, existing, actor=actor)
         stated_date(conn, case_id, actor=actor)
         return existing
@@ -1246,7 +1249,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
     _event(conn, case_id, "part" if k.name != "letter" else "destination", part_id=did,
            state=state, actor=actor,
            evidence={"name": name, "due": due, "method": method, "ledger_id": lid})
-    _sync_row_date(conn, did)
+    _sync_row_date(conn, did, actor=actor)
     pull_date(conn, case_id, did, actor=actor)
     stated_date(conn, case_id, actor=actor)
     return did
@@ -1268,8 +1271,8 @@ def set_due(conn, part_id: str, due: str, *, actor: str = "") -> dict:
     conn.execute("UPDATE case_parts SET due = ?, updated_at = ? WHERE id = ?", (new, now, part_id))
     r = _row(conn, d["ledger_id"])
     if r is not None and r["status"] != "completed":
-        conn.execute("UPDATE ledger SET deadline = ?, updated_at = ? WHERE id = ?",
-                     (new or None, now, d["ledger_id"]))
+        _ledger().patch(d["ledger_id"], {"deadline": new or None}, actor=actor or "code:cases",
+                        verb="case-due", conn=conn)
     _event(conn, d["case_id"], "due", part_id=part_id, state=new, actor=actor,
            evidence={"from": d["due"], "to": new})
     pull_date(conn, d["case_id"], part_id, actor=actor)
@@ -1493,13 +1496,14 @@ def _maybe_close_case(conn, case_id: str, *, actor: str = "") -> list[str] | Non
     return closed
 
 
-def _ledger_note(conn, ledger_id: str, line: str) -> None:
-    r = _row(conn, ledger_id)
-    if r is None:
-        return
-    text = f"{line}. {r['last_action'] or ''}".strip()[:2000]
-    conn.execute("UPDATE ledger SET last_action = ?, updated_at = ? WHERE id = ?",
-                 (text, _now(), ledger_id))
+# The patch step a case's note on its row leaves out (ledger.patch).
+NOTE_SKIPS = {"closed_note": "the case's line goes before the last action, which keeps the "
+                             "closing line"}
+
+
+def _ledger_note(conn, ledger_id: str, line: str, *, actor: str = "") -> None:
+    _ledger().patch(ledger_id, {"last_action": lambda old: f"{line}. {old or ''}".strip()[:2000]},
+                    actor=actor or "code:cases", verb="case-note", skip=NOTE_SKIPS, conn=conn)
 
 
 def accept(conn, case_id: str, *, actor: str = "", quote: str = "", do_by: str = "") -> dict:
@@ -1522,7 +1526,7 @@ def accept(conn, case_id: str, *, actor: str = "", quote: str = "", do_by: str =
     if c["case_ledger_id"]:
         said = "you will write it" if k.name == "letter" else "you said yes"
         _ledger_note(conn, c["case_ledger_id"], f"{now[:10]}: {said}"
-                     + (f" (\"{quote[:80]}\")" if quote else ""))
+                     + (f" (\"{quote[:80]}\")" if quote else ""), actor=actor)
     out = {"case": case_id, "decision": "accepted"}
     if do_by:
         out["do_by"] = set_date(conn, case_id, do_by, actor=actor)["do_by"]
@@ -1608,13 +1612,18 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
     conn.execute("UPDATE case_parts SET case_id = ?, updated_at = ? WHERE case_id = ?",
                  (into_id, now, from_id))
     key = LETTER_KEY if k.name == "letter" else WORK_KEY
+
+    def moved(meta: dict) -> dict:
+        if isinstance(meta.get(key), dict) and meta[key].get("case") == from_id:
+            meta[key] = {**meta[key], "case": into_id}
+        return meta
+
     for r in conn.execute("SELECT id, metadata FROM ledger WHERE metadata LIKE ?",
                           (f'%"{from_id}"%',)).fetchall():
         meta = _json(r["metadata"], {})
         if isinstance(meta.get(key), dict) and meta[key].get("case") == from_id:
-            meta[key]["case"] = into_id
-            conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
-                         (json.dumps(meta, sort_keys=True, default=str), r["id"]))
+            _ledger().patch(r["id"], meta=moved, actor=actor or "code:cases", verb="case-merge",
+                            touch=False, conn=conn)
     for m in conn.execute("SELECT kind, ref FROM case_materials WHERE case_id = ?",
                           (from_id,)).fetchall():
         if conn.execute("SELECT 1 FROM case_materials WHERE case_id = ? AND kind = ? AND ref = ?",

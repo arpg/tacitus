@@ -11,7 +11,6 @@ Usage:
 
 import argparse
 import json
-import sqlite3
 import os
 import re
 try:
@@ -2249,23 +2248,13 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     if not received or received <= closed_at:
         return False
     try:
-        import closure
-        db = _ledger_mod._get_db()
-        db.row_factory = sqlite3.Row
-        sql_row = db.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
-        try:
-            prior = json.loads(sql_row["metadata"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            prior = {}
-        meta = closure.note_renew(db, sql_row, received=received, meta=prior)
         now = _ledger_mod._now()
-        db.execute("""UPDATE ledger SET status = 'open', source_message_id = ?, description = ?,
-                      notes = ?, last_action = ?, metadata = ?, closed_at = NULL, email_archived = 0,
-                      updated_at = ? WHERE id = ?""",
-                   (item.get("message_id", ""), kind["description"], kind["notes"][:500],
-                    f"{now[:10]}: reopened, a new message after the close", json.dumps(meta), now, entry_id))
-        db.commit()
-        db.close()
+        _ledger_mod.patch(
+            entry_id, {"status": "open", "source_message_id": item.get("message_id", ""),
+                       "description": kind["description"], "notes": kind["notes"][:500],
+                       "last_action": f"{now[:10]}: reopened, a new message after the close",
+                       "closed_at": None, "email_archived": 0},
+            renew=received, actor="detector:intake", verb="renew", skip=RENEW_SKIPS)
         # His word at the close stands on the new ask: the notes were just
         # replaced by the new message's.
         _ledger_mod.carry_owner_decisions(entry_id)
@@ -2275,6 +2264,16 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         print(f"  reopen of {entry_id} failed: {e}", file=sys.stderr)
         return False
 
+
+# The patch step intake's reopen on a new message leaves out (ledger.patch).
+RENEW_SKIPS = {
+    "hold": "a new message reopening a closed thread was never a decision on the row; the "
+            "hold, if any, ends on that newer message by its own rule",
+}
+# The patch step intake's draft-claim note leaves out.
+DRAFT_CLAIM_SKIPS = {
+    "closed_note": "the note is appended to the last action, which keeps the closing line",
+}
 
 # The lodge steps intake's own rows leave out (ledger.lodge), each with why.
 INTAKE_ROW_SKIPS = {
@@ -2526,18 +2525,12 @@ def reconcile_draft_claims(open_obligations: list, staged_drafts: list) -> int:
         if any(did.endswith(t) for t in tokens for did in draft_ids if did):
             continue  # a referenced draft still exists
         try:
-            db = _ledger_mod._get_db()
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            db.execute(
-                "UPDATE ledger SET last_action = COALESCE(last_action,'') || ? , "
-                "updated_at=? WHERE id=?",
-                (f" {marker} {stamp}] the staged draft(s) referenced above "
-                 f"are no longer in Drafts - sent or deleted; treat those "
-                 f"notes as history, not pending work.",
-                 datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                 ob["id"]))
-            db.commit()
-            db.close()
+            line = (f" {marker} {stamp}] the staged draft(s) referenced above "
+                    f"are no longer in Drafts - sent or deleted; treat those "
+                    f"notes as history, not pending work.")
+            _ledger_mod.patch(ob["id"], {"last_action": lambda old, line=line: (old or "") + line},
+                              actor="code:intake", verb="draft-claims", skip=DRAFT_CLAIM_SKIPS)
             n += 1
         except Exception:
             continue

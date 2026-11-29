@@ -935,13 +935,16 @@ def infer_signal(note: str) -> str:
     return ""
 
 
-def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | None = None) -> dict:
+def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | None = None,
+                note: str = "", demote: bool = True) -> dict:
     """A closed row is open again: the evidence that closed it was wrong.
-    Records the event and vetoes the closing signal, and any other evidence
-    no newer than now, for this row. A close at once (decisive or
-    promoted) that the user reopens moves its signal back to proposing at
-    once (closure_policy.demote_now); the nightly run keeps the numbers.
-    Returns the metadata to write (the caller owns the row update)."""
+    Records the event (its note: `note`, else the closing line) and vetoes
+    the closing signal, and any other evidence no newer than now, for this
+    row. A close at once (decisive or promoted) that the user reopens moves
+    its signal back to proposing at once (closure_policy.demote_now), unless
+    `demote` is False (a migration's reopen, no verdict on the signal); the
+    nightly run keeps the numbers. Returns the metadata to write (the
+    caller owns the row update: ledger.patch)."""
     meta = dict(meta if meta is not None else _meta(row))
     closed_by = meta.get("closed_by") if isinstance(meta.get("closed_by"), dict) else {}
     signal = closed_by.get("signal") or infer_signal(row["last_action"] or "")
@@ -951,9 +954,11 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
     _veto(meta, KEPT_OPEN, now)
     meta["reopened_at"] = now
     record_event(conn, row["id"], "reopen", signal=signal, actor=actor,
-                 evidence={"closed_by": closed_by}, note=(row["last_action"] or "")[:400], ts=now)
+                 evidence={"closed_by": closed_by}, note=(note or row["last_action"] or "")[:400],
+                 ts=now)
     how = closed_by.get("tier") or ""
-    if signal and how in (DECISIVE, PROMOTED) and not is_plugin_row(_ledger._row_to_dict(row)):
+    if demote and signal and how in (DECISIVE, PROMOTED) \
+            and not is_plugin_row(_ledger._row_to_dict(row)):
         try:
             import closure_policy as _policy
         except ModuleNotFoundError:  # imported as preprocessor.<mod>

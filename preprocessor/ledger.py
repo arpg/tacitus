@@ -29,10 +29,11 @@ user confirms in chat, and the row stays open. A model lane's word is
 checked first (the table at _close_request): its --user-said waits for the
 bot to find the words in the user's own messages when the chat turn ends.
 
-Every change to a row leaves one event in `ledger_events` (the row's
-history, record_change): every verb that writes a row takes --actor (who
-acted: owner, lane:<name>, detector:<name>, code:<name>; `unknown`
-without it) and --surface (home, card, chat).
+Every row is born through lodge() and every change to it goes through
+patch(); each leaves one event in `ledger_events` (the row's history,
+record_change): every verb that writes a row takes --actor (who acted:
+owner, lane:<name>, detector:<name>, code:<name>; `unknown` without it)
+and --surface (home, card, chat).
 
 A main-EA row's --type is one of TYPES (`ledger.py types` lists them with
 their meaning), built in or from ea-config.json's `ledger_types`; other
@@ -932,13 +933,15 @@ def _row_written(entry_id: str, *, created: bool) -> None:
 
 
 # ── the row's history: every change is one event ───────────────────────
-# Each write path here records what it changed as one `ledger_events` row
-# (closure.record_event), in the same transaction as the change; the close
-# policy's own transitions (close, propose, confirm, reject, reopen, hold)
-# are recorded by closure.py and by the verbs as before. A new row is
-# `add`, any other change `update`, with:
+# lodge (a new row) and patch (any change to one) record what they wrote
+# as one `ledger_events` row (closure.record_event), in the same
+# transaction as the write; the close policy's own transitions (close,
+# propose, confirm, reject, reopen, renew) are recorded by closure.py, and
+# hold and unhold by patch under their own kinds. A new row is `add`, any
+# other change `update`, with:
 #   changed  {field: [old, new]} for short values (a status, a date, a
-#            type, a flag, a short metadata value as `meta.<key>`);
+#            type, a flag, a short metadata value as `meta.<key>`) and for
+#            the thread ids, whole (THREAD_FIELDS);
 #   text     {field: {"len": [old, new], "sha": [old, new]}} for long text
 #            and structured values (a description, notes, a last action,
 #            a sender, a thread brief): the fact of the change, never the
@@ -958,8 +961,9 @@ UNKNOWN_ACTOR = "unknown"
 TEXT_FIELDS = frozenset({"description", "notes", "last_action", "from_email", "from_name"})
 # Columns every write moves, or that an event never needs.
 UNRECORDED = frozenset({"updated_at", "metadata", "id"})
-# Metadata a refresh writes (not work on the item): no event of its own.
-QUIET_META = frozenset({"thread_brief", "kept_received"})
+# The thread ids, kept whole in an event whatever their length: a row moved
+# to another thread is read back from its history.
+THREAD_FIELDS = frozenset({"conversation_id", "gmail_thread_id"})
 # A value this short (and not text) is kept as it is; longer, a hash.
 SHORT_CHARS = 80
 
@@ -988,6 +992,8 @@ def _digest(value) -> tuple[int, str]:
 def _short(field: str, value) -> bool:
     if field in TEXT_FIELDS:
         return False
+    if field in THREAD_FIELDS:
+        return value is None or isinstance(value, str)
     return value is None or isinstance(value, (bool, int, float)) or \
         (isinstance(value, str) and len(value) <= SHORT_CHARS)
 
@@ -1250,6 +1256,293 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     return out
 
 
+# ── patch: the one door a change to a row comes in by ──────────────────
+# Every write to an existing row calls patch(): the CLI's `update`, the
+# library setters (set_metadata, set_last_action, note_reply), hold and
+# unhold, the archive flag a close sets, the code's sweeps (resurrect_*,
+# normalize, repair-ids, the owner's earlier word), intake's reopen and its
+# draft-claim note (preprocess.py), the work cases (cases.py) and the
+# letter migration (letters.py), the mail sync (ledger_sync.py), the
+# nightly reconcile (ledger_reconcile.py) and the kept-mail rows
+# (mail_privacy.py). closure.py's close, propose, fold, claim and card
+# writes are the close decision (closure.settle) and stay there.
+#
+# One transaction: the row is read under the write lock (BEGIN IMMEDIATE,
+# or inside the caller's open transaction), the change is worked out from
+# that read (a column or a metadata key may be given as a function of its
+# current value), and the row, its event and a reopen's own event are
+# written together. Two writers that change different metadata keys never
+# lose each other's. With `conn`, nothing is committed: the caller's
+# transaction holds the change (a connection in autocommit mode gets its
+# own short transaction, as each of its statements does).
+#
+# It always checks, and writes nothing when one refuses: the columns are
+# columns; closes_on, the status and the type are words of the vocabulary
+# (a status that names a type sets it); the source never changes; no
+# close-policy metadata (POLICY_META); no close of an open row (that is
+# closure.settle's). It always: reopens a closed row set open the way every
+# reopen is (closure.note_reopen: its event, a veto on what closed it,
+# reopened_at, and archive_not_evidence after an archive's close), or as
+# intake's renew (`renew`, closure.note_renew); calls status_changed once
+# when the status changes; records the write's event. Each of PATCH_STEPS
+# runs too, unless the caller names it in `skip` with its reason.
+#
+# The event: one `update` (row_changes: old and new for short values and
+# for the thread ids, a length and a hash for text), or the transition the
+# caller names (`kind`: hold, unhold) with its own evidence; none when
+# nothing changed. A reopen keeps its own event beside the update, which
+# leaves out what the reopen records. A write under `quiet` records none:
+# QUIET names the refreshes that are not work on the item, and such a
+# write changes its own metadata key and nothing else.
+PATCH_STEPS = {
+    "hold": "a status, a snooze date or a follow-up date set on the row is a new decision on "
+            "it: the owner's hold ends for good",
+    "closed_note": "a new last action on a closed row keeps the closing line as closed_note, "
+                   "since the new one replaces it",
+    "closed_at": "a closed row set completed again is closed again now: closed_at is stamped",
+    "demote": "a reopen of a close made at once moves its signal back to proposing "
+              "(closure_policy.demote_now, in closure.note_reopen)",
+}
+# The refreshes a sync rewrites many times a day: not activity on the item,
+# so no event. A quiet write changes only the key its reason names.
+QUIET = {
+    "thread_brief": "the mail sync rewrites the thread's brief whenever its mail moves",
+    "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
+}
+QUIET_META = frozenset(QUIET)
+# The transitions patch records in place of an `update` for its caller.
+PATCH_KINDS = ("update", "hold", "unhold")
+# The columns a write may change (updated_at moves with `touch`).
+PATCH_COLUMNS = frozenset(CORE_COLUMNS - {"id", "metadata", "created_at", "updated_at"})
+# What a renew's own event records (closure.note_renew): its update event
+# leaves these out.
+RENEW_FIELDS = frozenset({"status", "closed_at", "meta.renewed_at", "meta.close_vetoes"})
+
+
+class _Drop:
+    def __repr__(self) -> str:
+        return "ledger.DROP"
+
+
+# A metadata value that removes its key.
+DROP = _Drop()
+
+
+def status_changed(db, entry_id: str, old: str, new: str) -> None:
+    """Called by patch once for each write that changes a row's status, in
+    the write's transaction. The seam for sub-items: a child row (one level
+    under a parent, by parent_id) will roll its state up to its parent
+    here. No behaviour yet."""
+    return None
+
+
+def _closure_mod():
+    try:
+        import closure
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import closure
+    return closure
+
+
+def _checked_patch_skips(skip) -> dict:
+    out = dict(skip or {})
+    for step, why in out.items():
+        if step not in PATCH_STEPS:
+            raise ValueError(f"no patch step {step!r}; the steps are: {', '.join(PATCH_STEPS)}")
+        if not str(why or "").strip():
+            raise ValueError(f"patch leaves out {step!r} only with its reason")
+    return out
+
+
+def _checked_quiet(quiet: str, fields: dict, meta, touch: bool, kind: str) -> None:
+    if quiet not in QUIET:
+        raise ValueError(f"no quiet reason {quiet!r}; the reasons are: {', '.join(QUIET)}")
+    if fields or touch or kind != "update" or not isinstance(meta, dict) or set(meta) != {quiet}:
+        raise ValueError(f"a quiet write ({quiet}) changes the {quiet!r} key and nothing else")
+
+
+def _patch_db(db_path: Path | None) -> sqlite3.Connection:
+    conn = guarded_connect(db_path or DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _autocommits(db) -> bool:
+    return db.isolation_level is None or getattr(db, "autocommit", None) is True
+
+
+def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, surface: str = "",
+          verb: str = "patch", what: str = "", note: str = "", kind: str = "update",
+          evidence=None, quiet: str = "", skip: dict | None = None, touch: bool = True,
+          renew: str = "", reopen_actor: str = "", conn: sqlite3.Connection | None = None,
+          db_path: Path | None = None) -> dict:
+    """Change one existing row: `fields` (PATCH_COLUMNS) and `meta`
+    (metadata keys merged into the row's; DROP removes one). A value may be
+    a function of the current one (None for a key the row lacks; DROP
+    leaves it out), called on the row as read under the write lock. `meta`
+    may also be a function from the whole metadata dict to the new one.
+    `touch` stamps updated_at (work on the item).
+
+    `actor` is the event's (owner, lane:<name>, detector:<name>,
+    code:<name>); `surface`, `verb`, `what` and `note` go in it. `kind`
+    names a transition (hold, unhold) recorded with `evidence` in place of
+    the update event. `quiet` names a refresh (QUIET) that records none.
+    `skip` maps a PATCH_STEPS name to why this caller leaves it out.
+    `renew` is the time of the new message a closed row opens again on
+    (intake's renew, closure.note_renew); `reopen_actor` is the reopen's
+    actor when it is not `actor`. With `conn`, everything is written in the
+    caller's transaction and nothing is committed; without it, patch opens
+    the ledger (`db_path`, else DB_PATH).
+
+    Returns {"found", "id", "changed", "before", "after" (sqlite3.Row),
+    "reopened", "event"}; "found" False, with nothing written, when there
+    is no such row. Raises ValueError, with nothing written, for a write a
+    check refuses."""
+    fields = dict(fields or {})
+    unknown = sorted(set(fields) - PATCH_COLUMNS)
+    if unknown:
+        raise ValueError(f"patch takes no column {', '.join(unknown)}")
+    if kind not in PATCH_KINDS:
+        raise ValueError(f"patch records no {kind!r} event; the kinds are: {', '.join(PATCH_KINDS)}")
+    skip = _checked_patch_skips(skip)
+    if quiet:
+        _checked_quiet(quiet, fields, meta, touch, kind)
+    if isinstance(meta, dict):
+        policy = next((k for k in meta if k in POLICY_META), None)
+        if policy:
+            raise ValueError(f"--set {policy} is refused: only `close --user-said` and "
+                             f"`reject --user-said` write it")
+    own = conn is None
+    db = _patch_db(db_path) if own else conn
+    begun = False
+    try:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+            begun = True
+        db.execute("SAVEPOINT ledger_patch")
+        try:
+            out = _patch_row(db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb,
+                             what=what, note=note, kind=kind, evidence=evidence, quiet=quiet,
+                             skip=skip, touch=touch, renew=renew, reopen_actor=reopen_actor)
+        except BaseException:
+            db.execute("ROLLBACK TO ledger_patch")
+            db.execute("RELEASE ledger_patch")
+            if begun:
+                db.rollback()
+            raise
+        db.execute("RELEASE ledger_patch")
+        if begun and not out["changed"]:
+            db.rollback()       # nothing written: the write lock goes back at once
+        elif own or (begun and _autocommits(db)):
+            db.commit()
+    finally:
+        if own:
+            db.close()
+    return out
+
+
+def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: str, verb: str,
+               what: str, note: str, kind: str, evidence, quiet: str, skip: dict, touch: bool,
+               renew: str, reopen_actor: str) -> dict:
+    """patch's read, checks and write, in its transaction."""
+    closure = _closure_mod()
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return {"found": False, "id": entry_id, "changed": False, "before": None, "after": None,
+                "reopened": False, "event": False}
+    cur = dict(row)     # a column a table lacks reads as None (a scratch table in a test)
+    prior = _meta_of({"metadata": cur.get("metadata")})
+    new = {col: (val(cur.get(col)) if callable(val) else val) for col, val in fields.items()}
+    if callable(meta):
+        m = dict(meta(dict(prior)) or {})
+        if any(m.get(k) != prior.get(k) for k in POLICY_META):
+            raise ValueError("close-policy metadata is written only by `close --user-said` and "
+                             "`reject --user-said`")
+    else:
+        m = dict(prior)
+        for k, v in (meta or {}).items():
+            v = v(m.get(k)) if callable(v) else v
+            if v is DROP:
+                m.pop(k, None)
+            else:
+                m[k] = v
+
+    # The vocabulary, in the order `update` has always checked it.
+    if m.get("closes_on") and m.get("closes_on") != prior.get("closes_on"):
+        m["closes_on"] = _checked_closes_on(m["closes_on"])
+    status, implied = "", ""
+    if "status" in new:
+        if not new["status"]:
+            raise ValueError("a row's status is never empty")
+        status, implied = checked_status(new["status"])
+        new["status"] = status
+    if implied:
+        new["type"] = implied
+    if "type" in new:
+        new["type"] = checked_type(new["type"], cur.get("source"))
+    if "date_identified" in new:
+        new["date_identified"] = iso_utc(new["date_identified"])
+    if "source" in new and str(new["source"] or "").strip() != str(cur.get("source") or "").strip():
+        raise ValueError("--set source is refused: a row's source never changes")
+    if status == DONE_STATUS and cur.get("status") in OPEN_STATUSES:
+        raise ValueError(f"{entry_id} is open: a close is closure.settle's decision "
+                         "(`ledger.py close`), never a field write")
+
+    now = _now()
+    closed = cur.get("status") in ("completed", "closed")
+    reopening = closed and status in OPEN_STATUSES
+    if status == DONE_STATUS and closed and "closed_at" not in new and "closed_at" not in skip:
+        new["closed_at"] = now
+    if not reopening and closed and "last_action" in new and "closed_note" not in skip:
+        closing = (cur.get("last_action") or "").strip()
+        if closing and not prior.get("closed_note"):
+            m["closed_note"] = closing
+    if "hold" not in skip and HOLD in prior and \
+            (status or new.get("snooze_until") or new.get("follow_up_after")):
+        m.pop(HOLD, None)
+    if reopening and renew:
+        # A new message on a closed thread: a new ask, and the close stood.
+        renewed = closure.note_renew(db, row, received=renew, meta=prior,
+                                     actor=reopen_actor or closure.RENEW_ACTOR)
+        m["close_vetoes"] = renewed["close_vetoes"]
+        m["renewed_at"] = renewed["renewed_at"]
+    elif reopening:
+        # The evidence that closed it was not the answer: the event, a veto
+        # on its signal, and reopened_at, after which only newer evidence
+        # counts. A reopen after an archive's close says the archive was
+        # not the answer, so the mail sync never closes it on one again.
+        reopened = closure.note_reopen(db, row, actor=reopen_actor or actor, meta=prior,
+                                       note=note, demote="demote" not in skip)
+        m["reopened_at"] = reopened["reopened_at"]
+        m["close_vetoes"] = reopened.get("close_vetoes", {})
+        closing = f"{cur.get('last_action') or ''} {prior.get('closed_note') or ''}"
+        if ("Auto-closed: email archived from inbox" in closing
+                or "(user archived conversation email)" in closing):
+            m["archive_not_evidence"] = f"{now[:10]}: reopened after an archive closed it"
+    if touch:
+        new["updated_at"] = now
+
+    sets = {col: val for col, val in new.items() if col == "updated_at" or val != cur.get(col)}
+    if m != prior:
+        sets["metadata"] = json.dumps(m, sort_keys=True, default=str)
+    if sets:
+        db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
+                   (*sets.values(), entry_id))
+    after = _sql_row(db, entry_id) if sets else row
+    if dict(after).get("status") != cur.get("status"):
+        status_changed(db, entry_id, cur.get("status"), dict(after).get("status"))
+    event = False
+    if sets and not quiet:
+        if kind == "update":
+            event = record_change(db, entry_id, "update", before=row, after=after, actor=actor,
+                                  surface=surface, what=what, verb=verb, note=note,
+                                  skip=(RENEW_FIELDS if renew else REOPEN_FIELDS) if reopening else ())
+        else:
+            event = closure.record_event(db, entry_id, kind, actor=actor, evidence=evidence, note=note)
+    return {"found": True, "id": entry_id, "changed": bool(sets), "before": row, "after": after,
+            "reopened": reopening, "event": event}
+
+
 def cmd_add(args) -> int:
     """Add a new ledger entry (lodge, every step)."""
     if not args.id or not args.type:
@@ -1352,7 +1645,7 @@ def row_end_on_add(entry_id: str, fields: dict, metadata: dict) -> dict:
 
 
 def cmd_update(args) -> int:
-    """Update fields on an existing entry."""
+    """Update fields on an existing entry (patch, every step)."""
     if not args.id:
         _output({"error": "--id is required"})
         return 1
@@ -1365,11 +1658,8 @@ def cmd_update(args) -> int:
         return 1
 
     now = _now()
-    sets = ["updated_at = ?"]
-    params = [now]
-
     core_set: dict[str, str] = {}
-    meta_updates = {}
+    meta_updates: dict = {}
     for pair in args.set or []:
         if "=" not in pair:
             continue
@@ -1403,8 +1693,6 @@ def cmd_update(args) -> int:
         _output({"error": str(e)})
         db.close()
         return 1
-    if "date_identified" in core_set:
-        core_set["date_identified"] = iso_utc(core_set["date_identified"])
 
     # A close by update goes through the same policy as `close`: the other
     # fields are written here, and the status change is closure.settle's.
@@ -1417,74 +1705,27 @@ def cmd_update(args) -> int:
                           "--status completed`"})
         db.close()
         return 1
+
+    fields: dict = {}
     if status and not settle_close:
-        sets.append("status = ?")
-        params.append(status)
-        if status == DONE_STATUS:
-            sets.append("closed_at = ?")
-            params.append(now)
+        fields["status"] = status
     if new_type:
-        sets.append("type = ?")
-        params.append(new_type)
-    if args.last_action:
-        sets.append("last_action = ?")
-        params.append(args.last_action)
-    if args.notes:
-        sets.append("notes = ?")
-        params.append(args.notes)
-    if args.description:
-        sets.append("description = ?")
-        params.append(args.description)
-    if args.deadline:
-        sets.append("deadline = ?")
-        params.append(args.deadline)
-    if args.follow_up_after:
-        sets.append("follow_up_after = ?")
-        params.append(args.follow_up_after)
-    if args.snooze_until:
-        sets.append("snooze_until = ?")
-        params.append(args.snooze_until)
-    if args.priority:
-        sets.append("priority = ?")
-        params.append(args.priority)
-    if args.conversation_id:
-        sets.append("conversation_id = ?")
-        params.append(args.conversation_id)
-    if getattr(args, "gmail_thread_id", None):
-        sets.append("gmail_thread_id = ?")
-        params.append(args.gmail_thread_id)
+        fields["type"] = new_type
+    for col in ("last_action", "notes", "description", "deadline", "follow_up_after",
+                "snooze_until", "priority", "conversation_id", "gmail_thread_id"):
+        if getattr(args, col, None):
+            fields[col] = getattr(args, col)
     if args.email_archived:
-        sets.append("email_archived = ?")
-        params.append(1)
-
-    for k, v in core_set.items():
-        sets.append(f"{k} = ?")
-        params.append(v)
-
-    # Reopening a row that an archive closed shows the archive was not the
-    # answer to it: tell ledger_sync never to close it on an archive again.
-    # Any reopen also stamps reopened_at: the evidence up to now did not
-    # finish the work, so the scrubber counts only evidence after it.
-    reopening = row["status"] in ("completed", "closed") and status in OPEN_STATUSES
-    if reopening:
-        import closure
-        try:
-            prior_meta = json.loads(row["metadata"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            prior_meta = {}
-        # The event, and a veto on the signal that closed it: that evidence
-        # was not the answer, and only newer evidence may close it again.
-        reopened = closure.note_reopen(db, row, actor="cli:" + _lane(), meta=prior_meta)
-        meta_updates["reopened_at"] = reopened["reopened_at"]
-        meta_updates["close_vetoes"] = reopened.get("close_vetoes", {})
-        closing = f"{row['last_action'] or ''} {prior_meta.get('closed_note') or ''}"
-        if ("Auto-closed: email archived from inbox" in closing
-                or "(user archived conversation email)" in closing):
-            meta_updates["archive_not_evidence"] = f"{now[:10]}: reopened after an archive closed it"
+        fields["email_archived"] = 1
+    fields.update(core_set)     # a column named by --set wins over its flag, as it always has
+    if settle_close:
+        # The close is settle's, below; it is still a decision on the row,
+        # so the owner's hold ends here as it does for any status set.
+        meta_updates[HOLD] = DROP
 
     # An update to a closed row does not reopen it. Say so, with how it was
     # closed, so the caller does not report as open work the ledger has
-    # closed; and keep the closing note, which a new last_action replaces.
+    # closed; patch keeps the closing note, which a new last_action replaces.
     warning = ""
     if row["status"] in ("completed", "closed") and status not in OPEN_STATUSES:
         closing = (row["last_action"] or "").strip()
@@ -1492,13 +1733,6 @@ def cmd_update(args) -> int:
                    f"{': ' + closing[:160] if closing else ''}). This update does not "
                    f"reopen it; pass --status open if the work is still owed.")
         print(f"NOTE: {warning}", file=sys.stderr)
-        if args.last_action and closing:
-            try:
-                prior = json.loads(row["metadata"] or "{}")
-            except (json.JSONDecodeError, TypeError):
-                prior = {}
-            if not prior.get("closed_note"):
-                meta_updates["closed_note"] = closing
 
     # The work recorded (CLAUDE.md rule 8a) names the document the EA made.
     # On a row with no mail behind it nothing else ever says the work went
@@ -1511,23 +1745,6 @@ def cmd_update(args) -> int:
         if delivered:
             meta_updates["delivered"] = {"at": now, "path": delivered}
 
-    # A status set on the row (a snooze, a wait, a reopen, a close) or a
-    # follow-up date is a new decision on it: the owner's hold ends for good.
-    drop_hold = bool(raw_status or args.snooze_until or args.follow_up_after) and HOLD in _meta_of(row)
-    if meta_updates or drop_hold:
-        existing_meta = {}
-        try:
-            existing_meta = json.loads(row["metadata"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            pass
-        existing_meta.update(meta_updates)
-        if drop_hold:
-            existing_meta.pop(HOLD, None)
-        sets.append("metadata = ?")
-        params.append(json.dumps(existing_meta))
-
-    params.append(args.id)
-    db.execute(f"UPDATE ledger SET {', '.join(sets)} WHERE id = ?", params)
     # The event of this write: what changed, beside the reopen's own event
     # (closure.note_reopen) and the close settle writes below.
     what = ""
@@ -1535,9 +1752,15 @@ def cmd_update(args) -> int:
         what = "later"
     elif raw_status and (implied_type == "waiting" or status == "follow_up"):
         what = "waiting"
-    record_change(db, args.id, "update", before=row, after=_read_row(db, args.id),
-                  actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""), what=what,
-                  verb="update", skip=REOPEN_FIELDS if reopening else ())
+    try:
+        patch(args.id, fields, meta_updates, actor=getattr(args, "actor", "") or "",
+              surface=getattr(args, "surface", "") or "", verb="update", what=what,
+              reopen_actor="cli:" + _lane(), conn=db)
+    except ValueError as e:
+        db.rollback()
+        db.close()
+        _output({"error": str(e)})
+        return 1
     db.commit()
 
     settled = None
@@ -1781,10 +2004,8 @@ def _close_request(db, args, row) -> CloseRequest:
 def _mark_archived(db, entry_id: str) -> None:
     """The row's mail is out of the inbox (a close's archive step), with
     its event."""
-    before = _read_row(db, entry_id)
-    db.execute("UPDATE ledger SET email_archived = 1 WHERE id = ?", (entry_id,))
-    record_change(db, entry_id, "update", before=before, after=_read_row(db, entry_id),
-                  actor="code:archive", verb="archive")
+    patch(entry_id, {"email_archived": 1}, actor="code:archive", verb="archive", touch=False,
+          conn=db)
 
 
 def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
@@ -2152,7 +2373,6 @@ def cmd_hold(args) -> int:
     date rule counts from), and the other side's latest message then, so a
     newer one ends the hold. The owner's tap alone: a model lane
     never holds a row. updated_at stays: a hold is no work on the item."""
-    import closure
     if not _is_owner():
         _output({"error": "hold is the owner's Not done on Home or a card; a model lane never holds a row"})
         return 1
@@ -2162,12 +2382,10 @@ def cmd_hold(args) -> int:
         db.close()
         _output({"error": f"No open row: {args.id}"})
         return 1
-    meta = _meta_of(row)
     rec = {"at": _now(), "day": local_today().isoformat(), "inbound": latest_inbound(_row_to_dict(row)),
            "by": args.actor or "user"}
-    meta[HOLD] = rec
-    db.execute("UPDATE ledger SET metadata = ? WHERE id = ?", (json.dumps(meta, sort_keys=True), args.id))
-    closure.record_event(db, args.id, "hold", actor=rec["by"], evidence={"inbound": rec["inbound"]})
+    patch(args.id, meta={HOLD: rec}, actor=rec["by"], kind="hold", evidence={"inbound": rec["inbound"]},
+          verb="hold", touch=False, conn=db)
     db.commit()
     db.close()
     _output({"ok": True, "id": args.id, "hold": rec})
@@ -2178,21 +2396,22 @@ def cmd_unhold(args) -> int:
     """The owner works on a held row (a note, a draft, an answer, Ask): its
     hold ends for good (`ended`), and Home lists it again at once. A row
     with no hold, or one already ended, is left as it is."""
-    import closure
     db = _get_db()
     row = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
     if row is None:
         db.close()
         _output({"error": f"Entry not found: {args.id}"})
         return 1
-    meta = _meta_of(row)
-    rec = hold_of(meta)
-    ended = bool(rec) and not rec.get("ended")
-    if ended:
-        meta[HOLD] = {**rec, "ended": _now()}
-        db.execute("UPDATE ledger SET metadata = ? WHERE id = ?", (json.dumps(meta, sort_keys=True), args.id))
-        closure.record_event(db, args.id, "unhold", actor=args.actor or "user", note=args.why or "")
-        db.commit()
+    def end(meta: dict) -> dict:
+        rec = hold_of(meta)
+        if rec and not rec.get("ended"):
+            meta[HOLD] = {**rec, "ended": _now()}
+        return meta
+
+    res = patch(args.id, meta=end, actor=args.actor or "user", kind="unhold",
+                note=args.why or "", verb="unhold", touch=False, conn=db)
+    ended = res["changed"]
+    db.commit()
     db.close()
     _output({"ok": True, "id": args.id, "ended": ended})
     return 0
@@ -2535,58 +2754,28 @@ def get_open_entries(db_path: Path | None = None,
 
 
 def set_metadata(entry_id: str, db_path: Path | None = None, **fields) -> bool:
-    """Merge fields into one row's metadata without touching updated_at
-    (a brief refresh is not activity on the item). For owner-side
-    writers such as mail_privacy.sync_briefs. False when the row is
-    missing. A change to anything but a refresh (QUIET_META) is an event."""
-    return _merge_meta(entry_id, db_path, fields)
+    """Merge fields into one row's metadata without touching updated_at,
+    for owner-side writers (patch). False when the row is missing. A
+    refresh of one QUIET key (the thread brief, the kept-mail stamp) is
+    quiet; any other change is an event."""
+    quiet = next(iter(fields)) if len(fields) == 1 and set(fields) <= QUIET_META else ""
+    return _merge_meta(entry_id, db_path, fields, quiet=quiet)
 
 
 def _merge_meta(entry_id: str, db_path: Path | None, fields: dict, *, actor: str = "",
-                surface: str = "", verb: str = "set_metadata") -> bool:
-    path = db_path or DB_PATH
-    conn = guarded_connect(path)
-    try:
-        conn.row_factory = sqlite3.Row
-        row = _read_row(conn, entry_id)
-        if not row:
-            return False
-        try:
-            meta = json.loads(row["metadata"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            meta = {}
-        if not isinstance(meta, dict):
-            meta = {}
-        meta.update(fields)
-        conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
-                     (json.dumps(meta, sort_keys=True, default=str), entry_id))
-        if not set(fields) <= QUIET_META:
-            record_change(conn, entry_id, "update", before=row, after=_read_row(conn, entry_id),
-                          actor=actor, surface=surface, verb=verb)
-        conn.commit()
-        return True
-    finally:
-        conn.close()
+                surface: str = "", verb: str = "set_metadata", quiet: str = "") -> bool:
+    return patch(entry_id, meta=fields, actor=actor, surface=surface, verb=verb, quiet=quiet,
+                 touch=False, db_path=db_path)["found"]
 
 
 def set_last_action(entry_id: str, text: str, db_path: Path | None = None, *, actor: str = "",
                     surface: str = "") -> bool:
     """Replace one row's last_action (work done on it, by an owner-side
     writer). False when the row is missing."""
-    path = db_path or DB_PATH
-    conn = guarded_connect(path)
-    try:
-        conn.row_factory = sqlite3.Row
-        before = _read_row(conn, entry_id)
-        cur = conn.execute("UPDATE ledger SET last_action = ?, updated_at = ? WHERE id = ?",
-                           (str(text), _now(), entry_id))
-        if cur.rowcount > 0:
-            record_change(conn, entry_id, "update", before=before, after=_read_row(conn, entry_id),
-                          actor=actor, surface=surface, verb="set_last_action")
-        conn.commit()
-        return cur.rowcount > 0
-    finally:
-        conn.close()
+    return patch(entry_id, {"last_action": str(text)}, actor=actor, surface=surface,
+                 verb="set_last_action", db_path=db_path,
+                 skip={"closed_note": "an owner-side line replaces the last action as it always "
+                                      "has; its closing line was never kept here"})["found"]
 
 
 def entry_ids_for_message(message_id: str, db_path: Path | None = None) -> list[str]:
@@ -3606,19 +3795,13 @@ def _carry_owner_decisions(conn, entry_id: str) -> list[dict]:
         if not decisions:
             return []
         line = owner_said_line(decisions)
-        notes = str(entry.get("notes") or "")
-        try:
-            meta = json.loads(row["metadata"] or "{}")
-        except (json.JSONDecodeError, TypeError):
-            meta = {}
-        meta = meta if isinstance(meta, dict) else {}
-        meta["owner_said"] = decisions
-        if line and line not in notes:
-            notes = f"{line} {notes}".strip()
-        conn.execute("UPDATE ledger SET metadata = ?, notes = ? WHERE id = ?",
-                     (json.dumps(meta, sort_keys=True, default=str), notes, entry_id))
-        record_change(conn, entry_id, "update", before=row, after=_sql_row(conn, entry_id),
-                      actor="code:owner-said", verb="owner_said")
+
+        def first(notes):
+            notes = str(notes or "")
+            return f"{line} {notes}".strip() if line and line not in notes else notes
+
+        patch(entry_id, {"notes": first}, {"owner_said": decisions}, actor="code:owner-said",
+              verb="owner_said", touch=False, conn=conn)
         return decisions
     except Exception as e:
         print(f"NOTE: the owner's earlier word was not carried to {entry_id}: {str(e)[:160]}",
@@ -3677,6 +3860,14 @@ def note_reply(entry_id: str, outcome: str, *, draft_id: str = "", note: str = "
                               verb="note-reply") else None
 
 
+# What the date sweeps leave out (patch): the date the owner set coming
+# round is no new decision on the row.
+SWEEP_SKIPS = {
+    "hold": "a snooze or a follow-up date coming round is the date the owner set, not a new "
+            "decision on the row; a held row keeps its hold, whose own rule brings it back",
+}
+
+
 def resurrect_due_snoozed(db_path: Path | None = None,
                           source: str | None = None,
                           include_plugins: bool = False) -> list[dict]:
@@ -3703,11 +3894,10 @@ def resurrect_due_snoozed(db_path: Path | None = None,
         if dates and max(dates) <= today:
             due.append(r)
     for r in due:
-        before = str(r["last_action"] or "").strip()
-        conn.execute("UPDATE ledger SET status = 'open', updated_at = ?, last_action = ? WHERE id = ?",
-                     (_now(), f"{today}: snooze ended, open again. {before}".strip(), r["id"]))
-        record_change(conn, r["id"], "update", before=r, after=_read_row(conn, r["id"]),
-                      actor="code:resurrect", verb="resurrect")
+        patch(r["id"], {"status": "open",
+                        "last_action": lambda old: f"{today}: snooze ended, open again. "
+                                                   f"{str(old or '').strip()}".strip()},
+              actor="code:resurrect", verb="resurrect", skip=SWEEP_SKIPS, conn=conn)
     if due:
         conn.commit()
     conn.close()
@@ -3727,7 +3917,6 @@ def resurrect_due_follow_ups(db_path: Path | None = None,
     path = db_path or DB_PATH
     conn = guarded_connect(path)
     conn.row_factory = sqlite3.Row
-    now = _now()
     src_sql, src_params = _source_filter_sql(source, include_plugins)
     rows = conn.execute(f"""
         SELECT * FROM ledger
@@ -3736,16 +3925,11 @@ def resurrect_due_follow_ups(db_path: Path | None = None,
         AND follow_up_after <= date('now')
         {src_sql}
     """, src_params).fetchall()
+    for r in rows:
+        patch(r["id"], {"status": "open",
+                        "last_action": "Auto-resurrected: follow_up_after date reached"},
+              actor="code:resurrect", verb="resurrect", skip=SWEEP_SKIPS, conn=conn)
     if rows:
-        ids = [r["id"] for r in rows]
-        conn.execute(f"""
-            UPDATE ledger SET status = 'open', updated_at = ?,
-                   last_action = 'Auto-resurrected: follow_up_after date reached'
-            WHERE id IN ({','.join('?' * len(ids))})
-        """, [now] + ids)
-        for r in rows:
-            record_change(conn, r["id"], "update", before=r, after=_read_row(conn, r["id"]),
-                          actor="code:resurrect", verb="resurrect")
         conn.commit()
     conn.close()
     return [_row_to_dict(r) for r in rows]
@@ -4166,8 +4350,6 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
             else:
                 notes = f"{notes}\nEarlier note, written to metadata as {key}: {value}".strip()
             report["moved_keys"].append([row["id"], key, name])
-        if meta_changed:
-            upd["metadata"] = json.dumps(meta)
         if notes != (row["notes"] or ""):
             upd["notes"] = notes
 
@@ -4179,13 +4361,21 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
         if row["source"] is not None and not plugin:
             upd["source"] = None
 
-        if upd:
+        if upd or meta_changed:
             report["changed"] += 1
-            cols = ", ".join(f"{k} = ?" for k in upd)
-            conn.execute(f"UPDATE ledger SET {cols} WHERE id = ?", (*upd.values(), row["id"]))
-            record_change(conn, row["id"], "update", before=row, after=_read_row(conn, row["id"]),
-                          actor="code:normalize", verb="normalize")
+            patch(row["id"], upd, (lambda _cur, folded=meta: folded) if meta_changed else None,
+                  actor="code:normalize", verb="normalize", touch=False, skip=NORMALIZE_SKIPS,
+                  conn=conn)
     return report
+
+
+# What normalize leaves out (patch): a word folded onto the vocabulary is
+# the same decision spelled the canonical way.
+NORMALIZE_SKIPS = {
+    "hold": "a status or a date folded onto the vocabulary is the same decision, spelled the "
+            "canonical way, not a new one",
+    "closed_at": "a closed row's status word folded to `completed` is no new close",
+}
 
 
 def cmd_normalize(args) -> int:
@@ -4250,12 +4440,8 @@ def cmd_repair_ids(args):
             failed.append(r["id"])
             continue
         if not args.dry_run:
-            before = _read_row(conn, r["id"])
-            conn.execute(
-                "UPDATE ledger SET conversation_id = ?, updated_at = ? WHERE id = ?",
-                (cid, _now(), r["id"]))
-            record_change(conn, r["id"], "update", before=before, after=_read_row(conn, r["id"]),
-                          actor="code:repair-ids", verb="repair-ids")
+            patch(r["id"], {"conversation_id": cid}, actor="code:repair-ids", verb="repair-ids",
+                  conn=conn)
         repaired.append(r["id"])
     if not args.dry_run:
         conn.commit()

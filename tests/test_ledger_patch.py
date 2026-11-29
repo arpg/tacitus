@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 # preprocess.py makes its state dir at import: a sandbox first.
-os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-patch-"))
+os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-patch-")
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
@@ -329,6 +329,11 @@ def test_hold_and_unhold(led, monkeypatch, capsys):
     assert snap("response-s3") == expect(before, metadata={"hold": {**rec, "ended": NOW}})
     rc, out = cli(monkeypatch, capsys, "unhold", "--id", "response-s3")
     assert out["ended"] is False
+    put("response-s3b", type="response_needed")
+    before = snap("response-s3b")
+    rc, out = cli(monkeypatch, capsys, "unhold", "--id", "response-s3b")
+    assert rc == 0 and out["ended"] is False and snap("response-s3b") == before
+    assert not events("response-s3b"), "no hold, nothing to end"
 
 
 def test_the_archive_flag_a_close_sets(led, monkeypatch, capsys):
@@ -528,6 +533,7 @@ def test_the_mail_sync_sets_the_archive_flag_on_its_close(led, monkeypatch, caps
     monkeypatch.setattr(ledger_sync, "_message_inbox_state",
                         lambda mid, inbox, conv: (ledger_sync.ARCHIVED, mid, ""))
     monkeypatch.setattr(ledger_sync, "_moved_by_ea", lambda *a, **k: False)
+    monkeypatch.setattr(ledger_sync, "_GRAPH", type("G", (), {"throttled_calls": lambda s: 0})())
     ledger_sync.cmd_check(None)
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["closed"] == 1
@@ -566,6 +572,261 @@ def test_the_kept_mail_update(led, monkeypatch):
                                      metadata={"kept_received": NOW})
     assert snap("kept-v2") == expect(b2, notes="a date now", deadline="2026-12-12", updated_at=NOW,
                                      last_action="2026-11-20: nudged again", metadata={"kept_received": NOW})
+
+
+# ── 2. the differences meant ───────────────────────────────────────────
+
+def updates(rid: str, conn=None) -> list[dict]:
+    return events(rid, "update", conn=conn)
+
+
+def test_every_writer_that_recorded_nothing_now_records_one_update(led, monkeypatch):
+    # The mail sync, the reconcile, intake's draft-claim note, the kept update.
+    put("response-w1", type="response_needed", source_message_id="m-old")
+    put("task-w2")
+    put("response-w3", type="response_needed", conversation_id="conv-w3",
+        last_action="Draft staged in Outlook drafts awaiting send")
+    put("kept-w4", type="response_needed", conversation_id="conv-w4")
+    ledger_sync._heal_source_message_id("response-w1", "m-live")
+    ledger_sync._set_metadata("response-w1", "{}", inbox_seen=True)
+    ledger_reconcile._append_last_action("task-w2", "Reconcile: still open.")
+    ledger_reconcile._set_conversation("task-w2", "conv-w2")
+    preprocess.reconcile_draft_claims([dict(snap("response-w3"), metadata=None)], [])
+    monkeypatch.setattr(mail_privacy, "kept_row_plan", lambda *a, **k: {"create": [], "close": [], "update": [
+        ("kept-w4", {"notes": "newer", "deadline": "", "kept_received": NOW, "last_action": "nudged"})]})
+    mail_privacy.sync_kept_rows(now=_Clock.now(timezone.utc), index={"by_conv": {}}, rows=[], user=set())
+    got = {rid: [(e["actor"], e["ev"]["verb"], sorted(e["ev"].get("changed", {})) +
+                  sorted(e["ev"].get("text", {}))) for e in updates(rid)]
+           for rid in ("response-w1", "task-w2", "response-w3", "kept-w4")}
+    assert got == {
+        "response-w1": [("code:ledger_sync", "heal-id", ["source_message_id"]),
+                        ("code:ledger_sync", "mail-sync", ["meta.inbox_seen"])],
+        "task-w2": [("lane:reconcile", "reconcile", ["last_action"]),
+                    ("lane:reconcile", "reconcile-thread", ["conversation_id"])],
+        "response-w3": [("code:intake", "draft-claims", ["last_action"])],
+        "kept-w4": [("detector:kept-mail", "kept", ["meta.kept_received", "last_action", "notes"])],
+    }
+
+
+def test_a_case_writes_one_update_event_per_row_change(led):
+    c = mem()
+    put("response-w5", conn=c, type="response_needed", conversation_id="conv-w5")
+    cid = cases.ensure_case(c, "review", "A journal", title="Paper 10")
+    cases.link_row(c, "response-w5", cid, role="case", actor="owner")
+    cases._ledger_note(c, "response-w5", "2026-11-20: you said yes", actor="owner")
+    got = [(e["actor"], e["ev"]["verb"]) for e in updates("response-w5", conn=c)]
+    assert got == [("owner", "case-link"), ("owner", "case-note")]
+    link = updates("response-w5", conn=c)[0]["ev"]
+    assert link["changed"]["type"] == ["response_needed", "task"]
+    c.close()
+
+
+def test_intake_reopen_keeps_its_renew_event_and_its_other_fields_go_to_one_update(led):
+    put("response-w6", type="response_needed", status="completed", closed_at=CLOSED,
+        conversation_id="conv-w6", source_message_id="m-old", last_action="closed")
+    preprocess._reopen_mail_row_if_newer("response-w6", {"message_id": "m-new", "received": NOW},
+                                         {"description": "Needs response: again", "notes": "again"})
+    kinds = [(e["kind"], e["actor"]) for e in events("response-w6")]
+    assert kinds == [("renew", "intake"), ("update", "detector:intake")]
+    ev = updates("response-w6")[0]["ev"]
+    assert "status" not in ev.get("changed", {}) and "meta.renewed_at" not in ev.get("changed", {})
+    assert ev["changed"]["source_message_id"] == ["m-old", "m-new"]
+
+
+def test_a_metadata_merge_never_loses_another_writers_key(led):
+    """The mail sync merges into the row as it stands, not into the copy it
+    read at the start of its pass."""
+    put("response-w7", type="response_needed", metadata={"a": 1})
+    stale = json.dumps({"a": 1})
+    assert ledger.set_metadata("response-w7", reply_queue={"outcome": "drafted"})
+    ledger_sync._set_metadata("response-w7", stale, inbox_seen=True)
+    assert snap("response-w7")["metadata"] == {"a": 1, "reply_queue": {"outcome": "drafted"},
+                                               "inbox_seen": True}
+
+
+def test_the_read_and_the_write_hold_the_write_lock_together(led):
+    """A second writer cannot commit between patch's read of the row and its
+    write: it waits for the lock (here it gives up at once)."""
+    put("task-w8", metadata={"a": 1})
+    seen = {}
+
+    def during(cur):
+        other = sqlite3.connect(str(ledger.DB_PATH), timeout=0.05)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            seen["other"] = "wrote"
+        except sqlite3.OperationalError as e:
+            seen["other"] = str(e)
+        finally:
+            other.close()
+        return 2
+
+    ledger.patch("task-w8", meta={"b": during}, actor="code:test", touch=False)
+    assert seen["other"] == "database is locked"
+    assert snap("task-w8")["metadata"] == {"a": 1, "b": 2}
+    other = sqlite3.connect(str(ledger.DB_PATH), timeout=0.05)
+    other.execute("BEGIN IMMEDIATE")      # released once patch is done
+    other.rollback()
+    other.close()
+
+
+def test_the_letter_migration_reopens_through_note_reopen_with_no_demotion(led):
+    c = mem()
+    put("task-w9", conn=c, status="completed", closed_at=CLOSED, conversation_id="conv-w9",
+        last_action="2026-11-18: closure_scrubber: user_replied_outlook",
+        metadata={"closed_by": {"signal": "user_replied_outlook", "tier": "decisive", "at": CLOSED}})
+    before = snap("task-w9", c)
+    letters.apply_migration(c, _letter_plan("task-w9"), reopen=True)
+    after = snap("task-w9", c)
+    assert {k: after["metadata"].get(k) for k in ("closed_by", "reopened_at", "close_vetoes")} == \
+        {"closed_by": before["metadata"]["closed_by"], "reopened_at": NOW,
+         "close_vetoes": {"user_replied_outlook": NOW, "*": NOW}}
+    assert {k: after[k] for k in ("status", "closed_at", "updated_at")} == \
+        {"status": "open", "closed_at": None, "updated_at": NOW}
+    ev = [e for e in events("task-w9", conn=c) if e["kind"] == "reopen"
+          or e["ev"].get("verb") == "letter-migration"]
+    assert [(e["kind"], e["actor"], e["note"]) for e in ev] == \
+        [("reopen", "migration", "a letter closes on its submission, not on a reply")], \
+        "one event: the reopen records the status, closed_at and the veto"
+    assert led["demoted"] == [], "a migration is no verdict on the reply signal"
+    c.close()
+
+
+def test_a_conversation_moved_by_update_is_in_its_event_whole(led, monkeypatch, capsys):
+    other = "AAQkAGI3" + "y" * 120
+    put("task-w10", conversation_id=LONG_CONV)
+    cli(monkeypatch, capsys, "update", "--id", "task-w10", "--conversation-id", other)
+    ev = updates("task-w10")[0]["ev"]
+    assert ev["changed"]["conversation_id"] == [LONG_CONV, other]
+    assert "conversation_id" not in ev.get("text", {})
+
+
+# ── 3. patch itself ────────────────────────────────────────────────────
+
+def test_status_changed_is_called_once_for_each_status_change(led, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(ledger, "status_changed", lambda db, rid, old, new: calls.append((rid, old, new)))
+    put("task-h1")
+    put("task-h2", status="completed", closed_at=CLOSED)
+    put("task-h3", status="snoozed", snooze_until="2020-01-02")
+    cli(monkeypatch, capsys, "update", "--id", "task-h1", "--status", "snoozed", "--snooze-until", "2026-12-01")
+    cli(monkeypatch, capsys, "update", "--id", "task-h1", "--status", "snoozed")
+    cli(monkeypatch, capsys, "update", "--id", "task-h1", "--notes", "no status")
+    ledger.set_metadata("task-h1", x=1)
+    cli(monkeypatch, capsys, "update", "--id", "task-h2", "--status", "open")
+    ledger.resurrect_due_snoozed()
+    assert calls == [("task-h1", "open", "snoozed"), ("task-h2", "completed", "open"),
+                     ("task-h3", "snoozed", "open")]
+
+
+def _refused(**kw):
+    rid = kw.pop("rid", "task-x1")
+    fields = kw.pop("fields", None)
+    meta = kw.pop("meta", None)
+    with pytest.raises(ValueError):
+        ledger.patch(rid, fields, meta, actor="code:test", **kw)
+
+
+def test_patch_refuses_and_writes_nothing(led):
+    put("task-x1")
+    put("task-x2", source="plugin:tools")
+    before, before2 = snap("task-x1"), snap("task-x2")
+    _refused(fields={"id": "other"})
+    _refused(fields={"updated_at": NOW})
+    _refused(fields={"source": "plugin:tools"})
+    _refused(rid="task-x2", fields={"source": None})
+    _refused(meta={"close_claim": {"quote": "x"}})
+    _refused(meta=lambda m: {**m, "reject_claim": {"quote": "x"}})
+    _refused(fields={"status": "completed"})
+    _refused(fields={"status": "maybe"})
+    _refused(fields={"status": ""})
+    _refused(fields={"type": "chore"})
+    _refused(meta={"closes_on": "never"})
+    _refused(fields={"notes": "x"}, kind="close")
+    _refused(fields={"notes": "x"}, skip={"placement": "no such step"})
+    _refused(fields={"notes": "x"}, skip={"hold": " "})
+    _refused(meta={"thread_brief": {}}, quiet="briefs")
+    _refused(meta={"thread_brief": {}, "x": 1}, quiet="thread_brief", touch=False)
+    _refused(fields={"notes": "x"}, meta={"thread_brief": {}}, quiet="thread_brief", touch=False)
+    _refused(meta={"thread_brief": {}}, quiet="thread_brief")      # a quiet write never touches
+    assert snap("task-x1") == before and snap("task-x2") == before2
+    assert not events("task-x1") and not events("task-x2")
+    # A plugin's row keeps any type its plugin gives it; a blank source is NULL.
+    ledger.patch("task-x2", {"type": "manuscript"}, actor="code:test")
+    put("task-x3", source="")
+    ledger.patch("task-x3", {"source": None}, actor="code:test")
+    assert snap("task-x2")["type"] == "manuscript" and snap("task-x3")["source"] is None
+
+
+def test_a_quiet_refresh_records_nothing_and_any_other_write_one_event(led):
+    put("response-x4", type="response_needed")
+    ledger.set_metadata("response-x4", thread_brief={"latest": NOW})
+    ledger.set_metadata("response-x4", kept_received=NOW)
+    assert not events("response-x4")
+    ledger.set_metadata("response-x4", thread_brief={"latest": SINCE}, x=1)
+    assert len(updates("response-x4")) == 1
+
+
+def test_drop_removes_a_key_and_a_function_reads_the_current_value(led):
+    put("task-x5", notes="one", metadata={"a": 1, "b": 2})
+    res = ledger.patch("task-x5", {"notes": lambda old: f"{old} two"}, {"a": ledger.DROP, "b": lambda v: v + 1},
+                       actor="code:test", touch=False)
+    assert res["found"] and res["changed"] and res["event"]
+    after = snap("task-x5")
+    assert after["notes"] == "one two" and after["metadata"] == {"b": 3} and after["updated_at"] == SINCE
+
+
+def test_a_missing_row_or_no_change_writes_nothing_and_keeps_no_lock(led):
+    put("task-x6", notes="same")
+    assert ledger.patch("task-none", {"notes": "x"}, actor="code:test")["found"] is False
+    res = ledger.patch("task-x6", {"notes": "same"}, actor="code:test", touch=False)
+    assert res["found"] and not res["changed"] and not events("task-x6")
+    c = sqlite3.connect(str(ledger.DB_PATH))
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        assert ledger.patch("task-x6", {"notes": "x"}, actor="code:test", conn=c)["changed"]
+    finally:
+        c.rollback()
+        c.close()
+
+
+def test_a_callers_transaction_keeps_the_write_until_it_commits(led):
+    put("task-x7")
+    c = sqlite3.connect(str(ledger.DB_PATH))
+    c.execute("UPDATE ledger SET priority = 'low' WHERE id = 'task-x7'")      # the caller's own work
+    ledger.patch("task-x7", {"notes": "in the caller's transaction"}, actor="code:test", conn=c)
+    assert snap("task-x7")["notes"] == "" and not events("task-x7"), "nothing is committed yet"
+    c.rollback()
+    assert snap("task-x7")["notes"] == "" and not events("task-x7")
+    ledger.patch("task-x7", {"notes": "kept"}, actor="code:test", conn=c)       # no transaction open
+    assert c.in_transaction, "patch's transaction is the caller's to commit"
+    c.commit()
+    assert snap("task-x7")["notes"] == "kept" and len(updates("task-x7")) == 1
+    c.close()
+    auto = sqlite3.connect(str(ledger.DB_PATH), isolation_level=None)
+    ledger.patch("task-x7", {"notes": "autocommit"}, actor="code:test", conn=auto)
+    assert not auto.in_transaction and snap("task-x7")["notes"] == "autocommit"
+    auto.close()
+
+
+def test_patch_runs_no_subprocess(led, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail(f"a subprocess: {a}"))
+    monkeypatch.setattr(ledger.subprocess, "run", lambda *a, **k: pytest.fail(f"a subprocess: {a}"))
+    for n in range(5):
+        put(f"task-y{n}", status="snoozed", snooze_until="2020-01-02")
+    assert len(ledger.resurrect_due_snoozed()) == 5
+    for n in range(5):
+        ledger.set_metadata(f"task-y{n}", thread_brief={"n": n})
+        ledger_sync._set_metadata(f"task-y{n}", "{}", inbox_seen=True)
+
+
+def test_a_named_skip_keeps_todays_result_and_without_it_the_step_runs(led):
+    put("task-z1", status="snoozed", metadata={"hold": HOLD_REC})
+    put("task-z2", status="snoozed", metadata={"hold": HOLD_REC})
+    ledger.patch("task-z1", {"status": "open"}, actor="code:test", skip=ledger.SWEEP_SKIPS)
+    ledger.patch("task-z2", {"status": "open"}, actor="code:test")
+    assert snap("task-z1")["metadata"] == {"hold": HOLD_REC} and snap("task-z2")["metadata"] == {}
 
 
 if __name__ == "__main__":
