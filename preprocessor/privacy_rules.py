@@ -27,24 +27,41 @@ The level comes from matchers checked in this order:
                rule that opens mail names one person.
   topic        mail from outside the institution that the admissions
                filter scores as applicant mail: local by default.
-  engaged      the user has written in the thread, has written to the
-               sender (the engaged-person store, the style profiles, recent
-               sent mail), keeps the sender in the project store, or one of
-               the admissions filter's own exemptions fires: topic mail
-               rises to the engaged rule's level (summary, the ceiling the
-               owner chose).
+  engaged      evidence the resident cannot write: the user's own message,
+               a thread the user has sent in, an address the user has sent
+               mail to (the engaged-person store, filled from the user's
+               sent mail by an owner process), a sender or thread the user
+               moved back from the admissions folder, or one of the
+               admissions filter's exemptions read from the message itself:
+               topic mail rises to the engaged rule's level (summary, the
+               ceiling the owner chose). The project store, the style
+               profiles, the VIP file and the list settings are resident
+               space and never count. (Which addresses are the user's and
+               which domains are internal still comes from the profile,
+               user-profile.json, as everywhere else.)
   attachments  the files on topic mail stay local at every level; a
                file is read only at full.
 
-The rules live in the user's preferences store (preferences.py) under the
-scope `privacy`, in plain sentences. The built-in rules are seeded there
-on first use, so `preferences.py list --scope privacy` shows them and
-`retire --id <id>` withdraws one (the keep-list rule follows the private
-config and cannot be retired). A rule the user adds outranks them:
+The rules are a policy, so they live with the owner, beside the keep list:
+`privacy-rules.json` in the owner-private directory (STORE_FILE), read and
+written only by an owner process. The built-in rules are seeded there, so
+`preferences.py list --scope privacy` shows them and `retire --id <id>`
+withdraws one (the keep-list rule follows the private config and cannot
+be retired). A rule the user adds outranks them:
 
     preferences.py add --kind instruction --scope privacy \\
         --text "Treat Pat Doe as a normal correspondent." \\
         --quote "<the user's words>" --match person:pat@example.org --level full
+
+In an owner process (the owner's own shell) that writes the owner store at
+once. In any other process (a chat turn, a scheduled run, a plugin) the
+change is staged (owner_staged.py) and the bot applies it after the turn
+only when the quoted words are the user's own words in that turn's
+message. The first owner read adopts the privacy rules the preferences
+store held before (adopt()); from then on a privacy rule in the
+preferences store does nothing. A copy for display (VIEW_FILE, in the EA
+tree's state folder) is rewritten by the owner after every change and
+kept in step after chat turns; no decision reads it in an owner process.
 
 The level is decided again at each read from the facts the extraction
 stored (keep_facts on the record), the rules and the engagement now, so a
@@ -54,12 +71,14 @@ reply the user sends today lifts the applicant's earlier mail too.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import sys
 import time
-from datetime import date
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -94,6 +113,11 @@ DEFAULT_IDS = tuple(d["id"] for d in DEFAULTS)
 # the config changes it.
 FIXED_IDS = ("privacy-keep-list",)
 
+# The rules in force: owner-private, beside remote-llm.json.
+STORE_FILE = "privacy-rules.json"
+STORE_LOCK = ".privacy-rules.lock"
+# The owner's copy for display in resident space (state/); never a source.
+VIEW_FILE = "privacy-rules-view.json"
 ENGAGED_FILE = "engaged.json"
 ENGAGED_CAP = 5000
 CTX_TTL_S = 120.0
@@ -234,9 +258,28 @@ def rule_privacy(rule: dict) -> dict | None:
 
 
 def prefs_path() -> Path:
-    """The preferences store as the EA_DIR of this call names it."""
+    """The preferences store as the EA_DIR of this call names it: where the
+    privacy rules lived before the owner store (adopt() reads it once)."""
     ea = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
     return ea / "config" / "preferences.json"
+
+
+def view_path() -> Path:
+    """The owner's copy of the rules for display, in the EA tree's state."""
+    ea = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
+    return ea / "state" / VIEW_FILE
+
+
+def store_path() -> Path:
+    """The rules in force: owner-private, beside the keep list."""
+    import owner_trust
+    return owner_trust.private_dir() / STORE_FILE
+
+
+def owner() -> bool:
+    """True in an owner process: the only kind that reads the rules in
+    force or changes them."""
+    return bool(remote_llm._owner())
 
 
 def _prefs():
@@ -251,12 +294,199 @@ def _is_privacy(rule: dict) -> bool:
     return SCOPE in [str(s).strip().lower() for s in rule.get("scopes") or []]
 
 
+def _shape(raw) -> dict | None:
+    """A store read from a file: {"version", "rules": [...], ...}, or None
+    when it is not one."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("rules"), list):
+        return None
+    return {**raw, "rules": [r for r in raw["rules"] if isinstance(r, dict)]}
+
+
+class StoreError(RuntimeError):
+    """The owner store exists and cannot be read."""
+
+
+def read_store() -> dict | None:
+    """The owner store, or None when there is none yet. Owner process only;
+    StoreError when the file fails the owner checks or is not a store."""
+    if not owner():
+        raise PermissionError("the privacy rules in force are read only by an owner process")
+    import owner_trust
+    try:
+        raw = json.loads(owner_trust.read_owner_file(store_path()))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, owner_trust.OwnerTrustError) as e:
+        raise StoreError(f"{store_path()} is unreadable: {str(e)[:160]}") from None
+    data = _shape(raw)
+    if data is None:
+        raise StoreError(f"{store_path()} holds no rules list")
+    return data
+
+
+def _write_store(data: dict) -> None:
+    import owner_trust
+    doc = {"_doc": "The keep rules in force (privacy_rules.py). Change them in chat, or as the owner with "
+                   "preferences.py add|retire --scope privacy; a privacy rule in the preferences store does "
+                   "nothing.",
+           **{k: v for k, v in data.items() if not str(k).startswith("_")}}
+    doc.setdefault("version", 1)
+    owner_trust.write_owner_file(store_path(), (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode(),
+                                 mode=0o600)
+
+
+@contextmanager
+def _store_lock():
+    """One writer of the owner store at a time, across processes."""
+    import owner_trust
+    d = owner_trust.private_dir()
+    owner_trust.check_owner_dir(d)
+    fd = os.open(str(d / STORE_LOCK), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def adopt() -> dict:
+    """Make the owner store from the privacy rules the preferences store
+    holds now (its privacy-scoped rules, active and retired, as they are),
+    with any missing built-in rule seeded, so the rules in force on the day
+    of the move stay in force. Owner process, under the store lock; the
+    store is made once, and a privacy rule in the preferences store does
+    nothing after that."""
+    try:
+        legacy = _prefs().load(prefs_path())
+    except Exception as e:
+        print(f"privacy_rules: the preferences store is unreadable, the built-in rules are adopted: "
+              f"{str(e)[:120]}", file=sys.stderr)
+        legacy = {"rules": []}
+    rules = [json.loads(json.dumps(r)) for r in legacy.get("rules") or []
+             if isinstance(r, dict) and _is_privacy(r)]
+    data = {"version": 1, "rules": rules,
+            "adopted": {"at": _now_iso(), "from": "preferences.json", "rules": len(rules)}}
+    seed(data)
+    _write_store(data)
+    write_view(data)
+    return data
+
+
+def _owner_data() -> dict:
+    """The owner store, adopted on the first read. A store that cannot be
+    read gives the built-in rules alone: the strictest the code holds."""
+    try:
+        data = read_store()
+        if data is not None:
+            return data
+        with _store_lock():
+            data = read_store()
+            return data if data is not None else adopt()
+    except Exception as e:
+        print(f"privacy_rules: the rules in force are unreadable, the built-in rules apply: {str(e)[:160]}",
+              file=sys.stderr)
+        return {"rules": []}
+
+
+def _view_data() -> dict:
+    """The owner's copy for display (any other process); empty when there
+    is none yet (the built-in rules then apply as code holds them)."""
+    try:
+        import resident_io
+        text = resident_io.read_text(view_path())
+        data = _shape(json.loads(text)) if text else None
+    except Exception:
+        data = None
+    return data or {"rules": []}
+
+
+def rules_data() -> dict:
+    """The privacy rules: the owner store in an owner process (the rules in
+    force), the owner's copy for display in any other. A process other than
+    the owner's decides nothing a hosted model sees: the mediator and the
+    owner's mail tick make every such decision."""
+    return _owner_data() if owner() else _view_data()
+
+
+def change(mutator):
+    """Change the rules in force: `mutator(data)` edits the owner store in
+    place; its return value comes back. Owner process only (PermissionError
+    elsewhere): a resident process stages the change (owner_staged.py)."""
+    if not owner():
+        raise PermissionError("a privacy rule changes only in the owner's process; it is staged "
+                              "and applied after the turn when the words are the user's")
+    with _store_lock():
+        data = read_store()
+        if data is None:
+            data = adopt()
+        result = mutator(data)
+        _write_store(data)
+    write_view(data)
+    reset()
+    return result
+
+
+def _view_text(data: dict) -> str:
+    doc = {"_doc": "A copy of your privacy rules, for display. The rules in force are in the owner's "
+                   "private settings; a change to this file does nothing and is overwritten.",
+           "version": 1, "rules": [r for r in data.get("rules") or [] if isinstance(r, dict)]}
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def write_view(data: dict, path: Path | None = None) -> bool:
+    """Write the copy for display (owner process, with the resident's
+    access) at `path`, else view_path(). Never raises."""
+    try:
+        import resident_io
+        return resident_io.replace_text(path or view_path(), _view_text(data))
+    except Exception as e:
+        print(f"privacy_rules: the copy for display was not written: {str(e)[:120]}", file=sys.stderr)
+        return False
+
+
+def sync_view() -> bool:
+    """Rewrite the copy for display when it differs from the rules in force
+    (owner process; a no-op elsewhere). True when it was rewritten."""
+    if not owner():
+        return False
+    try:
+        data = read_store()
+    except Exception:
+        return False
+    if data is None:
+        return False
+    try:
+        import resident_io
+        if resident_io.read_text(view_path()) == _view_text(data):
+            return False
+    except Exception:
+        pass
+    return write_view(data)
+
+
+def is_rule_id(rule_id: str, data: dict | None = None) -> bool:
+    """Whether `rule_id` names a privacy rule: a built-in one, or one in the
+    rules (`data`, else rules_data())."""
+    rid = str(rule_id or "").strip()
+    if not rid:
+        return False
+    if rid in DEFAULT_IDS:
+        return True
+    data = data if data is not None else rules_data()
+    return any(r.get("id") == rid for r in data.get("rules") or [] if isinstance(r, dict))
+
+
 def effective(data: dict | None = None) -> list[dict]:
     """The rules in force, in the order they are checked: the user's own
     (newest first), then the built-in ones that are not retired. A
     built-in rule missing from the store applies as code holds it. Each
     row: {"id", "match", "level", "value"?, "text", "source", "builtin"}."""
-    data = data if data is not None else _prefs().load(prefs_path())
+    data = data if data is not None else rules_data()
     rules = [r for r in data.get("rules") or [] if isinstance(r, dict)]
     by_id = {r.get("id"): r for r in rules}
     own = []
@@ -280,14 +510,14 @@ def effective(data: dict | None = None) -> list[dict]:
 
 def unreadable(data: dict | None = None) -> list[str]:
     """Ids of active privacy rules whose matcher the code cannot read."""
-    data = data if data is not None else _prefs().load(prefs_path())
+    data = data if data is not None else rules_data()
     return [r.get("id") or "?" for r in data.get("rules") or []
             if isinstance(r, dict) and _is_privacy(r) and r.get("status", "active") == "active"
             and r.get("id") not in DEFAULT_IDS and rule_privacy(r) is None]
 
 
 def seed(data: dict) -> list[str]:
-    """Add the built-in rules the store lacks (an edit of `update`);
+    """Add the built-in rules the store lacks (an edit of `change`);
     returns their ids. A retired one is not brought back."""
     have = {r.get("id") for r in data.get("rules") or [] if isinstance(r, dict)}
     added = []
@@ -303,19 +533,19 @@ def seed(data: dict) -> list[str]:
 
 
 def ensure_seeded(path: Path | None = None) -> list[str] | None:
-    """Seed the built-in rules into the store when any is missing; the ids
-    added, or None when the store could not be written. Never raises: the
-    rules apply from code either way."""
-    prefs = _prefs()
-    path = path or prefs_path()
+    """Seed the built-in rules into the owner store when any is missing
+    (adopting the store first when there is none); the ids added, or None
+    when the store could not be written. Outside an owner process there is
+    nothing to seed ([]). Never raises: the rules apply from code either
+    way. `path` is not read; it is kept for older callers."""
+    if not owner():
+        return []
     try:
-        data = prefs.load(path)
+        data = _owner_data()
         have = {r.get("id") for r in data.get("rules") or [] if isinstance(r, dict)}
         if all(i in have for i in DEFAULT_IDS):
             return []
-        added = prefs.update(seed, path) or []
-        reset()
-        return added
+        return change(seed) or []
     except Exception as e:
         print(f"privacy_rules: the built-in rules were not seeded: {str(e)[:120]}", file=sys.stderr)
         return None
@@ -398,58 +628,42 @@ def _own_convs() -> set[str]:
         return set()
 
 
-def _project_people() -> set[str]:
-    try:
-        import ledger
-        import project_store
-        con = ledger.guarded_connect(project_store.DB_PATH, read_only=True)
-        try:
-            return {str(r[0]).strip().lower() for r in con.execute("SELECT email FROM people") if r[0]}
-        finally:
-            con.close()
-    except Exception:
-        return set()
+# Exemptions of the admissions filter that say nothing about engagement:
+# the filter reads them from the profile, which is resident space.
+NOT_ENGAGED = ("no sender", "internal sender", "from the user")
 
 
 def _admissions_context(user: set[str], known: set[str], convs: set[str]) -> dict:
-    """The admissions filter's own context (its exemptions): the full one
-    in an owner process, a minimal one elsewhere."""
+    """The admissions filter's context for a keep decision: only evidence
+    the resident cannot write. `known` is the engaged-person store (the
+    addresses the user sent mail to), `convs` the threads the user sent in
+    (both owner-private, filled from the user's own mail), and in an owner
+    process the senders and threads the user moved back out of the
+    admissions folder (the filter's owner-private state). The style
+    profiles, the VIP file, the project store and the list settings sit in
+    resident space, where a resident turn could add an applicant, so they
+    never lift a level here (the filter's own sweep still reads them to
+    decide what leaves the inbox)."""
     base = {"user": set(user), "known_addrs": set(known), "known_names": set(), "sent_convs": set(convs),
             "vips": set(), "lists": None, "allowed_senders": set(), "allowed_convs": set()}
     if not remote_llm._owner():
         return base
     try:
         import admissions_filter as af
-        lists = None
-        try:
-            import list_digest
-            lists = list_digest.load_config().get("lists") or None
-        except Exception:
-            lists = None
         state = af.load_state()
-        if Path(af.STYLE_DB).exists():
-            full = af.build_context(sent=None, lists=lists, state=state)
-        else:
-            # No style profiles yet (a new install): the rest of the
-            # filter's context, with no line about the missing store.
-            full = {**base, "vips": af._vips(), "lists": lists,
-                    "allowed_senders": {a.lower() for a in state.get("allowed_senders") or []},
-                    "allowed_convs": set(state.get("allowed_conversations") or [])}
-        full["user"] |= base["user"]
-        full["known_addrs"] |= base["known_addrs"]
-        full["sent_convs"] |= base["sent_convs"]
-        return full
+        base["allowed_senders"] = {str(a).lower() for a in state.get("allowed_senders") or []}
+        base["allowed_convs"] = {str(c) for c in state.get("allowed_conversations") or []}
     except Exception as e:
         print(f"privacy_rules: the admissions context is partial: {str(e)[:120]}", file=sys.stderr)
-        return base
+    return base
 
 
 def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: list[dict] | None = None,
-                  own_convs=None, engaged=None, people=None, user=None, af_ctx: dict | None = None) -> dict:
+                  own_convs=None, engaged=None, user=None, af_ctx: dict | None = None) -> dict:
     """Everything a decision reads besides the message. Each part can be
-    given (a test); the rest is read: the rules from the store, the
-    user's threads from the tick state, the engaged store, the project
-    store's people and the admissions filter's context."""
+    given (a test); the rest is read: the rules in force, the user's
+    threads from the tick state, the engaged store and the admissions
+    filter's owner-private context."""
     cfg = cfg if cfg is not None else remote_llm.config()
     if rules is None:
         try:
@@ -458,15 +672,14 @@ def build_context(cfg: dict | None = None, *, data: dict | None = None, rules: l
             print(f"privacy_rules: the store is unreadable, the built-in rules apply: {str(e)[:120]}",
                   file=sys.stderr)
             rules = effective({"rules": []})
-    owner = remote_llm._owner()
-    own_convs = set(own_convs) if own_convs is not None else (_own_convs() if owner else set())
-    engaged = {str(a).lower() for a in (engaged if engaged is not None else (load_engaged() if owner else {}))}
-    people = {str(a).lower() for a in (people if people is not None else (_project_people() if owner else set()))}
+    is_owner = remote_llm._owner()
+    own_convs = set(own_convs) if own_convs is not None else (_own_convs() if is_owner else set())
+    engaged = {str(a).lower() for a in (engaged if engaged is not None else (load_engaged() if is_owner else {}))}
     user = set(user) if user is not None else _user_addresses()
     if af_ctx is None:
-        af_ctx = _admissions_context(user, engaged | people, own_convs)
+        af_ctx = _admissions_context(user, engaged, own_convs)
     return {"cfg": cfg, "keep": remote_llm.keep_list(cfg), "rules": rules, "own_convs": own_convs,
-            "engaged": engaged, "people": people, "user": user, "af": af_ctx}
+            "engaged": engaged, "user": user, "af": af_ctx}
 
 
 def context(*, refresh: bool = False) -> dict:
@@ -548,13 +761,14 @@ def message_facts(msg: dict, body: str, cfg: dict | None = None, *, own: bool = 
                 why = af.exclusion(msg, ctx["af"]) if ctx.get("af") else ""
             except Exception:
                 why = ""
-        facts["exempt"] = why
+        facts["exempt"] = "" if why in NOT_ENGAGED else why
     return facts
 
 
 def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", own: bool = False,
                    ctx: dict) -> str:
-    """Why the user is engaged with this sender or thread, or ''."""
+    """Why the user is engaged with this sender or thread, or ''. Each
+    reason is evidence the resident cannot write (_admissions_context)."""
     if own:
         return "the user's own message"
     if facts.get("exempt"):
@@ -564,15 +778,13 @@ def engaged_reason(facts: dict, *, sender: str, name: str = "", conv: str = "", 
         return "the user wrote in this thread"
     if s and s in ctx.get("engaged", ()):
         return "the user has written to them"
-    if s and s in ctx.get("people", ()):
-        return "a person in the user's projects"
     af_ctx = ctx.get("af")
     if s and af_ctx:
         try:
             import admissions_filter as af
             why = af.exclusion({"from": {"emailAddress": {"address": s, "name": name or ""}},
                                 "conversationId": conv or ""}, af_ctx)
-            if why and why not in ("no sender", "internal sender", "from the user"):
+            if why and why not in NOT_ENGAGED:
                 return why
         except Exception:
             pass

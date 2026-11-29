@@ -25,9 +25,11 @@ or taken), 3 a short summary made on the user's machine (the default).
 Record it as for any question: `onboarding.py answer --id applicant-mail
 --text "<their words>"`. A number or the words work ("3", "a summary is
 fine"); an answer that names no level is refused, so ask again. The
-rule's text is a plain sentence for that level, and the rule replaces
-the built-in `privacy-engaged-applicants` level (docs/remote-llm.md,
-"Keep from frontier models").
+answer is a privacy rule, so it answers "staged": the bot saves it after
+the turn only when `--text` is the user's whole answer as typed, and
+says so under the reply. The rule's text is a plain sentence for that
+level, and the rule replaces the built-in `privacy-engaged-applicants`
+level (docs/remote-llm.md, "Keep from frontier models").
 
 **How it is asked.**
 - A chat mode (assistant, collaborator): the preprocessor runs `onboarding.py next` for the

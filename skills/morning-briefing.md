@@ -457,7 +457,8 @@ If `pending_rsvps` in the briefing JSON has entries:
 - Rows that look done: `python3 /home/ea-bot/ea-system/preprocessor/ledger.py propose --id <id> --why "<evidence>"`
   (CLAUDE.md rule 8). The user's word (`close --user-said`) is a proposal in
   this run too: no message of his is here to check it against.
-- Update `autonomy-tiers.json` if user promoted anything in chat
+- Change no tier: a promotion the user asked for in chat is made in that
+  chat turn (`autonomy_tiers.py promote`), on the user's own words
 - Update `scheduling-preferences.json` if user marked someone as VIP
 
 ### 9a. First week: one question a day

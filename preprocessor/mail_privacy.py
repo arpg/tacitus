@@ -923,14 +923,17 @@ def _note_own_sends(st: dict, msgs: list[dict], user: set[str], *, graph,
     st["own_sent"] = {c: t for c, t in sent.items() if str(t) >= cutoff}
 
 
-ENGAGED_BOOTSTRAP = timedelta(days=30)
+ENGAGED_BOOTSTRAP = timedelta(days=365)
 
 
 def _note_engaged(st: dict, msgs: list[dict], user: set[str], *, graph, now: datetime) -> int:
     """The people the user writes to, into the engaged-person store
     (privacy_rules.note_engaged): a new thread from an applicant the user
-    has answered starts at the engaged level. The first tick after an
-    upgrade reads a month of Sent Items to start the store."""
+    has answered starts at the engaged level. The store is the one record
+    of whom the user wrote to that counts for a keep level (the style
+    profiles are resident space), so the first tick after an upgrade reads
+    a year of Sent Items to start it, once; a store started from a shorter
+    read is read back to the year once too (`engaged_days`)."""
     sent: dict[str, str] = {}
 
     def take(m):
@@ -939,11 +942,12 @@ def _note_engaged(st: dict, msgs: list[dict], user: set[str], *, graph, now: dat
             if a not in user and at > sent.get(a, ""):
                 sent[a] = at
 
-    if not st.get("engaged_seeded"):
+    if not st.get("engaged_seeded") or int(st.get("engaged_days") or 0) < ENGAGED_BOOTSTRAP.days:
         try:
             for m in _sent_since(graph, now - ENGAGED_BOOTSTRAP):
                 take(m)
-            st["engaged_seeded"] = _iso(now)
+            st["engaged_seeded"] = st.get("engaged_seeded") or _iso(now)
+            st["engaged_days"] = ENGAGED_BOOTSTRAP.days
         except Exception as e:
             print(f"mail_privacy: sent items unreadable for the engaged store: {str(e)[:120]}",
                   file=sys.stderr)
@@ -973,8 +977,9 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
             _note_own_sends(st, msgs, user, graph=graph, now=now)
             engaged = _note_engaged(st, msgs, user, graph=graph, now=now)
             if not st.get("privacy_seeded") and privacy_rules.ensure_seeded() is not None:
-                # The built-in keep rules, seeded once into the user's
-                # store, where `preferences.py list --scope privacy` shows them.
+                # The built-in keep rules, seeded once into the owner's
+                # privacy store, where `preferences.py list --scope privacy`
+                # shows them.
                 st["privacy_seeded"] = _iso(now)
             counts = run_pass(msgs, graph=graph, cfg=cfg, state=st, cap=TICK_CAP,
                               user=user, chat=chat)

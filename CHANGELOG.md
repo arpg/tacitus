@@ -15,6 +15,21 @@ repository that preceded it.
   of yours to check, "you said it's done" becomes a "looks done" item.
   A send closes only the items Tacitus recorded for that draft when it
   was made; anything else it might have finished waits for your OK.
+- **Your privacy rules and autonomy tiers change only on your own words.**
+  When you tell Tacitus in chat to keep someone's mail away from hosted
+  models, to stop keeping it, or to just do a kind of task, the change is
+  saved when that turn ends, and a line under the reply says what was
+  saved, or why not and how to say it again. It is saved only when the
+  words it quotes are in the message you typed and name the person, the
+  mail or the task, so a mail, a page or a scheduled run cannot change
+  them. The rules now live in your private settings, beside the keep
+  list; the ones you had are carried over as they were, and the copies
+  in `~/.ea/config` are only copies that Tacitus keeps in step. To stop
+  archived mail from closing items, say so in chat. Applicant mail is
+  read as a summary once you have written to the person, written in the
+  thread or moved their mail back to the inbox yourself; being in a
+  project, in the style profiles or on the VIP list no longer counts.
+
 - **Not done means "still open, not now".** Not done on something that
   looks done, or on something Tacitus closed, keeps it open and takes it
   off Left for you at once. It waits in "Open, not now" at the foot of

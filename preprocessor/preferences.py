@@ -48,8 +48,17 @@ Usage:
         name:<first and last name>, domain:<domain>, topic or engaged;
         --level local, facts, summary or full)
     preferences.py calibrate --scope newsletters:rio-bulletin --note "..." [--date D]
-    preferences.py retire --id ID [--note "..."]
+    preferences.py retire --id ID [--note "..."] [--quote "<the user's words>"]
     preferences.py show --id ID
+
+Privacy rules (scope `privacy`) are a policy, not a preference: they live in
+the owner-private store (privacy_rules.py), never in this file. In the
+owner's own process `add` and `retire` change that store at once. In any
+other process (a chat turn, a scheduled run, a plugin) they check the rule
+and stage it (owner_staged.py): the bot applies it after the turn only when
+--quote holds the user's own words from that turn's message, so `retire` of
+a privacy rule needs --quote too. `list`, `show` and `digest` show the
+privacy rules from that store (the owner's copy outside an owner process).
 """
 from __future__ import annotations
 
@@ -76,9 +85,12 @@ PREFS_FILE = EA_DIR / "config" / "preferences.json"
 # outside the sandbox, when the words it quotes are the user's.
 STAGED_FILE = EA_DIR / "state" / "preferences-staged.jsonl"
 REFUSED_FILE = EA_DIR / "state" / "preferences-staged-refused.jsonl"
+# A tier promotion and a privacy rule are not among them: the owner's
+# process applies those (owner_staged.py), never this replay, which runs as
+# the resident.
 STAGED_VERBS = {"preferences": ("add", "calibrate", "retire"), "onboarding": ("answer", "skip", "stop"),
                 "site_tools": ("pull", "commit", "revert"),
-                "autonomy": ("promote",), "doc_review": ("open", "update", "reply", "resolve")}
+                "doc_review": ("open", "update", "reply", "resolve")}
 _APPLYING = False
 
 KINDS = ("instruction", "prefer", "avoid", "fact")
@@ -298,7 +310,7 @@ def privacy_matcher(match: str = "", level: str = "", text: str = "") -> dict:
 
 def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
              date_str: str = "", source: str = "edit", rule_id: str = "",
-             match: str = "", level: str = "") -> dict:
+             match: str = "", level: str = "", taken=()) -> dict:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}, got {kind!r}")
     if source not in SOURCES:
@@ -317,7 +329,7 @@ def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
         priv = privacy_matcher(match, level, text)
     elif match or level:
         raise ValueError("--match and --level belong to a privacy rule (--scope privacy)")
-    ids = {r.get("id") for r in data["rules"]}
+    ids = {r.get("id") for r in data["rules"]} | set(taken)
     rid = _unique_id(rule_id.strip() or _slug(text), ids)
     rule = {
         "id": rid,
@@ -497,11 +509,12 @@ def _cmd_render(args) -> int:
 
 
 def _cmd_list(args) -> int:
-    if any(scope_matches(s, "privacy") or scope_matches("privacy", s) for s in _norm_scopes(args.scope)):
+    privacy = any(scope_matches(s, "privacy") or scope_matches("privacy", s) for s in _norm_scopes(args.scope))
+    if privacy:
         # The built-in keep rules, seeded on first sight so the user sees
         # (and can retire) what the code applies.
-        _privacy_rules().ensure_seeded(PREFS_FILE)
-    data = load()
+        _privacy_rules().ensure_seeded()
+    data = with_privacy(load(), defaults=privacy)
     rules = data["rules"]
     if args.scope:
         rules = [r for r in rules if _applies(r.get("scopes"), _norm_scopes(args.scope))]
@@ -557,10 +570,13 @@ def _option(argv: list, name: str) -> str:
 
 def claimed_words(tool: str, argv: list) -> str | None:
     """The user's words a staged write claims (`add --quote`, `answer
-    --text`), '' when such a write claims none, None when the write needs
-    none (a calibration, a retirement, a skip)."""
+    --text`, the retirement of a privacy rule or a tier promotion
+    `--quote`), '' when such a write claims none, None when the write needs
+    none (a calibration, the retirement of another rule, a skip)."""
     verb = argv[0] if argv else ""
     if (tool, verb) in (("preferences", "add"), ("autonomy", "promote")):
+        return _option(argv, "--quote")
+    if (tool, verb) == ("preferences", "retire") and is_privacy_id(_option(argv, "--id")):
         return _option(argv, "--quote")
     if tool == "onboarding" and verb == "answer":
         return _option(argv, "--text")
@@ -590,7 +606,7 @@ def _recorded_output(text: str) -> str:
 
 def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=None) -> dict:
     """Replay the staged writes (STAGED_FILE, then emptied) outside the
-    sandbox. A rule, an onboarding answer or a tier promotion is applied only when the words
+    sandbox. A rule or an onboarding answer is applied only when the words
     it quotes are in `user_text`, the message the user sent this turn: a
     rule lifted from a mail body quotes nothing the user said. Every other
     record (a calibration, a retirement) is applied as it is. A refused
@@ -611,8 +627,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
         return {"applied": [], "refused": []}
     runners = {"preferences": run_preferences or main,
                "onboarding": run_onboarding or _onboarding_main,
-               "autonomy": _autonomy_main, "doc_review": _doc_review_main,
-               "site_tools": _site_tools_main}
+               "doc_review": _doc_review_main, "site_tools": _site_tools_main}
     out = {"applied": [], "refused": []}
 
     def refuse(rec, why):
@@ -669,14 +684,6 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
     return out
 
 
-def _autonomy_main(argv) -> int:
-    try:
-        import autonomy_tiers
-    except ModuleNotFoundError:
-        from preprocessor import autonomy_tiers
-    return autonomy_tiers.main(argv)
-
-
 def _site_tools_main(argv) -> int:
     try:
         import site_tools
@@ -710,13 +717,55 @@ def _cmd_apply_staged(args) -> int:
     return 0
 
 
-def _cmd_add(args) -> int:
+def _owner_staged():
     try:
-        rule = update(lambda d: add_rule(
-            d, kind=args.kind, scopes=args.scope, text=args.text,
-            quote=args.quote or "", date_str=args.date or "",
-            source=args.source, rule_id=args.id or "",
-            match=args.match or "", level=args.level or ""))
+        import owner_staged
+    except ModuleNotFoundError:
+        from preprocessor import owner_staged
+    return owner_staged
+
+
+def is_privacy_id(rule_id: str) -> bool:
+    """Whether `rule_id` names a privacy rule: a built-in one, one in the
+    privacy store (the owner's copy outside an owner process), or a privacy
+    rule this file held before the store."""
+    pr = _privacy_rules()
+    if pr.is_rule_id(rule_id):
+        return True
+    return any(r.get("id") == rule_id and pr._is_privacy(r) for r in load()["rules"])
+
+
+def _stage_privacy(argv: list) -> int:
+    """A privacy change from a process other than the owner's: staged for
+    the owner's process, which applies it after the turn on the user's
+    words."""
+    rec = _owner_staged().stage("preferences", argv)
+    print(json.dumps({"status": "staged", "file": str(_owner_staged().STAGED_FILE), "run_id": rec["run_id"],
+                      "note": "a privacy rule changes only on the user's own words: it is applied after "
+                              "this turn when --quote holds the user's words from this message"}))
+    return 0
+
+
+def _cmd_add(args, argv: list | None = None) -> int:
+    pr = _privacy_rules()
+
+    def make(d, taken=()):
+        return add_rule(d, kind=args.kind, scopes=args.scope, text=args.text,
+                        quote=args.quote or "", date_str=args.date or "",
+                        source=args.source, rule_id=args.id or "",
+                        match=args.match or "", level=args.level or "", taken=taken)
+    try:
+        if "privacy" in _norm_scopes(args.scope):
+            make({"rules": []})          # the rule checked before it goes anywhere
+            if not pr.owner():
+                if not " ".join((args.quote or "").split()):
+                    raise ValueError("a privacy rule needs --quote: the user's own words")
+                return _stage_privacy(argv or [])
+            taken = {r.get("id") for r in load()["rules"]}
+            rule = pr.change(lambda d: make(d, taken))
+            print(json.dumps({"added": rule, "file": str(pr.store_path())}, ensure_ascii=False))
+            return 0
+        rule = update(make)
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
         return 2
@@ -735,14 +784,42 @@ def _cmd_calibrate(args) -> int:
     return 0
 
 
-def _cmd_retire(args) -> int:
+def _cmd_retire(args, argv: list | None = None) -> int:
+    pr = _privacy_rules()
     try:
-        rule = update(lambda d: retire_rule(d, args.id, args.note or ""))
+        if is_privacy_id(args.id):
+            if args.id in pr.FIXED_IDS:
+                retire_rule({"rules": []}, args.id)       # the keep list's refusal
+            if not pr.owner():
+                if not " ".join((args.quote or "").split()):
+                    raise ValueError("a privacy rule is withdrawn only on the user's own words: "
+                                     "add --quote \"<their words>\"")
+                return _stage_privacy(argv or [])
+            rule = pr.change(lambda d: retire_rule(d, args.id, args.note or ""))
+        else:
+            rule = update(lambda d: retire_rule(d, args.id, args.note or ""))
     except (KeyError, ValueError) as e:
         print(json.dumps({"error": str(e)}))
         return 2
     print(json.dumps({"retired": rule}, ensure_ascii=False))
     return 0
+
+
+def with_privacy(data: dict, defaults: bool = False) -> dict:
+    """The store with its privacy rules replaced by the privacy store's
+    (the owner's copy outside an owner process): a privacy rule left in
+    this file does nothing, so no listing shows it. With `defaults`, a
+    built-in rule the copy lacks is shown as code applies it."""
+    pr = _privacy_rules()
+    try:
+        priv = {"rules": [r for r in pr.rules_data().get("rules") or [] if isinstance(r, dict)]}
+    except Exception as e:
+        print(f"preferences: the privacy rules are unreadable: {str(e)[:120]}", file=sys.stderr)
+        priv = {"rules": []}
+    if defaults:
+        pr.seed(priv)
+    rules = [r for r in data.get("rules") or [] if not pr._is_privacy(r)]
+    return {**data, "rules": rules + priv["rules"]}
 
 
 def _owner_state_dir() -> Path:
@@ -879,7 +956,7 @@ def render_digest(report: dict) -> str:
 
 
 def _cmd_digest(args) -> int:
-    data = load()
+    data = with_privacy(load())
     seen = read_digest_cursor()
     report, new_seen = digest(data, seen)
     if args.json:
@@ -892,7 +969,7 @@ def _cmd_digest(args) -> int:
 
 
 def _cmd_show(args) -> int:
-    for r in load()["rules"]:
+    for r in with_privacy(load())["rules"]:
         if r.get("id") == args.id:
             print(json.dumps(r, indent=2, ensure_ascii=False))
             return 0
@@ -928,6 +1005,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("retire", help="retire a rule (kept for the record)", allow_abbrev=False)
     p.add_argument("--id", required=True)
     p.add_argument("--note")
+    p.add_argument("--quote", help="the user's exact words; required to withdraw a privacy rule")
     p = sub.add_parser("show", allow_abbrev=False)
     p.add_argument("--id", required=True)
     p = sub.add_parser("digest", help="rules added/retired since the last digest", allow_abbrev=False)
@@ -944,6 +1022,8 @@ def main(argv=None) -> int:
                "show": _cmd_show, "digest": _cmd_digest,
                "apply-staged": _cmd_apply_staged}[args.cmd]
     try:
+        if args.cmd in ("add", "retire"):
+            return handler(args, argv)
         return handler(args)
     except OSError as e:
         # The sandbox of a Codex turn holds no config folder: the write

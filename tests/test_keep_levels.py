@@ -102,14 +102,15 @@ def _extract(msg, body, result=RECORD, own=False):
 
 
 def _rules(*rows):
-    """A preferences store holding these rules (with the built-ins seeded)."""
+    """The owner's privacy store holding these rules (with the built-ins
+    seeded): the rules in force."""
     data = {"version": 1, "rules": [], "calibration": []}
     pr.seed(data)
     for r in rows:
         prefs.add_rule(data, kind="instruction", scopes=["privacy"], text=r["text"], quote=r.get("quote", "x"),
                        source="chat", match=r.get("match", ""), level=r.get("level", ""),
                        date_str=r.get("date", "2026-11-01"))
-    prefs.save(data)
+    pr.change(lambda d: d.update(rules=data["rules"]))
     pr.reset()
     return data
 
@@ -159,8 +160,7 @@ def test_is_hosted_is_a_class_check():
 
 def _decide(facts, sender=APPLICANT, conv="c1", own=False, **ctx_over):
     ctx = pr.build_context(rl.config(), data=ctx_over.pop("data", None), own_convs=ctx_over.pop("own_convs", ()),
-                           engaged=ctx_over.pop("engaged", ()), people=ctx_over.pop("people", ()), user={ME},
-                           af_ctx=ctx_over.pop("af_ctx", None))
+                           engaged=ctx_over.pop("engaged", ()), user={ME}, af_ctx=ctx_over.pop("af_ctx", None))
     return pr.decide(facts, sender=sender, name=facts.get("name", ""), conv=conv, own=own, ctx=ctx)
 
 
@@ -171,9 +171,9 @@ def test_each_matcher_and_the_order(env):
     d = _decide(applicant)
     assert (d["level"], d["reason"], d["rule"]) == ("local", "admissions", "privacy-applicant-mail")
     assert d["files_kept"]
-    # engaged: the user wrote in the thread, to the person, keeps them in a
-    # project, or an admissions exemption fired: summary, the ceiling
-    for kw in ({"own_convs": {"c1"}}, {"engaged": {APPLICANT}}, {"people": {APPLICANT}}):
+    # engaged: the user wrote in the thread or to the person, or an
+    # admissions exemption fired: summary, the ceiling
+    for kw in ({"own_convs": {"c1"}}, {"engaged": {APPLICANT}}):
         d = _decide(applicant, **kw)
         assert (d["level"], d["rule"]) == ("summary", "privacy-engaged-applicants"), kw
         assert d["files_kept"] and d["engaged"]
@@ -237,7 +237,7 @@ def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, caps
                        "--match", f"person:{APPLICANT}", "--level", "local", "--source", "chat"]) == 0
     pr.reset()
     assert _decide(applicant, own_convs={"c1"})["level"] == "local"
-    lines = pr.describe(pr.build_context(rl.config(), own_convs=(), engaged=(), people=(), user={ME}))
+    lines = pr.describe(pr.build_context(rl.config(), own_convs=(), engaged=(), user={ME}))
     assert any(APPLICANT in ln and "Kept on your machine" in ln for ln in lines)
 
 
@@ -270,7 +270,7 @@ def test_the_engaged_store_starts_a_new_thread_at_summary(env):
 
 
 def test_the_tick_records_whom_the_user_wrote_to(env):
-    st = {"engaged_seeded": "2026-11-01T00:00:00Z"}
+    st = {"engaged_seeded": "2026-11-01T00:00:00Z", "engaged_days": mp.ENGAGED_BOOTSTRAP.days}
     own = dict(_msg("s1", "c1", frm=ME, subject="Re: " + APPLY_SUBJECT), sentDateTime="2026-11-03T15:00:00Z")
     own["toRecipients"] = [{"emailAddress": {"address": APPLICANT}}]
     assert mp._note_engaged(st, [own], {ME}, graph=None, now=NOW) == 1

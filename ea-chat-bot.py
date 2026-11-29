@@ -2434,6 +2434,7 @@ from preprocessor.prompt_logic import (
 import preprocessor.plugin_registry as _plugin_registry
 from preprocessor import draft_events as _draft_events
 import preprocessor.preferences as _preferences
+import preprocessor.owner_staged as _owner_staged
 
 
 def _detect_skills_logic(msg: str, is_thread_reply: bool) -> list[str]:
@@ -16357,6 +16358,15 @@ Reminders:
             except Exception as e:
                 log.warning(f"reply scan footer skipped: {e}")
 
+        # A privacy rule or a tier change the turn staged: applied here, as
+        # the owner, only on the owner's own words (owner_staged.py).
+        try:
+            staged_note = _owner_staged.after_turn(msg_ts, run_id)
+            if staged_note:
+                response = response.rstrip() + "\n\n" + staged_note
+        except Exception as e:
+            log.warning(f"owner-staged changes not applied: {e}")
+
         # Deterministic diction backstop (see style_guard.py)
         try:
             from preprocessor.style_guard import strip_em_dashes as _strip_em
@@ -16860,6 +16870,13 @@ def on_message(msg: "_chat.InboundMessage"):
         if ts in _active_threads:
             return
         _active_threads.add(ts)
+    # The owner's words as typed, before any line the bot adds: the one
+    # text a staged privacy or tier change may quote (owner_staged.py).
+    # Never a reason to drop the message.
+    try:
+        _owner_staged.remember(ts, text)
+    except Exception as e:
+        log.warning(f"owner words not kept for {ts}: {e}")
 
     # Handle in background so we don't block the event loop
     thread = threading.Thread(

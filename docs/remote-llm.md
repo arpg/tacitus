@@ -232,14 +232,16 @@ turn (`EA_TURN_MODEL`, a name kept as data: the request comes from the
 resident, so nothing gates on it). `mail_privacy.py report` shows the
 counts by level and by reason; the doctor shows the rules in force.
 
-**The rules** are the user's, in the preferences store under the scope
-`privacy`, in plain sentences. The built-in ones are seeded on first use:
+**The rules** are the user's, in plain sentences, and they are a policy,
+so they live with the owner: `privacy-rules.json` in the owner-private
+directory, beside `remote-llm.json`. Only an owner process reads them for
+a decision or changes them. The built-in ones are seeded there:
 
 | Rule | Matcher | Level |
 |---|---|---|
 | `privacy-keep-list` | anyone on `keep_from_frontier` (owner-private; this rule only shows it and cannot be retired) | local |
 | `privacy-applicant-mail` | mail from outside the institution the admissions filter scores as applicant mail | local |
-| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, the style profiles, recent sent mail), keeps the sender in the project store, or an admissions exemption fires | summary |
+| `privacy-engaged-applicants` | applicant mail where the user has written in the thread or to the sender (the engaged-person store, filled from the user's sent mail), has moved the sender or the thread back out of the admissions folder, or an admissions exemption read from the message fires | summary |
 | `privacy-applicant-files` | the files on applicant mail | local at every level |
 
 A rule the user adds outranks them. A person rule names one address or a
@@ -254,19 +256,39 @@ preferences.py list --scope privacy
 preferences.py add --kind instruction --scope privacy \
   --text "Treat Pat Doe as a normal correspondent." --quote "<the user's words>" \
   --match person:pat@example.org --level full
-preferences.py retire --id privacy-applicant-mail
+preferences.py retire --id privacy-applicant-mail --quote "<the user's words>"
 ```
+
+Run as the owner (his own shell), `add` and `retire` change the store at
+once. Run by any other process (a chat turn on any model, a scheduled
+run, a plugin, a shell as the resident) they check the rule and answer
+`{"status": "staged"}` (`owner_staged.py`); after the chat turn the bot,
+as the owner, applies the change only when `--quote` holds the owner's
+own words from the message that started the turn, as he typed it (the
+whole message, or three words or more standing in it as whole words)
+and name what the rule is about (the person, the name or the domain, or
+applicant mail and its files), and the reply says what was saved or why
+not. "Yes, do that" saves no privacy rule: the model reads the owner's
+message, so a piece of it is no proof by itself. A scheduled run or a
+button's turn has no typed message, so nothing it stages is applied. The
+privacy onboarding answer goes the same way (`--text`). A privacy rule
+left in the preferences store does nothing; the first owner read after
+the move adopted the ones it held, as they were. `state/privacy-rules-view.json`
+is the owner's copy for display: the resident's `list` reads it, no
+decision does, and the owner rewrites it after every change.
 
 The engaged-person store (`<private_dir>/remote-llm/engaged.json`) holds
 each address the user has written to; the tick adds to it from the
-user's sent mail. A new thread from an applicant the user has answered
-starts at the engaged level, and the user's reply lifts that applicant's
-earlier mail too.
+user's sent mail, and its first read takes a year of Sent Items. A new
+thread from an applicant the user has answered starts at the engaged
+level, and the user's reply lifts that applicant's earlier mail too. The
+style profiles, the VIP file, the list settings and the project store are
+resident space, so none of them lifts a level; a snooze the EA wakes is
+no restore by the user (`ea_moves.moved_in_by_ea`).
 
-The preferences store is resident space: a rule there is written by the
-EA on the user's word, and the daily preferences digest shows every rule
-added or retired. That is why no rule there can raise the keep list, and
-why a rule that opens mail names one person.
+The preferences digest shows every privacy rule added or retired too. A
+rule that opens mail names one person, and nothing in the store raises
+the keep list.
 
 ### Questions about mail (`preprocessor/mail_ask.py`)
 

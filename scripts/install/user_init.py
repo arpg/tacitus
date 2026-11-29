@@ -835,8 +835,23 @@ def write_autonomy(values: dict, ctx: dict, archive_completes: bool) -> dict:
             },
         },
     }
-    save_config(Q.AUTONOMY_FILE, autonomy)
+    _save_autonomy(autonomy)
     return autonomy
+
+
+def _save_autonomy(autonomy: dict) -> None:
+    """The tiers: as the owner (setup), the owner's own tiers and the copy
+    in config (autonomy_tiers.save); in any other process the file alone."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+        import autonomy_tiers
+        if autonomy_tiers._owner():
+            autonomy_tiers.save(autonomy)
+            print(f"  -> Saved {autonomy_tiers.store_path()} and {autonomy_tiers.TIERS_FILE}")
+            return
+    except ImportError:
+        pass
+    save_config(Q.AUTONOMY_FILE, autonomy)
 
 
 def write_groups(values: dict, ctx: dict | None = None) -> dict:
@@ -1562,7 +1577,12 @@ def phase_preferences():
         answer = prompt(f"  [{q['id']}]")
         if not answer:
             continue
-        rule = onboarding.record_answer(q["id"], answer, ea_dir=EA_DIR)["rule"]
+        try:
+            rule = onboarding.record_answer(q["id"], answer, ea_dir=EA_DIR)["rule"]
+        except onboarding.Staged:
+            # A privacy answer: only the owner's process records it.
+            print("    -> Not recorded: run setup as the owner, or answer it in chat.")
+            continue
         print(f"    -> Recorded {rule['id']}")
         recorded += 1
         print()

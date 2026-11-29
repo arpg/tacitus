@@ -1241,7 +1241,11 @@ events on the EA-Managed calendar, never keys here.
 
 **`autonomy-tiers.json`**: the tier of each task type (`button-required`,
 `ask-first`, `do-and-tell`, `fire-and-forget`), `per_contact_overrides`,
-the auto-promote threshold and the inbox-as-completion toggle.
+the auto-promote threshold and the inbox-as-completion toggle. Setup
+writes it; from then on the owner's process keeps the tiers in the private
+directory and this file is its copy, so a hand edit here is overwritten.
+Change a tier in chat ("for letter uploads, just do them") or, as the
+owner, with `autonomy_tiers.py promote`.
 
 **`preferences.json`**: your standing rules in your own words, with
 scopes; `preprocessor/preferences.py add ...` writes it and the lanes
