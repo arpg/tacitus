@@ -41,7 +41,7 @@ recipient, the thread or request, then `SAY:` (what the reply says) and
 `KNOW:` (facts and limits for accuracy, never stated in it). Then:
 
 ```
-python3 /home/ea-bot/ea-system/preprocessor/email_writer.py write --to <addr> --brief-file /home/ea-bot/.ea/state/<name>-brief.txt --out /home/ea-bot/.ea/state/reply-body.txt [--conversation-id <id>] [--draft-id <draft id>]
+python3 /home/ea-bot/ea-system/preprocessor/email_writer.py write --to <addr> --brief-file /home/ea-bot/.ea/state/<name>-brief.txt --out /home/ea-bot/.ea/state/reply-body.txt [--conversation-id <id>] [--draft-id <id>] [--ledger-id <id>]
 ```
 
 `--conversation-id` gives it the thread. `--draft-id` revises that
@@ -57,7 +57,7 @@ tool, `subagent_type: "email-author"`). Letters also come from the
 subagent. Call it in the foreground, never as a background agent: a
 background call ends your turn before the draft exists, and no Send
 button is posted.
-You create the draft with `mail_actions.py`; neither writer does. With no writer in your
+You create the draft with `mail_actions.py` unless the writer made it. With no writer in your
 lane, read `docs/ea/drafting-voice.md` and write the body yourself.
 
 Rules for every lane and writer: run

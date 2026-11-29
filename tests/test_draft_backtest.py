@@ -95,3 +95,31 @@ def test_background_reports_pair_by_content_and_revisions_close_calls():
     assert pairs["DRAFT-ANA"]["prompt"] == "Tell Ana the budget is fine."
     assert pairs["DRAFT-ANA"]["agent_text"] == "Hi Ana,\nThe budget is fine as it stands.\nKit"
     assert "DRAFT-LEE" not in pairs          # no open call is left to own it
+
+
+def test_the_judge_gets_no_item_a_keep_rule_keeps(monkeypatch):
+    """The hosted judge sees both bodies and what the owner sent: an item
+    whose thread the one keep decision keeps (a rule, not the keep list)
+    stays out, whenever its label was written."""
+    import draft_capture
+    import mail_tuning
+    import remote_llm
+    items = [{"draft_id": "d-open", "conversation_id": "conv-open", "recipient": "pat@example.edu",
+              "claude_body": "Hi Pat, yes.", "sent_body": "Hi Pat, yes!", "prompt": "Reply to Pat"},
+             {"draft_id": "d-ruled", "conversation_id": "conv-ruled", "recipient": "ren@example.org",
+              "claude_body": "Hi Ren, about the claim.", "sent_body": "Hi Ren, the settlement claim.",
+              "prompt": "Reply to Ren"}]
+    store = {bt.ITEMS: items, bt.REMOTE: [{"draft_id": "d-open", "qwen_body": "Hi Pat, sure."},
+                                          {"draft_id": "d-ruled", "qwen_body": "Hi Ren, the claim."}]}
+    monkeypatch.setattr(remote_llm, "read", lambda name: list(store.get(name, [])))
+    monkeypatch.setattr(remote_llm, "append", lambda name, rec: None)
+    monkeypatch.setattr(remote_llm, "purge", lambda names: None)
+    monkeypatch.setattr(bt, "_keep", lambda: None)
+    monkeypatch.setattr(draft_capture, "keep_level", lambda msg, keep=None:
+                        "local" if msg["conversationId"] == "conv-ruled" else "full")
+    prompts = []
+    monkeypatch.setattr(mail_tuning, "run_claude",
+                        lambda prompt, model: prompts.append(prompt) or '{"items": []}')
+    assert bt.judge(log=lambda *a: None)["items"] == 1
+    assert prompts and not any("Ren" in p or "settlement" in p for p in prompts)
+    assert any("Hi Pat" in p for p in prompts)

@@ -273,7 +273,8 @@ def answer(draft_id: str, why: str, *, provider: str = "outlook", news: bool = F
     if why == READ:
         if kept:
             nxt = (f"Make the change he asked for on his text: run email_writer.py write with "
-                   f"--draft-id {draft_id} and a brief that says only that change, then run "
+                   f"--draft-id {draft_id} and a brief that says only that change. When its "
+                   f"answer says draft_created, it revised the draft itself; otherwise run "
                    f"update-draft with this draft id and the writer's body.")
         else:
             nxt = (f"Read his text first: mail_actions.py get-draft --provider {provider} "

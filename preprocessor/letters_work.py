@@ -637,14 +637,19 @@ def _reply_steps(case: dict, brief: Path, target: dict) -> list[str]:
     to = case.get("person_email") or target.get("from_email") or "<their address>"
     body = EA_DIR / "state" / "reply-body.txt"
     conv = f" --conversation-id {target['conversation_id']}" if target.get("conversation_id") else ""
-    write = f"{PY} {SCRIPT_DIR}/email_writer.py write --to {to} --brief-file {brief} --out {body}{conv}"
+    # The writer gets the draft's target too: on a kept thread it makes the
+    # draft itself (email_writer, "Where the body goes").
     if target.get("message_id"):
+        where = f" --message-id {target['message_id']}{conv}"
         draft = (f"{PY} {SCRIPT_DIR}/mail_actions.py create-reply --provider outlook "
                  f"--message-id {target['message_id']}{conv} --body-file {body}")
     else:
+        where = f"{conv} --subject \"Re: {kind_words(case.get('kind'))}\""
         draft = (f"{PY} {SCRIPT_DIR}/mail_actions.py create-draft --provider outlook --to {to} "
                  f"--subject \"Re: {kind_words(case.get('kind'))}\" --body-file {body}")
-    return [write, draft + "   (no --ledger-id: a reply is not the letter, and a send must not close it)"]
+    write = f"{PY} {SCRIPT_DIR}/email_writer.py write --to {to} --brief-file {brief} --out {body}{where}"
+    return [write, draft + "   (skip it when the writer's answer says draft_created; no --ledger-id: "
+                           "a reply is not the letter, and a send must not close it)"]
 
 
 def _write_reply_brief(case: dict, what: str, say: list[str], know: list[str]) -> Path:
@@ -1733,9 +1738,11 @@ def submit(store, case_id, dest: str) -> dict:
         ]) + "\n")
         body = EA_DIR / "state" / "reply-body.txt"
         out.update(tier="button-required", steps=[
-            f"{PY} {SCRIPT_DIR}/email_writer.py write --to {addr} --brief-file {brief} --out {body}",
+            f"{PY} {SCRIPT_DIR}/email_writer.py write --to {addr} --brief-file {brief} --out {body} "
+            f"--subject \"{subject}\" --ledger-id {d.get('ledger_id')}",
             f"{PY} {SCRIPT_DIR}/mail_actions.py create-draft --provider outlook --to {addr} "
-            f"--subject \"{subject}\" --body-file {body} --ledger-id {d.get('ledger_id')}",
+            f"--subject \"{subject}\" --body-file {body} --ledger-id {d.get('ledger_id')}"
+            "   (skip it when the writer's answer says draft_created)",
             f"{PY} {SCRIPT_DIR}/graph_actions.py attach-file --message-id <draft id> --file {pdf}",
             "The owner's Send closes this place; nothing else is needed.",
         ], owner_line=f"The letter for {d.get('name')} is on a draft to {addr}. It waits for your Send.")

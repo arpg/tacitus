@@ -96,8 +96,10 @@ question) gets one line pointing the user to the EA channel.
    body comes from the remote writer: write the brief (the recipient,
    the thread, the chosen times) to
    `/home/ea-bot/.ea/state/sched-brief.txt` and run
-   `python3 /home/ea-bot/ea-system/preprocessor/email_writer.py write --to <addr> --brief-file /home/ea-bot/.ea/state/sched-brief.txt --out /home/ea-bot/.ea/state/reply-body.txt --conversation-id <cid>`.
-   On exit 3 or 4 give the same brief to the `email-author` subagent
+   `python3 /home/ea-bot/ea-system/preprocessor/email_writer.py write --to <addr> --brief-file /home/ea-bot/.ea/state/sched-brief.txt --out /home/ea-bot/.ea/state/reply-body.txt --conversation-id <cid> --message-id <id>`.
+   When its answer says `draft_created`, the thread is kept and the
+   writer made the draft itself: skip to the short line. On exit 3 or 4
+   give the same brief to the `email-author` subagent
    (Agent tool, `subagent_type: "email-author"`) and write its body to
    that file. Then create the draft:
    `python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py create-reply --provider outlook --message-id <id> --conversation-id <cid> --body-file /home/ea-bot/.ea/state/reply-body.txt`

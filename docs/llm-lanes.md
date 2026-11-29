@@ -611,6 +611,42 @@ exit 4
 Letters (recommendation letters, formal documents) still come from the
 subagent.
 
+The writer reads the thread in full, kept mail included, so its body can
+restate what that mail said. It goes back to the lane only when the lane may
+read the thread at full: the mail gate does not change reads, or the thread,
+the draft and every recipient read `full` (the one keep decision,
+`draft_capture.keep_level`), or the run is a chat turn the owner started
+(`item_context.owner_run`) with `chat_reads` at `full`. In every other run
+the writer makes the draft itself, owner-side, with the lane's own draft verb
+(`mail_actions.py`, so the Send card, the owner-private capture, the draft
+journal with its `--ledger-id` rows and the scheduled-lane rules hold as for
+a lane's call), writes nothing to `--out`, and answers with the draft's id
+and a fixed line to post. The target is `--draft-id` (a revision),
+`--message-id` or the newest message of `--conversation-id` (a reply), or
+`--subject` (a new email); with none the run stops before the model is
+called. In such a run the writer's notes are left out, a `need` is a fixed
+line, and every fallback reason is fixed words. A body that does go back to
+a hosted lane is written without the kept style samples and without the
+owner's own emails a keep decision keeps:
+
+<!-- example: writer-kept -->
+```text
+exit 0
+{
+  "status": "ok",
+  "writer": "remote",
+  "draft_created": true,
+  "draft_id": "AAMkReplyDraft7",
+  "provider": "outlook",
+  "kept": true,
+  "ledger_ids": [
+    "response-white-paper"
+  ],
+  "line": "A reply to the kept message from 2026-10-13 is ready.",
+  "next": "The writer made this draft itself: the thread is kept on the owner's machine, so the body stays there and you do not see it. Do not create, update or delete a draft for this reply, and do not look for the body in a file. Post `line` as your one-line confirmation; the Send card reaches the owner on its own. Where your task records the draft, use `draft_id`."
+}
+```
+
 ### 2.5 The send measure
 
 The bot matches each new draft to the writer's record (`draft_ab.note_writer_draft`),
