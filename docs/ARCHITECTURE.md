@@ -738,7 +738,10 @@ project call on its mail when the item's words show a trace of that project;
 with no tagger call, the word match alone, where a generic name word scores
 nothing and a tie that name words decide places nothing. A row a project
 room's turn adds is linked to the room's project as it is written (the bot
-sets `EA_ROOM_PROJECT` for the turn; `ledger.py add` and `update` read it).
+sets `EA_ROOM_PROJECT` for the turn; `ledger.py add` and `update` read it,
+and so does a work case opened or given a row there: its rows go under the
+room's project, each link one `project` event in the case's history,
+unless the case is already under another project).
 The nightly reconcile links rows by the same test. A work case (a
 letter in `letters.py`, a review, a form or a report in `cases.py`;
 `case_surface.py` builds what shows, `letter_surface.py` is the letters'
@@ -3350,7 +3353,10 @@ its detector gives, names no project and leaves Home's note out
 and dropped-thread rows, like a case's rows, carry no earlier word (every
 drafting lane reads that from the thread); a case's row also takes no end
 date from its words. A caller that lodges inside its own transaction
-passes its connection and commits itself, and must leave placement out.
+passes its connection and commits itself; placement then writes in that
+transaction under a savepoint, so a failure to place undoes only the
+placement. A case's new row is placed like any row a project room's turn
+adds, unless the case's other rows are already under another project.
 `closure_harness.py` seeds closed rows into its sandbox copy directly; it
 is a replay, not the ledger.
 

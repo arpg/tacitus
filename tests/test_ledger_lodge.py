@@ -17,6 +17,11 @@ Pinned here, on a scratch ledger with a pinned clock and made-up data:
      message id is given; intake and the case code never start a mail read
      for a row.
   5. `import-json` is gone.
+  6. A work case opened, or given a row, in a project room's turn has its
+     rows under the room's project, each linked once with one `project`
+     event in the case's history, in the case's own transaction; outside
+     a project room, or when the case is already under another project,
+     nothing is placed; a failure to place never loses the case.
 """
 from __future__ import annotations
 
@@ -41,6 +46,7 @@ import closure  # noqa: E402
 import ledger  # noqa: E402
 import mail_privacy  # noqa: E402
 import preprocess  # noqa: E402
+import project_store  # noqa: E402
 
 NOW = "2026-11-20T17:00:00Z"
 CLOSED = "2026-11-18T15:00:00Z"
@@ -484,6 +490,156 @@ def test_a_case_row_stays_in_the_cases_transaction(led, tmp_path):
     assert [e["actor"] for e in adds(lid, path)] == ["cli:owner"]
 
 
+# ── 4b. a work case in a project room ─────────────────────────────────
+
+ROOM = "tern-geo"
+OTHER = "orca-bid"
+
+
+def with_projects(path: Path | None = None) -> None:
+    """The project store's tables, with the room's project and one more."""
+    conn = sqlite3.connect(str(path or ledger.DB_PATH))
+    try:
+        project_store.ensure_schema(conn)
+        for pid, name in ((ROOM, "Tern voyages: multi-sensor mapping"), (OTHER, "Orca survey bid")):
+            conn.execute("INSERT INTO projects (id, name, domain, status, aliases, created_at, "
+                         "updated_at) VALUES (?, ?, 'research', 'active', '', ?, ?)",
+                         (pid, name, NOW, NOW))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def case_cli(monkeypatch, capsys, *argv) -> dict:
+    rc = cases.main(list(argv))
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0, out
+    return out
+
+
+def links(path: Path | None = None) -> list[tuple]:
+    """Every (ledger id, project) link and loose mark."""
+    conn = sqlite3.connect(str(path or ledger.DB_PATH))
+    try:
+        got = [tuple(r) for r in conn.execute("SELECT ledger_id, project_id FROM project_ledger "
+                                              "ORDER BY ledger_id, project_id")]
+        return got + [(r[0], "none") for r in conn.execute("SELECT ledger_id FROM loose_ledger")]
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+
+
+def case_rows(cid: str) -> list[str]:
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    try:
+        return [r[0] for r in conn.execute("SELECT ledger_id FROM case_parts WHERE case_id = ?",
+                                           (cid,))]
+    finally:
+        conn.close()
+
+
+def placed_events(cid: str) -> list[tuple]:
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    try:
+        return [(r[0], json.loads(r[1])) for r in conn.execute(
+            "SELECT actor, evidence FROM case_events WHERE case_id = ? AND kind = 'project' "
+            "ORDER BY seq", (cid,))]
+    finally:
+        conn.close()
+
+
+def unplaced_row(rid: str, description: str) -> None:
+    """A mail row the intake wrote, under no project."""
+    ledger.lodge({"id": rid, "type": "response_needed", "description": description,
+                  "source_message_id": f"msg-{rid}", "conversation_id": f"conv-{rid}"},
+                 by="detector:mail", verb="test", skip=dict(ledger.INTAKE_SKIPS))
+
+
+def test_a_case_opened_outside_a_project_room_goes_under_no_project(led, monkeypatch, capsys):
+    with_projects()
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "letter", "--who", "Pat Example",
+                   "--part", "Example Institute", "--due", "2026-12-15")
+    (lid,) = case_rows(out["case"])
+    assert stored(lid)["status"] == "open"
+    assert links() == [] and placed_events(out["case"]) == []
+
+
+def test_a_case_opened_in_a_project_room_has_its_rows_under_the_rooms_project(led, monkeypatch, capsys):
+    with_projects()
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "letter", "--who", "Pat Example",
+                   "--part", "Example Institute", "--due", "2026-12-15")
+    cid = out["case"]
+    (lid,) = case_rows(cid)
+    assert links() == [(lid, ROOM)]
+    assert placed_events(cid) == [("cli:owner", {"project": ROOM, "ledger_id": lid})]
+    assert [(e["actor"], e["ev"]["verb"]) for e in adds(lid)] == [("cli:owner", "case")]
+    # The same part again links nothing twice; a new part's row goes there too.
+    case_cli(monkeypatch, capsys, "add-part", "--case", cid, "--name", "Example Institute")
+    assert links() == [(lid, ROOM)] and len(placed_events(cid)) == 1
+    case_cli(monkeypatch, capsys, "add-part", "--case", cid, "--name", "Second Example College")
+    (lid2,) = set(case_rows(cid)) - {lid}
+    assert links() == sorted([(lid, ROOM), (lid2, ROOM)])
+    assert [ev["ledger_id"] for _a, ev in placed_events(cid)] == [lid, lid2]
+
+
+def test_a_mail_row_the_room_opens_a_case_from_goes_under_the_room(led, monkeypatch, capsys):
+    with_projects()
+    unplaced_row("priority-form-1", "Direct deposit form to sign")
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "form", "--who", "Payroll office",
+                   "--ledger-id", "priority-form-1")
+    assert case_rows(out["case"]) == ["priority-form-1"]
+    assert links() == [("priority-form-1", ROOM)]
+    assert placed_events(out["case"]) == [("cli:owner", {"project": ROOM, "ledger_id": "priority-form-1"})]
+
+
+def test_a_case_already_under_another_project_keeps_its_place(led, monkeypatch, capsys):
+    with_projects()
+    unplaced_row("priority-form-2", "Direct deposit form to sign")
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    project_store.link_ledger(conn, OTHER, "priority-form-2")
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "form", "--who", "Payroll office",
+                   "--ledger-id", "priority-form-2")
+    cid = out["case"]
+    case_cli(monkeypatch, capsys, "add-part", "--case", cid, "--name", "Tax withholding form")
+    (new,) = set(case_rows(cid)) - {"priority-form-2"}
+    assert stored(new)["status"] == "open"
+    assert links() == [("priority-form-2", OTHER)] and placed_events(cid) == []
+
+
+def test_a_failure_to_place_never_loses_the_case(led, monkeypatch, capsys):
+    with_projects()
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("the project store is locked")
+    monkeypatch.setattr(project_store, "room_link", broken)
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "letter", "--who", "Pat Example",
+                   "--part", "Example Institute", "--due", "2026-12-15")
+    (lid,) = case_rows(out["case"])
+    assert stored(lid)["deadline"] == "2026-12-15" and len(adds(lid)) == 1
+    conn = cases.connect()
+    try:
+        assert cases.case(conn, out["case"])["decision"] == "accepted"
+    finally:
+        conn.close()
+    assert links() == [] and placed_events(out["case"]) == []
+
+
+def test_a_case_in_a_room_with_no_project_store_is_written_as_before(led, monkeypatch, capsys):
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+    out = case_cli(monkeypatch, capsys, "open", "--kind", "letter", "--who", "Pat Example",
+                   "--part", "Example Institute")
+    (lid,) = case_rows(out["case"])
+    assert stored(lid)["status"] == "open"
+    assert links() == [] and placed_events(out["case"]) == []
+
+
 # ── 5. a kept-mail row (mail_privacy.sync_kept_rows) ──────────────────
 
 def _kept_rec(conv: str, *, deadline: str = "2026-11-24") -> dict:
@@ -533,23 +689,42 @@ def test_lodge_names_every_step_it_leaves_out(led):
     assert len(adds("task-l1")) == 1
 
 
-def test_lodge_with_the_callers_connection_commits_nothing(led):
+def test_lodge_with_the_callers_connection_commits_nothing(led, monkeypatch):
+    with_projects()
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
     conn = sqlite3.connect(str(ledger.DB_PATH))
-    conn.row_factory = sqlite3.Row
     out = ledger.lodge({"id": "task-l2", "type": "task", "description": "In a transaction"},
-                       by="code:test", conn=conn,
-                       skip={"placement": "the caller's transaction", "row_written": "a test"})
-    assert out["added"] is True
-    assert stored("task-l2") == {} and adds("task-l2") == []
+                       by="code:test", conn=conn, skip={"row_written": "a test"})
+    assert out["added"] is True and out["project"] == {"linked": ROOM, "by": "room"}
+    assert stored("task-l2") == {} and adds("task-l2") == [] and links() == []
     conn.rollback()
     conn.close()
-    assert stored("task-l2") == {} and adds("task-l2") == []
-    other = sqlite3.connect(":memory:")
-    try:
-        with pytest.raises(ValueError, match="placement"):
-            ledger.lodge({"id": "task-l3", "type": "task"}, by="code:test", conn=other)
-    finally:
-        other.close()
+    assert stored("task-l2") == {} and adds("task-l2") == [] and links() == []
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    out = ledger.lodge({"id": "task-l3", "type": "task", "description": "Given a project"},
+                       by="code:test", conn=conn, project=OTHER, skip={"row_written": "a test"})
+    assert out["project"] == {"linked": OTHER, "by": "--project"} and links() == []
+    conn.commit()
+    conn.close()
+    assert links() == [("task-l3", OTHER)] and len(adds("task-l3")) == 1
+
+
+def test_a_placement_that_fails_in_the_callers_transaction_undoes_only_itself(led, monkeypatch):
+    with_projects()
+    monkeypatch.setenv("EA_ROOM_PROJECT", ROOM)
+
+    def half_then_fail(conn, ledger_id, *a, **k):
+        project_store.link_ledger(conn, ROOM, ledger_id)
+        raise sqlite3.OperationalError("the project store is locked")
+    monkeypatch.setattr(project_store, "room_link", half_then_fail)
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    out = ledger.lodge({"id": "task-l4", "type": "task", "description": "Kept"},
+                       by="code:test", conn=conn, skip={"row_written": "a test"})
+    assert out["added"] is True and out["project"]["skipped"].startswith("not placed")
+    conn.commit()
+    conn.close()
+    assert stored("task-l4")["description"] == "Kept" and len(adds("task-l4")) == 1
+    assert links() == []
 
 
 if __name__ == "__main__":

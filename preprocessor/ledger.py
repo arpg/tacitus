@@ -837,32 +837,54 @@ def _project_store():
     return _ps
 
 
-def _place(db, entry_id: str, *, created: bool, project: str | None = None) -> dict:
+def _place(db, entry_id: str, *, created: bool, project: str | None = None,
+           commit: bool = True) -> dict:
     """The project a row this command added or changed goes under:
     `project` (add --project, an id or "none") when given; else, in a
     chat turn in a project room, the room's project
     (project_store.room_link). {} when neither applies. A failure is
     reported in the result and never fails the command: the row is
-    written."""
+    written.
+
+    `commit` False places the row in the caller's open transaction (a
+    work case's): under a savepoint, so a failure undoes the placement
+    alone, and with no commit and no schema script (which would commit).
+    A store with no project tables then has no project to place it in."""
     ps = _project_store()
     room = ps.room_project()
     if not project and not room:
         return {}
+    factory, db.row_factory = db.row_factory, sqlite3.Row
+    saved = False
     try:
-        ps.ensure_schema(db)
+        if commit:
+            ps.ensure_schema(db)
+        else:
+            db.execute("SAVEPOINT lodge_place")
+            saved = True
         if project:
             out = ps.place_new_row(db, entry_id, project)
             out["by"] = "--project"
         else:
-            row = db.execute("SELECT description, notes FROM ledger WHERE id = ?",
-                             (entry_id,)).fetchone()
+            row = _sql_row(db, entry_id)
             text = f"{row['description'] or ''} {(row['notes'] or '')[:300]}" if row else ""
             out = ps.room_link(db, entry_id, room, text, created=created)
             out["by"] = "room"
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.execute("RELEASE lodge_place")
         return out
     except Exception as e:
+        if saved:
+            try:
+                db.execute("ROLLBACK TO lodge_place")
+                db.execute("RELEASE lodge_place")
+            except sqlite3.Error:
+                pass
         return {"skipped": f"not placed in a project: {str(e)[:160]}"}
+    finally:
+        db.row_factory = factory
 
 
 # The modules told when `add` or `update` writes an open main-EA row (each
@@ -1064,7 +1086,8 @@ LODGE_STEPS = {
     "owner_decisions": "the owner's earlier word on the thread carried to the row "
                        "(carry_owner_decisions)",
     "placement": "the project the row goes under: the one given, or the chat turn's project "
-                 "room (_place); it commits, so a caller's own transaction leaves it out",
+                 "room (_place); in a caller's own transaction it writes there, under a "
+                 "savepoint, and commits nothing",
     "row_written": "the note that puts an open main-EA row first for its Home briefing "
                    "(ROW_WRITTEN_HOOKS)",
 }
@@ -1099,16 +1122,13 @@ def _lodge_db(db_path: Path | None) -> sqlite3.Connection:
     return conn
 
 
-def _checked_skips(skip, conn, project: str) -> dict:
+def _checked_skips(skip, project: str) -> dict:
     out = dict(skip or {})
     for step, why in out.items():
         if step not in LODGE_STEPS:
             raise ValueError(f"no lodge step {step!r}; the steps are: {', '.join(LODGE_STEPS)}")
         if not str(why or "").strip():
             raise ValueError(f"lodge leaves out {step!r} only with its reason")
-    if conn is not None and "placement" not in out:
-        raise ValueError("placement commits: a caller that lodges in its own transaction "
-                         "leaves it out in skip")
     if project and "placement" in out:
         raise ValueError("a project is given and placement is left out")
     return out
@@ -1126,10 +1146,10 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     `by` is the actor its `add` event names (owner, lane:<name>,
     detector:<name>, code:<name>); `surface` and `verb` go in the event.
     `skip` maps a LODGE_STEPS name to why this caller leaves it out.
-    `project` places the row (an id, or "none"). With `conn`, the row and
-    its event are written in the caller's open transaction and nothing is
-    committed (the caller commits or rolls back; placement must be left
-    out); without it, lodge opens the ledger (`db_path`, else DB_PATH).
+    `project` places the row (an id, or "none"). With `conn`, the row, its
+    event and its placement are written in the caller's open transaction
+    and nothing is committed (the caller commits or rolls back); without
+    it, lodge opens the ledger (`db_path`, else DB_PATH).
 
     Returns {"added": True, "id", "entry" (the stored row, as get reads
     it), "told" (what row_end_on_add tells the writer), "project" (when
@@ -1145,7 +1165,7 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     if not entry_id or not fields.get("type"):
         raise ValueError("a new row needs an id and a type")
     project = (project or "").strip()
-    skip = _checked_skips(skip, conn, project)
+    skip = _checked_skips(skip, project)
     own = conn is None
     db = _lodge_db(db_path) if own else conn
     try:
@@ -1153,11 +1173,15 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
             return {"added": False, "exists": True, "id": entry_id}
         if project:
             ps = _project_store()
+            factory, db.row_factory = db.row_factory, sqlite3.Row
             try:
-                ps.ensure_schema(db)
+                if own:     # the schema script commits: never in a caller's transaction
+                    ps.ensure_schema(db)
                 problem = ps.project_error(db, project)
             except Exception as e:
                 problem = f"the project store cannot be read: {str(e)[:160]}"
+            finally:
+                db.row_factory = factory
             if problem:
                 raise ValueError(f"--project {project}: {problem}")
         policy = next((k for k in meta if k in POLICY_META), None)
@@ -1208,7 +1232,7 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         if own:
             db.commit()
         placed = {} if "placement" in skip else \
-            _place(db, entry_id, created=True, project=project or None)
+            _place(db, entry_id, created=True, project=project or None, commit=own)
         if "owner_decisions" not in skip:
             # A row on a thread the owner already decided carries his word.
             _carry_owner_decisions(db, entry_id)
