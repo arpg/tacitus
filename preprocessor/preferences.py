@@ -32,9 +32,29 @@ plugin.json.
 
 Lanes that inject: run-agent.sh and run-plugin.sh append `render` output
 to the skill text; ea-chat-bot.py appends it to the skill blurb of a
-dispatch. Everything reads the file; only `add`, `calibrate` and `retire`
-write it, under a lock, in place, so both the owner and the ea-bot user
-can write without the config directory being group-writable.
+dispatch. Everything reads the file; only `add`, `calibrate`, `retire`,
+`set-setting` and `reset-setting` write it, under a lock, in place, so
+both the owner and the ea-bot user can write without the config directory
+being group-writable.
+
+Provenance: each rule and setting written from now on says who wrote it.
+`owner` when the owner's own process wrote it (his shell, the bot);
+`assistant` when a resident process did (a chat turn, a scheduled run,
+the replay of a sandboxed turn's writes), whatever words it quotes: a
+resident's claim of his words is not his word. `learned` when code wrote
+a setting from the work record. A rule from before carries none and
+counts as the owner's. Only the owner's rule closes an item (`ledger.py
+close --user-rule`); a resident's citation of any other is a proposal he
+confirms. Nothing yet raises an assistant's rule to the owner's on his
+words (owner_staged.py does that for privacy rules only).
+
+Typed settings: values code reads (`setting(key, default)`), beside the
+rules, in the store's `settings` block: {key: {"value", "provenance",
+"quote", "date", "source", "evidence"}}. Only the keys in SETTINGS exist;
+the code default stays in the module that reads it, and a stored value
+replaces it. No setting names a policy (keep levels, tiers, gate switches:
+is_policy_key), so a preference can never stand in for one. A learned
+value never replaces one the owner or the assistant set.
 
 Usage:
     preferences.py render --skill skills/morning-briefing.md [--skill ...]
@@ -50,6 +70,9 @@ Usage:
     preferences.py calibrate --scope newsletters:rio-bulletin --note "..." [--date D]
     preferences.py retire --id ID [--note "..."] [--quote "<the user's words>"]
     preferences.py show --id ID
+    preferences.py settings [--json]
+    preferences.py set-setting --key KEY --value VALUE --quote "<the user's words>"
+    preferences.py reset-setting --key KEY
 
 Privacy rules (scope `privacy`) are a policy, not a preference: they live in
 the owner-private store (privacy_rules.py), never in this file. In the
@@ -68,8 +91,10 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import date
 from pathlib import Path
+from typing import Any, NamedTuple
 
 try:
     import owner_trust as _owner_trust
@@ -88,7 +113,8 @@ REFUSED_FILE = EA_DIR / "state" / "preferences-staged-refused.jsonl"
 # A tier promotion and a privacy rule are not among them: the owner's
 # process applies those (owner_staged.py), never this replay, which runs as
 # the resident.
-STAGED_VERBS = {"preferences": ("add", "calibrate", "retire"), "onboarding": ("answer", "skip", "stop"),
+STAGED_VERBS = {"preferences": ("add", "calibrate", "retire", "set-setting", "reset-setting"),
+                "onboarding": ("answer", "skip", "stop"),
                 "site_tools": ("pull", "commit", "revert"),
                 "doc_review": ("open", "update", "reply", "resolve")}
 _APPLYING = False
@@ -140,7 +166,7 @@ _DOC = ("Your standing rules, in your words, injected into every prompt whose sk
 # Store
 # ---------------------------------------------------------------------------
 def _empty() -> dict:
-    return {"version": 1, "rules": [], "calibration": []}
+    return {"version": 1, "rules": [], "calibration": [], "settings": {}}
 
 
 def _parse(text: str, where: str = "") -> dict:
@@ -163,6 +189,9 @@ def _parse(text: str, where: str = "") -> dict:
     if not isinstance(data.get("rules"), list):
         data["rules"] = []
     data["rules"] = [r for r in data["rules"] if isinstance(r, dict)]
+    if not isinstance(data.get("settings"), dict):
+        data["settings"] = {}
+    data["settings"] = {k: v for k, v in data["settings"].items() if isinstance(k, str) and isinstance(v, dict)}
     return data
 
 
@@ -184,6 +213,8 @@ def load(path: Path | None = None) -> dict:
 def _render_doc(data: dict) -> str:
     doc = {"_doc": _DOC}
     doc.update({k: data[k] for k in ("version", "rules", "calibration")})
+    if data.get("settings"):
+        doc["settings"] = data["settings"]
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -212,6 +243,12 @@ def _update_as_resident(mutator, path: Path):
     return box.get("result")
 
 
+def _fresh(result):
+    """`result`, with the settings read again on the next setting()."""
+    _SETTINGS_CACHE.clear()
+    return result
+
+
 def update(mutator, path: Path | None = None):
     """Read-modify-write under ONE exclusive lock, so two writers (the
     resident recording a correction while the dev shell adds a rule) cannot
@@ -227,8 +264,10 @@ def update(mutator, path: Path | None = None):
     in resident space, where a link at its name would otherwise turn the
     owner's rewrite into a rewrite of another file."""
     path = PREFS_FILE if path is None else path
+    # The next setting() reads the store again (_settings_of).
+    _SETTINGS_CACHE.clear()
     if _resident_io.is_owner():
-        return _update_as_resident(mutator, path)
+        return _fresh(_update_as_resident(mutator, path))
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+", encoding="utf-8") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
@@ -239,6 +278,7 @@ def update(mutator, path: Path | None = None):
             _write_locked(fh, data)
         finally:
             fcntl.flock(fh, fcntl.LOCK_UN)
+            _SETTINGS_CACHE.clear()
     try:
         os.chmod(path, 0o664)
     except OSError:
@@ -308,9 +348,31 @@ def privacy_matcher(match: str = "", level: str = "", text: str = "") -> dict:
         raise ValueError(str(e)) from None
 
 
+# Who wrote a rule or a setting (see the module's doc).
+PROVENANCES = ("default", "owner", "assistant", "learned")
+
+
+def _default_is_owner() -> bool:
+    return _owner_trust.is_owner_process()
+
+
+# A seam for tests: whether this process is the install's owner.
+_is_owner = _default_is_owner
+
+
+def write_provenance() -> str:
+    """`owner` in the owner's own process, `assistant` in any other: a
+    resident process's claim that the owner said something is not his
+    word until his process applies it."""
+    try:
+        return "owner" if _is_owner() else "assistant"
+    except Exception:
+        return "assistant"
+
+
 def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
              date_str: str = "", source: str = "edit", rule_id: str = "",
-             match: str = "", level: str = "", taken=()) -> dict:
+             match: str = "", level: str = "", taken=(), provenance: str = "") -> dict:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}, got {kind!r}")
     if source not in SOURCES:
@@ -340,6 +402,7 @@ def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
         "date": date_str or date.today().isoformat(),
         "source": source,
         "status": "active",
+        "provenance": provenance if provenance in ("owner", "assistant") else write_provenance(),
     }
     if priv is not None:
         rule["privacy"] = priv
@@ -369,6 +432,288 @@ def retire_rule(data: dict, rule_id: str, note: str = "") -> dict:
                 r["retired_note"] = " ".join(note.split())
             return r
     raise KeyError(f"no rule with id {rule_id!r}")
+
+
+# ---------------------------------------------------------------------------
+# Typed settings
+# ---------------------------------------------------------------------------
+class Setting(NamedTuple):
+    """A setting's value in force and who set it: `default` (the code's),
+    `owner`, `assistant` or `learned`."""
+    key: str
+    value: Any
+    provenance: str
+
+
+class Spec(NamedTuple):
+    """A setting's kind (KIND_SAYS), where its code default lives (the
+    module, the name in it and, for a table, the entry) and what it decides,
+    in plain words."""
+    kind: str
+    module: str
+    name: str
+    entry: str
+    says: str
+
+
+KIND_SAYS = {
+    "horizon": "so many days, counted as clock days (24 hours from now), calendar days or working "
+               "days: \"2 workdays\", \"3 days\", \"2 clock days\" or \"48 hours\"",
+    "horizon_or_none": "a horizon as above, or none",
+    "days": "whole days, 0 to 60",
+    "count": "a number of items, 1 to 500",
+    "minutes": "minutes, 1 to 600",
+    "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
+}
+_H = "the horizon"
+SETTINGS: dict[str, Spec] = {
+    # When an item is soon, by surface (botcore/botcore/chat/urgency.py).
+    "urgency.soon": Spec("horizon_or_none", "urgency", "SHARED", "",
+                         "one horizon for soon on every surface (none: each keeps its own)"),
+    "urgency.soon.home": Spec("horizon", "urgency", "HORIZONS", "home", f"{_H} for soon on Home"),
+    "urgency.soon.cases": Spec("horizon", "urgency", "HORIZONS", "cases",
+                               f"{_H} for soon for a letter or other work on Home"),
+    "urgency.soon.requests": Spec("horizon", "urgency", "HORIZONS", "requests",
+                                  f"{_H} for soon for a deadline or a meeting in Action requests"),
+    "urgency.soon.briefing": Spec("horizon", "urgency", "HORIZONS", "briefing",
+                                  f"{_H} for the dates the local briefing names at its top"),
+    "urgency.fire": Spec("horizon", "urgency", "FIRE", "", "when an item on Home cannot wait"),
+    "urgency.expires": Spec("horizon", "urgency", "EXPIRES", "",
+                            "how long before its buttons stop a request turns overdue"),
+    "urgency.waited.home_reply": Spec("days", "urgency", "WAITED", "home_reply",
+                                      "days a reply waits before Home shows it as soon"),
+    "urgency.waited.requests": Spec("days", "urgency", "WAITED", "requests",
+                                    "days a request waits before it shows as soon"),
+    # The reply ladder (ledger.py).
+    "reply.ladder": Spec("ladder", "ledger", "REPLY_LADDER", "",
+                         "days before a reply is drafted, named in the briefing, and ranked with "
+                         "the day's work"),
+    # Home (home_screen.py): how long its lists are, and the rough minutes
+    # an item of each kind takes.
+    "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Left for you shows"),
+    "home.done_max": Spec("count", "home_screen", "DONE_MAX", "", "the most lines So far today shows"),
+    "home.since_max": Spec("count", "home_screen", "SINCE_MAX", "",
+                           "the most lines Since you last checked in shows"),
+    "home.held_max": Spec("count", "home_screen", "HELD_MAX", "", "the most lines Open, not now shows"),
+    "home.minutes.request": Spec("minutes", "home_screen", "MINUTES", "request",
+                                 "rough minutes a request to tap takes"),
+    "home.minutes.reply": Spec("minutes", "home_screen", "MINUTES", "reply", "rough minutes a reply takes"),
+    "home.minutes.item": Spec("minutes", "home_screen", "MINUTES", "item",
+                              "rough minutes an item from the briefing takes"),
+    "home.minutes.question": Spec("minutes", "home_screen", "MINUTES", "question",
+                                  "rough minutes a question for you takes"),
+    "home.minutes.proposal": Spec("minutes", "home_screen", "MINUTES", "proposal",
+                                  "rough minutes a \"Looks done\" check takes"),
+}
+# Words that name a policy wherever they stand in a key, beside the names
+# policy_names() reads from where the policies live.
+_POLICY_WORDS = ("privacy", "keep", "level", "tier", "tiers", "autonomy", "policy", "switch", "gate",
+                 "token", "confirm", "button", "promote", "floor", "rail", "rails")
+# How long a read of the store serves setting() when the file cannot be
+# looked at (a stat refused); otherwise it serves until the file changes.
+SETTINGS_TTL_S = 30.0
+_SETTINGS_CACHE: dict = {}
+
+
+def policy_names() -> set[str]:
+    """The names policy goes by, read from where it lives: the gate
+    switches (policy_switches.py), the keep levels, matchers and built-in
+    rules (privacy_rules.py), the tiers and their tasks (autonomy_tiers.py
+    and the tiers file it starts from), and _POLICY_WORDS."""
+    def _mod(name):
+        try:
+            return __import__(name)
+        except ModuleNotFoundError:
+            import importlib
+            return importlib.import_module(f"preprocessor.{name}")
+    names = set(_POLICY_WORDS)
+    ps, pr, at = _mod("policy_switches"), _mod("privacy_rules"), _mod("autonomy_tiers")
+    names |= set(ps.SWITCHES)
+    names |= set(pr.LEVELS) | {pr.SCOPE} | set(pr.MATCHES) | set(pr.DEFAULT_IDS) | set(pr.FIXED_IDS)
+    names |= set(at.TIERS) | set(at.DEFAULT_TASKS)
+    try:
+        tiers = json.loads((Path(__file__).resolve().parents[1] / "config" / "autonomy-tiers.json").read_text())
+        names |= {k for k in tiers if not k.startswith("_")} | set(tiers.get("task_tiers") or {})
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {str(n).lower() for n in names}
+
+
+def is_policy_key(key: str, names: set[str] | None = None) -> bool:
+    """Whether `key`, whole or by any part of it, names a policy."""
+    names = policy_names() if names is None else names
+    k = str(key or "").strip().lower()
+    segments = [p for p in re.split(r"[.:/ ]+", k) if p]
+    parts = [p for seg in segments for p in re.split(r"[_-]+", seg) if p]
+    return any(p in names for p in [k, *segments, *parts])
+
+
+_HORIZON_WORDS = re.compile(r"^\s*(\d+)\s*(clock[ -]?days?|calendar[ -]?days?|days?|work[ -]?days?|"
+                            r"working[ -]?days?|business[ -]?days?|hours?)\s*$", re.I)
+
+
+def _horizon(value) -> dict:
+    if isinstance(value, str):
+        m = _HORIZON_WORDS.match(value)
+        if not m:
+            raise ValueError(f"not a horizon: {value!r} ({KIND_SAYS['horizon']})")
+        n, unit = int(m.group(1)), m.group(2).lower()
+        if unit.startswith("hour"):
+            if n % 24:
+                raise ValueError("hours must make whole days: 24, 48, 72")
+            return _horizon({"days": n // 24, "count": "clock"})
+        count = "clock" if unit.startswith("clock") else "days" if unit.startswith(("calendar", "day")) \
+            else "workdays"
+        return _horizon({"days": n, "count": count})
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        value = {"days": value[0], "count": value[1]}
+    if not isinstance(value, dict):
+        raise ValueError(f"not a horizon: {value!r}")
+    days, count = value.get("days"), value.get("count")
+    if not isinstance(days, int) or isinstance(days, bool) or not 0 <= days <= 30:
+        raise ValueError("a horizon is 0 to 30 days")
+    if count not in ("clock", "days", "workdays"):
+        raise ValueError("a horizon counts clock days, calendar days or working days")
+    return {"days": days, "count": count}
+
+
+def _whole(value, low: int, high: int, what: str) -> int:
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+        raise ValueError(f"{what} must be a whole number from {low} to {high}")
+    return value
+
+
+def check_value(key: str, value):
+    """The value a setting stores, in its kind's shape; ValueError in plain
+    words when the kind refuses it, KeyError when `key` is no setting."""
+    spec = SETTINGS.get(key)
+    if spec is None:
+        raise KeyError(key)
+    kind = spec.kind
+    if kind == "horizon_or_none":
+        if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "off")):
+            return None
+        return _horizon(value)
+    if kind == "horizon":
+        return _horizon(value)
+    if kind == "days":
+        return _whole(value, 0, 60, "days")
+    if kind == "count":
+        return _whole(value, 1, 500, "a count")
+    if kind == "minutes":
+        return _whole(value, 1, 600, "minutes")
+    if kind == "ladder":
+        if isinstance(value, str):
+            parts = [p for p in re.split(r"[\s,]+", value.strip()) if p]
+            value = dict(zip(("draft", "name", "ask"), parts)) if len(parts) == 3 else {}
+        if not isinstance(value, dict) or set(value) != {"draft", "name", "ask"}:
+            raise ValueError(KIND_SAYS["ladder"])
+        out = {k: _whole(value[k], 0, 60, f"the {k} rung") for k in ("draft", "name", "ask")}
+        if not out["draft"] <= out["name"] <= out["ask"]:
+            raise ValueError("the rungs rise: draft, then name, then ask")
+        return out
+    raise ValueError(f"unknown kind {kind!r}")
+
+
+def _settings_of(data: dict | None) -> dict:
+    """The stored settings: of `data` when given, else of the store, read
+    again only when the file changed (or, when it cannot be looked at,
+    after SETTINGS_TTL_S)."""
+    if data is not None:
+        got = data.get("settings")
+        return got if isinstance(got, dict) else {}
+    path = PREFS_FILE
+    try:
+        st = os.stat(path)
+        sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        sig = None
+    now = time.monotonic()
+    hit = _SETTINGS_CACHE.get(str(path))
+    if hit and hit[0] == sig and (sig is not None or now - hit[1] < SETTINGS_TTL_S):
+        return hit[2]
+    got = load(path).get("settings") or {}
+    _SETTINGS_CACHE[str(path)] = (sig, now, got)
+    return got
+
+
+def setting(key: str, default=None, data: dict | None = None) -> Setting:
+    """The setting `key` in force: the stored value with its provenance
+    when the store holds one its kind accepts, else `default` (the code's)
+    with provenance `default`. KeyError for a key that is no setting, so a
+    policy's name never reads a value from here."""
+    if key not in SETTINGS:
+        raise KeyError(f"{key!r} is not a setting")
+    rec = _settings_of(data).get(key)
+    if isinstance(rec, dict) and rec.get("provenance") in ("owner", "assistant", "learned"):
+        try:
+            return Setting(key, check_value(key, rec.get("value")), rec["provenance"])
+        except (ValueError, KeyError):
+            pass   # a value its kind refuses (a hand edit): the code's
+    return Setting(key, default, "default")
+
+
+def code_default(key: str):
+    """The code default of a setting, read from the module it names; None
+    when that module cannot be read here."""
+    spec = SETTINGS[key]
+    try:
+        try:
+            mod = __import__(spec.module)
+        except ModuleNotFoundError:
+            import importlib
+            mod = importlib.import_module(f"preprocessor.{spec.module}")
+        value = getattr(mod, spec.name)
+        return value[spec.entry] if spec.entry else value
+    except Exception:
+        return None
+
+
+EVIDENCE_MAX = 500
+
+
+def set_setting(data: dict, key: str, value, *, provenance: str, quote: str = "", source: str = "edit",
+                evidence: str = "", date_str: str = "") -> dict:
+    """Store a setting's value with who set it. A learned value never
+    replaces the owner's or the assistant's. ValueError in plain words."""
+    if key not in SETTINGS:
+        raise ValueError(f"{key!r} is not a setting you can change (preferences.py settings lists them)")
+    if is_policy_key(key):
+        raise ValueError(f"{key!r} names a rule Tacitus keeps in code, not a setting")
+    if provenance not in ("owner", "assistant", "learned"):
+        raise ValueError(f"provenance must be owner, assistant or learned, got {provenance!r}")
+    value = check_value(key, value)
+    settings = data.setdefault("settings", {})
+    cur = settings.get(key) if isinstance(settings.get(key), dict) else {}
+    if provenance == "learned" and cur.get("provenance") in ("owner", "assistant"):
+        raise ValueError(f"{key!r} was set in chat; a learned value does not replace it")
+    rec = {"value": value, "provenance": provenance, "date": date_str or date.today().isoformat(),
+           "source": source_label(source) if source in SOURCES else str(source or "code")[:20]}
+    if quote:
+        rec["quote"] = " ".join(str(quote).split())[:300]
+    if evidence:
+        rec["evidence"] = " ".join(str(evidence).split())[:EVIDENCE_MAX]
+    settings[key] = rec
+    return {"key": key, **rec}
+
+
+def learn_setting(key: str, value, evidence: str, path: Path | None = None) -> dict:
+    """Code's write of a learned value, with its evidence (counts and
+    times from the work record, never mail text)."""
+    if not " ".join(str(evidence or "").split()):
+        raise ValueError("a learned value needs its evidence")
+    return update(lambda d: set_setting(d, key, value, provenance="learned", source="code",
+                                        evidence=evidence), path)
+
+
+def reset_setting(data: dict, key: str) -> dict:
+    """Drop a stored value: the code default applies again."""
+    if key not in SETTINGS:
+        raise KeyError(f"{key!r} is not a setting")
+    gone = (data.get("settings") or {}).pop(key, None)
+    return {"key": key, "was": gone}
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +809,48 @@ def render_selection(sel: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _bounded(text: str, max_chars: int) -> str:
+    """`text` cut at a whole line to at most `max_chars`, with a last line
+    that counts the rules left out."""
+    if not text or len(text) <= max_chars:
+        return text
+    lines, kept, size = text.rstrip("\n").split("\n"), [], 0
+    room = max_chars - 60
+    for i, line in enumerate(lines):
+        if size + len(line) + 1 > room:
+            left = sum(1 for x in lines[i:] if x.startswith("- "))
+            kept.append(f"- ({left} more not shown here)")
+            break
+        kept.append(line)
+        size += len(line) + 1
+    return "\n".join(kept) + "\n"
+
+
+def render_rules(scopes, data: dict | None = None, *, max_chars: int, calibration: bool = False,
+                 skip_ids=()) -> str:
+    """The rules block for a local lane's prompt (the local writer, the
+    local briefing): the active rules for `scopes` in the owner's words,
+    never a privacy rule (code applies those; no prompt shows them), no
+    calibration rows unless asked (they are a lane's notes on its runs and
+    may name mail), less the rules in `skip_ids` (a block already in the
+    prompt shows them), cut at a whole line to `max_chars`. '' when none
+    applies."""
+    sel = select(scopes, data)
+    skip = set(skip_ids or ())
+    for k in ("instructions", "prefer", "avoid", "facts"):
+        sel[k] = [r for r in sel[k] if r.get("id") not in skip
+                  and "privacy" not in [str(x).lower() for x in r.get("scopes") or []]]
+    if not calibration:
+        sel["calibration"] = []
+    return _bounded(render_selection(sel), max_chars)
+
+
+def rule_ids(scopes, data: dict | None = None) -> set[str]:
+    """The ids of the active rules `render(scopes)` shows."""
+    sel = select(scopes, data)
+    return {r.get("id") for k in ("instructions", "prefer", "avoid", "facts") for r in sel[k]}
+
+
 # ---------------------------------------------------------------------------
 # Skill headers
 # ---------------------------------------------------------------------------
@@ -527,7 +914,8 @@ def _cmd_list(args) -> int:
         print("(no rules)")
     for r in rules:
         flag = "" if r.get("status", "active") == "active" else f" [{r['status']}]"
-        print(f"{r['id']}{flag}  ({r['kind']}; {', '.join(r.get('scopes', []))}; {r.get('date', '')})")
+        by = "; written by the assistant" if r.get("provenance") == "assistant" else ""
+        print(f"{r['id']}{flag}  ({r['kind']}; {', '.join(r.get('scopes', []))}; {r.get('date', '')}{by})")
         print(f"    {r['text']}")
         if r.get("quote"):
             print(f'    "{r["quote"]}"')
@@ -569,12 +957,13 @@ def _option(argv: list, name: str) -> str:
 
 
 def claimed_words(tool: str, argv: list) -> str | None:
-    """The user's words a staged write claims (`add --quote`, `answer
-    --text`, the retirement of a privacy rule or a tier promotion
-    `--quote`), '' when such a write claims none, None when the write needs
-    none (a calibration, the retirement of another rule, a skip)."""
+    """The user's words a staged write claims (`add --quote`, `set-setting
+    --quote`, `answer --text`, the retirement of a privacy rule or a tier
+    promotion `--quote`), '' when such a write claims none, None when the
+    write needs none (a calibration, the retirement of another rule, a
+    setting's reset, a skip)."""
     verb = argv[0] if argv else ""
-    if (tool, verb) in (("preferences", "add"), ("autonomy", "promote")):
+    if (tool, verb) in (("preferences", "add"), ("preferences", "set-setting"), ("autonomy", "promote")):
         return _option(argv, "--quote")
     if (tool, verb) == ("preferences", "retire") and is_privacy_id(_option(argv, "--id")):
         return _option(argv, "--quote")
@@ -848,8 +1237,12 @@ def _cursor_shape(value) -> dict | None:
     """A cursor snapshot ({"rules": {id: status}}), or None for anything else."""
     if not isinstance(value, dict) or not isinstance(value.get("rules"), dict):
         return None
-    return {"rules": {k: v for k, v in value["rules"].items()
-                      if isinstance(k, str) and isinstance(v, str)}}
+    out = {"rules": {k: v for k, v in value["rules"].items()
+                     if isinstance(k, str) and isinstance(v, str)}}
+    if isinstance(value.get("settings"), dict):
+        out["settings"] = {k: v for k, v in value["settings"].items()
+                           if isinstance(k, str) and isinstance(v, str)}
+    return out
 
 
 def read_digest_cursor(path: Path | None = None) -> dict | None:
@@ -895,17 +1288,24 @@ def write_digest_cursor(seen: dict, path: Path | None = None) -> None:
 
 
 def digest(data: dict, seen: dict | None) -> tuple[dict, dict]:
-    """Rules added or retired since the last digest.
+    """Rules added or retired since the last digest, and the settings
+    changed (`settings`, only when one did).
 
-    `seen` is the previous snapshot ({"rules": {id: status}}) or None when no
-    cursor exists yet. A first run (seen is None) reports nothing and just
+    `seen` is the previous snapshot ({"rules": {id: status}, "settings":
+    {key: value and provenance}}) or None when no cursor exists yet. A first run (seen is None) reports nothing and just
     seeds the snapshot, so the digest never dumps the whole store once. The
     new snapshot is returned for the caller to persist.
     """
     prev = (seen or {}).get("rules", {})
     now = {r.get("id"): r.get("status", "active") for r in data.get("rules", [])}
-    added, retired = [], []
+    stored = {k: v for k, v in (data.get("settings") or {}).items() if isinstance(v, dict)}
+    marks = {k: json.dumps([v.get("value"), v.get("provenance")], sort_keys=True) for k, v in stored.items()}
+    added, retired, changed = [], [], []
     if seen is not None:
+        before = (seen or {}).get("settings") or {}
+        changed = [{"key": k, "value": stored[k].get("value"), "provenance": stored[k].get("provenance")}
+                   for k in sorted(marks) if before.get(k) != marks[k]]
+        changed += [{"key": k, "value": None, "provenance": "default"} for k in sorted(before) if k not in marks]
         by_id = {r.get("id"): r for r in data.get("rules", [])}
         for rid, st in now.items():
             was = prev.get(rid)
@@ -913,7 +1313,10 @@ def digest(data: dict, seen: dict | None) -> tuple[dict, dict]:
                 added.append(by_id[rid])
             elif st == "retired" and was != "retired":
                 retired.append(by_id[rid])
-    return {"added": added, "retired": retired}, {"rules": now}
+    report = {"added": added, "retired": retired}
+    if changed:
+        report["settings"] = changed
+    return report, {"rules": now, "settings": marks}
 
 
 DIGEST_MAX_LINES = 12
@@ -939,7 +1342,8 @@ def render_digest(report: dict) -> str:
     changed. Every rule shapes what the EA surfaces or does, so the user
     reviews new ones and can catch a rule he did not set."""
     added, retired = report.get("added") or [], report.get("retired") or []
-    if not added and not retired:
+    changed = report.get("settings") or []
+    if not added and not retired and not changed:
         return ""
     lines = [":memo: *Preferences changed.* Review these. Reply to correct any "
              "you did not set."]
@@ -952,6 +1356,12 @@ def render_digest(report: dict) -> str:
         lines += ["", f"*Retired ({len(retired)})*"]
         lines += _digest_lines(retired, lambda r: (
             f"[{', '.join(r.get('scopes') or [])}] {r.get('text')}"))
+    if changed:
+        by = {"owner": "you", "assistant": "the assistant", "learned": "learned", "default": "back to default"}
+        lines += ["", f"*Settings changed ({len(changed)})*"]
+        lines += _digest_lines(changed, lambda c: (
+            f"{c.get('key')}: back to the default" if c.get("provenance") == "default" else
+            f"{c.get('key')} = {json.dumps(c.get('value'))} _via {by.get(c.get('provenance'), '?')}_"))
     return "\n".join(lines)
 
 
@@ -975,6 +1385,68 @@ def _cmd_show(args) -> int:
             return 0
     print(json.dumps({"error": f"no rule with id {args.id!r}"}))
     return 2
+
+
+def _value_arg(text: str):
+    """--value as JSON when it parses (a number, a mapping, a list, null),
+    else as the words given."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _cmd_settings(args) -> int:
+    data = load()
+    rows = []
+    for key, spec in SETTINGS.items():
+        default = code_default(key)
+        got = setting(key, default, data)
+        rec = (data.get("settings") or {}).get(key) or {}
+        row = {"key": key, "value": got.value, "provenance": got.provenance, "default": default,
+               "kind": spec.kind, "says": spec.says}
+        for k in ("quote", "date", "evidence"):
+            if got.provenance != "default" and rec.get(k):
+                row[k] = rec[k]
+        rows.append(row)
+    if args.json:
+        print(json.dumps({"settings": rows}, indent=2, ensure_ascii=False, default=list))
+        return 0
+    for r in rows:
+        by = {"default": "code default", "owner": "you set it", "assistant": "set in chat by the assistant",
+              "learned": "learned from your record"}[r["provenance"]]
+        print(f"{r['key']} = {json.dumps(r['value'], default=list)}  ({by})")
+        print(f"    {r['says']}; {KIND_SAYS[r['kind']]}")
+    return 0
+
+
+def _cmd_set_setting(args) -> int:
+    quote = " ".join((args.quote or "").split())
+    provenance = write_provenance()
+    try:
+        if args.key not in SETTINGS:
+            if is_policy_key(args.key):
+                raise ValueError(f"{args.key!r} names a rule Tacitus keeps in code, not a setting")
+            raise ValueError(f"{args.key!r} is not a setting you can change (preferences.py settings lists them)")
+        if provenance != "owner" and not quote:
+            raise ValueError("a setting changes on the user's own words: add --quote \"<their words>\"")
+        rec = update(lambda d: set_setting(d, args.key, _value_arg(args.value), provenance=provenance,
+                                           quote=quote, source=args.source))
+    except ValueError as e:
+        print(json.dumps({"error": str(e)}))
+        return 2
+    print(json.dumps({"set": rec, "file": str(PREFS_FILE)}, ensure_ascii=False))
+    return 0
+
+
+def _cmd_reset_setting(args) -> int:
+    try:
+        rec = update(lambda d: reset_setting(d, args.key))
+    except KeyError as e:
+        print(json.dumps({"error": str(e).strip("'\"")}))
+        return 2
+    print(json.dumps({"reset": rec, "file": str(PREFS_FILE)}, ensure_ascii=False))
+    return 0
 
 
 def main(argv=None) -> int:
@@ -1012,6 +1484,16 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("--dry-run", action="store_true",
                    help="do not advance the cursor (preview)")
+    p = sub.add_parser("settings", help="the settings code reads, with who set each", allow_abbrev=False)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("set-setting", help="set a setting on the user's words", allow_abbrev=False)
+    p.add_argument("--key", required=True)
+    p.add_argument("--value", required=True, help="the value: a number, \"2 workdays\", \"1,3,5\" or JSON")
+    p.add_argument("--quote", help="the user's exact words; required outside the owner's own process")
+    p.add_argument("--source", default="chat", choices=SOURCES)
+    p = sub.add_parser("reset-setting", help="drop a setting's value: the code default applies",
+                       allow_abbrev=False)
+    p.add_argument("--key", required=True)
     p = sub.add_parser("apply-staged", help="replay the writes a sandboxed turn staged", allow_abbrev=False)
     p.add_argument("--user-text-file", help="the user's message this turn ('-' reads stdin); "
                                             "a rule whose quote is not in it is refused")
@@ -1019,7 +1501,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     handler = {"render": _cmd_render, "list": _cmd_list, "add": _cmd_add,
                "calibrate": _cmd_calibrate, "retire": _cmd_retire,
-               "show": _cmd_show, "digest": _cmd_digest,
+               "show": _cmd_show, "digest": _cmd_digest, "settings": _cmd_settings,
+               "set-setting": _cmd_set_setting, "reset-setting": _cmd_reset_setting,
                "apply-staged": _cmd_apply_staged}[args.cmd]
     try:
         if args.cmd in ("add", "retire"):

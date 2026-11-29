@@ -96,6 +96,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import briefing_sections as _sections  # noqa: E402
 import draft_gate  # noqa: E402
 import institution as _institution  # noqa: E402
 import keep_gate  # noqa: E402
@@ -105,6 +106,7 @@ import item_work  # noqa: E402
 import letter_surface  # noqa: E402,F401  (the letters' own layer; tests reach it here)
 import remote_llm  # noqa: E402
 import sched_render  # noqa: E402
+import urgency as _u  # noqa: E402
 
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 ESCALATIONS = EA_DIR / "state" / "remote-escalations.json"
@@ -115,7 +117,8 @@ AGENTS = ("morning-briefing", "afternoon-catchup")
 MAX_TOP, MAX_FLEX, MAX_DRAFTS, MAX_ESCALATE = 5, 4, 8, 3
 MAX_BACKLOG, MAX_BACKLOG_DECISIONS, MAX_QUEUE_NAMES = 8, 3, 5
 CAPS = {"R": 30, "D": 15, "V": 10, "L": 40, "C": 20}
-SOON_DAYS = 3
+# The drafting rules the planner reads beside its own, at most this long.
+DRAFTING_RULES_MAX = 3000
 ESCALATE_AGAIN = timedelta(days=7)
 QUEUE_MAX_AGE = timedelta(hours=72)
 _MONEY = re.compile(r"\$\s?\d|\b(budget|invoice|payment|reimburs\w*|contract|agreement|legal|"
@@ -708,9 +711,17 @@ def _profile() -> str:
 
 
 def _rules() -> str:
+    """The owner's rules for the planner: the briefing and mail-triage
+    scopes as before, then the drafting rules those leave out (what a
+    reply it plans must say and avoid), with no calibration notes, cut to
+    DRAFTING_RULES_MAX."""
     try:
         import preferences
-        return preferences.render(["briefing", "mail-triage"])
+        data = preferences.load()
+        base = preferences.render(["briefing", "mail-triage"], data)
+        drafting = preferences.render_rules(["drafting"], data, max_chars=DRAFTING_RULES_MAX,
+                                            skip_ids=preferences.rule_ids(["briefing", "mail-triage"], data))
+        return base + (("\n" if base else "") + drafting if drafting else "")
     except Exception:
         return ""
 
@@ -1180,7 +1191,7 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
             continue
         says, ack = text, False
         if asks_for_facts(c):
-            if c["age_days"] >= _ledger.REPLY_NAME_DAYS:
+            if c["age_days"] >= _ledger.reply_ladder()["name"]:
                 # "I will follow up", days late, answers nothing: the
                 # question itself goes to him.
                 decide(ref, f"They ask: {_clean(c.get('ask'), 140)}")
@@ -1238,8 +1249,8 @@ def note_plan(cands: dict[str, dict], plan: dict, drafts: list[dict], escalated:
 def queue_view(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=()) -> dict:
     """The reply queue in numbers, {} when it is empty: `total` replies
     owed, the `oldest` in days, how many have a draft `ready`, and
-    `named`, the refs the queue line names: owed for REPLY_NAME_DAYS or
-    more, with no draft, in no section of this post; oldest first. `more`
+    `named`, the refs the queue line names: owed for the ladder's naming
+    rung or more, with no draft, in no section of this post; oldest first. `more`
     counts the rest that the post does not show."""
     gone = set(gone)
     every = [c for c in cands.values() if c.get("kind") == "backlog"]
@@ -1256,8 +1267,9 @@ def queue_view(cands: dict[str, dict], drafts: list[dict], lists: dict, gone=())
         for ref, _line in items if sec != "draft" else []:
             shown |= _thread_keys(cands[ref])
     ready = [r for r, c in queue.items() if c.get("has_draft") or _thread_keys(c) & staged]
+    name_at = _ledger.reply_ladder()["name"]
     named = [r for r, c in queue.items() if r not in ready and not _thread_keys(c) & shown
-             and c["age_days"] >= _ledger.REPLY_NAME_DAYS]
+             and c["age_days"] >= name_at]
     named = sorted(named, key=lambda r: -queue[r]["age_days"])[:MAX_QUEUE_NAMES]
     total = max([len(every)] + [c.get("total") or 0 for c in every]) - (len(every) - len(queue))
     rest = [r for r, c in queue.items()
@@ -1441,7 +1453,7 @@ def _soon_refs(cands: dict[str, dict], today: date, skip: set[str]) -> list[str]
     for r, c in cands.items():
         d = _date(c.get("due"))
         if d and r not in skip and not c.get("waiting") \
-                and (d < today or (d - today).days <= SOON_DAYS):
+                and _u.level(d, today, "briefing") != "calm":
             out.append(r)
     return out[:6]
 
@@ -1582,8 +1594,8 @@ def _reviewed(cands: dict[str, dict], lists: dict, audit: dict) -> dict:
 
 # Highest first: a thread shows in the first of these sections that has it.
 # "draft" stays out: a staged draft is the Send instruction for a thread
-# the do-list may also name.
-_SECTION_ORDER = ("top", "needs", "escalated", "flex", "due")
+# the do-list may also name (briefing_sections.POST_ORDER).
+_SECTION_ORDER = _sections.POST_ORDER
 
 
 def _one_per_thread(cands: dict[str, dict], lists: dict) -> dict:
@@ -1676,13 +1688,13 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
         overdue = _date(cands[r].get("due")) < today
         out.append((":red_circle: OVERDUE: " if overdue else ":alarm_clock: DUE SOON: ") + line)
     out.append("")
-    out.append(":dart: *Get done today* (in this order, fitted to your gaps)")
+    out.append(f":dart: *{_sections.word('top', 'post')}* (in this order, fitted to your gaps)")
     if lists["top"]:
         out += [f"{i}. {line}" for i, (_r, line) in enumerate(lists["top"], 1)]
     else:
         out.append("Nothing is pressing today.")
     if lists["flex"]:
-        out += ["", ":leaves: *Flexes* (fine today, fine tomorrow)"]
+        out += ["", f":leaves: *{_sections.word('flex', 'post')}* (fine today, fine tomorrow)"]
         out += [f"- {line}" for _r, line in lists["flex"]]
     if lists.get("letters"):
         head = case_surface.heading(cands, [r for r, _l in lists["letters"]])
@@ -1716,14 +1728,15 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
         out.append(f":link: auto-merged {m.get('count', '')} emails about "
                    f"{_clean(m.get('entity'), 60)}; say *unmerge {m.get('id', '')}* if wrong")
     if ok:
-        out += ["", f":envelope: *Drafts ready* ({len(ok)}): Send, Edit or No reply needed on "
+        out += ["", f":envelope: *{_sections.word('draft', 'post')}* ({len(ok)}): Send, Edit or No reply needed on "
                     f"each card in {_card_place()}; one Send-all card when several are ready"]
         out += [f"- {line}" for _r, line in ok]
     if lists["needs"]:
-        out += ["", f":question: *Answer needed* ({len(lists['needs'])})"]
+        out += ["", f":question: *{_sections.word('needs', 'post')}* ({len(lists['needs'])})"]
         out += [f"- {line}" for _r, line in lists["needs"]]
     if lists["escalated"]:
-        out += ["", f":arrow_up: *Sent to Claude* ({len(lists['escalated'])}): one topic each in the EA channel"]
+        out += ["", f":arrow_up: *{_sections.word('escalated', 'post')}* ({len(lists['escalated'])}): "
+                    "one topic each in the EA channel"]
         out += [f"- {line}" for _r, line in lists["escalated"]]
     out += _queue_line(cands, drafts, lists,
                        set(audit.get("closed") or []) | set(audit.get("parked") or []))
@@ -1768,7 +1781,7 @@ def render_afternoon(b: dict, cands: dict[str, dict], plan: dict, *, now: dateti
         out.append(":warning: The mail sync failed this run; this update uses older data.")
     if fallback:
         out.append(f":warning: {fallback}")
-    out += ["", "*Since this morning:*"]
+    out += ["", f"*{_sections.word('since', 'post')}:*"]
     out += [f"- {line}" for _r, line in lists["since"]] or ["- Nothing new that needs you."]
     motion = [p for p in plan.get("in_motion") or [] if p["ref"] not in skip]
     if motion:
@@ -1793,14 +1806,14 @@ def render_afternoon(b: dict, cands: dict[str, dict], plan: dict, *, now: dateti
     if tom:
         out += ["", "*Tomorrow preview:*"] + tom[:10]
     if lists["pending"]:
-        out += ["", "*Answer needed:*"]
+        out += ["", f"*{_sections.word('pending', 'post')}:*"]
         out += [f"- {line}" for _r, line in lists["pending"]]
     if lists.get("letters"):
         head = case_surface.heading(cands, [r for r, _l in lists["letters"]], due=True)
         out += ["", f":memo: *{head}* ({len(lists['letters'])}):"]
         out += [f"- {line}" for _r, line in lists["letters"]]
     if lists["draft"]:
-        out += ["", f":envelope: *Drafts ready* ({len(lists['draft'])}): Send, Edit or No reply "
+        out += ["", f":envelope: *{_sections.word('draft', 'post')}* ({len(lists['draft'])}): Send, Edit or No reply "
                     f"needed on each card in {_card_place()}"]
         out += [f"- {line}" for _r, line in lists["draft"]]
     out += _queue_line(cands, drafts, lists, gone)
@@ -2176,8 +2189,7 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
 HOME_FILE = "briefing-home.json"
 # The sections Home lists as work for the owner: a draft is its Send card
 # in Action requests, and a hand-off is Claude's work, not his.
-HOME_SECTIONS = {"morning-briefing": ("due", "top", "needs", "flex"),
-                 "afternoon-catchup": ("since", "pending")}
+HOME_SECTIONS = _sections.HOME
 
 
 def home_view(agent: str, cands: dict[str, dict], plan: dict, drafts: list[dict],

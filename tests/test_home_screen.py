@@ -63,13 +63,14 @@ def test_a_row_a_card_names_is_listed_once_and_a_closed_item_not_at_all():
 
 def test_a_reply_counts_once_it_has_waited_a_day():
     import ledger
-    assert H.REPLY_MIN_DAYS == ledger.REPLY_DRAFT_DAYS == 1  # the Replies ladder's first rung
+    assert H._reply_min_days() == ledger.reply_ladder()["draft"] == 1  # the Replies ladder's first rung
     src = F.sources()
     src.replies.append({"id": "response-r3", "subject": "Came in this morning", "from_name": "Lee",
                         "age_days": 0, "conversation_id": "conv-r3"})
     titles = [x["title"] for x in H.left(src)]
     assert "Came in this morning" not in titles and "Seminar date" in titles
-    assert "min_days=REPLY_MIN_DAYS" in (Path(H.__file__)).read_text()
+    src_text = (Path(H.__file__)).read_text()
+    assert 'min_days=ledger.reply_ladder()["draft"]' in src_text and "REPLY_MIN_DAYS" not in src_text
 
 
 def test_a_request_at_work_is_not_left_for_the_owner():

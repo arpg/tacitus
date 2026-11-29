@@ -73,6 +73,13 @@ from zoneinfo import ZoneInfo
 
 log = logging.getLogger("chat.web.home")
 
+try:
+    import briefing_sections as _sections
+    import urgency as _u
+except ModuleNotFoundError:  # imported as preprocessor.home_screen
+    from preprocessor import briefing_sections as _sections
+    from preprocessor import urgency as _u
+
 # How the greeting sounds (Settings, Home): breezy and dry use the owner's
 # own model where one is set up; facts is always the plain line.
 TONES = ("breezy", "dry", "facts")
@@ -110,18 +117,16 @@ GREETING_TIMEOUT_S = 25
 GREETING_EVERY_S = 300
 PURPOSE = "chat-home"
 # Rough minutes per item, for "that is enough for ...": a tap, a reply, a
-# task from the briefing's list.
+# task from the briefing's list. The defaults of the `home.minutes.<kind>`
+# settings (_mins), which the owner's record is to teach.
 MINUTES = {"request": 2, "reply": 10, "item": 20, "question": 3, "proposal": 2}
 # A gap this long is said as "nothing until", not as a count of minutes.
 LONG_GAP_MIN = 180
 # Meetings with less than this between them are one busy stretch: the
 # next gap is the free time after it, never "0 minutes before your 12:00".
 SHORT_GAP_MIN = 10
-# A reply counts on Home once it has waited this many days: the Replies
-# ladder's first rung (ledger.REPLY_DRAFT_DAYS), so mail that came today
-# does not swell what is left.
-REPLY_MIN_DAYS = 1
-# The most items each list carries.
+# The most items each list carries: the defaults of the `home.left_max`,
+# `home.done_max` and `home.since_max` settings (_setting).
 LEFT_MAX = 30
 DONE_MAX = 40
 SINCE_MAX = 6
@@ -513,16 +518,41 @@ def _request_href(r: dict, dm: str) -> str:
            f"/{quote(str(r.get('id') or ''), safe='')}"
 
 
+def _setting(key: str, default):
+    """A setting's value in force (preferences.setting), or `default` when
+    the store cannot be read."""
+    try:
+        try:
+            import preferences
+        except ModuleNotFoundError:  # imported as preprocessor.home_screen
+            from preprocessor import preferences
+        return preferences.setting(key, default).value
+    except Exception:
+        return default
+
+
+def _mins(kind: str) -> int:
+    """Rough minutes an item of this kind takes: the `home.minutes.<kind>`
+    setting, else MINUTES."""
+    return _setting(f"home.minutes.{kind}", MINUTES[kind])
+
+
+def _reply_min_days() -> int:
+    """The Replies ladder's first rung (ledger.reply_ladder): a reply
+    counts on Home once it has waited this many days, so mail that came
+    today does not swell what is left."""
+    return _ledger().reply_ladder()["draft"]
+
+
 def _fire(urgency: str, due: float | None, now: float) -> bool:
-    """Cannot wait a day: overdue, or due within the next day."""
-    return urgency == "overdue" or (due is not None and due - now < 86400)
+    """Cannot wait a day: overdue, or due within urgency.FIRE."""
+    return _u.fire(urgency, due, now)
 
 
 # What the post's sections are on Home: the label and whether its line is a
-# question for the owner (its line after the item's name is the question).
-VIEW_SECTIONS = {"top": ("To do", False), "due": ("Due", False), "flex": ("Can wait", False),
-                 "needs": ("Answer needed", True), "since": ("New today", False),
-                 "pending": ("Waiting on you", True)}
+# question for the owner (its line after the item's name is the question),
+# from the one map (briefing_sections.py).
+VIEW_SECTIONS = _sections.home_view()
 def _no_reply(row: dict | None) -> bool:
     """The owner said no reply goes out on this thread (owner_said, the
     draft gate's record): it is not his to do, and code asks him once."""
@@ -573,7 +603,8 @@ def _due_at(day: str, zone: ZoneInfo) -> float | None:
 
 
 def _urgency(due: float | None, now: float) -> str:
-    return "overdue" if due and due < now else ("soon" if due and due - now < 2 * 86400 else "calm")
+    """Home's urgency for a due moment (urgency.level, Home's horizon)."""
+    return _u.level(due or None, now, "home")
 
 
 def left(src: Sources) -> list[dict]:
@@ -588,7 +619,7 @@ def left(src: Sources) -> list[dict]:
       With no view, the briefing's ranking with the rules the post applies
       upstream: no row others owe before their date, no row merged into
       another, no thread the owner said gets no reply.
-    - The replies owed a day or more (REPLY_MIN_DAYS), less those threads:
+    - The replies owed a day or more (the ladder's first rung), less those threads:
       a reply an earlier run turned into a decision is that question; one
       it found needs none, or the owner said gets none, is not here; a kept
       thread shows its subject and the post's fixed words only.
@@ -638,7 +669,7 @@ def left(src: Sources) -> list[dict]:
         urgency = str(r.get("urgency") or "calm")
         base = {"id": f"request:{r.get('id')}", "kind": "request",
                 "label": _plain(r.get("action"), 40) or "Request", "urgency": urgency, "due": due,
-                "fire": _fire(urgency, due, now), "mins": MINUTES["request"], "href": _request_href(r, src.dm),
+                "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
                 "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else ""}
         if is_kept(r.get("keep_level")):
             card = r.get("card") if isinstance(r.get("card"), dict) else {}
@@ -679,7 +710,7 @@ def left(src: Sources) -> list[dict]:
                 out.append({"id": f"item:{lid or conv}", "kind": "question" if asks else "item",
                             "label": label, "title": _plain(words, 300) or kept_title(level), "detail": "",
                             "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                            "mins": MINUTES["question" if asks else "item"], "kept": level,
+                            "mins": _mins("question" if asks else "item"), "kept": level,
                             **({"link": link} if link else {}), "_lid": lid, "_conv": conv})
                 continue
             head = _plain(it.get("head"), 120)
@@ -691,8 +722,9 @@ def left(src: Sources) -> list[dict]:
             out.append({"id": f"item:{lid or conv or hashlib.sha1(line.encode()).hexdigest()[:10]}",
                         "kind": "question" if asks else "item", "label": label, "title": title or "An item",
                         "detail": detail if detail != title else "", "urgency": urgency, "due": due,
-                        "fire": _fire(urgency, due, now), "mins": MINUTES["question" if asks else "item"],
+                        "fire": _fire(urgency, due, now), "mins": _mins("question" if asks else "item"),
                         "_lid": lid, "_conv": conv})
+    first, soon_at = _reply_min_days(), _u.waited_days("home_reply")
     for e in src.replies or []:
         if not isinstance(e, dict):
             continue
@@ -701,10 +733,10 @@ def left(src: Sources) -> list[dict]:
             continue
         age = int(e.get("age_days") or 0)
         queued = e.get("queued") if isinstance(e.get("queued"), dict) else {}
-        if age < REPLY_MIN_DAYS or queued.get("outcome") == "left" or _no_reply(e) or _no_reply(rows.get(lid)):
+        if age < first or queued.get("outcome") == "left" or _no_reply(e) or _no_reply(rows.get(lid)):
             continue
         take(lid, conv)
-        urgency = "soon" if age >= 3 else "calm"
+        urgency = "soon" if age >= soon_at else "calm"
         waited = f"Waiting {_n(age, 'day')}"
         level = e.get("keep_level") or ("facts" if e.get("kept") else "")
         if is_kept(level):
@@ -713,7 +745,7 @@ def left(src: Sources) -> list[dict]:
                                             who=_plain(e.get("from_name") or e.get("from"), 60),
                                             subject=_plain(e.get("subject"), 100)),
                         "detail": waited, "urgency": urgency, "due": None, "fire": False,
-                        "mins": MINUTES["reply"], "kept": level, "_lid": lid, "_conv": conv})
+                        "mins": _mins("reply"), "kept": level, "_lid": lid, "_conv": conv})
             continue
         title = _plain(e.get("subject") or e.get("description"), 120) or "A reply"
         who = _plain(e.get("from_name") or e.get("from"), 60)
@@ -721,12 +753,12 @@ def left(src: Sources) -> list[dict]:
             out.append({"id": f"reply:{lid}", "kind": "question", "label": "Answer needed",
                         "title": _plain(queued["note"], 200), "detail": " · ".join(
                             x for x in (title, f"From {who}" if who else "", waited) if x),
-                        "urgency": urgency, "due": None, "fire": False, "mins": MINUTES["question"],
+                        "urgency": urgency, "due": None, "fire": False, "mins": _mins("question"),
                         "_lid": lid, "_conv": conv})
             continue
         out.append({"id": f"reply:{lid}", "kind": "reply", "label": "Reply owed", "title": title,
                     "detail": " · ".join(x for x in (f"From {who}" if who else "", waited) if x),
-                    "urgency": urgency, "due": None, "fire": False, "mins": MINUTES["reply"],
+                    "urgency": urgency, "due": None, "fire": False, "mins": _mins("reply"),
                     "_lid": lid, "_conv": conv})
     if not kept_views:
         merged = {o.get("id") for o in (src.briefing or {}).get("open_obligations") or []
@@ -755,13 +787,13 @@ def left(src: Sources) -> list[dict]:
                                                 who=_plain(row.get("from_name") or row.get("from_email"), 60),
                                                 subject=_plain(brief.get("subject"), 100)),
                             "detail": "", "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                            "mins": MINUTES["item"], "kept": row["keep_level"], "_lid": ref,
+                            "mins": _mins("item"), "kept": row["keep_level"], "_lid": ref,
                             "_conv": str(row.get("conversation_id") or "")})
                 continue
             out.append({"id": f"item:{ref or hashlib.sha1(title.encode()).hexdigest()[:10]}", "kind": "item",
                         "label": "To do", "title": title, "detail": _plain(t.get("reason"), 120),
                         "urgency": urgency, "due": due, "fire": _fire(urgency, due, now),
-                        "mins": MINUTES["item"], "_lid": ref,
+                        "mins": _mins("item"), "_lid": ref,
                         "_conv": str((row or {}).get("conversation_id") or "")})
     _returned(out, src, taken, take, gone_ids, gone_convs)
     for it in stand_ins:
@@ -776,7 +808,7 @@ def left(src: Sources) -> list[dict]:
              "case": 3, "conversation": 4}
     out.sort(key=lambda x: (bool(x.get("_stale")), rank.get(x["urgency"], 2), kinds[x["kind"]],
                             x["due"] or float("inf")))
-    return out[:LEFT_MAX]
+    return out[:_setting("home.left_max", LEFT_MAX)]
 
 
 def _proposals(out: list[dict], src: Sources, taken, take) -> None:
@@ -796,7 +828,7 @@ def _proposals(out: list[dict], src: Sources, taken, take) -> None:
             continue
         take(lid, conv)
         base = {"id": f"proposal:{lid}", "kind": "proposal", "label": "Looks done", "urgency": "calm",
-                "due": None, "fire": False, "mins": MINUTES["proposal"], "_lid": lid, "_conv": conv}
+                "due": None, "fire": False, "mins": _mins("proposal"), "_lid": lid, "_conv": conv}
         if is_kept(row.get("keep_level")):
             brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else {}
             out.append({**base, "title": kept_title(row["keep_level"], day=_mail_day(row.get("date_identified"), src.zone),
@@ -810,7 +842,8 @@ def _proposals(out: list[dict], src: Sources, taken, take) -> None:
 
 # ── what the owner holds: "Open, not now" ────────────────────────────
 
-# The most lines "Open, not now" carries.
+# The most lines "Open, not now" carries (the `home.held_max` setting's
+# default).
 HELD_MAX = 60
 
 
@@ -849,7 +882,7 @@ def _row_item(src: Sources, lid: str, row: dict) -> dict:
     who = _plain(row.get("from_name") or row.get("from_email"), 60)
     base = {"id": f"{'reply' if owes else 'item'}:{lid}", "kind": kind,
             "label": {"question": "Answer needed", "reply": "Reply owed", "item": "To do"}[kind],
-            "urgency": urgency, "due": due, "fire": _fire(urgency, due, now), "mins": MINUTES[kind],
+            "urgency": urgency, "due": due, "fire": _fire(urgency, due, now), "mins": _mins(kind),
             "_lid": lid, "_conv": conv}
     level = row.get("keep_level")
     if is_kept(level):
@@ -884,7 +917,7 @@ def on_hold(src: Sources) -> list[dict]:
             continue
         convs.add(conv)
         out.append({**_row_item(src, lid, row), "_held": str(led.hold_of(row).get("at") or "")})
-    return out[:HELD_MAX]
+    return out[:_setting("home.held_max", HELD_MAX)]
 
 
 def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_convs: set) -> None:
@@ -989,7 +1022,7 @@ def _conversations(out: list[dict], src: Sources, held_ids: set = frozenset(),
         out.append({"id": f"thread:{ch}:{tk}", "kind": "conversation", "label": "Answer needed",
                     "title": _plain(first[0] if first else "", 120) or "A conversation",
                     "detail": _plain(r.get("state_reason") or r.get("reason"), 160),
-                    "urgency": "calm", "due": None, "fire": False, "mins": MINUTES["question"],
+                    "urgency": "calm", "due": None, "fire": False, "mins": _mins("question"),
                     "href": f"#/{quote(ch, safe='')}/{quote(tk, safe='')}", "_thread": [ch, tk],
                     "_stale": stale, **({"project": _plain(r["_room"], 60)} if r.get("_room") else {})})
 
@@ -1082,7 +1115,7 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
                         else _plain(r.get("text"), 120) or "A request", "at": changed, "href": href,
                         "_rid": str(r.get("id") or "")})
     out.sort(key=lambda x: -x["at"])
-    return out[:DONE_MAX]
+    return out[:_setting("home.done_max", DONE_MAX)]
 
 
 # ── since the last check-in ──────────────────────────────────────────
@@ -1122,7 +1155,7 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
             lines.append({"text": _report_arrived(rep, src.zone), "href": f"#/home/{rep['kind']}"})
     if not lines:
         return None
-    return {"at": prev, "lines": lines[:SINCE_MAX]}
+    return {"at": prev, "lines": lines[:_setting("home.since_max", SINCE_MAX)]}
 
 
 def _report_arrived(rep: dict, zone: ZoneInfo) -> str:
@@ -2044,7 +2077,7 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
         from preprocessor import ledger
     rows = ledger.with_owner_decisions(ledger.get_open_entries())
     replies = ledger.reply_backlog(rows, draft_convs=None, zone=zone, cap=ledger.REPLY_BACKLOG_CAP,
-                                   min_days=REPLY_MIN_DAYS)
+                                   min_days=ledger.reply_ladder()["draft"])
     by_id = {r.get("id"): r for r in rows if r.get("id")}
     cutoff = datetime.fromtimestamp(now - 2 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     conn = ledger.guarded_connect(ledger.DB_PATH, read_only=True)

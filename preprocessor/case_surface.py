@@ -2269,6 +2269,16 @@ def _cli(argv: list[str]) -> dict:
 
 # ── Home (home_screen.py) ─────────────────────────────────────────────
 
+def _urgency():
+    """The one urgency table and function (botcore.chat.urgency); a case
+    on Home counts soon by its `cases` row."""
+    try:
+        import urgency
+    except ModuleNotFoundError:  # imported as preprocessor.case_surface
+        from preprocessor import urgency
+    return urgency
+
+
 def _home_due(d: date | None, zone) -> float | None:
     if not d:
         return None
@@ -2326,7 +2336,7 @@ def home_items(src, cases=None, *, rows: dict | None = None) -> tuple[list[dict]
         lv = level(c, rows, records=False)
         due = _home_due(min([_dates().due_of(d, c, today) for d in f["overdue"]] or [f["next_due"]])
                         if (f["overdue"] or f["next_due"]) else None, zone)
-        urgency = "overdue" if f["overdue"] else ("soon" if due and due - now < 2 * 86400 else "calm")
+        urgency = _urgency().level(due or None, now, "cases", overdue=bool(f["overdue"]))
         nm = name(c, lv, w)
         title = f"{w.question} {nm}." if f["new"] else (
             f"{w.when_q}{' for ' + _who(c, lv, w) if _who(c, lv, w) else ''}?" if st == "undated" else nm)
@@ -2340,7 +2350,7 @@ def home_items(src, cases=None, *, rows: dict | None = None) -> tuple[list[dict]
         item = {"id": f"{w.prefix}:{cid}", "kind": w.prefix,
                 "label": w.home_label_new if f["new"] else w.home_label,
                 "title": title, "detail": detail, "urgency": urgency, "due": due,
-                "fire": urgency == "overdue" or (due is not None and due - now < 86400),
+                "fire": _urgency().fire(urgency, due, now),
                 "mins": HOME_MINUTES, "_case": cid}
         if _kept(lv):
             item["kept"] = lv

@@ -898,7 +898,9 @@ def test_a_thread_goes_on_the_card_on_its_third_day_or_its_first_as_a_decision()
 
 def test_the_cards_age_is_the_ladders_third_day_and_the_tick_is_wired():
     ns, _ = _bot([])
-    assert ns["REPLY_CARD_MIN_AGE"] == ledger_mod.REPLY_NAME_DAYS
+    # The ladder's one copy is the ledger's; the bot reads it there.
+    assert ns["_reply_ladder"]() == ledger_mod.reply_ladder() == ledger_mod.REPLY_LADDER
+    assert "REPLY_CARD_MIN_AGE" not in BOT_SRC and "REPLY_DECISION_MIN_AGE" not in BOT_SRC
     start = BOT_SRC.index("def resident_router_loop")
     body = BOT_SRC[start:BOT_SRC.index("\ndef ", start + 1)]
     gate = body.index("if not (_resident.enabled() and _resident.pane_alive())")

@@ -2965,6 +2965,25 @@ the config directory is not group-writable. CLAUDE.md "Personal rules"
 tells every lane to record corrections with `preferences.py add` and
 never in a skill. Tests: `tests/test_preferences.py`.
 
+Beside the prose rules the store holds typed settings: values code reads
+with `preferences.setting(key, default)`, which gives the value and its
+provenance (`default`, `owner`, `assistant`, `learned`). Only the keys in
+`preferences.SETTINGS` exist (the urgency horizons, the reply ladder,
+Home's list lengths and its minutes per kind); each names the module
+constant that is its default, and a stored value replaces it. No key
+names a policy (`is_policy_key` reads the gate switches, the keep levels
+and the tiers from where they live), so a setting never reads a value
+for one. `set-setting` stores the owner's value from his own process and
+the assistant's from any other (a resident process needs `--quote`);
+`learn_setting` is code's write, with its evidence, and never replaces a
+value set in chat. Every rule records who wrote it the same way, and only
+the owner's rule (or one from before provenance) closes an item through
+`ledger.py close --user-rule`. The daily digest reports changed settings.
+The local writer (`email_writer`) and the local briefing planner render
+the `drafting` rules with `render_rules`: the owner's words only, no
+calibration notes, no privacy rule, bounded. Tests:
+`tests/test_preference_settings.py`.
+
 The store starts empty, so the first week fills it one question a day
 (`preprocessor/onboarding.py`, the bank in
 `config/onboarding-questions.json`). `preprocess.py` puts the day's
@@ -3056,7 +3075,9 @@ Files that participate in prompt construction and action execution:
 | `botcore/botcore/chat/web_frontend.py` | `WebFrontend`, the bot's own web chat: serves the static app (`chat/webui/`, no build step) and a JSON API over loopback HTTP, stdlib only; keeps messages, cards, reactions, files and the read marks per thread (every device shows the store's unread counts) in a SQLite store in the owner-private directory; one server-sent event stream with replay from the last seen sequence. The owner signs in by the Tailscale login header on tailscaled's own connection, or by the pairing cookie; it serves only the owner-private chat block, and refuses another origin before auth; at most 64 connections, 8 from one address other than loopback (`peer_connections`) (docs/webchat.md, docs/SECURITY.md "Web chat") |
 | `botcore/botcore/chat/shadow_frontend.py` | `ShadowFrontend`: drives a primary (Slack) and mirrors every post, update, card, status line, reaction and file into the web front end under the primary's ids; takes the owner's input from either side (a web message goes into the primary as the bot, its id kept in the owner-private list); copies the last `web.backfill_days` of history at start; a shadow failure is logged and never reaches the core |
 | `botcore/botcore/chat/web_push.py` | Web Push for the web chat: a VAPID key pair made on first use, each payload encrypted to the subscription (RFC 8291, `aes128gcm`, the `cryptography` package) and padded, sent only to the browser vendors' push hosts with no redirect; a card shows only its title, a DM message its first line; one push per thread in two minutes |
-| `botcore/botcore/chat/action_requests.py` | Action requests as blocks in the web chat (docs/webchat.md, Action requests): a request's folded words from its card's kind and labelled fields (the action, who, what, when; its title for a card with none), and its urgency (overdue, soon by two working days, calm) from its linked deadline, its event's start, its buttons' last day and its wait; a request Tacitus is acting on (`working`), the request a status line links to (`next`) and the bot's lines that belong to it, by tag (`lines_of`) |
+| `botcore/botcore/chat/action_requests.py` | Action requests as blocks in the web chat (docs/webchat.md, Action requests): a request's folded words from its card's kind and labelled fields (the action, who, what, when; its title for a card with none), and its urgency (overdue, soon by two working days, calm; the `requests` row of `botcore/botcore/chat/urgency.py`) from its linked deadline, its event's start, its buttons' last day and its wait; a request Tacitus is acting on (`working`), the request a status line links to (`next`) and the bot's lines that belong to it, by tag (`lines_of`) |
+| `botcore/botcore/chat/urgency.py` | When an item is overdue, soon or calm, for every surface: one function (`level`, `fire`) and one table of each surface's horizon side by side (`HORIZONS`: Home and work cases two clock days, Action requests two working days, the local briefing three calendar days), `SHARED` for one horizon everywhere, and the hook a host installs for its settings (`use`); `preprocessor/urgency.py` is the same module with the preference store installed |
+| `preprocessor/briefing_sections.py` | The briefing's sections in one map: each section's words on the post, Home, a room post and the pre-send review, and the orders each keeps (the review's rank, the post's thread order, the room order, the sections Home lists) |
 | `preprocessor/web_requests.py` | The EA's view of each request in Action requests, read-only: the project and deadline from the ledger rows and the mail conversation its buttons name (project_store's `project_ledger` and `project_messages`), and an event card's start from its staged payload |
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |

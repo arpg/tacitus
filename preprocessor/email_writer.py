@@ -25,6 +25,12 @@ id, date and score.
 The `writer_sampling` switch (`warm`, `hot`) replaces greedy decoding on
 the draft call with a sampling preset (SAMPLING); the record names it.
 
+The instructions also carry the owner's standing drafting rules (the
+`drafting` scope and `*` of the preference store, preferences.render_rules):
+his own words, the way the hosted lanes get them as a `## User rules`
+block, with no calibration notes and no privacy rule, at most RULES_CHARS.
+The record counts their characters.
+
 A brief can carry a `KNOW:` part (facts and limits that keep the email
 accurate) beside `SAY:` (what it says). A body that restates a KNOW line
 gets one revision call, and a sentence that survives it is cut; the
@@ -97,6 +103,7 @@ BRIEF_CHARS = 40_000
 THREAD_CHARS = 12_000
 MESSAGE_CHARS = 4_000
 DRAFT_CHARS = 8_000
+RULES_CHARS = 3_000
 REMOTE_TIMEOUT_S = 90
 # The whole run, the style-profile read and the mailbox reads included,
 # ends inside the mediator's 120-second limit on a child, so a late
@@ -219,15 +226,34 @@ def draft_text(draft_id: str, *, graph) -> tuple[str, str]:
     return draft_ab.own_text(msg)[:DRAFT_CHARS], msg.get("conversationId") or ""
 
 
+def drafting_rules() -> str:
+    """The owner's drafting rules as the writer's instructions carry them
+    (preferences.render_rules: the `drafting` scope and `*`, his words
+    only, no calibration notes, no privacy rule, at most RULES_CHARS), or
+    '' when there are none or the store cannot be read."""
+    try:
+        try:
+            import preferences
+        except ModuleNotFoundError:  # imported as preprocessor.email_writer
+            from preprocessor import preferences
+        return preferences.render_rules(["drafting"], max_chars=RULES_CHARS)
+    except Exception as e:
+        print(f"email_writer: the drafting rules were not read: {str(e)[:160]}", file=sys.stderr)
+        return ""
+
+
 def messages(brief: str, to: str, *, thread: str = "", draft: str = "",
-             examples: str = "", profile: str | None = None) -> list[dict]:
+             examples: str = "", profile: str | None = None, rules: str = "") -> list[dict]:
     """The subagent's context for the brief, with the user's own emails
-    (`examples`, sent_index.render) added to the instructions and the
-    thread and the current draft added to the request. `profile`
-    replaces the live style-profile read."""
+    (`examples`, sent_index.render) and his drafting rules (`rules`,
+    drafting_rules) added to the instructions and the thread and the
+    current draft added to the request. `profile` replaces the live
+    style-profile read."""
     msgs = draft_ab.remote_messages(brief, to, profile=profile)
     if examples:
         msgs[0] = {**msgs[0], "content": f"{msgs[0]['content']}\n\n{examples}"}
+    if rules.strip():
+        msgs[0] = {**msgs[0], "content": f"{msgs[0]['content']}\n\n{rules.strip()[:RULES_CHARS]}"}
     user = msgs[-1]["content"]
     if thread:
         user += f"\n\n=== The thread (oldest first) ===\n{thread}"
@@ -489,7 +515,10 @@ def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
             rec["thread_error"] = str(e)[:200]
     examples = voice_examples(brief, to, rec["conversation_id"], rec)
     profile = numbers_only(draft_ab._style_profile(to)) if examples and to else None
-    msgs = messages(brief, to, thread=thread, draft=draft, examples=examples, profile=profile)
+    rules = drafting_rules()
+    if rules:
+        rec["rules_chars"] = len(rules)
+    msgs = messages(brief, to, thread=thread, draft=draft, examples=examples, profile=profile, rules=rules)
     rec["sent_chars"] = sum(len(str(m.get("content") or "")) for m in msgs)
     note_brief(brief, rec)
     left = budget - (time.monotonic() - t0) - 2

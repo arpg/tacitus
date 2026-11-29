@@ -1694,7 +1694,8 @@ them hold where one list is off.
   working days outside its calendar's working-hours events): on a Friday a
   Monday or Tuesday deadline is soon, a Sunday start too, next Wednesday's
   is not. Or three calendar days of waiting, as the Replies card's rungs
-  count (`action_requests.soon_until`). Calm: anything
+  count (`action_requests.soon_until`; the edges are the `requests` row of
+  the one urgency table, `botcore/botcore/chat/urgency.py`). Calm: anything
   else, no word. The waiting requests sort by it, then newest first. The
   deadline and the start come from the host (`request_context`,
   `preprocessor/web_requests.py`): the earliest deadline of the open

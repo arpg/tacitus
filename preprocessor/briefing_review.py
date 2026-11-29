@@ -74,6 +74,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import briefing_sections  # noqa: E402
 import case_surface  # noqa: E402
 import item_work  # noqa: E402
 
@@ -95,17 +96,11 @@ DROP_KINDS = ("done", "not-owners", "duplicate", "on-calendar")
 MOVES = {"morning-briefing": ("top", "flex", "needs"),
          "afternoon-catchup": ("since", "pending"),
          "weekly-audit": ("critical", "important")}
-SECTION_NAMES = {
-    "top": "Get done today", "flex": "Flexes", "needs": "Answer needed",
-    "draft": "Drafts ready (the owner gets a Send card)", "escalated": "Sent to Claude",
-    "due": "the date banner at the top", "followup": "a Follow-up due line",
-    "since": "Since this morning", "pending": "Answer needed",
-    "critical": "Critical", "important": "Important", "also": "Also open here (a room post)",
-    "letters": "Letters and other work he owes (one line per case: a letter, a review, a form, a report)",
-}
-# Highest first: of two items on one row, the one in the earlier section stays.
-SECTION_RANK = ("top", "needs", "escalated", "critical", "since", "flex", "important",
-                "pending", "due", "letters", "followup")
+# The sections as the review names them, and their rank (highest first:
+# of two items on one row, the one in the earlier section stays), from the
+# one map (briefing_sections.py).
+SECTION_NAMES = briefing_sections.words("review")
+SECTION_RANK = briefing_sections.REVIEW_RANK
 # The owner's own act on a row: a close with one of these is their decision.
 USER_CLOSE_SIGNALS = ("user_stated", "user_handled", "user_dashboard", "user_rule")
 # How far back the owner's own close of a thread holds a new draft on it.

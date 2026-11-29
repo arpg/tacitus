@@ -74,7 +74,7 @@ def _sample() -> dict:
 # ── store ────────────────────────────────────────────────────────────
 
 def test_missing_or_broken_store_is_empty_never_an_error():
-    assert prefs.load(SANDBOX / "config" / "nope.json") == {"version": 1, "rules": [], "calibration": []}
+    assert prefs.load(SANDBOX / "config" / "nope.json") == {"version": 1, "rules": [], "calibration": [], "settings": {}}
     broken = _fresh_store("broken")
     broken.parent.mkdir(parents=True, exist_ok=True)
     broken.write_text("{not json")
