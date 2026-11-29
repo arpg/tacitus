@@ -40,7 +40,8 @@ and for a confidential client the client secret value.
 | `Calendars.ReadWrite` | Read my free time; create an event only after I click Create | Yes (`Calendars.Read` gives a read-only install) |
 | `Mail.Send` | Send a draft only after I click Send | No: without it, I send every draft from Outlook myself |
 | `Tasks.ReadWrite` | Add items to my Microsoft To Do lists | No |
-| `Contacts.Read`, `People.Read`, `Files.Read` | Requested by default, but the current code calls none of these APIs | No: leave them out |
+| `People.Read` | Look up a person's address by name | No |
+| `Contacts.Read`, `Files.Read` | Not used; the EA does not ask for them | No: leave them out |
 
 With a confidential client, the setup step signs in once, reads which
 permissions the app grants and from then on asks for those only. With a

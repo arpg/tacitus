@@ -62,11 +62,11 @@ def test_align_matches_a_lab_apps_grants():
     granted = {"Mail.ReadWrite", "Mail.Send", "Calendars.Read",
                "Contacts.Read", "Files.Read", "User.Read"}
     aligned = _short(gc.align_scopes(granted, gc.SCOPES))
-    assert aligned == ["Mail.ReadWrite", "Mail.Send", "Calendars.Read",
-                       "Contacts.Read", "Files.Read"]
-    # The gaps we expect to be dropped are absent:
+    assert aligned == ["Mail.ReadWrite", "Mail.Send", "Calendars.Read"]
+    # The gaps we expect to be dropped are absent, and a granted permission
+    # no verb uses is not asked for:
     for missing in ("MailboxSettings.Read", "Tasks.ReadWrite", "People.Read",
-                    "Calendars.ReadWrite", "Mail.Read"):
+                    "Calendars.ReadWrite", "Mail.Read", "Contacts.Read", "Files.Read", "User.Read"):
         assert missing not in aligned
 
 
@@ -76,9 +76,9 @@ def test_align_empty_grants_yields_nothing():
 
 def test_align_accepts_scp_style_basenames():
     """`granted` may come straight from a token 'scp' claim (basenames)."""
-    granted = "Mail.ReadWrite Files.Read".split()
+    granted = "Mail.ReadWrite People.Read".split()
     aligned = _short(gc.align_scopes(granted, gc.SCOPES))
-    assert "Mail.ReadWrite" in aligned and "Files.Read" in aligned
+    assert "Mail.ReadWrite" in aligned and "People.Read" in aligned
 
 
 def test_align_returns_full_urls():

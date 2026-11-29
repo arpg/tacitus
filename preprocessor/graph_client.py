@@ -115,16 +115,20 @@ def _microsoft_authority(value: str) -> str:
 
 AUTHORITY = _microsoft_authority(os.environ.get("GRAPH_AUTHORITY", ""))
 
+# Only permissions a verb uses (graph_scopes.NEEDED says which verb): a
+# fresh sign-in asks consent for nothing else. A token still carries every
+# permission granted to the app, whatever the request names
+# (graph_scopes.py), so the request cannot narrow what a cache holds. A
+# new feature's permission is asked for on a token of its own, as
+# Chat.Read is, so a tenant without its consent keeps mail working.
 SCOPES = [
     "https://graph.microsoft.com/Mail.Read",
     "https://graph.microsoft.com/Mail.ReadWrite",
     "https://graph.microsoft.com/Mail.Send",
     "https://graph.microsoft.com/Calendars.ReadWrite",
-    "https://graph.microsoft.com/Contacts.Read",
     "https://graph.microsoft.com/MailboxSettings.Read",
     "https://graph.microsoft.com/Tasks.ReadWrite",
     "https://graph.microsoft.com/People.Read",
-    "https://graph.microsoft.com/Files.Read",
 ]
 
 # Optional runtime override of the requested scopes, aligned at setup time to

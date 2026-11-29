@@ -928,6 +928,25 @@ def graph_sign_in_path(env: dict, cache: Path, sources: list[str]) -> str:
     return "no app registration of your own (GRAPH_CLIENT_ID unset)"
 
 
+def check_graph_scopes(cache: Path, env: dict) -> None:
+    """The permissions the saved Microsoft sign-in carries beyond the ones
+    Tacitus uses (preprocessor/graph_scopes.py): a WARN with counts and
+    kinds, never a FAIL, since an owner whose organization granted them
+    may not be able to change it, and never a permission's name, so
+    --share prints the same line. Read as the owner only; no row in any
+    other process."""
+    try:
+        import graph_scopes
+        pub = _published_apps()
+        row = graph_scopes.doctor_row(path=cache, configured=env.get("GRAPH_CLIENT_ID", ""),
+                                      published=pub.PUBLISHED_GRAPH_CLIENT_ID if pub else "")
+    except Exception as e:
+        warn("auth: graph sign-in permissions", f"check failed: {str(e)[:160]}")
+        return
+    if row:
+        rec(row[0], "auth: graph sign-in permissions", row[1], row[2])
+
+
 def google_client_path(auth: Path) -> str:
     """Which Google client signs a new account in: the user's own, the
     project's published one, or "" for neither."""
@@ -971,6 +990,8 @@ def check_auth(ea_dir: Path, env: dict | None = None):
         good, why = _json_ok(p)
         (ok if good else fail)("auth: msal_token_cache.json", why or "parses",
                                "docs/SETUP.md 'Microsoft Graph app registration'; a torn file: keep its first JSON object (graph_client does this on load)")
+        if good:
+            check_graph_scopes(p, env)
     else:
         fail("auth: msal_token_cache.json", "missing", "docs/SETUP.md 'Microsoft Graph app registration', then python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1")
     gclient = google_client_path(auth)

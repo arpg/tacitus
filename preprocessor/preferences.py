@@ -47,7 +47,11 @@ what counts is the owner's own record (owner_rules.py, owner-private).
 His process records what it writes at once; a rule or a value a chat
 turn writes on his quoted words is saved as the assistant's and staged,
 and after the turn the bot raises it to his when the quote is his own
-words in the message he typed and names what it changes. Only his rule
+words in the message he typed and names what it changes. A Codex turn's
+sandbox holds no config folder, so its write waits in STAGED_FILE; the
+replay after the turn (apply_staged) makes the write and stages the
+check for the turn that wrote it, as the write itself does in a Claude
+turn. Only his rule
 closes an item (`ledger.py close --user-rule`), and in an owner process
 setting() calls a value his only on that record. A rule from before the
 record keeps the standing it had (owner_rules.seed).
@@ -122,6 +126,9 @@ STAGED_VERBS = {"preferences": ("add", "calibrate", "retire", "set-setting", "re
                 "site_tools": ("pull", "commit", "revert"),
                 "doc_review": ("open", "update", "reply", "resolve")}
 _APPLYING = False
+# The chat turn whose staged write the replay runs now, when that turn is
+# the replay's own (apply_staged); '' otherwise.
+_REPLAY_RUN = ""
 
 KINDS = ("instruction", "prefer", "avoid", "fact")
 # Where a rule came from: the chat (any frontend), a hand edit, or the
@@ -1085,8 +1092,16 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
     rule lifted from a mail body quotes nothing the user said. Every other
     record (a calibration, a retirement) is applied as it is. A refused
     record goes to REFUSED_FILE with its reason. Returns {"applied": [...],
-    "refused": [...]} with each record and, for a refusal, "why"."""
-    global _APPLYING
+    "refused": [...]} with each record and, for a refusal, "why".
+
+    The replay's own turn is the chat turn in its environment
+    (owner_rules.chat_turn_run: EA_RUN_ID, which the bot passes). A rule or
+    a setting that a record of that turn writes on quoted words is staged
+    for the owner's check after the turn (_stage_owner_check), as the
+    write itself is in a Claude turn. A record of another turn, and every
+    record in a replay with no chat turn (one run by hand), stage
+    nothing."""
+    global _APPLYING, _REPLAY_RUN
     import io as _io
     from contextlib import redirect_stdout, redirect_stderr
     box: dict = {"lines": []}
@@ -1109,6 +1124,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
         out["refused"].append(rec)
         _resident_io.append_text(REFUSED_FILE, json.dumps(rec, ensure_ascii=False) + "\n")
 
+    turn = _owner_rules().chat_turn_run()
     _APPLYING = True
     stale_prs: set[str] = set()   # a doc_review update that failed: its replies would claim a change
     try:
@@ -1135,6 +1151,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
                 refuse(rec, f"the update of PR #{pr} did not land, so this reply waits for the next review")
                 continue
             buf, err = _io.StringIO(), _io.StringIO()
+            _REPLAY_RUN = turn if turn and str(rec.get("run_id") or "") == turn else ""
             try:
                 with redirect_stdout(buf), redirect_stderr(err):
                     rc = runners[tool](argv)
@@ -1154,7 +1171,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
                 applied["result"] = {k: result[k] for k in ("status", "site", "commit", "publish_staged") if k in result}
             out["applied"].append(applied)
     finally:
-        _APPLYING = False
+        _APPLYING, _REPLAY_RUN = False, ""
     return out
 
 
@@ -1260,13 +1277,15 @@ OWNER_CHECK_SAYS = ("Saved, and it applies now. After this turn Tacitus checks t
 def _stage_owner_check(kind: str, ident, quote, value_text: str = "") -> bool:
     """In a chat turn, a rule or a value written on the user's quoted words
     waits for the owner's check after the turn (owner_rules.after_turn);
-    True when staged. Nothing is staged in the owner's own process (his
-    write is recorded at once), in the replay of a sandboxed turn's writes,
-    or in a lane with no message the owner typed (owner_rules.chat_turn_run)."""
-    if _APPLYING or not ident or not " ".join(str(quote or "").split()) or write_provenance() == "owner":
+    True when staged. In the replay of a sandboxed turn's writes the turn
+    is the one that wrote the record, and only when it is the replay's own
+    (_REPLAY_RUN). Nothing is staged in the owner's own process (his write
+    is recorded at once), for a replayed record of another turn, or in a
+    lane with no message the owner typed (owner_rules.chat_turn_run)."""
+    if not ident or not " ".join(str(quote or "").split()) or write_provenance() == "owner":
         return False
     orules = _owner_rules()
-    run = orules.chat_turn_run()
+    run = _REPLAY_RUN if _APPLYING else orules.chat_turn_run()
     if not run:
         return False
     try:

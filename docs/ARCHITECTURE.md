@@ -1101,9 +1101,9 @@ says which directory reads the current Microsoft sign-in would allow: a
 user by object id (proof that joins Teams and mail), a user's company,
 department, job title and manager, chat members, the owner's frequent
 people and contacts. It reads the scopes the cached Graph tokens were
-granted (the token cache's `target`; no token is decoded or sent), else the
-`GRAPH_SCOPES` setting, and makes no network call. Where no read gives
-proof, the store will ask the owner instead.
+granted (the token cache's `target`, through `graph_scopes.py`; no token is
+decoded or sent), else the `GRAPH_SCOPES` setting, and makes no network
+call. Where no read gives proof, the store will ask the owner instead.
 
 **Organizations and roles** are not built. The module names the words the
 store will use, after the W3C Organization Ontology (the owner's choice):
@@ -3409,6 +3409,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
 | `preprocessor/plugin_run.py` | `plugin_run.py <script.py> <args>`: a plugin's own script from a Codex turn, run by the mediator as the resident outside the sandbox when the plugin tool grants allow that command line and no deny rule matches (`plugin_registry.script_call_error`); everywhere else the script runs in place |
 | `preprocessor/native_accounts.py` | The macOS native-accounts backend's Python side (docs/macos-native-accounts.md): the JSON protocol to the `tacitus-native` helper over an owner-private queue served by the owner's launch agent; `NativeMailClient` and `NativeCalendarClient` in graph_client's shapes against Mail.app and EventKit; gated helper verbs need a one-call approval minted after graph_client's token check; the owner-private scope of accounts, mailboxes and calendars; `backends()`; the doctor rows; `FakeNativeHelper` for tests. Not yet wired into graph_actions |
+| `preprocessor/graph_scopes.py` | The Graph permissions a verb uses (`NEEDED`), the ones a planned feature will use (`PLANNED`), and the token cache's granted permission names (each entry's `target` and `client_id`; no token is decoded); the doctor's `auth: graph sign-in permissions` row, a WARN with counts by kind when the saved sign-in carries permissions outside those lists, owner process only |
 | `preprocessor/published_apps.py` | The OAuth clients the project registers once (docs/published-oauth-apps.md): the multitenant Entra app's and the Google desktop client's ids (empty until registered), the Graph scopes per profile, the admin-consent link; graph_client and the Google clients use them only when the user configured no client of their own |
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
 | `deploy/macos/tacitus-native/` | The macOS helper: `main.swift` (EventKit, Contacts, the permission checks, `call` and `serve`), `mail.js` (JXA for Mail), the Info.plist linked into the binary, `build.sh`, the owner's launch agent |

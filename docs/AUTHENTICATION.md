@@ -139,7 +139,7 @@ that silently renews access tokens on every API call.
    device-code flow needs no redirect)
 3. Authentication > Allow public client flows: **Yes**
 4. Add delegated permissions: Mail.Read, Mail.ReadWrite, Mail.Send,
-   Calendars.ReadWrite, Contacts.Read, MailboxSettings.Read
+   Calendars.ReadWrite, MailboxSettings.Read, Tasks.ReadWrite, People.Read
 
 **Setup:**
 ```bash
@@ -152,9 +152,9 @@ python3 preprocessor/graph_client.py
 ```
 
 **Scopes:** without `GRAPH_SCOPES` the public-client sign-in requests the
-full `SCOPES` superset in `graph_client.py` (mail, calendar, contacts,
-mailbox settings, tasks, people, files), and every one of them must be
-granted on the app, or the sign-in ends in a consent error. Set
+full `SCOPES` list in `graph_client.py` (mail, calendar, mailbox settings,
+tasks, people), and every one of them must be granted on the app, or the
+sign-in ends in a consent error. Set
 `GRAPH_SCOPES` in `~/.ea/.env` to the scopes the app grants (space
 separated, short names such as `Mail.ReadWrite Calendars.Read`) and the
 sign-in asks for those only. `--align` serves the confidential method
@@ -230,6 +230,45 @@ outlook-web-auth (or moves to Option A or B) when it upgrades. The
 plugin's README, "Moving from the core's copy", lists the steps;
 `scripts/ea-doctor.py` fails `auth: outlook web token path` until they
 are done.
+
+### Permissions the saved sign-in carries
+
+Tacitus asks only for the permissions its own features use: reading and
+filing mail, drafts, the Send button, the calendar and the Create button,
+the time zone and working hours, Microsoft To Do, and a person's address
+by name (`graph_client.py` `SCOPES`; Teams chats ask for `Chat.Read` on
+their own). The list, with what uses each, is `NEEDED` in
+`preprocessor/graph_scopes.py`.
+
+Microsoft does not stop there. Each token it issues carries every
+permission the user or an administrator has granted to the app you signed
+in with, whatever Tacitus asked for, and the saved sign-in
+(`msal_token_cache.json`) keeps that list. So what the saved sign-in
+carries is set where the app's permissions are granted:
+
+- **Your own app registration** (Options A and B) carries the permissions
+  granted on it. Ask IT to grant only the ones in
+  [it-request.md](it-request.md).
+- **Microsoft Graph PowerShell's client**, the fallback when no app is
+  configured, carries every permission anyone in your organization has
+  granted that tool, often directory, policy and role permissions that
+  administrators use. Sign in with your own registration instead (or the
+  Tacitus app, Option D in SETUP.md, once it is registered).
+- **An owner plugin's token** (such as one from Outlook on the web)
+  carries that app's own permissions; the doctor does not read it.
+
+A delegated permission never goes beyond what your own account may do: a
+directory write permission lets the token change only what you could
+change yourself. The risk is a stolen copy of the saved sign-in, which is
+worth more the more it carries.
+
+The doctor's `auth: graph sign-in permissions` line counts what the saved
+sign-in carries beyond what Tacitus uses, by kind, and warns. It never
+fails: an owner whose organization granted the permissions may not be
+able to change them, and Tacitus works either way. The line never names a
+permission, so `--share` output gives counts only. The names stay on your
+machine: run `python3 preprocessor/graph_scopes.py report` as the owner.
+Nothing in it decodes or sends a token.
 
 ### Teams chats (optional, delegated Chat.Read)
 
