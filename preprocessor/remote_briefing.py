@@ -2178,6 +2178,7 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
                seconds=round(time.monotonic() - t0, 1), post=text)
     if not dry_run:
         context_shadow(cands, now)
+        people_shadow(now)
     return text, rec
 
 
@@ -2193,6 +2194,21 @@ def context_shadow(cands: dict[str, dict], now: datetime) -> None:
             item_context.shadow(cands, now=now)
     except Exception as e:
         print(f"remote_briefing: the item context shadow was skipped: {str(e)[:160]}", file=sys.stderr)
+
+
+def people_shadow(now: datetime) -> None:
+    """people.py's shadow (the switch `"people": "shadow"` in the private
+    remote-llm.json, off by default): what the people store would link and
+    propose, salted hashes and counts only, to the owner-private log, at
+    most once a day, in a process of its own so the post never waits.
+    Nothing in the post or the run record changes, and a failure to start
+    it is one line on stderr."""
+    try:
+        import people
+        if people.shadow_on():
+            people.spawn_shadow(now=now)
+    except Exception as e:
+        print(f"remote_briefing: the people shadow was skipped: {str(e)[:160]}", file=sys.stderr)
 
 
 # ── Home (docs/webchat.md, Home) ───────────────────────────────────────
