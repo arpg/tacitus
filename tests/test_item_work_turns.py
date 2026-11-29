@@ -491,7 +491,22 @@ def test_the_bots_recorder_thread_spools_and_records_off_the_callers_thread(stor
             time.sleep(0.05)
         assert [r["id"] for r in recs(store)] == [sid]
     finally:
-        monkeypatch.setitem(iw._TURN_Q, "thread", None)
+        iw.stop_turn_worker()  # a thread left running drains under the next test
+
+
+def test_a_stopped_recorder_thread_drains_nothing_more(store, monkeypatch):
+    monkeypatch.setattr(iw, "DRAIN_EVERY_S", 0.02)
+    seen = []
+    monkeypatch.setattr(iw, "drain_turns", lambda **kw: seen.append(1) or {})
+    assert iw.start_turn_worker()
+    thread = iw._TURN_Q["thread"]
+    iw.stop_turn_worker()
+    assert not thread.is_alive() and iw._TURN_Q == {"queue": None, "thread": None}
+    n = len(seen)
+    time.sleep(0.15)
+    assert len(seen) == n
+    assert iw.start_turn_worker()  # it starts again after a stop
+    iw.stop_turn_worker()
 
 
 def test_a_failing_record_is_tried_again_then_deleted(store, monkeypatch):
