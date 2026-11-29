@@ -2270,8 +2270,8 @@ def _cli(argv: list[str]) -> dict:
 # ── Home (home_screen.py) ─────────────────────────────────────────────
 
 def _urgency():
-    """The one urgency table and function (botcore.chat.urgency); a case
-    on Home counts soon by its `cases` row."""
+    """The one urgency horizon and function (botcore.chat.urgency); a
+    case on Home counts soon as every surface does."""
     try:
         import urgency
     except ModuleNotFoundError:  # imported as preprocessor.case_surface

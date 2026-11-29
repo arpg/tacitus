@@ -433,11 +433,28 @@ def sync_views(*, force: bool = False, now: float | None = None) -> None:
 def after_turn(msg_id: str, run_id: str, *, runner=None) -> str:
     """The bot's step after a chat turn: apply what the turn staged on the
     owner's words (`msg_id`'s message), keep the resident's copies in step,
-    and return the lines for the reply ('' when there is nothing to say)."""
+    raise to his the preference rules and settings the turn wrote on those
+    words (owner_rules.after_turn), and return the lines for the reply (''
+    when there is nothing to say)."""
     words = recall(msg_id)
     res = apply(words, run_id, runner=runner)
     sync_views(force=bool(res.get("applied")))
-    return note(res)
+    return "\n".join(x for x in (note(res), _raise_rules(words, run_id, msg_id)) if x)
+
+
+def _raise_rules(words: str | None, run_id: str, msg_id: str) -> str:
+    """The preference rules and settings the turn wrote on the owner's
+    quoted words, raised to his on those same words (owner_rules.py); the
+    lines for the reply."""
+    try:
+        try:
+            import owner_rules
+        except ModuleNotFoundError:
+            from preprocessor import owner_rules
+        return owner_rules.after_turn(words, run_id, msg_id)
+    except Exception as e:
+        print(f"owner_staged: the turn's rules were not checked: {str(e)[:160]}", file=sys.stderr)
+        return ""
 
 
 # ── what the owner reads ──────────────────────────────────────────────

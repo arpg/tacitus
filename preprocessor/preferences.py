@@ -37,16 +37,20 @@ dispatch. Everything reads the file; only `add`, `calibrate`, `retire`,
 both the owner and the ea-bot user can write without the config directory
 being group-writable.
 
-Provenance: each rule and setting written from now on says who wrote it.
-`owner` when the owner's own process wrote it (his shell, the bot);
-`assistant` when a resident process did (a chat turn, a scheduled run,
-the replay of a sandboxed turn's writes), whatever words it quotes: a
-resident's claim of his words is not his word. `learned` when code wrote
-a setting from the work record. A rule from before carries none and
-counts as the owner's. Only the owner's rule closes an item (`ledger.py
-close --user-rule`); a resident's citation of any other is a proposal he
-confirms. Nothing yet raises an assistant's rule to the owner's on his
-words (owner_staged.py does that for privacy rules only).
+Provenance: each rule and setting says who wrote it. `owner` when the
+owner's own process wrote it (his shell, the bot); `assistant` when a
+resident process did (a chat turn, a scheduled run, the replay of a
+sandboxed turn's writes), whatever words it quotes: a resident's claim of
+his words is not his word. `learned` when code wrote a setting from the
+work record. This file is resident space, so its stamp is for display:
+what counts is the owner's own record (owner_rules.py, owner-private).
+His process records what it writes at once; a rule or a value a chat
+turn writes on his quoted words is saved as the assistant's and staged,
+and after the turn the bot raises it to his when the quote is his own
+words in the message he typed and names what it changes. Only his rule
+closes an item (`ledger.py close --user-rule`), and in an owner process
+setting() calls a value his only on that record. A rule from before the
+record keeps the standing it had (owner_rules.seed).
 
 Typed settings: values code reads (`setting(key, default)`), beside the
 rules, in the store's `settings` block: {key: {"value", "provenance",
@@ -249,6 +253,39 @@ def _fresh(result):
     return result
 
 
+# What the owner's own process wrote in the update under way (add_rule,
+# set_setting with provenance owner): recorded as his once it is written.
+_OWNER_WRITES: list = []
+
+
+def _owner_rules():
+    try:
+        import owner_rules
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import owner_rules
+    return owner_rules
+
+
+def _record_owner_writes() -> None:
+    """The owner's own process wrote a rule or a value: it goes on his
+    record (owner_rules.py) at once. Nothing in any other process."""
+    writes = list(_OWNER_WRITES)
+    if not writes:
+        return
+    orules = _owner_rules()
+    if not orules._owner():
+        return
+    for item in writes:
+        try:
+            if item[0] == "rule":
+                orules.confirm_rule(item[1], by="owner")
+            else:
+                orules.confirm_setting(item[1], item[2], by="owner")
+        except Exception as e:
+            print(f"NOTE: {item[1] if item[0] == 'setting' else item[1].get('id')} was saved but not "
+                  f"recorded as the owner's: {str(e)[:120]}", file=sys.stderr)
+
+
 def update(mutator, path: Path | None = None):
     """Read-modify-write under ONE exclusive lock, so two writers (the
     resident recording a correction while the dev shell adds a rule) cannot
@@ -262,7 +299,18 @@ def update(mutator, path: Path | None = None):
     An owner process (the dashboard's item feedback, a cron) does the whole
     update with the resident's access (`_update_as_resident`): the store is
     in resident space, where a link at its name would otherwise turn the
-    owner's rewrite into a rewrite of another file."""
+    owner's rewrite into a rewrite of another file. What it wrote as the
+    owner's goes on his record once written (_record_owner_writes)."""
+    del _OWNER_WRITES[:]
+    try:
+        result = _update_in_place(mutator, path)
+        _record_owner_writes()
+        return result
+    finally:
+        del _OWNER_WRITES[:]
+
+
+def _update_in_place(mutator, path: Path | None):
     path = PREFS_FILE if path is None else path
     # The next setting() reads the store again (_settings_of).
     _SETTINGS_CACHE.clear()
@@ -407,6 +455,8 @@ def add_rule(data: dict, *, kind: str, scopes, text: str, quote: str = "",
     if priv is not None:
         rule["privacy"] = priv
     data["rules"].append(rule)
+    if rule["provenance"] == "owner":
+        _OWNER_WRITES.append(("rule", rule))
     return rule
 
 
@@ -466,17 +516,18 @@ KIND_SAYS = {
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
 }
 _H = "the horizon"
+_OWN = ", when one horizon for every surface is none"
 SETTINGS: dict[str, Spec] = {
     # When an item is soon, by surface (botcore/botcore/chat/urgency.py).
     "urgency.soon": Spec("horizon_or_none", "urgency", "SHARED", "",
                          "one horizon for soon on every surface (none: each keeps its own)"),
-    "urgency.soon.home": Spec("horizon", "urgency", "HORIZONS", "home", f"{_H} for soon on Home"),
+    "urgency.soon.home": Spec("horizon", "urgency", "HORIZONS", "home", f"{_H} for soon on Home{_OWN}"),
     "urgency.soon.cases": Spec("horizon", "urgency", "HORIZONS", "cases",
-                               f"{_H} for soon for a letter or other work on Home"),
+                               f"{_H} for soon for a letter or other work on Home{_OWN}"),
     "urgency.soon.requests": Spec("horizon", "urgency", "HORIZONS", "requests",
-                                  f"{_H} for soon for a deadline or a meeting in Action requests"),
+                                  f"{_H} for soon for a deadline or a meeting in Action requests{_OWN}"),
     "urgency.soon.briefing": Spec("horizon", "urgency", "HORIZONS", "briefing",
-                                  f"{_H} for the dates the local briefing names at its top"),
+                                  f"{_H} for the dates the local briefing names at its top{_OWN}"),
     "urgency.fire": Spec("horizon", "urgency", "FIRE", "", "when an item on Home cannot wait"),
     "urgency.expires": Spec("horizon", "urgency", "EXPIRES", "",
                             "how long before its buttons stop a request turns overdue"),
@@ -649,10 +700,41 @@ def setting(key: str, default=None, data: dict | None = None) -> Setting:
     rec = _settings_of(data).get(key)
     if isinstance(rec, dict) and rec.get("provenance") in ("owner", "assistant", "learned"):
         try:
-            return Setting(key, check_value(key, rec.get("value")), rec["provenance"])
+            value = check_value(key, rec.get("value"))
         except (ValueError, KeyError):
-            pass   # a value its kind refuses (a hand edit): the code's
+            return Setting(key, default, "default")   # a value its kind refuses (a hand edit)
+        return Setting(key, value, setting_provenance(key, value, rec["provenance"]))
     return Setting(key, default, "default")
+
+
+def setting_provenance(key: str, value, stored: str) -> str:
+    """Who set a stored value, as far as this process can know: in the
+    owner's process his record says (owner_rules.py), and a stored `owner`
+    the record does not hold is the assistant's; in any other process the
+    store's stamp, which only shows."""
+    orules = _owner_rules()
+    try:
+        if not orules._owner():
+            return stored
+        if orules.setting_evidence(key, value):
+            return "owner"
+    except Exception as e:
+        print(f"NOTE: the owner's record was not read: {str(e)[:120]}", file=sys.stderr)
+    return "assistant" if stored == "owner" else stored
+
+
+def rule_provenance(rule: dict) -> str:
+    """Who wrote a rule, as far as this process can know (setting_provenance
+    for a rule): `owner` or `assistant` in the owner's process, by his
+    record; the store's stamp in any other (none: from before stamps,
+    shown as his)."""
+    orules = _owner_rules()
+    try:
+        if orules._owner():
+            return "owner" if orules.rule_evidence(rule) else "assistant"
+    except Exception as e:
+        print(f"NOTE: the owner's record was not read: {str(e)[:120]}", file=sys.stderr)
+    return str(rule.get("provenance") or "owner")
 
 
 def code_default(key: str):
@@ -696,6 +778,8 @@ def set_setting(data: dict, key: str, value, *, provenance: str, quote: str = ""
     if evidence:
         rec["evidence"] = " ".join(str(evidence).split())[:EVIDENCE_MAX]
     settings[key] = rec
+    if provenance == "owner":
+        _OWNER_WRITES.append(("setting", key, value))
     return {"key": key, **rec}
 
 
@@ -914,7 +998,7 @@ def _cmd_list(args) -> int:
         print("(no rules)")
     for r in rules:
         flag = "" if r.get("status", "active") == "active" else f" [{r['status']}]"
-        by = "; written by the assistant" if r.get("provenance") == "assistant" else ""
+        by = "; written by the assistant" if rule_provenance(r) == "assistant" else ""
         print(f"{r['id']}{flag}  ({r['kind']}; {', '.join(r.get('scopes', []))}; {r.get('date', '')}{by})")
         print(f"    {r['text']}")
         if r.get("quote"):
@@ -1158,8 +1242,38 @@ def _cmd_add(args, argv: list | None = None) -> int:
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
         return 2
-    print(json.dumps({"added": rule, "file": str(PREFS_FILE)}, ensure_ascii=False))
+    out = {"added": rule, "file": str(PREFS_FILE)}
+    if _stage_owner_check("rule", rule.get("id"), rule.get("quote")):
+        out["owner_check"] = OWNER_CHECK_SAYS
+    print(json.dumps(out, ensure_ascii=False))
     return 0
+
+
+# What a lane is told when a rule or a value it wrote waits for the owner's
+# check after the turn.
+OWNER_CHECK_SAYS = ("Saved, and it applies now. After this turn Tacitus checks the quote against "
+                    "the user's own message; the line under your reply tells him whether it counts "
+                    "as his own. Do not tell him it does.")
+
+
+def _stage_owner_check(kind: str, ident, quote, value_text: str = "") -> bool:
+    """In a chat turn, a rule or a value written on the user's quoted words
+    waits for the owner's check after the turn (owner_rules.after_turn);
+    True when staged. Nothing is staged in the owner's own process (his
+    write is recorded at once), in the replay of a sandboxed turn's writes,
+    or in a lane with no message the owner typed (owner_rules.chat_turn_run)."""
+    if _APPLYING or not ident or not " ".join(str(quote or "").split()) or write_provenance() == "owner":
+        return False
+    orules = _owner_rules()
+    run = orules.chat_turn_run()
+    if not run:
+        return False
+    try:
+        orules.stage(kind, str(ident), run, value_text=value_text)
+    except (OSError, ValueError) as e:
+        print(f"NOTE: the owner's check was not staged: {str(e)[:160]}", file=sys.stderr)
+        return False
+    return True
 
 
 def _cmd_calibrate(args) -> int:
@@ -1303,7 +1417,7 @@ def digest(data: dict, seen: dict | None) -> tuple[dict, dict]:
     added, retired, changed = [], [], []
     if seen is not None:
         before = (seen or {}).get("settings") or {}
-        changed = [{"key": k, "value": stored[k].get("value"), "provenance": stored[k].get("provenance")}
+        changed = [{"key": k, "value": stored[k].get("value"), "provenance": _who_set(k, stored[k])}
                    for k in sorted(marks) if before.get(k) != marks[k]]
         changed += [{"key": k, "value": None, "provenance": "default"} for k in sorted(before) if k not in marks]
         by_id = {r.get("id"): r for r in data.get("rules", [])}
@@ -1317,6 +1431,14 @@ def digest(data: dict, seen: dict | None) -> tuple[dict, dict]:
     if changed:
         report["settings"] = changed
     return report, {"rules": now, "settings": marks}
+
+
+def _who_set(key: str, rec: dict) -> str:
+    """Who set a stored value, for the digest (setting_provenance)."""
+    try:
+        return setting_provenance(key, check_value(key, rec.get("value")), str(rec.get("provenance") or ""))
+    except (ValueError, KeyError):
+        return str(rec.get("provenance") or "")
 
 
 DIGEST_MAX_LINES = 12
@@ -1435,7 +1557,10 @@ def _cmd_set_setting(args) -> int:
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
         return 2
-    print(json.dumps({"set": rec, "file": str(PREFS_FILE)}, ensure_ascii=False))
+    out = {"set": rec, "file": str(PREFS_FILE)}
+    if _stage_owner_check("setting", args.key, quote, value_text=args.value):
+        out["owner_check"] = OWNER_CHECK_SAYS
+    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 

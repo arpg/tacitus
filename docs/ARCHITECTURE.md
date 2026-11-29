@@ -3076,9 +3076,26 @@ and the tiers from where they live), so a setting never reads a value
 for one. `set-setting` stores the owner's value from his own process and
 the assistant's from any other (a resident process needs `--quote`);
 `learn_setting` is code's write, with its evidence, and never replaces a
-value set in chat. Every rule records who wrote it the same way, and only
-the owner's rule (or one from before provenance) closes an item through
-`ledger.py close --user-rule`. The daily digest reports changed settings.
+value set in chat. Every rule records who wrote it the same way. The
+store is resident space, so its stamp only shows: what counts is the
+owner's own record (`preprocessor/owner_rules.py`,
+`<private_dir>/owner-rules.json`), the rule ids and setting keys he set,
+each with a hash of the rule's words or the value, so an edit after the
+fact drops it. His own process records what it writes at once. A rule or
+a value a chat turn writes on his quoted words (`add --quote`,
+`set-setting --quote`) is saved as the assistant's, works at once, and is
+staged; after the turn the bot raises it to his when the quote is his own
+words in the message he typed (owner_staged's words check) and shares a
+word with the rule that says what it is about (a setting: gives the
+value). A scheduled run, a plugin's run and the replay of a Codex turn's
+writes stage nothing. The first owner read seeds the record with the
+rules that counted as his until then (no stamp, or `owner`). Only his
+rule closes an item through `ledger.py close --user-rule`: a model lane
+cannot read the record, so its citation is a claim the owner's step
+settles after the run (the bot after a chat turn, `run-agent.sh` after a
+scheduled run, both `ledger.py check-claims`); in an owner process
+`setting()` calls a value his only on that record. Tests:
+`tests/test_owner_rules.py`. The daily digest reports changed settings.
 The local writer (`email_writer`) and the local briefing planner render
 the `drafting` rules with `render_rules`: the owner's words only, no
 calibration notes, no privacy rule, bounded. Tests:
@@ -3154,7 +3171,8 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/preprocess.py` | Zero-token briefing generation from mail/calendar/Slack; the sent-reply index (same thread, recipient+subject, and recipient alone: mail to the sender in another thread after theirs sets `wrote_to_since` on the open item, which the afternoon update holds out of "since this morning") |
 | `preprocessor/letters_work.py` | The work on a letter case (`docs/ea/letters.md`) over the `letters.py` store: the owner's first decision (`decide`: yes, ask only for what the request did not include, or a decline with its reply brief; every answer needs the owner's words), the request's files saved as materials, the email-author brief (materials, earlier letters, the owner's points; unsupported facts and ratings become questions), one copy per destination checked for any other destination's name, the PDF on the letterhead or plain, approval, and the submission steps by method. `answer()` is the Action requests buttons' handler in the owner's process: store only, then at most one EA turn. No output carries a letter's text; a case kept from hosted models gets no content verb |
 | `preprocessor/autonomy_tiers.py` | A task's autonomy tier: `promote --task --tier [--contact] --quote`, the user's promotion in chat (CLAUDE.md rule 12), a per-contact override when the task allows one, never a button-required task; `show`. The tiers are the owner's (`<private_dir>/autonomy-tiers.json`, adopted from the copy on the first owner read); `~/.ea/config/autonomy-tiers.json` is the copy the resident reads, rewritten by the owner after each change and kept in step after chat turns. From any process but the owner's a promotion is staged (`owner_staged.py`) and applied after the turn on the user's own words |
-| `preprocessor/owner_staged.py` | The changes only the owner's process makes: a privacy rule (`preferences.py add|retire --scope privacy`, a privacy onboarding answer) and a tier promotion. A resident process stages them (`state/owner-staged.jsonl`, with the run id); after each chat turn the bot applies the turn's records as the owner, each only when its quote is the owner's own words in the message as he typed it (`remember`; the whole message, or three words or more as whole words), logs each to `<private_dir>/owner-staged.jsonl` and adds a line to the reply |
+| `preprocessor/owner_staged.py` | The changes only the owner's process makes: a privacy rule (`preferences.py add|retire --scope privacy`, a privacy onboarding answer) and a tier promotion. A resident process stages them (`state/owner-staged.jsonl`, with the run id); after each chat turn the bot applies the turn's records as the owner, each only when its quote is the owner's own words in the message as he typed it (`remember`; the whole message, or three words or more as whole words), logs each to `<private_dir>/owner-staged.jsonl` and adds a line to the reply; then raises the turn's preference rules and settings on the same words (`owner_rules.after_turn`) |
+| `preprocessor/owner_rules.py` | The owner's record of the preference rules and settings he set (`<private_dir>/owner-rules.json`): each rule id or setting key with a hash of its words or value, how it came (`chat`, `owner`, `legacy`) and the message id. `ledger.active_rule` and `preferences.setting` trust it in an owner process; the store's own stamp only shows. A chat turn's rule or value on his quoted words is staged (`state/owner-rules-staged.jsonl`) and raised after the turn when the quote is his own words in his typed message and names what it changes; the first owner read seeds the record from the rules that counted as his before it; `prune` drops an edited or withdrawn one; `show`, `confirm --rule|--setting` in his shell |
 | `preprocessor/preferences.py` | Personalization layer: the user's scoped rules (`~/.ea/config/preferences.json`), rendered into every skill that declares matching scopes; written from any lane under a lock. Privacy rules are not stored here: `add` and `retire` on scope `privacy` change the owner's privacy store in an owner process and are staged in any other (`owner_staged.py`); `list`, `show` and `digest` show that store's rules |
 | `preprocessor/policy_switches.py` | The owner's copy of the policy switches (`~/.ea-private/policy.json`): drafting, guestless events, the closure hill climb, the admissions filter; an owner process takes one as on only when both copies say on; adopted once from `ea-config.json` |
 | `preprocessor/admissions_filter.py` | Moves prospective-student mail to the `admissions-inquiries` folder (5-min cron + every preprocess mode), never a known contact or internal thread; `collect` feeds the weekly admissions-digest agent |
@@ -3176,7 +3194,7 @@ Files that participate in prompt construction and action execution:
 | `botcore/botcore/chat/shadow_frontend.py` | `ShadowFrontend`: drives a primary (Slack) and mirrors every post, update, card, status line, reaction and file into the web front end under the primary's ids; takes the owner's input from either side (a web message goes into the primary as the bot, its id kept in the owner-private list); copies the last `web.backfill_days` of history at start; a shadow failure is logged and never reaches the core |
 | `botcore/botcore/chat/web_push.py` | Web Push for the web chat: a VAPID key pair made on first use, each payload encrypted to the subscription (RFC 8291, `aes128gcm`, the `cryptography` package) and padded, sent only to the browser vendors' push hosts with no redirect; a card shows only its title, a DM message its first line; one push per thread in two minutes |
 | `botcore/botcore/chat/action_requests.py` | Action requests as blocks in the web chat (docs/webchat.md, Action requests): a request's folded words from its card's kind and labelled fields (the action, who, what, when; its title for a card with none), and its urgency (overdue, soon by two working days, calm; the `requests` row of `botcore/botcore/chat/urgency.py`) from its linked deadline, its event's start, its buttons' last day and its wait; a request Tacitus is acting on (`working`), the request a status line links to (`next`) and the bot's lines that belong to it, by tag (`lines_of`) |
-| `botcore/botcore/chat/urgency.py` | When an item is overdue, soon or calm, for every surface: one function (`level`, `fire`) and one table of each surface's horizon side by side (`HORIZONS`: Home and work cases two clock days, Action requests two working days, the local briefing three calendar days), `SHARED` for one horizon everywhere, and the hook a host installs for its settings (`use`); `preprocessor/urgency.py` is the same module with the preference store installed |
+| `botcore/botcore/chat/urgency.py` | When an item is overdue, soon or calm, for every surface: one function (`level`, `fire`) and one horizon every surface shares (`SHARED`, the `urgency.soon` setting's default: through the end of the second working day after today, a weekend not counted), each surface's own row kept for an owner who sets it to none (`HORIZONS`), and the hook a host installs for its settings (`use`); `preprocessor/urgency.py` is the same module with the preference store installed |
 | `preprocessor/briefing_sections.py` | The briefing's sections in one map: each section's words on the post, Home, a room post and the pre-send review, and the orders each keeps (the review's rank, the post's thread order, the room order, the sections Home lists) |
 | `preprocessor/web_requests.py` | The EA's view of each request in Action requests, read-only: the project and deadline from the ledger rows and the mail conversation its buttons name (project_store's `project_ledger` and `project_messages`), and an event card's start from its staged payload |
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
@@ -3340,7 +3358,10 @@ why. A lane with no message of his (a cron lane, a plugin run, a shell)
 only proposes. `reject --user-said` from a lane is checked the same way;
 without his words a lane cannot reject, and `proposals --mark-carded`,
 `confirm` and `hold` are the owner's alone. `--user-rule` takes the id of
-an active rule in the preferences store (`preferences.py list`); a lane's
+an active rule in the preferences store (`preferences.py list`): from a
+lane it is a claim that the owner's step after the run (the bot, or
+`run-agent.sh` for a scheduled run) closes when his own record says the
+rule is his (`owner_rules.py`) and otherwise leaves as a proposal; a lane's
 `--duplicate-of` closes at once only for two rows of one thread or work
 case whose row it repeats is open. An owner process names the signal of
 its close (`--signal`, or the word it passes); a close that names none is

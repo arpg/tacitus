@@ -702,7 +702,13 @@ def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user",
 # found close the row on them (user_stated, the same close as before, its
 # mail archived by the caller); words not found leave the proposal for his
 # tap, its line saying so, with an event. A reject on his words (`reject
-# --user-said`) is checked the same way (REJECT_CLAIM_KEY).
+# --user-said`) is checked the same way (REJECT_CLAIM_KEY). A close by a
+# standing rule (`close --user-rule`, the claim's `rule`) is checked
+# against the owner's own record of the rules he set instead
+# (owner_rules.py, read only by an owner process): his rule closes the row
+# (user_rule), any other leaves the proposal. The bot settles a chat
+# turn's, and run-agent.sh, as the owner, a scheduled run's, so a rule
+# claim carries a scheduled run's id too.
 CLAIM_KEY = "close_claim"
 REJECT_CLAIM_KEY = "reject_claim"
 CLAIM_QUOTE_CHARS = 500
@@ -710,6 +716,8 @@ CLAIM_QUOTE_CHARS = 500
 # and, after a check that did not find them, that they were not his.
 CLAIM_WHY = 'said to be done: "{quote}"'
 UNFOUND_WHY = 'not found in your messages: "{quote}"'
+RULE_WHY = 'a standing rule covers it: "{text}"'
+UNOWNED_WHY = 'a rule Tacitus wrote, not you, covers it: "{text}"'
 _QUOTE_MARKS = str.maketrans({"‘": "'", "’": "'", "‛": "'", "′": "'",
                               "“": '"', "”": '"', "‟": '"', "″": '"'})
 _ELLIPSIS = re.compile(r"\.\.\.+|…")
@@ -750,25 +758,27 @@ def _cut(text: str, n: int = 160) -> str:
 
 def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane: str,
           actor: str, note: str, duplicate_of: str = "", skip_archive: bool = False,
-          sweep: bool | None = None) -> dict:
-    """A model lane's close of `entry_id` on the user's words `quote`: the
-    proposal, and with `run` (its chat turn's run id) the claim that
-    check_claims settles when the turn ends. `duplicate_of` is a row the
-    claim says this one repeats (it closes as that repeat, his words
-    folded in, once found). Returns {"action": "claimed"} (a claim waits
-    for its check) or the proposal's result. The caller commits."""
+          sweep: bool | None = None, rule: str = "", rule_text: str = "") -> dict:
+    """A model lane's close of `entry_id` on the user's words `quote`, or
+    by the standing rule `rule` (its words `rule_text`): the proposal, and
+    with `run` (its run's id) the claim that check_claims settles when the
+    run ends. `duplicate_of` is a row the claim says this one repeats (it
+    closes as that repeat, his words folded in, once found). Returns
+    {"action": "claimed"} (a claim waits for its check) or the proposal's
+    result. The caller commits."""
     ensure_schema(conn)
     conn.row_factory = sqlite3.Row
     before = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
     if before is None or before["status"] not in _ledger.OPEN_STATUSES:
         return {"action": "skipped", "why": "not an open row"}
     quote = " ".join(str(quote or "").split())[:CLAIM_QUOTE_CHARS]
-    evidence = {"quote": quote, "claim": run or ""}
+    rule = " ".join(str(rule or "").split())[:200]
+    evidence = {"rule": rule, "claim": run or ""} if rule else {"quote": quote, "claim": run or ""}
     if duplicate_of:
         evidence["of"] = duplicate_of
     signal = f"llm:{lane or 'cli'}" + ("-duplicate" if duplicate_of else "")
-    res = propose(conn, entry_id, signal=signal, actor=actor,
-                  note=CLAIM_WHY.format(quote=_cut(quote)), evidence=evidence)
+    why = RULE_WHY.format(text=_cut(rule_text or rule)) if rule else CLAIM_WHY.format(quote=_cut(quote))
+    res = propose(conn, entry_id, signal=signal, actor=actor, note=why, evidence=evidence)
     if not run:
         return res
     row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
@@ -776,12 +786,15 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
     meta[CLAIM_KEY] = {"quote": quote, "run": run, "lane": lane, "actor": actor, "at": _now(),
                        "note": str(note or "closed")[:600], "duplicate_of": duplicate_of or "",
                        "skip_archive": bool(skip_archive), "sweep": sweep}
+    if rule:
+        meta[CLAIM_KEY].update(rule=rule, rule_text=_cut(rule_text or rule, 300))
     _write_meta(conn, entry_id, meta)
     _ledger.record_change(conn, entry_id, "update", before=before,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?",
                                              (entry_id,)).fetchone(),
                           actor=actor, verb="claim", skip=("meta.close_proposal",),
-                          note="closes when the turn ends, once the user's words are found")
+                          note=("closes when the run ends, once the owner's record says the rule is his"
+                                if rule else "closes when the turn ends, once the user's words are found"))
     return {"action": "claimed", "ids": [entry_id], "signal": signal,
             "proposal": res.get("action")}
 
@@ -824,21 +837,25 @@ def claims(conn: sqlite3.Connection, run: str = "") -> list[dict]:
                 continue
             out.append({"id": row["id"], "kind": kind, "quote": str(c.get("quote") or ""),
                         "run": str(c["run"]), "description": row["description"] or "",
-                        "status": row["status"]})
+                        "status": row["status"], **({"rule": str(c["rule"])} if c.get("rule") else {})})
     return out
 
 
 def check_claims(conn: sqlite3.Connection, run: str, said, *,
-                 checker: str = "code:claim-check") -> dict:
-    """Settle the claims the chat turn `run` made, against `said`: the
-    user's own messages in that conversation, as the bot read them from
-    the chat. Only an owner process calls it (ledger.py check-claims).
+                 checker: str = "code:claim-check", rule_check=None) -> dict:
+    """Settle the claims the run `run` made, against `said`: the user's
+    own messages in that conversation, as the bot read them from the chat
+    (none for a scheduled run). Only an owner process calls it (ledger.py
+    check-claims).
 
     A close claim whose words are found closes its row on them (settle,
     user_stated; duplicate_of with them when the claim named a repeat), as
     the lane's own close did before claims; one whose words are not found
     leaves the row open with its proposal, the line saying so, and an
-    update event with why. A reject claim found rejects the proposal; not
+    update event with why. A close claim by a rule closes its row
+    (user_rule) when rule_check(rule id) gives the owner's rule
+    (ledger.active_rule: his own record holds it), and otherwise leaves the
+    proposal the same way. A reject claim found rejects the proposal; not
     found, it is dropped with its event. Returns {"closed": [{"id", "ids",
     "folded", "skip_archive"}], "kept": [{"id", "quote", "description"}],
     "rejected": [...], "unheard": [...]} (unheard: reject claims not
@@ -859,6 +876,10 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
         actor = str(c.get("actor") or checker)
         if kind == "close" and row["status"] not in _ledger.OPEN_STATUSES:
             _write_meta(conn, rid, meta)   # closed another way meanwhile
+            continue
+        if kind == "close" and c.get("rule"):
+            _write_meta(conn, rid, meta)
+            _check_rule_claim(conn, row, c, run, rule_check, actor, checker, out)
             continue
         if kind == "reject":
             _write_meta(conn, rid, meta)
@@ -911,6 +932,43 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                               extra={"claim": run, "found": False})
         out["kept"].append({"id": rid, "quote": quote, "description": row["description"] or ""})
     return out
+
+
+def _check_rule_claim(conn, row, c: dict, run: str, rule_check, actor: str, checker: str,
+                      out: dict) -> None:
+    """check_claims for a close by a rule: the owner's rule closes the row,
+    any other leaves the proposal with a line that says whose rule it is."""
+    rid, rule_id = row["id"], str(c.get("rule") or "")
+    try:
+        rule = rule_check(rule_id) if rule_check else None
+    except Exception:
+        rule = None
+    if rule:
+        res = settle(conn, rid, signal="user_rule", actor=actor, note=str(c.get("note") or "closed"),
+                     evidence={"rule": rule_id, "quote": _ledger.rule_quote(rule), "claim": run,
+                               "found": True},
+                     sweep=c.get("sweep"))
+        if res.get("action") == "closed":
+            out["closed"].append({"id": rid, "ids": res.get("ids") or [rid], "folded": res.get("folded") or {},
+                                  "skip_archive": bool(c.get("skip_archive")), "rule": rule_id})
+            return
+        out["kept"].append({"id": rid, "rule": rule_id, "description": row["description"] or "",
+                            "why": res.get("why") or res.get("action") or ""})
+        return
+    fresh = conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
+    meta = _meta(fresh)
+    why = UNOWNED_WHY.format(text=_cut(c.get("rule_text") or rule_id))
+    prop = meta.get("close_proposal")
+    if isinstance(prop, dict) and isinstance(prop.get("evidence"), dict) \
+            and prop["evidence"].get("claim") == run:
+        prop["why"] = why
+        prop["evidence"] = {**prop["evidence"], "found": False}
+    _write_meta(conn, rid, meta)
+    _ledger.record_change(conn, rid, "update", before=fresh,
+                          after=conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone(),
+                          actor=checker, verb="claim-check", note=why,
+                          extra={"claim": run, "found": False, "rule": rule_id})
+    out["kept"].append({"id": rid, "rule": rule_id, "quote": "", "description": row["description"] or ""})
 
 
 _LEGACY_NOTES = (

@@ -405,7 +405,9 @@ If `noisy_group_threads` in the briefing JSON has entries:
 ### 8a. Deadline alerts (from preprocessor)
 
 If `deadline_items` in the briefing JSON has entries:
-- Any deadline within 3 days: prominent alert at TOP of briefing
+- Any deadline by the end of the second working day after today
+  (weekends do not count: on a Friday, through Tuesday): prominent alert
+  at TOP of briefing
   "⏰ DUE SOON: [item] — [date]"
 - Any overdue items: red flag
   "🔴 OVERDUE: [item] — was due [date]"
@@ -428,17 +430,18 @@ marks both as "its [date] date passed; ..." with no OVERDUE; follow it.
 destinations; `work_cases` one entry per other piece of work someone
 asked of the user (a review, a form, a report), with all its parts.
 Each entry's `line` is the whole line; print it as it is, never one line
-per portal mail, and never under Drafts ready, Answer needed or the reply
-queue: a case is work with dates, not a reply. An entry whose next date
-is within 3 days, or past (`overdue`), goes in the date banner (DUE SOON
-or OVERDUE); the rest go on one list after the flexes, nearest date
-first. Its heading: "Letters you are writing" when every entry is a
-letter, the kind's own words when all are one kind ("Reviews you are
-doing", "Forms to fill in", "Reports you are writing"), else "Work you
-owe". A line that ends "New message from ..." carries a message from the
-other side: keep it. A row with a `letter` or `work_case` field in
-`ledger.py list` is a part of one of these cases: never brief it on its
-own, and never propose to close it because of a reply in its thread.
+per portal mail, and never under Drafts ready, Answer needed or the
+reply queue: a case is work with dates, not a reply. An entry whose next
+date is by the end of the second working day after today, or past
+(`overdue`), goes in the date banner (DUE SOON or OVERDUE); the rest go
+on one list after the flexes, nearest date first. Its heading: "Letters
+you are writing" when every entry is a letter, the kind's own words when
+all are one kind ("Reviews you are doing", "Forms to fill in", "Reports
+you are writing"), else "Work you owe". A line that ends "New message
+from ..." carries a message from the other side: keep it. A row with a
+`letter` or `work_case` field in `ledger.py list` is a part of one of
+these cases: never brief it on its own, and never propose to close it
+because of a reply in its thread.
 Each `letter_cases_finished` or `work_cases_finished` entry is one
 "Quietly handled" clause. Never quote a letter, a review, a form's
 answers or the materials. `quiet_cases` are dated and wait for their

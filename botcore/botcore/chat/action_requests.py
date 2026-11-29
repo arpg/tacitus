@@ -17,7 +17,7 @@ urgency() is the one cue the block is coloured by: `overdue`, `soon` or
 inputs are the request's linked deadline and its event's start (the
 host's request_context, from the ledger and the staged event), the card's
 age against the seven days its buttons last, and how long it has waited.
-The edges are the `requests` row of the one urgency table (urgency.py):
+The edge is the one urgency horizon every surface shares (urgency.py):
 "soon" for a deadline or a start counts two working days (soon_until):
 Monday to Friday, the week the scheduler's earliest slot and the booking
 links count, since the install keeps no list of working days outside its
@@ -61,8 +61,8 @@ WHO = ("To", "Attendees", "Organizer", "From")
 WHAT = ("Subject", "Event")
 WHEN = ("New time", "When")
 # A waiting request turns `soon` when its deadline or its event comes inside
-# the urgency table's `requests` horizon (the end of the second working day
-# after today), or after it has waited urgency.WAITED["requests"] calendar
+# the shared urgency horizon (the end of the second working day after
+# today), or after it has waited urgency.WAITED["requests"] calendar
 # days; `overdue` once the deadline or the event has passed, or within
 # urgency.EXPIRES (a day) before its buttons stop acting.
 WORKDAYS = _u.WORKDAYS
@@ -172,8 +172,8 @@ def _epoch(value: Any, *, end_of_day: bool) -> float | None:
 
 
 def soon_until(now: float, workdays: int | None = None) -> float:
-    """Where soon ends for a request (urgency.last_moment of the
-    `requests` horizon, or of `workdays` working days): the end of the
+    """Where soon ends for a request (urgency.last_moment of the shared
+    horizon, or of `workdays` working days): the end of the
     second working day after today, local time. On a Friday that is the end
     of Tuesday; on a Wednesday, the end of Friday."""
     h = _u.horizon("requests") if workdays is None else _u.Horizon(workdays, "workdays")
@@ -186,8 +186,8 @@ def urgency(msg: dict, waiting: bool, ctx: dict | None = None,
     anything but calm. Overdue: its linked deadline passed, its event's
     start passed, or its buttons stop acting within a day. Soon: a deadline
     or a start within two days, or three days of waiting. The first that
-    holds, in that order, names `why` and `at`. The edges are the urgency
-    table's `requests` row: "within two days" is two working days
+    holds, in that order, names `why` and `at`. The edge is the shared
+    urgency horizon: "within two days" is two working days
     (soon_until)."""
     now = time.time() if now is None else float(now)
     if not waiting:

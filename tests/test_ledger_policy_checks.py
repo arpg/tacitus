@@ -6,7 +6,9 @@ claim until it is checked, and the verbs that are the owner's stay his:
   1. `close --user-said` from a chat turn waits, open, for the bot to find
      the words in the user's own messages when the turn ends
      (check-claims); a lane with no message of his only proposes.
-     `--user-rule` names an active preferences rule by id. A model lane's
+     `--user-rule` names an active preferences rule by id, and the
+     owner's check after the run closes on it when his own record says
+     the rule is his (test_owner_rules.py). A model lane's
      `--duplicate-of` closes at once only for two rows on one thread or
      case.
   2. A row's source is never retagged, and one predicate says what a core
@@ -342,14 +344,27 @@ def test_every_chat_turn_checks_its_claims_when_it_ends_on_either_harness():
 # ── 1b. a standing rule, and a repeat ─────────────────────────────────
 
 def test_a_rule_closes_only_by_the_id_of_an_active_rule(led, monkeypatch, capsys):
+    import owner_rules
+    private = led["tmp"] / "private"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    owner_rules._CACHE.clear()
     in_chat_turn(monkeypatch)
     rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", "print shop mail is noise")
     assert out["action"] == "proposed" and "preferences.py list" in out["message"]
     for rid in ("old-rule", "keep-a-person"):
         cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", rid)
         assert row("task-b1")["status"] == "open", rid
+    # The lane cannot read the owner's record of his rules: its citation
+    # waits, open, for the owner's check when the turn ends.
     rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", "printer-mail-no-work")
-    assert out["action"] == "closed" and row("task-b1")["closed_by"]["signal"] == "user_rule"
+    assert out["action"] == "claimed" and out["entry"]["status"] == "open"
+    assert "rule" in out["message"]
+    # The bot, as the owner: a rule from before the record is his.
+    monkeypatch.setattr(owner_rules, "_owner", lambda: True)
+    res = check(monkeypatch, capsys, led, [])
+    assert [c["id"] for c in res["closed"]] == ["task-b1"] and res["kept"] == []
+    assert row("task-b1")["closed_by"]["signal"] == "user_rule"
     close = next(e for e in events("task-b1") if e["kind"] == "close")
     assert close["ev"]["rule"] == "printer-mail-no-work"
     assert close["ev"]["quote"] == "print shop receipts are noise"

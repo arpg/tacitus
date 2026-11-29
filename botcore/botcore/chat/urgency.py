@@ -1,23 +1,29 @@
 """When an item is overdue, soon or calm, for every surface that says so.
 
-One function decides (level), and one table holds each surface's
-horizon for "soon", side by side (HORIZONS). A surface names its row:
+One function decides (level), and one horizon says when an item is
+"soon" on every surface (SHARED): due by the end of the second working day
+after today (Monday to Friday, WORKDAYS; a weekend does not count). Home
+(home_screen), a work case on Home (case_surface), Action requests
+(action_requests) and the local briefing's date banner (remote_briefing)
+all read it. On a Friday that is through the end of Tuesday; on a
+Wednesday, through the end of Friday.
+
+A horizon counts one of three ways (COUNTS): `clock`, so many days of 24
+hours from now (the line itself is not soon); `days`, through the end of
+the Nth calendar day after today; `workdays`, through the end of the Nth
+working day after today. Past the due moment an item is overdue on every
+surface.
+
+SHARED is the code default of the `urgency.soon` setting, so an owner can
+set another horizon for every surface. Set to none, each surface counts by
+its own row of HORIZONS (or its `urgency.soon.<surface>` setting): the
+values the surfaces kept before they shared one, side by side:
 
     surface    soon when it is due                                  used by
     home       within 2 days of clock time from now (48 hours)      home_screen
     cases      within 2 days of clock time from now (48 hours)      case_surface
     requests   by the end of the 2nd working day after today        action_requests
     briefing   on a date at most 3 calendar days after today        remote_briefing
-
-A horizon counts one of three ways (COUNTS): `clock`, so many days of 24
-hours from now (the line itself is not soon); `days`, through the end of
-the Nth calendar day after today; `workdays`, through the end of the Nth
-working day after today (Monday to Friday, WORKDAYS). Past the due moment
-an item is overdue on every surface.
-
-SHARED is one horizon for every surface. It is None, so each surface
-keeps its own row; setting it (here, or the `urgency.soon` setting) makes
-every surface count soon the same way.
 
 The other edges: FIRE (Home's and a case's "cannot wait a day"), EXPIRES
 (a request turns overdue this long before its buttons stop) and WAITED (a
@@ -26,7 +32,7 @@ wait of this many whole days is soon: a reply on Home, a request).
 A host hands in its settings with use(resolver): resolver(key, default)
 gives the value in force for a setting key, or the default. The keys are
 urgency.soon, urgency.soon.<surface>, urgency.fire, urgency.expires and
-urgency.waited.<surface>. With no resolver the table applies.
+urgency.waited.<surface>. With no resolver the code defaults apply.
 """
 from __future__ import annotations
 
@@ -45,15 +51,17 @@ class Horizon(NamedTuple):
     count: str
 
 
-# Each surface's horizon for soon, as it is today.
+# Each surface's own horizon for soon, used only when the shared one is
+# set to none.
 HORIZONS = {
     "home": Horizon(2, "clock"),
     "cases": Horizon(2, "clock"),
     "requests": Horizon(2, "workdays"),
     "briefing": Horizon(3, "days"),
 }
-# One horizon for every surface, or None for each surface's own.
-SHARED: Optional[Horizon] = None
+# One horizon for every surface (the `urgency.soon` setting's default);
+# None would leave each surface its own row of HORIZONS.
+SHARED: Optional[Horizon] = Horizon(2, "workdays")
 FIRE = Horizon(1, "clock")
 EXPIRES = Horizon(1, "clock")
 WAITED = {"home_reply": 3, "requests": 3}
