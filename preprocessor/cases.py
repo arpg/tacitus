@@ -24,7 +24,9 @@ letter tables had), `work_case: {kind, case, part, role}` for every other
 kind. The counterpart's own request, when there is one, is the case's row
 (role `case`): it carries the first decision and closes with the case.
 Every reader asks `is_case_row(row)`: the reply queue, the Replies card,
-the closure policy, the draft gate and the briefing.
+the closure policy, the draft gate and the briefing. A case opened, or
+given a row, in a project room's chat turn has its rows under the room's
+project, as the room's own rows are ("a project room" below).
 
 Detection (`detect`) reads one mail record with each kind whose detection
 is on (letter first): the local model's `work` (or `letter`) field, then
@@ -963,11 +965,13 @@ def _kind_for_case(conn, case_id: str) -> Kind:
     return _kind_of(r["kind"])
 
 
-def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str = "part") -> bool:
+def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str = "part",
+             actor: str = "") -> bool:
     """Mark a ledger row as this case's: its metadata names the case, and a
     part's row closes on its submission. The row's type stays one of the
     nine (a row a reply would finish becomes a `task`). A plugin's row is
-    never a core case's."""
+    never a core case's. In a project room's turn the row goes under the
+    room's project (_room_place)."""
     r = _row(conn, ledger_id)
     if r is None or not _ledger().is_core_row(r):
         return False
@@ -992,7 +996,59 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     if role == "case":
         conn.execute("UPDATE cases SET case_ledger_id = ?, updated_at = ? WHERE id = ?",
                      (ledger_id, _now(), case_id))
+    _room_place(conn, case_id, ledger_id, actor=actor)
     return True
+
+
+# ── a project room ─────────────────────────────────────────────────────
+# A case opened, or given a row, in a chat turn in a project room
+# (project_store.room_project) lands in the room's project, in the case's
+# own transaction: a new row as lodge places any row the turn adds, a row
+# the case takes in (link_row) as `ledger.py update` places a row the turn
+# changes (only when it has no project and its words name no other). A
+# case whose other rows are already under another open project keeps its
+# place. Outside a project room nothing is placed. Each link made is one
+# `project` event in the case's history; a failure to place never fails
+# the case's write.
+
+def _room() -> str:
+    try:
+        return _ledger()._project_store().room_project()
+    except Exception:
+        return ""
+
+
+def _placed_elsewhere(conn, case_id: str, ledger_id: str, room: str) -> list[str]:
+    """The open projects the case's other rows are under when the room's
+    project is not one of them; [] when the case has no place yet or is
+    in the room."""
+    try:
+        got = [r[0] for r in conn.execute(
+            "SELECT DISTINCT l.project_id FROM project_ledger l JOIN projects p ON p.id = l.project_id "
+            "WHERE COALESCE(p.status, '') != 'closed' AND l.ledger_id != ? AND l.ledger_id IN "
+            "(SELECT ledger_id FROM case_parts WHERE case_id = ? "
+            "UNION SELECT case_ledger_id FROM cases WHERE id = ?) ORDER BY l.project_id",
+            (ledger_id, case_id, case_id))]
+    except sqlite3.Error:
+        return []   # no project tables: placement finds no project either
+    return [] if room in got else got
+
+
+def _note_placed(conn, case_id: str, ledger_id: str, placed: dict, actor: str) -> None:
+    if placed.get("linked") and placed["linked"] != "none" and not placed.get("already"):
+        _event(conn, case_id, "project", actor=actor,
+               evidence={"project": placed["linked"], "ledger_id": ledger_id})
+
+
+def _room_place(conn, case_id: str, ledger_id: str, *, actor: str = "") -> dict:
+    """Place a row the case took in under the room's project (the row
+    `ledger.py update` would place), in the caller's transaction."""
+    room = _room()
+    if not room or _placed_elsewhere(conn, case_id, ledger_id, room):
+        return {}
+    placed = _ledger()._place(conn, ledger_id, created=False, commit=False)
+    _note_placed(conn, case_id, ledger_id, placed, actor)
+    return placed
 
 
 _OPEN_LEVELS = ("full", "summary")
@@ -1006,7 +1062,6 @@ NEW_ROW_SKIPS = {
                     "transaction open",
     "owner_decisions": "kept as a case's rows always were; every lane that drafts reads his word "
                        "on the thread (owner_decisions) whatever the row says",
-    "placement": "the row is written in the case's own transaction, which placement would commit",
     "row_written": "kept as a case's rows always were: no note for Home",
 }
 
@@ -1015,7 +1070,8 @@ def _new_row(conn, case_row, part_name: str, due: str, *, conversation_id: str =
              message_id: str = "", sender: str = "", actor: str = "") -> str:
     """A ledger row for a part that has none (a service's request the
     intake left out, a part from the counterpart's own list), lodged in
-    the caller's transaction."""
+    the caller's transaction; in a project room's turn it goes under the
+    room's project unless the case is already under another."""
     k = _kind_of(case_row["kind"])
     key = message_id or f"{case_row['id']}|{part_name}"
     lid = _id(k.name if k.name != "letter" else "letter", key)
@@ -1030,11 +1086,19 @@ def _new_row(conn, case_row, part_name: str, due: str, *, conversation_id: str =
             # A kept case's row names no one: hosted lanes read the ledger.
             desc = k.kept_row_words or f"{k.noun} request (kept on your own model)"
             meta["keep_level"] = level
-        _ledger().lodge({"id": lid, "type": "task", "status": "open", "description": desc[:200],
-                         "from_email": sender or None, "source_message_id": message_id or None,
-                         "conversation_id": conversation_id or None, "deadline": due or None,
-                         "last_action": "", "notes": "", "metadata": meta},
-                        by=actor or "code:cases", verb="case", conn=conn, skip=NEW_ROW_SKIPS)
+        skip = NEW_ROW_SKIPS
+        room = _room()
+        elsewhere = _placed_elsewhere(conn, case_row["id"], lid, room) if room else []
+        if elsewhere:
+            skip = {**skip, "placement": f"the case's other rows are under {', '.join(elsewhere)}: "
+                                         "the case keeps its place"}
+        out = _ledger().lodge({"id": lid, "type": "task", "status": "open",
+                               "description": desc[:200], "from_email": sender or None,
+                               "source_message_id": message_id or None,
+                               "conversation_id": conversation_id or None, "deadline": due or None,
+                               "last_action": "", "notes": "", "metadata": meta},
+                              by=actor or "code:cases", verb="case", conn=conn, skip=skip)
+        _note_placed(conn, case_row["id"], lid, out.get("project") or {}, actor or "code:cases")
     return lid
 
 
@@ -1130,13 +1194,13 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
             if not lid or old_row is None or (old_row["status"] == "completed"
                                               and d["state"] in OPEN_STATES):
                 sets["ledger_id"] = ledger_id
-                link_row(conn, ledger_id, case_id, existing)
+                link_row(conn, ledger_id, case_id, existing, actor=actor)
             elif not old_row["source_message_id"] and new_row["source_message_id"]:
                 # The part came from the counterpart's list (a row with no
                 # mail behind it); the service's own mail row takes its
                 # place, so evidence on the service's thread reaches it.
                 sets["ledger_id"] = ledger_id
-                link_row(conn, ledger_id, case_id, existing)
+                link_row(conn, ledger_id, case_id, existing, actor=actor)
                 if old_row["deadline"] and not new_row["deadline"]:
                     conn.execute("UPDATE ledger SET deadline = ? WHERE id = ?",
                                  (old_row["deadline"], ledger_id))
@@ -1146,7 +1210,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
             else:
                 # A second row for the same part (a reminder's own row): it
                 # folds into the part's row.
-                link_row(conn, ledger_id, case_id, existing)
+                link_row(conn, ledger_id, case_id, existing, actor=actor)
                 _closure().settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases",
                                   note=f"the same {noun} {k.part_noun} as {lid}",
                                   evidence={"duplicate_of": lid})
@@ -1178,7 +1242,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
                   conversation_id, (sender or "").lower(), now, now))
     if label and "label" in _columns(conn, "case_parts"):
         conn.execute("UPDATE case_parts SET label = ? WHERE id = ?", (label[:120], did))
-    link_row(conn, lid, case_id, did)
+    link_row(conn, lid, case_id, did, actor=actor)
     _event(conn, case_id, "part" if k.name != "letter" else "destination", part_id=did,
            state=state, actor=actor,
            evidence={"name": name, "due": due, "method": method, "ledger_id": lid})
