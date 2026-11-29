@@ -198,7 +198,7 @@ def test_the_codes_against_the_registry():
     assert ("thread_case_mix", "conv:conv-p1") in codes
     assert ("split", "case:lc-0a1b2c3d4e") in codes                         # the registry puts it in the case
     assert ("orphan_part", "row:task-orph") in codes
-    assert ("join", tref("thr-gmail-0001")) in codes                         # the registry keys a Gmail thread per row
+    assert ("join", tref("thr-gmail-0001")) not in codes                     # a Gmail thread is one item in both
     assert ("part_other_thread", "row:ld-p1") in codes
     assert {d["code"] for d in found} <= set(IT.CODES)
 

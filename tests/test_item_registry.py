@@ -201,6 +201,14 @@ def _row(rid="task-a1", conv="conv-a1", **kw) -> dict:
     row.update(kw)
     return row
 
+def test_two_rows_on_one_gmail_thread_are_one_item():
+    a = {"id": "response-g1", "conversation_id": "", "gmail_thread_id": "thr-gmail-0001"}
+    b = {"id": "response-g2", "conversation_id": None, "gmail_thread_id": "thr-gmail-0001"}
+    rows = {a["id"]: a, b["id"]: b}
+    assert R.key_for_row(a, rows=rows) == R.key_for_row(b, rows=rows) == "conv:thr-gmail-0001"
+    assert R.thread_of({"conversation_id": "conv-x", "gmail_thread_id": "thr-y"}) == "conv-x"
+
+
 
 HOLD = {"at": "2026-11-18T10:00:00Z", "day": "2026-11-18", "inbound": "2026-11-17T09:00:00Z", "by": "user"}
 
