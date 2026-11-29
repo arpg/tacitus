@@ -2868,9 +2868,27 @@ def start_turn_worker() -> bool:
         return False
 
 
+def stop_turn_worker(wait_s: float = 5.0) -> None:
+    """End the recorder thread once it has written what was handed over
+    (a stop mark on its queue), and wait for it. A process that ends
+    needs no call: the thread is a daemon. Never raises."""
+    try:
+        q, t = _TURN_Q["queue"], _TURN_Q["thread"]
+        _TURN_Q.update(queue=None, thread=None)
+        if t is not None and t.is_alive():
+            q.put(_STOP)
+            t.join(wait_s)
+    except Exception as e:
+        _fail("turn_worker", e)
+
+
+_STOP = object()
+
+
 def _turn_worker(q) -> None:
     import queue
-    while True:
+    stop = False
+    while not stop:
         try:
             batch = []
             try:
@@ -2882,9 +2900,11 @@ def _turn_worker(q) -> None:
                     batch.append(q.get_nowait())
                 except queue.Empty:
                     break
+            stop = any(x is _STOP for x in batch)
+            batch = [x for x in batch if x is not _STOP]
             for spool in batch:
                 _safe(_spool_write, "turn_spool", None, spool)
-            if batch or enabled():
+            if not stop and (batch or enabled()):
                 _safe(drain_turns, "turn_drain", {})
         except Exception as e:
             _fail("turn_worker", e)
