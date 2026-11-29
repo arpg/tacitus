@@ -1809,7 +1809,7 @@ def cmd_closure_report(args) -> int:
     rep = closure.report(db, since=since)
     db.close()
     for sig, row in rep["signals"].items():
-        row["policy"] = (closure_policy.state(sig) or "base") if closure_policy.in_loop(sig) \
+        row["policy"] = (closure_policy.recorded(sig) or "base") if closure_policy.in_loop(sig) \
             else "never"
     data = closure_policy.load()
     rep["policy"] = {"enabled": closure_policy.enabled(), "frozen": bool(data.get("frozen")),

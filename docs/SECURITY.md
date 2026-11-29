@@ -1526,8 +1526,11 @@ streams at once and drops the push subscriptions made through it or
 naming it.
 
 The relay client marks each request `X-Tacitus-Relay-Cards: allow` or
-`deny`, and the web front end itself refuses a card action, a push
-subscription and a revoke on `deny` (403). The relay client never
+`deny`, and the web front end itself refuses on `deny` (403) a card
+action, a window a card opened, a choice on Home and its undo, a
+conversation's Done or Not done (either can answer a close card, close
+an item and archive its mail, or open one again; marking a conversation
+as waiting stays a chat action), a push subscription and a revoke. The relay client never
 forwards `/api/pair...`, `/api/relay/...` (except a phone's
 `/api/relay/attest`, in exactly that spelling, below) or a plain request
 for the event stream, nor any header of the phone's but `content-type`,

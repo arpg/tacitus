@@ -1,0 +1,417 @@
+"""Policy state leaves the resident's space (issue 380, part C).
+
+Pinned here:
+  1. The closure hill climb's file is the owner's (closure_policy.py): an
+     owner process reads and writes <private_dir>/closure-policy.json and
+     refreshes the resident's copy after each change; the first owner read
+     adopts the resident's copy once, bounded to what the hill climb could
+     have written from the owner's record; a later edit of the resident's
+     copy changes nothing an owner process does; a resident process takes
+     a demotion from its copy and never a promotion, and writes nothing.
+  2. The policy switches (policy_switches.py): an owner process takes a
+     switch as on only when the owner's copy allows it too; that copy is
+     adopted once from the resident's files; the resident's files can turn
+     a switch off, never on; a copy that fails the checks turns every
+     switch off; a resident process reads its own files; the owner's `set`
+     and setup's answers write the owner's copy.
+
+Every path is in a scratch tree, every clock is pinned.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "preprocessor"))
+sys.path.insert(1, str(ROOT / "scripts" / "install"))
+sys.path.insert(2, str(ROOT))
+
+import closure  # noqa: E402
+import closure_policy as cp  # noqa: E402
+import ea_config  # noqa: E402
+import ledger as ledger_mod  # noqa: E402
+import policy_switches as ps  # noqa: E402
+
+T0 = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
+SIG = "llm:reconcile"
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture
+def tree(tmp_path, monkeypatch):
+    """A scratch EA tree and private dir; no process is the owner's until
+    a test says so."""
+    ea = tmp_path / "ea"
+    (ea / "state").mkdir(parents=True)
+    (ea / "config").mkdir()
+    priv = tmp_path / "priv"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_DIR", str(ea))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(ea_config, "CONFIG_FILE", ea / "config" / "ea-config.json")
+    monkeypatch.setattr(cp, "_is_owner", lambda: False)
+    monkeypatch.setattr(ps, "_is_owner", lambda: False)
+    monkeypatch.setattr(cp, "_WARNED", set())
+    monkeypatch.setattr(ps, "_WARNED", set())
+    cp.forget()
+    yield {"ea": ea, "priv": priv}
+    cp.forget()
+
+
+def _as_owner(monkeypatch, *mods) -> None:
+    for m in mods or (cp, ps):
+        monkeypatch.setattr(m, "_is_owner", lambda: True)
+    cp.forget()
+
+
+def _as_resident(monkeypatch) -> None:
+    monkeypatch.setattr(cp, "_is_owner", lambda: False)
+    monkeypatch.setattr(ps, "_is_owner", lambda: False)
+    cp.forget()
+
+
+# ── 1. the closure hill climb's file ──────────────────────────────────
+
+def _db(ea: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(ea / "state" / "obligations-ledger.db"))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(ledger_mod.SCHEMA)
+    for m in ledger_mod.MIGRATIONS:
+        try:
+            conn.execute(m)
+        except sqlite3.OperationalError:
+            pass
+    closure.ensure_schema(conn)
+    return conn
+
+
+def _add(conn, rid, *, type_="task"):
+    born = "2026-08-01T12:00:00Z"
+    conn.execute(
+        "INSERT INTO ledger (id, type, status, description, conversation_id, date_identified, "
+        "last_action, metadata, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (rid, type_, "open", f"desc {rid}", "", born, "", "{}", born, born))
+
+
+def _confirms(conn, sig, n, *, start):
+    """n proposals of `sig` on fresh rows, each confirmed a minute later."""
+    for i in range(n):
+        eid = f"{sig.replace(':', '-')}-{i}"
+        at = start + timedelta(hours=i)
+        closure.record_event(conn, eid, "propose", tier=closure.PROPOSAL, signal=sig,
+                             actor="reconcile", ts=_iso(at))
+        closure.record_event(conn, eid, "confirm", tier=closure.PROPOSAL, signal=sig,
+                             actor="owner", ts=_iso(at + timedelta(minutes=1)))
+    conn.commit()
+
+
+def _mirror(ea: Path, data: dict) -> Path:
+    p = ea / "state" / cp.POLICY_FILE
+    p.write_text(json.dumps(data))
+    cp.forget()
+    return p
+
+
+def _owner_file(tree) -> dict:
+    p = tree["priv"] / cp.POLICY_FILE
+    assert p.stat().st_mode & 0o777 == 0o600
+    return json.loads(p.read_text())
+
+
+def test_a_forged_promotion_is_not_adopted_and_a_later_edit_changes_nothing(tree, monkeypatch):
+    """The resident's copy says a model signal closes at once, with no
+    owner's record behind it: the adoption drops the promotion and says
+    why, and the owner's file, once it exists, is all an owner process
+    reads, whatever the copy says next."""
+    conn = _db(tree["ea"])
+    _add(conn, "t1")
+    conn.commit()
+    _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": _iso(T0 - timedelta(days=1)),
+                                           "numbers": {"proposing": {"n": 99, "right": 99}}}}})
+    _as_owner(monkeypatch, cp)
+    data = cp.adopt(now=T0)
+    rec = data["signals"][SIG]
+    assert rec["state"] == "" and rec["why"] == "the owner's record does not hold this promotion"
+    assert rec["numbers"]["proposing"]["n"] == 0  # the record's numbers, not the file's
+    (change,) = data["changes"]
+    assert (change["from"], change["to"], change["posted"]) == (cp.PROMOTED, "", False)
+    assert _owner_file(tree)["signals"][SIG]["state"] == ""
+    # The resident writes its copy again: an owner process reads its own file.
+    _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": _iso(T0)}}})
+    assert cp.state(SIG) == "" and cp.load()["signals"][SIG]["state"] == ""
+    out = closure.propose_or_promote(conn, "t1", signal=SIG, actor="reconcile", note="looks done")
+    assert out["action"] == "proposed"
+
+
+def test_a_promotion_the_owners_record_earned_is_adopted(tree, monkeypatch):
+    """Sixteen confirmed proposals before the promotion's time: the climb
+    could have written it, so it stands, and an owner process closes at
+    once on it. A resident process reading the same copy does not."""
+    conn = _db(tree["ea"])
+    _confirms(conn, SIG, 16, start=T0 - timedelta(days=5))
+    _add(conn, "t1")
+    conn.commit()
+    since = _iso(T0 - timedelta(days=1))
+    _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": since, "why": "earned"}}})
+    _as_owner(monkeypatch, cp)
+    data = cp.adopt(now=T0)
+    assert data["signals"][SIG]["state"] == cp.PROMOTED and data["signals"][SIG]["since"] == since
+    assert data["changes"] == [] and data["adopted_at"] == _iso(T0)
+    cp.forget()
+    assert cp.state(SIG) == cp.PROMOTED
+    _as_resident(monkeypatch)
+    assert cp.recorded(SIG) == cp.PROMOTED and cp.state(SIG) == ""
+
+
+def test_the_adoption_keeps_only_what_the_climb_could_have_written(tree, monkeypatch):
+    """A promotion made before the record earned it, a time after now, a
+    freeze that would hold a promotion, forged history and long text: each
+    is bounded."""
+    conn = _db(tree["ea"])
+    _confirms(conn, SIG, 16, start=T0 - timedelta(days=5))
+    _confirms(conn, "llm:open-claims-audit", 16, start=T0 - timedelta(days=5))
+    future = _iso(T0 + timedelta(days=30))
+    _mirror(tree["ea"], {
+        "frozen": True,
+        "updated_at": future,
+        "renewals_repaired": _iso(T0 - timedelta(days=9)),
+        "signals": {
+            # promoted before any of its proposals: not earned then
+            SIG: {"state": cp.PROMOTED, "since": _iso(T0 - timedelta(days=10))},
+            # promoted after its record, "since" in the future: now
+            "llm:open-claims-audit": {"state": cp.PROMOTED, "since": future, "why": "x " * 400},
+            "user_stated": {"state": cp.DEMOTED},  # never in the loop: dropped
+        },
+        "changes": [{"at": _iso(T0 - timedelta(days=2)), "signal": SIG, "from": "",
+                     "to": cp.PROMOTED, "why": "old", "posted": False},
+                    {"at": _iso(T0), "signal": "user_stated", "from": "", "to": cp.PROMOTED},
+                    {"at": future, "signal": SIG, "from": "", "to": cp.DEMOTED},
+                    "not a change"],
+    })
+    _as_owner(monkeypatch, cp)
+    data = cp.adopt(now=T0)
+    assert set(data["signals"]) == {SIG, "llm:open-claims-audit"}
+    assert data["signals"][SIG]["state"] == ""
+    audit = data["signals"]["llm:open-claims-audit"]
+    # its record earned it by now, but the adoption made no promotion of its own
+    assert audit["state"] == "" and audit["since"] == _iso(T0)
+    assert data["frozen"] is True  # no promotion stands, so the freeze holds nothing open
+    assert data["updated_at"] == "" and data["renewals_repaired"] == _iso(T0 - timedelta(days=9))
+    told = [c for c in data["changes"] if c["posted"]]
+    assert told == [{"at": _iso(T0 - timedelta(days=2)), "signal": SIG, "from": "",
+                     "to": cp.PROMOTED, "why": "old", "posted": True}]
+    assert {c["signal"] for c in data["changes"] if not c["posted"]} == {SIG, "llm:open-claims-audit"}
+    # A promotion the record earned keeps its freeze off: a freeze would hold
+    # it past every reopen.
+    (tree["priv"] / cp.POLICY_FILE).unlink()
+    _mirror(tree["ea"], {"frozen": True, "signals": {
+        SIG: {"state": cp.PROMOTED, "since": _iso(T0 - timedelta(hours=1)), "why": "y " * 400}}})
+    data = cp.adopt(now=T0)
+    assert data["signals"][SIG]["state"] == cp.PROMOTED and data["frozen"] is False
+    assert len(data["signals"][SIG]["why"]) <= 300
+
+
+def test_the_adoption_moves_only_toward_proposing(tree, monkeypatch):
+    """The record read as the nightly run reads it: a reopened promoted
+    close takes the promotion back at adoption; a demoted signal stays
+    demoted, though its record would let it close at once again."""
+    conn = _db(tree["ea"])
+    _confirms(conn, SIG, 16, start=T0 - timedelta(days=6))
+    since = _iso(T0 - timedelta(days=4))
+    at = T0 - timedelta(days=3)
+    closure.record_event(conn, "p1", "close", tier=cp.PROMOTED, signal=SIG, actor="reconcile",
+                         ts=_iso(at))
+    closure.record_event(conn, "p1", "reopen", signal=SIG, actor="cli:owner",
+                         ts=_iso(at + timedelta(hours=1)))
+    for i in range(16):
+        closure.record_event(conn, f"a{i}", "close", tier=closure.DECISIVE, signal="user_archived",
+                             actor="ledger_sync", ts=_iso(T0 - timedelta(days=20, hours=-i)))
+    conn.commit()
+    _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": since},
+                                     "user_archived": {"state": cp.DEMOTED,
+                                                       "since": _iso(T0 - timedelta(days=30))}}})
+    _as_owner(monkeypatch, cp)
+    data = cp.adopt(now=T0)
+    assert data["signals"][SIG]["state"] == ""
+    assert "reopened" in data["signals"][SIG]["why"]
+    assert data["signals"]["user_archived"]["state"] == cp.DEMOTED
+
+
+def test_a_resident_process_takes_a_demotion_from_its_copy_and_writes_nothing(tree):
+    """The resident's copy can only make a resident process more careful:
+    a demoted signal proposes there, a promoted one proposes too, and the
+    hill climb's writes are the owner's."""
+    conn = _db(tree["ea"])
+    _add(conn, "response-a", type_="response_needed")
+    _add(conn, "t1")
+    conn.commit()
+    p = _mirror(tree["ea"], {"signals": {"user_replied_outlook": {"state": cp.DEMOTED},
+                                         "calendar_event_match": {"state": cp.PROMOTED}}})
+    before = p.read_text()
+    res = closure.settle(conn, "response-a", signal="user_replied_outlook", actor="ledger_sync",
+                         note="replied")
+    assert res["action"] == "proposed"
+    res = closure.settle(conn, "t1", signal="calendar_event_match", actor="closure_scrubber",
+                         note="on the calendar")
+    assert res["action"] == "proposed"
+    assert cp.freeze() == {"refused": cp.NOT_OWNER} and cp.reset() == {"refused": cp.NOT_OWNER}
+    assert cp.update(now=T0) == {"skipped": cp.NOT_OWNER}
+    assert cp.demote_now("calendar_event_match", cp.PROMOTED) is False
+    assert p.read_text() == before and not (tree["priv"] / cp.POLICY_FILE).exists()
+    assert cp.main(["freeze"]) == 1
+
+
+def test_an_owner_write_refreshes_the_resident_copy(tree, monkeypatch):
+    _db(tree["ea"]).close()
+    _as_owner(monkeypatch, cp)
+    assert cp.freeze() == {"frozen": True}
+    owner = _owner_file(tree)
+    assert owner["frozen"] is True
+    assert json.loads((tree["ea"] / "state" / cp.POLICY_FILE).read_text()) == owner
+    # a dry run with no owner's file yet writes nothing
+    (tree["priv"] / cp.POLICY_FILE).unlink()
+    assert cp.update(dry_run=True, now=T0)["decisions"] == 0
+    assert not (tree["priv"] / cp.POLICY_FILE).exists()
+
+
+def test_an_owner_file_that_fails_the_checks_promotes_nothing(tree, monkeypatch, capsys):
+    _db(tree["ea"]).close()
+    _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED}}})
+    f = tree["priv"] / cp.POLICY_FILE
+    f.write_text(json.dumps({"signals": {SIG: {"state": cp.PROMOTED, "since": _iso(T0)}}}))
+    f.chmod(0o666)
+    _as_owner(monkeypatch, cp)
+    assert cp.load() == {} and cp.state(SIG) == ""
+    assert "refused, so nothing is promoted" in capsys.readouterr().err
+    f.chmod(0o600)
+    f.write_text("{not json")
+    cp.forget()
+    assert cp.load() == {} and cp.state(SIG) == "" and f.read_text() == "{not json"
+
+
+# ── 2. the policy switches ────────────────────────────────────────────
+
+def _config(tree, **kw) -> None:
+    (tree["ea"] / "config" / "ea-config.json").write_text(json.dumps(kw))
+
+
+def _applied() -> dict:
+    return {"drafting": ea_config.profile_features()["drafting"],
+            "guestless_events": ea_config.guestless_events_enabled(),
+            "closure_hill_climb": ea_config.closure_hill_climb_enabled(),
+            "admissions_filter": ea_config.admissions_filter_enabled()}
+
+
+def test_the_first_owner_read_copies_every_switch_and_the_resident_can_only_turn_one_off(
+        tree, monkeypatch):
+    _config(tree, guestless_events={"enabled": False}, admissions_filter={"enabled": True})
+    _as_owner(monkeypatch, ps)
+    first = {"drafting": True, "guestless_events": False, "closure_hill_climb": True,
+             "admissions_filter": True}
+    assert _applied() == first
+    doc = json.loads(ps.path().read_text())
+    assert doc["switches"] == first and set(doc["adopted"]) == set(ps.SWITCHES)
+    assert ps.path().stat().st_mode & 0o777 == 0o600
+    # The resident turns everything on: nothing opens past the owner's copy.
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True},
+            drafting=True)
+    assert _applied() == first
+    # The resident turns everything off: that holds.
+    _config(tree, drafting=False, guestless_events={"enabled": False},
+            closure={"hill_climb": False}, admissions_filter={"enabled": False})
+    assert not any(_applied().values())
+    assert json.loads(ps.path().read_text())["switches"] == first
+
+
+def test_a_resident_process_reads_its_own_files_and_a_named_file_is_read_as_written(
+        tree, monkeypatch):
+    _config(tree, guestless_events={"enabled": True}, admissions_filter={"enabled": True})
+    assert _applied() == dict.fromkeys(ps.SWITCHES, True)
+    assert not ps.path().exists()
+    _as_owner(monkeypatch, ps)
+    ps.path().write_text(json.dumps({"switches": dict.fromkeys(ps.SWITCHES, False)}))
+    ps.path().chmod(0o600)
+    assert not any(_applied().values())
+    cfg = tree["ea"] / "config" / "ea-config.json"
+    assert ea_config.guestless_events_enabled(cfg) and ea_config.closure_hill_climb_enabled(cfg)
+    assert ea_config.admissions_filter_enabled(cfg)
+    assert ea_config.profile_features(config_path=cfg)["drafting"]
+
+
+def test_a_copy_that_fails_the_checks_turns_every_switch_off(tree, monkeypatch, capsys):
+    _config(tree, admissions_filter={"enabled": True})
+    _as_owner(monkeypatch, ps)
+    ps.path().write_text(json.dumps({"switches": dict.fromkeys(ps.SWITCHES, True)}))
+    ps.path().chmod(0o666)
+    assert not any(_applied().values())
+    assert "every policy switch reads as off" in capsys.readouterr().err
+    ps.path().chmod(0o600)
+    ps.path().write_text("[1, 2]")
+    assert not any(_applied().values()) and ps.path().read_text() == "[1, 2]"
+    # A value that is not true or false reads as off; the rest stand.
+    ps.path().write_text(json.dumps({"switches": {**dict.fromkeys(ps.SWITCHES, True),
+                                                  "drafting": "yes"}}))
+    assert _applied() == {**dict.fromkeys(ps.SWITCHES, True), "drafting": False}
+
+
+def test_the_owner_turns_a_switch_on_and_off(tree, monkeypatch, capsys):
+    _config(tree, guestless_events={"enabled": False})
+    assert ps.main(["set", "guestless_events", "on"]) == 1
+    assert "Nothing changed" in capsys.readouterr().out and not ps.path().exists()
+    _as_owner(monkeypatch, ps)
+    assert ps.main(["set", "guestless_events", "on"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"owner": True, "resident_opened": True,
+                                                   "switch": "guestless_events"}
+    assert json.loads((tree["ea"] / "config" / "ea-config.json").read_text())[
+        "guestless_events"] == {"enabled": True}
+    assert ea_config.guestless_events_enabled()
+    assert ps.set_switch("closure_hill_climb", True) == {
+        "owner": True, "resident_opened": True, "switch": "closure_hill_climb"}
+    assert ea_config.closure_hill_climb_enabled()
+    assert ps.set_switch("guestless_events", False) == {"owner": False,
+                                                        "switch": "guestless_events"}
+    assert not ea_config.guestless_events_enabled()
+    rep = ps.report()
+    assert rep["switches"]["guestless_events"] == {"owner": False, "resident": True,
+                                                   "applied": False}
+    assert ps.main(["show"]) == 0
+    assert "guestless_events: off (yours off, assistant's on in ea-config.json)" in \
+        capsys.readouterr().out
+    # a resident file that does not parse is left as it is, and the owner is told
+    (tree["ea"] / "config" / "ea-config.json").write_text("{broken")
+    assert ps.set_switch("admissions_filter", True) == {
+        "owner": True, "resident_opened": False, "switch": "admissions_filter"}
+    assert (tree["ea"] / "config" / "ea-config.json").read_text() == "{broken"
+
+
+def test_setup_records_an_answer_that_turns_a_switch_on(tree, monkeypatch):
+    """Setup writes the resident's files as before; a switch its answer
+    turns on is allowed in the owner's copy too, when setup runs as the
+    owner. Anywhere else the first owner read copies the answer."""
+    import user_init
+    monkeypatch.setattr(user_init, "CONFIG_DIR", tree["ea"] / "config")
+    _config(tree, profile="reviewer", profile_version=2, drafting=False)
+    values = {"profile": "reviewer", "drafting": True, "reports": "weekdays"}
+    user_init.write_profile(values, {})
+    assert not ps.path().exists()
+    _as_owner(monkeypatch, ps)
+    ps.path().write_text(json.dumps({"switches": {**dict.fromkeys(ps.SWITCHES, True),
+                                                  "drafting": False}}))
+    ps.path().chmod(0o600)
+    assert ea_config.profile_features()["drafting"] is False
+    user_init.write_profile(values, {})
+    assert json.loads(ps.path().read_text())["switches"]["drafting"] is True
+    assert ea_config.profile_features()["drafting"] is True
+    # an answer that turns a switch off writes only the resident's file
+    user_init.write_profile({**values, "drafting": False}, {})
+    assert json.loads(ps.path().read_text())["switches"]["drafting"] is True
+    assert ea_config.profile_features()["drafting"] is False

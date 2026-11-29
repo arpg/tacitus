@@ -61,7 +61,10 @@ DEFAULTS = {
     "profile": DEFAULT_PROFILE,
     # On or off in every mode: false keeps the EA from writing drafts (the
     # launchers add scripts/disallowed-tools.no-drafting.txt). Only a
-    # literal false turns it off.
+    # literal false turns it off. This switch, admissions_filter,
+    # guestless_events and closure.hill_climb open a gate an owner process
+    # applies, so there each also needs the owner's copy (owner_allows,
+    # policy_switches.py): this file can turn one off, never on past it.
     "drafting": True,
     "reports": {"schedule": "weekdays"},
     "ea_enabled": True,
@@ -673,25 +676,47 @@ def get_chat_sessions(config_path: Path | None = None) -> str:
     return val if val in CHAT_SESSION_MODES else DEFAULTS["chat_sessions"]
 
 
+def owner_allows(name: str, config_path: Path | None = None) -> bool:
+    """The owner's copy of a policy switch (policy_switches.py) for a read
+    of the install's own file: True for a read of a named file and in any
+    process that is not the owner's. ea-config.json is the resident's to
+    write, so an owner process takes a switch as on only when the owner's
+    copy allows it too. Called before the resident's value is known, so the
+    owner's copy is made on the first read whatever that value is."""
+    if config_path is not None:
+        return True
+    try:
+        import policy_switches
+    except ModuleNotFoundError:  # imported as preprocessor.ea_config
+        from preprocessor import policy_switches
+    return policy_switches.allows(name)
+
+
 def admissions_filter_enabled(config_path: Path | None = None) -> bool:
     """Is the admissions filter on for this install? Only a literal true
-    turns it on."""
+    turns it on, and in an owner process only with the owner's copy
+    (owner_allows)."""
+    allowed = owner_allows("admissions_filter", config_path)
     val = load(config_path).get("admissions_filter")
-    return isinstance(val, dict) and val.get("enabled") is True
+    return isinstance(val, dict) and val.get("enabled") is True and allowed
 
 
 def guestless_events_enabled(config_path: Path | None = None) -> bool:
     """Is a guestless Outlook event created with no Create card? Only a
-    literal false turns it off."""
+    literal false turns it off, and in an owner process the owner's copy
+    turns it off too (owner_allows)."""
+    allowed = owner_allows("guestless_events", config_path)
     val = load(config_path).get("guestless_events")
-    return not (isinstance(val, dict) and val.get("enabled") is False)
+    return not (isinstance(val, dict) and val.get("enabled") is False) and allowed
 
 
 def closure_hill_climb_enabled(config_path: Path | None = None) -> bool:
     """Does the closure hill climb move signals? Only a literal false turns
-    it off."""
+    it off, and in an owner process the owner's copy turns it off too
+    (owner_allows)."""
+    allowed = owner_allows("closure_hill_climb", config_path)
     val = load(config_path).get("closure")
-    return not (isinstance(val, dict) and val.get("hill_climb") is False)
+    return not (isinstance(val, dict) and val.get("hill_climb") is False) and allowed
 
 
 def mail_tagger_enabled(config_path: Path | None = None) -> bool:
@@ -807,7 +832,9 @@ def drafting_on(stored: dict, implied: dict | None = None) -> bool:
 def profile_features(profile: str | None = None, config_path: Path | None = None) -> dict:
     """What a mode turns on, with every key present. `profile` names a mode
     (an old name is mapped); without it, the install's own. The install's
-    drafting switch applies either way."""
+    drafting switch applies either way: in an owner process reading the
+    install's own file, the owner's copy of it too (owner_allows)."""
+    allowed = owner_allows("drafting", config_path)
     stored = stored_config(config_path)
     if profile:
         try:
@@ -819,7 +846,7 @@ def profile_features(profile: str | None = None, config_path: Path | None = None
         if legacy:
             _note_legacy(stored.get("profile"), mode)
     feats = dict(PROFILE_FEATURES[mode])
-    if feats["drafting"] and not drafting_on(stored, implied):
+    if feats["drafting"] and not (drafting_on(stored, implied) and allowed):
         feats["drafting"] = False
     return feats
 

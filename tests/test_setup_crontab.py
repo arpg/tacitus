@@ -54,13 +54,15 @@ EARLIER = ("0 1 * * * /usr/bin/true  # the owner's own job\n"
 def _checkout(base: Path) -> Path:
     """A scratch checkout: the real scripts/install/setup.sh beside stand-ins for what it
     runs, plus the real owner-io.sh and ea_config.py it writes config and
-    reads the profile's features through."""
+    reads the profile's features through (with the owner's copy of the
+    switches it applies: policy_switches.py and owner_trust.py)."""
     repo = base / "repo"
     for sub in ("config", "preprocessor", "skills", "scripts", "scripts/install"):
         (repo / sub).mkdir(parents=True)
     shutil.copy2(ROOT / "scripts/install/setup.sh", repo / "scripts/install/setup.sh")
     shutil.copy2(ROOT / "scripts" / "owner-io.sh", repo / "scripts" / "owner-io.sh")
-    shutil.copy2(ROOT / "preprocessor" / "ea_config.py", repo / "preprocessor" / "ea_config.py")
+    for name in ("ea_config.py", "policy_switches.py", "owner_trust.py"):
+        shutil.copy2(ROOT / "preprocessor" / name, repo / "preprocessor" / name)
     (repo / "requirements.txt").write_text("")
     (repo / "CLAUDE.md").write_text("# EA\n")
     (repo / "config" / "ea-config.json").write_text("{}\n")

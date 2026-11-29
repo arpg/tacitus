@@ -96,6 +96,19 @@ starts) adds `scripts/disallowed-tools.no-drafting.txt` to its deny
 list, so the EA reads, tracks and reports and writes nothing to the
 mailbox. Only a literal `false` turns it off.
 
+**Your copy of the switches.** `ea-config.json` belongs to the assistant's
+user, which can write it. So the switches there that open a gate
+(drafting, guestless events, the closure hill climb, the admissions
+filter) have a second copy that is yours alone,
+`~/.ea-private/policy.json`, and the parts of Tacitus that run as you
+take a switch as on only when both copies say on. Turning a
+switch off in `ea-config.json` works as before; turning one on needs your
+copy too: `python3 /opt/ea-system/preprocessor/policy_switches.py set
+<switch> on` (as yourself; it turns both copies on). Your copy is made
+from `ea-config.json` the first time it is needed, and setup records an
+answer that turns a switch on in it. `policy_switches.py show` lists
+both copies and what applies.
+
 **When reports come.** `"reports": {"schedule": ...}` sets the cron lines
 of the report agents (the morning briefing, the afternoon catch-up and
 the weekly audit): `weekdays` (the default), `daily`, or `none`, which
@@ -1012,8 +1025,8 @@ the ones you want with `crontab -e`:
 
 ```
 # Prospective-student mail to the admissions-inquiries folder (silent; does
-# nothing unless ea-config.json sets "admissions_filter": {"enabled": true}),
-# and its weekly ranked summary.
+# nothing until `policy_switches.py set admissions_filter on`, which turns
+# it on in your copy and in ea-config.json), and its weekly ranked summary.
 */5 * * * *        python3 /opt/ea-system/preprocessor/admissions_filter.py sweep >> ~/.ea-private/logs/admissions-filter.log 2>&1
 0 8 * * 1          /opt/ea-system/run-agent.sh admissions-digest >> ~/.ea-private/logs/admissions-digest.log 2>&1
 # Nightly full-mode evals (Claude tokens); only if prompt-affecting files
@@ -1029,7 +1042,8 @@ the ones you want with `crontab -e`:
 # card outcomes, ledger closes and reopens, missed closures, model answers)
 # into the owner-private closure label store, then its evaluation and the
 # closure hill climb's step (docs/ea/closure-signals.md). Writes
-# ~/.ea-private/evals and ~/.ea/state/closure-policy.json.
+# ~/.ea-private/evals and ~/.ea-private/closure-policy.json (copied to
+# ~/.ea/state/closure-policy.json for the assistant).
 45 1 * * *         python3 /opt/ea-system/preprocessor/closure_labels.py collect --report >> ~/.ea-private/logs/closure-labels.log 2>&1
 # Owner plugins' jobs: `python3 /opt/ea-system/scripts/ea-plugin.py cron-lines`
 # prints the lines for the plugins you installed (docs/plugins.md).

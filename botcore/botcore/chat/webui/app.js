@@ -1850,7 +1850,7 @@ async function markAllDone(rows) {
       const row = await call('POST', `/threads/${enc(r.channel)}/${enc(threadOf(r))}/state`, { state: 'done' });
       if (row && row.state) putState(key, rowState(row));
     } catch (e) {
-      failed += 1; why = e.message;
+      failed += 1; why = e.status === 403 && T.relay ? noCards() : e.message;
       if (old) S.states.set(key, old); else S.states.delete(key);
     }
   }
@@ -1872,7 +1872,7 @@ async function setState(ch, tk) {
     if (row && row.state) putState(key, rowState(row));
   } catch (e) {
     if (old) S.states.set(key, old); else S.states.delete(key);
-    toast(`Not changed: ${e.message}`);
+    toast(e.status === 403 && T.relay ? noCards() : `Not changed: ${e.message}`);
   }
   stateShown();
 }
