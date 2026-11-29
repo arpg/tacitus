@@ -1571,8 +1571,9 @@ def cmd_update(args) -> int:
 #                  user's own messages of that conversation; in a lane
 #                  with no message of his (a cron lane, a plugin run, a
 #                  shell) it is a proposal he confirms on a card;
-#   --user-rule    the id of an active rule in the preferences store;
-#                  anything else is a proposal;
+#   --user-rule    the id of an active rule of the owner's in the
+#                  preferences store (active_rule); anything else is a
+#                  proposal;
 #   --duplicate-of closes at once when the two rows share a conversation
 #                  or a work case and the row it repeats is open; any
 #                  other repeat is a proposal, which a confirm folds.
@@ -1601,9 +1602,11 @@ def _claim_run() -> str:
 
 
 def active_rule(rule_id: str) -> dict | None:
-    """The active rule of the preferences store with this id, or None. A
-    keep rule (scope privacy) is applied by code and never says mail is no
-    work, so it is not one."""
+    """The owner's active rule of the preferences store with this id, or
+    None. A keep rule (scope privacy) is applied by code and never says
+    mail is no work, so it is not one; nor is a rule a resident process
+    wrote (provenance `assistant`): a lane cannot write a rule and then
+    close by it. A rule from before provenance was kept counts as his."""
     rule_id = str(rule_id or "").strip()
     if not rule_id:
         return None
@@ -1622,6 +1625,8 @@ def active_rule(rule_id: str) -> dict | None:
         scopes = [str(s) for s in (r.get("scopes") or [])]
         if r.get("status", "active") != "active" or (scopes and all(
                 s == "privacy" or s.startswith("privacy:") for s in scopes)):
+            return None
+        if r.get("provenance", "owner") != "owner":
             return None
         return r
     return None
@@ -1728,7 +1733,7 @@ def _close_request(db, args, row) -> CloseRequest:
             return CloseRequest("settle", "user_rule", evidence)
         if owner:
             return CloseRequest("error", evidence=evidence,
-                                error=f"--user-rule {rule_id!r}: no active rule has that id")
+                                error=f"--user-rule {rule_id!r}: no active rule of the owner's has that id")
         evidence.update(asked_signal="user_rule", rule=rule_id[:200])
         return CloseRequest("settle", f"llm:{lane}", evidence)
     sig = (getattr(args, "signal", None) or "").strip()
@@ -1879,9 +1884,10 @@ def cmd_close(args) -> int:
             "--user-said \"<their words>\"; if it repeats another row, with "
             "--duplicate-of <id>.")
         if evidence.get("asked_signal") == "user_rule":
-            out["message"] += (" --user-rule takes the id of an active rule: python3 "
+            out["message"] += (" --user-rule takes the id of an active rule the owner set: python3 "
                                "/home/ea-bot/ea-system/preprocessor/preferences.py list "
-                               "shows each rule with its id.")
+                               "shows each rule with its id; a rule written by the assistant "
+                               "does not count.")
     else:
         out["why"] = res.get("why", "")
     updated = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
@@ -1955,10 +1961,12 @@ def cmd_reply_queue(args) -> int:
         zone = user_tz.zone()
     except Exception:
         zone = None   # the system's zone
+    first = reply_ladder()["draft"]
+    min_age = first if args.min_age is None else args.min_age
     queue = reply_backlog(with_owner_decisions(get_open_entries()), draft_convs=None, zone=zone,
-                          cap=REPLY_BACKLOG_CAP, min_days=min(args.min_age, REPLY_DRAFT_DAYS))
+                          cap=REPLY_BACKLOG_CAP, min_days=min(min_age, first))
     owed = queue[0]["total"] if queue else 0
-    entries = [e for e in queue if e["age_days"] >= args.min_age]
+    entries = [e for e in queue if e["age_days"] >= min_age]
     _output({"owed": owed, "count": len(entries), "entries": entries})
     return 0
 
@@ -3088,11 +3096,30 @@ def unanswered_since(entry: dict, today=None) -> str:
 
 
 # The reply ladder: what a thread that owes the user's reply gets as it
-# ages, in whole local days since the other side's last message.
+# ages, in whole local days since the other side's last message. The one
+# copy: Home, the bot's Replies card and the briefing read it through
+# reply_ladder(), where the `reply.ladder` setting (preferences.py) can
+# replace these defaults.
 REPLY_DRAFT_DAYS = 1    # a reply is drafted ahead, ready for Send
 REPLY_NAME_DAYS = 3     # the briefing's reply-queue line names it
 REPLY_ASK_DAYS = 5      # it ranks with today's work
+REPLY_LADDER = {"draft": REPLY_DRAFT_DAYS, "name": REPLY_NAME_DAYS, "ask": REPLY_ASK_DAYS}
 REPLY_BACKLOG_CAP = 40
+
+
+def reply_ladder() -> dict:
+    """{"draft", "name", "ask"}: the days at which a reply is drafted,
+    named and ranked, as the `reply.ladder` setting has them, else
+    REPLY_LADDER."""
+    try:
+        try:
+            import preferences as _prefs
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import preferences as _prefs
+        got = _prefs.setting("reply.ladder", REPLY_LADDER).value
+    except Exception:
+        return dict(REPLY_LADDER)
+    return dict(got) if isinstance(got, dict) and set(got) == set(REPLY_LADDER) else dict(REPLY_LADDER)
 
 
 def _thread(entry: dict) -> dict:
@@ -3149,11 +3176,12 @@ def reply_age(entry: dict, today=None, zone=None) -> int | None:
     return max((today - since.astimezone(zone).date()).days, 0)
 
 
-def reply_rung(age: int | None) -> str:
+def reply_rung(age: int | None, ladder: dict | None = None) -> str:
     """'' | draft | name | ask: the ladder step a reply of this age is on."""
-    if age is None or age < REPLY_DRAFT_DAYS:
+    rungs = ladder or reply_ladder()
+    if age is None or age < rungs["draft"]:
         return ""
-    return "ask" if age >= REPLY_ASK_DAYS else "name" if age >= REPLY_NAME_DAYS else "draft"
+    return "ask" if age >= rungs["ask"] else "name" if age >= rungs["name"] else "draft"
 
 
 # The Scheduling channel's mark on a row of a thread it holds: {"channel",
@@ -3178,10 +3206,10 @@ def sched_held(rows: list[dict]) -> set[str]:
 
 
 def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
-                  cap: int = REPLY_BACKLOG_CAP, min_days: int = REPLY_DRAFT_DAYS) -> list[dict]:
+                  cap: int = REPLY_BACKLOG_CAP, min_days: int | None = None) -> list[dict]:
     """The open rows that have owed a reply for `min_days` or more (the
-    ladder's first step, REPLY_DRAFT_DAYS, unless a caller wants the
-    replies that came today too: 0), one per thread, oldest first, `cap`
+    ladder's first step, reply_ladder()["draft"], unless a caller wants
+    the replies that came today too: 0), one per thread, oldest first, `cap`
     at most; `total` on each entry counts them all. A reply younger than
     the ladder's first step has no `rung`.
 
@@ -3200,6 +3228,9 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
     cut from the briefing's slice."""
     if today is None:
         today = datetime.now(zone).date() if zone else datetime.now().astimezone().date()
+    ladder = reply_ladder()
+    if min_days is None:
+        min_days = ladder["draft"]
     drafts = None if draft_convs is None else {c for c in draft_convs if c}
     held = sched_held(rows)
     out, threads = [], set()
@@ -3232,7 +3263,7 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
             "type": o.get("type") or "", "conversation_id": conv,
             "message_id": target["message_id"], "from": target["from"],
             "from_name": (o.get("from_name") or "") if same_sender else "",
-            "since": target["since"], "age_days": age, "rung": reply_rung(age),
+            "since": target["since"], "age_days": age, "rung": reply_rung(age, ladder),
             "subject": brief.get("subject") or "", "ask": brief.get("ask") or "",
             "state": brief.get("state") or "", "scheduling": brief.get("scheduling") or "none",
             "people": list(brief.get("people") or [])[:6], "thread": thread,
@@ -4240,9 +4271,9 @@ def main():
 
     p_rq = sub.add_parser("reply-queue", help="List the replies that wait, oldest first",
                           allow_abbrev=False)
-    p_rq.add_argument("--min-age", type=int, default=REPLY_DRAFT_DAYS,
-                      help="Only the rows this many days old or more; 0 adds the replies "
-                           "that came today")
+    p_rq.add_argument("--min-age", type=int, default=None,
+                      help="Only the rows this many days old or more (default: the ladder's first "
+                           "rung); 0 adds the replies that came today")
 
     p_conf = sub.add_parser("confirm", help="The user confirmed a proposed row is done", allow_abbrev=False)
     p_conf.add_argument("--id", required=True)

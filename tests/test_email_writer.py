@@ -548,3 +548,55 @@ def test_a_sampled_draft_with_sourced_numbers_stands(store, work):
     chat = _kw_chats(body)
     ans, code = ew.write("pat@example.edu", brief, str(work / "b.txt"), chat=chat)
     assert code == 0 and (work / "b.txt").read_text() == body and len(chat.kws) == 1
+
+
+# ── the owner's drafting rules ────────────────────────────────────────
+
+def _rules_store():
+    import preferences
+    d = preferences._empty()
+    preferences.add_rule(d, kind="avoid", scopes=["drafting"], text="Never open with Hope you are well.",
+                         quote="no hope-you-are-well openers", rule_id="no-hope-opener", date_str="2026-11-01")
+    preferences.add_rule(d, kind="fact", scopes=["*"], text="Signs as Kit.", rule_id="signs-kit",
+                         date_str="2026-11-01")
+    preferences.add_rule(d, kind="avoid", scopes=["briefing"], text="Skip seminar mail.", rule_id="skip-seminars",
+                         date_str="2026-11-01")
+    d["rules"].append({"id": "legacy-keep", "kind": "instruction", "scopes": ["privacy", "drafting"],
+                       "text": "Keep a person's mail on the machine.", "status": "active",
+                       "privacy": {"match": "person", "value": "pat@example.edu", "level": "local"}})
+    preferences.add_calibration(d, scope="drafting", note="The reply to a kept thread landed well.")
+    return d
+
+
+def test_the_writer_follows_the_owners_drafting_rules_and_only_his_words(store, work, monkeypatch):
+    import preferences
+    data = _rules_store()
+    monkeypatch.setattr(preferences, "load", lambda path=None: data)
+    chat = _chats(CLEAN)
+    ans, code = ew.write("pat@example.edu", BRIEF, str(work / "b.txt"), chat=chat)
+    system = chat.calls[0][0]["content"]
+    assert code == 0 and "## User rules (scopes: drafting)" in system
+    assert "Never open with Hope you are well." in system and "Signs as Kit." in system
+    # not another scope's rule, a privacy rule, or a lane's calibration note
+    assert "Skip seminar mail." not in system and "Keep a person's mail" not in system
+    assert "kept thread" not in system and "Calibration" not in system
+    assert rl.read(ew.STORE)[-1]["rules_chars"] == len(ew.drafting_rules())
+
+
+def test_the_writers_rules_are_bounded_and_an_unreadable_store_writes_without_them(store, work, monkeypatch):
+    import preferences
+    data = preferences._empty()
+    for n in range(200):
+        preferences.add_rule(data, kind="avoid", scopes=["drafting"], text=f"Rule number {n} about tone.",
+                             rule_id=f"tone-{n}", date_str="2026-11-01")
+    monkeypatch.setattr(preferences, "load", lambda path=None: data)
+    got = ew.drafting_rules()
+    assert len(got) <= ew.RULES_CHARS and got.rstrip().endswith("more not shown here)")
+
+    def broken(path=None):
+        raise OSError("unreadable")
+    monkeypatch.setattr(preferences, "load", broken)
+    chat = _chats(CLEAN)
+    ans, code = ew.write("pat@example.edu", BRIEF, str(work / "b.txt"), chat=chat)
+    assert code == 0 and "User rules" not in chat.calls[0][0]["content"]
+    assert "rules_chars" not in rl.read(ew.STORE)[-1]

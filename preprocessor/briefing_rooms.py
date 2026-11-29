@@ -54,6 +54,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import briefing_sections  # noqa: E402
 import keep_gate  # noqa: E402
 
 MATCH_FLOOR = 3
@@ -64,18 +65,9 @@ MAX_ITEMS = 12
 # distinctive words come first, since a phone's list shows about 25.
 NAME_MAX = 60
 
-# The section an item came from, as the room post names it.
-SECTIONS = {
-    "top": ":dart: Do today",
-    "needs": ":question: Answer needed",
-    "draft": ":envelope: Draft ready (Send is in {place})",
-    "escalated": ":arrow_up: Sent to Claude",
-    "flex": ":leaves: Flex",
-    "due": ":alarm_clock: Due",
-    "since": ":new: Since this morning",
-    "pending": ":hourglass: Answer needed",
-    "letters": ":memo: Letter",
-}
+# The section an item came from, as the room post names it, in the room
+# post's order (briefing_sections.py, the one map).
+SECTIONS = briefing_sections.room_heads()
 
 def _card_place() -> str:
     """Where the cards wait, as the chat front end names it

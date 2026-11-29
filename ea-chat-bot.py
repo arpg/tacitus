@@ -6378,13 +6378,13 @@ def handle_case(ev: "_chat.ActionEvent"):
 # ---------------------------------------------------------------------------
 # The Replies card: the replies that wait, in one place, once a day
 # ---------------------------------------------------------------------------
-# A thread that has waited REPLY_CARD_MIN_AGE days or more for the owner's
-# reply and has no live Send card goes on one card in the owner's DM, once
-# a local day from REPLY_CARD_HOUR and outside quiet hours. A thread a
-# briefing run asked the owner to decide goes on it from its first day
-# (REPLY_DECISION_MIN_AGE): no run writes a draft for it, so the days
-# before the card are not a draft's days, and its answer buttons are on
-# the card. The card lists
+# A thread that has waited the reply ladder's naming rung (ledger.py
+# reply_ladder: 3 days) or more for the owner's reply and has no live Send
+# card goes on one card in the owner's DM, once a local day from
+# REPLY_CARD_HOUR and outside quiet hours. A thread a briefing run asked
+# the owner to decide goes on it from the ladder's first rung (a day): no
+# run writes a draft for it, so the days before the card are not a
+# draft's days, and its answer buttons are on the card. The card lists
 # each thread with where its reply stands: a draft whose Send card closed,
 # a question for the owner, a meeting to place, no draft. One by one puts
 # a card per thread in the card's own thread: Draft it starts a turn there
@@ -6421,8 +6421,6 @@ def handle_case(ev: "_chat.ActionEvent"):
 _REPLY_CARDS = _private_state("reply-queue-cards.json")
 _REPLY_CARDS_LOCK = threading.Lock()
 REPLY_CARD_HOUR = 8
-REPLY_CARD_MIN_AGE = 3      # ledger.REPLY_NAME_DAYS
-REPLY_DECISION_MIN_AGE = 1  # ledger.REPLY_DRAFT_DAYS
 REPLY_CARD_MAX = 10
 REPLY_SKIP_DAYS = 3
 REPLY_CHOICE_CHARS = 48     # ledger.REPLY_CHOICE_CHARS
@@ -6473,16 +6471,23 @@ def _reply_clock() -> tuple[str, int, bool]:
         return now.strftime("%Y-%m-%d"), now.hour, False
 
 
-def _reply_carded(row: dict) -> bool:
-    """A thread goes on the Replies card at REPLY_CARD_MIN_AGE days, or
-    from REPLY_DECISION_MIN_AGE when a run asked the owner to decide it."""
+def _reply_ladder() -> dict:
+    """The reply ladder's rungs in days, {"draft", "name", "ask"}, from its
+    one copy (ledger.reply_ladder)."""
+    from preprocessor import ledger as _lg
+    return _lg.reply_ladder()
+
+
+def _reply_carded(row: dict, ladder: dict | None = None) -> bool:
+    """A thread goes on the Replies card at the ladder's naming rung, or
+    from its first rung when a run asked the owner to decide it."""
     queued = row.get("queued") if isinstance(row.get("queued"), dict) else {}
     try:
         age = int(row.get("age_days") or 0)
     except (TypeError, ValueError):
         return False
-    return age >= REPLY_CARD_MIN_AGE or (
-        age >= REPLY_DECISION_MIN_AGE and queued.get("outcome") == "decision")
+    rungs = ladder or _reply_ladder()
+    return age >= rungs["name"] or (age >= rungs["draft"] and queued.get("outcome") == "decision")
 
 
 def _reply_left(row: dict) -> bool:
@@ -6497,9 +6502,10 @@ def _reply_left(row: dict) -> bool:
 def _reply_queue_rows() -> list[dict] | None:
     """The threads the Replies card is about, oldest first (ledger.py
     reply-queue, _reply_carded); None when the ledger gave no answer."""
-    out = _ledger_cli("reply-queue", "--min-age", str(REPLY_DECISION_MIN_AGE))
+    rungs = _reply_ladder()
+    out = _ledger_cli("reply-queue", "--min-age", str(rungs["draft"]))
     rows = out.get("entries")
-    return [r for r in rows if isinstance(r, dict) and r.get("id") and _reply_carded(r)] \
+    return [r for r in rows if isinstance(r, dict) and r.get("id") and _reply_carded(r, rungs)] \
         if isinstance(rows, list) else None
 
 

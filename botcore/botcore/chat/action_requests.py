@@ -17,20 +17,22 @@ urgency() is the one cue the block is coloured by: `overdue`, `soon` or
 inputs are the request's linked deadline and its event's start (the
 host's request_context, from the ledger and the staged event), the card's
 age against the seven days its buttons last, and how long it has waited.
-"Soon" for a deadline or a start counts working days (soon_until): Monday
-to Friday, the week the scheduler's earliest slot and the booking links
-count, since the install keeps no list of working days outside its
+The edges are the `requests` row of the one urgency table (urgency.py):
+"soon" for a deadline or a start counts two working days (soon_until):
+Monday to Friday, the week the scheduler's earliest slot and the booking
+links count, since the install keeps no list of working days outside its
 calendar's working-hours events.
 """
 from __future__ import annotations
 
 import re
 import time
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import datetime
 from typing import Any
 
 from . import card_text
 from . import thread_state as _ts
+from . import urgency as _u
 
 # A card kind as the owner reads it, folded.
 ACTIONS = {
@@ -58,16 +60,13 @@ REPLY_TAG = "reply:"
 WHO = ("To", "Attendees", "Organizer", "From")
 WHAT = ("Subject", "Event")
 WHEN = ("New time", "When")
-# A waiting request turns `soon` when its deadline or its event comes by the
-# end of the SOON_WORKDAYS-th working day after today (WORKDAYS: Monday is
-# 0), or after it has waited WAITED_S (calendar days, as the Replies card's
-# first rung counts); `overdue` once the deadline or the event has passed,
-# or a day before its buttons stop acting.
-SOON_WORKDAYS = 2
-WORKDAYS = frozenset(range(5))
-WAITED_S = 3 * 86400
-EXPIRES_S = 86400
-LEVELS = ("overdue", "soon", "calm")
+# A waiting request turns `soon` when its deadline or its event comes inside
+# the urgency table's `requests` horizon (the end of the second working day
+# after today), or after it has waited urgency.WAITED["requests"] calendar
+# days; `overdue` once the deadline or the event has passed, or within
+# urgency.EXPIRES (a day) before its buttons stop acting.
+WORKDAYS = _u.WORKDAYS
+LEVELS = _u.LEVELS
 _ADDRESSES_SHOWN = 2
 # A link in a status line: Markdown's [text](url), or the core's <url|text>,
 # which a status line keeps as written.
@@ -172,18 +171,13 @@ def _epoch(value: Any, *, end_of_day: bool) -> float | None:
         return None
 
 
-def soon_until(now: float, workdays: int = SOON_WORKDAYS) -> float:
-    """The last moment that is still soon: the end of the `workdays`-th
-    working day after today, local time. On a Friday that is the end of
-    Tuesday; on a Wednesday, the end of Friday. It is never less than two
-    calendar days ahead, since two working days span at least two days."""
-    day: date = datetime.fromtimestamp(now).date()
-    left = workdays
-    while left:
-        day += timedelta(days=1)
-        if day.weekday() in WORKDAYS:
-            left -= 1
-    return datetime.combine(day, dtime(23, 59, 59)).timestamp()
+def soon_until(now: float, workdays: int | None = None) -> float:
+    """Where soon ends for a request (urgency.last_moment of the
+    `requests` horizon, or of `workdays` working days): the end of the
+    second working day after today, local time. On a Friday that is the end
+    of Tuesday; on a Wednesday, the end of Friday."""
+    h = _u.horizon("requests") if workdays is None else _u.Horizon(workdays, "workdays")
+    return _u.last_moment(now, h)
 
 
 def urgency(msg: dict, waiting: bool, ctx: dict | None = None,
@@ -192,10 +186,10 @@ def urgency(msg: dict, waiting: bool, ctx: dict | None = None,
     anything but calm. Overdue: its linked deadline passed, its event's
     start passed, or its buttons stop acting within a day. Soon: a deadline
     or a start within two days, or three days of waiting. The first that
-    holds, in that order, names `why` and `at`. "Within two days" is two
-    working days (soon_until)."""
+    holds, in that order, names `why` and `at`. The edges are the urgency
+    table's `requests` row: "within two days" is two working days
+    (soon_until)."""
     now = time.time() if now is None else float(now)
-    soon = soon_until(now)
     if not waiting:
         return {"urgency": "calm", "why": "", "at": None}
     ctx = ctx or {}
@@ -203,13 +197,16 @@ def urgency(msg: dict, waiting: bool, ctx: dict | None = None,
     starts = _epoch(ctx.get("starts"), end_of_day=False)
     posted = float(msg.get("posted_at") or now)
     expires = posted + _ts.CARD_LIVE_S
+    by_due = _u.level(due, now, "requests")
+    by_start = _u.level(starts, now, "requests")
     for level, why, at, test in (
-            ("overdue", "due", due, due is not None and due < now),
-            ("overdue", "starts", starts, starts is not None and starts < now),
-            ("overdue", "expires", expires, msg.get("kind") == "card" and expires - now < EXPIRES_S),
-            ("soon", "due", due, due is not None and due <= soon),
-            ("soon", "starts", starts, starts is not None and starts <= soon),
-            ("soon", "waited", posted, now - posted >= WAITED_S)):
+            ("overdue", "due", due, by_due == "overdue"),
+            ("overdue", "starts", starts, by_start == "overdue"),
+            ("overdue", "expires", expires, msg.get("kind") == "card"
+             and _u.within(expires, now, _u.expires_horizon())),
+            ("soon", "due", due, by_due == "soon"),
+            ("soon", "starts", starts, by_start == "soon"),
+            ("soon", "waited", posted, now - posted >= _u.waited_days("requests") * _u.DAY_S)):
         if test:
             return {"urgency": level, "why": why, "at": at}
     return {"urgency": "calm", "why": "", "at": None}
