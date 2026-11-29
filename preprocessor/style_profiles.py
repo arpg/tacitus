@@ -489,6 +489,18 @@ def _ea_matcher(ea):
     return ea_written.load()
 
 
+def _sweep_draft_captures(keep: _Keep) -> int:
+    """The same pass over the assistant's draft bodies in the resident's
+    space: a draft a keep decision keeps now moves owner-side
+    (draft_capture.sweep_kept). How many moved; 0 on any failure."""
+    try:
+        import draft_capture
+        return draft_capture.sweep_kept(keep)
+    except Exception as e:
+        print(f"style_profiles: the draft capture sweep was skipped: {str(e)[:160]}", file=sys.stderr)
+        return 0
+
+
 def update_from_messages(sent: list, db_path: Path | None = None,
                          reprocess: bool = False, matcher=None) -> dict:
     """Incrementally fold a batch of sent messages into the profiles.
@@ -549,7 +561,7 @@ def update_from_messages(sent: list, db_path: Path | None = None,
         row = con.execute(
             "SELECT value FROM sync_state WHERE key='watermark'").fetchone()
         watermark = row["value"] if row else ""
-        processed = skipped = ea_skipped = kept_n = 0
+        processed = skipped = ea_skipped = kept_n = drafts_moved = 0
         new_watermark = watermark
         touched: set[str] = set()
         ea = None
@@ -652,6 +664,7 @@ def update_from_messages(sent: list, db_path: Path | None = None,
 
         if keep is not None:
             moved |= _sweep(con, keep, kept_con)
+            drafts_moved = _sweep_draft_captures(keep)
         if new_watermark != watermark:
             con.execute(
                 "INSERT OR REPLACE INTO sync_state (key, value) "
@@ -670,7 +683,7 @@ def update_from_messages(sent: list, db_path: Path | None = None,
         return {"processed": processed, "skipped": skipped,
                 "ea_written": ea_skipped,
                 "ea_check": bool(ea is None or ea.available),
-                "kept": kept_n,
+                "kept": kept_n, "kept_drafts_moved": drafts_moved,
                 "watermark": new_watermark, "contacts": sorted(touched)}
     finally:
         if box["kcon"] is not None:

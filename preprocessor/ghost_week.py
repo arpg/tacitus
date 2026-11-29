@@ -358,9 +358,12 @@ def _draft_bodies(ids: list[str]) -> list[dict]:
     try:
         import draft_capture
         want = set(ids)
+        # A capture for a kept thread (draft_capture's owner store, `keep`
+        # below full) never goes to the hosted judge.
         return [{"to": r.get("to") or [], "subject": r.get("subject") or "",
                  "body": str(r.get("body") or "")[:4000]}
-                for r in draft_capture.load_all() if r.get("draft_id") in want]
+                for r in draft_capture.load_all()
+                if r.get("draft_id") in want and r.get("keep", "full") == "full"]
     except Exception:
         return []
 

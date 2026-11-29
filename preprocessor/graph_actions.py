@@ -74,6 +74,7 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import resident_io as _rio
 import draft_capture as _draft_capture  # EA draft bodies, for style diffs
+import draft_owner as _draft_owner  # a draft the owner edited keeps his text
 import draft_fingerprint as _dfp  # what a send approval is bound to
 import mail_links as _mail_links  # the remote resources a Send card names
 import mail_images as _mail_images  # which attachments are images, inline ones too
@@ -424,7 +425,7 @@ def cmd_create_draft(args):
     _draft_capture.capture(
         result.get("id", ""), args.body, verb="create-draft",
         conversation_id=result.get("conversationId", ""),
-        subject=args.subject, to=to_addrs)
+        subject=args.subject, to=to_addrs, msg=result)
     print(json.dumps({"status": "draft_created", "id": result.get("id", "")}, indent=2))
 
 
@@ -439,7 +440,7 @@ def cmd_create_forward(args):
     _draft_capture.capture(
         result.get("id", ""), args.body, verb="create-forward",
         conversation_id=result.get("conversationId", ""),
-        subject=result.get("subject", ""), to=to_addrs)
+        subject=result.get("subject", ""), to=to_addrs, msg=result)
     print(json.dumps({"status": "forward_draft_created", "id": result.get("id", "")}, indent=2))
 
 
@@ -563,6 +564,53 @@ def _scheduled_lane_refusal(args) -> str:
         recipient_count=_reply_all_count(message) if everyone else None)
 
 
+def _news_since(conversation_id: str, since: str) -> bool:
+    """Whether the thread's newest message came after `since` (ISO, UTC).
+    False when it cannot be read."""
+    if not conversation_id or not since:
+        return False
+    try:
+        newest = graph.conversation_web_link(conversation_id) or {}
+    except Exception:
+        return False
+    return (newest.get("received") or "") > since
+
+
+def _owner_edit_refusal(draft_id: str, verb: str, conversation_id: str = "") -> dict | None:
+    """None when this run may write over the draft's body; else the answer
+    for the lane: the owner edited this draft in its Send card, and nothing
+    is changed (draft_owner.check). In a chat turn he started, the answer
+    says how to read his text (with the writer when the lane would get the
+    thread's record instead); in any other run, whether a newer message
+    came in on the thread since his edit."""
+    why = _draft_owner.check(draft_id)
+    if not why:
+        return None
+    news = kept = False
+    if why == _draft_owner.LEAVE:
+        mark = _draft_owner.mark(draft_id) or {}
+        news = _news_since(conversation_id or mark.get("conversation_id") or "",
+                           mark.get("edited_at") or "")
+    else:
+        try:
+            kept = not _draft_owner.lane_sees_text(graph.get_message_full(draft_id) or {})
+        except Exception:
+            kept = True
+    _draft_events.record("skipped", "", verb=f"{verb}:owner-edited")
+    return _draft_owner.answer(draft_id, why, provider="outlook", news=news, kept=kept)
+
+
+def _capture_unless_owner_edited(draft_id: str, body: str, verb: str, conversation_id: str,
+                                 msg: dict | None) -> None:
+    """The capture of a body the assistant just wrote over a draft. A draft
+    the owner edited keeps the assistant's draft as its before text: a
+    revision of his text in a turn he started, or the bot's dash backstop
+    on it, holds his words, which stay out of the resident's space."""
+    if _draft_owner.edited(draft_id):
+        return
+    _draft_capture.capture(draft_id, body, verb=verb, conversation_id=conversation_id, msg=msg)
+
+
 def cmd_create_reply(args):
     # A scheduled lane (the morning sweep, the remote briefing) drafts no
     # reply the owner must decide: a thread he said gets no reply, a choice
@@ -621,12 +669,17 @@ def cmd_create_reply(args):
         existing = _ea_authored_draft_ids(_conv_for_dedupe)
         if existing:
             eid = existing[0]
-            graph.update_draft(eid, args.body,
-                               getattr(args, "content_type", "Text"))
+            # A draft the owner edited in its card keeps his text.
+            refusal = _owner_edit_refusal(eid, "create-reply", _conv_for_dedupe)
+            if refusal:
+                print(json.dumps(refusal, indent=2))
+                return
+            updated = graph.update_draft(eid, args.body,
+                                         getattr(args, "content_type", "Text"))
             _draft_events.record("updated", eid, verb="update-draft",
                                  ledger_ids=getattr(args, "ledger_id", None))
-            _draft_capture.capture(eid, args.body, verb="update-draft",
-                                   conversation_id=_conv_for_dedupe)
+            _capture_unless_owner_edited(eid, args.body, "update-draft", _conv_for_dedupe,
+                                         updated if isinstance(updated, dict) else None)
             print(json.dumps({
                 "status": "reused_existing_draft",
                 "reason": ("an EA-authored reply draft already exists in this "
@@ -635,6 +688,18 @@ def cmd_create_reply(args):
                 "id": eid,
             }, indent=2))
             return
+
+    # --force or --to makes a new draft beside any on the thread. In a run
+    # the owner did not start, a thread that holds a draft he edited in its
+    # card gets none: his draft is the reply, and he decides.
+    if _conv_for_dedupe and _draft_owner.marked_in(_conv_for_dedupe):
+        live = {d.get("id") for d in _conversation_drafts(_conv_for_dedupe)}
+        for did in sorted(_draft_owner.marked_in(_conv_for_dedupe) & live):
+            if _draft_owner.check(did) == _draft_owner.LEAVE:
+                refusal = _owner_edit_refusal(did, "create-reply", _conv_for_dedupe)
+                if refusal:
+                    print(json.dumps(refusal, indent=2))
+                    return
 
     # Branch-off anchoring: when --to redirects a reply to a third party,
     # the quoted context should be the FULLEST version of the thread, so
@@ -683,7 +748,7 @@ def cmd_create_reply(args):
                          or result.get("conversationId", "")),
         subject=result.get("subject", ""),
         to=[a.get("emailAddress", {}).get("address", "")
-            for a in (result.get("toRecipients") or [])])
+            for a in (result.get("toRecipients") or [])], msg=result)
     print(json.dumps({"status": "reply_draft_created", "id": result.get("id", "")}, indent=2))
 
 
@@ -879,6 +944,12 @@ def cmd_get_message(args):
         "importance": msg.get("importance"),
         "conversation_id": msg.get("conversationId"),
     }
+    # A draft the owner edited in its Send card: this read is what a chat
+    # turn he started must make before it revises his text (draft_owner).
+    if msg.get("isDraft") is not False and _draft_owner.edited(args.message_id):
+        output["owner_edited"] = ("The owner changed this draft in its Send card: this body is "
+                                  "his text. Revise from it, never from your earlier draft.")
+        _draft_owner.note_read(args.message_id, sees_text=_draft_owner.lane_sees_text(msg))
     # Every attachment, inline images included (hasAttachments counts none
     # of those), so a picture in the body is known to be there.
     atts, att_err = message_attachments(msg)
@@ -1846,7 +1917,15 @@ def cmd_wake_snoozed(args):
 
 
 def cmd_update_draft(args):
-    """Update the body (and optionally To/CC) of an existing draft."""
+    """Update the body (and optionally To/CC) of an existing draft. A draft
+    the owner edited in its Send card keeps his text unless this is his own
+    edit again, the bot's dash backstop, or a chat turn he started that has
+    read his text (draft_owner.check); otherwise nothing changes and the
+    answer says what to do instead."""
+    refusal = _owner_edit_refusal(args.message_id, "update-draft")
+    if refusal:
+        print(json.dumps(refusal))
+        return
     result = graph.update_draft(args.message_id, args.body, args.content_type)
     if getattr(args, "to", None) or getattr(args, "cc", None):
         graph.set_draft_recipients(
@@ -1863,9 +1942,9 @@ def cmd_update_draft(args):
     else:
         # Overwrites the prior capture: the baseline for the style diff is
         # the last thing the EA wrote, not its first attempt.
-        _draft_capture.capture(args.message_id, args.body, verb="update-draft",
-                               conversation_id=(result or {}).get(
-                                   "conversationId", ""))
+        _capture_unless_owner_edited(args.message_id, args.body, "update-draft",
+                                     (result or {}).get("conversationId", ""),
+                                     result if isinstance(result, dict) else None)
     print(json.dumps({"status": "updated", "message_id": args.message_id}))
 
 
@@ -1892,6 +1971,7 @@ def cmd_delete_draft(args):
     _draft_events.record("deleted", args.message_id, verb="delete-draft")
     # A discarded draft was never sent, so there is nothing to diff.
     _draft_capture.drop(args.message_id)
+    _draft_owner.drop(args.message_id)
     print(json.dumps({"status": "deleted", "message_id": args.message_id}))
 
 

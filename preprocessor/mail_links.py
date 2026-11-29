@@ -284,11 +284,14 @@ def _video_platform() -> str:
         return ""
 
 
-def new_text_errors(new_body: str, is_html: bool) -> list[str]:
+def new_text_errors(new_body: str, is_html: bool, own_dashes=()) -> list[str]:
     """The hard blocks on a draft's NEW text (above any quoted thread):
     a Teams link when the institution uses another platform, an em-dash,
     en-dash or spaced double hyphen, and a weekday that is not the date's.
-    `new_body` is HTML when `is_html` (the Teams check reads its links)."""
+    `new_body` is HTML when `is_html` (the Teams check reads its links).
+    `own_dashes` are the dash keys of the owner's own edit of the draft
+    (draft_owner.keys_for): a dash he typed is his, and the dash rule is
+    for the assistant's writing, so the dash check skips those."""
     errors = []
     # With no platform configured the check is skipped: nothing says
     # Teams is wrong for this install.
@@ -300,9 +303,16 @@ def new_text_errors(new_body: str, is_html: bool) -> list[str]:
             "--online with create-event to add the user's own link."
         )
     text = re.sub(r"<[^>]+>", " ", new_body) if is_html else new_body
+    dashed = text
+    if own_dashes:
+        try:
+            import draft_owner
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import draft_owner
+        dashed = draft_owner.without_own_dashes(text, own_dashes)
     # User preference: never use em-dashes in drafted content. Covers U+2014
     # and U+2013 (en-dash).
-    if "\u2014" in text or "\u2013" in text:
+    if "\u2014" in dashed or "\u2013" in dashed:
         errors.append(
             "Draft contains an em-dash (\u2014) or en-dash (\u2013). User preference: "
             "never use em-dashes in drafted content. Replace with a comma, "
@@ -310,7 +320,7 @@ def new_text_errors(new_body: str, is_html: bool) -> list[str]:
         )
     # The ASCII double-hyphen used as a dash. A range like "9-5" or a flag
     # "--online" is a single hyphen or unspaced, so key on " -- ".
-    if " -- " in text:
+    if " -- " in dashed:
         errors.append(
             "Draft contains ' -- ' (ASCII double-hyphen used as a dash). "
             "User preference: never use dashes in drafted content. Rephrase "
