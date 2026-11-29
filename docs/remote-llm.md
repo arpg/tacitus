@@ -310,7 +310,9 @@ hosted session reads) takes the same decision: a draft-vs-sent pair whose
 mail is kept below full stays out of it and is only counted, or read by
 the local model as the owner when one is set up (its notes go to
 `<private_dir>/style-analysis-kept.json`). Each run also takes such pairs
-out of the reports saved before.
+out of the reports saved before, and the before and after texts of every
+pair out of them once their cycle is over; with the work record on, the
+pairs are kept there for good first, kept ones too, owner-private.
 
 ### Questions about mail (`preprocessor/mail_ask.py`)
 

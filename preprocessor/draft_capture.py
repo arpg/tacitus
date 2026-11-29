@@ -14,6 +14,20 @@ kept.
 Best-effort throughout. A capture failure must never break the draft
 operation that just succeeded.
 
+The owner's own edit is not a capture. When he saves a draft in a Send
+card's Edit window, the bot runs update-draft with OWNER_EDIT_ENV set in
+that one child's environment (a mediated child, which runs a resident's
+request, drops it). That edit goes to note_owner_edit instead: the
+assistant's draft stays here as the before text, so the pair of the
+assistant's draft against what he sent shows his edit, and nothing of his
+text is written in the resident's space. Owner-side, with the work record
+on (item_work.py), it is kept for good as an `edit` record (where `card`:
+the assistant's draft and his text, the item and its keep level), which
+the outcomes join reads for "sent after edit" and the monthly style report
+reads to mark the pairs he edited in the card. With the work record off
+his edit is recorded nowhere; the pair still compares the assistant's
+draft with what he sent.
+
 The store is in the resident's space and both users write it (the resident,
 and the owner's graph_actions under mail mediation or from the bot). Writes
 and reads go through resident_io, so an owner process touches the store
@@ -40,6 +54,11 @@ STORE = EA_DIR / "state" / "draft-bodies"
 RETENTION_DAYS = 31
 # Below this a "draft" is a stub and the diff teaches nothing.
 MIN_WORDS = 15
+# Set by the bot in the environment of the update-draft it runs for the
+# owner's Edit window, and only there (the module's doc).
+OWNER_EDIT_ENV = "EA_DRAFT_OWNER_EDIT"
+# Seam for tests: whether this process is the install's owner.
+_is_owner = None
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -92,6 +111,91 @@ def capture(draft_id: str, body: str, *, verb: str = "",
         }, indent=2), 0o664)
     except Exception:
         pass
+
+
+def owner_edit() -> bool:
+    """True when this update-draft is the owner's own edit from the bot's
+    Edit window: OWNER_EDIT_ENV is set, which a mediated child never keeps
+    (graph_actions and mail_actions drop it there)."""
+    return os.environ.get(OWNER_EDIT_ENV) == "1"
+
+
+def drop_owner_claim(mediated: bool) -> None:
+    """Call in a mail tool's main right after check_child_parse: a mediated
+    child runs a resident's request, which never speaks for the owner's
+    Edit window."""
+    if mediated:
+        os.environ.pop(OWNER_EDIT_ENV, None)
+
+
+def _owner_process() -> bool:
+    try:
+        if _is_owner is not None:
+            return bool(_is_owner())
+        try:
+            import owner_trust
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import owner_trust
+        return owner_trust.is_owner_process()
+    except Exception:
+        return False
+
+
+def _keep_level(msg: dict) -> str:
+    """The keep level of the edited draft: the draft as a message
+    (mail_privacy.row_decision, through style_profiles._Keep), made
+    stricter by each recipient's own level. A failed decision reads
+    `local`."""
+    try:
+        import privacy_rules
+        import style_profiles
+        keep = style_profiles._Keep()
+        level = keep.message(msg)
+        for field in ("toRecipients", "ccRecipients", "bccRecipients"):
+            for r in msg.get(field) or []:
+                addr = ((r or {}).get("emailAddress") or {}).get("address") or ""
+                if addr:
+                    level = privacy_rules.stricter(level, keep.contact(addr.lower()))
+        return level
+    except Exception:
+        return "local"
+
+
+def note_owner_edit(draft_id: str, body: str, *, msg: dict | None = None,
+                    ledger_ids=()) -> str:
+    """Record the owner's edit of a draft from the Send card's Edit window
+    (the module's doc). The capture is left as it is: the assistant's
+    draft stays the before text, and nothing is written in the resident's
+    space. In an owner process with the work record on, one `edit` record
+    (where `card`) keeps the assistant's draft and his text, keyed to the
+    draft's thread and rows, with the keep level. Returns the record id,
+    or ''. Never raises."""
+    try:
+        if not draft_id or not _owner_process():
+            return ""
+        try:
+            import item_work
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import item_work
+        if not item_work.enabled():
+            return ""
+        msg = msg if isinstance(msg, dict) else {}
+        before = ""
+        try:
+            rec = json.loads(_rio.read_text(STORE / f"{_key(draft_id)}.json") or "{}")
+            if isinstance(rec, dict) and rec.get("draft_id") == draft_id:
+                before = rec.get("body") or ""
+        except Exception:
+            before = ""
+        rows = [str(r) for r in ledger_ids or () if r]
+        d = item_work.item(rows=rows, conv=msg.get("conversationId") or "",
+                           keep=_keep_level(msg) if msg else "local")
+        return item_work.edit(item_work.CARD_EDIT, d, before, body, draft_id=draft_id,
+                              subject=msg.get("subject") or "")
+    except Exception as e:
+        print(f"draft_capture: the owner's edit was not recorded: {type(e).__name__}",
+              file=sys.stderr)
+        return ""
 
 
 def ids_for_conversation(conversation_id: str) -> set:
@@ -312,6 +416,9 @@ def pair_with_sent(sent: list, captures: list | None = None) -> list:
             continue
         kept = len(set(dw) & set(fw))
         pairs.append({
+            "draft_id": rec.get("draft_id") or "",
+            "conversation_id": (rec.get("conversation_id")
+                                or after[0]["message"].get("conversationId") or ""),
             "subject": rec.get("subject") or after[0]["subject"],
             "to": rec.get("to") or [],
             "sent_at": after[0]["sent_at"],

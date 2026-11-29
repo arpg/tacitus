@@ -1116,7 +1116,11 @@ to chat when the session is down). The same run harvests draft-vs-sent
 pairs from `~/.ea/state/draft-bodies/` (written inline by
 `graph_actions.py`, purged after each monthly read); a pair whose mail you
 keep away from hosted models stays out of the report and is only counted,
-or read by your own model when one is set up. That store is shared
+or read by your own model when one is set up. The before and after texts
+stay in a report until the next monthly run takes them out; with the work
+record on, that run keeps every pair there for good first. An edit you
+save in a Send card's Edit window stays out of the store: the store keeps
+Tacitus's draft. That store is shared
 between the two users, so create it setgid:
 
 ```bash

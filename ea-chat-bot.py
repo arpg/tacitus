@@ -8585,7 +8585,12 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
             cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
                    "update-draft", "--message-id", draft_id, "--body", "x",
                    "--body-file", str(body_file)]
-        r = sp.run(cmd, capture_output=True, text=True, timeout=40, cwd=str(SCRIPT_DIR))
+        # The text is the owner's own: update-draft keeps the assistant's
+        # draft as the before text and records his edit owner-side
+        # (draft_capture.OWNER_EDIT_ENV), never in the resident's space.
+        from preprocessor import draft_capture as _dc
+        r = sp.run(cmd, capture_output=True, text=True, timeout=40, cwd=str(SCRIPT_DIR),
+                   env={**os.environ, _dc.OWNER_EDIT_ENV: "1"})
         data = json.loads(r.stdout or "{}")
         if data.get("error") or r.returncode != 0:
             raise RuntimeError(data.get("error") or (r.stderr or "")[-200:])

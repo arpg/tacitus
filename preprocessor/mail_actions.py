@@ -823,6 +823,9 @@ def main() -> int:
         # A resident's request never speaks for the local writer
         # (keep_gate.LOCAL_WRITER_ENV, draft_gate rule 5).
         os.environ.pop("EA_DRAFT_WRITER", None)
+    # nor for the owner's Edit window (draft_capture.OWNER_EDIT_ENV)
+    import draft_capture as _draft_capture
+    _draft_capture.drop_owner_claim(_mediated)
     if not hasattr(args, "func"):
         parser.print_help()
         return 1

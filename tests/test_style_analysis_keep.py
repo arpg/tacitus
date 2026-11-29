@@ -294,19 +294,27 @@ def _saved(env, name):
     return json.loads((env["report"] / name).read_text(encoding="utf-8"))
 
 
+def _figures(pair):
+    """A saved pair once its cycle is over: the texts gone, the figures kept."""
+    return {k: v for k, v in pair.items() if k not in sa.PAIR_TEXTS}
+
+
 def test_the_owners_pass_takes_old_kept_text_out_of_the_saved_reports(env):
     _old_reports(env)
     keep = sa.keep_decision()
-    assert sa.sweep(keep) == {"reports": 2, "pairs": 2, "closings": 4, "failed": 0}
+    assert sa.sweep(keep) == {"reports": 2, "pairs": 2, "closings": 4, "texts": 2, "work_record": 0,
+                              "failed": 0}
     for name in ("2026-09.json", "latest.json"):
         data = _saved(env, name)
-        assert data["draft_edits"]["most_edited"] == [OLD_OPEN] and data["draft_edits"]["kept"] == 1
+        assert data["draft_edits"]["most_edited"] == [_figures(OLD_OPEN)]
+        assert data["draft_edits"]["kept"] == 1
         assert data["draft_edits"]["pairs"] == 2, "the numbers stay"
         # the closing lines no longer say whose mail they came from: cut
         # to their words, once
         assert data["closings"] == {"Best": 3, "Thanks": 3} and data[sa.CHECKED_KEY] is True
     assert _clean(_tree_text(env["report"]))
-    assert sa.sweep(keep) == {"reports": 0, "pairs": 0, "closings": 0, "failed": 0}
+    assert sa.sweep(keep) == {"reports": 0, "pairs": 0, "closings": 0, "texts": 0, "work_record": 0,
+                              "failed": 0}
     # a contact the keep list takes later comes out on the next pass
     _cfg(env["priv"], domains=["kept.example.org", "partner.example.net"])
     assert sa.sweep(sa.keep_decision())["pairs"] == 2

@@ -1149,8 +1149,10 @@ harness, settings, run id, tokens, latency, input and output hashes),
 `decision` (a rail or a hard check, with its inputs), `verdict` (kept,
 refused or rewritten, and why), `shown` (surface, section, rank; Home's
 own also `change`, `since`, `ref`), `act` (the owner's choice on Home),
-`outcome`, `tombstone`, and `turn` (one tool-using run of a harness;
-below).
+`outcome`, `edit` (the EA's draft as input and the owner's own text as
+output: `card`, his edit in a Send card's Edit window; `sent`, a draft
+against the email he sent, from the monthly style report), `tombstone`,
+and `turn` (one tool-using run of a harness; below).
 
 **What Home lists.** With the record on, each tick asks
 `item_registry.shown_changes` what changed since the last look and writes
@@ -3139,6 +3141,15 @@ a hosted reader in a chat turn the owner started with `chat_reads` at
 `~/.ea/state/draft-bodies/`. `update-draft` overwrites (the baseline for
 a diff is the last thing the EA wrote, not its first attempt) and
 `delete-draft` drops the record (a discarded draft was never sent).
+The owner's own edit is not the EA's: the bot runs the `update-draft` of
+a Send card's Edit window with `EA_DRAFT_OWNER_EDIT` in that child's
+environment (a mediated child, which runs a resident's request, drops
+it). The capture then stays the EA's draft, nothing of his text is
+written in resident space, and with the work record on his edit is kept
+owner-side as an `edit` record (where `card`), which the outcomes join
+reads to call the send `sent_after_edit`. The Send card is not affected:
+its fingerprint, the one-time token and the registry read the draft from
+the mail service.
 
 At harvest the captures are paired against sent mail on `conversationId`
 — which survives the send, unlike the draft's own id — taking the
@@ -3181,6 +3192,15 @@ owner, prints them). A kept message gives the corpus figures its closing
 word alone. Each run first sweeps the saved reports: a pair the decision
 keeps now comes out, and a report saved before the decision has its
 closing lines cut to their closing words once (`keep_checked`).
+
+The before and after texts in `most_edited` live one cycle: the same
+owner pass at the start of the next run takes `drafted` and `sent` out of
+every saved report and keeps the figures, the subject and the recipients.
+With the work record on, the owner's run first keeps every pair there for
+good, kept mail's included: an `edit` record (where `sent`, the draft and
+the sent text as blobs, the thread and rows, the keep level, the figures,
+and `edited_in_card` for a draft the owner changed in its Send card), each
+pair once. With the work record off the texts go and nothing keeps them.
 
 ```bash
 python3 preprocessor/style_profiles.py get --contact name@example.edu

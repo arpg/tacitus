@@ -197,7 +197,8 @@ def _journal_stub():
 
 def _capture_stub():
     return types.SimpleNamespace(capture=lambda *a, **k: None, drop=lambda *a, **k: None,
-                                 ids_for_conversation=lambda conv: {DRAFT})
+                                 ids_for_conversation=lambda conv: {DRAFT},
+                                 owner_edit=lambda: False, note_owner_edit=lambda *a, **k: "")
 
 
 @contextmanager
