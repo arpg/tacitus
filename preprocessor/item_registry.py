@@ -224,6 +224,12 @@ def _wr():
     return mod
 
 
+def thread_of(row: dict) -> str:
+    """A row's mail thread: its conversation id, else its Gmail thread id."""
+    row = row or {}
+    return str(row.get("conversation_id") or row.get("gmail_thread_id") or "")
+
+
 def key_of(*, case: str = "", conv: str = "", row: str = "") -> str:
     """The key rule's one spelling, first match wins: `case:<id>` for a
     work case, else `conv:<conversation id>`, else `row:<ledger id>`; ''
@@ -275,7 +281,7 @@ class _Keys:
                 self.case_of_conv.setdefault(str(conv), cid)
         self.on_conv: dict = {}
         for lid, row in snap.rows.items():
-            conv = str(row.get("conversation_id") or "")
+            conv = thread_of(row)
             if conv:
                 self.on_conv.setdefault(conv, []).append(row)
 
@@ -296,7 +302,7 @@ class _Keys:
             return ""
         row = self.by_id.get(lid, row if str(row.get("id") or "") == lid else {"id": lid})
         cid = self.case_of_lid.get(lid) or self._row_case(row)
-        conv = str(row.get("conversation_id") or "")
+        conv = thread_of(row)
         if not cid and conv:
             cid = self.case_of_conv.get(conv, "")
         return key_of(case=cid, conv=conv, row=lid)
@@ -434,8 +440,8 @@ def members(keys, snap: Snap) -> dict[str, tuple[set, set]]:
         key = k.row(row)
         if key in out:
             out[key][0].add(str(row.get("id")))
-            if row.get("conversation_id"):
-                out[key][1].add(str(row["conversation_id"]))
+            if thread_of(row):
+                out[key][1].add(thread_of(row))
     for mid in snap.merges:
         key = k.row_id(str(mid))
         if key in out:
@@ -536,8 +542,7 @@ def build(snap: Snap) -> list[Item]:
         if key in items and where not in items[key].chats:
             items[key].chats.append(where)
     for it in items.values():
-        it.convs = {str(r.get("conversation_id")) for r in list(it.rows.values()) + it.closed
-                    if r.get("conversation_id")}
+        it.convs = {thread_of(r) for r in list(it.rows.values()) + it.closed if thread_of(r)}
         if it.case is not None:
             try:
                 it.convs |= set(_cs().threads(it.case, k.by_id))

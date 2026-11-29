@@ -892,6 +892,54 @@ record's `item_work.item_key` calls, and `item_registry.primary` follows a
 merge. With the work record on, the tick also records what Home lists
 (`item_registry.shown_changes`; The work record, below).
 
+## Parts inside one item: the tree in shadow
+
+The planned shape gives an item parts, one level deep: a request, and
+under it each thing owed for it (#381). Before any column or row changes,
+`preprocessor/item_tree.py` derives, read-only, the tree that shape would
+hold today. `derive(snap)` reads the registry's snapshot: a work case is
+one item, its request row becoming the item itself (else an item named
+for the case), its other rows its parts; a mail thread with two or more
+open rows outside any case gets an item made by code
+(`item-<thread id's last 12 characters>`), whichever row came first, and
+each row keeps its id as a part; a merge (`item_merges`) is the same
+thing twice and joins nothing; every other open row stands alone.
+`compare` logs where that differs from the registry: `split`, `join`,
+`case_no_row`, `part_other_thread`, `thread_case_mix`, `orphan_part`,
+`merge_pair`.
+
+A second output measures placement across threads, by the rules a study
+of a real ledger found safe (#381), with no word lists. For each open row
+that stands alone, code would attach it on its own to the item with a
+part on its thread (`thread`), to a row on its thread closed in the last
+30 days (`renew`), or to a row open or closed in the last 120 days that
+shares a reference identifier (`ref`, `project_store.ENTITY_RE`). Else it
+would only offer at most three items: `r2`, the same counterpart (the
+address, a person-name token from the data's own name fields, or a rare
+participant of the thread record; there is no one identity per person
+yet), text similarity 0.3 or more, within 45 days, both open at once; or
+`r3` (at most two, only when r2 finds none), the same project, within 14
+days, similarity 0.2 or more. Similarity is a TF-IDF cosine over
+character 3- to 5-grams with names taken out. The stream veto removes a
+pair whose two rows each have three or more near-identical rows (digits
+masked) from their sender on other threads and that share no identifier
+(`veto` lines count it). A row attaches to its one best item; two items
+are never put together through it. `form` lines count the items the
+attaches would make.
+
+It runs from Home's tick beside the registry's shadow, under the same
+`home.registry` "shadow" setting and at most every five minutes, on a
+thread of its own when Home runs in the background, inside a guard: a
+failure is logged and never stops the tick. The placement pass reads the
+ledger once, read-only, and only when the ledger, the day or the tree
+changed. Lines go once per code, rule and key pair a day to
+`<private dir>/item-tree/shadow.jsonl`: codes, rules, keys hashed (`row:#`,
+`item:#` and 12 hex characters) and counts, never a title, a name or a
+line of text. `item_tree.py report --days N` counts the lines by code and
+by rule; `item_tree.py plan` prints the census a backfill would produce
+(items, parts, request rows, shared threads, repeats), counts only. Both
+run only as the owner.
+
 ## Item context: what Tacitus knows about an item
 
 What Tacitus knows about one obligation (the owner's earlier word on its

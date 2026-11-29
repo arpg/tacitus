@@ -1650,6 +1650,10 @@ class Home:
         # what the shadow keeps between ticks (_shadow).
         self._registry_src: Sources | None = None
         self._registry_state: dict = {}
+        # The item tree's shadow, beside it (_tree_shadow): what it keeps
+        # between passes, and its pass when it runs off the tick.
+        self._tree_state: dict = {}
+        self._tree_thread: threading.Thread | None = None
         # The work record of Home's lists: the sources of the tick's build,
         # and what the last look recorded (kept in Home's store, so a
         # restart records nothing again).
@@ -1885,15 +1889,47 @@ class Home:
         """The item registry in shadow (item_registry.shadow): with the web
         block's `home.registry` "shadow", the items built from this tick's
         sources against the lists Home built, each disagreement logged in
-        the owner-private directory. It changes nothing Home shows, and a
-        failure in it never stops the tick. "off" (the default) runs
-        nothing."""
+        the owner-private directory, and the item tree beside it
+        (_tree_shadow). It changes nothing Home shows, and a failure in it
+        never stops the tick. "off" (the default) runs nothing."""
         if self.settings.get("registry") != "shadow" or self._registry_src is None:
             return
         try:
             _registry().shadow(self._registry_src, self._registry_state, now=self.clock())
         except Exception as e:
             log.warning("home: the item registry's shadow failed: %s", e)
+        self._tree_shadow(self._registry_src)
+
+    def _tree_shadow(self, src: Sources) -> None:
+        """The item tree in shadow (item_tree.shadow), under the same
+        setting and at the same cadence as the registry's: the items and
+        parts today's cases and threads imply, where they differ from the
+        registry, and what the placement rules would do with each row that
+        stands alone, logged in the owner-private directory. It changes
+        nothing Home shows. When Home runs in the background the pass runs
+        on a thread of its own, one at a time, so it never slows the tick;
+        a failure in it is logged and never stops the tick."""
+        try:
+            tree = _item_tree()
+            now = self.clock()
+            if not tree.due(self._tree_state, now):
+                return
+        except Exception as e:
+            log.warning("home: the item tree's shadow failed: %s", e)
+            return
+
+        def run() -> None:
+            try:
+                tree.shadow(src, self._tree_state, now=now)
+            except Exception as e:
+                log.warning("home: the item tree's shadow failed: %s", e)
+        if not self.background:
+            run()
+            return
+        if self._tree_thread is not None and self._tree_thread.is_alive():
+            return
+        self._tree_thread = threading.Thread(target=run, name="webchat-home-item-tree", daemon=True)
+        self._tree_thread.start()
 
     # the owner's vote on the greeting
 
@@ -2001,6 +2037,16 @@ def _registry():
     else:  # preprocessor/ on sys.path
         import item_registry
     return item_registry
+
+
+def _item_tree():
+    """item_tree, beside this module (imported only while the registry's
+    shadow is on)."""
+    if __package__:
+        from . import item_tree
+    else:  # preprocessor/ on sys.path
+        import item_tree
+    return item_tree
 
 
 def _prewarm(fe, left) -> None:
