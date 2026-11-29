@@ -888,6 +888,14 @@ def test_mark_done_on_the_replies_thread_closes_nothing():
             assert not {"ledger_id", "ledger_ids", "conversation_id"} & set(a.value)
 
 
+def test_a_thread_goes_on_the_card_on_its_third_day_or_its_first_as_a_decision():
+    ns, _ = _bot([])
+    carded = ns["_reply_carded"]
+    assert [carded(_q("a", age)) for age in (0, 1, 2, 3, 4)] == [False, False, False, True, True]
+    decision = {"outcome": "decision", "note": "Which day?"}
+    assert [carded(_q("b", age, queued=decision)) for age in (0, 1, 2)] == [False, True, True]
+
+
 def test_the_cards_age_is_the_ladders_third_day_and_the_tick_is_wired():
     ns, _ = _bot([])
     assert ns["REPLY_CARD_MIN_AGE"] == ledger_mod.REPLY_NAME_DAYS
