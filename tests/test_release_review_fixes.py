@@ -566,30 +566,203 @@ def test_the_card_value_names_the_drafts_account():
     assert acct({"email_system": "gmail", "gmail_email": "b@example.test"}) == ("gmail", "b@example.test")
 
 
-def test_a_gmail_edit_saves_through_mail_actions(tmp_path):
+# The clock the Send card tests read: a card posted at NOW is inside its
+# click window, one posted 49 hours before is past it.
+NOW = 1_800_000_000.0
+_CLOCK = types.SimpleNamespace(time=lambda: NOW)
+
+
+def _state_fn(registry: dict):
+    """The bot's _draft_confirmation_state over `registry`, on the pinned clock."""
+    return _bot_function("_draft_confirmation_state", {
+        "_load_draft_confirms": lambda: registry, "time": _CLOCK, "MAX_CONFIRM_AGE_HOURS": 48})
+
+
+def _bot_constant(name: str):
+    """A literal module constant of ea-chat-bot.py."""
+    import ast
+    for node in ast.parse((REPO / "ea-chat-bot.py").read_text()).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"no constant {name}")
+
+
+def test_a_gmail_edit_saves_through_mail_actions(tmp_path, monkeypatch):
+    import subprocess
     runs, built = [], []
 
     def run(cmd, **kw):
         runs.append(cmd)
         return types.SimpleNamespace(stdout='{"draft_id": "g1"}', returncode=0, stderr="")
-    import subprocess
-    real = subprocess.run
-    subprocess.run = run
-    try:
-        ns = {"FRONTEND": types.SimpleNamespace(post=lambda **k: None, update_card=lambda *a: None),
-              "CHANNEL_ID": "main", "_private_tmp": lambda: tmp_path, "_HELPER_PY": "python3",
-              "SCRIPT_DIR": REPO, "Path": __import__("pathlib").Path, "os": __import__("os"),
-              "json": __import__("json"), "_draft_account": _account_fn(),
-              "_build_send_confirmation": lambda *a: built.append(a) or (None, "x"),
-              "log": types.SimpleNamespace(info=lambda *a: None, error=lambda *a: None)}
-        _bot_function("_apply_draft_edit", ns)({"draft_id": "g1", "email_system": "gmail",
-                                                "thread_ts": "t1"}, "New text")
-    finally:
-        subprocess.run = real
+    monkeypatch.setattr(subprocess, "run", run)
+    registry = {"g1": {"status": "live", "channel": "dm", "message_ts": "1.1", "posted_at": NOW}}
+    ns = {"FRONTEND": types.SimpleNamespace(post=lambda **k: None, update_card=lambda *a: None),
+          "CHANNEL_ID": "main", "_private_tmp": lambda: tmp_path, "_HELPER_PY": "python3",
+          "SCRIPT_DIR": REPO, "Path": __import__("pathlib").Path, "os": __import__("os"),
+          "json": __import__("json"), "_draft_account": _account_fn(),
+          "_build_send_confirmation": lambda *a: built.append(a) or (None, "x"),
+          "_load_draft_confirms": lambda: registry, "_draft_confirmation_state": _state_fn(registry),
+          "log": types.SimpleNamespace(info=lambda *a: None, error=lambda *a: None)}
+    _bot_function("_apply_draft_edit", ns)({"draft_id": "g1", "email_system": "gmail",
+                                            "thread_ts": "t1"}, "New text")
     (cmd,), = [runs]
     assert cmd[1].endswith("mail_actions.py") and cmd[2:9] == [
         "update-draft", "--provider", "gmail", "--account", "me@example.test", "--draft-id", "g1"]
     assert built == [("main", "t1", "g1", "gmail", "me@example.test")]
+
+
+def _edit(tmp_path, monkeypatch, registry: dict):
+    """Save an edit opened on card 1.1 of draft d1 with `registry` as the
+    Send card registry: (cards redrawn, cards posted, cards retired, notes)."""
+    import subprocess
+    out = {"updated": [], "posted": [], "retired": [], "notes": [], "built": []}
+    monkeypatch.setattr(subprocess, "run",
+                        lambda cmd, **kw: types.SimpleNamespace(stdout="{}", returncode=0, stderr=""))
+    ns = {"FRONTEND": types.SimpleNamespace(post=lambda **k: out["notes"].append(k.get("text")),
+                                            update_card=lambda ref, card: out["updated"].append(ref)),
+          "CHANNEL_ID": "main", "_private_tmp": lambda: tmp_path, "_HELPER_PY": "python3",
+          "SCRIPT_DIR": REPO, "Path": __import__("pathlib").Path, "os": __import__("os"),
+          "json": __import__("json"), "_draft_account": _account_fn(),
+          "_build_send_confirmation": lambda *a: out["built"].append(a[:2])
+          or (types.SimpleNamespace(content_fingerprint="f"), None),
+          "_load_draft_confirms": lambda: registry, "_draft_confirmation_state": _state_fn(registry),
+          "_card_ref": lambda ch, ts: (ch, ts), "_card_summary": lambda c: {},
+          "_set_draft_fingerprint": lambda *a: None,
+          "_post_send_confirmation": lambda *a, **k: out["posted"].append(a[2]) or ("dm", "3.3"),
+          "_replace_buttons_with_status": lambda ch, ts, text: out["retired"].append((ch, ts, text)),
+          "_replaced_card_line": lambda head, where: f"{head} new card at {where[1]}",
+          "log": types.SimpleNamespace(info=lambda *a: None, error=lambda *a: None,
+                                       warning=lambda *a: None)}
+    _bot_function("_apply_draft_edit", ns)({"draft_id": "d1", "dm_channel": "dm",
+                                            "message_ts": "1.1", "thread_ts": "t1"}, "New")
+    return out
+
+
+def test_an_edit_window_redraws_the_drafts_live_card_not_the_one_it_was_opened_from(tmp_path, monkeypatch):
+    # The window was opened on the first card; a chat revision then retired
+    # it and posted a second. Saving must not bring the first back live and
+    # leave the second with the old text.
+    out = _edit(tmp_path, monkeypatch,
+                {"d1": {"status": "live", "channel": "dm", "message_ts": "2.2", "posted_at": NOW - 3600,
+                        "ea_channel": "room", "thread_ts": "t2"}})
+    assert out["updated"] == [("dm", "2.2")] and out["posted"] == [] and out["retired"] == []
+    # Its buttons keep answering to the conversation of the live card.
+    assert out["built"] == [("room", "t2")]
+    assert out["notes"] == [":pencil2: Draft revised in chat; the Send block shows the new text."]
+
+
+def test_an_edit_with_no_live_card_posts_a_new_one(tmp_path, monkeypatch):
+    out = _edit(tmp_path, monkeypatch,
+                {"d1": {"status": "retired", "channel": "dm", "message_ts": "1.1", "posted_at": NOW}})
+    assert out["updated"] == [] and out["posted"] == ["d1"] and out["retired"] == []
+
+
+def test_an_edit_on_a_card_past_its_window_posts_a_new_card_and_points_the_old_one_at_it(
+        tmp_path, monkeypatch):
+    # Its buttons refuse the click, so the new text goes on a card that can
+    # still be sent, and the old card stops offering buttons.
+    out = _edit(tmp_path, monkeypatch, {"d1": {"status": "live", "channel": "dm", "message_ts": "2.2",
+                                               "posted_at": NOW - 49 * 3600}})
+    assert out["updated"] == [] and out["posted"] == ["d1"]
+    assert out["retired"] == [("dm", "2.2", ":pencil2: Revised. new card at 3.3")]
+
+
+def test_an_edit_gives_no_card_to_a_finished_draft_or_one_being_sent(tmp_path, monkeypatch):
+    for status, said in (("consumed", "marked sent"), ("sending", "had already started")):
+        out = _edit(tmp_path, monkeypatch, {"d1": {"status": status, "channel": "dm",
+                                                   "message_ts": "2.2", "posted_at": NOW}})
+        assert out["updated"] == [] and out["posted"] == [] and out["retired"] == [], status
+        assert len(out["notes"]) == 1 and said in out["notes"][0], status
+
+
+def test_a_draft_counts_as_unsent_only_when_a_read_says_so():
+    for read, want in (({"is_draft": True}, True), ({"is_draft": None}, True),
+                       ({"is_draft": False}, False), ({"error": "gone"}, False)):
+        ns = {"_fetch_draft_body": lambda *a, **k: read}
+        assert _bot_function("_draft_still_unsent", ns)("d1") is want, read
+    assert _bot_function("_draft_still_unsent", {"_fetch_draft_body": None})("") is False
+
+
+def test_the_owners_mail_in_a_thread_counts_from_a_minute_before_the_card():
+    from datetime import datetime, timezone
+    msgs = [{"from": {"address": "pat@example.test"}, "sent": "2027-01-15T08:10:00Z"},
+            {"from": {"address": "me@example.test"}, "sent": "2027-01-15T08:10:00Z", "is_draft": True},
+            {"from": {"address": "me@example.test"}, "sent": "2027-01-15T07:58:00Z"},
+            {"from": {"address": "Me@Example.test"}, "sent": "2027-01-15T08:05:00Z"}]
+    ns = {"_graph_json": lambda *a: {"messages": msgs}, "_USER_EMAIL": "me@example.test",
+          "datetime": datetime, "timezone": timezone}
+    found = _bot_function("_owner_sent_in_thread", ns)
+    card_at = datetime(2027, 1, 15, 8, 0, tzinfo=timezone.utc).timestamp()
+    assert found("c1", card_at) == "2027-01-15T08:05:00Z"
+    assert found("c1", card_at + 3600) == ""
+    assert found("", card_at) == ""
+
+
+def _sent_myself(monkeypatch, *, unsent: bool, owner_sent: str = "", system: str = "outlook",
+                 posted_at: float = NOW):
+    """Press Done: I sent it on card 1.1 of draft d1: what it posted, marked,
+    closed, wrote on the card and ran."""
+    import subprocess
+    out = {"posted": [], "marked": [], "closed": [], "status": [], "ran": [], "asked": []}
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: out["ran"].append(cmd)
+                        or types.SimpleNamespace(stdout="{}", returncode=0, stderr=""))
+    ev = types.SimpleNamespace(card=types.SimpleNamespace(channel="dm", id="1.1"))
+    ns = {"_verify_button_user": lambda ev: True,
+          "_card_value": lambda ev: {"thread_ts": "t1", "draft_id": "d1", "conversation_id": "c1",
+                                     "ea_channel": "main", "email_system": system},
+          "_draft_account": _account_fn(), "_draft_still_unsent": lambda *a: unsent,
+          "_load_draft_confirms": lambda: {"d1": {"status": "live", "posted_at": posted_at}},
+          "_owner_sent_in_thread": lambda conv, since: out["asked"].append((conv, since)) or owner_sent,
+          "SENT_MYSELF_STILL_A_DRAFT": _bot_constant("SENT_MYSELF_STILL_A_DRAFT"),
+          "FRONTEND": types.SimpleNamespace(post=lambda **k: out["posted"].append(k)),
+          "_mark_draft_confirmation": lambda *a: out["marked"].append(a),
+          "_close_ledger_for_draft": lambda *a, **k: out["closed"].append((a, k)),
+          "_replace_buttons_with_status": lambda ch, ts, text: out["status"].append(text),
+          "_with_closed": lambda text, closed: text,
+          "_file_admissions_after_send": lambda conv: None,
+          "SCRIPT_DIR": REPO, "json": json,
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)}
+    _bot_function("handle_sent_myself", ns)(ev)
+    return out
+
+
+def test_done_i_sent_it_closes_nothing_while_the_draft_is_unsent(monkeypatch):
+    out = _sent_myself(monkeypatch, unsent=True)
+    assert out["marked"] == [] and out["closed"] == [] and out["status"] == [] and out["ran"] == []
+    # The line goes under the card the owner pressed, which keeps its buttons.
+    (post,), = [out["posted"]]
+    assert (post["channel"], post["thread_ts"]) == ("dm", "1.1")
+    assert post["text"] == _bot_constant("SENT_MYSELF_STILL_A_DRAFT")[1]
+    assert "Nothing was closed" in post["text"] and "ledger" not in post["text"].lower()
+    assert out["asked"] == [("c1", NOW)]
+
+
+def test_done_i_sent_it_closes_when_the_owners_own_reply_went_out_in_the_thread(monkeypatch):
+    # He answered from Outlook, not with this draft: his word stands, with
+    # his send's time as the evidence clock and the signal of his press.
+    out = _sent_myself(monkeypatch, unsent=True, owner_sent="2027-01-15T08:05:00Z")
+    assert out["posted"] == [] and out["marked"] == [("d1", "consumed")]
+    ((args, kw),) = out["closed"]
+    assert args == ("main", "t1", "c1", "d1")
+    assert kw["how"] == "sent_myself" and kw["sent_at"] == "2027-01-15T08:05:00Z"
+    assert out["status"] == [":incoming_envelope: Done. You sent it yourself. "
+                             "This draft is still in your Drafts."]
+    assert any("archive-conversation" in cmd for cmd in out["ran"])
+
+
+def test_done_i_sent_it_takes_the_owners_word_when_the_draft_is_gone(monkeypatch):
+    out = _sent_myself(monkeypatch, unsent=False)
+    assert out["posted"] == [] and out["asked"] == [] and out["marked"] == [("d1", "consumed")]
+    ((_args, kw),) = out["closed"]
+    assert kw["how"] == "sent_myself" and kw["sent_at"] == ""
+    assert out["status"] == [":incoming_envelope: Done. You sent it yourself."]
+    assert any("archive-conversation" in cmd for cmd in out["ran"])
+
+
+def test_done_i_sent_it_on_an_unsent_gmail_draft_reads_no_outlook_thread(monkeypatch):
+    out = _sent_myself(monkeypatch, unsent=True, system="gmail")
+    assert out["asked"] == [] and out["closed"] == []
+    assert out["posted"][0]["text"] == _bot_constant("SENT_MYSELF_STILL_A_DRAFT")[0]
 
 
 if __name__ == "__main__":

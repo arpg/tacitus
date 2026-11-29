@@ -4956,6 +4956,17 @@ def handle_cancel_schedule_send(ev: "_chat.ActionEvent"):
     )
 
 
+# The line under a Send card when Done: I sent it finds the draft unsent,
+# by whether the thread was read for a reply of the owner's (Outlook only).
+SENT_MYSELF_STILL_A_DRAFT = (
+    ":warning: Nothing was closed: this draft is still in your Drafts. Press Send to send "
+    "it, or No reply needed if none goes out. If you just sent it, try again in a minute.",
+    ":warning: Nothing was closed: this draft is still in your Drafts, and its thread has no "
+    "reply from you since the card. Press Send to send it, or No reply needed if none goes "
+    "out. If you just sent it, try again in a minute.",
+)
+
+
 @app.action("sent_myself")
 def handle_sent_myself(ev: "_chat.ActionEvent"):
     """Done: I sent it -- user sent from Outlook, close the obligation."""
@@ -4974,6 +4985,25 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
     dm_channel, message_ts = ev.card.channel, ev.card.id
     channel = ea_channel or dm_channel
 
+    # A read that shows the draft still in Drafts: a press after a refused
+    # Send (the card had changed) would close the rows and archive the
+    # thread while the reply never went out. The owner's word stands when
+    # his own mail went out in the thread since the card was posted (he
+    # answered from Outlook, not with this draft), and when the draft is
+    # gone or cannot be read. Otherwise nothing closes, the card keeps its
+    # buttons, and a line under it says why.
+    system, acct = _draft_account(value)
+    sent_at, still_draft = "", _draft_still_unsent(draft_id, system, acct)
+    if still_draft:
+        posted_at = float((_load_draft_confirms().get(draft_id) or {}).get("posted_at") or 0)
+        if system == "outlook" and posted_at:
+            sent_at = _owner_sent_in_thread(conversation_id, posted_at)
+        if not sent_at:
+            FRONTEND.post(channel=dm_channel, thread_ts=message_ts,
+                          text=SENT_MYSELF_STILL_A_DRAFT[system == "outlook"])
+            log.info(f"Done: I sent it refused: draft ...{draft_id[-12:]} is still a draft")
+            return
+
     # Terminal: the user says the mail went out by hand, so a later
     # `updated` record must not repost a Send button.
     _mark_draft_confirmation(draft_id, "consumed")
@@ -4981,10 +5011,11 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
     # the card names them, so nothing more lands in the thread.
     closed: list = []
     _close_ledger_for_draft(channel, thread_ts, conversation_id, draft_id,
-                            how="sent_myself", announced=closed)
+                            how="sent_myself", sent_at=sent_at, announced=closed)
     _replace_buttons_with_status(
         dm_channel, message_ts,
-        _with_closed(":incoming_envelope: Done. You sent it yourself.", closed),
+        _with_closed(":incoming_envelope: Done. You sent it yourself."
+                     + (" This draft is still in your Drafts." if still_draft else ""), closed),
     )
     if conversation_id:
         import subprocess as sp
@@ -8547,15 +8578,51 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
         data = json.loads(r.stdout or "{}")
         if data.get("error") or r.returncode != 0:
             raise RuntimeError(data.get("error") or (r.stderr or "")[-200:])
-        card, _err = _build_send_confirmation(ea_channel, thread_ts, draft_id, system, acct)
-        if card is not None and dm_channel and message_ts:
-            FRONTEND.update_card(_card_ref(dm_channel, message_ts), card)
-            _set_draft_fingerprint(draft_id, message_ts,
-                                   getattr(card, "content_fingerprint", "") or "",
-                                   _card_summary(card))
-        FRONTEND.post(channel=ea_channel, thread_ts=thread_ts or None,
-                      text=":pencil2: Draft revised in chat; the Send block shows the new text.")
-        log.info(f"Draft edited in chat: ...{draft_id[-12:]}")
+        # The draft's live card shows the new text, not the card the window
+        # was opened from: a revision in chat may have retired that one and
+        # posted another since, and redrawing it would bring its buttons
+        # back. The registry names the live card; one past the click window
+        # counts as retired (_draft_confirmation_state), since its buttons
+        # refuse. A finished draft (sent, or marked sent) gets no card, nor
+        # one a send has claimed: that send re-cards a draft that changed.
+        state = _draft_confirmation_state(draft_id)
+        live = _load_draft_confirms().get(draft_id) or {}
+        note = ":pencil2: Draft revised in chat; the Send block shows the new text."
+        if state == "live" and live.get("channel") and live.get("message_ts"):
+            # Drawn for the conversation the live card answers to, which a
+            # revision asked for elsewhere may have moved.
+            card, err = _build_send_confirmation(live.get("ea_channel") or ea_channel,
+                                                 live.get("thread_ts", thread_ts), draft_id,
+                                                 system, acct)
+            if card is None:
+                note = f":warning: The edit is saved, but its Send card was not redrawn: {err}"
+            else:
+                FRONTEND.update_card(_card_ref(live["channel"], live["message_ts"]), card)
+                _set_draft_fingerprint(draft_id, live["message_ts"],
+                                       getattr(card, "content_fingerprint", "") or "",
+                                       _card_summary(card))
+        elif state in ("consumed", "sending"):
+            note = (":pencil2: The edit is saved in your Drafts. This draft was already sent "
+                    "or marked sent, so it gets no new Send card." if state == "consumed" else
+                    ":pencil2: The edit is saved. A send of this draft had already started; "
+                    "its card says how it went.")
+        else:
+            where = _post_send_confirmation(ea_channel, thread_ts, draft_id,
+                                            email_system=system, gmail_email=acct)
+            if not where:
+                note = ""   # the post said why there is no card
+            elif live.get("status") == "live" and live.get("channel") and live.get("message_ts") \
+                    and (live["channel"], live["message_ts"]) != tuple(where):
+                # A card past its window still shows its buttons: point it
+                # at the new one.
+                try:
+                    _replace_buttons_with_status(live["channel"], live["message_ts"],
+                                                 _replaced_card_line(":pencil2: Revised.", where))
+                except Exception as e:
+                    log.warning(f"retiring the old card for ...{draft_id[-12:]} failed: {e}")
+        if note:
+            FRONTEND.post(channel=ea_channel, thread_ts=thread_ts or None, text=note)
+        log.info(f"Draft edited in chat: ...{draft_id[-12:]} (its card was {state or 'unknown'})")
     except Exception as e:
         log.error(f"draft edit failed: {e}")
         try:
@@ -9753,7 +9820,24 @@ def _fetch_draft_body(draft_id: str, email_system: str = "outlook",
         "attachments": [a.get("name") or "" for a in data.get("attachments") or []
                         if isinstance(a, dict)],
         "fingerprint": data.get("fingerprint", ""),
+        "is_draft": data.get("is_draft"),
     }
+
+
+def _draft_still_unsent(draft_id: str, email_system: str = "outlook",
+                        gmail_email: str = "") -> bool:
+    """True only when a read shows the draft is still an unsent draft. A
+    draft that cannot be read (sent and gone, deleted, or a failed read)
+    is not held up: the owner's word stands."""
+    if not draft_id:
+        return False
+    try:
+        d = _fetch_draft_body(draft_id, email_system=email_system, gmail_email=gmail_email)
+    except Exception:
+        return False
+    # A sent draft is gone (Gmail drops it; Outlook moves it to Sent Items
+    # under a new id) or reads with isDraft false.
+    return "error" not in d and d.get("is_draft") is not False
 
 
 _EMDASH_ERROR_FRAGMENT = "em-dash"
@@ -13272,22 +13356,31 @@ def _vanished_draft_outcome(draft_id: str, conversation_id: str,
         return "", ""                   # still a draft
     if "404" not in err and "not found" not in err.lower():
         return "", ""                   # an outage, not an answer
-    if conversation_id:
-        conv = _graph_json("get-conversation", "--conversation-id", conversation_id,
-                           "--max-chars", "200")
-        user = (_USER_EMAIL or "").lower()
-        for m in conv.get("messages") or []:
-            frm = ((m.get("from") or {}).get("address") or "").lower()
-            if m.get("is_draft") or frm != user:
-                continue
-            try:
-                sent = datetime.strptime((m.get("sent") or "")[:19], "%Y-%m-%dT%H:%M:%S") \
-                    .replace(tzinfo=timezone.utc).timestamp()
-            except ValueError:
-                continue
-            if sent >= posted_at - 60:
-                return "sent", datetime.fromtimestamp(sent, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return "deleted", ""
+    sent_at = _owner_sent_in_thread(conversation_id, posted_at)
+    return ("sent", sent_at) if sent_at else ("deleted", "")
+
+
+def _owner_sent_in_thread(conversation_id: str, since: float) -> str:
+    """The UTC send time of the user's own mail in an Outlook conversation,
+    sent no more than a minute before `since`; '' when there is none or
+    Graph cannot say."""
+    if not conversation_id:
+        return ""
+    conv = _graph_json("get-conversation", "--conversation-id", conversation_id,
+                       "--max-chars", "200")
+    user = (_USER_EMAIL or "").lower()
+    for m in conv.get("messages") or []:
+        frm = ((m.get("from") or {}).get("address") or "").lower()
+        if m.get("is_draft") or frm != user:
+            continue
+        try:
+            sent = datetime.strptime((m.get("sent") or "")[:19], "%Y-%m-%dT%H:%M:%S") \
+                .replace(tzinfo=timezone.utc).timestamp()
+        except ValueError:
+            continue
+        if sent >= since - 60:
+            return datetime.fromtimestamp(sent, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return ""
 
 
 def _reconcile_vanished_drafts(force: bool = False) -> int:
