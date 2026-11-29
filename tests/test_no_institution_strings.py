@@ -56,8 +56,10 @@ def _files() -> list[str]:
                               "--exclude-standard"], capture_output=True, text=True, check=True).stdout
         return [f for f in out.splitlines() if f]
     except (OSError, subprocess.CalledProcessError):
+        # No git (the test image): every file but what a test run itself
+        # writes, which another file's run may be writing right now.
         return [str(p.relative_to(REPO)) for p in REPO.rglob("*")
-                if p.is_file() and ".git" not in p.parts]
+                if p.is_file() and not {".git", ".pytest_cache", "__pycache__"} & set(p.parts)]
 
 
 def _under(rel: str, prefixes) -> bool:
@@ -101,6 +103,25 @@ def lint_hits(files=None) -> list[str]:
 def test_no_file_outside_the_allowlist_names_the_institution():
     hits = lint_hits()
     assert not hits, "institution named outside config:\n" + "\n".join(hits)
+
+
+def test_without_git_the_walk_leaves_out_what_a_test_run_writes(monkeypatch):
+    def no_git(*a, **k):
+        raise OSError("no git here")
+    monkeypatch.setattr(subprocess, "run", no_git)
+    cache = REPO / ".pytest_cache" / "v" / "cache"
+    made = not cache.exists()
+    cache.mkdir(parents=True, exist_ok=True)
+    probe = cache / "walk-probe"
+    probe.write_text("x")
+    try:
+        files = _files()
+    finally:
+        probe.unlink()
+        if made:
+            import shutil
+            shutil.rmtree(REPO / ".pytest_cache", ignore_errors=True)
+    assert files and not any(f.startswith((".pytest_cache/", ".git/")) or "__pycache__" in f for f in files)
 
 
 def test_the_legacy_label_exception_names_only_the_label():
