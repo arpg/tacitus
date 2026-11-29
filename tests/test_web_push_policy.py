@@ -828,7 +828,7 @@ def test_safari_gets_no_clear_and_its_notification_waits_for_the_next_push(pushi
     assert skipped(caplog) == [{"what": "push clear skipped", "why": "safari",
                                 "tag": f"main/{key}", "host": "web.push.apple.com"}]
     assert f.store.push_shown_take(f"main/{key}") == []            # taken: owed to no one
-    assert f.store.push_unclosed(APPLE, 10) == [f"main/{key}"]     # but owed a close
+    assert until(lambda: f.store.push_unclosed(APPLE, 10) == [f"main/{key}"])  # but owed a close
     assert f.store.push_unclosed(FCM, 10) == []
     other = owner_says(f, "r1", "Status of the draft?")
     f.post("r1", "With the coauthors.", thread_ts=other)
@@ -837,7 +837,7 @@ def test_safari_gets_no_clear_and_its_notification_waits_for_the_next_push(pushi
     assert [p["tag"] for p in to_apple] == [f"main/{key}", f"r1/{other}"]
     assert to_apple[1]["close"] == [f"main/{key}"]
     assert "close" not in f.sent[-2][0]                  # the computer's: it got its clear
-    assert f.store.push_unclosed(APPLE, 10) == []        # accepted: the record goes
+    assert until(lambda: f.store.push_unclosed(APPLE, 10) == [])  # accepted: the record goes
 
 
 @needs_push
@@ -855,12 +855,12 @@ def test_a_clear_past_its_budget_waits_for_the_next_push_or_clear(pushing, caplo
     assert until(lambda: len(clears(f)) == 1)            # sent: a clear still queued would carry it
     owner_says(f, "main", "Book the lab.", second)      # within ten minutes of the first clear
     assert until(lambda: skipped(caplog) and skipped(caplog)[-1]["why"] == "gap")
-    assert f.store.push_unclosed(FCM, 10) == [f"main/{second}"]
+    assert until(lambda: f.store.push_unclosed(FCM, 10) == [f"main/{second}"])
     third = owner_says(f, "r1", "Status of the draft?")
     f.post("r1", "With the coauthors.", thread_ts=third)
     assert until(lambda: len(f.sent) == 4)
     assert f.sent[-1][0]["tag"] == f"r1/{third}" and f.sent[-1][0]["close"] == [f"main/{second}"]
-    assert f.store.push_unclosed(FCM, 10) == []
+    assert until(lambda: f.store.push_unclosed(FCM, 10) == [])  # the sender's thread drops it once accepted
     # a clear carries them as well
     f.push.clear_gap_s = 0
     f.store.push_unclosed_add(FCM, "dm/t-left", time.time())
@@ -868,7 +868,7 @@ def test_a_clear_past_its_budget_waits_for_the_next_push_or_clear(pushing, caplo
     assert until(lambda: len(clears(f)) == 2)
     assert clears(f)[1] == {"type": "clear", "tag": f"r1/{third}",
                             "title": "Tacitus replied in ea-atlas", "close": ["dm/t-left"]}
-    assert f.store.push_unclosed(FCM, 10) == []
+    assert until(lambda: f.store.push_unclosed(FCM, 10) == [])
 
 
 @needs_push
