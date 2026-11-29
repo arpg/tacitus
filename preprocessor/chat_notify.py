@@ -266,18 +266,22 @@ LAST_EA_POST = "last-ea-post.json"
 
 
 def _note_ea_post(ref) -> None:
-    """Record where this EA-channel post went ({channel, ts, at}, owner
-    private): the bot's event sweeper threads the cards a scheduled run
-    staged under the post that run made, not at the channel's top level."""
+    """Record where this EA-channel post went ({channel, ts, at, run_start},
+    owner private): the bot's event sweeper threads the cards a scheduled
+    run staged under the post that run made, not at the channel's top
+    level. `run_start` is the start run-agent.sh exports for its run
+    (EA_SCHEDULED_RUN_START); 0 for a post no run made, whose record
+    threads no card."""
     try:
-        try:
-            import owner_trust
-        except ModuleNotFoundError:  # imported as preprocessor.<mod>
-            from preprocessor import owner_trust
         import time
-        path = owner_trust.private_dir() / LAST_EA_POST
+        try:
+            start = float(os.environ.get("EA_SCHEDULED_RUN_START") or 0)
+        except ValueError:
+            start = 0.0
+        path = _owner_trust().private_dir() / LAST_EA_POST
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"channel": ref.channel, "ts": ref.id, "at": time.time()}))
+        tmp.write_text(json.dumps({"channel": ref.channel, "ts": ref.id,
+                                   "at": time.time(), "run_start": start}))
         os.replace(tmp, path)
     except Exception as e:
         print(f"WARNING: the post's place was not recorded ({e}); its cards post at the top level")
