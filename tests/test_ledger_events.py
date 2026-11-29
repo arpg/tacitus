@@ -2,8 +2,8 @@
 "the row's history"; closure.record_event).
 
 Here, one family of write paths at a time on a scratch ledger: a new row
-(`add`, add_entry, import-json), a field update (Later and Waiting on them
-from Home, a reopen, a close by update, a no-op), the close family with
+(`add`, add_entry: both are ledger.lodge), a field update (Later and
+Waiting on them from Home, a reopen, a close by update, a no-op), the close family with
 its archive flag, propose, confirm and reject, hold and unhold, a reply
 noted, the library setters (a refresh stays quiet), the code's own writes
 (resurrect, normalize, repair-ids), the bot's marks (carded, noted); each
@@ -134,19 +134,13 @@ def test_add_records_the_new_rows_fields_and_its_text_as_lengths(led, monkeypatc
     assert "lab tour" not in ev["evidence"] and e["via"] == {"run": "cli", "owner": True}
 
 
-def test_add_entry_and_import_record_an_add_with_the_callers_actor(led, tmp_path, monkeypatch, capsys):
+def test_add_entry_records_an_add_with_the_callers_actor(led):
     assert ledger.add_entry("response-n2", "response_needed", "Needs response: Parking pass",
                             conversation_id="conv-n2", actor="detector:needs-reply")
     (ev,) = events("response-n2")
     assert (ev["kind"], ev["actor"], ev["ev"]["verb"]) == ("add", "detector:needs-reply", "add_entry")
     assert ledger.add_entry("response-n3", "response_needed", "Needs response: Keys", conversation_id="c-3")
     assert events("response-n3")[0]["actor"] == "unknown"            # no guess when the caller names none
-    legacy = tmp_path / "legacy.json"
-    legacy.write_text(json.dumps([{"id": "task-old1", "type": "task", "description": "Old one"}]))
-    rc, out = cli(monkeypatch, capsys, "import-json", str(legacy))
-    assert rc == 0 and out["imported"] == 1
-    (ev,) = events("task-old1")
-    assert ev["kind"] == "add" and ev["ev"]["verb"] == "import-json"
 
 
 # ── an update ─────────────────────────────────────────────────────────

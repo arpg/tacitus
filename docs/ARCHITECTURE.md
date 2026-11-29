@@ -3048,7 +3048,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
-| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way |
+| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge` |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -3308,6 +3308,29 @@ button names its rows, so the web chat's Done on the card's thread
 is its Close (`web_thread_state.py`). A send's close archives the mail it
 settles.
 
+**Every row is born in one place: `ledger.lodge`.** The CLI's `add` (the
+model lanes and the plugin helper), `add_entry` (intake's scheduling and
+priority rows), intake's own rows (`preprocess.update_ledger_from_analysis`:
+mail, scheduling, dropped-thread and travel rows), a work case's new row
+(`cases._new_row`, in the case's own transaction) and a kept-mail row
+(`mail_privacy.sync_kept_rows`) all call it. It always checks, and writes
+nothing when one refuses: the id is new, a project given can take the
+row, no metadata only the close policy writes, the source (only the
+running plugin's own tag), the status, the type and `closes_on`; and it
+records one `add` event in the insert's transaction with the caller's
+actor (`by`), surface and verb. Its other steps (`ledger.LODGE_STEPS`:
+the end-on-add rule, the conversation id read from the message, the
+owner's earlier word, placement, the note for Home) run unless the caller
+leaves one out by name, with its reason (`skip`): intake keeps the type
+its detector gives, names no project and leaves Home's note out
+(`ledger.INTAKE_SKIPS`); intake's own inserts read no mail; its scheduling
+and dropped-thread rows, like a case's rows, carry no earlier word (every
+drafting lane reads that from the thread); a case's row also takes no end
+date from its words. A caller that lodges inside its own transaction
+passes its connection and commits itself, and must leave placement out.
+`closure_harness.py` seeds closed rows into its sandbox copy directly; it
+is a replay, not the ledger.
+
 A row says what finishes it when it is written: `ledger.py add
 --closes-on reply|submission|event|manual|lapse`. That is how a task whose
 deliverable is an email closes on the reply without a click, while a portal
@@ -3355,7 +3378,7 @@ closes) or renewed, the proposals confirmed and rejected, the closes the
 user had to state, and the hill climb's state for the signal. Every other
 change to a row is an event too, written in the same transaction as the
 change by each write path in `ledger.py` (`record_change`): `add` for a
-new row (`add`, `add_entry`, `import-json`) and `update` for any field
+new row (every path, through `lodge`) and `update` for any field
 (an update, a reply noted, a carded or noted proposal, the archive flag a
 close sets, a woken snooze or follow-up, the owner's earlier word carried
 to a row, `normalize --apply`, `repair-ids`, and `set_metadata` except a

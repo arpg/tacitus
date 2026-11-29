@@ -20,7 +20,6 @@ Usage:
     python3 ledger.py search --query <text>
     python3 ledger.py stats
     python3 ledger.py dump [--status open]
-    python3 ledger.py import-json <path>
     python3 ledger.py types
     python3 ledger.py normalize [--apply]
 
@@ -1044,166 +1043,268 @@ def _read_row(db, entry_id: str):
 REOPEN_FIELDS = frozenset({"status", "closed_at", "meta.reopened_at", "meta.close_vetoes"})
 
 
+# ── lodge: the one door a new row comes in by ──────────────────────────
+# Every path that creates a row calls lodge(): the CLI's `add` (the model
+# lanes, the plugin helper), add_entry (intake's scheduling and priority
+# rows), intake's own rows (preprocess.update_ledger_from_analysis), a work
+# case's new row (cases._new_row) and a kept-mail row
+# (mail_privacy.sync_kept_rows). It always checks, in this order, and
+# writes nothing when one refuses: the id is new, a project given can take
+# the row, no metadata only the close policy writes, the source (only the
+# running plugin's own tag, plugin_source), the status, the type and
+# closes_on. It records one `add` event in the insert's transaction, with
+# the caller's actor (`by`), surface and verb. Each of LODGE_STEPS runs
+# too, unless the caller leaves it out by name, with its reason, in
+# `skip`: a step is never left out by taking another path.
+LODGE_STEPS = {
+    "end_on_add": "row_end_on_add: work its description gives to someone else is stored as "
+                  "waiting; a row with no mail and no date takes the date its description names",
+    "conversation": "the conversation id read from the message (one mail read) when only the "
+                    "message id is given",
+    "owner_decisions": "the owner's earlier word on the thread carried to the row "
+                       "(carry_owner_decisions)",
+    "placement": "the project the row goes under: the one given, or the chat turn's project "
+                 "room (_place); it commits, so a caller's own transaction leaves it out",
+    "row_written": "the note that puts an open main-EA row first for its Home briefing "
+                   "(ROW_WRITTEN_HOOKS)",
+}
+# The steps intake leaves out: preprocess.py's rows, add_entry, the
+# kept-mail rows.
+INTAKE_SKIPS = {
+    "end_on_add": "intake keeps the type its detector or the mail record gives: the "
+                  "description is the mail's subject, not a line on who does the work",
+    "placement": "intake runs on a timer, in no project room, and names no project",
+    "row_written": "Home's refresh finds intake's rows by their version; the note puts a chat "
+                   "turn's own row first",
+}
+# The columns a new row may be given; lodge sets created_at and updated_at,
+# and metadata comes as a dict under "metadata".
+LODGE_COLUMNS = ("type", "status", "description", "from_email", "from_name",
+                 "source_message_id", "conversation_id", "gmail_thread_id", "date_identified",
+                 "deadline", "follow_up_after", "last_action", "notes", "priority", "source")
+
+
+def _sql_row(db, entry_id: str):
+    """The row as sqlite3.Row on any connection, whatever its row factory."""
+    cur = db.cursor()
+    cur.row_factory = sqlite3.Row
+    return cur.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+
+
+def _lodge_db(db_path: Path | None) -> sqlite3.Connection:
+    if db_path is None:
+        return _get_db()
+    conn = guarded_connect(db_path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _checked_skips(skip, conn, project: str) -> dict:
+    out = dict(skip or {})
+    for step, why in out.items():
+        if step not in LODGE_STEPS:
+            raise ValueError(f"no lodge step {step!r}; the steps are: {', '.join(LODGE_STEPS)}")
+        if not str(why or "").strip():
+            raise ValueError(f"lodge leaves out {step!r} only with its reason")
+    if conn is not None and "placement" not in out:
+        raise ValueError("placement commits: a caller that lodges in its own transaction "
+                         "leaves it out in skip")
+    if project and "placement" in out:
+        raise ValueError("a project is given and placement is left out")
+    return out
+
+
+def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
+          skip: dict | None = None, project: str | None = None,
+          conn: sqlite3.Connection | None = None, db_path: Path | None = None) -> dict:
+    """Create one ledger row from `fields` (LODGE_COLUMNS, an "id", and
+    the row's first metadata as a dict under "metadata"). A column given is
+    written as given (None is NULL, "" is ""); one not given is NULL, or
+    the table's default. `date_identified` is stored in UTC
+    (iso_utc), now when not given.
+
+    `by` is the actor its `add` event names (owner, lane:<name>,
+    detector:<name>, code:<name>); `surface` and `verb` go in the event.
+    `skip` maps a LODGE_STEPS name to why this caller leaves it out.
+    `project` places the row (an id, or "none"). With `conn`, the row and
+    its event are written in the caller's open transaction and nothing is
+    committed (the caller commits or rolls back; placement must be left
+    out); without it, lodge opens the ledger (`db_path`, else DB_PATH).
+
+    Returns {"added": True, "id", "entry" (the stored row, as get reads
+    it), "told" (what row_end_on_add tells the writer), "project" (when
+    placed)}, or {"added": False, "exists": True, "id"} when the id is
+    taken. Raises ValueError, with nothing written, for a row a check
+    refuses."""
+    fields = dict(fields)
+    entry_id = str(fields.pop("id", "") or "")
+    meta = dict(fields.pop("metadata", None) or {})
+    unknown = sorted(set(fields) - set(LODGE_COLUMNS))
+    if unknown:
+        raise ValueError(f"lodge takes no column {', '.join(unknown)}")
+    if not entry_id or not fields.get("type"):
+        raise ValueError("a new row needs an id and a type")
+    project = (project or "").strip()
+    skip = _checked_skips(skip, conn, project)
+    own = conn is None
+    db = _lodge_db(db_path) if own else conn
+    try:
+        if _sql_row(db, entry_id) is not None:
+            return {"added": False, "exists": True, "id": entry_id}
+        if project:
+            ps = _project_store()
+            try:
+                ps.ensure_schema(db)
+                problem = ps.project_error(db, project)
+            except Exception as e:
+                problem = f"the project store cannot be read: {str(e)[:160]}"
+            if problem:
+                raise ValueError(f"--project {project}: {problem}")
+        policy = next((k for k in meta if k in POLICY_META), None)
+        if policy:
+            raise ValueError(f"--set {policy} is refused: only `close --user-said` and "
+                             f"`reject --user-said` write it")
+        # A source marks a plugin's row, which every core list leaves out:
+        # only the plugin helper's own tag, in a plugin run, sets one.
+        if "source" in fields:
+            src = str(fields.get("source") or "").strip()
+            if src and src != plugin_source():
+                raise ValueError(f"source {src!r} is refused: only the plugin helper "
+                                 "(python3 -m ea_plugins.ledger add) tags a row, with its own "
+                                 "plugin's source, in that plugin's run")
+            fields["source"] = src or None
+        status, implied_type = checked_status(fields.get("status") or "open")
+        fields["status"] = status
+        fields["type"] = checked_type(implied_type or fields["type"], fields.get("source"))
+        if meta.get("closes_on"):
+            meta["closes_on"] = _checked_closes_on(meta["closes_on"])
+
+        # Every closure signal on mail joins on the thread's id: read it
+        # from the message when only the message id is given.
+        if "conversation" not in skip and fields.get("source_message_id") \
+                and not fields.get("conversation_id") and not fields.get("gmail_thread_id"):
+            fields["conversation_id"] = _derive_conversation_id(fields["source_message_id"])
+        told = {}
+        if "end_on_add" not in skip and status in OPEN_STATUSES:
+            told = row_end_on_add(entry_id, fields, meta)
+            fields["type"] = told.pop("type", fields["type"])
+
+        now = _now()
+        given = fields.get("date_identified")
+        fields["date_identified"] = iso_utc(given) if given is not None else now
+        cols = ["id", *(c for c in LODGE_COLUMNS if c in fields), "metadata", "created_at",
+                "updated_at"]
+        values = [entry_id, *(fields[c] for c in LODGE_COLUMNS if c in fields),
+                  json.dumps(meta), now, now]
+        try:
+            db.execute(f"INSERT INTO ledger ({', '.join(cols)}) "
+                       f"VALUES ({', '.join('?' * len(cols))})", values)
+        except sqlite3.IntegrityError:
+            if _sql_row(db, entry_id) is not None:   # another writer took the id first
+                return {"added": False, "exists": True, "id": entry_id}
+            raise
+        record_change(db, entry_id, "add", after=_sql_row(db, entry_id), actor=by,
+                      surface=surface, verb=verb)
+        if own:
+            db.commit()
+        placed = {} if "placement" in skip else \
+            _place(db, entry_id, created=True, project=project or None)
+        if "owner_decisions" not in skip:
+            # A row on a thread the owner already decided carries his word.
+            _carry_owner_decisions(db, entry_id)
+            if own:
+                db.commit()
+        stored = _sql_row(db, entry_id)
+    finally:
+        if own:
+            db.close()
+    if "row_written" not in skip and stored["status"] in OPEN_STATUSES and is_core_row(stored):
+        _row_written(entry_id, created=True)
+    out = {"added": True, "id": entry_id, "entry": _row_to_dict(stored), "told": told}
+    if placed:
+        out["project"] = placed
+    return out
+
+
 def cmd_add(args) -> int:
-    """Add a new ledger entry."""
+    """Add a new ledger entry (lodge, every step)."""
     if not args.id or not args.type:
         _output({"error": "--id and --type are required"})
         return 1
-
-    now = _now()
-    db = _get_db()
-
-    existing = db.execute("SELECT id FROM ledger WHERE id = ?", (args.id,)).fetchone()
-    if existing:
-        _output({"error": f"Entry already exists: {args.id}", "hint": "Use 'update' to modify"})
-        db.close()
-        return 1
-
-    project = (getattr(args, "project", None) or "").strip()
-    if project:
-        ps = _project_store()
-        try:
-            ps.ensure_schema(db)
-            problem = ps.project_error(db, project)
-        except Exception as e:
-            problem = f"the project store cannot be read: {str(e)[:160]}"
-        if problem:
-            _output({"error": f"--project {project}: {problem}"})
-            db.close()
-            return 1
-
-    metadata = {}
-    core_extra = {}
-    if args.set:
-        for pair in args.set:
-            if "=" not in pair:
-                continue
-            k, v = pair.split("=", 1)
-            k = field_name(k)
-            if k in POLICY_META:
-                _output({"error": f"--set {k} is refused: only `close --user-said` and "
-                                  f"`reject --user-said` write it"})
-                db.close()
-                return 1
-            if k in CORE_COLUMNS:
-                core_extra[k] = v
-            else:
-                metadata[k] = v
-
-    # A source marks a plugin's row, which every core list leaves out: only
-    # the plugin helper's own tag, in a plugin run, sets one.
+    metadata, core_extra = {}, {}
+    for pair in args.set or ():
+        if "=" not in pair:
+            continue
+        k, v = pair.split("=", 1)
+        k = field_name(k)
+        (core_extra if k in CORE_COLUMNS else metadata)[k] = v
+    if getattr(args, "closes_on", None):
+        metadata["closes_on"] = args.closes_on
+    # A flag wins over the same column in --set; a column --set names that
+    # is not taken here (snooze_until, closed_at, ...) is dropped.
+    fields = {
+        "id": args.id, "type": args.type,
+        "status": args.status or core_extra.get("status") or "open",
+        "description": args.description or "",
+        "date_identified": args.date_identified or core_extra.get("date_identified"),
+        **{c: getattr(args, c, None) or core_extra.get(c, "") for c in (
+            "from_email", "from_name", "source_message_id", "conversation_id",
+            "last_action", "notes")},
+        **{c: getattr(args, c, None) or core_extra.get(c) for c in (
+            "gmail_thread_id", "deadline", "follow_up_after", "priority")},
+        "metadata": metadata,
+    }
     if "source" in core_extra:
-        src = str(core_extra.get("source") or "").strip()
-        if not src:
-            core_extra.pop("source")
-        elif src != plugin_source():
-            _output({"error": f"source {src!r} is refused: only the plugin helper "
-                              "(python3 -m ea_plugins.ledger add) tags a row, with its own "
-                              "plugin's source, in that plugin's run"})
-            db.close()
-            return 1
-        else:
-            core_extra["source"] = src
-
+        fields["source"] = core_extra["source"]
     try:
-        status, implied_type = checked_status(args.status or core_extra.get("status") or "open")
-        entry_type = checked_type(implied_type or args.type, core_extra.get("source"))
-        how = getattr(args, "closes_on", None) or metadata.get("closes_on")
-        if how:
-            metadata["closes_on"] = _checked_closes_on(how)
+        out = lodge(fields, by=getattr(args, "actor", None) or "",
+                    surface=getattr(args, "surface", None) or "", verb="add",
+                    project=getattr(args, "project", None))
     except ValueError as e:
         _output({"error": str(e)})
-        db.close()
         return 1
-
-    from_email = args.from_email or core_extra.get("from_email", "")
-    from_name = args.from_name or core_extra.get("from_name", "")
-    told = row_end_on_add(args, core_extra, metadata, entry_type) if status in OPEN_STATUSES else {}
-    entry_type = told.pop("type", entry_type)
-
+    if not out["added"]:
+        _output({"error": f"Entry already exists: {args.id}", "hint": "Use 'update' to modify"})
+        return 1
     if len(args.description or "") > TITLE_CHARS:
         print(f"NOTE: ledger row {args.id!r} has a {len(args.description)}-character description. "
               f"A description is a title (under {TITLE_CHARS} characters): briefings show it cut. "
               f"Put the detail in --notes.", file=sys.stderr)
-    db.execute("""
-        INSERT INTO ledger (id, type, status, description, from_email, from_name,
-                           source_message_id, conversation_id, gmail_thread_id,
-                           date_identified,
-                           deadline, follow_up_after, last_action, notes, priority,
-                           source, metadata, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        args.id,
-        entry_type,
-        status,
-        args.description or "",
-        from_email,
-        from_name,
-        args.source_message_id or core_extra.get("source_message_id", ""),
-        args.conversation_id or core_extra.get("conversation_id", ""),
-        getattr(args, "gmail_thread_id", None) or core_extra.get("gmail_thread_id"),
-        iso_utc(args.date_identified or core_extra.get("date_identified", now)),
-        args.deadline or core_extra.get("deadline"),
-        args.follow_up_after or core_extra.get("follow_up_after"),
-        args.last_action or core_extra.get("last_action", ""),
-        args.notes or core_extra.get("notes", ""),
-        args.priority or core_extra.get("priority"),
-        core_extra.get("source"),  # NULL = main EA; "plugin:<name>" via --set
-        json.dumps(metadata),
-        now,
-        now,
-    ))
-    record_change(db, args.id, "add", after=_read_row(db, args.id), actor=getattr(args, "actor", ""),
-                  surface=getattr(args, "surface", ""), verb="add")
-    db.commit()
-    placed = _place(db, args.id, created=True, project=project or None)
-
-    db.close()
-    # A row on a thread the owner already decided carries his word.
-    carry_owner_decisions(args.id)
-    db = _get_db()
-    row = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
-    db.close()
-    if row["status"] in OPEN_STATUSES and is_core_row(row):
-        _row_written(args.id, created=True)
-    out = {"ok": True, "action": "added", "entry": _row_to_dict(row), **told}
-    if placed:
-        out["project"] = placed
-    _output(out)
+    res = {"ok": True, "action": "added", "entry": out["entry"], **out["told"]}
+    if out.get("project"):
+        res["project"] = out["project"]
+    _output(res)
     return 0
 
 
-def row_end_on_add(args, core_extra: dict, metadata: dict, entry_type: str) -> dict:
-    """What `add` tells the writer about how a new main-EA row ends, and
+def row_end_on_add(entry_id: str, fields: dict, metadata: dict) -> dict:
+    """What lodge tells the writer about how a new main-EA row ends, and
     the changes it makes for it (metadata in place; a new type under
     "type"):
       - a task or deadline row whose description says someone else does
         the work is stored as `waiting` ("type_changed");
       - a row with no mail behind it, no deadline, no follow-up date and
-        no --closes-on takes the date its description names as
+        no closes_on takes the date its description names as
         `event_date` ("end"): once that date passes, the user is asked to
         close it. With no date there, "warning" says nothing can end it
         but the user's word."""
-    source = core_extra.get("source") or ""
+    source = fields.get("source") or ""
     if str(source).startswith("plugin:"):
         return {}
+    entry_type = fields.get("type")
     out: dict = {}
-    desc = args.description or ""
+    desc = fields.get("description") or ""
     if entry_type in OWN_WORK_TYPES and reads_as_waiting(desc):
         out["type"] = "waiting"
         out["type_changed"] = {"from": entry_type, "to": "waiting",
                                "why": "the description says someone else does the work"}
-        print(f"NOTE: ledger row {args.id!r} is stored as `waiting`, not `{entry_type}`: its "
+        print(f"NOTE: ledger row {entry_id!r} is stored as `waiting`, not `{entry_type}`: its "
               f"description says someone else does the work, so it stays off the user's "
               f"do-list until its date passes. If the work is the user's, say so in the "
               f"description (\"Integrate the edits ...\") and update the type.", file=sys.stderr)
-    entry = {"id": args.id, "source": source,
-             "conversation_id": args.conversation_id or core_extra.get("conversation_id"),
-             "source_message_id": args.source_message_id or core_extra.get("source_message_id"),
-             "gmail_thread_id": getattr(args, "gmail_thread_id", None)
-             or core_extra.get("gmail_thread_id")}
-    dated = (args.deadline or core_extra.get("deadline") or args.follow_up_after
-             or core_extra.get("follow_up_after") or metadata.get("event_date"))
+    entry = {"id": entry_id, "source": source,
+             **{k: fields.get(k) for k in ("conversation_id", "source_message_id", "gmail_thread_id")}}
+    dated = fields.get("deadline") or fields.get("follow_up_after") or metadata.get("event_date")
     if not chat_row(entry) or dated or metadata.get("closes_on"):
         return out
     # The description only: notes carry dated history ("<date>: the user
@@ -1215,9 +1316,9 @@ def row_end_on_add(args, core_extra: dict, metadata: dict, entry_type: str) -> d
         out["end"] = (f"No mail is behind this row, so its date ends it: {when} (from "
                       f"\"{words[:40]}\"). Once it passes, the user is asked to close it. "
                       f"Pass --deadline if the date is wrong.")
-        print(f"NOTE: ledger row {args.id!r}: {out['end']}", file=sys.stderr)
+        print(f"NOTE: ledger row {entry_id!r}: {out['end']}", file=sys.stderr)
         return out
-    out["warning"] = (f"WARNING: ledger row {args.id!r} has no mail, no date and no "
+    out["warning"] = (f"WARNING: ledger row {entry_id!r} has no mail, no date and no "
                       f"--closes-on: nothing can end it but the user's word, and it will stay "
                       f"on every briefing until he says it is done. Give it --deadline "
                       f"<YYYY-MM-DD> (the date of the event or the due date), or --closes-on "
@@ -2377,103 +2478,6 @@ def cmd_dump(args) -> int:
     return 0
 
 
-def cmd_import_json(args) -> int:
-    """Import entries from the legacy JSON ledger file."""
-    path = Path(args.path)
-    if not path.exists():
-        _output({"error": f"File not found: {path}"})
-        return 1
-
-    with open(path) as f:
-        entries = json.load(f)
-
-    if not isinstance(entries, list):
-        _output({"error": "Expected a JSON array"})
-        return 1
-
-    db = _get_db()
-    now = _now()
-    imported = 0
-    skipped = 0
-    errors = []
-
-    for entry in entries:
-        entry_id = entry.get("id", "")
-        if not entry_id:
-            errors.append(f"Entry missing 'id': {str(entry)[:80]}")
-            continue
-
-        if db.execute("SELECT 1 FROM ledger WHERE id = ?", (entry_id,)).fetchone():
-            skipped += 1
-            continue
-
-        entry_type = canonical_type(entry.get("type")) or "task"
-        try:
-            status = checked_status(entry.get("status", "open"))[0]
-        except ValueError:
-            status = "open"
-        if status in ("pending", "pending_reply", "pending_approval", "waiting"):
-            status = "open"
-
-        description = entry.get("description", "")
-        from_email = entry.get("from", "")
-        from_name = entry.get("from_name", "")
-        source_message_id = entry.get("source_message_id", "")
-        conversation_id = entry.get("conversation_id", "")
-        date_identified = entry.get("date_identified", entry.get("created", ""))
-        deadline = entry.get("deadline") or entry.get("due_by") or entry.get("due_date")
-        follow_up_after = entry.get("follow_up_after")
-        snooze_until = entry.get("snooze_until")
-        last_action = entry.get("last_action", "")
-        notes = entry.get("notes", "")
-        priority = entry.get("priority")
-        closed_at = entry.get("closed_at") or entry.get("completed_date")
-
-        # Everything else goes in metadata
-        skip_keys = {
-            "id", "type", "status", "description", "from", "from_name",
-            "source_message_id", "conversation_id", "date_identified", "created",
-            "deadline", "due_by", "due_date", "follow_up_after", "snooze_until",
-            "last_action", "notes", "priority", "closed_at", "completed_date",
-            "days_stale", "completed_note", "completion_note",
-        }
-        metadata = {k: v for k, v in entry.items() if k not in skip_keys}
-        # Fold completion notes into last_action if present
-        comp_note = entry.get("completed_note") or entry.get("completion_note")
-        if comp_note and not last_action:
-            last_action = comp_note
-
-        try:
-            db.execute("""
-                INSERT INTO ledger (id, type, status, description, from_email, from_name,
-                                   source_message_id, conversation_id, date_identified,
-                                   deadline, follow_up_after, snooze_until, last_action,
-                                   notes, priority, metadata, created_at, updated_at,
-                                   closed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                entry_id, entry_type, status, description, from_email, from_name,
-                source_message_id, conversation_id, date_identified, deadline,
-                follow_up_after, snooze_until, last_action, notes,
-                priority, json.dumps(metadata), now, now, closed_at,
-            ))
-            record_change(db, entry_id, "add", after=_read_row(db, entry_id),
-                          actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
-                          verb="import-json")
-            imported += 1
-        except Exception as e:
-            errors.append(f"{entry_id}: {e}")
-
-    db.commit()
-    db.close()
-
-    result = {"ok": True, "imported": imported, "skipped": skipped}
-    if errors:
-        result["errors"] = errors[:10]
-    _output(result)
-    return 0
-
-
 # ── Programmatic API (for import by preprocess.py etc.) ─────────────────
 
 def get_open_entries(db_path: Path | None = None,
@@ -3320,21 +3324,33 @@ def owner_decisions(conversation_ids, db_path: Path | None = None) -> dict[str, 
     if not convs:
         return {}
     try:
+        conn = guarded_connect(db_path or DB_PATH)
+    except Exception:
+        return {}
+    try:
+        return _owner_decisions_on(conn, convs)
+    finally:
+        conn.close()
+
+
+def _owner_decisions_on(conn, conversation_ids) -> dict[str, list[dict]]:
+    """owner_decisions on an open connection (any row factory); it sees
+    the connection's own uncommitted writes."""
+    convs = sorted({str(c) for c in conversation_ids or () if c})
+    if not convs:
+        return {}
+    try:
         import closure
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
         from preprocessor import closure
-    path = db_path or DB_PATH
-    try:
-        conn = guarded_connect(path)
-    except Exception:
-        return {}
-    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
     out: dict[str, list[dict]] = {}
     try:
         for i in range(0, len(convs), 400):
             part = convs[i:i + 400]
             marks = ",".join("?" * len(part))
-            rows = conn.execute(f"""
+            rows = cur.execute(f"""
                 SELECT e.seq, e.ts, e.entry_id, e.kind, e.signal, e.actor, e.evidence, e.note,
                        l.conversation_id, COALESCE(l.last_action, '') AS last_action
                 FROM ledger_events e JOIN ledger l ON l.id = e.entry_id
@@ -3366,8 +3382,6 @@ def owner_decisions(conversation_ids, db_path: Path | None = None) -> dict[str, 
                 out.setdefault(d.pop("conversation_id"), []).append(d)
     except sqlite3.Error:
         return {}
-    finally:
-        conn.close()
     for conv, found in out.items():
         found.sort(key=lambda d: d["at"], reverse=True)
         out[conv] = found[:OWNER_SAID_MAX]
@@ -3415,32 +3429,43 @@ def carry_owner_decisions(entry_id: str, db_path: Path | None = None) -> list[di
     ([] when there are none). Never raises: a row without the note is
     still read with owner_decisions by every lane that drafts."""
     try:
-        entry = get_entry(entry_id, db_path)
+        conn = guarded_connect(db_path or DB_PATH)
+    except Exception as e:
+        print(f"NOTE: the owner's earlier word was not carried to {entry_id}: {str(e)[:160]}",
+              file=sys.stderr)
+        return []
+    try:
+        found = _carry_owner_decisions(conn, entry_id)
+        conn.commit()
+        return found
+    finally:
+        conn.close()
+
+
+def _carry_owner_decisions(conn, entry_id: str) -> list[dict]:
+    """carry_owner_decisions in the open transaction of `conn` (lodge's,
+    or the caller's); the caller commits. Never raises."""
+    try:
+        row = _sql_row(conn, entry_id)
+        entry = _row_to_dict(row) if row is not None else None
         conv = _conversation_of(entry) if entry else ""
-        decisions = owner_decisions([conv], db_path).get(conv) if conv else None
+        decisions = _owner_decisions_on(conn, [conv]).get(conv) if conv else None
         if not decisions:
             return []
         line = owner_said_line(decisions)
         notes = str(entry.get("notes") or "")
-        conn = guarded_connect(db_path or DB_PATH)
         try:
-            conn.row_factory = sqlite3.Row
-            row = _read_row(conn, entry_id)
-            try:
-                meta = json.loads((row["metadata"] if row else "") or "{}")
-            except (json.JSONDecodeError, TypeError):
-                meta = {}
-            meta = meta if isinstance(meta, dict) else {}
-            meta["owner_said"] = decisions
-            if line and line not in notes:
-                notes = f"{line} {notes}".strip()
-            conn.execute("UPDATE ledger SET metadata = ?, notes = ? WHERE id = ?",
-                         (json.dumps(meta, sort_keys=True, default=str), notes, entry_id))
-            record_change(conn, entry_id, "update", before=row, after=_read_row(conn, entry_id),
-                          actor="code:owner-said", verb="owner_said")
-            conn.commit()
-        finally:
-            conn.close()
+            meta = json.loads(row["metadata"] or "{}")
+        except (json.JSONDecodeError, TypeError):
+            meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        meta["owner_said"] = decisions
+        if line and line not in notes:
+            notes = f"{line} {notes}".strip()
+        conn.execute("UPDATE ledger SET metadata = ?, notes = ? WHERE id = ?",
+                     (json.dumps(meta, sort_keys=True, default=str), notes, entry_id))
+        record_change(conn, entry_id, "update", before=row, after=_sql_row(conn, entry_id),
+                      actor="code:owner-said", verb="owner_said")
         return decisions
     except Exception as e:
         print(f"NOTE: the owner's earlier word was not carried to {entry_id}: {str(e)[:160]}",
@@ -3866,25 +3891,26 @@ def add_entry(entry_id: str, entry_type: str, description: str,
               deadline: str | None = None,
               metadata: dict | None = None,
               actor: str = "", surface: str = "") -> bool:
-    """Programmatic API to add a ledger entry. Returns True if added, False if duplicate.
+    """Add an intake row through lodge, with INTAKE_SKIPS left out. Returns
+    True if added, False if the id is taken; ValueError for a type or a
+    source lodge refuses.
 
-    `source` is NULL for main-EA rows or 'plugin:<name>' when called by
-    the ea_plugins.ledger helper. Callers from EA core leave it None.
-    `deadline` is YYYY-MM-DD or None; `metadata` is the row's initial
-    metadata object (default empty).
+    Its conversation id is read from the message when only the message id
+    is given (rule 7a). `source` is NULL for main-EA rows; lodge takes only
+    the running plugin's own tag. `deadline` is YYYY-MM-DD or None;
+    `metadata` is the row's first metadata (default empty). `actor` names
+    the detector (`detector:<name>`) in the row's `add` event.
     """
     entry_type = checked_type(entry_type, source)
-    path = db_path or DB_PATH
-    conn = guarded_connect(path)
-    conn.row_factory = sqlite3.Row
-    existing = conn.execute("SELECT 1 FROM ledger WHERE id = ?", (entry_id,)).fetchone()
-    if existing:
-        conn.close()
+    out = lodge({"id": entry_id, "type": entry_type, "status": "open", "description": description,
+                 "from_email": from_email, "from_name": from_name,
+                 "source_message_id": source_message_id, "conversation_id": conversation_id,
+                 "gmail_thread_id": gmail_thread_id, "deadline": deadline or None,
+                 "last_action": f"Auto-added by {entry_type} check", "notes": notes,
+                 "priority": priority, "source": source, "metadata": metadata or {}},
+                by=actor, surface=surface, verb="add_entry", skip=INTAKE_SKIPS, db_path=db_path)
+    if not out["added"]:
         return False
-    # Capture the join key the closure signals need, while we still have
-    # the message in hand.
-    if source_message_id and not conversation_id:
-        conversation_id = _derive_conversation_id(source_message_id)
     if not conversation_id and not source_message_id and not gmail_thread_id:
         print(f"NOTE: ledger row {entry_id!r} has no conversation_id, "
               f"source_message_id or gmail_thread_id. No email evidence can "
@@ -3895,29 +3921,6 @@ def add_entry(entry_id: str, entry_type: str, description: str,
         print(f"NOTE: ledger row {entry_id!r} has a {len(description)}-character description. "
               f"A description is a title (under {TITLE_CHARS} characters): briefings show it cut. "
               f"Put the detail in --notes.", file=sys.stderr)
-    now = _now()
-    conn.execute("""
-        INSERT INTO ledger (id, type, status, description, from_email, from_name,
-                           source_message_id, conversation_id, gmail_thread_id,
-                           date_identified, deadline,
-                           last_action, notes, priority, source, metadata,
-                           created_at, updated_at)
-        VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (
-        entry_id, entry_type, description, from_email, from_name,
-        source_message_id, conversation_id, gmail_thread_id, now,
-        deadline or None,
-        f"Auto-added by {entry_type} check", notes, priority, source,
-        json.dumps(metadata or {}), now, now,
-    ))
-    record_change(conn, entry_id, "add", after=_read_row(conn, entry_id), actor=actor, surface=surface,
-                  verb="add_entry")
-    conn.commit()
-    conn.close()
-    # A follow-up on a thread the owner already decided (a second
-    # detector's row, a priority row) carries his word from the start.
-    if conversation_id and source is None:
-        carry_owner_decisions(entry_id, db_path)
     return True
 
 
@@ -4345,12 +4348,6 @@ def main():
     p_dump = sub.add_parser("dump", help="Dump all entries as JSON", allow_abbrev=False)
     p_dump.add_argument("--status", help="Filter by status (comma-separated)")
 
-    # import-json
-    p_import = sub.add_parser("import-json", help="Import from legacy JSON file", allow_abbrev=False)
-    p_import.add_argument("path", help="Path to obligations-ledger.json")
-    p_import.add_argument("--actor", help=ACTOR_HELP)
-    p_import.add_argument("--surface", help=SURFACE_HELP)
-
     # repair-ids
     p_rep = sub.add_parser(
         "repair-ids",
@@ -4395,7 +4392,6 @@ def main():
         "search": cmd_search,
         "stats": cmd_stats,
         "dump": cmd_dump,
-        "import-json": cmd_import_json,
         "repair-ids": cmd_repair_ids,
         "normalize": cmd_normalize,
         "types": cmd_types,

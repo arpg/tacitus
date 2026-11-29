@@ -281,7 +281,7 @@ def test_the_ledger_grant_names_no_repair_close_or_database_verb(tmp_path, no_ow
     env_paths = provider._setup_test_env({"briefing": {}}, tmp_path / "run")
     _tools, allowed = provider.eval_tools(env_paths, True)
     rules = allowed.split(",")
-    for bad in ("repair-ids", "normalize", "import-json", "close", "confirm", "reject", "--db", "dump"):
+    for bad in ("repair-ids", "normalize", "close", "confirm", "reject", "--db", "dump"):
         assert not [r for r in rules if f"ledger.py {bad}" in r or bad == "--db" and bad in r], bad
     assert not [r for r in rules if r.endswith("ledger.py *)")], "a ledger rule open to any verb"
 

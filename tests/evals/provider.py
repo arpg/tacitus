@@ -454,7 +454,7 @@ def deny_list() -> list[str]:
 # The ledger verbs a full-mode run may call: the reads, and the writes the
 # briefing skill makes into the run's own ledger (add, update, propose).
 # Not close, confirm or reject (a close archives mail through Graph, with the
-# owner's token here), and not repair-ids, normalize, import-json or any verb
+# owner's token here), and not repair-ids, normalize or any verb
 # that takes a database path.
 EVAL_LEDGER_VERBS = ("list", "get", "search", "stats", "types", "proposals",
                      "add", "update", "propose")
