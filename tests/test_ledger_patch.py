@@ -214,7 +214,7 @@ def test_update_reopens_an_archive_closed_row_the_way_every_reopen_does(led, mon
     before = snap("response-u5")
     cli(monkeypatch, capsys, "update", "--id", "response-u5", "--status", "open")
     assert snap("response-u5") == expect(
-        before, status="open", updated_at=NOW,
+        before, status="open", closed_at=None, updated_at=NOW,
         metadata={**before["metadata"], "close_vetoes": {"user_archived": NOW, "*": NOW},
                   "reopened_at": NOW, "archive_not_evidence": "2026-11-20: reopened after an archive closed it"})
     assert led["demoted"] == [("user_archived", "decisive", "response-u5")]
@@ -377,6 +377,30 @@ def test_carry_owner_decisions(led):
     assert found
     after = snap("response-c2")
     assert after == expect(before, notes=ledger.owner_said_line(found), metadata={"owner_said": found})
+
+
+def test_every_reopen_through_patch_clears_the_close_date(led):
+    put("task-r1", status="completed", closed_at=CLOSED)
+    put("task-r2", status="closed", closed_at=CLOSED)
+    ledger.patch("task-r1", {"status": "open"}, actor="owner")
+    ledger.patch("task-r2", {"status": "snoozed", "snooze_until": "2026-12-09"}, actor="owner")
+    assert snap("task-r1")["closed_at"] is None and snap("task-r2")["closed_at"] is None
+    event = [e for e in events("task-r1") if e["kind"] == "reopen"]
+    assert len(event) == 1
+
+
+def test_normalize_clears_a_close_date_an_old_reopen_left_on_an_open_row(led):
+    put("task-o1", status="open", closed_at=CLOSED)
+    put("task-o2", status="completed", closed_at=CLOSED)
+    conn = sqlite3.connect(ledger.DB_PATH)
+    report = ledger.normalize_rows(conn)
+    conn.commit()
+    conn.close()
+    assert report["closed_dates"] == 1
+    assert snap("task-o1")["closed_at"] is None and snap("task-o2")["closed_at"] == CLOSED
+    conn = sqlite3.connect(ledger.DB_PATH)
+    assert ledger.normalize_rows(conn)["closed_dates"] == 0
+    conn.close()
 
 
 def test_normalize_rows(led):
