@@ -287,8 +287,23 @@ resident space, so none of them lifts a level; a snooze the EA wakes is
 no restore by the user (`ea_moves.moved_in_by_ea`).
 
 The preferences digest shows every privacy rule added or retired too. A
-rule that opens mail names one person, and nothing in the store raises
-the keep list.
+rule that opens mail names one person by address, and nothing in the
+store raises the keep list. A rule by name only keeps mail closer: the
+sender chooses the name, so a new rule by name that would open mail is
+refused with a line that asks for the address, and an older one opens
+nothing (it applies only where it is stricter than the level without it;
+the doctor lists such rules).
+
+The style profiles (`state/style-profiles.db`, which every hosted lane
+reads through `style_profiles.py get`) hold no text of mail kept below
+full. The owner's write pass decides each sent message's level with the
+same decision; a kept message gives the profile its numbers and its
+closing word, and its sample and closing line go to
+`<private_dir>/style-kept.db`. A contact the keep list or a rule takes
+later is moved out on the next pass. The local writer (`email_writer.py`)
+reads the kept samples back as the owner; a hosted reader gets them only
+in a chat turn the owner started, with `owner_turn`'s proof and
+`chat_reads` at `full` (the project pack the bot adds to that turn).
 
 ### Questions about mail (`preprocessor/mail_ask.py`)
 

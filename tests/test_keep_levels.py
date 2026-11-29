@@ -215,6 +215,99 @@ def test_rules_the_user_gives_and_what_they_may_not_open(env):
         prefs.add_rule({"rules": []}, kind="prefer", scopes=["briefing"], text="x", match="topic", level="local")
 
 
+def _older_name_rule(rid, name, level, date="2026-11-02"):
+    """A rule by name as an older store holds it, made before such a rule
+    could not open mail (no creation check)."""
+    pr.change(lambda d: d["rules"].append({
+        "id": rid, "kind": "instruction", "scopes": ["privacy"], "text": f"Treat {name} as {level}.",
+        "quote": "x", "date": date, "source": "chat", "status": "active",
+        "privacy": {"match": "name", "value": name, "level": level}}))
+    pr.reset()
+
+
+def _retire(rid):
+    pr.change(lambda d: [r.update(status="retired") for r in d["rules"] if r["id"] == rid])
+    pr.reset()
+
+
+def test_the_ladder_splits_into_open_and_closer_levels():
+    assert set(pr.OPEN_LEVELS) | set(pr.CLOSER_LEVELS) == set(pr.LEVELS)
+    assert not set(pr.OPEN_LEVELS) & set(pr.CLOSER_LEVELS)
+    assert max(pr.rank(lvl) for lvl in pr.CLOSER_LEVELS) < min(pr.rank(lvl) for lvl in pr.OPEN_LEVELS)
+
+
+def test_a_new_rule_by_name_may_keep_mail_closer_but_never_open_it(env):
+    for level in pr.OPEN_LEVELS:
+        with pytest.raises(ValueError, match="needs the person's email address"):
+            prefs.privacy_matcher("name:Morgan Applicant", level)
+        with pytest.raises(pr.RuleError):
+            pr.check({"match": "name", "value": "Morgan Applicant", "level": level}, new=True)
+        # a rule already in the store is still read; decide() limits it
+        assert pr.check({"match": "name", "value": "Morgan Applicant", "level": level})["level"] == level
+    for level in pr.CLOSER_LEVELS:
+        assert prefs.privacy_matcher("name:Morgan Applicant", level) == \
+            {"match": "name", "value": "Morgan Applicant", "level": level}
+    with pytest.raises(ValueError, match="Give the address"):
+        prefs.privacy_matcher(text="Treat Morgan Applicant as a normal correspondent.")
+    # by address, the same rule opens mail
+    assert prefs.privacy_matcher(f"person:{APPLICANT}", "full")["level"] == "full"
+
+
+def test_a_rule_by_name_keeps_mail_closer(env):
+    _rules({"text": "Keep Pat Partner's mail on my machine.", "match": "name:Pat Partner", "level": "local"})
+    plain = pr.message_facts(_msg("m3", "c3", frm=COLLEAGUE, subject="Lunch", name="Pat Partner"),
+                             "See you at noon.", rl.config())
+    d = _decide(plain, sender=COLLEAGUE)
+    assert (d["level"], d["reason"]) == ("local", "your rule")
+    # facts by name: closer than ordinary mail, never more open than applicant mail
+    _rules({"text": "Facts only for Morgan Applicant.", "match": "name:Morgan Applicant", "level": "facts"})
+    assert _decide(pr.message_facts(_msg("m5", "c5", frm=COLLEAGUE, subject="Lunch", name="Morgan Applicant"),
+                                    "Noon?", rl.config()), sender=COLLEAGUE)["level"] == "facts"
+    applicant = pr.message_facts(_msg("m1", "c1"), APPLY_BODY, rl.config())
+    assert _decide(applicant)["level"] == "local"
+
+
+def test_an_older_rule_by_name_opens_no_mail(env):
+    applicant = pr.message_facts(_msg("m1", "c1"), APPLY_BODY, rl.config())
+    other = pr.message_facts(_msg("m6", "c6", frm="someone@mail.example.net"), APPLY_BODY, rl.config())
+    for level in pr.OPEN_LEVELS:
+        _older_name_rule(f"older-{level}", "Morgan Applicant", level)
+        d = _decide(applicant)
+        assert (d["level"], d["rule"]) == ("local", "privacy-applicant-mail"), level
+        # engaged applicant mail keeps the engaged rule's level
+        assert _decide(applicant, engaged={APPLICANT})["level"] == "summary", level
+        # a sender at another address who takes the name gets no more either
+        assert _decide(other, sender="someone@mail.example.net")["level"] == "local", level
+        _retire(f"older-{level}")
+    # an older summary rule by name still keeps ordinary mail closer
+    _older_name_rule("older-close", "Pat Partner", "summary")
+    plain = pr.message_facts(_msg("m3", "c3", frm=COLLEAGUE, subject="Lunch", name="Pat Partner"),
+                             "See you at noon.", rl.config())
+    assert _decide(plain, sender=COLLEAGUE)["level"] == "summary"
+    assert pr.name_openers() == ["older-close"]
+    status, _detail, fix = pr.doctor_row()
+    assert status == "WARN" and "older-close" in fix and "their address" in fix
+    assert any("opens none" in ln for ln in pr.describe())
+    # a newer rule by name that would open never outranks an older closer one
+    _rules({"text": "Keep Morgan Applicant local.", "match": "name:Morgan Applicant", "level": "local",
+            "date": "2026-10-01"})
+    _older_name_rule("older-open", "Morgan Applicant", "full", date="2026-11-05")
+    ordinary = pr.message_facts(_msg("m7", "c7", frm=COLLEAGUE, subject="Lunch", name="Morgan Applicant"),
+                                "Noon?", rl.config())
+    assert _decide(ordinary, sender=COLLEAGUE)["level"] == "local"
+
+
+def test_a_rule_by_address_still_opens_mail(env):
+    _rules({"text": "Treat Morgan as a normal correspondent.", "match": f"person:{APPLICANT}", "level": "full"})
+    _older_name_rule("older-open", "Morgan Applicant", "full")
+    applicant = pr.message_facts(_msg("m1", "c1"), APPLY_BODY, rl.config())
+    d = _decide(applicant)
+    assert d["level"] == "full" and d["files_kept"]
+    # the same name on another address opens nothing
+    other = pr.message_facts(_msg("m6", "c6", frm="someone@mail.example.net"), APPLY_BODY, rl.config())
+    assert _decide(other, sender="someone@mail.example.net")["level"] == "local"
+
+
 def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, capsys):
     assert prefs.main(["list", "--scope", "privacy"]) == 0
     out = capsys.readouterr().out

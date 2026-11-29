@@ -272,6 +272,20 @@ def _privacy_rules():
     return privacy_rules
 
 
+def _rule_refusal(tool: str, argv: list) -> str:
+    """Why a staged privacy rule cannot be made at all, in plain words (a
+    rule by name that would open mail, a matcher the code cannot read), or
+    ''. Checked before the words, so the owner hears the real reason."""
+    if tool != "preferences" or argv[:1] != ["add"]:
+        return ""
+    try:
+        import preferences
+        preferences.privacy_matcher(_option(argv, "--match"), _option(argv, "--level"), _option(argv, "--text"))
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
 def _not_ours(tool: str, argv: list) -> str:
     """Why a record is not a change this queue applies, or ''."""
     if tool not in VERBS or not argv or argv[0] not in VERBS[tool]:
@@ -380,6 +394,10 @@ def apply(owner_text: str | None, run_id: str, *, runner=None, now: float | None
         why = _not_ours(tool, argv)
         if why:
             refuse(rec, why)
+            continue
+        why = _rule_refusal(tool, argv)
+        if why:
+            refuse(rec, "failed: " + why)
             continue
         words = claimed_words(tool, argv)
         if not words:

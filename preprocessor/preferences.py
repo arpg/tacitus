@@ -329,7 +329,8 @@ def privacy_matcher(match: str = "", level: str = "", text: str = "") -> dict:
     """The checked matcher of a privacy rule: from --match and --level
     (`person:<address>`, `name:<name>`, `domain:<domain>`, `topic`,
     `engaged`), else read from the rule's plain sentence. ValueError, in
-    plain words, when neither gives one."""
+    plain words, when neither gives one, or when it would open mail by a
+    name (privacy_rules.check, new=True)."""
     pr = _privacy_rules()
     if match or level:
         kind, _, value = str(match or "").partition(":")
@@ -343,7 +344,7 @@ def privacy_matcher(match: str = "", level: str = "", text: str = "") -> dict:
                              "an address or a domain and a level: kept on my machine, facts "
                              "only, summary, or normal)")
     try:
-        return pr.check(priv)
+        return pr.check(priv, new=True)
     except pr.RuleError as e:
         raise ValueError(str(e)) from None
 

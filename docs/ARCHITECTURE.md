@@ -3036,6 +3036,17 @@ contractions as guidance from the measured rate (`contractions`,
 `contraction_rate`), not a yes/no flag, and a closing is at most four
 words.
 
+The database is resident space and every hosted lane reads it, so it
+holds no text of mail kept from hosted models. The owner's write pass
+asks `mail_privacy.row_decision` for each sent message's keep level; a
+kept message gives the profile its numbers and its closing word alone,
+and its sample and closing line go to the owner-private `style-kept.db`.
+Each pass also moves out a contact the keep list or a rule keeps now,
+with SQLite's secure delete on. `profile_for` puts the kept part back for
+a reader `item_context.view` gives the whole of it: the local writer, or
+a hosted reader in a chat turn the owner started with `chat_reads` at
+`full`.
+
 **`draft_capture.py`: what the user changed, not just what they write.**
 `graph_actions.py` calls it on `create-draft`, `create-reply` and
 `update-draft`, storing the EA-authored body under

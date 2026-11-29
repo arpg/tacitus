@@ -22,6 +22,29 @@ CLI (allowlisted for the drafting lanes):
 no token under mail mediation, so its `sync` goes to the mediator, which
 runs it as the owner (mail_mediation.SAFE). `get` and `stats` read the
 local database only and run in place everywhere.
+
+Mail kept from hosted models. The database is resident space, and every
+hosted lane reads it through `get` (the chat lane, the email-author
+subagent, the scheduling agent's tool, a Codex turn). So no text of a
+message kept below full goes into it: the owner's process that writes
+the profiles (the preprocessor, the sync) asks the one keep decision for
+each sent message (mail_privacy.row_decision: the keep list, the owner's
+privacy rules, the thread's level). A kept message gives the profile its
+numbers and the closing word alone (`Best`, never `Best, Kit`); its
+sample and its closing line go to the owner-private store KEPT_DB. Each
+write pass also moves out what the database still holds of a contact the
+keep list or a rule now keeps (the rule as it stands for that address),
+with SQLite's secure delete on, so the text leaves the file. A kept
+contact's profile from `get` is then numbers and closing words only.
+The first sync after this reads back FIRST_PURGE_DAYS once, so older
+samples get the per-message decision too.
+
+profile_for() is the owner-side read that puts the kept samples back for
+a reader item_context.view lets have them: the local writer
+(email_writer, reader `local`), and a hosted reader in a chat turn the
+owner started (item_context.owner_turn's proof) when his `chat_reads`
+setting is `full`. No other reader gets them, and a resident process
+never does (it cannot open the owner store).
 """
 from __future__ import annotations
 
@@ -45,6 +68,9 @@ DB_PATH = EA_DIR / "state" / "style-profiles.db"
 
 MAX_SAMPLES_PER_CONTACT = 3
 SNIPPET_CHARS = 700
+# The samples and closing lines of mail kept from hosted models: in the
+# owner-private directory, read and written by owner processes only.
+KEPT_DB = "style-kept.db"
 # Above this many To: addresses the message is a broadcast, and its
 # voice is no model for a draft to any single recipient. Five keeps
 # genuine working threads, which run four or five deep.
@@ -89,6 +115,8 @@ def _connect() -> sqlite3.Connection:
     con = ledger.guarded_connect(DB_PATH, timeout=15)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
+    # A sample moved out for a kept contact leaves no text in the file.
+    con.execute("PRAGMA secure_delete=ON")
     con.executescript("""
         CREATE TABLE IF NOT EXISTS profiles (
             contact TEXT PRIMARY KEY,
@@ -258,6 +286,188 @@ def _keep_snippet(con: sqlite3.Connection, addr: str, sent_at: str, text: str) -
     """, (addr, addr, MAX_SAMPLES_PER_CONTACT))
 
 
+# ── mail kept from hosted models (the module's doc) ───────────────────
+
+def _owner() -> bool:
+    """An owner process: the only kind that decides a keep level and opens
+    the kept store."""
+    try:
+        import remote_llm
+        return bool(remote_llm._owner())
+    except Exception:
+        return False
+
+
+def _levels():
+    import privacy_rules
+    return privacy_rules
+
+
+def _kept_level(level: str) -> bool:
+    """Below full on the keep ladder (privacy_rules.LEVELS)."""
+    pr = _levels()
+    return pr.rank(level) < pr.rank("full")
+
+
+def closing_word(closing: str) -> str:
+    """The closing word a closing line starts with (`Best` of `Best,
+    Kit`): one of the fixed words, never the rest of the line."""
+    low = (closing or "").strip().lower().rstrip(",.!")
+    for c in _CLOSING_WORDS:
+        if low == c or low.startswith(c + ","):
+            return closing.strip()[:len(c)]
+    return ""
+
+
+def _kept_connect(create: bool = False) -> sqlite3.Connection | None:
+    """The owner-private store of kept samples and closing lines; None
+    outside an owner process, or when there is none and `create` is
+    false. Never through a link."""
+    if not _owner():
+        return None
+    import owner_trust
+    d = owner_trust.private_dir()
+    owner_trust.check_owner_dir(d)
+    path = d / KEPT_DB
+    if os.path.lexists(path):
+        owner_trust.check_owner_file(path)
+    elif not create:
+        return None
+    else:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600))
+    con = sqlite3.connect(str(path), timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA secure_delete=ON")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS kept (
+            contact TEXT,
+            sent_at TEXT,
+            snippet TEXT DEFAULT '',
+            closing TEXT DEFAULT '',
+            level TEXT DEFAULT 'local',
+            PRIMARY KEY (contact, sent_at)
+        )""")
+    return con
+
+
+def _put_kept(kcon: sqlite3.Connection, addr: str, sent_at: str, snippet: str, closing: str,
+              level: str, *, fresh: bool) -> None:
+    """One kept message of a contact into the owner store. `fresh` (the
+    message read now) replaces what the row holds; a move keeps what a
+    fresh read stored before. Only the latest MAX_SAMPLES_PER_CONTACT
+    keep their sample."""
+    if fresh:
+        kcon.execute("INSERT OR REPLACE INTO kept (contact, sent_at, snippet, closing, level) VALUES (?, ?, ?, ?, ?)",
+                     (addr, sent_at, snippet[:SNIPPET_CHARS], closing, level))
+    else:
+        kcon.execute("""
+            INSERT INTO kept (contact, sent_at, snippet, closing, level) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(contact, sent_at) DO UPDATE SET
+                snippet = CASE WHEN kept.snippet = '' THEN excluded.snippet ELSE kept.snippet END,
+                closing = CASE WHEN kept.closing = '' THEN excluded.closing ELSE kept.closing END,
+                level = excluded.level
+        """, (addr, sent_at, snippet[:SNIPPET_CHARS], closing, level))
+    kcon.execute("""
+        UPDATE kept SET snippet = '' WHERE contact = ? AND snippet != '' AND sent_at NOT IN (
+            SELECT sent_at FROM kept WHERE contact = ? AND snippet != ''
+            ORDER BY sent_at DESC LIMIT ?)
+    """, (addr, addr, MAX_SAMPLES_PER_CONTACT))
+    kcon.execute("DELETE FROM kept WHERE contact = ? AND snippet = '' AND closing = ''", (addr,))
+
+
+class _Keep:
+    """The keep decision for one write pass, in an owner process: the
+    level of a sent message (mail_privacy.row_decision, the release
+    filter's own) and of a contact as the keep list and the owner's rules
+    give it for that address alone. A decision that fails reads `local`."""
+
+    def __init__(self):
+        try:
+            import mail_privacy
+            import remote_llm
+            self.mp, self.rl = mail_privacy, remote_llm
+            self.cfg = remote_llm.config()
+            self.ctx = mail_privacy.keep_context(self.cfg)
+            self.index = None
+            self.ok = True
+        except Exception as e:
+            print(f"style_profiles: the keep rules are unreadable, every message is kept: {str(e)[:160]}",
+                  file=sys.stderr)
+            self.ok = False
+
+    def message(self, m: dict) -> str:
+        if not self.ok:
+            return "local"
+        try:
+            if self.index is None:
+                self.index = self.mp.load_index()
+            return self.mp.row_decision(m, self.index, self.cfg, self.ctx)[1]["level"]
+        except Exception:
+            return "local"
+
+    def contact(self, addr: str) -> str:
+        if not self.ok:
+            return "local"
+        try:
+            facts = {"participants": [addr], "listed": self.rl.keep_reason(addr, self.cfg)}
+            return _levels().decide(facts, own=True, ctx=self.ctx)["level"]
+        except Exception:
+            return "local"
+
+
+def _sweep(con: sqlite3.Connection, keep: _Keep, kept_con) -> bool:
+    """Move out of the database what it holds of each contact the keep
+    list or a rule keeps now: the samples and the closing lines, into the
+    owner store; the closing word stays. True when anything moved."""
+    moved = False
+    contacts = [r[0] for r in con.execute("SELECT contact FROM msgs UNION SELECT contact FROM snippets "
+                                          "UNION SELECT contact FROM profiles")]
+    for addr in contacts:
+        level = keep.contact(addr)
+        if not _kept_level(level):
+            continue
+        closings = {r["sent_at"]: r["closing"] for r in con.execute(
+            "SELECT sent_at, closing FROM msgs WHERE contact = ?", (addr,))}
+        snippets = con.execute("SELECT sent_at, snippet FROM snippets WHERE contact = ?", (addr,)).fetchall()
+        lines = [(s, c) for s, c in closings.items() if c and closing_word(c) != c]
+        prof = con.execute("SELECT closing FROM profiles WHERE contact = ?", (addr,)).fetchone()
+        prof_line = prof is not None and prof["closing"] and closing_word(prof["closing"]) != prof["closing"]
+        if not (snippets or lines or prof_line):
+            continue
+        kcon = kept_con()
+        for r in snippets:
+            _put_kept(kcon, addr, r["sent_at"], r["snippet"] or "", closings.get(r["sent_at"]) or "", level,
+                      fresh=False)
+        for sent_at, line in lines:
+            _put_kept(kcon, addr, sent_at, "", line, level, fresh=False)
+            con.execute("UPDATE msgs SET closing = ? WHERE contact = ? AND sent_at = ?",
+                        (closing_word(line), addr, sent_at))
+        con.execute("DELETE FROM snippets WHERE contact = ?", (addr,))
+        if prof_line:
+            con.execute("UPDATE profiles SET closing = ? WHERE contact = ?",
+                        (closing_word(prof["closing"]), addr))
+        moved = True
+    return moved
+
+
+def _kept_rows(contact: str) -> list[dict]:
+    """The owner store's rows of one contact; [] outside an owner process,
+    with no store, or when it cannot be read (the profile is then what
+    `get` gives every lane)."""
+    try:
+        kcon = _kept_connect()
+    except Exception as e:
+        print(f"style_profiles: the kept samples are unreadable: {str(e)[:160]}", file=sys.stderr)
+        return []
+    if kcon is None:
+        return []
+    try:
+        return [dict(r) for r in kcon.execute(
+            "SELECT sent_at, snippet, closing, level FROM kept WHERE contact = ?", ((contact or "").lower(),))]
+    finally:
+        kcon.close()
+
+
 def _message_text(m: dict) -> str:
     """The user's own text of a sent message: the body when the read has
     it, the preview otherwise, quoted history cut."""
@@ -296,19 +506,54 @@ def update_from_messages(sent: list, db_path: Path | None = None,
     built from the writer's own output teaches the writer its own voice
     (ea_written.py). `matcher` is the ea_written.Matcher to use; None
     reads the one on record.
+
+    In an owner process each message gets its keep level first: a kept
+    one leaves its sample and closing line in the owner store and gives
+    the database the closing word alone; a message that reads full again
+    on a later pass comes back. The pass ends with the sweep of contacts
+    the keep list or a rule keeps now (the module's doc). `kept` counts
+    the kept messages of the batch.
     """
     global DB_PATH
     if db_path:
         DB_PATH = Path(db_path)
     con = _connect()
+    keep = _Keep() if _owner() else None
+    box: dict = {"kcon": None, "exists": None}
+
+    def kept_con(create: bool = True):
+        if box["kcon"] is None and (create or box["exists"] is not False):
+            box["kcon"] = _kept_connect(create=create)
+            box["exists"] = box["kcon"] is not None
+        return box["kcon"]
+
+    def place(addr: str, sent_at: str, text: str, closing: str, level: str) -> bool:
+        """The sample where its level puts it; True when text left the
+        database."""
+        if _kept_level(level):
+            _put_kept(kept_con(), addr, sent_at, text, closing, level, fresh=True)
+            word = closing_word(closing)
+            # the profile's last-write closing, when an earlier pass took it from here
+            gone = bool(closing) and word != closing and con.execute(
+                "UPDATE profiles SET closing = ? WHERE contact = ? AND closing = ?",
+                (word, addr, closing)).rowcount > 0
+            return con.execute("DELETE FROM snippets WHERE contact = ? AND sent_at = ?",
+                               (addr, sent_at)).rowcount > 0 or gone
+        _keep_snippet(con, addr, sent_at, text)
+        kcon = kept_con(create=False) if keep is not None else None
+        if kcon is not None:
+            kcon.execute("DELETE FROM kept WHERE contact = ? AND sent_at = ?", (addr, sent_at))
+        return False
+
     try:
         row = con.execute(
             "SELECT value FROM sync_state WHERE key='watermark'").fetchone()
         watermark = row["value"] if row else ""
-        processed = skipped = ea_skipped = 0
+        processed = skipped = ea_skipped = kept_n = 0
         new_watermark = watermark
         touched: set[str] = set()
         ea = None
+        moved = False
 
         for m in sorted(sent or [], key=lambda x: x.get("sentDateTime") or ""):
             sent_at = m.get("sentDateTime") or ""
@@ -344,6 +589,9 @@ def update_from_messages(sent: list, db_path: Path | None = None,
                 continue
 
             f = _extract_features(text)
+            level = keep.message(m) if keep is not None else "full"
+            closing = closing_word(f["closing"]) if _kept_level(level) else f["closing"]
+            kept_n += _kept_level(level)
             touched.update(addr for addr, _ in people)
             for addr, name in people:
                 # The briefing folds in previews (255 chars) while the
@@ -361,10 +609,10 @@ def update_from_messages(sent: list, db_path: Path | None = None,
                         UPDATE msgs SET words = ?, greeting = ?, closing = ?,
                             contractions = ?, questions = ?, exclamations = ?,
                             hedges = ? WHERE contact = ? AND sent_at = ?
-                    """, (f["words"], f["greeting"], f["closing"],
+                    """, (f["words"], f["greeting"], closing,
                           1 if f["contractions"] else 0, f["questions"],
                           f["exclamations"], f["hedges"], addr, sent_at))
-                    _keep_snippet(con, addr, sent_at, text)
+                    moved |= place(addr, sent_at, text, f["closing"], level)
                     continue
                 con.execute("""
                     INSERT INTO profiles (contact, display_name, greeting,
@@ -384,7 +632,7 @@ def update_from_messages(sent: list, db_path: Path | None = None,
                             + excluded.contraction_hits,
                         last_sent_at = excluded.last_sent_at,
                         updated_at = excluded.updated_at
-                """, (addr, name, f["greeting"], f["closing"], f["words"],
+                """, (addr, name, f["greeting"], closing, f["words"],
                       1 if f["contractions"] else 0, sent_at, _now_iso()))
 
                 con.execute("""
@@ -392,26 +640,41 @@ def update_from_messages(sent: list, db_path: Path | None = None,
                         greeting, closing, contractions, questions,
                         exclamations, hedges)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, (addr, sent_at, f["words"], f["greeting"], f["closing"],
+                """, (addr, sent_at, f["words"], f["greeting"], closing,
                       1 if f["contractions"] else 0, f["questions"],
                       f["exclamations"], f["hedges"]))
 
-                _keep_snippet(con, addr, sent_at, text)
+                moved |= place(addr, sent_at, text, f["closing"], level)
 
             processed += 1
             if sent_at > new_watermark:
                 new_watermark = sent_at
 
+        if keep is not None:
+            moved |= _sweep(con, keep, kept_con)
         if new_watermark != watermark:
             con.execute(
                 "INSERT OR REPLACE INTO sync_state (key, value) "
                 "VALUES ('watermark', ?)", (new_watermark,))
+        # The owner store first: a failure after it leaves the text in
+        # the database and the watermark where it was, so the next pass
+        # moves it again.
+        if box["kcon"] is not None:
+            box["kcon"].commit()
         con.commit()
+        if moved:
+            try:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
         return {"processed": processed, "skipped": skipped,
                 "ea_written": ea_skipped,
                 "ea_check": bool(ea is None or ea.available),
+                "kept": kept_n,
                 "watermark": new_watermark, "contacts": sorted(touched)}
     finally:
+        if box["kcon"] is not None:
+            box["kcon"].close()
         con.close()
 
 
@@ -429,9 +692,11 @@ def purge_ea_written(sent: list, matcher=None, db_path: Path | None = None) -> d
     if not len(ea):
         return {"purged": 0, "purged_contacts": 0, "ea_check": ea.available}
     con = _connect()
+    kcon = None
     removed = 0
     touched: set[str] = set()
     try:
+        kcon = _kept_connect()    # the kept samples too (owner process)
         for m in sent or []:
             sent_at = m.get("sentDateTime") or ""
             text = _message_text(m) if sent_at else ""
@@ -444,6 +709,8 @@ def purge_ea_written(sent: list, matcher=None, db_path: Path | None = None) -> d
                     continue
                 con.execute("DELETE FROM snippets WHERE contact = ? AND sent_at = ?",
                             (addr, sent_at))
+                if kcon is not None:
+                    kcon.execute("DELETE FROM kept WHERE contact = ? AND sent_at = ?", (addr, sent_at))
                 row = con.execute(
                     "SELECT words, contractions FROM msgs WHERE contact = ? AND sent_at = ?",
                     (addr, sent_at)).fetchone()
@@ -460,35 +727,42 @@ def purge_ea_written(sent: list, matcher=None, db_path: Path | None = None) -> d
                 removed += 1
                 touched.add(addr)
         for addr in touched:
-            _refresh_marks(con, addr)
+            if _refresh_marks(con, addr) and kcon is not None:
+                kcon.execute("DELETE FROM kept WHERE contact = ?", (addr,))
+        if kcon is not None:
+            kcon.commit()
         con.commit()
     finally:
+        if kcon is not None:
+            kcon.close()
         con.close()
     return {"purged": removed, "purged_contacts": len(touched),
             "ea_check": ea.available}
 
 
-def _refresh_marks(con: sqlite3.Connection, contact: str) -> None:
-    """After a purge: drop a profile with no message left, and take its
-    greeting and closing from the latest message that still counts (the
-    columns are last-write-wins, so a purged message may have set them)."""
+def _refresh_marks(con: sqlite3.Connection, contact: str) -> bool:
+    """After a purge: drop a profile with no message left (True), and take
+    its greeting and closing from the latest message that still counts
+    (the columns are last-write-wins, so a purged message may have set
+    them)."""
     row = con.execute("SELECT samples FROM profiles WHERE contact = ?",
                       (contact,)).fetchone()
     if row is None:
-        return
+        return False
     if (row["samples"] or 0) <= 0:
         con.execute("DELETE FROM profiles WHERE contact = ?", (contact,))
         con.execute("DELETE FROM snippets WHERE contact = ?", (contact,))
-        return
+        return True
     msgs = con.execute("SELECT greeting, closing FROM msgs WHERE contact = ? "
                        "ORDER BY sent_at DESC", (contact,)).fetchall()
     if not msgs:
-        return
+        return False
     greeting = next((r["greeting"] for r in msgs if r["greeting"]), "")
     closing = next((r["closing"] for r in msgs
                     if r["closing"] and closing_ok(r["closing"])), "")
     con.execute("UPDATE profiles SET greeting = ?, closing = ? WHERE contact = ?",
                 (greeting, closing, contact))
+    return False
 
 
 def get_profile(contact: str, db_path: Path | None = None) -> dict | None:
@@ -525,14 +799,78 @@ def get_profile(contact: str, db_path: Path | None = None) -> dict | None:
         con.close()
 
 
-def _reduce_msgs(con: sqlite3.Connection, contact: str) -> dict:
+def profile_for(contact: str, *, reader: str, purpose: str, turn=None,
+                db_path: Path | None = None) -> dict | None:
+    """The profile as this reader may have it: what `get` gives every
+    lane, with the samples and closing lines of the contact's kept mail
+    put back only where item_context.view gives the reader the whole of
+    it (reader `local`; a hosted reader with owner_turn's proof, a purpose
+    a chat turn can be, and `chat_reads` at `full`). Owner process for
+    the kept part; elsewhere it is the database's profile."""
+    p = get_profile(contact, db_path=db_path)
+    kept = _kept_rows(contact) if p is not None else []
+    if not kept:
+        return p
+    import item_context
+    pr = _levels()
+    levels = [r["level"] if r["level"] in pr.LEVELS else "local" for r in kept]
+    level = min(levels, key=pr.rank)
+    part = item_context.make_part("people", "style", None, keep=level, provenance="mail")
+    if item_context.view(part, level, reader, purpose, turn=turn) != "full":
+        return p
+    return _with_kept(p, kept, contact)
+
+
+def _with_kept(p: dict, kept: list[dict], contact: str) -> dict:
+    """The profile with the kept samples among its latest examples and
+    the kept closing lines in its closing figures."""
+    examples = list(p.get("recent_examples") or []) + [
+        {"sent_at": r["sent_at"], "snippet": r["snippet"]} for r in kept if r["snippet"]]
+    examples.sort(key=lambda x: x["sent_at"], reverse=True)
+    lines = {r["sent_at"]: r["closing"] for r in kept if r["closing"]}
+    out = dict(p, recent_examples=examples[:MAX_SAMPLES_PER_CONTACT])
+    con = _connect()
+    try:
+        out.update(_reduce_msgs(con, contact.lower(), lines))
+        latest = con.execute("SELECT sent_at, closing FROM msgs WHERE contact = ? ORDER BY sent_at DESC",
+                             (contact.lower(),)).fetchall()
+    finally:
+        con.close()
+    out["closing"] = next((c for c in (lines.get(r["sent_at"], r["closing"]) for r in latest)
+                           if c and closing_ok(c)), out.get("closing", ""))
+    return out
+
+
+NOT_FOUND_NOTE = "No history with this contact: use writing_style.default_* from the briefing."
+
+
+def profile_text(contact: str, profile: dict | None) -> str:
+    """A profile as `get` prints it."""
+    if profile is None:
+        return json.dumps({"contact": contact, "found": False, "note": NOT_FOUND_NOTE})
+    return json.dumps({"found": True, **profile}, indent=2)
+
+
+def local_text(contact: str) -> str | None:
+    """The profile the local writer reads, as `get` prints it, with the
+    contact's kept samples back in it; None when the contact has none
+    (what `get` prints is then the whole profile) or outside an owner
+    process."""
+    if not _kept_rows(contact):
+        return None
+    return profile_text(contact, profile_for(contact, reader="local", purpose="draft_brief"))
+
+
+def _reduce_msgs(con: sqlite3.Connection, contact: str, lines: dict | None = None) -> dict:
     """Per-contact targets reduced from the retained per-message rows.
+    `lines` puts back the closing lines of kept messages ({sent_at:
+    closing}, an owner-side read for a reader that may have them).
 
     Empty for a contact with no `msgs` rows; the aggregate fields on
     `profiles` still answer in that case.
     """
     rows = con.execute(
-        "SELECT words, closing, questions, exclamations, hedges, "
+        "SELECT sent_at, words, closing, questions, exclamations, hedges, "
         "contractions FROM msgs WHERE contact = ? ORDER BY words",
         (contact,)).fetchall()
     if not rows:
@@ -540,7 +878,8 @@ def _reduce_msgs(con: sqlite3.Connection, contact: str) -> dict:
     words = [r["words"] for r in rows]
     total = sum(words) or 1
     n = len(rows)
-    real = [r["closing"] if closing_ok(r["closing"]) else "" for r in rows]
+    lines = lines or {}
+    real = [c if closing_ok(c) else "" for c in (lines.get(r["sent_at"], r["closing"]) for r in rows)]
     bare = sum(1 for c in real if not c)
     closings = Counter(c for c in real if c)
 
@@ -607,24 +946,27 @@ def _fetch_sent(days: int) -> list:
 
 # The first sync that can check for EA-written mail reads this far back,
 # once, and purges what the profiles already hold of it (ea_written.py).
+# The first one an owner process runs with the keep decision does the
+# same, so the samples kept before it get the per-message decision too.
 FIRST_PURGE_DAYS = 200
 PURGE_KEY = "ea_written_purged"
+KEEP_KEY = "keep_checked"
 
 
-def _purged_before() -> bool:
+def _purged_before(key: str = PURGE_KEY) -> bool:
     con = _connect()
     try:
         return con.execute("SELECT 1 FROM sync_state WHERE key = ?",
-                           (PURGE_KEY,)).fetchone() is not None
+                           (key,)).fetchone() is not None
     finally:
         con.close()
 
 
-def _mark_purged() -> None:
+def _mark_purged(key: str = PURGE_KEY) -> None:
     con = _connect()
     try:
         con.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)",
-                    (PURGE_KEY, _now_iso()))
+                    (key, _now_iso()))
         con.commit()
     finally:
         con.close()
@@ -652,7 +994,8 @@ def cmd_sync(args) -> int:
     try:
         ea = _ea_matcher(None)
         first = ea.available and not _purged_before()
-        days = max(args.days, FIRST_PURGE_DAYS) if first else args.days
+        keep_first = _owner() and not _purged_before(KEEP_KEY)
+        days = max(args.days, FIRST_PURGE_DAYS) if first or keep_first else args.days
         sent = _fetch_sent(days)
     except Exception as exc:
         return _sync_error(f"could not read Sent Items: {exc}")
@@ -661,6 +1004,8 @@ def cmd_sync(args) -> int:
         result.update(purge_ea_written(sent, matcher=ea))
         if first:
             _mark_purged()
+        if keep_first:
+            _mark_purged(KEEP_KEY)
     except Exception as exc:
         return _sync_error(f"could not update the profiles: {exc}")
     result["sent_index"] = _feed_index(sent)
@@ -672,14 +1017,9 @@ def cmd_sync(args) -> int:
 
 
 def cmd_get(args):
-    profile = get_profile(args.contact)
-    if profile is None:
-        print(json.dumps({
-            "contact": args.contact, "found": False,
-            "note": "No history with this contact — use "
-                    "writing_style.default_* from the briefing."}))
-        return
-    print(json.dumps({"found": True, **profile}, indent=2))
+    """What every lane reads: the database's profile, which holds no text
+    of mail kept from hosted models (the module's doc)."""
+    print(profile_text(args.contact, get_profile(args.contact)))
 
 
 def cmd_stats(args):

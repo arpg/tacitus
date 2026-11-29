@@ -13,7 +13,9 @@ brief names), the thread's last messages read from the mailbox (with
 --conversation-id, quoted history cut) and the current draft (with
 --draft-id, for a revision). Its answer goes through the A/B's
 post-processing: notes to the caller split off, dashes fixed, and an
-empty answer or a `NEED:` refused.
+empty answer or a `NEED:` refused. For a contact with mail kept from
+hosted models, the profile is the owner's whole one, that mail's samples
+included (writer_profile); every hosted lane's `get` leaves them out.
 
 With the `voice_examples` switch on, the instructions also carry a few
 of the user's own sent emails closest to the brief (sent_index.py: same
@@ -458,6 +460,20 @@ def numbers_only(profile: str) -> str:
     return json.dumps(p)
 
 
+def writer_profile(to: str) -> str:
+    """The style profile the writer, the owner's own model, reads: what
+    `style_profiles.py get` prints for every lane, or, for a contact with
+    mail kept from hosted models, the owner's whole profile with that
+    mail's samples (style_profiles.local_text, read here as the owner)."""
+    try:
+        import style_profiles
+        text = style_profiles.local_text(to)
+    except Exception as e:
+        print(f"email_writer: the kept style samples were not read: {str(e)[:160]}", file=sys.stderr)
+        text = None
+    return text if text is not None else draft_ab._style_profile(to)
+
+
 def voice_examples(brief: str, to: str, conversation_id: str, rec: dict) -> str:
     """The prompt section of the user's own emails for this brief, or ''
     (switch off, empty index, endpoint down). Matched on the SAY part:
@@ -514,7 +530,9 @@ def _compose_and_write(brief: str, to: str, conversation_id: str, draft_id: str,
             # adds to it, so the body is still written without it.
             rec["thread_error"] = str(e)[:200]
     examples = voice_examples(brief, to, rec["conversation_id"], rec)
-    profile = numbers_only(draft_ab._style_profile(to)) if examples and to else None
+    profile = writer_profile(to) if to else None
+    if profile is not None and examples:
+        profile = numbers_only(profile)
     rules = drafting_rules()
     if rules:
         rec["rules_chars"] = len(rules)

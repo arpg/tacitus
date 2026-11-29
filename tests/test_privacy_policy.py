@@ -301,6 +301,41 @@ def test_a_quote_must_name_what_it_changes(env):
         ["scheduling", "availability"]
 
 
+def _by_name(level, text="Treat Rowan Applicant as a normal correspondent."):
+    return ["add", "--kind", "instruction", "--scope", "privacy", "--text", text,
+            "--quote", text.rstrip("."), "--match", "name:Rowan Applicant", "--level", level, "--source", "chat"]
+
+
+def test_a_rule_by_name_that_would_open_mail_is_refused_on_every_path(env):
+    lane = env["lane"]
+    # the resident's command refuses before anything is staged
+    lane.resident("run-n")
+    rc, out = _cli(prefs.main, _by_name("full"))
+    assert rc == 2 and "email address" in out["error"] and not _staged(env)
+    # a record staged anyway is refused in the owner's queue, with the reason,
+    # though the owner said the words
+    ost.stage("preferences", _by_name("full"))
+    lane.as_owner()
+    res = ost.apply("Treat Rowan Applicant as a normal correspondent.", "run-n", runner=_in_process)
+    assert not res["applied"] and res["refused"][0]["why"].startswith("failed: a rule that opens mail")
+    note = ost.note(res)
+    assert note.startswith(":lock: Not saved: Treat Rowan Applicant as a normal correspondent.")
+    assert "Give the address." in note
+    assert _level(_msg("m1", "c1")) == "local"
+    # the owner's own shell is refused too
+    rc, out = _cli(prefs.main, _by_name("summary"))
+    assert rc == 2 and "email address" in out["error"]
+    assert not any((r.get("privacy") or {}).get("match") == "name" for r in _store(env)["rules"])
+    # one that keeps the mail closer is saved
+    text = "Keep Rowan Applicant on my machine."
+    lane.resident("run-k")
+    rc, out = _cli(prefs.main, _by_name("local", text))
+    assert rc == 0 and out["status"] == "staged"
+    lane.as_owner()
+    res = ost.apply(text, "run-k", runner=_in_process)
+    assert [r["argv"][0] for r in res["applied"]] == ["add"], res
+
+
 def test_the_answer_typed_after_homes_answer_line_is_the_owners(env):
     lane = env["lane"]
     lane.resident("run-h")
