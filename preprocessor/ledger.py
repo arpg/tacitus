@@ -3281,6 +3281,104 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
     return out[:cap]
 
 
+# ── the records behind items: the ledger's read function ──────────────
+# What a reader of items needs from the ledger in one read: the rows by id,
+# every row on the threads named, the transitions of all of them and the
+# other rows whose events name an item. The pre-send review, the deeper
+# briefing and item_context read through it; `as_of` reads the ledger as
+# it stood then, for a replay.
+
+RECORDS_NAMING_MAX = 3
+RECORDS_CHUNK = 400
+
+
+def row_as_of(row: dict, as_of: str) -> dict:
+    """The row as it stood at `as_of`: a close or a snooze written after
+    it is not yet there (a replay of an earlier run; in a live run
+    `as_of` is now and nothing changes). A row whose text changed after
+    `as_of` carries `_newer`: a caller holding its own copy of the row
+    from then reads that copy."""
+    if not as_of:
+        return row
+    out = dict(row)
+    if (out.get("closed_at") or "") > as_of:
+        out.update(status="open", closed_at=None)
+    if (out.get("updated_at") or "") > as_of:
+        out["_newer"] = True
+        if out.get("status") == "snoozed":
+            out["status"] = "open"
+    return out
+
+
+def _records_dict_row(cursor, row) -> dict:
+    return {d[0]: row[i] for i, d in enumerate(cursor.description)}
+
+
+def _records_chunks(seq):
+    seq = list(seq)
+    for i in range(0, len(seq), RECORDS_CHUNK):
+        yield seq[i:i + RECORDS_CHUNK]
+
+
+def records(ids, convs, *, conn=None, as_of: str = "", naming: bool = True,
+            naming_max: int = RECORDS_NAMING_MAX) -> dict:
+    """The records behind items, read-only: {"rows": {id: row}, "events":
+    {id: [event]}, "by_conv": {conv: [row]}, "naming": {id: [event of
+    another row that names it]}}. Rows are the table's own columns
+    (`metadata` the stored text), each as of `as_of` (row_as_of); a row
+    on a thread is there when it was made by then, events only when they
+    were written by then. Events are the transitions
+    (closure.HISTORY_KINDS), oldest first; `naming` is read only with
+    `naming`, newest first, `naming_max` an item. Opens the ledger
+    read-only when no `conn` is given."""
+    ids = sorted({i for i in ids if i})
+    convs = sorted({c for c in convs if c})
+    own = conn is None
+    conn = conn or guarded_connect(DB_PATH, read_only=True)
+    factory, conn.row_factory = conn.row_factory, _records_dict_row
+    cut = as_of or "9999"
+    try:
+        rows: dict[str, dict] = {}
+        by_conv: dict[str, list[dict]] = {}
+        for chunk in _records_chunks(ids):
+            q = ",".join("?" * len(chunk))
+            for r in conn.execute(f"SELECT * FROM ledger WHERE id IN ({q})", chunk):
+                rows[r["id"]] = row_as_of(r, as_of)
+        for chunk in _records_chunks(convs):
+            q = ",".join("?" * len(chunk))
+            for r in conn.execute(f"SELECT * FROM ledger WHERE conversation_id IN ({q}) "
+                                  f"ORDER BY created_at", chunk):
+                if (r.get("created_at") or "") <= cut:
+                    by_conv.setdefault(r["conversation_id"], []).append(row_as_of(r, as_of))
+        every = sorted(set(ids) | {r["id"] for rs in by_conv.values() for r in rs})
+        events: dict[str, list[dict]] = {}
+        named: dict[str, list[dict]] = {}
+        try:
+            # The row's history is its transitions (closure.HISTORY_KINDS):
+            # the field changes every write records stay out of it.
+            import closure
+            kinds = list(closure.HISTORY_KINDS)
+            ks = ",".join("?" * len(kinds))
+            for chunk in _records_chunks(every):
+                q = ",".join("?" * len(chunk))
+                for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id IN ({q}) "
+                                      f"AND ts <= ? AND kind IN ({ks}) ORDER BY seq", [*chunk, cut, *kinds]):
+                    events.setdefault(e["entry_id"], []).append(e)
+            for i in ids if naming else ():
+                for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id != ? AND ts <= ? "
+                                      f"AND kind IN ({ks}) AND (note LIKE ? OR evidence LIKE ?) "
+                                      f"ORDER BY seq DESC LIMIT ?",
+                                      (i, cut, *kinds, f"%{i}%", f"%{i}%", naming_max)):
+                    named.setdefault(i, []).append(e)
+        except Exception:   # a ledger from before the events table
+            named = {}
+        return {"rows": rows, "events": events, "by_conv": by_conv, "naming": named}
+    finally:
+        conn.row_factory = factory
+        if own:
+            conn.close()
+
+
 # ── the owner's word on a thread ──────────────────────────────────────
 # A row the owner closed in his own words, or by his click, is his
 # decision on that thread. A later message in the same conversation makes

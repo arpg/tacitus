@@ -2176,7 +2176,23 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
                audit={k: (len(v) if isinstance(v, list) else v)
                       for k, v in (checked or {}).items() if k not in ("review", "review_record")},
                seconds=round(time.monotonic() - t0, 1), post=text)
+    if not dry_run:
+        context_shadow(cands, now)
     return text, rec
+
+
+def context_shadow(cands: dict[str, dict], now: datetime) -> None:
+    """item_context's shadow over the items this run packed (the switch
+    `"item_context": "shadow"` in the private remote-llm.json, off by
+    default): the owner's word each carries against the live read, codes
+    and hashed keys only, to the owner-private log. Nothing in the post
+    or the run record changes, and a failure is one line on stderr."""
+    try:
+        import item_context
+        if item_context.shadow_on():
+            item_context.shadow(cands, now=now)
+    except Exception as e:
+        print(f"remote_briefing: the item context shadow was skipped: {str(e)[:160]}", file=sys.stderr)
 
 
 # ── Home (docs/webchat.md, Home) ───────────────────────────────────────

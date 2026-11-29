@@ -286,21 +286,9 @@ def _meta(row: dict) -> dict:
 
 
 def _as_of(row: dict, as_of: str) -> dict:
-    """The row as it stood at `as_of`: a close or a snooze written after
-    it is not yet there (a replay of an earlier run; in a live run
-    `as_of` is now and nothing changes)."""
-    if not as_of:
-        return row
-    out = dict(row)
-    if (out.get("closed_at") or "") > as_of:
-        out.update(status="open", closed_at=None)
-    if (out.get("updated_at") or "") > as_of:
-        # Its text changed after `as_of` too: the briefing's own copy of
-        # the row, where there is one, is what the run saw.
-        out["_newer"] = True
-        if out.get("status") == "snoozed":
-            out["status"] = "open"
-    return out
+    """The row as it stood at `as_of` (ledger.row_as_of)."""
+    import ledger
+    return ledger.row_as_of(row, as_of)
 
 
 def _row(lid: str, ledger: dict, snapshots: dict) -> dict:
@@ -314,54 +302,16 @@ def _row(lid: str, ledger: dict, snapshots: dict) -> dict:
 
 
 def read_ledger(ids, convs, *, conn=None, as_of: str = "") -> dict:
-    """The records behind the items, read-only: {"rows": {id: row},
-    "events": {id: [event]}, "by_conv": {conv: [row]}, "naming": {id:
-    [event of another row that names it]}}. Events after `as_of` are
-    left out."""
-    ids = sorted({i for i in ids if i})
-    convs = sorted({c for c in convs if c})
+    """The records behind the items, read-only (ledger.records): {"rows":
+    {id: row}, "events": {id: [event]}, "by_conv": {conv: [row]},
+    "naming": {id: [event of another row that names it]}, MAX_NAMING an
+    item}. Events after `as_of` are left out."""
+    import ledger
     own = conn is None
     conn = conn or _connect()
-    factory, conn.row_factory = conn.row_factory, _dict_row
-    cut = as_of or "9999"
     try:
-        rows: dict[str, dict] = {}
-        by_conv: dict[str, list[dict]] = {}
-        for chunk in _chunks(ids):
-            q = ",".join("?" * len(chunk))
-            for r in conn.execute(f"SELECT * FROM ledger WHERE id IN ({q})", chunk):
-                rows[r["id"]] = _as_of(r, as_of)
-        for chunk in _chunks(convs):
-            q = ",".join("?" * len(chunk))
-            for r in conn.execute(f"SELECT * FROM ledger WHERE conversation_id IN ({q}) "
-                                  f"ORDER BY created_at", chunk):
-                if (r.get("created_at") or "") <= cut:
-                    by_conv.setdefault(r["conversation_id"], []).append(_as_of(r, as_of))
-        every = sorted(set(ids) | {r["id"] for rs in by_conv.values() for r in rs})
-        events: dict[str, list[dict]] = {}
-        try:
-            # The row's history is its transitions (closure.HISTORY_KINDS):
-            # the field changes every write records stay out of the packet.
-            import closure
-            kinds = list(closure.HISTORY_KINDS)
-            ks = ",".join("?" * len(kinds))
-            for chunk in _chunks(every):
-                q = ",".join("?" * len(chunk))
-                for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id IN ({q}) "
-                                      f"AND ts <= ? AND kind IN ({ks}) ORDER BY seq", [*chunk, cut, *kinds]):
-                    events.setdefault(e["entry_id"], []).append(e)
-            naming: dict[str, list[dict]] = {}
-            for i in ids:
-                for e in conn.execute(f"SELECT * FROM ledger_events WHERE entry_id != ? AND ts <= ? "
-                                      f"AND kind IN ({ks}) AND (note LIKE ? OR evidence LIKE ?) "
-                                      f"ORDER BY seq DESC LIMIT ?",
-                                      (i, cut, *kinds, f"%{i}%", f"%{i}%", MAX_NAMING)):
-                    naming.setdefault(i, []).append(e)
-        except Exception:   # a ledger from before the events table
-            naming = {}
-        return {"rows": rows, "events": events, "by_conv": by_conv, "naming": naming}
+        return ledger.records(ids, convs, conn=conn, as_of=as_of, naming_max=MAX_NAMING)
     finally:
-        conn.row_factory = factory
         if own:
             conn.close()
 

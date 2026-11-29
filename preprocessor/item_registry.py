@@ -36,6 +36,8 @@ How the other things resolve (`resolve(kind, value, snap)`):
                 several items attaches to none
 
 A thing that resolves to no key, or to several, is `unresolved`.
+`members(keys, snap)` says which rows and threads each key covers (item_context
+reads the owner's word through it).
 
 `state(item, today)`, first match wins: done (no open row, one closed
 today), looks_done (a close proposal), held (the owner's Not done:
@@ -415,6 +417,44 @@ def resolve(kind: str, value: Any, snap: Snap) -> str:
     if kind == "chat":
         return _chat_key(value, snap, k)
     raise ValueError(f"no such kind: {kind}")
+
+
+def members(keys, snap: Snap) -> dict[str, tuple[set, set]]:
+    """{key: (row ids, conversation ids)}: what each key covers by the key
+    rule over `snap`. The rows whose key it is (the open ones and those
+    closed today), the rows merged into them, a work case's rows and
+    threads, and the key's own conversation or row. A reader of every row
+    on those threads (ledger.records) finds the rows closed earlier, so
+    item_context asks here and joins nothing of its own."""
+    k = _keys(snap)
+    out: dict[str, tuple[set, set]] = {str(key): (set(), set()) for key in keys or () if key}
+    if not out:
+        return out
+    for row in list(snap.rows.values()) + list(snap.closed):
+        key = k.row(row)
+        if key in out:
+            out[key][0].add(str(row.get("id")))
+            if row.get("conversation_id"):
+                out[key][1].add(str(row["conversation_id"]))
+    for mid in snap.merges:
+        key = k.row_id(str(mid))
+        if key in out:
+            out[key][0].add(str(mid))
+    for case in snap.cases:
+        key = k.case(str(case["id"]))
+        if key in out:
+            try:
+                out[key][0].update(str(i) for i in _cs().ledger_ids(case, open_only=False))
+                out[key][1].update(str(c) for c in _cs().threads(case, k.by_id))
+            except Exception:
+                pass
+    for key, (ids, convs) in out.items():
+        kind, _, value = key.partition(":")
+        if kind == "conv" and value:
+            convs.add(value)
+        elif kind == "row" and value:
+            ids.add(value)
+    return out
 
 
 # ── the items ────────────────────────────────────────────────────────

@@ -10,7 +10,9 @@ web chat's store. This module gives it what only the EA has:
       "status", "conversation_id", "deadline", "last_action"} in the
       ledger's own words (the canonical type and status; a `waiting`
       status stays `waiting`). The model reads the deadline and the last
-      action of a row the rules leave to it.
+      action of a row the rules leave to it. With the item context shadow
+      on, it also compares the owner's word on those rows' items with what
+      the rows show (item_context.thread_state_shadow).
 
   route()
       which model judges this tick, from the `thread_state` task of the
@@ -166,7 +168,40 @@ def ledger_rows(ledger_ids: list, conversation_ids: list,
         out.append({"id": r["id"], "type": _ledger.canonical_type(r["type"]), "status": status,
                     "conversation_id": r["conversation_id"] or "",
                     "deadline": r["deadline"] or "", "last_action": r["last_action"] or ""})
+    _context_shadow(out, db_path)
     return out
+
+
+# The item context shadow over what the thread-state call is given
+# (item_context.thread_state_shadow, behind `"item_context": "shadow"` in the
+# private remote-llm.json): at most once in this many seconds.
+CONTEXT_SHADOW_S = 300
+_context_shadow_at = [-1e18]
+
+
+def _context_shadow(rows: list[dict], db_path: Path | None = None) -> None:
+    """Compare the owner's word on the items these rows belong to with what
+    the rows show the model; codes and hashed keys only, to the
+    owner-private log. Never slows the engine past one read every
+    CONTEXT_SHADOW_S seconds, and never raises."""
+    mono = time.monotonic()
+    if not rows or mono - _context_shadow_at[0] < CONTEXT_SHADOW_S:
+        return
+    _context_shadow_at[0] = mono
+    try:
+        try:
+            import item_context as _ic
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import item_context as _ic
+        if not _ic.shadow_on():
+            return
+        conn = _ledger.guarded_connect(db_path or _ledger.DB_PATH, read_only=True)
+        try:
+            _ic.thread_state_shadow(rows, conn=conn)
+        finally:
+            conn.close()
+    except Exception as e:
+        _say_once("context-shadow", f"web chat: the item context shadow was skipped: {str(e)[:200]}")
 
 
 def route() -> str:

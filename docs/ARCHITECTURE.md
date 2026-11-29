@@ -882,6 +882,94 @@ record's `item_work.item_key` calls, and `item_registry.primary` follows a
 merge. With the work record on, the tick also records what Home lists
 (`item_registry.shown_changes`; The work record, below).
 
+## Item context: what Tacitus knows about an item
+
+What Tacitus knows about one obligation (the owner's earlier word on its
+thread, the thread's record, its people, its project) reaches each lane by
+its own path today: copied into a new row's notes and metadata by some
+creation paths, read live by others, packed again by the briefing, the
+pre-send review, the deeper briefing, the Draft turn and a chat turn.
+`preprocessor/item_context.py` is the one owner-side module every lane is
+to read instead. It reads and never writes the ledger. No lane reads it
+yet; each moves onto it in its own pull request, against the golden pins
+in `tests/test_context_packs.py`, which record what each pack carries of
+the owner's word today.
+
+**Parts.** `for_item(thing, purpose=, reader=)` returns a `Context`:
+the item's key (from `item_registry`; `item_registry.members` says which
+rows and threads a key covers, so the module joins nothing of its own),
+its keep level (`keep_gate.levels`, the strictest of its rows, failing
+closed) and typed parts, each with its source, the time its source last
+changed, the keep level its content needs, whose words it holds
+(`owner`, `mail`, `assistant`, `code`), a version hash and its size. Built
+from what exists today: `identity` (key, rows, lead row, case, state, next
+step), `row`, `owner_word`, `thread` (the row's copy of the local model's
+record; the record store itself is not read yet), `project` (explicit
+links only) and `people` (the sender and the record's people). Each part
+lists what it does not yet cover; the parts not built (`mail_text`,
+`history`, `work`, `outcomes`, `calendar`, `rules`, `conversation`,
+`digest`) are listed as missing. Rows come through `ledger.records`, the
+ledger's read function (rows by id, every row on the threads named, their
+transitions, the rows whose events name an item, as of a time), which the
+pre-send review's `read_ledger` now calls.
+
+**The owner's word** (`owner_word(keys, as_of=)`) is one definition. A
+close of any row the item covers under `WORD_SIGNALS` (what he said in
+chat, his Handled or No reply needed click, a standing rule of his, the
+old dashboard's Done: the ledger's `OWNER_SIGNALS` and the review's own
+set in one) is his word on the item. A newer word on the same row
+replaces the older. A reopen of any row of the item, other than a renewal
+on new mail, ends every earlier word on the item at once; a renewal
+leaves it standing. No word ends with age: a "no reply" stands until the
+item is reopened. `said` holds only text he wrote; `text` and
+`provenance` say what describes the decision and whose words those are,
+so code's words for his click and the assistant's last action are never
+labelled his. A decision has room for a follow-up (`{ask, after}`) and a
+source of `chat`, for the words he says about one item in chat; nothing
+writes those yet. The other three signal sets in the code
+(`closure.USER_SIGNALS`, `closure_labels`, `home_screen.OWNER_SIGNALS`)
+answer whether the owner's act closed a row, not what his word on the
+item is, and stay as they are.
+
+**The keep decision** is `view(part, level, reader, purpose)`, delegating
+to `keep_gate`. His own model (`local`) and code see every part whole. A
+hosted model in a lane that runs on its own (a scheduled run, a plugin,
+the briefing, the reconcile, any turn with no typed message of his) gets
+the fixed line for an item kept on the machine and each higher level as
+`keep_gate` gives it today; his own words go at every level. A chat turn
+the owner started reads every part at full, the keep list's mail too,
+when the owner-private `chat_reads` setting is `full`: that is the
+choice of this install's owner, for whom a chat turn he starts may read
+any of his mail.
+`chat_reads` `off`, the default, keeps the stricter rule for an owner who
+wants it: such a turn reads kept mail as the mail gate gives a chat read
+today (the local model's record at `local`). "A chat turn the owner
+started" is proven, never claimed: `owner_turn(msg_id)` makes the proof
+only in the owner's process and only while the bot keeps his typed
+message for that turn (`owner_staged.holds`); a string, a hand-made proof
+or a turn with no typed message gets the strict view. The mail gate's own
+rule for chat reads does not change here.
+
+**The shadow.** With `"item_context": "shadow"` in the private
+`remote-llm.json` (off by default; `remote_llm.py set item_context
+shadow`), two lanes compare the owner's word their packs carry with
+`owner_word`: the local briefing run's candidates (`plan`), and the rows
+the web chat's thread-state call is given (`thread_state`, at most every
+five minutes). Each difference goes once a day per lane, code and key to
+`<private dir>/item-context/shadow.jsonl`, codes and hashed keys only:
+`copy_missing` (his word live, none in the pack), `copy_only` (a word in
+the pack, none live), `differs` (`what`: `decisions`, `provenance` or
+`both`). `item_context.py report --days N` counts them by lane and code.
+A failure is one line on stderr; neither the run nor the engine waits on
+it or changes.
+
+**The copies audit.** `item_context.py audit-copies [--json]`, as the
+owner, read-only, compares each open row's copy of his word (metadata
+`owner_said`, the line in its notes) with the live read: (a) his word
+live and no copy, (b) a copy and no word live, (c) both, with different
+decisions; and how many copies give words that are not his as his.
+Counts and hashed keys only.
+
 ## The work record: every model call, kept for good
 
 `preprocessor/item_work.py` keeps what the models were asked, what they
