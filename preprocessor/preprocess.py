@@ -1442,6 +1442,7 @@ def register_new_scheduling_requests(scheduling: list) -> list:
             from_name=s.get("from_name", ""),
             source_message_id=s["message_id"],
             notes=notes[:500],
+            actor="detector:scheduling",
         )
     return new
 
@@ -2273,6 +2274,21 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
         return False
 
 
+# The lodge steps intake's own rows leave out (ledger.lodge), each with why.
+INTAKE_ROW_SKIPS = {
+    **_ledger_mod.INTAKE_SKIPS,
+    "conversation": "the detector hands over the mail's own conversation id; a mail read per "
+                    "row would slow every run",
+}
+# The scheduling and dropped-thread rows also leave out the owner's
+# earlier word, as they always have.
+THREAD_ROW_SKIPS = {
+    **INTAKE_ROW_SKIPS,
+    "owner_decisions": "kept as these rows always were; every lane that drafts reads his word "
+                       "on the thread (owner_decisions) whatever the row says",
+}
+
+
 def update_ledger_from_analysis(
     ledger: list,
     dropped_threads: list,
@@ -2306,30 +2322,13 @@ def update_ledger_from_analysis(
         if any(_ledger_mod.entry_exists(f"{p}{key[-12:]}")
                for p in MAIL_ROW_PREFIXES + ("thread-", "sched-") if p != kind["prefix"]):
             continue
-        db = _ledger_mod._get_db()
-        now = _ledger_mod._now()
-        db.execute("""
-            INSERT OR IGNORE INTO ledger
-            (id, type, status, description, from_email, source_message_id,
-             conversation_id, date_identified, deadline, last_action, notes, metadata,
-             created_at, updated_at)
-            VALUES (?, ?, 'open', ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)
-        """, (
-            entry_id,
-            kind["type"],
-            kind["description"],
-            item.get("from", ""),
-            item.get("message_id", ""),
-            conv_id,
-            now,
-            kind["deadline"] or None,
-            kind["notes"][:500],
-            json.dumps({"closes_on": kind["closes_on"]}) if kind.get("closes_on") else "{}",
-            now, now,
-        ))
-        db.commit()
-        db.close()
-        _ledger_mod.carry_owner_decisions(entry_id)
+        _ledger_mod.lodge({
+            "id": entry_id, "type": kind["type"], "status": "open",
+            "description": kind["description"], "from_email": item.get("from", ""),
+            "source_message_id": item.get("message_id", ""), "conversation_id": conv_id,
+            "deadline": kind["deadline"] or None, "last_action": "", "notes": kind["notes"][:500],
+            "metadata": {"closes_on": kind["closes_on"]} if kind.get("closes_on") else {},
+        }, by="detector:needs-reply", verb="intake", skip=INTAKE_ROW_SKIPS)
 
     # --- Scheduling requests ---
     for item in (scheduling_requests or []):
@@ -2343,26 +2342,13 @@ def update_ledger_from_analysis(
         entry_id = f"sched-{key[-12:]}"
         if _ledger_mod.entry_exists(entry_id):
             continue
-        db = _ledger_mod._get_db()
-        now = _ledger_mod._now()
-        db.execute("""
-            INSERT OR IGNORE INTO ledger
-            (id, type, status, description, from_email, source_message_id,
-             conversation_id, date_identified, last_action, notes, metadata,
-             created_at, updated_at)
-            VALUES (?, 'scheduling', 'open', ?, ?, ?, ?, ?, '', ?, '{}', ?, ?)
-        """, (
-            entry_id,
-            f"Scheduling request: {item.get('subject', '(no subject)')}",
-            item.get("from", ""),
-            item.get("message_id", ""),
-            conv_id,
-            now,
-            item.get("body_preview", "")[:200],
-            now, now,
-        ))
-        db.commit()
-        db.close()
+        _ledger_mod.lodge({
+            "id": entry_id, "type": "scheduling", "status": "open",
+            "description": f"Scheduling request: {item.get('subject', '(no subject)')}",
+            "from_email": item.get("from", ""), "source_message_id": item.get("message_id", ""),
+            "conversation_id": conv_id, "last_action": "",
+            "notes": item.get("body_preview", "")[:200],
+        }, by="detector:scheduling", verb="intake", skip=THREAD_ROW_SKIPS)
 
     # --- Dropped threads ---
     for thread in dropped_threads:
@@ -2378,27 +2364,13 @@ def update_ledger_from_analysis(
         if conv_id and any(_ledger_mod.entry_exists(f"{p}{key[-12:]}")
                            for p in MAIL_ROW_PREFIXES + ("sched-",)):
             continue
-        db = _ledger_mod._get_db()
-        now = _ledger_mod._now()
-        db.execute("""
-            INSERT OR IGNORE INTO ledger
-            (id, type, status, description, from_email, source_message_id,
-             conversation_id, date_identified, last_action, notes, metadata,
-             created_at, updated_at)
-            VALUES (?, ?, 'open', ?, ?, ?, ?, ?, '', ?, '{}', ?, ?)
-        """, (
-            entry_id,
-            _ledger_mod.canonical_type(thread["category"]),
-            f"Dropped thread: {thread['subject']}",
-            thread["from"],
-            thread["message_id"],
-            thread.get("conversation_id", ""),
-            now,
-            thread["body_preview"][:200],
-            now, now,
-        ))
-        db.commit()
-        db.close()
+        _ledger_mod.lodge({
+            "id": entry_id, "type": _ledger_mod.canonical_type(thread["category"]),
+            "status": "open", "description": f"Dropped thread: {thread['subject']}",
+            "from_email": thread["from"], "source_message_id": thread["message_id"],
+            "conversation_id": thread.get("conversation_id", ""), "last_action": "",
+            "notes": thread["body_preview"][:200],
+        }, by="detector:dropped-thread", verb="intake", skip=THREAD_ROW_SKIPS)
 
     for finding in travel_findings:
         key = f"travel-{finding['receipt_count']}"
@@ -2407,24 +2379,14 @@ def update_ledger_from_analysis(
         has_open = db.execute(
             "SELECT 1 FROM ledger WHERE id LIKE 'travel-%' AND status = 'open'"
         ).fetchone()
-        if not has_open:
-            now = _ledger_mod._now()
-            metadata = {"receipt_message_ids": finding["receipt_message_ids"]}
-            db.execute("""
-                INSERT OR IGNORE INTO ledger
-                (id, type, status, description, date_identified, notes,
-                 metadata, created_at, updated_at)
-                VALUES (?, 'reimbursement', 'open', ?, ?, ?, ?, ?, ?)
-            """, (
-                key,
-                f"Unreimbursed travel: {finding['receipt_count']} receipts found",
-                now,
-                json.dumps(finding["related_travel_events"]),
-                json.dumps(metadata),
-                now, now,
-            ))
-        db.commit()
         db.close()
+        if not has_open:
+            _ledger_mod.lodge({
+                "id": key, "type": "reimbursement", "status": "open",
+                "description": f"Unreimbursed travel: {finding['receipt_count']} receipts found",
+                "notes": json.dumps(finding["related_travel_events"]),
+                "metadata": {"receipt_message_ids": finding["receipt_message_ids"]},
+            }, by="detector:travel", verb="intake", skip=INTAKE_ROW_SKIPS)
 
     # Return current open entries for the briefing
     return _ledger_mod.get_open_entries()
@@ -3286,6 +3248,7 @@ def run_priority_check() -> dict:
             source_message_id=p["message_id"],
             notes=f"Flags: {', '.join(flags)}. {p.get('body_preview', '')[:250]}",
             priority="high" if p.get("is_urgent") else None,
+            actor="detector:priority",
         )
 
     # Also check for recent Teams DMs (lightweight, optional)

@@ -1321,9 +1321,14 @@ def sync_kept_rows(*, now: datetime | None = None, index: dict | None = None,
             write(verb, rid, fields)
             return
         if verb == "create":
-            ledger.add_entry(rid, fields["type"], fields["description"], from_email=fields["from_email"],
-                             source_message_id=fields["source_message_id"], conversation_id=fields["conversation_id"],
-                             notes=fields["notes"], deadline=fields["deadline"] or None, metadata=fields["metadata"])
+            rtype = ledger.checked_type(fields["type"], None)
+            ledger.lodge({"id": rid, "type": rtype, "status": "open", "description": fields["description"],
+                          "from_email": fields["from_email"], "from_name": "",
+                          "source_message_id": fields["source_message_id"],
+                          "conversation_id": fields["conversation_id"], "deadline": fields["deadline"] or None,
+                          "last_action": f"Auto-added by {rtype} check", "notes": fields["notes"],
+                          "metadata": fields["metadata"]},
+                         by="detector:kept-mail", verb="kept", skip=ledger.INTAKE_SKIPS)
             return
         db = ledger._get_db()
         try:

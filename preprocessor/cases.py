@@ -998,15 +998,28 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
 _OPEN_LEVELS = ("full", "summary")
 
 
+# The lodge steps a case's new row leaves out (ledger.lodge), each with why.
+NEW_ROW_SKIPS = {
+    "end_on_add": "a part's row ends on the kind's delivery (link_row gives it closes_on next), "
+                  "never on a date its words name, and its type is the case's",
+    "conversation": "the case passes the thread it has; a mail read would hold the case's write "
+                    "transaction open",
+    "owner_decisions": "kept as a case's rows always were; every lane that drafts reads his word "
+                       "on the thread (owner_decisions) whatever the row says",
+    "placement": "the row is written in the case's own transaction, which placement would commit",
+    "row_written": "kept as a case's rows always were: no note for Home",
+}
+
+
 def _new_row(conn, case_row, part_name: str, due: str, *, conversation_id: str = "",
-             message_id: str = "", sender: str = "") -> str:
+             message_id: str = "", sender: str = "", actor: str = "") -> str:
     """A ledger row for a part that has none (a service's request the
-    intake left out, a part from the counterpart's own list)."""
+    intake left out, a part from the counterpart's own list), lodged in
+    the caller's transaction."""
     k = _kind_of(case_row["kind"])
     key = message_id or f"{case_row['id']}|{part_name}"
     lid = _id(k.name if k.name != "letter" else "letter", key)
     if _row(conn, lid) is None:
-        now = _now()
         level = case_row["keep_level"] or "full"
         meta = {}
         if level in _OPEN_LEVELS:
@@ -1017,12 +1030,11 @@ def _new_row(conn, case_row, part_name: str, due: str, *, conversation_id: str =
             # A kept case's row names no one: hosted lanes read the ledger.
             desc = k.kept_row_words or f"{k.noun} request (kept on your own model)"
             meta["keep_level"] = level
-        conn.execute(
-            "INSERT INTO ledger (id, type, status, description, from_email, source_message_id, "
-            "conversation_id, date_identified, deadline, last_action, notes, metadata, "
-            "created_at, updated_at) VALUES (?, 'task', 'open', ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)",
-            (lid, desc[:200], sender or None, message_id or None, conversation_id or None, now,
-             due or None, json.dumps(meta), now, now))
+        _ledger().lodge({"id": lid, "type": "task", "status": "open", "description": desc[:200],
+                         "from_email": sender or None, "source_message_id": message_id or None,
+                         "conversation_id": conversation_id or None, "deadline": due or None,
+                         "last_action": "", "notes": "", "metadata": meta},
+                        by=actor or "code:cases", verb="case", conn=conn, skip=NEW_ROW_SKIPS)
     return lid
 
 
@@ -1152,7 +1164,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
         lid = ""  # a plugin's row stays the plugin's
     if not lid:
         lid = _new_row(conn, c, name, due, conversation_id=conversation_id,
-                       message_id=message_id, sender=sender)
+                       message_id=message_id, sender=sender, actor=actor)
     state = "accepted" if c["decision"] == "accepted" else "asked"
     r = _row(conn, lid)
     if r is not None and r["status"] == "completed":
