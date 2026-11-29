@@ -2963,7 +2963,9 @@ in place, because both the owner (dev shell) and ea-bot (the resident,
 recording a correction the user made in Slack) write the same file and
 the config directory is not group-writable. CLAUDE.md "Personal rules"
 tells every lane to record corrections with `preferences.py add` and
-never in a skill. Tests: `tests/test_preferences.py`.
+never in a skill. A scheduled plugin run is the exception: its rules are
+in its prompt, and it has no grant of the CLI, since no message of the
+owner's is in the run (docs/plugins.md). Tests: `tests/test_preferences.py`.
 
 The store starts empty, so the first week fills it one question a day
 (`preprocessor/onboarding.py`, the bank in

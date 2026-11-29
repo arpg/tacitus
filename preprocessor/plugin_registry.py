@@ -3,10 +3,11 @@ what each one may do (docs/plugins.md).
 
 Two kinds of plugin manifest exist (plugin_manifest.py):
 
-- **v1** plugins (no `manifest_version`) behave as they always did. Their
-  own `plugin.json` under ``~/.ea/plugins/<name>/`` decides `enabled`, the
-  cron schedule and the ``slack`` (or ``chat``) block that the live bot
-  loads into its prompt when a message matches::
+- **v1** plugins (no `manifest_version`) the owner never adopted behave as
+  they always did (UNADOPTED_V1_GRANTS). Their own `plugin.json` under
+  ``~/.ea/plugins/<name>/`` decides `enabled`, the cron schedule and the
+  ``slack`` (or ``chat``) block that the live bot loads into its prompt
+  when a message matches (once adopted, the copy in the lock decides)::
 
       "slack": {
           "skill": "skill.md",
@@ -99,7 +100,91 @@ def _warn(msg: str) -> None:
     print(f"[plugin_registry] {msg}", file=sys.stderr)
 
 
-# ── v1 discovery (unchanged behaviour) ────────────────────────────────
+# A v1 plugin the owner never adopted under the lock (`ea-plugin.py adopt`)
+# has no integrity check and no accepted capabilities: its own plugin.json
+# decides what it does, and its grants cover whatever files are on disk.
+# While this is True it keeps its chat skill, its tool grants and its
+# scheduled run, with a warning when the bot loads it, in each run's log
+# and in the doctor. The next release sets it to False: such a plugin then
+# gets no chat skill, no tool grant and no scheduled run until it is adopted.
+UNADOPTED_V1_GRANTS = True
+_UNADOPTED_WARNED: set = set()
+
+
+def unadopted_v1_note(name: str) -> str:
+    """The warning for the v1 plugin `name`, which the owner never adopted."""
+    then = ("it keeps working for this release; the next release gives it no chat trigger "
+            "and no schedule until it is adopted" if UNADOPTED_V1_GRANTS else
+            "it gets no chat trigger and no schedule until it is adopted")
+    return (f"plugin {name} is a v1 plugin the owner never adopted, so nothing checks its "
+            f"files: {then} (as the owner: ea-plugin.py adopt {name} --accept-capabilities)")
+
+
+def _note_unadopted(name: str) -> None:
+    if name not in _UNADOPTED_WARNED:
+        _UNADOPTED_WARNED.add(name)
+        _warn(unadopted_v1_note(name))
+
+
+def _lock_known(lock) -> bool:
+    """Whether this process can tell an adopted plugin from one that is not:
+    a lock was handed in, or this is the owner's process (the resident reads
+    the lock as empty)."""
+    return lock is not None or _is_owner()
+
+
+def unadopted_v1_plugins(plugins_dir=None, lock=None) -> list[dict]:
+    """[{"name", "dir", "enabled", "chat", "schedule"}] for every v1 plugin under
+    the agent plugins dir whose name the owner's lock does not hold. Empty
+    when this process cannot read the lock."""
+    if not _lock_known(lock):
+        return []
+    pdir = Path(plugins_dir) if plugins_dir is not None else PLUGINS_DIR
+    locked = locked_names(lock)
+    out = []
+    try:
+        manifests = sorted(m for m in pdir.glob("*/plugin.json")
+                           if not m.parent.name.startswith("."))
+    except OSError:
+        return []
+    for mp in manifests:
+        try:
+            m = json.loads(mp.read_text())
+        except Exception:
+            continue
+        if not isinstance(m, dict) or PM.version(m) == 2:
+            continue
+        name = str(m.get("name") or mp.parent.name)
+        if mp.parent.name in locked or name in locked:
+            continue
+        out.append({"name": name, "dir": mp.parent.name, "enabled": bool(m.get("enabled")),
+                    "chat": isinstance(m.get("slack") or m.get("chat"), dict),
+                    "schedule": bool(str(m.get("schedule") or "").strip())})
+    return out
+
+
+def ledger_scope(manifest) -> str:
+    """The ledger access a plugin run's manifest grants, as run-plugin.sh
+    hands it to the plugin ledger helper (EA_PLUGIN_LEDGER,
+    ea_plugins/ledger.py): "read=<all|own|none>,write=<own|none>".
+
+    `context.ledger_read` "all" or true reads every row, the owner's too;
+    "own" only the plugin's own rows. `context.ledger_write` "own" or true
+    writes the plugin's own rows (the helper tags each). Anything else, or
+    no context block, grants nothing. run-plugin.sh passes the manifest the
+    run acts on: the owner's lock for a locked plugin, the live plugin.json
+    for a v1 plugin the owner never adopted."""
+    ctx = manifest.get("context") if isinstance(manifest, dict) else None
+    ctx = ctx if isinstance(ctx, dict) else {}
+
+    def granted(v) -> bool:
+        return bool(v) and str(v).strip().lower() not in ("false", "none", "no", "0")
+    r, w = ctx.get("ledger_read"), ctx.get("ledger_write")
+    read = "all" if (r is True or r == "all") else ("own" if granted(r) else "none")
+    return f"read={read},write={'own' if granted(w) else 'none'}"
+
+
+# ── v1 discovery ──────────────────────────────────────────────────────
 
 def _dir_signature(plugins_dir: Path) -> tuple:
     """Cheap fingerprint of every plugin.json (path + mtime) under the dir."""
@@ -143,10 +228,12 @@ def _interactive_from(name: str, pdir: Path, chat: dict):
 def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
     """Return ``[InteractivePlugin]`` for enabled plugins with a chat block.
 
-    v1 plugins come from their own manifests under the plugins dir. v2
-    plugins come from the owner's lock (enabled, accepted), and only on the
-    default scan or when a lock is passed in: a test that hands in its own
-    plugins dir never sees the live lock.
+    A v1 plugin the owner never adopted comes from its own manifest under
+    the plugins dir (UNADOPTED_V1_GRANTS). A locked plugin, v2 or a v1
+    plugin adopted in place, comes from the owner's lock (enabled, accepted,
+    its files unchanged), and only on the default scan or when a lock is
+    passed in: a test that hands in its own plugins dir never sees the live
+    lock.
 
     Cached by manifest mtimes; rescans only when a plugin.json changes.
     Never raises: a malformed manifest, bad regex, or missing skill file is
@@ -174,6 +261,9 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
     # whatever its live plugin.json says: a resident that rewrites a locked
     # plugin's manifest as v1 gets no skill, grant or schedule back.
     locked = locked_names(lock) if use_lock else set()
+    # Whether a plugin missing from the lock is one the owner never adopted
+    # (UNADOPTED_V1_GRANTS), which only a process that reads the lock knows.
+    judge = use_lock and _lock_known(lock)
     for mp in manifests:
         try:
             manifest = json.loads(mp.read_text())
@@ -192,14 +282,20 @@ def discover_interactive_plugins(plugins_dir=None, lock=None) -> list:
         if not isinstance(slack, dict):
             continue  # scheduled-only plugin; not interactive
         name = manifest.get("name") or mp.parent.name
+        if judge:
+            _note_unadopted(name)
+            if not UNADOPTED_V1_GRANTS:
+                continue
         p = _interactive_from(name, mp.parent, slack)
         if p is not None:
             plugins.append(p)
 
     if use_lock:
+        # A locked plugin's chat block is the one its lock entry holds, v1
+        # (adopted in place) or v2.
         for lp in verified:
             chat = lp.manifest["capabilities"].get("chat")
-            if lp.manifest["manifest_version"] == 2 and chat:
+            if chat:
                 p = _interactive_from(lp.name, lp.dir, chat)
                 if p is not None:
                     plugins.append(p)
@@ -296,10 +392,11 @@ def locked_tool_grants(lp, root=None) -> list[str]:
 def plugin_tool_grants(plugins_dir=None, lock=None) -> list:
     """Allowlist patterns for interactive plugins' own scripts.
 
-    For an enabled v1 interactive plugin, one rule per top-level `.py` file
-    of its directory, so a plugin whose skill the bot loads can run its own
-    code. A v2 plugin's grants come from its accepted manifest over the
-    files its lock entry hashed, and only while its files match the lock
+    For an enabled v1 interactive plugin the owner never adopted, one rule
+    per top-level `.py` file of its directory, so a plugin whose skill the
+    bot loads can run its own code. A locked plugin's grants come from its
+    accepted manifest (a v1 chat plugin's is the same `.py` template) over
+    the files its lock entry hashed, and only while its files match the lock
     (verified_plugins). No rule names a file under a state dir. Gated verbs
     stay gated inside the scripts themselves (confirm tokens), as with the
     core preprocessor tools.
@@ -315,8 +412,6 @@ def plugin_tool_grants(plugins_dir=None, lock=None) -> list:
         # Only a plugin whose files match the lock: its scripts are what the
         # grant lets the resident run.
         for lp in verified_plugins(lock=lock):
-            if lp.manifest["manifest_version"] != 2:
-                continue
             grants += locked_tool_grants(lp)
     return grants
 
@@ -324,16 +419,22 @@ def plugin_tool_grants(plugins_dir=None, lock=None) -> list:
 def run_tool_grants(name: str, root, lock=None) -> list[str]:
     """The Bash grants run-plugin.sh gives one plugin's scheduled run, with
     `root` as the plugin directory the run sees. A locked plugin gets its
-    accepted templates over its locked files, and nothing when its files no
-    longer match; any other plugin gets python3 on each file of its
-    directory outside the state dirs."""
+    accepted templates over its locked files (a v1 plugin adopted in place:
+    python3 on each of them), and nothing when its files no longer match;
+    a v1 plugin the owner never adopted gets python3 on each file of its
+    directory outside the state dirs while UNADOPTED_V1_GRANTS holds."""
     if name in locked_names(lock):
         lp = verified_plugin(name, lock=lock)
         if lp is None:
             return []
+        if lp.manifest.get("manifest_version") != 2:
+            return expand_tool_grants([V1_RUN_TEMPLATE], root, (lp.entry.get("files") or {}).keys(),
+                                      lp.manifest.get("state_dirs") or PM.DEFAULT_STATE_DIRS)
         # An owner-zone plugin's verified files are in the owner's space,
         # never in the resident's copy of the directory.
         return locked_tool_grants(lp, root if lp.zone == "agent" else None)
+    if not UNADOPTED_V1_GRANTS and _lock_known(lock):
+        return []
     return expand_tool_grants([V1_RUN_TEMPLATE], root, plugin_files_on_disk(root))
 
 
@@ -432,9 +533,11 @@ def plugin_dir(name: str, zone: str, private=None) -> Path:
 
 
 def managed_plugins(lock=None, enabled_only: bool = True, private=None) -> list:
-    """[LockedPlugin] for the lock's v2 entries whose accepted capabilities
-    match the manifest the lock holds. An entry whose digest no longer
-    matches what was accepted is skipped with a warning."""
+    """[LockedPlugin] for the lock's entries whose accepted capabilities
+    match the manifest the lock holds: v2 plugins, and v1 plugins adopted in
+    place, which act from the v1 manifest their lock entry holds, as a v2
+    plugin acts from its own. An entry whose digest no longer matches what
+    was accepted is skipped with a warning."""
     out = []
     plugins = _as_lock(lock).get("plugins") or {}
     for name in sorted(plugins):
@@ -444,7 +547,7 @@ def managed_plugins(lock=None, enabled_only: bool = True, private=None) -> list:
         if enabled_only and not entry.get("enabled"):
             continue
         manifest = entry["manifest"]
-        if manifest.get("manifest_version") != 2:
+        if manifest.get("manifest_version") not in (1, 2):
             continue
         if not PM.NAME_RE.match(name) or manifest.get("name") != name:
             _warn(f"lock entry {name!r} names a different plugin; skipped")
@@ -458,6 +561,11 @@ def managed_plugins(lock=None, enabled_only: bool = True, private=None) -> list:
             _warn(f"{name}: capabilities changed since they were accepted; skipped "
                   f"(run ea-plugin.py enable {name} --accept-capabilities)")
             continue
+        if manifest["manifest_version"] == 1:
+            # A v1 entry declares no more than schedules, chat and its run's
+            # context; every capability it lacks reads as empty.
+            manifest = {**manifest, "capabilities": {**PM.empty_capabilities(),
+                                                     **(manifest.get("capabilities") or {})}}
         zone = manifest.get("zone", "agent")
         out.append(LockedPlugin(name=name, zone=zone, dir=plugin_dir(name, zone, private),
                                 manifest=manifest, entry=entry))
@@ -1105,6 +1213,13 @@ if __name__ == "__main__":
     p_vf.add_argument("--plugin", required=True)
     p_vf.add_argument("--alert", action="store_true",
                       help="post a failure to the health channel (once per problem set)")
+    sub.add_parser("ledger-scope", help="the ledger access the manifest on stdin grants a run "
+                                        "(read=<all|own|none>,write=<own|none>)")
+    p_uv = sub.add_parser("unadopted-v1",
+                          help="for a v1 plugin the owner never adopted: print the warning, exit 0 "
+                               "while it keeps its grants, 3 when it has none; exit 1 for any "
+                               "other plugin")
+    p_uv.add_argument("--plugin", required=True)
     args = ap.parse_args()
     if args.cmd == "denied-tools":
         print(",".join(denied_tools()))
@@ -1129,6 +1244,17 @@ if __name__ == "__main__":
             alert_integrity_failures({}, checked={args.plugin})
         if args.cmd == "manifest":
             print(json.dumps(lp.manifest))
+    elif args.cmd == "ledger-scope":
+        try:
+            raw = json.load(sys.stdin)
+        except ValueError:
+            raw = {}
+        print(ledger_scope(raw))
+    elif args.cmd == "unadopted-v1":
+        if not any(args.plugin in (p["name"], p["dir"]) for p in unadopted_v1_plugins()):
+            sys.exit(1)
+        print(unadopted_v1_note(args.plugin))
+        sys.exit(0 if UNADOPTED_V1_GRANTS else 3)
     elif args.cmd == "schedule-config":
         try:
             raw = json.load(sys.stdin)

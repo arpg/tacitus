@@ -23,10 +23,12 @@ The design follows OpenClaw's plugin model, without its failure:
 
 ## Two manifest versions
 
-- **v1** (no `manifest_version`): the original format. The plugin's own
-  `plugin.json` decides `enabled`, the cron schedule and the chat block.
-  Every v1 plugin keeps working as before. Section "v1 reference" has the
-  fields.
+- **v1** (no `manifest_version`): the original format. Until the owner
+  adopts it (`ea-plugin.py adopt <name> --accept-capabilities`), the
+  plugin's own `plugin.json` decides `enabled`, the cron schedule and the
+  chat block; once adopted, the copy in the lock decides, as for v2.
+  Section "v1 reference" has the fields, and "A v1 plugin the owner never
+  adopted" what changes for one.
 - **v2** (`"manifest_version": 2`): every capability sits under
   `capabilities`. The owner's lock file decides whether the plugin is
   enabled and which capabilities the owner accepted. Owner processes act
@@ -55,8 +57,25 @@ directory). The check does not stop the resident from running that code by
 other means; it stops an edit from riding the owner's grants and crons. A v1
 plugin that is not in the lock has no hashes to check: adopt it
 (`ea-plugin.py adopt <name> --accept-capabilities`) to bring it under the
-check. The daily persistence digest (`scripts/persistence-digest.py`)
-reports a change to any plugin file, locked or not.
+check. An adopted v1 plugin acts from the v1 manifest its lock entry holds
+(its schedules, its chat block and its run's `context`), only while the
+lock enables it and its files match; an edit of its live `plugin.json`
+changes nothing until the owner adopts it again. The check covers every
+file outside `state/`, so a v1 plugin whose runs write elsewhere in its
+directory fails it after adoption. The daily persistence digest
+(`scripts/persistence-digest.py`) reports a change to any plugin file,
+locked or not.
+
+### A v1 plugin the owner never adopted
+
+It has no integrity check and no accepted capabilities, and its grants
+cover whatever files are on disk. This release it keeps its chat trigger,
+its tool grants and its schedule, with a warning: on stderr when the bot
+loads it, in each scheduled run's log, and in the doctor (one WARN per
+such plugin that is switched on, with the `adopt` command). The next
+release gives it no chat trigger, no tool grant and no scheduled run until
+it is adopted (`plugin_registry.UNADOPTED_V1_GRANTS`; `run-plugin.sh`
+asks `plugin_registry.py unadopted-v1`, whose exit 3 skips the run).
 
 ## The lock file
 
@@ -124,7 +143,7 @@ repository's config or hooks would run as the owner.
 | Command | What it does |
 |---|---|
 | `install git:<url>[@<ref>]` | clone, check the manifest, print the capabilities, ask for consent, place the files, record the lock entry. `--disabled` installs it switched off. |
-| `adopt <name> [--zone owner]` | record a plugin already in place (for example a v1 plugin cloned by hand) without fetching it again. Reads its `.git` files as text; runs no git there. |
+| `adopt <name> [--zone owner]` | record a plugin already in place (for example a v1 plugin cloned by hand) without fetching it again, after the owner reads its capabilities (`--accept-capabilities`; a v1 plugin too, since the lock then decides what it does). Reads its `.git` files as text; runs no git there. A v1 plugin is adopted in the agent zone only, under the name its manifest gives. |
 | `verify [<name> ...]` | compare installed files with the lock. Exit 1 on a problem. |
 | `update <name> [--ref <ref>]` | fetch the release, ask for consent again when a capability changed, replace the files, keep the state directories. |
 | `enable <name>` / `disable <name>` | flip `enabled`. Enable asks for consent when the accepted digest no longer matches. |
@@ -450,9 +469,10 @@ declares the alias.
 - `scopes`: the preference scopes whose user rules `run-plugin.sh` appends
   to the skill. A `<!-- scopes: ... -->` header in the skill works too.
 - `context`: grants for the scheduled run. `ledger_read` (`own`, `all` or
-  false) and `ledger_write` (`own` or false) go through the
-  `ea_plugins.ledger` helper, which sets `source = 'plugin:<name>'` on every
-  write. `graph_actions` lists the subcommands the run may call; each
+  false; v2 takes `own` or true, and true reads as `all`) and
+  `ledger_write` (`own` or false) go through the `ea_plugins.ledger`
+  helper, which sets `source = 'plugin:<name>'` on every write and holds
+  each call to them (section "Shared ledger"). `graph_actions` lists the subcommands the run may call; each
   becomes one allowlist entry. A mail verb that `mail_actions.py` replaces
   (`search-mail`, `get-message`, the draft verbs, `mark-read`) is denied on
   `graph_actions.py` and grants the `mail_actions.py` verb on Outlook instead
@@ -487,10 +507,24 @@ v2 keeps `scopes` and `output` at the top level, with the same meaning.
    otherwise Claude, with the skill, the collected JSON and the allowlist
    the `context` grants and, for a locked plugin, its accepted
    `capabilities.tools` build (a v1 plugin gets python3 on anything under
-   its directory). Tool denials from `scripts/disallowed-tools.txt` and
-   from enabled plugins apply.
+   its directory, or under its locked files once adopted). Tool denials
+   from `scripts/disallowed-tools.txt` and from enabled plugins apply. The
+   run has no grant of `preferences.py`: the owner's rules for its scopes
+   are in its prompt, and it has no message of his to record one from.
+   A model run cut off by `timeout_seconds` posts that it timed out.
 4. Check the post (no meta-commentary, a format anchor first), post it to
    `output.channel_key`, then commit `state/state.pending.json`.
+
+The collector and the model run are a scheduled lane, like `run-agent.sh`'s
+runs: both carry `EA_RUN_ID=cron-plugin-<name>-<YYYYMMDD-HHMMSS>`. So the
+draft gate refuses the reply drafts only the owner decides
+(`draft_gate.cron_refusal`), with the mail gate on the mail mediator gives
+their reads the scheduled lanes' keep rules (no message or thread kept on
+the machine, `mail_privacy.release_filter`), a close of a core row on the owner's words
+is a proposal he confirms (no message of his is in the run to check them
+against), and a privacy rule or a tier promotion the run stages is never
+applied (it belongs to no chat turn of his). Both also carry
+`EA_PLUGIN_LEDGER`, the ledger access the run's manifest grants (below).
 
 Logs go to `~/.ea-private/logs/plugins/<name>/YYYY-MM-DD.log`.
 `run-plugin.sh --check-schedules` compares every manifest's schedules with
@@ -505,9 +539,25 @@ email is archived) works for plugin rows unchanged, as long as the plugin
 stores `source_message_id`. The source is set once: `ledger.py add` takes
 a source only when it is the running plugin's own tag
 (`plugin:$EA_PLUGIN_NAME`, as the `ea_plugins.ledger` helper passes it),
-and `ledger.py update` never changes one. A close of a plugin's row that
-names no signal is recorded as the plugin's (`plugin_closed`), never as
-the owner's word.
+and `ledger.py update` never changes one. The helper writes its tag after
+any extra field and refuses a `source` of the caller's. A close of a
+plugin's row that names no signal is recorded as the plugin's
+(`plugin_closed`), never as the owner's word.
+
+In a scheduled run the helper holds each call to the ledger access the
+run's manifest grants, which `run-plugin.sh` passes as
+`EA_PLUGIN_LEDGER=read=<all|own|none>,write=<own|none>`
+(`plugin_registry.ledger_scope`): from the owner's lock for a locked
+plugin, from the live `plugin.json` for a v1 plugin never adopted. An
+`add`, `update` or `close` needs `write=own`; a `get`, `list`, `search` or
+`stats` needs a read; `include_main_ea` (`--include-main-ea`) needs
+`read=all`. The model run is refused anything else, and gets the helper's
+Bash grant only when the manifest grants a read or a write. In
+`collect.py`, which is the plugin's own code run as the resident, a call
+outside it is allowed with a warning in the run's log for this release
+(`EA_PLUGIN_LEDGER_MODE=warn`); the next release refuses it there too. A
+caller with no `EA_PLUGIN_LEDGER` (a card executor, an owner verb, a
+shell) is not checked by the helper.
 
 A plugin row keeps any type. A v2 plugin may also declare its types under
 `capabilities.ledger_types`, in the shape of `ledger_types` in
