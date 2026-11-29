@@ -163,6 +163,7 @@ def _off() -> dict:
             "mail": "off", "scheduling": "off", "drafting": "off", "digests": "off",
             "briefings": "off", "audits": "off", "reconcile": "off",
             "voice_examples": "off", "writer_sampling": "off", "work_record": "off",
+            "item_context": "off", "chat_reads": "off",
             "embed_endpoint": "", "embed_model": "",
             "ea_drafting_since": "",
             "qwen_share": 0.5,
@@ -238,6 +239,15 @@ def config() -> dict:
     # The work record (item_work.py): `on` keeps every model call, code's
     # choices and the owner's outcomes in the owner-private store.
     cfg["work_record"] = "on" if raw.get("work_record") == "on" else "off"
+    # The item context shadow (item_context.py): `shadow` compares, in the
+    # local briefing run, the owner's word each item's pack carries with
+    # the live read, and logs codes and hashed keys only.
+    cfg["item_context"] = "shadow" if raw.get("item_context") == "shadow" else "off"
+    # How much of kept mail a chat turn the owner started may read
+    # (item_context.view): `full` any mail at full, the keep list's too
+    # (this owner's choice); `off` each keep level as the mail gate gives a
+    # chat read today.
+    cfg["chat_reads"] = "full" if raw.get("chat_reads") == "full" else "off"
     emb = str(raw.get("embed_endpoint") or "").strip().rstrip("/")
     cfg["embed_endpoint"] = emb if emb.startswith(("http://", "https://")) else ""
     cfg["embed_model"] = str(raw.get("embed_model") or "").strip()
@@ -786,7 +796,13 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             "writer_sampling": ("off", "warm", "hot"),
             # The work record (item_work.py): every model call, code's
             # choices and the owner's outcomes, kept owner-private.
-            "work_record": ("off", "on")}
+            "work_record": ("off", "on"),
+            # The item context shadow (item_context.py), in the local
+            # briefing run: codes and hashed keys only.
+            "item_context": ("off", "shadow"),
+            # A chat turn the owner started reads any mail at full
+            # (item_context.view); `off` keeps each keep level.
+            "chat_reads": ("off", "full")}
 
 
 # The switches the routing table can move (model_routing.py): the task

@@ -22,7 +22,9 @@ run id) and runs each verb as the owner only when the words it quotes are
 the owner's own words in the message that started the turn (owner_said).
 The bot keeps that message as the owner typed it (remember), before any
 line the bot adds to it, so words from a mail, a card or a web page are
-never taken for the owner's. A turn with no typed message (a button, a
+never taken for the owner's (holds() says whether it keeps one for a
+message id: item_context.owner_turn takes that as the proof that a turn
+is a chat turn the owner started). A turn with no typed message (a button, a
 scheduled run, a plugin) has no words, so its records are refused. A
 record of another turn waits for that turn; one older than STALE_S is
 dropped. Each record applied or refused goes to the owner-private log
@@ -128,6 +130,14 @@ def remember(msg_id: str, text: str) -> None:
         _WORDS.move_to_end(str(msg_id))
         while len(_WORDS) > WORDS_CAP:
             _WORDS.popitem(last=False)
+
+
+def holds(msg_id: str) -> bool:
+    """True while the bot keeps the owner's typed message for this id
+    (remember, not yet taken by recall): the turn it starts is a chat turn
+    the owner started (item_context.owner_turn)."""
+    with _WORDS_LOCK:
+        return bool(str(_WORDS.get(str(msg_id or "")) or "").strip())
 
 
 def recall(msg_id: str) -> str | None:

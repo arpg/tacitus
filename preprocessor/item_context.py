@@ -1,0 +1,1008 @@
+#!/usr/bin/env python3
+"""What Tacitus knows about one item, and how much of it a reader may have
+(docs/ARCHITECTURE.md, "Item context: what Tacitus knows about an item").
+
+Owner-side and read-only: it reads the ledger (through ledger.records),
+the item registry, the project store and the keep rules, and writes
+nothing but its own shadow log. No lane reads it yet: each lane still
+gathers, copies and cuts its own item facts. Lanes move onto it one at a
+time, each against the golden pins in tests/test_context_packs.py.
+
+The parts (Part), each with its source, the time its source last changed
+(as_of), the keep level its content needs (keep), whose words it holds
+(provenance), a version hash and its size:
+
+  identity    the key, the rows and conversations it covers, the lead
+              row, the work case, the state and the next step
+              (item_registry)
+  row         the lead row's own facts and text
+  owner_word  the owner's word on the item (owner_word below)
+  thread      the local model's record of the thread, as the row's copy
+              holds it (thread_brief); the record store is not read yet
+  project     the projects the item's rows are linked to
+  people      the sender and the people the record names
+
+The other parts the design names (mail_text, history, work, outcomes,
+calendar, rules, conversation, digest) are not built yet: a Context lists
+them under `missing`, and each part lists what it does not yet cover
+under `gaps`.
+
+The owner's word (owner_word): one definition for every lane. A close of
+any row the item covers under one of WORD_SIGNALS is his word on the
+item: what he said in chat, his click (Handled, No reply needed, the old
+dashboard's Done), a standing rule of his. A newer word on the same row
+replaces the older one there. A reopen of any row of the item (not a
+renewal on new mail) ends every earlier word on the item at once; a
+renewal leaves his word standing. No word ends with age: "no reply" stands
+until the item is reopened. `said` is only text he wrote; `text` is what
+describes the decision (his words, else the rule, else the close's note,
+else the row's last action) and `provenance` says whose words `text` is,
+so code's words for his click or the assistant's last action are never
+labelled his. A decision can carry a follow-up (follow_up: what to ask
+him, from which day) and a source of `chat`; nothing writes one yet.
+
+The keep decision (view): reader class `local` (his own model) and `code`
+see every part whole. A hosted model in a lane that runs on its own (a
+scheduled run, a plugin, the briefing, the reconcile, any turn with no
+typed message of his) gets the fixed line for an item kept on the machine
+(`local`) and each higher level as keep_gate gives it today; his own
+words go at every level. A chat turn the owner started, proven by
+owner_turn() and never by a string a caller passes, reads every part at
+full when the owner-private `chat_reads` setting is `full` (the choice of
+this install's owner: a chat turn he starts may read any of his mail);
+with `chat_reads` `off`, the default for other installs, it reads kept
+mail as the mail gate gives a chat read today (the record's text at
+`local`).
+
+The shadow: with `"item_context": "shadow"` in the private
+remote-llm.json (off by default; `remote_llm.py set item_context shadow`),
+two lanes compare the owner's word their packs carry with owner_word and
+append one line per difference to `<private dir>/item-context/shadow.jsonl`,
+once per lane, code and key a day, codes and hashed keys only: `plan`, the
+local briefing run's candidates (shadow, from remote_briefing.run), and
+`thread_state`, the rows the web chat's thread-state call is given
+(thread_state_shadow, from web_thread_state.ledger_rows, at most every
+five minutes).
+
+  copy_missing  the live read finds his word; the pack carries none
+  copy_only     the pack carries a word; the live read finds none
+  differs       both, and they differ (`what`: decisions, provenance, both)
+
+    item_context.py audit-copies [--json]   copies on open rows against the live read
+    item_context.py report [--days 7] [--json]   the shadow's counts by lane and code
+    item_context.py show --key K --purpose P --reader R [--json]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, TypedDict
+
+try:
+    from . import closure as _closure
+    from . import item_registry as _reg
+    from . import keep_gate as _keep
+    from . import ledger as _led
+    from . import owner_trust as _ot
+    from . import privacy_rules as _pr
+except ImportError:  # run from preprocessor/
+    import closure as _closure
+    import item_registry as _reg
+    import keep_gate as _keep
+    import ledger as _led
+    import owner_trust as _ot
+    import privacy_rules as _pr
+
+PART_NAMES = ("identity", "row", "owner_word", "thread", "mail_text", "history", "work", "outcomes",
+              "people", "project", "calendar", "rules", "conversation", "digest")
+BUILT = ("identity", "row", "owner_word", "thread", "project", "people")
+SOURCES = ("registry", "ledger", "ledger_events", "mail_records", "drafts", "cases", "people", "style",
+           "project_store", "preferences", "briefing", "item_work", "webchat")
+PROVENANCES = ("owner", "mail", "assistant", "code")
+KEEPS = ("none",) + tuple(_pr.LEVELS)
+READERS = ("local", "hosted", "code", "screen")
+VIEWS = ("full", "summary", "facts", "fixed line", "none")
+# Where a decision of his comes from: a close in the ledger, or (once the
+# chat capture exists) his words in a chat turn that named one item.
+WORD_SOURCES = ("ledger", "chat")
+# The close signals that carry the owner's word on an item: what he said
+# in chat, his click (Handled, No reply needed), a standing rule of his,
+# and the old dashboard's Done. The ledger's OWNER_SIGNALS and the
+# pre-send review's own set, in one.
+WORD_SIGNALS = tuple(dict.fromkeys(_led.OWNER_SIGNALS + ("user_dashboard",)))
+# The clicks whose close note is code's words for his act.
+CLICK_SIGNALS = ("user_handled", "user_dashboard")
+# The fixed words an owner process passes as `--user-said` for a tap
+# (web_thread_state's Done, item_feedback, project_dashboard): his act,
+# code's words.
+TAP_WORDS = re.compile(r"^(?:marked done (?:in|from) the [\w -]+|closed from the dashboard"
+                       r"|not my obligation, from the [\w -]+)$", re.I)
+WORD_TEXT_CHARS = 300
+# The purposes the lanes will name, and whether a chat turn the owner
+# started can be one (a turn he typed; owner_turn proves it).
+PURPOSES = {
+    "plan": {"reader": "local", "turn": False}, "reply_queue": {"reader": "local", "turn": False},
+    "review": {"reader": "hosted", "turn": False}, "deeper": {"reader": "local", "turn": False},
+    "deeper_batch": {"reader": "hosted", "turn": False},
+    "draft_brief": {"reader": "local", "turn": False},
+    "chat_item": {"reader": "hosted", "turn": True}, "home_note": {"reader": "hosted", "turn": True},
+    "handoff": {"reader": "hosted", "turn": False}, "reconcile": {"reader": "hosted", "turn": False},
+    "audit": {"reader": "hosted", "turn": False}, "scheduling": {"reader": "local", "turn": False},
+    "backstop": {"reader": "hosted", "turn": False}, "case": {"reader": "local", "turn": False},
+    "thread_state": {"reader": "hosted", "turn": False}, "intake": {"reader": "local", "turn": False},
+    "screen_item": {"reader": "screen", "turn": False}, "screen_line": {"reader": "screen", "turn": False},
+}
+# A row's facts that need no level: what it is and its dates.
+ROW_FACTS = ("id", "type", "status", "closes_on", "deadline", "follow_up_after", "snooze_until",
+             "date_identified", "closed_at")
+# The thread record's facts a `facts` view keeps (mail_privacy.RECORD_FACT_FIELDS,
+# with the record's dates and headers).
+THREAD_FACTS = ("conversation_id", "subject", "latest", "last_inbound", "state", "needs_reply",
+                "response_mode", "deadline", "scheduling", "offered_times", "kept_level")
+SHADOW_DIR = "item-context"
+SHADOW_FILE = "shadow.jsonl"
+SHADOW_CODES = ("copy_missing", "copy_only", "differs")
+SHADOW_LINE_KEYS = ("day", "at", "lane", "code", "key", "what")
+SHADOW_TAIL_BYTES = 256 * 1024
+# The newest decisions a copy holds (ledger.OWNER_SAID_MAX): a comparison
+# with a copy looks at as many.
+COPY_MAX = _led.OWNER_SAID_MAX
+_COPY_LINE = re.compile(r'(?:On (\w{3}) (\d{1,2})|Earlier) the user said: "')
+_O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+
+# One module under either name, so an OwnerTurn made through one import is
+# the one view() checks through the other.
+sys.modules.setdefault("item_context", sys.modules[__name__])
+sys.modules.setdefault("preprocessor.item_context", sys.modules[__name__])
+
+
+class Decision(TypedDict):
+    """One word of the owner's on an item. `said` is his own words only
+    (provenance owner), '' otherwise; `text` describes the decision in
+    whoever's words `provenance` names."""
+    row: str
+    conversation_id: str
+    ts: str
+    at: str
+    signal: str
+    said: str
+    text: str
+    provenance: str
+    no_reply: bool
+    source: str
+    follow_up: dict | None
+
+
+@dataclass(frozen=True)
+class Part:
+    name: str
+    source: str
+    as_of: str
+    keep: str
+    provenance: str
+    data: Any
+    version: str
+    chars: int
+    gaps: tuple = ()
+
+
+@dataclass(frozen=True)
+class Context:
+    key: str
+    rows: tuple
+    conv: tuple
+    case: str
+    level: str
+    purpose: str
+    reader: str
+    parts: dict
+    packed: dict
+    views: dict
+    chars: int
+    missing: tuple = ()
+
+
+_SEAL = object()
+
+
+@dataclass(frozen=True)
+class OwnerTurn:
+    """The proof that a turn is a chat turn the owner started: only
+    owner_turn() makes one that view() accepts."""
+    msg_id: str
+    run_id: str
+    reads: str
+    seal: object = field(default=None, repr=False, compare=False)
+
+
+def _canon(data) -> str:
+    return json.dumps(data, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def make_part(name: str, source: str, data, *, as_of: str = "", keep: str = "none",
+              provenance: str = "code", gaps=()) -> Part:
+    """A Part with its version (sha256 of its canonical data, 16 hex) and size."""
+    if name not in PART_NAMES:
+        raise ValueError(f"no part {name!r}")
+    if source not in SOURCES or keep not in KEEPS or provenance not in PROVENANCES:
+        raise ValueError(f"part {name}: source {source!r}, keep {keep!r}, provenance {provenance!r}")
+    text = _canon(data)
+    return Part(name, source, str(as_of or ""), keep, provenance, data,
+                hashlib.sha256(text.encode()).hexdigest()[:16], len(text), tuple(gaps))
+
+
+# ── the owner's word ─────────────────────────────────────────────────
+
+def follow_up(ask: str, after: str) -> dict:
+    """A decision's follow-up: what to ask him, and the day from which to
+    ask it (YYYY-MM-DD). "I will call her" means no reply by mail and a
+    later "Did you call her?"."""
+    ask = " ".join(str(ask or "").split())
+    if not ask:
+        raise ValueError("a follow-up needs what to ask")
+    date.fromisoformat(str(after or ""))
+    return {"ask": ask[:WORD_TEXT_CHARS], "after": str(after)}
+
+
+def decision(*, row: str, conversation_id: str, ts: str, signal: str, text: str, provenance: str,
+             no_reply: bool, source: str = "ledger", follow_up: dict | None = None) -> Decision:
+    """One Decision, checked: `said` is `text` only when the words are his."""
+    if source not in WORD_SOURCES:
+        raise ValueError(f"a word's source is one of {WORD_SOURCES}, not {source!r}")
+    if provenance not in PROVENANCES:
+        raise ValueError(f"no provenance {provenance!r}")
+    if follow_up is not None and (not isinstance(follow_up, dict) or set(follow_up) != {"ask", "after"}):
+        raise ValueError("a follow-up is {ask, after}")
+    text = " ".join(str(text or "").split())[:WORD_TEXT_CHARS]
+    return {"row": str(row), "conversation_id": str(conversation_id or ""), "ts": str(ts or ""),
+            "at": str(ts or "")[:10], "signal": str(signal or ""),
+            "said": text if provenance == "owner" else "", "text": text, "provenance": provenance,
+            "no_reply": bool(no_reply), "source": source, "follow_up": follow_up}
+
+
+def _evidence(e: dict) -> dict:
+    try:
+        ev = json.loads(e.get("evidence") or "{}")
+    except (TypeError, ValueError):
+        ev = {}
+    return ev if isinstance(ev, dict) else {}
+
+
+def _decision(e: dict, row: dict) -> Decision:
+    """The decision one close event records: his quote first."""
+    ev = _evidence(e)
+    quote = " ".join(str(ev.get("quote") or "").split())
+    rule = " ".join(str(ev.get("rule") or "").split())
+    note = " ".join(str(e.get("note") or "").split())
+    if quote:
+        text, prov = quote, ("code" if TAP_WORDS.match(quote) else "owner")
+    elif rule:
+        text, prov = rule, "assistant"
+    elif note:
+        text, prov = note, ("code" if e.get("signal") in CLICK_SIGNALS else "assistant")
+    else:
+        text, prov = str(row.get("last_action") or ""), "assistant"
+    return decision(row=e["entry_id"], conversation_id=str(row.get("conversation_id") or ""),
+                    ts=str(e.get("ts") or ""), signal=str(e.get("signal") or ""), text=text,
+                    provenance=prov, no_reply=_led.says_no_reply(f"{quote or rule} {note}"))
+
+
+def _words(events: list[dict], rows: dict) -> list[Decision]:
+    """The decisions standing after the item's events (oldest first)."""
+    standing: dict[str, Decision] = {}
+    for e in events:
+        kind = e.get("kind")
+        if kind in ("reopen", "renew"):
+            if not _closure.is_renewal(kind, e.get("actor") or ""):
+                standing.clear()
+            continue
+        if kind == "close" and e.get("signal") in WORD_SIGNALS and e.get("entry_id") in rows:
+            standing[e["entry_id"]] = _decision(e, rows[e["entry_id"]])
+    return sorted(standing.values(), key=lambda d: (d["ts"], d["row"]), reverse=True)
+
+
+def _open_read():
+    return _led.guarded_connect(_led.DB_PATH, read_only=True)
+
+
+def live_snap(*, conn=None, today: date | None = None) -> _reg.Snap:
+    """The registry's snapshot from the live stores, read-only: the open
+    core rows, the open work cases and the merges. A part that cannot be
+    read is left empty."""
+    own = conn is None
+    conn = conn or _open_read()
+    rows: dict = {}
+    merges: dict = {}
+    try:
+        cur = conn.cursor()
+        cur.row_factory = sqlite3.Row
+        for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed')"):
+            d = _led._row_to_dict(r)
+            if _led.is_core_row(d):
+                rows[str(d["id"])] = d
+        factory, conn.row_factory = conn.row_factory, sqlite3.Row
+        try:
+            try:
+                from . import project_store as _ps
+            except ImportError:
+                import project_store as _ps
+            merges = {str(k): str(v) for k, v in (_ps.merged_into(conn) or {}).items()}
+        except Exception:
+            merges = {}
+        finally:
+            conn.row_factory = factory
+    finally:
+        if own:
+            conn.close()
+    try:
+        try:
+            from . import case_surface as _cs
+        except ImportError:
+            import case_surface as _cs
+        cases = _cs.load_cases()
+    except Exception:
+        cases = []
+    return _reg.Snap(today=today or date.today(), now=time.time(), rows=rows, cases=list(cases or []),
+                     merges=merges)
+
+
+def _read(keys: list[str], *, as_of: str, snap, conn) -> tuple[dict, dict, dict]:
+    """(members, rows by id, events): one registry pass and one ledger read
+    for every key."""
+    mem = _reg.members(keys, snap)
+    ids = sorted({i for got, _c in mem.values() for i in got})
+    convs = sorted({c for _i, cs in mem.values() for c in cs})
+    rec = _led.records(ids, convs, conn=conn, as_of=as_of, naming=False)
+    rows = {str(r["id"]): r for rs in rec["by_conv"].values() for r in rs}
+    rows.update({str(k): v for k, v in rec["rows"].items()})
+    return mem, rows, rec["events"]
+
+
+def owner_word(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[str, list[Decision]]:
+    """{key: [Decision, newest first]} for each item key: the owner's word
+    on every row and thread the key covers (item_registry.members), as it
+    stood at `as_of` (now when None). Raises when the ledger cannot be
+    read: an unread word is not the same as no word."""
+    keys = [str(k) for k in dict.fromkeys(keys or ()) if k]
+    if not keys:
+        return {}
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        mem, rows, events = _read(keys, as_of=as_of or "", snap=snap, conn=conn)
+    finally:
+        if own:
+            conn.close()
+    out: dict[str, list[Decision]] = {}
+    for key in keys:
+        ids, convs = mem.get(key, (set(), set()))
+        member = {rid: r for rid, r in rows.items() if _led.is_core_row(r)
+                  and (rid in ids or (r.get("conversation_id") or "") in convs)}
+        evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
+        out[key] = _words(evs, member)
+    return out
+
+
+def _word_part(decisions: list[Decision]) -> Part:
+    provs = {d["provenance"] for d in decisions}
+    mixed = provs - {"owner"}
+    prov = "owner" if not mixed else ("assistant" if "assistant" in mixed else "code")
+    return make_part("owner_word", "ledger_events", list(decisions),
+                     as_of=max((d["ts"] for d in decisions), default=""),
+                     keep="none" if not mixed else "summary", provenance=prov,
+                     gaps=("words said in chat without a close are not read yet",))
+
+
+# ── the keep decision ────────────────────────────────────────────────
+
+def owner_turn(msg_id: str, run_id: str = "") -> OwnerTurn | None:
+    """The proof that this turn is a chat turn the owner started: this is
+    an owner process (the bot) and it keeps his typed message for
+    `msg_id` (owner_staged.remember, before any line the bot adds). It
+    carries the owner's `chat_reads` setting. None for a turn with no
+    typed message (a button, a scheduled run, a plugin), in any other
+    process, or when a check fails."""
+    try:
+        if not msg_id or not _ot.is_owner_process():
+            return None
+        try:
+            from . import owner_staged as _os
+        except ImportError:
+            import owner_staged as _os
+        if not _os.holds(msg_id):
+            return None
+        try:
+            from . import remote_llm as _rl
+        except ImportError:
+            import remote_llm as _rl
+        reads = "full" if _rl.config().get("chat_reads") == "full" else "off"
+    except Exception:
+        return None
+    return OwnerTurn(str(msg_id), str(run_id or ""), reads, _SEAL)
+
+
+def proven(turn) -> bool:
+    return isinstance(turn, OwnerTurn) and turn.seal is _SEAL
+
+
+def view(part: Part, level: str, reader: str, purpose: str, *, turn: OwnerTurn | None = None) -> str:
+    """How much of `part` this reader gets for this purpose (VIEWS): the
+    one keep decision. `level` is the item's keep level (keep_gate); an
+    unknown level reads `local`. `turn` is owner_turn()'s proof; without
+    it a hosted reader gets the view of a lane that runs on its own."""
+    if reader not in READERS or purpose not in PURPOSES:
+        return "none"
+    if reader in ("local", "code"):
+        return "full"
+    level = level if level in _pr.LEVELS else "local"
+    if reader == "screen":
+        if part.name == "mail_text":
+            return "none"
+        if part.keep == "none" or part.provenance == "owner":
+            return "full"
+        return "fixed line" if _keep.kept(level) else "summary"
+    started = proven(turn) and PURPOSES[purpose]["turn"]
+    if started and turn.reads == "full":
+        return "full"
+    if started and level == "local":
+        level = "summary"   # the mail gate's chat read of kept mail: the record's text
+    if part.name == "mail_text":
+        return "full" if level == "full" and (started or purpose == "draft_brief") else "none"
+    if part.keep == "none" or part.provenance == "owner":
+        return "full"
+    if level == "local":
+        return "fixed line"
+    if _keep.kept(level):
+        return "facts"
+    return "full" if level == "full" else "summary"
+
+
+def apply_view(part: Part, v: str):
+    """The part's data as view `v` lets it go; None for `none`."""
+    if v == "none":
+        return None
+    if v in ("full", "summary") or part.name == "identity":
+        return part.data
+    d = part.data
+    if part.name == "row":
+        return {k: d[k] for k in ROW_FACTS if d.get(k)}
+    if part.name == "owner_word":
+        return [{k: x for k, x in w.items() if k != "text" or w["provenance"] == "owner"} for w in d]
+    if part.name == "thread":
+        return {k: d[k] for k in THREAD_FACTS if d.get(k) not in (None, "", [])} if v == "facts" else {}
+    if part.name == "people":
+        return {"from": d.get("from")} if v == "facts" and d.get("from") else {}
+    if part.name == "project":
+        return {"projects": list(d.get("projects") or [])}
+    return {}
+
+
+# ── the parts ────────────────────────────────────────────────────────
+
+def _meta(row: dict) -> dict:
+    raw = row.get("metadata")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        m = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return m if isinstance(m, dict) else {}
+
+
+def _merged(row: dict) -> dict:
+    out = {k: v for k, v in row.items() if k != "metadata"}
+    for k, v in _meta(row).items():
+        out.setdefault(k, v)
+    return out
+
+
+def _projects(ids, conn) -> list[str]:
+    ids = sorted({i for i in ids if i})
+    if not ids:
+        return []
+    cur = conn.cursor()
+    try:
+        q = ",".join("?" * len(ids))
+        return sorted({r[0] for r in cur.execute(
+            f"SELECT p.name FROM project_ledger l JOIN projects p ON p.id = l.project_id "
+            f"WHERE l.ledger_id IN ({q})", ids)})
+    except sqlite3.Error:
+        return []
+
+
+def _key_of(thing, snap) -> str:
+    if isinstance(thing, str) and thing.partition(":")[0] in ("case", "conv", "row") and ":" in thing:
+        return thing
+    if isinstance(thing, tuple) and len(thing) == 2:
+        return _reg.resolve(str(thing[0]), thing[1], snap)
+    if isinstance(thing, dict):
+        return _reg.resolve("view", thing, snap)
+    raise ValueError("an item is a key (case:, conv:, row:), a (kind, value) the registry "
+                     "resolves, or a view item")
+
+
+def _parts_of(key: str, names, *, as_of: str, snap, conn, built: dict, mem, rows, events) -> dict:
+    ids, convs = mem.get(key, (set(), set()))
+    member = {rid: r for rid, r in rows.items() if _led.is_core_row(r)
+              and (rid in ids or (r.get("conversation_id") or "") in convs)}
+    item = built.get(key)
+    lead = item.lead if item is not None and item.lead else ""
+    if not lead and member:
+        lead = sorted(member, key=lambda rid: (str(member[rid].get("status")) in _reg.CLOSED_STATUSES,
+                                               str(member[rid].get("created_at") or ""), rid))[0]
+    lead_row = _merged(member[lead]) if lead in member else {}
+    out: dict[str, Part] = {}
+    want = set(names or BUILT)
+    if "identity" in want:
+        data = {"key": key, "rows": sorted(member), "lead": lead, "conversations": sorted(convs),
+                "case": key[5:] if key.startswith("case:") else "",
+                "state": _reg.state(item, snap.today) if item is not None else "",
+                "next_step": _reg.next_step(item, snap.today) if item is not None else ""}
+        out["identity"] = make_part("identity", "registry", data, keep="none", provenance="code",
+                                    gaps=() if item is not None else
+                                    ("the item has no open row or case: no state",))
+    if "row" in want:
+        data = {k: lead_row.get(k) for k in ROW_FACTS + ("description", "notes", "last_action")
+                if lead_row.get(k) not in (None, "")}
+        out["row"] = make_part("row", "ledger", data, as_of=str(lead_row.get("updated_at") or ""),
+                               keep="summary", provenance="assistant",
+                               gaps=("its notes can carry a copy of the owner's word "
+                                     "(carry_owner_decisions) until the copies stop",))
+    if "owner_word" in want:
+        evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
+        out["owner_word"] = _word_part(_words(evs, member))
+    brief = next((b for b in (lead_row.get("thread_brief"),
+                              *(_meta(r).get("thread_brief") for r in member.values()))
+                  if isinstance(b, dict) and b), {})
+    if "thread" in want:
+        out["thread"] = make_part("thread", "ledger", brief, as_of=str(brief.get("latest") or ""),
+                                  keep="summary", provenance="mail",
+                                  gaps=("the row's copy of the local model's record (thread_brief), "
+                                        "not the record store",))
+    if "project" in want:
+        out["project"] = make_part("project", "project_store", {"projects": _projects(member, conn)},
+                                   keep="none", provenance="assistant",
+                                   gaps=("explicit links only: the owner's move and a text match "
+                                         "are not read",))
+    if "people" in want:
+        sender = " ".join(f"{lead_row.get('from_name') or ''} <{lead_row.get('from_email') or ''}>"
+                          .split()) if lead_row.get("from_email") else ""
+        people = [{"name": p.get("name") or "", "role": p.get("role") or ""}
+                  for p in brief.get("people") or [] if isinstance(p, dict)]
+        out["people"] = make_part("people", "ledger", {"from": sender, "people": people},
+                                  as_of=str(lead_row.get("updated_at") or ""), keep="facts",
+                                  provenance="mail",
+                                  gaps=("no role in the item, VIP, keep-list membership or tone line",))
+    return out
+
+
+def parts(key: str, names=(), *, as_of: str = "", snap=None, conn=None) -> dict[str, Part]:
+    """The raw parts of one item key (BUILT, or those named), for a code
+    reader: no view applied."""
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        mem, rows, events = _read([key], as_of=as_of, snap=snap, conn=conn)
+        built = {it.key: it for it in _reg.build(snap)}
+        return _parts_of(key, names, as_of=as_of, snap=snap, conn=conn, built=built, mem=mem,
+                         rows=rows, events=events)
+    finally:
+        if own:
+            conn.close()
+
+
+def _level(rows: list[dict], key: str, records) -> str:
+    pool = [_merged(r) for r in rows]
+    if not pool and key.startswith("conv:"):
+        pool = [{"conversation_id": key[5:]}]
+    if not pool:
+        return "full"
+    return _keep.stricter(*_keep.levels(pool, key=lambda i: str(id(i)), records=records).values())
+
+
+def for_items(things, *, purpose: str, reader: str, as_of: str = "", turn: OwnerTurn | None = None,
+              snap=None, conn=None, records=None) -> list[Context]:
+    """One Context per item: its parts, its keep level (keep_gate, the
+    strictest of its rows, failing closed), each part's view for this
+    reader and purpose, and what goes (`packed`). One registry pass and
+    one ledger read for the batch. `records` as keep_gate.levels takes it."""
+    if purpose not in PURPOSES or reader not in READERS:
+        raise ValueError(f"purpose {purpose!r} or reader {reader!r} unknown")
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keys = [_key_of(t, snap) for t in things]
+        mem, rows, events = _read([k for k in keys if k], as_of=as_of, snap=snap, conn=conn)
+        built = {it.key: it for it in _reg.build(snap)}
+        out = []
+        for key in keys:
+            if not key:
+                raise ValueError("an item resolved to no key, or to several")
+            ps = _parts_of(key, (), as_of=as_of, snap=snap, conn=conn, built=built, mem=mem,
+                           rows=rows, events=events)
+            ids = ps["identity"].data["rows"]
+            level = _level([rows[i] for i in ids if i in rows], key, records)
+            views = {n: view(p, level, reader, purpose, turn=turn) for n, p in ps.items()}
+            packed = {n: apply_view(p, views[n]) for n, p in ps.items() if views[n] != "none"}
+            if "fixed line" in views.values():
+                brief = ps["thread"].data
+                packed["line"] = _keep.kept_line(level, day=str(brief.get("last_inbound") or "")[:10],
+                                                 who=str(ps["people"].data.get("from") or ""),
+                                                 subject=str(brief.get("subject") or ""))
+            out.append(Context(key=key, rows=tuple(ids), conv=tuple(ps["identity"].data["conversations"]),
+                               case=ps["identity"].data["case"], level=level, purpose=purpose,
+                               reader=reader, parts=ps, packed=packed, views=views,
+                               chars=len(_canon(packed)),
+                               missing=tuple(n for n in PART_NAMES if n not in ps)))
+        return out
+    finally:
+        if own:
+            conn.close()
+
+
+def for_item(thing, *, purpose: str, reader: str, as_of: str = "", turn: OwnerTurn | None = None,
+             snap=None, conn=None, records=None) -> Context:
+    """for_items for one item."""
+    return for_items([thing], purpose=purpose, reader=reader, as_of=as_of, turn=turn, snap=snap,
+                     conn=conn, records=records)[0]
+
+
+def manifest(contexts: Iterable[Context]) -> list[dict]:
+    """What a call received, part by part (the work record keeps it)."""
+    return [{"key": c.key, "level": c.level, "purpose": c.purpose, "reader": c.reader,
+             "parts": [{"name": n, "version": p.version, "as_of": p.as_of, "view": c.views[n],
+                        "chars": p.chars} for n, p in c.parts.items()]} for c in contexts]
+
+
+# ── copies against the live read ─────────────────────────────────────
+
+def hashed_key(key: str) -> str:
+    """A key as the logs write it: its kind and the first 12 hex
+    characters of the sha1 of its value."""
+    kind, _, value = str(key).partition(":")
+    return f"{kind or 'key'}:#{hashlib.sha1(value.encode()).hexdigest()[:12]}"
+
+
+def _tuples(decisions) -> set:
+    return {(str(d.get("row") or ""), str(d.get("at") or "")[:10], str(d.get("signal") or ""),
+             bool(d.get("no_reply"))) for d in decisions if isinstance(d, dict)}
+
+
+def compare(pack, live: list[Decision]) -> tuple[str, str]:
+    """(code, what) for the owner's word a pack or a copy carries against
+    the live read: ('', '') when they agree. A pack says every `said` it
+    carries is his; a live decision whose text is not his words differs
+    on provenance."""
+    pack = [d for d in pack or () if isinstance(d, dict)]
+    if live and not pack:
+        return "copy_missing", ""
+    if pack and not live:
+        return "copy_only", ""
+    if not pack:
+        return "", ""
+    newest = live[:COPY_MAX]
+    dec = _tuples(pack) != _tuples(newest)
+    claimed = {(str(d.get("row") or ""), str(d.get("at") or "")[:10]) for d in pack if d.get("said")}
+    prov = any((d["row"], d["at"]) in claimed and d["provenance"] != "owner" for d in newest)
+    if dec and prov:
+        return "differs", "both"
+    if dec or prov:
+        return "differs", "decisions" if dec else "provenance"
+    return "", ""
+
+
+def _copy_line_day(notes: str) -> str | None:
+    """The day ('Mon D') of a copied line in a row's notes, '' for
+    'Earlier', None when the notes carry none."""
+    m = _COPY_LINE.search(notes or "")
+    if not m:
+        return None
+    return f"{m.group(1)} {int(m.group(2))}" if m.group(1) else ""
+
+
+def audit_copies(*, conn=None, snap=None) -> dict:
+    """Each open row's copy of the owner's word (metadata `owner_said`, the
+    line in its notes) against owner_word on its item: (a) the live read
+    finds his word and the row has no copy, (b) the copy exists and the
+    live read finds nothing, (c) both, and their decisions differ.
+    `said_not_his` counts the copies that give words that are not his as
+    his. Counts and hashed keys only."""
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        rows = dict(snap.rows)
+        keys = {rid: _reg.resolve("row", r, snap) for rid, r in rows.items()}
+        live = owner_word(set(keys.values()) - {""}, snap=snap, conn=conn)
+    finally:
+        if own:
+            conn.close()
+    classes = {"a": [], "b": [], "c": []}
+    with_copy = with_word = notes_only = not_his = 0
+    for rid in sorted(rows):
+        r, key = rows[rid], keys[rid]
+        word = live.get(key) or []
+        meta = [d for d in r.get("owner_said") or [] if isinstance(d, dict)]
+        day = _copy_line_day(str(r.get("notes") or ""))
+        has_copy = bool(meta) or day is not None
+        with_copy += has_copy
+        with_word += bool(word)
+        notes_only += bool(day is not None and not meta)
+        if meta and compare(meta, word)[1] in ("provenance", "both"):
+            not_his += 1
+        cls = ""
+        if word and not has_copy:
+            cls = "a"
+        elif has_copy and not word:
+            cls = "b"
+        elif word and meta:
+            cls = "c" if _tuples(meta) != _tuples(word[:COPY_MAX]) else ""
+        elif word:
+            newest = word[0]["at"]
+            try:
+                d = date.fromisoformat(newest)
+                cls = "c" if day != f"{d:%b} {d.day}" else ""
+            except ValueError:
+                cls = "c"
+        if cls:
+            classes[cls].append({"row": hashed_key(f"row:{rid}"), "item": hashed_key(key or f"row:{rid}")})
+    return {"open_rows": len(rows), "with_copy": with_copy, "with_word": with_word,
+            "notes_only": notes_only, "said_not_his": not_his,
+            "classes": {k: {"count": len(v), "keys": v} for k, v in classes.items()}}
+
+
+# ── the shadow in the local briefing run ─────────────────────────────
+
+def shadow_on(cfg: dict | None = None) -> bool:
+    """The switch: `"item_context": "shadow"` in the private remote-llm.json,
+    read in an owner process only."""
+    try:
+        if cfg is None:
+            try:
+                from . import remote_llm as _rl
+            except ImportError:
+                import remote_llm as _rl
+            cfg = _rl.config()
+        return (cfg or {}).get("item_context") == "shadow"
+    except Exception:
+        return False
+
+
+def shadow_path() -> Path | None:
+    """The shadow log in the owner-private directory; None in a process
+    that is not the owner's, which writes nothing."""
+    if not _ot.is_owner_process():
+        return None
+    return _ot.private_dir() / SHADOW_DIR / SHADOW_FILE
+
+
+def _logged_today(path: Path, day: str) -> set:
+    """The (lane, code, key) triples the log's end holds for `day`."""
+    seen: set = set()
+    try:
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | _O_CLOEXEC)
+    except OSError:
+        return seen
+    try:
+        size = os.fstat(fd).st_size
+        os.lseek(fd, max(0, size - SHADOW_TAIL_BYTES), os.SEEK_SET)
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    for line in b"".join(chunks).decode("utf-8", "replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("day") == day:
+            seen.add((str(rec.get("lane")), str(rec.get("code")), str(rec.get("key"))))
+    return seen
+
+
+def _append(found: list[dict], path: Path, day: str) -> list[dict]:
+    """Append each line not logged today (codes and hashed keys only)."""
+    seen = _logged_today(path, day)
+    lines, pairs = [], set()
+    for rec in found:
+        pair = (rec["lane"], rec["code"], rec["key"])
+        if pair in seen or pair in pairs:
+            continue
+        pairs.add(pair)
+        lines.append({k: rec[k] for k in SHADOW_LINE_KEYS if k in rec})
+    if not lines:
+        return []
+    d = Path(path).parent
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _ot.check_owner_dir(d)
+    fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | _O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(rec, sort_keys=True) + "\n" for rec in lines))
+    return lines
+
+
+def _line(lane: str, code: str, key: str, now: datetime, what: str = "") -> dict:
+    rec = {"day": now.astimezone().date().isoformat(), "at": int(now.timestamp()), "lane": lane,
+           "code": code, "key": hashed_key(key)}
+    if what:
+        rec["what"] = what
+    return rec
+
+
+def _cand_key(c: dict, snap) -> str:
+    if c.get("case"):
+        return _reg.key_of(case=str(c["case"]))
+    if c.get("ledger_id") or c.get("conversation_id"):
+        return _reg.resolve("view", c, snap)
+    return ""
+
+
+def shadow(cands: dict, *, now: datetime | None = None, path: Path | None = None, conn=None,
+           snap=None) -> list[dict]:
+    """The local briefing run's items (lane `plan`): the owner's word each
+    candidate carries (`owner_said`, what the plan, the review and the
+    rails read) against owner_word on its item. Appends each difference
+    not logged today; returns the lines written."""
+    path = path if path is not None else shadow_path()
+    if path is None:
+        return []
+    now = now or datetime.now(timezone.utc)
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keyed = [(_cand_key(c, snap), c) for c in cands.values() if isinstance(c, dict)]
+        live = owner_word({k for k, _c in keyed if k}, snap=snap, conn=conn)
+    finally:
+        if own:
+            conn.close()
+    found = []
+    for key, c in keyed:
+        if key:
+            code, what = compare(c.get("owner_said"), live.get(key) or [])
+            if code:
+                found.append(_line("plan", code, key, now, what))
+    return _append(found, path, found[0]["day"]) if found else []
+
+
+def thread_state_shadow(rows: list[dict], *, now: datetime | None = None, path: Path | None = None,
+                        conn=None, snap=None) -> list[dict]:
+    """What the web chat's thread-state call is given about items (lane
+    `thread_state`: web_thread_state.ledger_rows, each linked row's type,
+    status, deadline and last action) against owner_word on each item the
+    rows belong to. It never carries his quote or the no-reply mark: an
+    item with his word whose rows show no closed row of that word is
+    `copy_missing`; one that shows only such a row's last action (its
+    close note, in code's or the assistant's words) `differs` on
+    provenance. Appends each difference not logged today."""
+    path = path if path is not None else shadow_path()
+    if path is None or not rows:
+        return []
+    now = now or datetime.now(timezone.utc)
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keyed = [(_reg.resolve("view", {"ledger_id": r.get("id"), "conversation_id": r.get("conversation_id")},
+                               snap), r) for r in rows if isinstance(r, dict) and r.get("id")]
+        live = owner_word({k for k, _r in keyed if k}, snap=snap, conn=conn)
+    finally:
+        if own:
+            conn.close()
+    shown: dict[str, set] = {}
+    for key, r in keyed:
+        if key and str(r.get("status")) in ("completed", "closed", "done") and r.get("last_action"):
+            shown.setdefault(key, set()).add(str(r["id"]))
+    found = []
+    for key in sorted({k for k, _r in keyed if k}):
+        words = live.get(key) or []
+        if not words:
+            continue
+        traced = {d["row"] for d in words} & shown.get(key, set())
+        found.append(_line("thread_state", "differs" if traced else "copy_missing", key, now,
+                           "provenance" if traced else ""))
+    return _append(found, path, found[0]["day"]) if found else []
+
+
+def _today() -> date:
+    return date.today()
+
+
+def report(days: int, *, today: date, path: Path | None = None) -> dict:
+    """The shadow's counts over the last `days` days: {"days", "lines",
+    "by": {lane: {code: count}}, "keys": distinct hashed keys}."""
+    path = path if path is not None else shadow_path()
+    since = date.fromordinal(today.toordinal() - max(int(days), 1) + 1).isoformat()
+    by: dict[str, dict[str, int]] = {}
+    keys: set = set()
+    lines = 0
+    try:
+        text = Path(path).read_text(encoding="utf-8") if path is not None else ""
+    except OSError:
+        text = ""
+    for line in text.splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or str(rec.get("day") or "") < since:
+            continue
+        lines += 1
+        lane = by.setdefault(str(rec.get("lane") or "plan"), {})
+        code = str(rec.get("code") or "") + (f":{rec['what']}" if rec.get("what") else "")
+        lane[code] = lane.get(code, 0) + 1
+        keys.add(str(rec.get("key") or ""))
+    return {"days": int(days), "lines": lines, "by": by, "keys": len(keys - {""})}
+
+
+# ── the owner's command line ─────────────────────────────────────────
+
+def _refuse() -> int:
+    print("item_context.py reads the owner's own stores: run it as the owner.", file=sys.stderr)
+    return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="What Tacitus knows about an item (read-only, owner only).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("audit-copies", help="each open row's copy of the owner's word against the live read")
+    a.add_argument("--json", action="store_true")
+    r = sub.add_parser("report", help="the shadow's counts by lane and code")
+    r.add_argument("--days", type=int, default=7)
+    r.add_argument("--json", action="store_true")
+    s = sub.add_parser("show", help="one item's parts, views and packed form")
+    s.add_argument("--key", required=True)
+    s.add_argument("--purpose", required=True, choices=sorted(PURPOSES))
+    s.add_argument("--reader", required=True, choices=READERS)
+    s.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    if not _ot.is_owner_process():
+        return _refuse()
+    if args.cmd == "audit-copies":
+        rep = audit_copies()
+        if args.json:
+            print(json.dumps(rep, indent=2, sort_keys=True))
+        else:
+            print(f"open rows {rep['open_rows']}: {rep['with_copy']} carry a copy, "
+                  f"{rep['with_word']} have his word live ({rep['notes_only']} copies in notes only, "
+                  f"{rep['said_not_his']} giving words that are not his as his)")
+            for k, label in (("a", "his word live, no copy"), ("b", "a copy, no word live"),
+                             ("c", "both, and they differ")):
+                print(f"  ({k}) {label}: {rep['classes'][k]['count']}")
+        return 0
+    if args.cmd == "report":
+        rep = report(args.days, today=_today())
+        if args.json:
+            print(json.dumps(rep, indent=2, sort_keys=True))
+        else:
+            print(f"the last {rep['days']} days: {rep['lines']} lines over {rep['keys']} items")
+            for lane, codes in sorted(rep["by"].items()):
+                print(f"  {lane}: " + ", ".join(f"{c} {n}" for c, n in sorted(codes.items())))
+        return 0
+    ctx = for_item(args.key, purpose=args.purpose, reader=args.reader)
+    out = {"manifest": manifest([ctx])[0], "packed": ctx.packed, "missing": list(ctx.missing),
+           "gaps": {n: list(p.gaps) for n, p in ctx.parts.items() if p.gaps}}
+    print(json.dumps(out, indent=2, sort_keys=True, default=str) if args.json else
+          json.dumps(out, sort_keys=True, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
