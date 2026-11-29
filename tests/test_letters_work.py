@@ -530,6 +530,15 @@ def test_submit_by_email_rides_the_send_button(ea, monkeypatch):
     assert "create-draft" in draft and "--to letters@pinecrest.example.edu" in draft
     assert "--ledger-id row-d2" in draft, "the send that carries the letter closes its place"
     assert f"--file {pdf}" in out["steps"][2]
+
+
+def test_submit_by_email_names_no_row_when_the_place_has_none(ea, monkeypatch):
+    st, _pdf = _ready(ea, monkeypatch)
+    for d in st.cases["lc-1"]["destinations"]:
+        if d["id"] == "d2":
+            d["ledger_id"] = None
+    out = lw.submit(st, "lc-1", "d2")
+    assert not any("--ledger-id" in step or "None" in step for step in out["steps"][:2])
     brief = sorted((ea / "state").glob("*cover*"))[0].read_text()
     assert "Attached is my recommendation letter for Rowan Vale" in brief
     assert SECRET not in json.dumps(out)

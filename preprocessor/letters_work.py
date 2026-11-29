@@ -1737,11 +1737,13 @@ def submit(store, case_id, dest: str) -> dict:
             "KNOW:", "- The letter is attached. Do not describe it or praise the person here.",
         ]) + "\n")
         body = EA_DIR / "state" / "reply-body.txt"
+        # A destination with no row names none: the flag is left out.
+        row = f" --ledger-id {d['ledger_id']}" if d.get("ledger_id") else ""
         out.update(tier="button-required", steps=[
             f"{PY} {SCRIPT_DIR}/email_writer.py write --to {addr} --brief-file {brief} --out {body} "
-            f"--subject \"{subject}\" --ledger-id {d.get('ledger_id')}",
+            f"--subject \"{subject}\"{row}",
             f"{PY} {SCRIPT_DIR}/mail_actions.py create-draft --provider outlook --to {addr} "
-            f"--subject \"{subject}\" --body-file {body} --ledger-id {d.get('ledger_id')}"
+            f"--subject \"{subject}\" --body-file {body}{row}"
             "   (skip it when the writer's answer says draft_created)",
             f"{PY} {SCRIPT_DIR}/graph_actions.py attach-file --message-id <draft id> --file {pdf}",
             "The owner's Send closes this place; nothing else is needed.",
