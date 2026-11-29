@@ -416,7 +416,8 @@ def test_run_plugin_collect_passes_secrets_as_data_and_writes_as_ea_bot():
         os.chmod(d, 0o777)
     (plugin / "collect.py").write_text(
         "import json, os\n"
-        "print(json.dumps({k: os.environ.get(k) for k in ('PLUGIN_TOKEN', 'GLOB', 'PATH', 'EA_PLUGIN_NAME')}))\n")
+        "print(json.dumps({k: os.environ.get(k) for k in ('PLUGIN_TOKEN', 'GLOB', 'PATH', 'EA_PLUGIN_NAME',\n"
+        "                  'EA_RUN_ID', 'EA_PLUGIN_LEDGER', 'EA_PLUGIN_LEDGER_MODE')}))\n")
     (plugin / ".env.secrets").write_text("PLUGIN_TOKEN=tok$en\nGLOB=*\nPATH=/evil\n")
     log_file = w["private"] / "plugin.log"
     script = (
@@ -428,6 +429,7 @@ def test_run_plugin_collect_passes_secrets_as_data_and_writes_as_ea_bot():
         f"EA_BOT_PLUGIN_STATE={shlex.quote(str(plugin / 'state'))}\n"
         f"EA_BOT_COLLECT_OUT={shlex.quote(str(plugin / 'state' / 'last-collect.json'))}\n"
         f"EA_BOT_PYTHON3={shlex.quote(sys.executable)}\nPLUGIN_NAME=demo\nCHANNEL_KEY=demo\n"
+        "PLUGIN_RUN_ID=cron-plugin-demo-20261120-090000\nLEDGER_SCOPE=read=own,write=none\n"
         f"LOG_FILE={shlex.quote(str(log_file))}\nCOLLECT_EXTRA_ARGS=()\n"
         'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
         + _collect_block()
@@ -436,8 +438,12 @@ def test_run_plugin_collect_passes_secrets_as_data_and_writes_as_ea_bot():
                        env=w["env"], timeout=120)
     assert r.returncode == 0, (r.stderr[-800:], log_file.read_text()[-800:] if log_file.exists() else "")
     got = json.loads((plugin / "state" / "last-collect.json").read_text())
+    # The collector runs as a scheduled lane, with the run's ledger access
+    # (warned about, not refused, there).
     assert got == {"PLUGIN_TOKEN": "tok$en", "GLOB": "*",
-                   "PATH": "/usr/local/bin:/usr/bin:/bin", "EA_PLUGIN_NAME": "demo"}, got
+                   "PATH": "/usr/local/bin:/usr/bin:/bin", "EA_PLUGIN_NAME": "demo",
+                   "EA_RUN_ID": "cron-plugin-demo-20261120-090000",
+                   "EA_PLUGIN_LEDGER": "read=own,write=none", "EA_PLUGIN_LEDGER_MODE": "warn"}, got
     log = w["sudo_log"].read_text()
     assert "exec cat > \"$1\" sh " + str(plugin / "state" / "last-collect.json") in log, log
 

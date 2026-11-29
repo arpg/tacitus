@@ -2,15 +2,27 @@
 
 Plugins use this module instead of calling ledger.py directly so that:
 
-- Every write is auto-tagged with `source = 'plugin:<name>'` (the env var
-  EA_PLUGIN_NAME is read at module load time and cannot be overridden
-  from inside the plugin's collect.py or skill run).
+- Every write is auto-tagged with `source = 'plugin:<name>'`, the name
+  run-plugin.sh puts in EA_PLUGIN_NAME. The model run cannot change it
+  (its Bash grant is this command, nothing that sets a variable);
+  collect.py is the plugin's own code, run as the resident, so the helper
+  binds it only as far as it uses the helper.
 - Every read is scoped to the plugin's own source by default; main-EA
   rows are invisible. Cross-cutting reads require an explicit
   `include_main_ea=True` (Python API) or `--include-main-ea` (CLI).
 - IDs are namespaced: every `add()` whose `id` doesn't start with the
   plugin's name prefix is rejected. Prevents accidental collisions with
   main-EA IDs or other plugins.
+- In a scheduled run, reads and writes follow the ledger access the run's
+  accepted manifest grants (`context.ledger_read` / `ledger_write`):
+  run-plugin.sh passes it in EA_PLUGIN_LEDGER, from the owner's lock for a
+  locked plugin (plugin_registry.ledger_scope). A write needs `write=own`;
+  a read needs `read=own` or `read=all`; `include_main_ea` needs
+  `read=all`. In the model run a call outside it is refused; in the
+  collector (EA_PLUGIN_LEDGER_MODE=warn) it is allowed with a warning on
+  stderr, and the next release refuses it there too. With no
+  EA_PLUGIN_LEDGER (a card executor, an owner verb, a shell) nothing is
+  checked here.
 
 Two interfaces, same underlying CLI:
 
@@ -48,7 +60,7 @@ def _plugin_name() -> str:
     """Read the plugin name from env. Raises if unset.
 
     The run-plugin.sh runner exports EA_PLUGIN_NAME before invoking
-    collect.py or Claude. Setting it after import has no effect.
+    collect.py or Claude.
     """
     name = os.environ.get("EA_PLUGIN_NAME", "").strip()
     if not name:
@@ -65,6 +77,53 @@ def _source_tag() -> str:
 
 def _id_prefix() -> str:
     return f"{_plugin_name()}-"
+
+
+# The ledger access run-plugin.sh grants the run (plugin_registry.ledger_scope),
+# and whether a call outside it is refused or only warned about.
+SCOPE_ENV = "EA_PLUGIN_LEDGER"
+MODE_ENV = "EA_PLUGIN_LEDGER_MODE"
+
+
+def _scope() -> tuple[str, str] | None:
+    """(read, write) as the run grants them ("all" | "own" | "none", "own" |
+    "none"), or None outside a run that passes them. A value this module
+    does not know grants nothing."""
+    raw = os.environ.get(SCOPE_ENV)
+    if raw is None:
+        return None
+    vals = dict(p.split("=", 1) for p in raw.split(",") if "=" in p)
+    read = vals.get("read") if vals.get("read") in ("all", "own") else "none"
+    write = "own" if vals.get("write") == "own" else "none"
+    return read, write
+
+
+def _allowed(what: str, ok: bool) -> None:
+    if ok:
+        return
+    why = (f"{what} is outside the ledger access this plugin's accepted manifest grants "
+           f"({SCOPE_ENV}={os.environ.get(SCOPE_ENV, '')}; context.ledger_read and "
+           f"context.ledger_write in plugin.json)")
+    if os.environ.get(MODE_ENV) == "warn":
+        print(f"WARNING: ea_plugins.ledger: {why}; allowed in the collector for this release, "
+              "refused from the next", file=sys.stderr)
+        return
+    raise PermissionError(why)
+
+
+def _check_write() -> None:
+    scope = _scope()
+    if scope is not None:
+        _allowed("a ledger write", scope[1] == "own")
+
+
+def _check_read(include_main_ea: bool = False) -> None:
+    scope = _scope()
+    if scope is None:
+        return
+    _allowed("a ledger read", scope[0] != "none")
+    if include_main_ea:
+        _allowed("a read of the main EA's rows (include_main_ea)", scope[0] == "all")
 
 
 def _validate_id(entry_id: str) -> None:
@@ -108,16 +167,22 @@ def add(*, id: str, type: str, description: str = "",
     """Add a new ledger entry tagged with this plugin's source.
 
     `id` MUST start with the plugin's name prefix (e.g. 'my-plugin-').
-    Extra kwargs go to the ledger's `--set KEY=VALUE` mechanism.
+    Extra kwargs go to the ledger's `--set KEY=VALUE` mechanism, and the
+    source tag goes after them, so none of them replaces it; a `source`
+    among them is refused.
     """
     _validate_id(id)
+    if "source" in extra:
+        raise ValueError("source is the helper's: every row this plugin adds is tagged "
+                         f"{_source_tag()!r}")
+    _check_write()
     cmd = ["add",
            "--id", id,
            "--type", type,
            "--description", description]
     # All `--set k=v` pairs must go in ONE trailing invocation; see the
     # docstring on `update()` for why (CLI nargs='*' quirk).
-    set_pairs: list[str] = [f"source={_source_tag()}"]
+    set_pairs: list[str] = []
     if deadline:
         cmd += ["--deadline", deadline]
     if follow_up_after:
@@ -132,6 +197,8 @@ def add(*, id: str, type: str, description: str = "",
         cmd += ["--conversation-id", conversation_id]
     for k, v in extra.items():
         set_pairs.append(f"{k}={v}")
+    # Last: ledger.py keeps the last value of a key.
+    set_pairs.append(f"source={_source_tag()}")
     cmd += ["--set", *set_pairs]
     return _run_ledger(cmd)
 
@@ -147,8 +214,13 @@ def update(id: str, **fields: Any) -> dict:
     pack all metadata key=value pairs into ONE trailing `--set k=v k=v`
     invocation. (This is a CLI quirk, not a wrapper bug — keep it here
     so callers can pass any number of `**fields` naturally.)
+
+    A row's source never changes: `source` is refused.
     """
     _validate_id(id)
+    if "source" in fields:
+        raise ValueError("a row's source never changes")
+    _check_write()
     cmd = ["update", "--id", id]
     direct = {
         "status", "description", "last_action", "notes", "deadline",
@@ -174,6 +246,7 @@ def close(id: str, note: str = "", skip_archive: bool = True) -> dict:
     plugin source_message_ids may not be Outlook IDs (the EA-core archive
     step is Outlook-specific)."""
     _validate_id(id)
+    _check_write()
     cmd = ["close", "--id", id]
     if note:
         cmd += ["--note", note]
@@ -193,6 +266,7 @@ def get(id: str) -> dict | None:
     error, since `get` semantically means "exists?-or-None".
     """
     _validate_id(id)
+    _check_read()
     import subprocess as _sp
     try:
         result = _run_ledger(["get", "--id", id])
@@ -218,7 +292,9 @@ def list_(*, status: str | None = None, type: str | None = None,
           limit: int = 50, include_main_ea: bool = False) -> list[dict]:
     """List this plugin's ledger entries. By default only the plugin's
     own rows are returned; pass include_main_ea=True to also surface
-    main-EA rows (rare; usually only useful for debugging)."""
+    main-EA rows (rare; usually only useful for debugging; it needs
+    `ledger_read: all` in a scheduled run)."""
+    _check_read(include_main_ea)
     cmd = ["list", "--limit", str(limit)]
     if status:
         cmd += ["--status", status]
@@ -239,6 +315,7 @@ def list_(*, status: str | None = None, type: str | None = None,
 def search(query: str, *, status: str | None = None,
            limit: int = 20, include_main_ea: bool = False) -> list[dict]:
     """Search this plugin's ledger entries by text."""
+    _check_read(include_main_ea)
     cmd = ["search", "--query", query, "--limit", str(limit)]
     if status:
         cmd += ["--status", status]
@@ -252,6 +329,7 @@ def search(query: str, *, status: str | None = None,
 
 def stats(*, include_main_ea: bool = False) -> dict:
     """Stats scoped to this plugin's rows by default."""
+    _check_read(include_main_ea)
     cmd = ["stats"]
     if include_main_ea:
         cmd += ["--include-plugins"]
@@ -378,7 +456,7 @@ def _cli() -> int:
     except ValueError as e:
         print(json.dumps({"error": str(e)}))
         return 1
-    except RuntimeError as e:
+    except (RuntimeError, PermissionError) as e:
         print(json.dumps({"error": str(e)}))
         return 1
     except subprocess.CalledProcessError as e:

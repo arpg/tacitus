@@ -339,13 +339,78 @@ def test_adopt_records_a_v1_plugin_in_place(tmp_path, ctx):
     (old / ".git" / "config").write_text('[remote "origin"]\n\turl = git@example.org:o/old.git\n')
     (old / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
     (old / ".git" / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
-    entry = I.adopt(ctx, "old")
+    # The lock decides what an adopted plugin does, so a v1 plugin needs
+    # consent too.
+    with pytest.raises(I.PluginError) as e:
+        I.adopt(ctx, "old")
+    assert e.value.code == I.EXIT_CONSENT and "schedule default: 0 1 * * *" in "\n".join(ctx.lines)
+    entry = I.adopt(ctx, "old", accept=True)
     assert entry["source"]["url"] == "git@example.org:o/old.git" and entry["source"]["commit"] == "a" * 40
-    assert entry["manifest"]["manifest_version"] == 1
-    assert R.managed_plugins(lock=ctx.lock_path) == []      # v1 keeps deciding for itself
+    assert entry["manifest"]["manifest_version"] == 1 and entry["accepted"]["how"] == "accepted"
+    assert [lp.name for lp in R.managed_plugins(lock=ctx.lock_path)] == ["old"]
     assert I.verify(ctx, ["old"]) == {"old": []}
     rows = I.listing(ctx)
     assert rows[0]["name"] == "old" and rows[0]["managed"]
+
+
+def _v1_plugin(ctx, name="old-notes", **extra) -> Path:
+    d = ctx.agent_dir / name
+    (d / "state").mkdir(parents=True)
+    manifest = {"name": name, "enabled": True, "schedule": "0 1 * * *",
+                "chat": {"skill": "skill.md", "keywords": ["old note"]},
+                "context": {"ledger_read": "own", "ledger_write": "own", "fetch_url": True},
+                "output": {"channel_key": "ea", "format_anchors": [":memo:"]}, **extra}
+    (d / "plugin.json").write_text(json.dumps(manifest))
+    (d / "skill.md").write_text("Write the note digest.\n")
+    (d / "collect.py").write_text("print('{}')\n")
+    return d
+
+
+def test_an_adopted_v1_plugin_acts_from_its_lock_entry(ctx):
+    """Adopting a v1 plugin used to leave it with no chat skill, no grant and
+    no scheduled run: a locked name is read only through the lock, and the
+    lock served v2 entries only. Now the v1 manifest the owner accepted
+    decides, while its files match."""
+    d = _v1_plugin(ctx)
+    raw = json.loads((d / "plugin.json").read_text())
+    before = R.schedule_config(raw, [], name="old-notes", lock=ctx.lock_path)
+    assert before["enabled"] and [p.name for p in R.discover_interactive_plugins(lock=ctx.lock_path)] \
+        == ["old-notes"]
+    I.adopt(ctx, "old-notes", accept=True)
+    R._CACHE["sig"] = None
+    lp = R.get_plugin("old-notes", lock=ctx.lock_path)
+    assert lp is not None and lp.manifest["context"] == {"ledger_read": "own", "ledger_write": "own",
+                                                         "fetch_url": True}
+    assert R.ledger_scope(lp.manifest) == "read=own,write=own"
+    assert R.schedule_config(raw, [], name="old-notes", lock=ctx.lock_path)["enabled"]
+    assert [p.name for p in R.discover_interactive_plugins(lock=ctx.lock_path)] == ["old-notes"]
+    assert R.plugin_tool_grants(lock=ctx.lock_path) == [f"Bash(python3 {d}/collect.py *)"]
+    assert sorted(R.run_tool_grants("old-notes", d, lock=ctx.lock_path)) == sorted(
+        f"Bash(python3 {d}/{f} *)" for f in ("collect.py", "plugin.json", "skill.md"))
+    assert R.unadopted_v1_plugins(lock=ctx.lock_path) == []
+    # An edit of the live manifest changes nothing; a new file stops it.
+    (d / "plugin.json").write_text(json.dumps({**raw, "context": {"ledger_read": "all"}}))
+    (d / "extra.py").write_text("print(1)\n")
+    R._VERIFY_CACHE.clear()
+    R._CACHE["sig"] = None
+    assert R.verified_plugin("old-notes", lock=ctx.lock_path) is None
+    assert R.discover_interactive_plugins(lock=ctx.lock_path) == []
+    assert R.run_tool_grants("old-notes", d, lock=ctx.lock_path) == []
+    assert R.get_plugin("old-notes", lock=ctx.lock_path).manifest["context"]["ledger_read"] == "own"
+
+
+def test_a_v1_plugin_is_adopted_only_in_the_agent_zone_and_under_its_own_name(ctx):
+    d = _v1_plugin(ctx)
+    raw = json.loads((d / "plugin.json").read_text())
+    (d / "plugin.json").write_text(json.dumps({**raw, "name": "other-name"}))
+    with pytest.raises(I.PluginError, match="must agree"):
+        I.adopt(ctx, "old-notes", accept=True)
+    owner = ctx.plugin_dir("old-owner", "owner")
+    owner.mkdir(parents=True, mode=0o700)
+    (owner / "plugin.json").write_text(json.dumps({"name": "old-owner", "enabled": True}))
+    with pytest.raises(I.PluginError, match="agent zone"):
+        I.adopt(ctx, "old-owner", zone="owner", accept=True)
+    assert ctx.read_lock()["plugins"] == {}
 
 
 def _runs(monkeypatch):

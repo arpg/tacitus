@@ -311,7 +311,7 @@ def _load_checked(src: Path) -> tuple[dict, dict]:
         raise PluginError(str(e))
     if norm["manifest_version"] != 2:
         raise PluginError("ea-plugin.py installs v2 plugins only; adopt a v1 plugin in place "
-                          "with `ea-plugin.py adopt <name>`")
+                          "with `ea-plugin.py adopt <name> --accept-capabilities`")
     if errors:
         raise PluginError("the manifest does not pass the checks:\n  " + "\n  ".join(errors))
     return norm, PM.capability_summary(norm)
@@ -418,9 +418,12 @@ def read_git_meta(dest: Path) -> tuple[str, str]:
 def adopt(ctx: Context, name: str, zone: str = "agent", accept: bool = False,
           policy: dict | None = None) -> dict:
     """Record a plugin that is already in place (a v1 plugin cloned by
-    hand, or a v2 plugin placed by setup) without fetching it again. A v1
-    plugin's lock entry is for verify and list only; its own plugin.json
-    keeps deciding what it does."""
+    hand, or a v2 plugin placed by setup) without fetching it again. From
+    then on the lock entry decides what it does, as for an installed v2
+    plugin: a v1 plugin acts from the v1 manifest recorded here (its
+    schedules, chat block and run context), only while the lock enables it
+    and its files match, whatever its live plugin.json says later. So a v1
+    plugin needs the owner's consent too."""
     if not PM.NAME_RE.match(name):
         raise PluginError(f"bad plugin name {name!r}")
     dest = ctx.plugin_dir(name, zone)
@@ -434,19 +437,21 @@ def adopt(ctx: Context, name: str, zone: str = "agent", accept: bool = False,
         raise PluginError("the manifest does not pass the checks:\n  " + "\n  ".join(errors))
     if norm["manifest_version"] == 2 and norm["zone"] != zone:
         raise PluginError(f"{name} declares zone {norm['zone']}, not {zone}")
+    if norm["manifest_version"] == 1 and zone != "agent":
+        raise PluginError(f"{name} is a v1 plugin, which lives in the agent zone")
+    if norm["manifest_version"] == 1 and norm["name"] != name:
+        raise PluginError(f"{dest}/plugin.json names the plugin {norm['name']!r}, not {name!r}: "
+                          "the name and the directory must agree")
     url, commit = read_git_meta(dest)
     summary = PM.capability_summary(norm)
-    if norm["manifest_version"] == 2:
-        _show(ctx, name, url or str(dest), commit or "(in place)", summary)
-        if zone == "agent" and not accept:
-            # The origin URL comes from a .git/config in the resident's
-            # space, so it is no evidence of a trusted source.
-            raise PluginError("consent needed (an adopted agent-zone plugin's origin is "
-                              "the resident's own .git): review the capabilities above, "
-                              "then run again with --accept-capabilities", EXIT_CONSENT)
-        how = consent(url or str(dest), summary, accept, policy)
-    else:
-        how = "v1 manifest"
+    _show(ctx, name, url or str(dest), commit or "(in place)", summary)
+    if zone == "agent" and not accept:
+        # The origin URL comes from a .git/config in the resident's
+        # space, so it is no evidence of a trusted source.
+        raise PluginError("consent needed (an adopted agent-zone plugin's origin is "
+                          "the resident's own .git): review the capabilities above, "
+                          "then run again with --accept-capabilities", EXIT_CONSENT)
+    how = consent(url or str(dest), summary, accept, policy)
     files, problems = R.hash_tree(dest, norm["state_dirs"])
     if problems:
         raise PluginError("the plugin has problems: " + "; ".join(problems))

@@ -1749,6 +1749,35 @@ def check_decks(ea_dir: Path):
                                                    f"chmod 755 {shim}")
 
 
+def check_plugins(ea_dir: Path):
+    """v1 plugins the owner never adopted under the lock (docs/plugins.md):
+    nothing checks their files, and their own plugin.json decides what they
+    do. One WARN for each that is switched on: this release it keeps its
+    chat trigger and its schedule, the next release gives it neither until
+    it is adopted (plugin_registry.UNADOPTED_V1_GRANTS). Only the owner can
+    read the lock, so another user's run says nothing here."""
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    try:
+        import plugin_registry
+    except Exception as e:
+        warn("plugins", f"the plugin registry does not load: {str(e)[:120]}")
+        return
+    if not plugin_registry._is_owner():
+        return
+    rows = [r for r in plugin_registry.unadopted_v1_plugins(ea_dir / "plugins") if r["enabled"]]
+    if not rows:
+        ok("plugins: none left unadopted")
+        return
+    for r in rows:
+        uses = " and ".join(w for w, on in (("a chat trigger", r["chat"]), ("a schedule", r["schedule"]))
+                            if on) or "nothing yet"
+        then = ("the next release turns it off until you adopt it" if plugin_registry.UNADOPTED_V1_GRANTS
+                else "it is off until you adopt it")
+        warn(f"plugin {r['name']}: not adopted",
+             f"an old-style plugin with {uses}; nothing checks its files, and {then}",
+             f"as the owner: python3 {REPO}/scripts/ea-plugin.py adopt {r['dir']} --accept-capabilities")
+
+
 def check_remote_llm():
     """The optional remote-LLM layer (docs/llm-lanes.md): the email writer
     and, beyond it, the mail gate, digests, briefings and scheduling agent
@@ -2094,6 +2123,7 @@ def main() -> int:
         check_dashboard_bind()
         check_hardening()
         check_decks(ea_dir)
+        check_plugins(ea_dir)
         check_remote_llm()
         check_privacy_rules()
         check_model_routing()

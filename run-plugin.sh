@@ -88,6 +88,9 @@ def schedule_of(line):
     return " ".join(parts[:5])
 
 
+import plugin_registry
+locked = plugin_registry.locked_names()
+
 problems = []
 rows = []
 for mp in manifests:
@@ -98,9 +101,9 @@ for mp in manifests:
         continue
     name = m.get("name") or mp.parent.name
     wanted = []
-    if m.get("manifest_version") == 2:
-        # A v2 plugin: the owner's lock decides (docs/plugins.md).
-        import plugin_registry
+    if m.get("manifest_version") == 2 or name in locked or mp.parent.name in locked:
+        # A v2 plugin, or a v1 plugin adopted in place: the owner's lock
+        # decides (docs/plugins.md).
         lp = plugin_registry.get_plugin(name)
         enabled = lp is not None
         scheds = lp.manifest["capabilities"]["schedules"] if lp else []
@@ -179,6 +182,15 @@ fi
 # `${arr[@]+"${arr[@]}"}` below: on bash 3.2 (macOS) with set -u an empty
 # array expands as an unbound variable; that form expands to nothing.
 COLLECT_EXTRA_ARGS=("$@")
+
+# A scheduled plugin run is a scheduled lane, as run-agent.sh's runs are:
+# its run id starts with `cron-`, so the draft gate refuses the replies only
+# the owner decides (draft_gate.cron_refusal), the mail mediator gives its
+# reads the scheduled lanes' keep rules (mail_privacy.release_filter), and
+# a close on the owner's words is a proposal, since no message of his is in
+# the run to check them against. The collector and the model run both carry
+# it. A character the mediator refuses in a run id becomes "_".
+PLUGIN_RUN_ID="cron-plugin-${PLUGIN_NAME//[!A-Za-z0-9._-]/_}-$(date +%Y%m%d-%H%M%S)"
 
 PLUGIN_DIR="$EA_DIR/plugins/$PLUGIN_NAME"
 MANIFEST="$PLUGIN_DIR/plugin.json"
@@ -282,6 +294,13 @@ fi
 [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || TIMEOUT=1800
 CHANNEL_KEY=$(read_manifest_field "output.channel_key")
 ANCHORS_JSON=$(read_manifest_field "output.format_anchors")
+# The ledger access the manifest this run acts on grants (the owner's lock
+# for a locked plugin): "read=<all|own|none>,write=<own|none>". The plugin
+# ledger helper (ea_plugins/ledger.py) refuses a read or a write outside it
+# in the model run, and warns in the collector (plugin_registry.ledger_scope).
+LEDGER_SCOPE=$(printf '%s' "$MANIFEST_JSON" | "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" \
+    ledger-scope 2>/dev/null) || LEDGER_SCOPE="read=none,write=none"
+[[ -n "$LEDGER_SCOPE" ]] || LEDGER_SCOPE="read=none,write=none"
 
 # -------------------------------------------------------------------
 # Logging — per-plugin, per-day
@@ -294,7 +313,24 @@ LOG_FILE="$LOG_DIR/$(date +%Y-%m-%d).log"
 
 log() { echo "[$(date +%H:%M:%S)] $*" | tee -a "$LOG_FILE"; }
 
-log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY)"
+log "Starting plugin run: $PLUGIN_NAME (model=$MODEL, channel=$CHANNEL_KEY, run=$PLUGIN_RUN_ID)"
+
+# A v1 plugin the owner never adopted under the lock has no integrity check
+# and no accepted capabilities. It runs this release, with a warning; the
+# release after gives it no scheduled run (plugin_registry.UNADOPTED_V1_GRANTS,
+# exit 3 below). Any other answer runs it as before.
+if [[ "$LOCKED" == "0" && "$(read_manifest_field "manifest_version")" != "2" ]]; then
+    set +e
+    V1_NOTE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/plugin_registry.py" unadopted-v1 \
+        --plugin "$PLUGIN_NAME" 2>/dev/null)
+    V1_RC=$?
+    set -e
+    [[ -z "$V1_NOTE" ]] || log "WARNING: $V1_NOTE"
+    if [[ "$V1_RC" == "3" ]]; then
+        log "Skipping: a v1 plugin runs only once the owner adopts it."
+        exit 0
+    fi
+fi
 
 # -------------------------------------------------------------------
 # Resolve ea-bot home (subprocess user)
@@ -377,12 +413,18 @@ unset _kv
 if (( ${#COLLECT_EXTRA_ARGS[@]} )); then
     log "collect.py extra args: ${COLLECT_EXTRA_ARGS[*]}"
 fi
-# The JSON goes to ea-bot's state dir, written as ea-bot.
+# The JSON goes to ea-bot's state dir, written as ea-bot. collect.py is the
+# plugin's own code, run as the resident, so the ledger helper only warns
+# there when a call goes outside the accepted ledger access; the release
+# after refuses it there too.
 if ! sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
+    EA_RUN_ID="$PLUGIN_RUN_ID" \
     EA_PLUGIN_NAME="$PLUGIN_NAME" \
     EA_PLUGIN_DIR="$EA_BOT_PLUGIN_DIR" \
+    EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
+    EA_PLUGIN_LEDGER_MODE=warn \
     EA_GRAPH_LANE=background \
     PYTHONPATH="$EA_BOT_SCRIPT_DIR/preprocessor:$EA_BOT_SCRIPT_DIR" \
     PATH="/usr/local/bin:/usr/bin:/bin" \
@@ -588,17 +630,19 @@ ea_bot_scripts = sys.argv[1] + '/preprocessor'
 plugin_dir = sys.argv[2]
 
 allowed = []
-# The personalization store is readable and writable from every lane
-# (CLAUDE.md "Personal rules"); a plugin run may record a calibration line.
-allowed.append(f'Bash(python3 {ea_bot_scripts}/preferences.py *)')
+# No grant of the preferences store's CLI: the owner's rules for the
+# plugin's scopes are already in the prompt (rendered above), and a
+# scheduled run has no message of the owner's to record a rule or a
+# calibration line from.
 
 # Always-allowed: Read scoped to plugin dir + ea_plugins.ledger CLI shim.
 # Read tool is global in claude -p; we trust the plugin's skill not to
 # read outside its scope (the manifest is the contract).
 allowed.append('Read')
 
-# ledger access
-if ctx.get('ledger_read') or ctx.get('ledger_write'):
+# ledger access: the helper, when the scope grants a read or a write; the
+# helper itself refuses what the scope does not grant (EA_PLUGIN_LEDGER).
+if sys.argv[4] != 'read=none,write=none':
     allowed.append(f'Bash(python3 -m ea_plugins.ledger *)')
 
 # graph_actions: list of allowed subcommands
@@ -648,7 +692,7 @@ allowed.append(f'Bash(cat {plugin_dir}/*)')
 allowed.append(f'Bash(ls {plugin_dir}/*)')
 
 print(','.join(allowed))
-" "$EA_BOT_SCRIPT_DIR" "$EA_BOT_PLUGIN_DIR" "$PLUGIN_RUN_GRANTS")
+" "$EA_BOT_SCRIPT_DIR" "$EA_BOT_PLUGIN_DIR" "$PLUGIN_RUN_GRANTS" "$LEDGER_SCOPE")
 log "Allowed tools: $ALLOWED_TOOLS"
 
 # -------------------------------------------------------------------
@@ -694,11 +738,18 @@ if "$PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import item_work;
     WORK_PROMPT=$(umask 077 && mktemp "$LOG_DIR/.work-prompt.XXXXXX" 2>/dev/null) || WORK_PROMPT=""
     [[ -z "$WORK_PROMPT" ]] || printf '%s' "$PROMPT" > "$WORK_PROMPT" || WORK_PROMPT=""
 fi
+# Outside the substitution, its status is the pipe's, and under pipefail
+# that is the cost logger's 1 whenever the model never wrote its result
+# event, as when `timeout` cut it off. So the substitution prints both
+# stages' statuses on a last line of its own, which is split off below: the
+# run's status is the model's (124 for a timeout), else the logger's.
 CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
     HOME="$EA_BOT_HOME" \
     EA_DIR="$EA_DIR" \
+    EA_RUN_ID="$PLUGIN_RUN_ID" \
     EA_PLUGIN_NAME="$PLUGIN_NAME" \
     EA_PLUGIN_DIR="$EA_BOT_PLUGIN_DIR" \
+    EA_PLUGIN_LEDGER="$LEDGER_SCOPE" \
     EA_GRAPH_LANE=background \
     PATH="$EA_BOT_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
     "${PLUGIN_SECRETS_ENV[@]}" \
@@ -709,8 +760,16 @@ CLAUDE_OUTPUT=$(timeout "${TIMEOUT}" sudo -u ea-bot env \
     ${MCP_FLAGS[@]+"${MCP_FLAGS[@]}"} \
     2>>"$LOG_FILE" \
   | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/log_claude_cost.py" \
-        --agent "plugin:$PLUGIN_NAME" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE")
-rc="${PIPESTATUS[0]}"
+        --agent "plugin:$PLUGIN_NAME" --model "$MODEL" ${WORK_PROMPT:+--prompt-file "$WORK_PROMPT"} 2>>"$LOG_FILE"
+  printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+RUN_STATUS="${CLAUDE_OUTPUT##*$'\n'}"
+CLAUDE_OUTPUT="${CLAUDE_OUTPUT%$'\n'*}"
+while [[ "$CLAUDE_OUTPUT" == *$'\n' ]]; do
+    CLAUDE_OUTPUT="${CLAUDE_OUTPUT%$'\n'}"
+done
+rc="${RUN_STATUS%% *}"
+[[ "$rc" != "0" ]] || rc="${RUN_STATUS##* }"
+[[ "$rc" =~ ^[0-9]+$ ]] || rc=1
 [[ -z "$WORK_PROMPT" ]] || rm -f "$WORK_PROMPT"
 set -e
 # Every chat post below takes its channel key (from the ea-bot-writable

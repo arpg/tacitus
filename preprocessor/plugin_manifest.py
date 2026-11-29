@@ -169,10 +169,19 @@ def _normalize_v1(raw: dict, dir_name: str, errors: list) -> dict:
             "model": str(raw.get("model") or "sonnet"),
             "timeout_seconds": _int(raw.get("timeout_seconds"), 1800),
             "output": raw.get("output") if isinstance(raw.get("output"), dict) else {},
-            "scopes": _strs(raw.get("scopes"))}
+            "scopes": _strs(raw.get("scopes")),
+            # The run's grants, read leniently as the v1 runner always read
+            # them; adopting the plugin records them in the lock.
+            "context": _norm_context(raw.get("context"), [], lenient=True)}
 
 
 # ── v2 ────────────────────────────────────────────────────────────────
+
+def empty_capabilities() -> dict:
+    """Every capability key, each empty: what a manifest that declares
+    nothing grants."""
+    return _empty_capabilities()
+
 
 def _empty_capabilities() -> dict:
     return {"schedules": [], "chat": None, "skills": [], "tools": [], "denied_tools": [],
@@ -608,7 +617,9 @@ _CONTEXT_FLAGS = ("fetch_url", "google_calendar", "google_drive", "ea_briefing")
 _GRAPH_VERB_RE = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 
 
-def _norm_context(raw, errors: list) -> dict:
+def _norm_context(raw, errors: list, lenient: bool = False) -> dict:
+    """The `context` grants a scheduled run may use. `lenient` (a v1
+    manifest) also keeps `ledger_read: "all"`, the v1 spelling of true."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -619,7 +630,7 @@ def _norm_context(raw, errors: list) -> dict:
         v = raw.get(key)
         if v in (None, False):
             continue
-        if v is True or v == "own":
+        if v is True or v == "own" or (lenient and key == "ledger_read" and v == "all"):
             out[key] = v
         else:
             errors.append(f"context.{key} must be true, false or \"own\"")

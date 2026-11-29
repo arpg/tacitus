@@ -288,7 +288,11 @@ def test_run_agent_and_plugin_runner_append_rules_to_the_skill():
     assert 'preferences.py" render --skill "$SKILL_FILE" $PLUGIN_SCOPES' in rp
     assert "m.get('scopes', [])" in rp
     assert rp.index('preferences.py" render') < rp.index("PROMPT=\"You are running as the EA plugin")
-    assert "preferences.py *)" in rp
+    # A scheduled plugin run reads the rules in its prompt and writes none:
+    # no message of the owner's is in the run.
+    grants = rp[rp.index("\nALLOWED_TOOLS=$("):rp.index('log "Allowed tools:')]
+    assert not [ln for ln in grants.splitlines()
+                if "preferences" in ln and not ln.lstrip().startswith("#")]
 
 
 def test_slack_bot_appends_rules_to_the_skill_blob_and_grants_the_cli():
