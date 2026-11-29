@@ -363,9 +363,12 @@ def test_check_does_not_co_close_a_plugin_sibling(monkeypatch, capsys):
     assert out["closed"] == 1, out
 
 
-def test_ledger_close_does_not_co_close_across_the_source_boundary():
-    """The other sweep, in ledger.py cmd_close."""
+def test_ledger_close_does_not_co_close_across_the_source_boundary(monkeypatch):
+    """The other sweep, in ledger.py cmd_close: the user's word, as an
+    owner process passes it (a model lane's is a claim until checked)."""
     import types as _types
+    monkeypatch.setattr(ledger_mod, "_is_owner", lambda: True)
+    monkeypatch.setattr(ledger_mod, "_install_tree", lambda: Path("/nonexistent-tree"))
     _add_row("response-syn-oa501", msg_id="", conv_id="CONV-Y")
     _add_row("example-notes-note-0785", msg_id="",
              conv_id="CONV-Y", source="plugin:example-notes")
@@ -417,7 +420,8 @@ def test_an_archive_closes_one_row_and_the_policy_sweep_keeps_the_source():
     import closure
     sweep = Path(closure.__file__).read_text()
     sweep = sweep[sweep.index("def _sweep_siblings"):]
-    assert 'pred, args = ("AND source = ?", (source,)) if source else ("AND source IS NULL", ())' in sweep
+    assert ('pred, args = ("AND source = ?", (source,)) if source else '
+            '("AND " + _ledger.CORE_ROW_SQL, ())') in sweep
 
 
 def test_candidate_sql_is_the_one_cmd_check_uses():

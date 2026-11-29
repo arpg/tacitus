@@ -108,11 +108,15 @@ def apply_disposition(ledger_id: str, kind: str, note: str = "",
     result: dict = {"ok": True, "kind": kind, "ledger_id": ledger_id}
 
     if kind == "done":
-        ok, _, err = _ledger("close", "--id", ledger_id,
-                             "--user-said", note or f"marked done from the {source}",
-                             "--note", f"done, per user ({source}){': ' + note if note else ''}")
+        # From the dashboard (the owner's tap) this closes at once; from a
+        # chat lane, `note` is the user's own words, and the close waits for
+        # them to be found in his message (ledger.py close --user-said).
+        ok, out, err = _ledger("close", "--id", ledger_id,
+                               "--user-said", note or f"marked done from the {source}",
+                               "--note", f"done, per user ({source}){': ' + note if note else ''}")
         if not ok:
             return {"ok": False, "error": err}
+        result["close"] = out.get("action") or ""
         # A human had to say it: that is a scrubber gap, on the record.
         try:
             import log_missed_closure as lmc
@@ -126,12 +130,13 @@ def apply_disposition(ledger_id: str, kind: str, note: str = "",
             print(f"item_feedback: missed-closure log failed: {e}", file=sys.stderr)
 
     elif kind == "not_mine":
-        ok, _, err = _ledger("close", "--id", ledger_id, "--skip-archive",
-                             "--user-said", note or f"not my obligation, from the {source}",
-                             "--note", f"not my obligation, per user ({source})"
-                                       f"{': ' + note if note else ''}")
+        ok, out, err = _ledger("close", "--id", ledger_id, "--skip-archive",
+                               "--user-said", note or f"not my obligation, from the {source}",
+                               "--note", f"not my obligation, per user ({source})"
+                                         f"{': ' + note if note else ''}")
         if not ok:
             return {"ok": False, "error": err}
+        result["close"] = out.get("action") or ""
         line = (f"{today}: not the user's obligation, said via {source}: "
                 f"{desc!r}" + (f" ({note})" if note else ""))
         ok, _, err = _run([sys.executable, str(_HERE / "preferences.py"), "calibrate",

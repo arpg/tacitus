@@ -43,6 +43,16 @@ both users write them, so every access goes through resident_io: an owner
 process (the bot, the mediator's child) appends, rewrites and reads them
 with the resident's access, and a link at one of those names reaches only
 what the resident could reach already.
+
+The rows a draft delivers
+-------------------------
+A send closes the rows its draft names, so that list must not come from
+the resident's file alone. When record() runs in an owner process (the
+mediator's child that ran the draft verb, or the bot), it also keeps the
+draft's ledger ids in the owner-private LINKS_FILE (owner_ledger_ids).
+The bot closes on a send only the rows that record names; the journal may
+narrow that list, never widen it, and a row only the journal names gets a
+proposal instead (ea-chat-bot.py _ledger_rows_for_draft).
 """
 from __future__ import annotations
 
@@ -53,7 +63,11 @@ try:
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import resident_io as _rio
-from datetime import datetime, timezone
+try:
+    import owner_trust as _owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import owner_trust as _owner_trust
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -90,7 +104,8 @@ def record(action: str, draft_id: str, verb: str = "", *,
     `system` names the mail system when it is not Outlook ("gmail"), and
     `email` the account, so the bot can render and later send the draft
     through the right client. `ledger_ids` are the obligation rows the
-    draft delivers (`--ledger-id`); sending it closes exactly those."""
+    draft delivers (`--ledger-id`); sending it closes those, as the owner's
+    record of them (owner_ledger_ids) has them."""
     try:
         ev = {
             "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -107,6 +122,7 @@ def record(action: str, draft_id: str, verb: str = "", *,
         ids = parse_ledger_ids(ledger_ids)
         if ids:
             ev["ledger_ids"] = ids
+            _note_owner_links(draft_id, ids, verb)
         line = json.dumps(ev)
         if not _rio.append_text(JOURNAL, line + "\n"):
             return
@@ -114,6 +130,81 @@ def record(action: str, draft_id: str, verb: str = "", *,
             _prune()
     except Exception:
         pass
+
+
+# The owner's record of each draft's rows (see the module docstring): the
+# owner-private store, its lock, and how long an entry is kept (a Send card
+# lives 48 h; a draft can wait longer before it goes out).
+LINKS_FILE = "draft-ledger-links.json"
+LINKS_LOCK = "draft-ledger-links.lock"
+LINKS_KEEP_DAYS = 30
+LINKS_MAX = 5000
+# Seam for tests: whether this process is the install's owner.
+_is_owner = _owner_trust.is_owner_process
+
+
+def _links_path() -> Path:
+    return _owner_trust.private_dir() / LINKS_FILE
+
+
+def _read_links() -> dict:
+    """{draft id: {"ledger_ids": [...], "ts": ..., "verbs": [...]}} from
+    the owner-private store; {} when it is missing or fails its checks."""
+    try:
+        data = json.loads(_owner_trust.read_owner_file(_links_path()).decode("utf-8") or "{}")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, _owner_trust.OwnerTrustError):
+        return {}
+    drafts = data.get("drafts") if isinstance(data, dict) else None
+    return drafts if isinstance(drafts, dict) else {}
+
+
+def _note_owner_links(draft_id: str, ids: list[str], verb: str) -> None:
+    """Add `ids` to the owner's record of the draft's rows, in an owner
+    process only (in the resident's, nothing is written: it cannot reach
+    the store, and its word is the journal's). Never raises."""
+    if not draft_id or not ids or fcntl is None:
+        return
+    try:
+        if not _is_owner():
+            return
+        priv = _owner_trust.private_dir()
+        lock = os.open(str(priv / LINKS_LOCK),
+                       os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            drafts = _read_links()
+            now = datetime.now(timezone.utc)
+            entry = drafts.get(draft_id) if isinstance(drafts.get(draft_id), dict) else {}
+            have = parse_ledger_ids(entry.get("ledger_ids") or ())
+            verbs = [str(v) for v in entry.get("verbs") or [] if v][-10:]
+            drafts[draft_id] = {
+                "ledger_ids": have + [i for i in ids if i not in have],
+                "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "verbs": verbs + ([verb] if verb and verb not in verbs else []),
+            }
+            cutoff = (now - timedelta(days=LINKS_KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            kept = sorted(((k, v) for k, v in drafts.items()
+                           if isinstance(v, dict) and str(v.get("ts") or "") >= cutoff),
+                          key=lambda kv: str(kv[1].get("ts") or ""))[-LINKS_MAX:]
+            _owner_trust.write_owner_file(_links_path(),
+                                          json.dumps({"version": 1, "drafts": dict(kept)}),
+                                          mode=0o600)
+        finally:
+            os.close(lock)
+    except Exception:
+        pass
+
+
+def owner_ledger_ids(draft_id: str) -> list[str]:
+    """The rows an owner process recorded for the draft (its `--ledger-id`
+    on a draft verb the mediator or the bot ran), in order; [] when there
+    are none or the store cannot be read."""
+    if not draft_id:
+        return []
+    entry = _read_links().get(draft_id)
+    return parse_ledger_ids(entry.get("ledger_ids") or ()) if isinstance(entry, dict) else []
 
 
 def _newest_half(text: str) -> str:
@@ -182,7 +273,9 @@ def parse_ledger_ids(values) -> list[str]:
 
 def ledger_ids_of(draft_id: str) -> list[str]:
     """Every ledger row the draft's create and update records name, in
-    order. The journal keeps weeks of records; a Send card lives 48 h."""
+    order. The journal keeps weeks of records; a Send card lives 48 h. It
+    is the resident's file: a hint, never the list a send closes
+    (owner_ledger_ids is)."""
     out: list[str] = []
     if not draft_id:
         return out

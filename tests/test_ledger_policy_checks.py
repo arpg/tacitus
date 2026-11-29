@@ -1,0 +1,724 @@
+"""The ledger's policy holes, closed in its verbs (issue 380, part B).
+
+A model lane runs as the resident, so what it says the user said is a
+claim until it is checked, and the verbs that are the owner's stay his:
+
+  1. `close --user-said` from a chat turn waits, open, for the bot to find
+     the words in the user's own messages when the turn ends
+     (check-claims); a lane with no message of his only proposes.
+     `--user-rule` names an active preferences rule by id. A model lane's
+     `--duplicate-of` closes at once only for two rows on one thread or
+     case.
+  2. A row's source is never retagged, and one predicate says what a core
+     row is.
+  3. `reject` and `proposals --mark-carded` are the owner's.
+  4. An owner process names the signal of its close.
+  5. Which rows a send closes comes from the owner's record of the draft,
+     never from the resident's journal alone.
+
+Each bypass is shown refused, and each honest flow still works. Made-up
+data, scratch trees, a pinned clock.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+import types
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "preprocessor"))
+sys.path.insert(1, str(REPO))
+
+import closure  # noqa: E402
+import ledger  # noqa: E402
+
+NOW = "2026-11-20T17:00:00Z"
+CHAT_RUN = "18c0ffee000-abcdef123456"
+OTHER_RUN = "18c0ffee111-fedcba654321"
+
+
+def _schema(path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path))
+    conn.executescript(ledger.SCHEMA)
+    for m in ledger.MIGRATIONS:
+        try:
+            conn.execute(m)
+        except sqlite3.OperationalError:
+            pass
+    return conn
+
+
+@pytest.fixture
+def led(tmp_path, monkeypatch):
+    """A scratch ledger and preferences store: two reply rows on one thread,
+    a task on another, a plugin's row; the clock pinned; no mail is
+    archived (the archive answers yes and is recorded). The process starts
+    as the resident in no turn; `owner["is"]` and EA_RUN_ID change that."""
+    import resident_io as rio
+    import preferences
+    state = tmp_path / "state"
+    state.mkdir()
+    (tmp_path / "config").mkdir()
+    path = state / "obligations-ledger.db"
+    conn = _schema(path)
+    rows = [("response-a1", "response_needed", "Needs response: Lab tour dates", "conv-1", "m-a1", None),
+            ("response-a2", "response_needed", "Needs response: Lab tour dates (again)", "conv-1", "m-a2", None),
+            ("task-b1", "task", "Send the poster file to the printer", "conv-2", "m-b1", None),
+            ("task-b2", "task", "Book the poster tube", "conv-3", "", None),
+            ("demo-notes-1", "task", "A plugin's own item", "", "", "plugin:demo-notes")]
+    for rid, typ, desc, conv, mid, src in rows:
+        conn.execute("INSERT INTO ledger (id, type, status, description, conversation_id, source_message_id, "
+                     "date_identified, last_action, metadata, created_at, updated_at, source) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (rid, typ, "open", desc, conv, mid, NOW, "", "{}", NOW, NOW, src))
+    conn.commit()
+    conn.close()
+    prefs = tmp_path / "config" / "preferences.json"
+    prefs.write_text(json.dumps({"version": 1, "calibration": [], "rules": [
+        {"id": "printer-mail-no-work", "kind": "avoid", "scopes": ["mail-triage"],
+         "text": "Print shop receipts are no work.", "quote": "print shop receipts are noise",
+         "status": "active"},
+        {"id": "old-rule", "kind": "avoid", "scopes": ["mail-triage"], "text": "Old.",
+         "status": "retired"},
+        {"id": "keep-a-person", "kind": "instruction", "scopes": ["privacy"], "text": "Keep.",
+         "status": "active"}]}))
+    monkeypatch.setattr(preferences, "PREFS_FILE", prefs)
+    monkeypatch.setattr(ledger, "DB_PATH", path)
+    monkeypatch.setattr(ledger, "_install_tree", lambda: tmp_path / "no-tree")
+    monkeypatch.setattr(rio, "_owner_check", lambda: False)
+    monkeypatch.setattr(ledger, "_row_written", lambda rid, created: None)
+    monkeypatch.setattr(ledger, "_now", lambda: NOW)
+    monkeypatch.setattr(closure, "_now", lambda: NOW)
+    archived: list = []
+    monkeypatch.setattr(ledger, "_archive_email",
+                        lambda mid: archived.append(mid) or {"archived": True, "new_id": mid})
+    monkeypatch.setattr(ledger, "_archive_conversation",
+                        lambda conv: archived.append(conv) or {"archived": True})
+    monkeypatch.delenv("EA_RUN_ID", raising=False)
+    monkeypatch.delenv("EA_PLUGIN_NAME", raising=False)
+    owner = {"is": False}
+    monkeypatch.setattr(ledger, "_is_owner", lambda: owner["is"])
+    return {"path": path, "owner": owner, "archived": archived, "tmp": tmp_path}
+
+
+def cli(monkeypatch, capsys, *argv, stdin: str = "") -> tuple[int, dict]:
+    import io
+    monkeypatch.setattr(sys, "argv", ["ledger.py", *argv])
+    if stdin:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    rc = ledger.main()
+    out = capsys.readouterr().out.strip().splitlines()
+    return rc or 0, json.loads(out[-1]) if out else {}
+
+
+def row(rid: str) -> dict:
+    return ledger.get_entry(rid)
+
+
+def events(rid: str) -> list[dict]:
+    conn = sqlite3.connect(str(ledger.DB_PATH))
+    conn.row_factory = sqlite3.Row
+    try:
+        out = []
+        for r in conn.execute("SELECT * FROM ledger_events WHERE entry_id = ? ORDER BY seq", (rid,)):
+            d = dict(r)
+            d["ev"] = json.loads(d["evidence"]) if d["evidence"] else {}
+            out.append(d)
+        return out
+    except sqlite3.OperationalError:
+        return []     # no event was ever written
+    finally:
+        conn.close()
+
+
+def in_chat_turn(monkeypatch, run: str = CHAT_RUN) -> None:
+    monkeypatch.setenv("EA_RUN_ID", run)
+
+
+def check(monkeypatch, capsys, led, said, run: str = CHAT_RUN) -> dict:
+    """The bot, an owner process, after the turn `run`."""
+    led["owner"]["is"] = True
+    try:
+        rc, out = cli(monkeypatch, capsys, "check-claims", "--run", run, "--said-file", "-",
+                      stdin=json.dumps({"said": said}))
+    finally:
+        led["owner"]["is"] = False
+    assert rc == 0, out
+    return out
+
+
+# ── 1. a close on the user's word ─────────────────────────────────────
+
+def test_words_the_user_never_wrote_close_nothing(led, monkeypatch, capsys):
+    """Bypass: a chat turn closed a row on words it made up. Before, the
+    row closed at once as the user's word; now it waits, and the check
+    leaves it open on a proposal that says the words were not his."""
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said",
+                  "the poster is printed", "--note", "printed")
+    assert rc == 0 and out["action"] == "claimed" and out["entry"]["status"] == "open"
+    assert out["entry"]["close_claim"]["run"] == CHAT_RUN
+    res = check(monkeypatch, capsys, led, ["can you look at the lab tour thread?"])
+    assert [k["id"] for k in res["kept"]] == ["task-b1"] and res["closed"] == []
+    r = row("task-b1")
+    assert r["status"] == "open" and "close_claim" not in r
+    assert r["close_proposal"]["why"].startswith("not found in your messages")
+    assert r["close_proposal"]["evidence"]["found"] is False
+    last = events("task-b1")[-1]
+    assert last["kind"] == "update" and last["ev"]["verb"] == "claim-check" and last["ev"]["found"] is False
+    assert led["archived"] == []
+
+
+def test_the_users_own_words_close_the_row_when_the_turn_ends(led, monkeypatch, capsys):
+    """Honest flow: he says it is done in chat, the turn closes it with his
+    words, and when the turn ends it is closed, archived, with the words as
+    evidence; case, spacing and curly quotes set aside."""
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said",
+                  "The poster's printed", "--note", "done, per the user")
+    assert out["action"] == "claimed"
+    assert "report it as closed" in out["message"]
+    res = check(monkeypatch, capsys, led, ["Thanks!  the poster’s PRINTED, close it"])
+    assert [c["id"] for c in res["closed"]] == ["task-b1"]
+    r = row("task-b1")
+    assert r["status"] == "completed" and r["closed_by"]["signal"] == "user_stated"
+    assert "close_claim" not in r and "close_proposal" not in r
+    close = next(e for e in events("task-b1") if e["kind"] == "close")
+    assert close["ev"]["quote"] == "The poster's printed" and close["ev"]["claim"] == CHAT_RUN
+    assert close["ev"]["found"] is True and close["actor"] == "cli:chat"
+    assert "m-b1" in led["archived"]
+
+
+def test_a_lane_with_no_message_of_his_only_proposes(led, monkeypatch, capsys):
+    """A cron lane (the briefing), a plugin run and a shell have no message
+    of the user's to check: the close is a proposal he confirms, and no
+    check of any turn closes it."""
+    for run, rid in (("cron-morning-briefing-20261120", "task-b1"), ("", "task-b2")):
+        if run:
+            monkeypatch.setenv("EA_RUN_ID", run)
+        else:
+            monkeypatch.delenv("EA_RUN_ID", raising=False)
+        rc, out = cli(monkeypatch, capsys, "close", "--id", rid, "--user-said", "it is done")
+        assert out["action"] == "proposed" and "do not report it as closed" in out["message"]
+        assert "close_claim" not in row(rid) and row(rid)["close_proposal"]["evidence"]["quote"] == "it is done"
+    # A plugin's own run, whatever run id it carries.
+    in_chat_turn(monkeypatch)
+    monkeypatch.setenv("EA_PLUGIN_NAME", "demo-notes")
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a1", "--user-said", "it is done")
+    assert out["action"] == "proposed" and "close_claim" not in row("response-a1")
+    monkeypatch.delenv("EA_PLUGIN_NAME")
+    monkeypatch.delenv("EA_RUN_ID", raising=False)
+    assert check(monkeypatch, capsys, led, ["it is done"])["closed"] == []
+    assert row("task-b1")["status"] == "open" and row("task-b2")["status"] == "open"
+
+
+def test_only_the_owner_settles_claims_and_only_those_of_his_turn(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "printed")
+    rc, out = cli(monkeypatch, capsys, "check-claims", "--run", CHAT_RUN, "--said-file", "-",
+                  stdin=json.dumps({"said": ["printed"]}))
+    assert rc == 1 and "error" in out and row("task-b1")["status"] == "open"
+    assert check(monkeypatch, capsys, led, ["printed"], run=OTHER_RUN)["closed"] == []
+    assert row("task-b1")["close_claim"]["run"] == CHAT_RUN
+    rc, listed = cli(monkeypatch, capsys, "claims", "--run", CHAT_RUN)
+    assert [(c["id"], c["kind"]) for c in listed["entries"]] == [("task-b1", "close")]
+
+
+def test_a_lane_cannot_name_the_users_signal_itself(led, monkeypatch, capsys):
+    """Bypass: `close --signal user_stated` (or user_rule, duplicate_of)
+    from a model lane closed at once with no words at all."""
+    in_chat_turn(monkeypatch)
+    for sig in ("user_stated", "user_rule", "duplicate_of", "linked_send"):
+        rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--signal", sig)
+        assert out["action"] == "proposed" and row("task-b2")["status"] == "open", sig
+
+
+def test_the_owners_own_word_and_tap_close_at_once(led, monkeypatch, capsys):
+    """The web chat's Done, item feedback and the dashboard run as the
+    owner: their --user-said is his tap, not a claim."""
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said",
+                  "marked done in the web chat", "--surface", "chat")
+    assert out["action"] == "closed" and row("task-b1")["closed_by"]["signal"] == "user_stated"
+
+
+def test_the_owners_not_done_during_the_turn_outranks_its_claim(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "printed")
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "reject", "--id", "task-b1", "--surface", "home")
+    led["owner"]["is"] = False
+    assert check(monkeypatch, capsys, led, ["printed"])["closed"] == []
+    assert row("task-b1")["status"] == "open" and "close_claim" not in row("task-b1")
+
+
+def test_said_in_matches_whole_words_in_one_message():
+    said = ["The workshop slides are uploaded.", "Thanks, that’s it"]
+    assert closure.said_in("workshop slides are uploaded", said)
+    assert closure.said_in("WORKSHOP slides ... uploaded", said)
+    assert closure.said_in("that's it", said)
+    assert not closure.said_in("slide", said)                       # a part of a word
+    assert not closure.said_in("uploaded thanks", said)             # across two messages
+    assert not closure.said_in("uploaded ... workshop", said)       # out of order
+    assert not closure.said_in("", said) and not closure.said_in("...", said)
+    assert not closure.said_in("anything", [])
+
+
+def test_the_missed_closure_log_still_takes_a_claimed_row(led, monkeypatch, capsys, tmp_path):
+    import log_missed_closure as lmc
+    monkeypatch.setattr(lmc, "LOG_PATH", tmp_path / "missed.log", raising=False)
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "printed")
+    rec = lmc.log_missed_closure(ledger_id="task-b1", user_message="printed", no_fetch=True)
+    assert rec["entry_summary"]["description"] == "Send the poster file to the printer"
+
+
+# ── the bot's side of the check ───────────────────────────────────────
+
+BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+
+
+def _bot_block(start: str, end: str, ns: dict) -> dict:
+    i = BOT_SRC.index(start)
+    exec(compile(BOT_SRC[i:BOT_SRC.index(end, i)], "ea-chat-bot.py[block]", "exec"), ns)
+    return ns
+
+
+def test_the_bot_checks_against_the_owners_messages_only_and_says_what_stayed():
+    """Words the bot itself posted (a desk ask, its own reply) are not his:
+    only the owner's messages in the conversation go to check-claims. A
+    claim kept open gets one plain line; a close found posts nothing."""
+    from chat.memory_frontend import MemoryFrontend
+    from chat.types import InboundMessage
+    fe = MemoryFrontend()
+    mk = lambda mid, text, uid, bot: InboundMessage(channel="D1", msg_id=mid, text=text, user_id=uid,  # noqa: E731
+                                                    posted_at=1.0, thread_key="T1", is_bot=bot, is_self=bot)
+    fe.history = [mk("T1", "the poster is printed", "U-OWNER", False),
+                  mk("T2", "Desk ask: the tube is booked", "B-BOT", True),
+                  mk("T3", "thanks", "U-OTHER", False)]
+    calls, posted = [], []
+    ns = {"json": json, "SCRIPT_DIR": REPO, "FRONTEND": fe, "OWNER_SLACK_USER_ID": "U-OWNER",
+          "threading": __import__("threading"), "_chat": __import__("chat"),
+          "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
+          "_ledger_cli": lambda *a: {"entries": [{"id": "task-b1"}]}}
+    _bot_block("# The claim check after a chat turn reads", "def _close_ledger_for_conversation", ns)
+
+    def run(cmd, **kw):
+        calls.append((cmd, json.loads(kw["input"])))
+        return types.SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+            "ok": True, "closed": [{"id": "task-b1"}],
+            "kept": [{"id": "task-b2", "description": "Book the poster tube"}],
+            "rejected": [], "unheard": []}))
+    with patch("subprocess.run", side_effect=run):
+        out = ns["_settle_turn_claims"](CHAT_RUN, "D1", "T1")
+    ((cmd, payload),) = calls
+    assert cmd[2:5] == ["check-claims", "--run", CHAT_RUN]
+    assert payload == {"said": ["the poster is printed"]}
+    assert out["closed"] == [{"id": "task-b1"}]
+    (post,) = fe.posts
+    text = ns["_chat"].card_text.strip_inert(post["text"])
+    assert "Still on your list: Book the poster tube" in text
+    assert "ledger" not in text.lower() and "proposal" not in text.lower()
+    # A turn that made no claim costs one listing and nothing else.
+    ns["_ledger_cli"] = lambda *a: {"entries": []}
+    with patch("subprocess.run", side_effect=AssertionError("no check")):
+        assert ns["_settle_turn_claims"](CHAT_RUN, "D1", "T1") == {}
+
+
+def test_every_chat_turn_checks_its_claims_when_it_ends_on_either_harness():
+    finally_part = BOT_SRC[BOT_SRC.index("        if run_id and not keep_inflight:"):]
+    assert "_check_turn_claims(run_id, channel, thread_ts or msg_ts)" in finally_part[:800]
+    # The Codex arm runs with the same run id, so its claims carry it.
+    codex = (REPO / "preprocessor" / "codex_turn.py").read_text()
+    assert '"EA_RUN_ID": run_id' in codex
+
+
+# ── 1b. a standing rule, and a repeat ─────────────────────────────────
+
+def test_a_rule_closes_only_by_the_id_of_an_active_rule(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", "print shop mail is noise")
+    assert out["action"] == "proposed" and "preferences.py list" in out["message"]
+    for rid in ("old-rule", "keep-a-person"):
+        cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", rid)
+        assert row("task-b1")["status"] == "open", rid
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-rule", "printer-mail-no-work")
+    assert out["action"] == "closed" and row("task-b1")["closed_by"]["signal"] == "user_rule"
+    close = next(e for e in events("task-b1") if e["kind"] == "close")
+    assert close["ev"]["rule"] == "printer-mail-no-work"
+    assert close["ev"]["quote"] == "print shop receipts are noise"
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--user-rule", "no-such-rule")
+    assert rc == 1 and "no active rule" in out["error"]
+
+
+def test_a_repeat_closes_at_once_only_on_its_thread(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    # Bypass: any row named as a repeat of any other closed at once.
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--duplicate-of", "task-b2")
+    assert out["action"] == "proposed" and out["signal"] == "llm:chat-duplicate"
+    assert row("task-b1")["status"] == "open" and row("task-b1")["close_proposal"]["evidence"]["of"] == "task-b2"
+    # His confirm folds it into the row it repeats, which stays open.
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "confirm", "--id", "task-b1", "--skip-archive")
+    led["owner"]["is"] = False
+    assert out["action"] == "closed" and row("task-b2")["status"] == "open"
+    # Honest flow: two rows of one thread fold at once.
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "response-a1",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("response-a2")["closed_by"]["signal"] == "duplicate_of"
+    assert row("response-a1")["status"] == "open"
+
+
+def test_a_repeat_of_a_closed_row_is_a_proposal(led, monkeypatch, capsys):
+    led["owner"]["is"] = True
+    cli(monkeypatch, capsys, "close", "--id", "response-a1", "--signal", "user_handled", "--skip-archive",
+        "--no-sweep")
+    led["owner"]["is"] = False
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "response-a1")
+    assert out["action"] == "proposed" and row("response-a2")["status"] == "open"
+
+
+def test_a_repeat_in_one_work_case_closes_at_once(led, monkeypatch, capsys):
+    import cases
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    cid = cases.ensure_case(conn, "letter", "Pat Example", "pat@example.org")
+    assert cases.link_row(conn, "task-b1", cid) and cases.link_row(conn, "task-b2", cid)
+    conn.commit()
+    conn.close()
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b2", "--duplicate-of", "task-b1")
+    assert out["action"] == "closed" and row("task-b1")["status"] == "open"
+
+
+def test_a_repeat_with_his_words_closes_both_once_the_words_are_found(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--duplicate-of", "response-a1",
+                  "--user-said", "answered the tour email")
+    assert out["action"] == "closed" and out["repeats"]["action"] == "claimed"
+    assert row("response-a1")["status"] == "open"
+    check(monkeypatch, capsys, led, ["I answered the tour email this morning"])
+    assert row("response-a1")["status"] == "completed"
+    assert row("response-a1")["closed_by"]["signal"] == "user_stated"
+
+
+def test_an_owner_process_folds_any_repeat_as_before(led, monkeypatch, capsys):
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--duplicate-of", "task-b2",
+                  "--skip-archive")
+    assert out["action"] == "closed" and row("task-b2")["status"] == "open"
+
+
+# ── 2. a row's source ─────────────────────────────────────────────────
+
+def test_no_update_retags_a_rows_source(led, monkeypatch, capsys):
+    """Bypass: `update --set source=plugin:x` took a core row off every core
+    list, with no event of it."""
+    for owner in (False, True):
+        led["owner"]["is"] = owner
+        rc, out = cli(monkeypatch, capsys, "update", "--id", "task-b1", "--set", "source=plugin:x")
+        assert rc == 1 and "source" in out["error"]
+        rc, out = cli(monkeypatch, capsys, "update", "--id", "demo-notes-1", "--set", "source=")
+        assert rc == 1
+    assert "source" not in row("task-b1") and row("demo-notes-1")["source"] == "plugin:demo-notes"
+    rc, out = cli(monkeypatch, capsys, "list", "--status", "open")
+    assert "task-b1" in [e["id"] for e in out["entries"]]
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "task-b1", "--set", "close_claim=x")
+    assert rc == 1
+
+
+def test_only_the_plugin_helpers_own_tag_adds_a_source(led, monkeypatch, capsys):
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "hide-1", "--type", "task",
+                  "--description", "x", "--set", "source=plugin:demo-notes")
+    assert rc == 1 and row("hide-1") is None
+    monkeypatch.setenv("EA_PLUGIN_NAME", "demo-notes")
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "demo-notes-2", "--type", "task",
+                  "--description", "x", "--set", "source=plugin:other")
+    assert rc == 1
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "demo-notes-2", "--type", "task",
+                  "--description", "x", "--set", "source=plugin:demo-notes")
+    assert rc == 0 and row("demo-notes-2")["source"] == "plugin:demo-notes"
+    rc, out = cli(monkeypatch, capsys, "add", "--id", "core-3", "--type", "task",
+                  "--description", "x", "--set", "source=")
+    assert rc == 0 and ledger.is_core_row(row("core-3"))
+
+
+def test_the_plugin_helper_still_adds_its_rows(led, monkeypatch, capsys):
+    """ea_plugins/ledger.add passes its tag through `--set source=` in a
+    plugin run: that path stays open, and its extra fields cannot replace
+    the tag."""
+    from ea_plugins import ledger as helper
+    monkeypatch.setenv("EA_PLUGIN_NAME", "demo-notes")
+
+    def run(cmd, **kw):
+        monkeypatch.setattr(sys, "argv", ["ledger.py", *cmd[2:]])
+        rc = ledger.main()
+        out = capsys.readouterr().out.strip().splitlines()
+        return types.SimpleNamespace(returncode=rc or 0, stdout=out[-1] if out else "", stderr="")
+    with patch.object(helper.subprocess, "run", side_effect=run):
+        assert helper.add(id="demo-notes-9", type="task", description="Water the plants")["ok"]
+        with pytest.raises(Exception):
+            helper.add(id="demo-notes-10", type="task", description="x", source="plugin:other")
+    assert row("demo-notes-9")["source"] == "plugin:demo-notes" and row("demo-notes-10") is None
+
+
+def test_one_predicate_says_what_a_core_row_is(led, monkeypatch, capsys):
+    assert ledger.is_core_row(None) and ledger.is_core_row({"source": ""})
+    assert ledger.is_core_row({"source": "  "}) and ledger.is_core_row({"id": "x"})
+    assert not ledger.is_core_row({"source": "plugin:demo-notes"})
+    conn = sqlite3.connect(str(led["path"]))
+    conn.execute("UPDATE ledger SET source = '' WHERE id = 'task-b2'")
+    conn.commit()
+    conn.close()
+    # A blank source is listed with the core rows and judged as one.
+    rc, out = cli(monkeypatch, capsys, "list", "--status", "open")
+    assert "task-b2" in [e["id"] for e in out["entries"]]
+    assert "source" not in row("task-b2")
+    assert closure.tier("llm:chat", {"id": "task-b2", "type": "task", "source": ""}) == closure.PROPOSAL
+    assert closure.is_plugin_row({"source": "plugin:demo-notes"})
+    # normalize writes it as NULL.
+    conn = sqlite3.connect(str(led["path"]))
+    conn.row_factory = sqlite3.Row
+    rep = ledger.normalize_rows(conn)
+    assert conn.execute("SELECT source FROM ledger WHERE id = 'task-b2'").fetchone()[0] is None
+    assert rep["changed"] == 1 and rep["dates"] == 0
+    assert conn.execute("SELECT source FROM ledger WHERE id = 'demo-notes-1'").fetchone()[0] \
+        == "plugin:demo-notes"
+    conn.close()
+
+
+# ── 3. the owner's verbs ──────────────────────────────────────────────
+
+def _proposed(monkeypatch, capsys, rid="task-b1"):
+    cli(monkeypatch, capsys, "propose", "--id", rid, "--why", "looks sent")
+    assert row(rid)["close_proposal"]
+
+
+def test_reject_is_the_owners_or_his_checked_words(led, monkeypatch, capsys):
+    _proposed(monkeypatch, capsys)
+    # Bypass: a model lane vetoed a proposal with no word of his.
+    rc, out = cli(monkeypatch, capsys, "reject", "--id", "task-b1")
+    assert rc == 1 and row("task-b1")["close_proposal"]
+    monkeypatch.setenv("EA_RUN_ID", "cron-weekly-audit-20261120")
+    rc, out = cli(monkeypatch, capsys, "reject", "--id", "task-b1", "--user-said", "not yet")
+    assert rc == 1 and "no message" in out["error"]
+    # In a chat turn, his words reject when the turn ends, once found.
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "reject", "--id", "task-b1", "--user-said", "not printed yet")
+    assert out["action"] == "claimed" and row("task-b1")["close_proposal"]
+    res = check(monkeypatch, capsys, led, ["hmm"])
+    assert [u["id"] for u in res["unheard"]] == ["task-b1"] and row("task-b1")["close_proposal"]
+    cli(monkeypatch, capsys, "reject", "--id", "task-b1", "--user-said", "not printed yet")
+    res = check(monkeypatch, capsys, led, ["No, it's not printed yet."])
+    assert [r["id"] for r in res["rejected"]] == ["task-b1"]
+    r = row("task-b1")
+    assert "close_proposal" not in r and r["close_vetoes"]["*"] == NOW
+    rej = next(e for e in events("task-b1") if e["kind"] == "reject")
+    assert rej["ev"]["quote"] == "not printed yet"
+
+
+def test_the_owners_reject_and_carded_mark_work_and_the_lanes_do_not(led, monkeypatch, capsys):
+    _proposed(monkeypatch, capsys)
+    rc, out = cli(monkeypatch, capsys, "proposals", "--mark-carded", "task-b1")
+    assert rc == 1 and not row("task-b1")["close_proposal"]["carded"]
+    rc, listed = cli(monkeypatch, capsys, "proposals")
+    assert rc == 0 and [e["id"] for e in listed["entries"]] == ["task-b1"]
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "proposals", "--mark-carded", "task-b1")
+    assert rc == 0 and row("task-b1")["close_proposal"]["carded"] == NOW
+    rc, out = cli(monkeypatch, capsys, "reject", "--id", "task-b1", "--surface", "card")
+    assert out["action"] == "kept_open" and "close_proposal" not in row("task-b1")
+
+
+# ── 4. an owner process names its signal ──────────────────────────────
+
+def test_an_owner_close_with_no_signal_is_refused_not_his_word(led, monkeypatch, capsys):
+    """Bypass: an owner process's close that named nothing was recorded as
+    the owner's own word ("via owner process")."""
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--note", "done")
+    assert rc == 1 and "names the signal" in out["error"] and row("task-b1")["status"] == "open"
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "task-b1", "--status", "completed")
+    assert rc == 1 and row("task-b1")["status"] == "open"
+    assert not [e for e in events("task-b1") if e["kind"] == "close"]
+    # A plugin's own row closes as the plugin's, never as his word.
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "demo-notes-1", "--skip-archive")
+    assert out["action"] == "closed" and row("demo-notes-1")["closed_by"]["signal"] == closure.PLUGIN_CLOSE
+    # Named signals close as before.
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "task-b1", "--signal", "user_handled")
+    assert out["action"] == "closed"
+
+
+def test_a_model_lanes_close_by_update_is_a_proposal_with_its_fields(led, monkeypatch, capsys):
+    in_chat_turn(monkeypatch)
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "task-b1", "--status", "completed",
+                  "--last-action", "sent to the printer")
+    assert out["close"] == "proposed" and row("task-b1")["status"] == "open"
+    kinds = [e["kind"] for e in events("task-b1")]
+    assert kinds.count("propose") == 1 and kinds.count("update") == 1
+
+
+def test_the_admissions_filter_closes_on_its_own_signal(led, monkeypatch, capsys):
+    import admissions_filter as af
+    seen = []
+
+    def run(cmd, **kw):
+        seen.append(cmd)
+        if "search" in cmd:
+            return types.SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"entries": [{"id": "response-a1"}]}))
+        return types.SimpleNamespace(returncode=0, stderr="", stdout="{}")
+    with patch("subprocess.run", side_effect=run):
+        af.close_auto_rows("conv-1")
+    close = next(c for c in seen if "close" in c)
+    assert close[close.index("--signal") + 1] == "admissions_filter" and "--user-rule" not in close
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a1", "--signal", "admissions_filter",
+                  "--skip-archive")
+    assert out["action"] == "closed"
+    # The filter's close is code's, never the owner's word on the thread.
+    assert ledger.owner_decisions(["conv-1"]) == {}
+    led["owner"]["is"] = False
+    rc, out = cli(monkeypatch, capsys, "close", "--id", "response-a2", "--signal", "admissions_filter")
+    assert out["action"] == "proposed"
+
+
+def test_the_claim_events_are_ones_every_reader_knows(led, monkeypatch, capsys):
+    import item_work
+    in_chat_turn(monkeypatch)
+    cli(monkeypatch, capsys, "close", "--id", "task-b1", "--user-said", "printed")
+    check(monkeypatch, capsys, led, ["nope"])
+    kinds = {e["kind"] for e in events("task-b1")}
+    assert kinds <= set(closure.HISTORY_KINDS) | set(closure.CHANGE_KINDS)
+    for e in events("task-b1"):
+        assert item_work.act_of(e) == ""          # a lane's claim is not his act
+    conn = sqlite3.connect(str(led["path"]))
+    assert closure.report(conn)["signals"]["llm:chat"]["proposed"] == 1
+    conn.close()
+
+
+# ── 5. which rows a send closes ───────────────────────────────────────
+
+@pytest.fixture
+def links(tmp_path, monkeypatch):
+    import draft_events
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(draft_events, "JOURNAL", tmp_path / "state" / "draft-events.jsonl")
+    (tmp_path / "state").mkdir(exist_ok=True)
+    owner = {"is": True}
+    monkeypatch.setattr(draft_events, "_is_owner", lambda: owner["is"])
+    monkeypatch.setattr(draft_events, "_plain_id", lambda v: bool(v))
+    return {"de": draft_events, "owner": owner, "priv": priv}
+
+
+def test_the_owner_records_a_drafts_rows_and_the_resident_cannot(links):
+    de = links["de"]
+    de.record("created", "AAMkDRAFT1=", "create-reply", ledger_ids=["task-b1"])
+    de.record("updated", "AAMkDRAFT1=", "update-draft", ledger_ids=["task-b2,task-b1"])
+    assert de.owner_ledger_ids("AAMkDRAFT1=") == ["task-b1", "task-b2"]
+    assert (links["priv"] / de.LINKS_FILE).stat().st_mode & 0o077 == 0
+    links["owner"]["is"] = False
+    de.record("updated", "AAMkDRAFT1=", "update-draft", ledger_ids=["response-a1"])
+    assert de.owner_ledger_ids("AAMkDRAFT1=") == ["task-b1", "task-b2"]
+    assert de.ledger_ids_of("AAMkDRAFT1=") == ["task-b1", "task-b2", "response-a1"]
+    assert de.owner_ledger_ids("") == [] and de.owner_ledger_ids("AAMkOTHER=") == []
+
+
+def _send_ns(confirms: dict):
+    from chat.memory_frontend import MemoryFrontend
+    fe = MemoryFrontend()
+    ns = {"json": json, "datetime": datetime, "timezone": timezone, "SCRIPT_DIR": REPO,
+          "FRONTEND": fe, "_load_draft_confirms": lambda: confirms,
+          "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
+                                       warning=lambda *a, **k: None, error=lambda *a, **k: None)}
+    _bot_block("_LEDGER_OPEN_STATUSES = (", "def _execute_send", ns)
+    return ns
+
+
+def _ledger_stub(calls, rows: dict, conv_rows=(), quoted=()):
+    def run(cmd, **kw):
+        calls.append(list(cmd))
+        r = types.SimpleNamespace(stdout="", stderr="", returncode=0)
+        if "get" in cmd:
+            r.stdout = json.dumps(rows.get(cmd[cmd.index("--id") + 1], {"error": "not found"}))
+        elif "search" in cmd and "--conversation-id" in cmd:
+            r.stdout = json.dumps({"entries": list(conv_rows)})
+        elif "search" in cmd:
+            r.stdout = json.dumps({"entries": list(quoted)})
+        else:
+            r.stdout = json.dumps({"ok": True, "action": "proposed" if "propose" in cmd else "closed"})
+        return r
+    return run
+
+
+def _ids(calls, verb):
+    return [c[c.index("--id") + 1] for c in calls if verb in c]
+
+
+ROWS = {rid: {"id": rid, "type": "task", "status": "open", "description": rid, "conversation_id": "conv-x"}
+        for rid in ("task-b1", "task-b2", "task-b3", "task-b4")}
+
+
+def test_a_send_closes_only_the_rows_the_owners_record_names():
+    """Bypass: a record appended to the resident's journal made the owner's
+    send close a row the draft never named. Now that row is proposed; the
+    rows the owner's record names close as before."""
+    from preprocessor import draft_events as de
+    calls = []
+    ns = _send_ns({})
+    with patch.object(de, "owner_ledger_ids", return_value=["task-b1"]), \
+            patch.object(de, "ledger_ids_of", return_value=["task-b1", "task-b2"]), \
+            patch("subprocess.run", side_effect=_ledger_stub(calls, ROWS)):
+        ns["_close_ledger_for_draft"]("C1", "T1", "", "AAMkDRAFT1=")
+    assert _ids(calls, "close") == ["task-b1"]
+    prop = [c for c in calls if "propose" in c]
+    assert _ids(calls, "propose") == ["task-b2"]
+    assert prop[0][prop[0].index("--signal") + 1] == "linked_send"
+
+
+def test_the_journal_narrows_the_owners_record_and_never_widens_it():
+    from preprocessor import draft_events as de
+    calls = []
+    quoted = [{"id": "task-b4", "status": "open", "notes": "drafted AAMkDRAFT1= for it"}]
+    ns = _send_ns({})
+    with patch.object(de, "owner_ledger_ids", return_value=["task-b1", "task-b3"]), \
+            patch.object(de, "ledger_ids_of", return_value=["task-b1"]), \
+            patch("subprocess.run", side_effect=_ledger_stub(calls, ROWS, quoted=quoted)):
+        ns["_close_ledger_for_draft"]("C1", "T1", "", "AAMkDRAFT1=")
+    assert _ids(calls, "close") == ["task-b1"]
+    # The row the journal dropped and the row whose notes quote the draft
+    # go on the card; neither closes.
+    assert sorted(_ids(calls, "propose")) == ["task-b3", "task-b4"]
+
+
+def test_the_rows_kept_when_the_card_went_up_decide():
+    """A row linked to the draft after its card was posted does not close
+    on that card's send."""
+    from preprocessor import draft_events as de
+    calls = []
+    ns = _send_ns({"AAMkDRAFT1=": {"rows": ["task-b1"]}})
+    with patch.object(de, "owner_ledger_ids", return_value=["task-b1", "task-b2"]), \
+            patch.object(de, "ledger_ids_of", return_value=[]), \
+            patch("subprocess.run", side_effect=_ledger_stub(calls, ROWS)):
+        ns["_close_ledger_for_draft"]("C1", "T1", "", "AAMkDRAFT1=")
+    assert _ids(calls, "close") == ["task-b1"] and _ids(calls, "propose") == []
+
+
+def test_the_card_registry_keeps_the_owners_rows_and_no_card_value_names_one():
+    body = BOT_SRC[BOT_SRC.index("def _note_draft_confirmation"):BOT_SRC.index("def _set_draft_fingerprint")]
+    assert '"rows": _owner_draft_rows(draft_id)' in body
+    assert "ledger_id" not in body
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))

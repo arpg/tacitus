@@ -185,9 +185,11 @@ Then take the item out of the queue and every other surface, and list it
 on one "Looks done?" line near the end (with a chat channel: "Done or Not
 done on each card"; without one: "say so and it closes"), each with its evidence
 in a few words, merged with the briefing's `close_proposals`. If the user told you in chat the
-item is done, close it instead with `close --user-said "<their words>"`.
-A row that repeats another open row closes with `close --duplicate-of
-<id>`.
+item is done, record it with `close --user-said "<their words>"`: this run
+has no message of his to check the words against, so it stays a proposal
+on his card; list it on the same line. A row that repeats another open
+row on its thread closes with `close --duplicate-of <id>`; a repeat on
+another thread is a proposal.
 
 When in doubt (truly ambiguous — could be ack, could be a follow-up
 ask), DO surface the item and let the user decide. The bar for a
@@ -200,8 +202,9 @@ scopes `briefing` and `mail-triage`): sender and subject patterns that
 must not surface, and the escalation tokens that override a suppression.
 Apply them BEFORE step 6c and before any URGENT framing. A suppressed
 item is dropped silently, and any related ledger entry is closed on
-that rule: `ledger.py close --id <id> --user-rule "<the rule's text>"
---skip-archive`. When the user names a new category to
+that rule: `ledger.py close --id <id> --user-rule <the rule's id>
+--skip-archive` (`preferences.py list --scope briefing` shows each rule's
+id; anything else is a proposal). When the user names a new category to
 suppress, record it in that store (`preferences.py add --kind avoid
 --scope briefing ...`); it is never written into this file.
 
@@ -452,7 +455,8 @@ If `pending_rsvps` in the briefing JSON has entries:
   Use rich `--notes` for qualitative context (e.g., "said he'd think about
   it at the group meeting"). The ledger is the ONLY persistent state between runs.
 - Rows that look done: `python3 /home/ea-bot/ea-system/preprocessor/ledger.py propose --id <id> --why "<evidence>"`
-  (CLAUDE.md rule 8); close outright only on the user's word (`close --user-said`).
+  (CLAUDE.md rule 8). The user's word (`close --user-said`) is a proposal in
+  this run too: no message of his is here to check it against.
 - Update `autonomy-tiers.json` if user promoted anything in chat
 - Update `scheduling-preferences.json` if user marked someone as VIP
 

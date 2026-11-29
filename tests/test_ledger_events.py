@@ -192,15 +192,21 @@ def test_a_reopen_by_update_keeps_its_own_event_and_the_rest_goes_to_one_update(
     assert "last_action" in upd["ev"]["text"]
 
 
-def test_a_close_by_update_records_the_close_and_the_other_fields_once(led, monkeypatch, capsys):
+def test_a_close_by_update_records_the_proposal_and_the_other_fields_once(led, monkeypatch, capsys):
+    # A model lane's close by update is a proposal (closure.settle); an
+    # owner process names its signal on `close` and is refused here.
+    led["owner"]["is"] = False
     cli(monkeypatch, capsys, "update", "--id", "response-e1", "--status", "completed", "--last-action",
-        "sent the room number", "--actor", "owner", "--surface", "card")
+        "sent the room number", "--actor", "lane:chat", "--surface", "chat")
     kinds = [e["kind"] for e in events("response-e1")]
-    assert kinds.count("close") == 1 and kinds.count("update") >= 1
-    close = next(e for e in events("response-e1") if e["kind"] == "close")
-    assert close["ev"]["surface"] == "card" and close["actor"] == "cli:owner"
+    assert kinds.count("propose") == 1 and kinds.count("update") >= 1
+    prop = next(e for e in events("response-e1") if e["kind"] == "propose")
+    assert prop["ev"]["surface"] == "chat" and prop["actor"] == "cli:cli"
     first = next(e for e in events("response-e1") if e["kind"] == "update")
     assert "status" not in first["ev"].get("changed", {})
+    led["owner"]["is"] = True
+    rc, out = cli(monkeypatch, capsys, "update", "--id", "response-e1", "--status", "completed")
+    assert rc == 1 and "close --signal" in out["error"]
 
 
 # ── close, propose, confirm, reject ───────────────────────────────────

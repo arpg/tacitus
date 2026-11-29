@@ -495,7 +495,7 @@ def migration_plan(conn, *, days: int = 21, today: date | None = None) -> dict:
     led = _cases._ledger()
     today = today or date.today()
     since = (today - timedelta(days=days)).isoformat()
-    rows = conn.execute("SELECT * FROM ledger WHERE source IS NULL AND (status != 'completed' "
+    rows = conn.execute("SELECT * FROM ledger WHERE (source IS NULL OR source = '') AND (status != 'completed' "
                         "OR closed_at >= ?) ORDER BY created_at", (since,)).fetchall()
     people: dict[str, dict] = {}
     plan_rows = []

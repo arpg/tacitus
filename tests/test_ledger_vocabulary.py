@@ -28,13 +28,29 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import ledger as ledger_mod  # noqa: E402
 
 
-def _cli(ea: Path, *args: str, ok: bool = True) -> dict:
-    r = subprocess.run([sys.executable, str(LEDGER), *args],
-                       env=dict(os.environ, EA_DIR=str(ea)),
+def _cli(ea: Path, *args: str, ok: bool = True, env: dict | None = None) -> dict:
+    full = dict(os.environ, EA_DIR=str(ea), **(env or {}))
+    full.pop("EA_RUN_ID", None)
+    r = subprocess.run([sys.executable, str(LEDGER), *args], env=full,
                        capture_output=True, text=True, timeout=30)
     if ok:
         assert r.returncode == 0, (r.stdout, r.stderr)
     return json.loads(r.stdout)
+
+
+def _close_as_owner(ea: Path, rid: str) -> dict:
+    """The user's word closes the row, as an owner process records it: this
+    CLI runs as a model lane, whose word is a claim until it is checked."""
+    import closure
+    conn = sqlite3.connect(str(ea / "state" / "obligations-ledger.db"))
+    conn.row_factory = sqlite3.Row
+    try:
+        closure.settle(conn, rid, signal="user_stated", actor="cli:owner", note="done",
+                       evidence={"quote": "done"})
+        conn.commit()
+    finally:
+        conn.close()
+    return _cli(ea, "get", "--id", rid)
 
 
 @pytest.fixture
@@ -66,8 +82,9 @@ def test_add_refuses_an_unknown_type_and_names_the_allowed_ones(ea):
 
 
 def test_a_plugin_row_keeps_its_own_type(ea):
+    # In the plugin's own run, as the plugin helper adds it.
     out = _cli(ea, "add", "--id", "ff-1", "--type", "ff_docket_tier1", "--description", "d",
-               "--set", "source=plugin:ff-watcher")
+               "--set", "source=plugin:ff-watcher", env={"EA_PLUGIN_NAME": "ff-watcher"})
     assert _entry(out)["type"] == "ff_docket_tier1"
 
 
@@ -76,7 +93,7 @@ def test_statuses_fold_and_an_unknown_one_is_refused(ea):
     # "closed" folds to completed; a model's close by update is a proposal.
     proposed = _cli(ea, "update", "--id", "r1", "--status", "closed")
     assert proposed["close"] == "proposed" and _entry(proposed)["status"] == "open"
-    done = _entry(_cli(ea, "close", "--id", "r1", "--user-said", "done", "--skip-archive"))
+    done = _entry(_close_as_owner(ea, "r1"))
     assert done["status"] == "completed" and done.get("closed_at")
     out = _cli(ea, "update", "--id", "r1", "--status", "sorta", ok=False)
     assert "unknown status" in out["error"]
@@ -111,7 +128,7 @@ def test_date_identified_is_stored_in_one_format(ea):
 def test_list_filters_take_the_old_words(ea):
     _cli(ea, "add", "--id", "r1", "--type", "reimbursement", "--description", "d")
     _cli(ea, "add", "--id", "r2", "--type", "task", "--description", "d")
-    _cli(ea, "close", "--id", "r2", "--note", "done", "--user-said", "done", "--skip-archive")
+    _close_as_owner(ea, "r2")
     by_type = _cli(ea, "list", "--type", "travel_reimbursement,watch")
     assert [e["id"] for e in by_type["entries"]] == ["r1"]
     by_status = _cli(ea, "list", "--status", "closed")

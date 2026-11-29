@@ -6,6 +6,15 @@ repository that preceded it.
 
 ## Unreleased
 
+- **"It's done" closes on your own words.** When you tell Tacitus in chat
+  that something is done, it closes as soon as Tacitus finishes its
+  answer, once it finds those words in what you wrote. If it can't find
+  them, the item stays on your list as "looks done" for your OK, and one
+  line in the conversation says so. "It's not done" works the same way.
+  In the morning briefing and other scheduled runs, which have no message
+  of yours to check, "you said it's done" becomes a "looks done" item.
+  A send closes only the items Tacitus recorded for that draft when it
+  was made; anything else it might have finished waits for your OK.
 - **Not done means "still open, not now".** Not done on something that
   looks done, or on something Tacitus closed, keeps it open and takes it
   off Left for you at once. It waits in "Open, not now" at the foot of

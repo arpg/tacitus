@@ -324,17 +324,23 @@ def test_a_model_lanes_close_is_a_proposal_and_says_so(tmp_path):
     assert [e["id"] for e in listed["entries"]] == ["t1"]
 
 
-def test_the_users_word_closes_and_is_kept_as_evidence(tmp_path):
+def test_the_users_word_is_kept_as_evidence_and_a_lane_with_none_proposes(tmp_path):
+    """A model lane's --user-said is a claim (closure.claim): with no chat
+    turn to check it against (a shell, a cron lane), it proposes, the words
+    kept for the card. tests/test_ledger_policy_checks.py has the turn's
+    check and the owner's close."""
     ea = _ea(tmp_path)
     _cli(ea, "add", "--id", "t1", "--type", "task", "--description", "x")
     out = _cli(ea, "close", "--id", "t1", "--user-said", "AE28 is in", "--skip-archive")
-    assert out["action"] == "closed" and out["entry"]["closed_by"]["signal"] == "user_stated"
+    assert out["action"] == "proposed" and out["entry"]["status"] == "open"
+    assert out["entry"]["close_proposal"]["evidence"]["quote"] == "AE28 is in"
 
 
 def test_a_duplicate_folds_into_a_row_that_exists(tmp_path):
     ea = _ea(tmp_path)
     for rid in ("a", "b"):
-        _cli(ea, "add", "--id", rid, "--type", "task", "--description", rid)
+        _cli(ea, "add", "--id", rid, "--type", "task", "--description", rid,
+             "--conversation-id", "conv-ab")
     assert "error" in _cli(ea, "close", "--id", "a", "--duplicate-of", "nope", ok=False)
     out = _cli(ea, "close", "--id", "a", "--duplicate-of", "b", "--skip-archive")
     assert out["action"] == "closed" and _cli(ea, "get", "--id", "b")["status"] == "open"
@@ -346,8 +352,9 @@ def test_a_resident_cannot_name_an_owner_signal_or_confirm(tmp_path):
     out = _cli(ea, "close", "--id", "t1", "--signal", "linked_send", "--skip-archive")
     assert out["action"] == "proposed"
     assert "error" in _cli(ea, "confirm", "--id", "t1", ok=False)
-    kept = _cli(ea, "reject", "--id", "t1")
-    assert kept["action"] == "kept_open" and _cli(ea, "proposals")["count"] == 0
+    # Still open is the owner's too: a lane with no word of his is refused.
+    assert "error" in _cli(ea, "reject", "--id", "t1", ok=False)
+    assert _cli(ea, "proposals")["count"] == 1
 
 
 def test_closes_on_is_checked_and_stored(tmp_path):
@@ -363,9 +370,9 @@ def test_closes_on_is_checked_and_stored(tmp_path):
 
 def test_a_reopen_through_update_records_the_event_and_the_veto(tmp_path):
     ea = _ea(tmp_path)
-    _cli(ea, "add", "--id", "t1", "--type", "task", "--description", "x")
+    _cli(ea, "add", "--id", "t1", "--type", "task", "--description", "x", "--conversation-id", "c12")
     _cli(ea, "close", "--id", "t1", "--duplicate-of", "t1", ok=False)
-    _cli(ea, "add", "--id", "t2", "--type", "task", "--description", "y")
+    _cli(ea, "add", "--id", "t2", "--type", "task", "--description", "y", "--conversation-id", "c12")
     _cli(ea, "close", "--id", "t1", "--duplicate-of", "t2", "--skip-archive")
     out = _cli(ea, "update", "--id", "t1", "--status", "open")
     assert "duplicate_of" in out["entry"]["close_vetoes"]
@@ -496,10 +503,26 @@ def _bot_ns(calls: dict):
           "_resolve_dm_channel": lambda: "dm",
           "_post_card": post_card,
           "_replace_buttons_with_status": replace,
-          "FRONTEND": types.SimpleNamespace(), "threading": __import__("threading")}
+          "FRONTEND": types.SimpleNamespace(), "threading": __import__("threading"),
+          "_dispatch_lock": __import__("threading").Lock(), "_active_dispatches": {}}
     exec(compile(src[start:end], "bot[close-proposals]", "exec"), ns)
     ns["_load_close_batches"] = lambda: store.get("d", {})
     return ns
+
+
+def test_a_close_on_the_owners_word_is_carded_only_after_its_turn():
+    """A chat turn's claim of his words is a proposal until the turn's
+    check: no card shows it while that turn runs."""
+    calls: dict = {}
+    ns = _bot_ns(calls)
+    old = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pending = [{"id": "t3", "description": "Book the tube", "claim_run": "run-live",
+                "proposal": {"why": "said to be done", "at": old, "first_at": old}}]
+    ns["_ledger_cli"] = lambda *argv: {"entries": pending}
+    ns["_active_dispatches"]["run-live"] = {}
+    assert ns["_post_close_proposals"](force=True) == 0 and "cards" not in calls
+    ns["_active_dispatches"].clear()
+    assert ns["_post_close_proposals"](force=True) == 1
 
 
 def test_the_bot_cards_settled_proposals_once_and_acts_on_the_clicks():

@@ -95,7 +95,9 @@ the loop where that is safe:
   row that carries a close proposal is confirmed the same way; any other
   row closes with `ledger.py close --user-said "marked done in the web
   chat"`, which archives its mail as any close does, then
-  `log_missed_closure.py` with the same words and source `web-chat`.
+  `log_missed_closure.py` with the same words and source `web-chat`. The
+  tap runs in the bot, an owner process, so it closes at once; the same
+  words from a model lane would be a claim, checked when its turn ends.
 - **Not done** on a conversation whose row carries a close proposal:
   `ledger.py reject` (on a live card, its Not done, and the card gives
   way to its status line). On a row a signal closed in the last 7 days

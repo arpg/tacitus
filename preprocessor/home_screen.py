@@ -2053,7 +2053,7 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
         conn.row_factory = sqlite3.Row
         closed = [dict(r) for r in conn.execute(
             "SELECT id, description, closed_at, conversation_id, metadata, last_action FROM ledger WHERE status IN "
-            "('completed', 'closed') AND source IS NULL AND closed_at >= ? ORDER BY closed_at DESC LIMIT 200",
+            "('completed', 'closed') AND (source IS NULL OR source = '') AND closed_at >= ? ORDER BY closed_at DESC LIMIT 200",
             (cutoff,))]
     finally:
         conn.close()

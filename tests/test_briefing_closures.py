@@ -295,12 +295,30 @@ def test_a_repeat_closed_on_the_users_word_closes_the_row_it_repeats(tmp_path):
     ea = _ea(tmp_path)
     for rid in ("survey-reminder", "survey-reminder-2"):
         _cli(ea, "add", "--id", rid, "--type", "task", "--description", "Remind the class",
-             "--closes-on", "manual")
-    out = _cli(ea, "close", "--id", "survey-reminder-2", "--duplicate-of", "survey-reminder",
-               "--user-said", "I reminded the class today", "--skip-archive")
-    assert out["action"] == "closed" and out["folded_into"]["closed"] == ["survey-reminder"]
+             "--closes-on", "manual", "--conversation-id", "conv-survey")
+    # His word, as an owner process records it, closes both.
+    conn = sqlite3.connect(str(ea / "state" / "obligations-ledger.db"))
+    conn.row_factory = sqlite3.Row
+    out = closure.settle(conn, "survey-reminder-2", signal="duplicate_of", actor="cli:owner",
+                         note="closed", evidence={"duplicate_of": "survey-reminder",
+                                                  "quote": "I reminded the class today"})
+    conn.commit()
+    conn.close()
+    assert out["action"] == "closed" and out["folded"]["closed"] == ["survey-reminder"]
     prim = _cli(ea, "get", "--id", "survey-reminder")
     assert prim["status"] == "completed" and prim["closed_by"]["signal"] == "user_stated"
+    # From a model lane (this CLI) the repeat on its thread closes at once;
+    # the words are a claim on the row it repeats, which a lane with no
+    # turn to check them only proposes (tests/test_ledger_policy_checks.py).
+    for rid in ("quiz-reminder", "quiz-reminder-2"):
+        _cli(ea, "add", "--id", rid, "--type", "task", "--description", "Remind the class",
+             "--closes-on", "manual", "--conversation-id", "conv-quiz")
+    out = _cli(ea, "close", "--id", "quiz-reminder-2", "--duplicate-of", "quiz-reminder",
+               "--user-said", "I reminded the class today", "--skip-archive")
+    assert out["action"] == "closed" and out["repeats"]["action"] == "proposed"
+    prim = _cli(ea, "get", "--id", "quiz-reminder")
+    assert prim["status"] == "open"
+    assert prim["close_proposal"]["evidence"]["quote"] == "I reminded the class today"
     # a repeat closed with no word of the user's leaves the other row open
     for rid in ("lab-keys", "lab-keys-2"):
         _cli(ea, "add", "--id", rid, "--type", "task", "--description", "Lab keys",

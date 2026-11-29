@@ -47,7 +47,9 @@ A send through the card closes the rows it settles and archives their
 mail, so the user does not archive it by hand. A close proposal card
 with no answer for a week expires; its rows stay on the briefing's
 "Looks done?" line, and the user's reply there closes or keeps them
-(`close --user-said`, or `reject`).
+(`close --user-said`, or `reject --user-said`, each with his own words:
+in a chat turn they take effect when the turn ends, once the words are
+found in his messages; in a cron lane they are a proposal or refused).
 
 ## Pre-send open-claim audit and item feedback
 
@@ -84,7 +86,10 @@ a morning queue whose top three items were already done):
    The CLI form, for a chat lane: `python3
    /home/ea-bot/ea-system/preprocessor/item_feedback.py --id <id> --kind
    done|not_mine|snooze|still_open [--note "..."] [--until YYYY-MM-DD]
-   --source chat`.
+   --source chat`. From a lane, the note of `done` and `not_mine` is the
+   user's own words: the row closes when the turn ends, once they are
+   found in his message (its `close` field says `claimed`), and stays on
+   his card otherwise.
 
 ## The nightly reconcile
 

@@ -2012,10 +2012,33 @@ def test_the_write_back_through_the_real_ledger_cli(tmp_path, monkeypatch):
     conn.close()
     logged = []
 
+    def owner_ledger(*args):
+        # The write-back runs in the bot, an owner process, whose word (the
+        # tap's --user-said) closes at once; a subprocess here would be the
+        # resident, whose word is a claim. So ledger.py runs in this
+        # process with the owner seam on.
+        import contextlib
+        import io
+        import resident_io as rio
+        buf = io.StringIO()
+        with monkeypatch.context() as mp:
+            mp.setattr(ledger, "_is_owner", lambda: True)
+            mp.setattr(ledger, "DB_PATH", db)
+            mp.setattr(ledger, "_install_tree", lambda: tmp_path / "no-tree")
+            mp.setattr(rio, "_owner_check", lambda: False)
+            mp.setattr(ledger, "_row_written", lambda rid, created: None)
+            mp.setattr(sys, "argv", ["ledger.py", *args])
+            with contextlib.redirect_stdout(buf):
+                rc = ledger.main()
+        lines = buf.getvalue().strip().splitlines()
+        return {**(json.loads(lines[-1]) if lines else {}), "_exit": rc or 0}
+
     def run(script, *args):
         if script == "log_missed_closure.py":
             logged.append(args)
             return {"_exit": 0}
+        if script == "ledger.py":
+            return owner_ledger(*args)
         return wts._cli(script, *args)
     monkeypatch.setattr(wts, "RUN", run)
     rows = wts._entries(["response-Ab1="], db_path=db)

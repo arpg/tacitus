@@ -459,6 +459,8 @@ def close_auto_rows(conversation_id: str) -> list[str]:
     """Close the detector-made ledger rows of a conversation the filter
     moved (an intake pass may have seen the mail first). Through the
     ledger CLI, with --skip-archive: the mail has already left the inbox.
+    The close names its own signal (closure.RULE_SIGNALS): the filter the
+    owner turned on, applied by code, never his word in chat.
     Returns the closed ids; a failure costs a stderr line."""
     import subprocess
     if not conversation_id:
@@ -478,7 +480,7 @@ def close_auto_rows(conversation_id: str) -> list[str]:
         if not rid.startswith(AUTO_ROW_PREFIXES):
             continue
         r = subprocess.run([sys.executable, str(here / "ledger.py"), "close", "--id", rid,
-                            "--skip-archive", "--user-rule", "admissions filter", "--note",
+                            "--skip-archive", "--signal", "admissions_filter", "--note",
                             f"admissions filter: moved to the {FOLDER_NAME} folder; "
                             f"a prospective-student inquiry is not an obligation"],
                            capture_output=True, text=True, timeout=60)

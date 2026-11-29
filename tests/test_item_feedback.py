@@ -12,6 +12,8 @@ Usage:
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -20,6 +22,7 @@ import tempfile
 import traceback
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 EA_DIR = Path(tempfile.mkdtemp(prefix="ea-test-feedback-"))
 os.environ["EA_DIR"] = str(EA_DIR)
@@ -69,6 +72,31 @@ def _row(lid):
     return ledger_mod.get_entry(lid, db_path=DB)
 
 
+@contextlib.contextmanager
+def _as_owner():
+    """The dashboard runs item feedback as the owner. A subprocess here is
+    the resident, so the ledger verbs run in this process with the owner
+    seam on, and the archive step answers yes."""
+    import resident_io as rio
+
+    def run(*args):
+        buf = io.StringIO()
+        with patch.object(sys, "argv", ["ledger.py", *args]), contextlib.redirect_stdout(buf):
+            rc = ledger_mod.main()
+        lines = buf.getvalue().strip().splitlines()
+        out = json.loads(lines[-1]) if lines else {}
+        ok = not rc and not out.get("error")
+        return ok, out, "" if ok else (out.get("error") or "failed")
+    with patch.object(fb, "_ledger", run), \
+            patch.object(ledger_mod, "_is_owner", lambda: True), \
+            patch.object(ledger_mod, "_install_tree", lambda: EA_DIR / "no-tree"), \
+            patch.object(rio, "_owner_check", lambda: False), \
+            patch.object(ledger_mod, "_row_written", lambda rid, created: None), \
+            patch.object(ledger_mod, "_archive_email", lambda mid: {"archived": True}), \
+            patch.object(ledger_mod, "_archive_conversation", lambda conv: {"archived": True}):
+        yield
+
+
 def _feedback_log():
     p = EA_DIR / "logs" / "item-feedback.jsonl"
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
@@ -78,8 +106,9 @@ def test_done_closes_and_logs_a_missed_closure():
     _fresh()
     import log_missed_closure as lmc
     lmc.LOG_PATH = EA_DIR / "logs" / "missed-closures.log"
-    r = fb.apply_disposition("row-done", "done", "sent it Friday", fetch_for_log=False)
-    assert r["ok"] and r["missed_closure_logged"], r
+    with _as_owner():
+        r = fb.apply_disposition("row-done", "done", "sent it Friday", fetch_for_log=False)
+    assert r["ok"] and r["missed_closure_logged"] and r["close"] == "closed", r
     row = _row("row-done")
     assert row["status"] == "completed"
     assert "done, per user (dashboard): sent it Friday" in row["last_action"]
@@ -92,7 +121,8 @@ def test_done_closes_and_logs_a_missed_closure():
 
 def test_not_mine_closes_without_archiving_and_calibrates():
     _fresh()
-    r = fb.apply_disposition("row-mine", "not_mine", "FYI only, I was cc'd")
+    with _as_owner():
+        r = fb.apply_disposition("row-mine", "not_mine", "FYI only, I was cc'd")
     assert r["ok"] and r["calibration_recorded"], r
     row = _row("row-mine")
     assert row["status"] == "completed" and "not my obligation" in row["last_action"]
@@ -101,6 +131,22 @@ def test_not_mine_closes_without_archiving_and_calibrates():
     cal = prefs["calibration"][-1]
     assert cal["scope"] == "briefing" and "campus AI lunch" in cal["note"] and "cc'd" in cal["note"]
     assert _feedback_log()[-1]["kind"] == "not_mine"
+
+
+def test_done_from_a_model_lane_waits_for_the_users_words():
+    """The CLI form for a chat lane runs as the resident: its note is a
+    claim of the user's words, so with no turn to check it (this process)
+    the row stays open on a proposal; the missed closure is still logged."""
+    _fresh()
+    import log_missed_closure as lmc
+    lmc.LOG_PATH = EA_DIR / "logs" / "missed-closures.log"
+    os.environ.pop("EA_RUN_ID", None)
+    r = fb.apply_disposition("row-done", "done", "sent it Friday", source="chat",
+                             fetch_for_log=False)
+    assert r["ok"] and r["close"] == "proposed", r
+    row = _row("row-done")
+    assert row["status"] == "open" and row["close_proposal"]["evidence"]["quote"] == "sent it Friday"
+    assert json.loads(lmc.LOG_PATH.read_text().splitlines()[-1])["ledger_id"] == "row-done"
 
 
 def test_snooze_parks_the_row_until_a_future_date():

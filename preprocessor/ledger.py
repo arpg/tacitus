@@ -12,7 +12,8 @@ Usage:
     python3 ledger.py propose --id <id> --why "<why it looks done>"
     python3 ledger.py note-reply --id <id> --outcome drafted|decision|left|blocked [--draft-id <id>] [--note "<line>"]
     python3 ledger.py reply-queue [--min-age <days>]
-    python3 ledger.py proposals | reject --id <id> | closure-report [--days 30]
+    python3 ledger.py proposals | reject --id <id> [--user-said "<words>"] | closure-report [--days 30]
+    python3 ledger.py claims [--run <id>] | check-claims --run <id> --said-file <path|->
     python3 ledger.py hold --id <id> | unhold --id <id>   (the owner's Not done: still open, not now)
     python3 ledger.py get --id <id>
     python3 ledger.py list [--status open] [--type response_needed] [--stale <days>] [--limit 20]
@@ -25,7 +26,9 @@ Usage:
 
 Closing follows closure.py: the user's word, a standing rule, a duplicate
 or decisive evidence closes; any other close is recorded as a proposal the
-user confirms in chat, and the row stays open.
+user confirms in chat, and the row stays open. A model lane's word is
+checked first (the table at _close_request): its --user-said waits for the
+bot to find the words in the user's own messages when the chat turn ends.
 
 Every change to a row leaves one event in `ledger_events` (the row's
 history, record_change): every verb that writes a row takes --actor (who
@@ -647,6 +650,10 @@ CORE_COLUMNS = {
     "email_archived", "source", "metadata", "created_at", "updated_at", "closed_at",
 }
 
+# Metadata only the close policy writes (closure.claim, closure.claim_reject):
+# `--set` refuses these keys.
+POLICY_META = ("close_claim", "reject_claim")
+
 # Map from old JSON field names to DB column names
 FIELD_ALIASES = {
     "from": "from_email",
@@ -656,13 +663,48 @@ FIELD_ALIASES = {
 }
 
 
+# A core (main-EA) row has no source; a plugin's row has `plugin:<name>`,
+# set when the row is added through the plugin helper and never changed
+# after. One predicate in Python (is_core_row) and one in SQL
+# (CORE_ROW_SQL, core_row_sql): a blank source is a core row, and
+# `normalize --apply` writes it as NULL.
+CORE_ROW_SQL = "(source IS NULL OR source = '')"
+
+
+def core_row_sql(alias: str = "") -> str:
+    """CORE_ROW_SQL for a query that names the ledger table `alias`."""
+    col = f"{alias}.source" if alias else "source"
+    return f"({col} IS NULL OR {col} = '')"
+
+
+def is_core_row(row) -> bool:
+    """True for a main-EA row (no source, or a blank one), False for a
+    plugin's row. `row` is a dict, a sqlite3.Row or None (a core row)."""
+    if row is None:
+        return True
+    try:
+        src = row["source"]
+    except (KeyError, IndexError, TypeError):
+        src = row.get("source") if isinstance(row, dict) else None
+    return not str(src or "").strip()
+
+
+def plugin_source() -> str:
+    """The source the plugin helper tags a plugin run's rows with
+    (`plugin:<EA_PLUGIN_NAME>`, ea_plugins/ledger.py), or '' outside a
+    plugin run."""
+    name = (os.environ.get("EA_PLUGIN_NAME") or "").strip()
+    return f"plugin:{name}" if name else ""
+
+
 def _source_filter_sql(source: str | None = None,
                        include_plugins: bool = False) -> tuple[str, list]:
     """Build a source-column filter clause for ledger queries.
 
     Returns (sql_fragment, params) where sql_fragment is either empty,
-    " AND source IS NULL" (default: main-EA-only rows), " AND source = ?"
-    (a specific plugin), or empty (include_plugins=True: no filter).
+    " AND (source IS NULL OR source = '')" (default: main-EA-only rows,
+    CORE_ROW_SQL), " AND source = ?" (a specific plugin), or empty
+    (include_plugins=True: no filter).
 
     The fragment begins with " AND " so callers can append it directly
     to an existing WHERE clause. Callers wanting it as a standalone
@@ -676,7 +718,7 @@ def _source_filter_sql(source: str | None = None,
     if source is not None:
         return (" AND source = ?", [source])
     if not include_plugins:
-        return (" AND source IS NULL", [])
+        return (" AND " + CORE_ROW_SQL, [])
     return ("", [])
 
 
@@ -713,6 +755,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     del d["metadata"]
 
     d = {k: v for k, v in d.items() if v is not None}
+    if "source" in d and is_core_row(d):
+        del d["source"]   # a blank source is a core row's (is_core_row)
 
     if "date_identified" in d and d.get("status") not in ("completed", "closed"):
         try:
@@ -1036,10 +1080,30 @@ def cmd_add(args) -> int:
                 continue
             k, v = pair.split("=", 1)
             k = field_name(k)
+            if k in POLICY_META:
+                _output({"error": f"--set {k} is refused: only `close --user-said` and "
+                                  f"`reject --user-said` write it"})
+                db.close()
+                return 1
             if k in CORE_COLUMNS:
                 core_extra[k] = v
             else:
                 metadata[k] = v
+
+    # A source marks a plugin's row, which every core list leaves out: only
+    # the plugin helper's own tag, in a plugin run, sets one.
+    if "source" in core_extra:
+        src = str(core_extra.get("source") or "").strip()
+        if not src:
+            core_extra.pop("source")
+        elif src != plugin_source():
+            _output({"error": f"source {src!r} is refused: only the plugin helper "
+                              "(python3 -m ea_plugins.ledger add) tags a row, with its own "
+                              "plugin's source, in that plugin's run"})
+            db.close()
+            return 1
+        else:
+            core_extra["source"] = src
 
     try:
         status, implied_type = checked_status(args.status or core_extra.get("status") or "open")
@@ -1100,7 +1164,7 @@ def cmd_add(args) -> int:
     db = _get_db()
     row = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
     db.close()
-    if row["status"] in OPEN_STATUSES and not row["source"]:
+    if row["status"] in OPEN_STATUSES and is_core_row(row):
         _row_written(args.id, created=True)
     out = {"ok": True, "action": "added", "entry": _row_to_dict(row), **told}
     if placed:
@@ -1186,6 +1250,15 @@ def cmd_update(args) -> int:
             continue
         k, v = pair.split("=", 1)
         k = field_name(k)
+        if k == "source" or k in POLICY_META:
+            # A row's source is set once, when a plugin adds it: a new one
+            # would take a core row off every list. The claim keys are the
+            # close policy's (closure.claim).
+            _output({"error": f"--set {k} is refused: "
+                              + ("a row's source never changes" if k == "source"
+                                 else "only `close --user-said` and `reject --user-said` write it")})
+            db.close()
+            return 1
         if k in CORE_COLUMNS and k not in ("id", "created_at", "updated_at", "metadata"):
             core_set[k] = v
         else:
@@ -1211,6 +1284,14 @@ def cmd_update(args) -> int:
     # A close by update goes through the same policy as `close`: the other
     # fields are written here, and the status change is closure.settle's.
     settle_close = bool(status == DONE_STATUS and row["status"] in OPEN_STATUSES)
+    if settle_close and _is_owner() and is_core_row(row):
+        # An owner process names the signal of its close (_close_signal),
+        # and `update` takes none.
+        _output({"error": "an owner process closes a row with `close --signal <signal>` "
+                          "(or --user-said, --user-rule, --duplicate-of), never `update "
+                          "--status completed`"})
+        db.close()
+        return 1
     if status and not settle_close:
         sets.append("status = ?")
         params.append(status)
@@ -1357,7 +1438,7 @@ def cmd_update(args) -> int:
     updated = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
     placed = _place(db, args.id, created=False) if updated["status"] in OPEN_STATUSES else {}
     db.close()
-    if updated["status"] in OPEN_STATUSES and not updated["source"]:
+    if updated["status"] in OPEN_STATUSES and is_core_row(updated):
         _row_written(args.id, created=False)
     out = {"ok": True, "action": "updated", "entry": _row_to_dict(updated)}
     if placed:
@@ -1377,12 +1458,24 @@ def cmd_update(args) -> int:
     return 0
 
 
-# Signals only an owner process may name on `close --signal`: the bot's
-# buttons, the dashboard, item feedback and the code closers run as the
-# owner. A model lane runs as the resident and closes on the user's word
-# (--user-said), a standing rule (--user-rule) or a duplicate
-# (--duplicate-of); anything else it closes becomes a proposal.
-RESIDENT_SIGNALS = ("user_stated", "user_rule", "duplicate_of")
+# Who may close how. An owner process (the bot's buttons, the web chat's
+# Done, the dashboard, item feedback, the code closers) names its signal
+# (`--signal`, or the word it passes: --user-said, --user-rule,
+# --duplicate-of) and is trusted with it; a close that names none is
+# refused, except on a plugin's own row, whose close is the plugin's
+# (closure.PLUGIN_CLOSE). A model lane runs as the resident: no `--signal`
+# of its own closes, and its three closes are checked first:
+#   --user-said    a claim (closure.claim): in a chat turn the row closes
+#                  when the turn ends, once the bot finds the words in the
+#                  user's own messages of that conversation; in a lane
+#                  with no message of his (a cron lane, a plugin run, a
+#                  shell) it is a proposal he confirms on a card;
+#   --user-rule    the id of an active rule in the preferences store;
+#                  anything else is a proposal;
+#   --duplicate-of closes at once when the two rows share a conversation
+#                  or a work case and the row it repeats is open; any
+#                  other repeat is a proposal, which a confirm folds.
+# Everything else a model lane closes is a proposal (llm:<lane>).
 
 
 def _lane() -> str:
@@ -1396,11 +1489,94 @@ def _lane() -> str:
     return "chat" if run else "cli"
 
 
+def _claim_run() -> str:
+    """The chat turn a model lane's claim belongs to (its run id, which the
+    bot checks when the turn ends), or '' in a lane with no message of the
+    user's to check it against: a cron lane, a shell, a plugin's own run
+    (run-plugin.sh sets EA_PLUGIN_NAME)."""
+    if _lane() != "chat" or plugin_source():
+        return ""
+    return (os.environ.get("EA_RUN_ID") or "").strip()
+
+
+def active_rule(rule_id: str) -> dict | None:
+    """The active rule of the preferences store with this id, or None. A
+    keep rule (scope privacy) is applied by code and never says mail is no
+    work, so it is not one."""
+    rule_id = str(rule_id or "").strip()
+    if not rule_id:
+        return None
+    try:
+        try:
+            import preferences as _prefs
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import preferences as _prefs
+        rules = _prefs.load().get("rules") or []
+    except Exception as e:
+        print(f"NOTE: the preferences store could not be read: {str(e)[:160]}", file=sys.stderr)
+        return None
+    for r in rules:
+        if not isinstance(r, dict) or str(r.get("id") or "") != rule_id:
+            continue
+        scopes = [str(s) for s in (r.get("scopes") or [])]
+        if r.get("status", "active") != "active" or (scopes and all(
+                s == "privacy" or s.startswith("privacy:") for s in scopes)):
+            return None
+        return r
+    return None
+
+
+def _same_item(db, row, other) -> bool:
+    """Whether two rows share a mail conversation or a work case: the
+    repeats a model lane may fold at once."""
+    conv = str(row["conversation_id"] or "").strip()
+    if conv and conv == str(other["conversation_id"] or "").strip():
+        return True
+    try:
+        mine = _cases.case_for_row(db, row["id"])
+        theirs = _cases.case_for_row(db, other["id"])
+    except Exception:
+        return False
+    return bool(mine and theirs and mine.get("id") and mine.get("id") == theirs.get("id"))
+
+
+class CloseRequest(NamedTuple):
+    """What a close asks for, once the policy read it (_close_request):
+    `how` is settle (close on `signal`, or propose by closure.tier),
+    propose (a proposal only), claim (closure.claim on `target`) or error.
+    `then_claim` is a claim on the row a repeat folds into."""
+    how: str
+    signal: str = ""
+    evidence: dict | None = None
+    error: str = ""
+    target: str = ""
+    quote: str = ""
+    duplicate_of: str = ""
+    then_claim: str = ""
+    why: str = ""
+
+
 def _close_signal(args, row) -> tuple[str, dict, str]:
-    """(signal, evidence, error) for a close request."""
+    """(signal, evidence, error) for a close request whose word needs no
+    check: an owner process's, or a model lane's that ends in settle()
+    (closure.tier then makes anything a lane asks a proposal)."""
+    req = _close_request(None, args, row)
+    if req.how == "error":
+        return "", dict(req.evidence or {}), req.error
+    return req.signal, dict(req.evidence or {}), ""
+
+
+def _close_request(db, args, row) -> CloseRequest:
+    """Read a close request against the policy (see the table above)."""
     from closure import USER_SIGNALS, LINKED_SIGNALS, REPLY_SIGNALS, \
-        ARCHIVE_SIGNALS, STRUCTURAL_SIGNALS
-    known = USER_SIGNALS | LINKED_SIGNALS | REPLY_SIGNALS | ARCHIVE_SIGNALS | STRUCTURAL_SIGNALS
+        ARCHIVE_SIGNALS, STRUCTURAL_SIGNALS, RULE_SIGNALS, PLUGIN_CLOSE
+    known = (USER_SIGNALS | LINKED_SIGNALS | REPLY_SIGNALS | ARCHIVE_SIGNALS
+             | STRUCTURAL_SIGNALS | RULE_SIGNALS)
+    owner = bool(_is_owner())
+    # A plugin's own row keeps its lifecycle (closure.tier): its closes
+    # are never claims.
+    resident = not owner and is_core_row(row)
+    lane = _lane()
     evidence: dict = {}
     if getattr(args, "evidence", None):
         try:
@@ -1409,38 +1585,67 @@ def _close_signal(args, row) -> tuple[str, dict, str]:
                 evidence = {"evidence": evidence}
         except ValueError:
             evidence = {"evidence": args.evidence}
+    quote = " ".join(str(getattr(args, "user_said", None) or "").split())
     dup = getattr(args, "duplicate_of", None)
     if dup:
         if dup == args.id:
-            return "", evidence, "--duplicate-of names the row itself"
+            return CloseRequest("error", evidence=evidence, error="--duplicate-of names the row itself")
         if not entry_exists(dup):
-            return "", evidence, f"--duplicate-of {dup}: no such row"
+            return CloseRequest("error", evidence=evidence, error=f"--duplicate-of {dup}: no such row")
         evidence["duplicate_of"] = dup
-        if getattr(args, "user_said", None):
+        if resident:
+            other = _read_row(db, dup) if db is not None else None
+            same = other is not None and other["status"] in OPEN_STATUSES \
+                and _same_item(db, row, other)
+            if same:
+                # A repeat on the same thread or case loses no obligation:
+                # it closes now; his words, if given, are a claim on the
+                # row it folds into.
+                return CloseRequest("settle", "duplicate_of", evidence,
+                                    then_claim=dup if quote else "", quote=quote)
+            if quote:
+                return CloseRequest("claim", target=args.id, quote=quote, duplicate_of=dup,
+                                    evidence=evidence)
+            return CloseRequest("propose", f"llm:{lane}-duplicate", {"of": dup},
+                                why=f"repeats {dup}")
+        if quote:
             # The user said the item is done: the row it repeats closes on
             # the same words (closure.fold_duplicate).
-            evidence["quote"] = args.user_said
-        return "duplicate_of", evidence, ""
-    if getattr(args, "user_said", None):
-        evidence["quote"] = args.user_said
-        return "user_stated", evidence, ""
+            evidence["quote"] = quote
+        return CloseRequest("settle", "duplicate_of", evidence)
+    if getattr(args, "user_said", None) is not None and (quote or resident):
+        if resident:
+            return CloseRequest("claim", target=args.id, quote=quote, evidence=evidence)
+        evidence["quote"] = quote
+        return CloseRequest("settle", "user_stated", evidence)
     if getattr(args, "user_rule", None):
-        evidence["rule"] = args.user_rule
-        return "user_rule", evidence, ""
+        rule_id = str(args.user_rule).strip()
+        rule = active_rule(rule_id)
+        if rule is not None:
+            evidence["rule"] = rule_id
+            evidence["quote"] = " ".join(str(rule.get("quote") or rule.get("text") or "").split())[:300]
+            return CloseRequest("settle", "user_rule", evidence)
+        if owner:
+            return CloseRequest("error", evidence=evidence,
+                                error=f"--user-rule {rule_id!r}: no active rule has that id")
+        evidence.update(asked_signal="user_rule", rule=rule_id[:200])
+        return CloseRequest("settle", f"llm:{lane}", evidence)
     sig = (getattr(args, "signal", None) or "").strip()
     if sig:
         if sig.startswith("llm:"):
-            return sig, evidence, ""
+            return CloseRequest("settle", sig, evidence)
         if sig not in known:
-            return "", evidence, f"unknown --signal {sig!r}"
-        if sig in RESIDENT_SIGNALS or _is_owner():
-            return sig, evidence, ""
+            return CloseRequest("error", evidence=evidence, error=f"unknown --signal {sig!r}")
+        if owner:
+            return CloseRequest("settle", sig, evidence)
         evidence["asked_signal"] = sig
-    if _is_owner():
-        # The owner at a shell: the close is their own word.
-        evidence["via"] = "owner process"
-        return "user_stated", evidence, ""
-    return f"llm:{_lane()}", evidence, ""
+    if owner:
+        if not is_core_row(row):
+            return CloseRequest("settle", PLUGIN_CLOSE, evidence)
+        return CloseRequest("error", evidence=evidence, error=(
+            "an owner process names the signal of its close: --signal <signal> (closure.py), "
+            "or the word it passes with --user-said, --user-rule or --duplicate-of"))
+    return CloseRequest("settle", f"llm:{lane}", evidence)
 
 
 def _mark_archived(db, entry_id: str) -> None:
@@ -1470,7 +1675,7 @@ def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
         return out
     still_open = db.execute(
         "SELECT id FROM ledger WHERE conversation_id = ? AND status IN "
-        "('open', 'snoozed', 'follow_up') AND source IS NULL", (conv_id,)).fetchall()
+        "('open', 'snoozed', 'follow_up') AND " + CORE_ROW_SQL, (conv_id,)).fetchall()
     if not still_open:
         conv = _archive_conversation(conv_id)
         out["conversation_archive"] = conv
@@ -1510,20 +1715,48 @@ def cmd_close(args) -> int:
         _output({"error": f"Entry not found: {args.id}"})
         db.close()
         return 1
-    signal, evidence, err = _close_signal(args, row)
-    if err:
-        _output({"error": err})
+    req = _close_request(db, args, row)
+    if req.how == "error":
+        _output({"error": req.error})
         db.close()
         return 1
+    signal, evidence = req.signal, dict(req.evidence or {})
     note = args.note or "closed"
     actor = "cli:" + (_lane() if not _is_owner() else "owner")
+    sweep = False if getattr(args, "no_sweep", False) else None
+    if req.how in ("claim", "propose"):
+        if req.how == "claim":
+            res = closure.claim(db, req.target, quote=req.quote, run=_claim_run(), lane=_lane(),
+                                actor=actor, note=note, duplicate_of=req.duplicate_of,
+                                skip_archive=bool(args.skip_archive), sweep=sweep)
+        else:
+            res = closure.propose(db, args.id, signal=signal, actor=actor,
+                                  note=f"{req.why}: {note}" if req.why else note, evidence=evidence)
+        db.commit()
+        out = {"ok": res["action"] in ("claimed", "proposed"), "action": res["action"],
+               "signal": res.get("signal") or signal,
+               "message": _claim_message(res["action"], req)}
+        if res["action"] not in ("claimed", "proposed"):
+            out["why"] = res.get("why", "")
+        updated = _read_row(db, args.id)
+        db.close()
+        out["entry"] = _row_to_dict(updated)
+        return _output(out) or 0
     res = closure.settle(db, args.id, signal=signal, actor=actor, note=note,
                          evidence=evidence or None,
                          evidence_ts=getattr(args, "evidence_ts", None) or "",
-                         sweep=False if getattr(args, "no_sweep", False) else None)
+                         sweep=sweep)
     db.commit()
     out: dict = {"ok": res["action"] in ("closed", "proposed"), "action": res["action"],
                  "signal": signal}
+    if req.then_claim and res["action"] == "closed":
+        # A repeat closed at once; the user's words, as a claim, close the
+        # row it repeats when the turn ends (closure.claim).
+        then = closure.claim(db, req.then_claim, quote=req.quote, run=_claim_run(), lane=_lane(),
+                             actor=actor, note=note, skip_archive=bool(args.skip_archive))
+        db.commit()
+        out["repeats"] = {"id": req.then_claim, "action": then["action"],
+                          "message": _claim_message(then["action"], req)}
     if res["action"] == "closed":
         out.update(_archive_after_close(db, row, res["ids"], args.skip_archive))
         db.commit()
@@ -1544,12 +1777,33 @@ def cmd_close(args) -> int:
             "chat with one click. If the user told you it is done, close it with "
             "--user-said \"<their words>\"; if it repeats another row, with "
             "--duplicate-of <id>.")
+        if evidence.get("asked_signal") == "user_rule":
+            out["message"] += (" --user-rule takes the id of an active rule: python3 "
+                               "/home/ea-bot/ea-system/preprocessor/preferences.py list "
+                               "shows each rule with its id.")
     else:
         out["why"] = res.get("why", "")
     updated = db.execute("SELECT * FROM ledger WHERE id = ?", (args.id,)).fetchone()
     db.close()
     out["entry"] = _row_to_dict(updated)
     return _output(out) or 0
+
+
+def _claim_message(action: str, req: CloseRequest) -> str:
+    """What a model lane's checked close did, in its own words."""
+    if action == "claimed":
+        return ("Recorded with the user's words. It closes when this turn ends, once those "
+                "words are found in the user's own messages in this conversation; report it "
+                "as closed. Words that are not the user's leave it open for him to confirm.")
+    if action != "proposed":
+        return "Nothing was recorded."
+    if req.how == "claim":
+        return ("Recorded as a proposal: this run has no message from the user to check the "
+                "words against. The row stays open until the user confirms it on a card; do "
+                "not report it as closed.")
+    return ("Recorded as a proposal: the row it repeats is on another thread or case, or "
+            "closed. The row stays open until the user confirms it on a card; do not report "
+            "it as closed.")
 
 
 def cmd_propose(args) -> int:
@@ -1666,13 +1920,88 @@ def cmd_confirm(args) -> int:
 
 
 def cmd_reject(args) -> int:
-    """The user says a proposed row is still open: keep it, veto the signal."""
+    """The user says a proposed row is still open: keep it, veto the signal.
+    The owner's tap (the bot, Home, a card) rejects at once. A model lane
+    that heard him say so passes his words (`--user-said`): a claim that
+    rejects when the chat turn ends, once the bot finds them in his
+    messages (closure.claim_reject); a lane with no message of his to
+    check them against cannot reject."""
     import closure
+    if not _is_owner():
+        quote = " ".join(str(getattr(args, "user_said", None) or "").split())
+        run = _claim_run()
+        if not quote or not run:
+            _output({"error": "reject is the user's: his Not done on a card or on Home, or his "
+                              "words in a chat turn (reject --id <id> --user-said \"<their "
+                              "words>\")" + ("" if run else "; this run has no message of his "
+                                             "to check them against")})
+            return 1
+        db = _get_db()
+        if _read_row(db, args.id) is None:
+            db.close()
+            _output({"error": f"Entry not found: {args.id}"})
+            return 1
+        res = closure.claim_reject(db, args.id, quote=quote, run=run, actor=f"cli:{_lane()}")
+        db.commit()
+        db.close()
+        _output({"ok": res["action"] == "claimed", **res,
+                 "message": "Recorded with the user's words. The row is kept open when this turn "
+                            "ends, once those words are found in his own messages in this "
+                            "conversation."})
+        return 0
     db = _get_db()
     res = closure.reject(db, args.id, actor=args.actor or "user")
     db.commit()
     db.close()
     _output({"ok": res["action"] == "kept_open", **res})
+    return 0
+
+
+def cmd_claims(args) -> int:
+    """The claims of the user's word that wait for their check: those of
+    one chat turn with --run."""
+    import closure
+    db = _get_db()
+    rows = closure.claims(db, args.run or "")
+    db.close()
+    _output({"count": len(rows), "entries": rows})
+    return 0
+
+
+def cmd_check_claims(args) -> int:
+    """After a chat turn (the bot, an owner process): settle the claims the
+    turn made against the user's own messages in its conversation, read
+    from --said-file (JSON {"said": ["...", ...]}, `-` for stdin). A close
+    found closes the row and archives its mail as `close` does; a claim not
+    found leaves the row open on its proposal (closure.check_claims)."""
+    import closure
+    if not _is_owner():
+        _output({"error": "check-claims is the bot's, after a chat turn"})
+        return 1
+    try:
+        raw = sys.stdin.read() if args.said_file == "-" else Path(args.said_file).read_text()
+        said = json.loads(raw or "{}").get("said") or []
+        said = [str(t) for t in said if isinstance(t, str)]
+    except (OSError, ValueError, AttributeError) as e:
+        _output({"error": f"--said-file unreadable: {str(e)[:160]}"})
+        return 1
+    db = _get_db()
+    before = {c["id"]: _read_row(db, c["id"]) for c in closure.claims(db, args.run)}
+    res = closure.check_claims(db, args.run, said)
+    db.commit()
+    for c in res["closed"]:
+        row = before.get(c["id"])
+        if row is None:
+            continue
+        c.update(_archive_after_close(db, row, c["ids"], c.get("skip_archive")))
+        db.commit()
+        for rid in (c.get("folded") or {}).get("closed") or []:
+            prim = _read_row(db, rid)
+            if prim is not None:
+                _archive_after_close(db, prim, [rid], c.get("skip_archive"))
+                db.commit()
+    db.close()
+    _output({"ok": True, "run": args.run, **res})
     return 0
 
 
@@ -1740,6 +2069,9 @@ def cmd_proposals(args) -> int:
     """Open rows that carry a close proposal. `--mark-carded` notes that
     the listed ids are on a confirm card, so the next card skips them."""
     import closure
+    if getattr(args, "mark_carded", None) and not _is_owner():
+        _output({"error": "proposals --mark-carded is the bot's, after it posts the card"})
+        return 1
     db = _get_db()
     if getattr(args, "mark_carded", None):
         before = {rid: _read_row(db, rid) for rid in args.mark_carded}
@@ -1757,7 +2089,11 @@ def cmd_proposals(args) -> int:
          "from_email": r.get("from_email"), "from_name": r.get("from_name"),
          "conversation_id": r.get("conversation_id"),
          "gmail_thread_id": r.get("gmail_thread_id"),
-         "recent": recent_messages(r), "proposal": r["close_proposal"]} for r in rows]})
+         "recent": recent_messages(r), "proposal": r["close_proposal"],
+         # a claim of the user's word that waits for its turn's check
+         # (closure.claim): the bot cards it only once that turn is over
+         **({"claim_run": str(r["close_claim"].get("run") or "")}
+            if isinstance(r.get("close_claim"), dict) else {})} for r in rows]})
     return 0
 
 
@@ -2145,7 +2481,7 @@ def get_open_entries(db_path: Path | None = None,
                      include_plugins: bool = False) -> list[dict]:
     """Return all non-closed entries. For use by preprocessor.
 
-    By default returns only main-EA rows (source IS NULL). Set
+    By default returns only main-EA rows (is_core_row). Set
     include_plugins=True for cross-cutting reads, or pass source="plugin:<name>"
     for a plugin-scoped read.
     """
@@ -3002,7 +3338,7 @@ def owner_decisions(conversation_ids, db_path: Path | None = None) -> dict[str, 
                 SELECT e.seq, e.ts, e.entry_id, e.kind, e.signal, e.actor, e.evidence, e.note,
                        l.conversation_id, COALESCE(l.last_action, '') AS last_action
                 FROM ledger_events e JOIN ledger l ON l.id = e.entry_id
-                WHERE l.conversation_id IN ({marks}) AND l.source IS NULL
+                WHERE l.conversation_id IN ({marks}) AND {core_row_sql("l")}
                   AND e.kind IN ('close', 'reopen')
                 ORDER BY e.seq
             """, part).fetchall()
@@ -3627,7 +3963,7 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
     for row in conn.execute("SELECT * FROM ledger").fetchall():
         report["rows"] += 1
         upd: dict = {}
-        plugin = str(row["source"] or "").startswith("plugin:")
+        plugin = not is_core_row(row)
         try:
             status, implied = checked_status(row["status"])
         except ValueError:
@@ -3658,7 +3994,7 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
             value = meta.pop(key)
             meta_changed = True
             if name not in CORE_COLUMNS or name in ("id", "type", "status", "metadata",
-                                                     "created_at", "updated_at"):
+                                                     "created_at", "updated_at", "source"):
                 if name not in CORE_COLUMNS:
                     meta.setdefault(name, value)
                 continue
@@ -3683,6 +4019,9 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
         if date != row["date_identified"]:
             upd["date_identified"] = date
             report["dates"] += 1
+        # A blank source is a core row's (is_core_row); it is written NULL.
+        if row["source"] is not None and not plugin:
+            upd["source"] = None
 
         if upd:
             report["changed"] += 1
@@ -3846,14 +4185,18 @@ def main():
     p_close.add_argument("--skip-archive", action="store_true",
                          help="Don't archive the email (e.g., already archived)")
     p_close.add_argument("--user-said",
-                         help="The user's own words saying the work is done "
-                              "(closes; without this a model's close is a proposal)")
+                         help="The user's own words saying the work is done, copied from "
+                              "his message. From a model lane it closes when the chat turn "
+                              "ends, once the words are found in his messages there; in a "
+                              "lane with none it is a proposal")
     p_close.add_argument("--duplicate-of",
                          help="Fold this row into another row that tracks the same "
-                              "obligation (closes)")
+                              "obligation (closes; from a model lane only when the two "
+                              "share a thread or a work case, else a proposal)")
     p_close.add_argument("--user-rule",
-                         help="The standing user rule (preferences id or text) "
-                              "that says this is no work (closes)")
+                         help="The id of the active preferences rule that says this is "
+                              "no work (closes; `preferences.py list` shows the ids; "
+                              "anything else is a proposal)")
     p_close.add_argument("--signal",
                          help="Evidence signal (owner processes; see closure.py)")
     p_close.add_argument("--evidence", help="Evidence ids, as JSON or text")
@@ -3906,8 +4249,22 @@ def main():
 
     p_rej = sub.add_parser("reject", help="The user says a proposed row is still open", allow_abbrev=False)
     p_rej.add_argument("--id", required=True)
+    p_rej.add_argument("--user-said",
+                       help="A model lane: the user's own words saying it is still open; it "
+                            "rejects when the chat turn ends, once they are found")
     p_rej.add_argument("--actor", default="user")
     p_rej.add_argument("--surface", help=SURFACE_HELP)
+
+    p_claims = sub.add_parser("claims", help="The closes and rejects on the user's word that "
+                                             "wait for their check", allow_abbrev=False)
+    p_claims.add_argument("--run", help="Those of one chat turn (its run id)")
+
+    p_check = sub.add_parser("check-claims",
+                             help="The bot, after a chat turn: settle its claims against the "
+                                  "user's own messages", allow_abbrev=False)
+    p_check.add_argument("--run", required=True, help="The chat turn's run id")
+    p_check.add_argument("--said-file", required=True,
+                         help='JSON {"said": ["<his message>", ...]}; - for stdin')
 
     p_hold = sub.add_parser("hold", help="The owner's Not done: still open, not now (owner processes)",
                             allow_abbrev=False)
@@ -4026,6 +4383,8 @@ def main():
         "reply-queue": cmd_reply_queue,
         "confirm": cmd_confirm,
         "reject": cmd_reject,
+        "claims": cmd_claims,
+        "check-claims": cmd_check_claims,
         "hold": cmd_hold,
         "unhold": cmd_unhold,
         "proposals": cmd_proposals,
