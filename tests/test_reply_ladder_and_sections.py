@@ -12,8 +12,10 @@ Made-up rows, a pinned day.
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
@@ -23,6 +25,8 @@ import briefing_review as BR  # noqa: E402
 import briefing_rooms as ROOMS  # noqa: E402
 import home_screen as H  # noqa: E402
 import ledger  # noqa: E402
+import preferences as P  # noqa: E402
+import preprocess  # noqa: E402
 import remote_briefing as RB  # noqa: E402
 
 TODAY = date(2026, 11, 23)
@@ -48,6 +52,62 @@ def test_the_backlog_starts_at_the_ladders_first_rung_unless_asked_for_today():
     got = ledger.reply_backlog(rows, TODAY, zone=timezone.utc, min_days=0)
     assert [e["id"] for e in got] == ["old", "yesterday", "today"]
     assert ledger.REPLY_BACKLOG_CAP == 40
+
+
+# The intake's ranking (preprocess.build_today_top) reads the ladder's
+# last rung: a reply owed that many days ranks with today's work.
+INTAKE_NOW = datetime(2026, 11, 23, 17, 0, tzinfo=timezone.utc)
+
+
+class _PinnedClock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return INTAKE_NOW if tz is None else INTAKE_NOW.astimezone(tz)
+
+
+@pytest.fixture
+def intake(tmp_path, monkeypatch):
+    """The intake's clock pinned, in UTC, with a scratch preference store."""
+    path = tmp_path / "config" / "preferences.json"
+    path.parent.mkdir()
+    monkeypatch.setattr(P, "PREFS_FILE", path)
+    monkeypatch.setattr(P, "STAGED_FILE", tmp_path / "staged.jsonl")
+    monkeypatch.setattr(P, "_is_owner", lambda: False)
+    monkeypatch.setattr(preprocess, "datetime", _PinnedClock)
+    monkeypatch.setattr(preprocess, "_user_zone", lambda: timezone.utc)
+    P._SETTINGS_CACHE.clear()
+    yield
+    P._SETTINGS_CACHE.clear()
+
+
+def _owed_days(rid: str, days: int) -> dict:
+    """An open row whose thread ends on the other side's message, `days`
+    days before the pinned clock."""
+    at = (INTAKE_NOW - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"id": rid, "type": "response_needed", "status": "open", "description": f"Reply to {rid}",
+            "source_message_id": f"m-{rid}", "conversation_id": f"conv-{rid}", "days_stale": 0,
+            "date_identified": at,
+            "thread_brief": {"needs_reply": True, "state": "needs-reply", "last_inbound": at,
+                             "user_replied_after_latest": False,
+                             "messages": [{"id": f"m-{rid}", "from": f"{rid}@example.org", "own": False,
+                                           "received": at, "gist": "They ask for a date."}]}}
+
+
+def _intake_reasons(*days: int) -> dict:
+    top, _rest = preprocess.build_today_top([], [], [], [], [_owed_days(f"r{d}", d) for d in days],
+                                            [], cap=10, floor=0)
+    return {t["ref"]: (t["score"], t["reason"]) for t in top}
+
+
+def test_the_intake_ranks_a_reply_owed_five_days_with_todays_work(intake):
+    assert _intake_reasons(2, 3, 4, 5) == {
+        "r5": (30, "reply owed for 5d"), "r4": (13, "open obligation"),
+        "r3": (11, "open obligation"), "r2": (9, "open obligation")}
+
+
+def test_the_ladder_setting_reaches_the_intakes_ranking(intake):
+    P.update(lambda d: P.set_setting(d, "reply.ladder", "1,2,3", provenance="owner"))
+    assert _intake_reasons(2, 3) == {"r3": (26, "reply owed for 3d"), "r2": (9, "open obligation")}
 
 
 # ── the sections ──────────────────────────────────────────────────────

@@ -676,6 +676,7 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
     # a given due date the same way.
     today = now.date()
     local_today = now.astimezone(_user_zone()).date()
+    ask_days = _ledger_mod.reply_ladder()["ask"]
     for ob in obligations or []:
         if ob.get("status") in ("snoozed", "follow_up", "completed"):
             continue
@@ -754,15 +755,16 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
             score -= 10
         stale = ob.get("days_stale", 0) or 0
         # A reply's age runs from the other side's last message, not from
-        # the day the row was written. Past ledger.REPLY_ASK_DAYS it is
-        # today's work: the credit lifts it to the floor, under anything
-        # due or overdue.
+        # the day the row was written. From the reply ladder's last rung
+        # (ledger.reply_ladder, which the `reply.ladder` setting can move)
+        # it is today's work: the credit lifts it to the floor, under
+        # anything due or overdue.
         owed = _ledger_mod.reply_age(ob, local_today, _user_zone()) \
             if _ledger_mod.reply_owed(ob) else None
         if owed is not None:
             stale = owed
         score += min(stale * 2, 20)
-        if owed is not None and owed >= _ledger_mod.REPLY_ASK_DAYS:
+        if owed is not None and owed >= ask_days:
             score += 15; reasons.append(f"reply owed for {owed}d")
         elif stale >= 5:
             reasons.append(f"open {stale}d without action")

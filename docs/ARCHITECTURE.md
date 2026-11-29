@@ -559,7 +559,9 @@ the other side's last message. A second remote call answers draft, decide
 or leave for the oldest ones with no draft; code applies the same rails,
 records the outcome on the row (`reply_queue`, cleared by a newer message)
 and adds one queue line to the post. The ladder is a draft at one day, a
-name on that line at three and a place in `today_top` at five. The Claude
+name on that line at three and a place in `today_top` at five, unless the
+`reply.ladder` setting moves it; every reader, the intake's ranking too,
+takes it from `ledger.reply_ladder()`. The Claude
 lane's skills do the same and record with `ledger.py note-reply`. The
 preprocessor also sets a snoozed row back to `open` on its day.
 
