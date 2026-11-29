@@ -163,7 +163,7 @@ def _off() -> dict:
             "mail": "off", "scheduling": "off", "drafting": "off", "digests": "off",
             "briefings": "off", "audits": "off", "reconcile": "off",
             "voice_examples": "off", "writer_sampling": "off", "work_record": "off",
-            "item_context": "off", "chat_reads": "off",
+            "item_context": "off", "chat_reads": "off", "people": "off",
             "embed_endpoint": "", "embed_model": "",
             "ea_drafting_since": "",
             "qwen_share": 0.5,
@@ -248,6 +248,10 @@ def config() -> dict:
     # (this owner's choice); `off` each keep level as the mail gate gives a
     # chat read today.
     cfg["chat_reads"] = "full" if raw.get("chat_reads") == "full" else "off"
+    # The people shadow (people.py): `shadow` reads every place a person's
+    # address lives, in the local briefing run once a day, and logs what the
+    # people store would link and propose, salted hashes and counts only.
+    cfg["people"] = "shadow" if raw.get("people") == "shadow" else "off"
     emb = str(raw.get("embed_endpoint") or "").strip().rstrip("/")
     cfg["embed_endpoint"] = emb if emb.startswith(("http://", "https://")) else ""
     cfg["embed_model"] = str(raw.get("embed_model") or "").strip()
@@ -802,7 +806,10 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             "item_context": ("off", "shadow"),
             # A chat turn the owner started reads any mail at full
             # (item_context.view); `off` keeps each keep level.
-            "chat_reads": ("off", "full")}
+            "chat_reads": ("off", "full"),
+            # The people shadow (people.py), in the local briefing run:
+            # salted hashes and counts only.
+            "people": ("off", "shadow")}
 
 
 # The switches the routing table can move (model_routing.py): the task

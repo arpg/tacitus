@@ -1028,6 +1028,92 @@ live and no copy, (b) a copy and no word live, (c) both, with different
 decisions; and how many copies give words that are not his as his.
 Counts and hashed keys only.
 
+## People: the shadow
+
+Today a person is one mail address, and what is known about a person is
+spread over the ledger's senders, the project store's people table, the
+style store, the case store and the owner-private mail records and engaged
+list. `preprocessor/people.py` is the first step of the people store, the
+second core store beside the ledger: it reads all of them, builds the
+identity graph, and counts it. It writes no source, changes no prompt and
+shows the owner nothing. Owner process only: `read_sources`, `census` and
+`directory_probe` raise `NotOwner` (plain words) in any other process, and
+the CLI refuses.
+
+**Identifiers.** `ident("mail", value)` lowercases, trims spaces and angle
+brackets, and accepts only what privacy_rules' address pattern accepts;
+`ident("teams", value)` takes a directory object id (a GUID, bare or as
+`8:orgid:<guid>`). A name is never a key (`ident("name", ...)` raises): name
+forms are attributes, compared only through `privacy_rules.name_key`.
+
+**Sources** (`read_sources(owner=True)`), each behind its own guard, so a
+missing one is `missing` and a failing one `failed` (one stderr line, no
+content): the ledger's senders, the thread briefs' senders and record names,
+the people table and its aliases, `project_people`, `project_messages`, the
+case counterparts and their aliases, the style store; and, owner-side, the
+owner's addresses (both profile readers, with how far they disagree), the
+engaged list, the mail records (sender, sender's name and participants;
+streamed, no other field kept) and the Teams read in the briefing data.
+Every SQLite source opens read-only (`ledger.guarded_connect`, `query_only`).
+
+**The graph** (`graph`). Code links on proof only: the same identifier after
+normalizing (P1), one object that carries a Teams id and an address (P2), and
+the owner's own addresses as one `self` person. Everything else is a
+proposal between two whole persons: the same full name on two persons with
+an address (C1), the same local part on two hosts of one registrable domain
+(C2, `outbound_review.registrable`), an address a lane wrote as an alias
+(C3), a Teams name equal to the name of exactly one person with an address
+(C5). Never, not even a proposal: a one-word name, the same local part at
+unrelated domains (both counted), or a chain: a proposal joins two persons
+its own rule joins. A person is `service` (an office or a system) by
+structure: every identifier is an address with a role-shaped local part
+(its first word is one of the office and system words the people census in
+issue #405 counted, or the same local part recurs at three or more unrelated
+domains) and no name form of it is a full name. No other word list is used.
+
+**The census.** `people.py census [--json]`: counts only, never a name, an
+address or a hash. Sources read or skipped, distinct identifiers by source,
+what the exact rules collapse, links, people (with two or more identifiers,
+services, self), proposals by rule, the people if every proposal were
+confirmed, what is never proposed, names in the records that reach one
+person, several or none, and the core rows whose sender has a person today
+(the people table) and after (the graph).
+
+**The shadow.** With `"people": "shadow"` in the private `remote-llm.json`
+(off by default; `remote_llm.py set people shadow`), the local briefing run
+starts `people.py shadow` next to the item context shadow (never on a dry
+run), in a process of its own, so the post never waits for it. At most
+once a day, and within 30 seconds of reading, it appends to
+`<private dir>/people/shadow.jsonl` salted hashes (salt in `.salt` there,
+0600) and counts only, once per code and key a day: `would_link:<rule>`,
+`would_propose:<rule>`, `new_ident`, `proposal_gone:<rule>`,
+`link_gone:<rule>` (against the last run's hashed sets in
+`shadow-state.json`), `baseline` on the first run, `sources_changed` when
+other sources were read than last time (a failed source counts as unread;
+nothing is compared), `incomplete` when the reads ran out of time, and one
+`census` line with the day's counts; a run that fails writes one `failed`
+line (the error's kind). `people.py report --days N` reads them. The post
+and the run record never change; a failure to start it is one line on
+stderr.
+
+**Directory reads.** `people.py directory-probe [--json]`, as the owner,
+says which directory reads the current Microsoft sign-in would allow: a
+user by object id (proof that joins Teams and mail), a user's company,
+department, job title and manager, chat members, the owner's frequent
+people and contacts. It reads the scopes the cached Graph tokens were
+granted (the token cache's `target`; no token is decoded or sent), else the
+`GRAPH_SCOPES` setting, and makes no network call. Where no read gives
+proof, the store will ask the owner instead.
+
+**Organizations and roles** are not built. The module names the words the
+store will use, after the W3C Organization Ontology (the owner's choice):
+`Organization`, `OrganizationalUnit`, `Role`, `Post`, `Membership` (member,
+organization, role, `member_during`) and `ReportsTo`, with the Microsoft
+Graph and SCIM fields a directory read would fill (`companyName`,
+`department`, `jobTitle`, `manager`) mapped onto them in a comment. `level`
+is not an ORG term: an attribute of a role or a post that only the owner or
+a directory read sets, which policy will key on.
+
 ## The work record: every model call, kept for good
 
 `preprocessor/item_work.py` keeps what the models were asked, what they
