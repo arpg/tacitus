@@ -1493,6 +1493,8 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
     reopening = closed and status in OPEN_STATUSES
     if status == DONE_STATUS and closed and "closed_at" not in new and "closed_at" not in skip:
         new["closed_at"] = now
+    if reopening and "closed_at" not in new:
+        new["closed_at"] = None  # an open row was closed at no time
     if not reopening and closed and "last_action" in new and "closed_note" not in skip:
         closing = (cur.get("last_action") or "").strip()
         if closing and not prior.get("closed_note"):
@@ -4295,11 +4297,12 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
     metadata key that spells a column moves into the column when the
     column is empty; a later date wins for follow_up_after and
     snooze_until; any other text is kept by appending it to notes.
-    date_identified takes one format. A main-EA type that maps to nothing
+    date_identified takes one format. An open row loses a close date left
+    on it by an old reopen. A main-EA type that maps to nothing
     is reported and left alone. Running it twice changes nothing."""
     conn.row_factory = sqlite3.Row
     report = {"rows": 0, "changed": 0, "types": {}, "statuses": {},
-              "moved_keys": [], "dates": 0, "unknown_types": []}
+              "moved_keys": [], "dates": 0, "closed_dates": 0, "unknown_types": []}
     for row in conn.execute("SELECT * FROM ledger").fetchall():
         report["rows"] += 1
         upd: dict = {}
@@ -4360,6 +4363,10 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
         # A blank source is a core row's (is_core_row); it is written NULL.
         if row["source"] is not None and not plugin:
             upd["source"] = None
+        # An open row keeps no close date (one reopened before patch cleared it).
+        if upd.get("status", status) in OPEN_STATUSES and row["closed_at"]:
+            upd["closed_at"] = None
+            report["closed_dates"] += 1
 
         if upd or meta_changed:
             report["changed"] += 1
