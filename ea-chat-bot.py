@@ -4999,19 +4999,20 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
     )
     if conversation_id:
         import subprocess as sp
-        # Marked read in place, never archived: the owner keeps all mail in
-        # the inbox and unread is the todo list (2026-11-25).
+        # Archive the inbox-side of this conversation. "Sent myself" = the
+        # thread is off the user's radar until it re-raises.
         try:
-            res = sp.run(
+            arch = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                 "mark-conversation-read", "--conversation-id", conversation_id],
+                 "archive-conversation", "--conversation-id", conversation_id],
                 capture_output=True, text=True, timeout=20, cwd=str(SCRIPT_DIR),
             )
-            count = (json.loads(res.stdout) if res.stdout.strip() else {}).get("marked_read_count", 0)
+            arch_result = json.loads(arch.stdout) if arch.stdout.strip() else {}
+            count = arch_result.get("archived_count", 0)
             if count:
-                log.info(f"Marked {count} inbox message(s) read for conversation {conversation_id}")
+                log.info(f"Archived {count} inbox message(s) for conversation {conversation_id}")
         except Exception as e:
-            log.warning(f"Could not mark conversation {conversation_id} read: {e}")
+            log.warning(f"Could not archive conversation {conversation_id}: {e}")
         _file_admissions_after_send(conversation_id)
 
 
@@ -8644,7 +8645,7 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
         rc, why = _handled_delete_draft(draft_id)
         if rc != 0:
             # The draft is still there (a send holds its lock, or the delete
-            # failed): close nothing, mark nothing read, and say so.
+            # failed): close nothing and archive nothing, and say so.
             log.warning(f"handled: delete-draft failed: {why}")
             _replace_buttons_with_status(
                 dm_channel, message_ts,
@@ -8660,13 +8661,12 @@ def handle_draft_handled(ev: "_chat.ActionEvent"):
             _with_closed(":white_check_mark: No reply needed. The draft is deleted.", closed))
         if not conversation_id:
             return
-        # Read in place, never archived (2026-11-25).
         try:
             sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                    "mark-conversation-read", "--conversation-id", conversation_id],
+                    "archive-conversation", "--conversation-id", conversation_id],
                    capture_output=True, text=True, timeout=20, cwd=str(SCRIPT_DIR))
         except Exception as e:
-            log.warning(f"handled: mark-read failed: {e}")
+            log.warning(f"handled: archive failed: {e}")
 
     threading.Thread(target=_run, daemon=True).start()
 
