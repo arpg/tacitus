@@ -888,7 +888,8 @@ def test_a_newer_push_under_the_tag_drops_its_record_and_a_failed_send_keeps_the
     assert until(lambda: APPLE in f.to)
     (payload,) = [p for to, (p, _u) in zip(f.to, f.sent) if to == APPLE]
     assert payload["tag"] == f"main/{key}" and payload["close"] == ["dm/t-other"]
-    assert f.store.push_unclosed(APPLE, 10) == []
+    # the sender's thread drops the records once the push is accepted
+    assert until(lambda: f.store.push_unclosed(APPLE, 10) == [])
     f.store.push_unclosed_add(APPLE, "dm/t-other", time.time())
     f.push.send_one = lambda sub, payload, urgency="normal": "failed"
     assert f.push.send_all(f.push.payload("Tacitus", "Moved.", "", "r1/t9"))["failed"] == 2
