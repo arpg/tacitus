@@ -139,7 +139,8 @@ For emails that mention deadlines but don't have explicit dates:
 
 ### 5. Proactive alerts
 
-During morning briefing, if any deadline is within 3 days:
+During morning briefing, if any deadline falls by the end of the second
+working day after today (weekends do not count):
 - Add a prominent warning at the top of the briefing
 - Suggest specific actions to complete it
 

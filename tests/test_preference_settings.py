@@ -11,9 +11,11 @@ wrote each rule and setting.
      never stand in for one.
   3. Each registered setting's default is the module's own constant, and
      each surface reads it: Home's list lengths and minutes, the reply
-     ladder, the urgency horizons (one shared horizon is one line).
+     ladder, the urgency horizon (one, shared by every surface, set in one
+     line).
   4. A rule says who wrote it; only the owner's closes an item by
-     `--user-rule`, and a setting is never a rule to cite.
+     `--user-rule` (his own record says which: test_owner_rules.py), and a
+     setting is never a rule to cite.
   5. The daily digest reports a changed setting.
 
 Made-up values, scratch stores, a pinned clock.
@@ -230,10 +232,15 @@ def test_the_ladder_is_read_from_its_setting_everywhere(store):
 
 def test_one_shared_horizon_moves_every_surface(store, monkeypatch):
     tue = datetime(2026, 11, 24, 23, 59, 59, tzinfo=ZONE).timestamp()
+    wed = datetime(2026, 11, 25, 23, 59, 59, tzinfo=ZONE).timestamp()
     thu = datetime(2026, 11, 26, 23, 59, 59, tzinfo=ZONE).timestamp()
     req = {"kind": "card", "card": {"kind": "send"}, "posted_at": NOW - 60}
-    assert (H._urgency(thu, NOW), AR.urgency(req, True, {"due": "2026-11-25"}, NOW)["urgency"]) == ("calm", "soon")
-    assert RB._soon_refs({"a": {"due": "2026-11-26"}}, date(2026, 11, 23), set()) == ["a"]
+    # One horizon by default: through the second working day, everywhere.
+    assert (H._urgency(wed, NOW), H._urgency(thu, NOW)) == ("soon", "calm")
+    assert AR.urgency(req, True, {"due": "2026-11-25"}, NOW)["urgency"] == "soon"
+    assert AR.urgency(req, True, {"due": "2026-11-26"}, NOW)["urgency"] == "calm"
+    assert RB._soon_refs({"a": {"due": "2026-11-25"}, "b": {"due": "2026-11-26"}},
+                         date(2026, 11, 23), set()) == ["a"]
     # The owner's one choice is one line: urgency.SHARED (or its setting).
     monkeypatch.setattr(U, "SHARED", U.Horizon(1, "workdays"))
     assert H._urgency(tue, NOW) == "soon" and H._urgency(thu, NOW) == "calm"
@@ -257,20 +264,20 @@ def test_the_waits_and_the_edges_follow_their_settings(store):
     assert H._fire("calm", NOW + 2 * DAY - 1, NOW) is True
 
 
-def test_the_urgency_table_holds_todays_values_side_by_side():
+def test_the_urgency_table_holds_the_shared_horizon_and_each_surfaces_own_row():
     assert U.HORIZONS == {"home": (2, "clock"), "cases": (2, "clock"), "requests": (2, "workdays"),
                           "briefing": (3, "days")}
-    assert (U.SHARED, U.FIRE, U.EXPIRES, U.WAITED) == (None, (1, "clock"), (1, "clock"),
+    assert (U.SHARED, U.FIRE, U.EXPIRES, U.WAITED) == ((2, "workdays"), (1, "clock"), (1, "clock"),
                                                       {"home_reply": 3, "requests": 3})
     assert U.as_horizon({"days": 2, "count": "workdays"}) == (2, "workdays")
     assert U.as_horizon([2, "fortnights"]) is None and U.as_horizon(None) is None
 
 
-def test_a_broken_resolver_falls_back_to_the_table():
+def test_a_broken_resolver_falls_back_to_the_code_defaults():
     saved = U._resolver
     try:
         U.use(lambda key, default: 1 / 0)
-        assert U.horizon("home") == U.HORIZONS["home"] and U.waited_days("requests") == 3
+        assert U.horizon("home") == U.SHARED and U.waited_days("requests") == 3
         U.use(lambda key, default: "two days")
         assert U.horizon("requests") == U.HORIZONS["requests"]
     finally:
@@ -289,7 +296,13 @@ def test_a_rule_says_who_wrote_it(store, monkeypatch):
     assert out["added"]["provenance"] == "owner"
 
 
-def test_only_the_owners_rule_is_one_a_close_may_cite(store, monkeypatch):
+def test_only_the_owners_rule_is_one_a_close_may_cite(store, monkeypatch, tmp_path):
+    import owner_rules
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    owner_rules._CACHE.clear()
+
     def add(rid, **extra):
         P.update(lambda d: d["rules"].append({"id": rid, "kind": "avoid", "scopes": ["mail-triage"],
                                               "text": "No work.", "status": "active", **extra}))
@@ -297,6 +310,9 @@ def test_only_the_owners_rule_is_one_a_close_may_cite(store, monkeypatch):
     add("by-assistant", provenance="assistant")
     add("from-before")
     _set("home.left_max", 5)
+    # A resident process cannot read the owner's record: no rule is his there.
+    assert ledger.active_rule("by-owner") is None and ledger.find_rule("by-assistant")["id"] == "by-assistant"
+    monkeypatch.setattr(owner_rules, "_owner", lambda: True)
     assert ledger.active_rule("by-owner")["id"] == "by-owner"
     assert ledger.active_rule("from-before")["id"] == "from-before"
     assert ledger.active_rule("by-assistant") is None

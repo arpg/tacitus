@@ -3892,7 +3892,9 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
     """After a chat turn, Claude's or Codex's (both carry the run id): the
     closes and rejects the turn made on the owner's word (ledger.py close or
     reject --user-said, from the resident) are checked against his own
-    messages in this conversation (ledger.py check-claims, as the owner).
+    messages in this conversation, and its closes by a standing rule
+    (--user-rule) against his own record of the rules he set (ledger.py
+    check-claims, as the owner).
     Words found: the row closes, or stays open, as the turn said, with no
     post of its own. Words not found: the row stays as it was, a close goes
     on his card, and one line here says so. Returns the check's answer ({}
@@ -3918,7 +3920,9 @@ def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
         return out
     inert = _chat.card_text.inert
     lines = [f":pushpin: Still on your list: {inert(k.get('description') or k.get('id') or '', 110)}. "
-             f"I couldn't find where you said it's done, so it's waiting for your OK."
+             + ("The rule I used is one I wrote, not one you set, so it's waiting for your OK."
+                if k.get("rule") else
+                "I couldn't find where you said it's done, so it's waiting for your OK.")
              for k in out.get("kept") or []]
     lines += [f":information_source: {inert(k.get('description') or k.get('id') or '', 110)} "
               f"still looks done to me: I couldn't find where you said it isn't. "

@@ -6,6 +6,22 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A rule you give Tacitus in chat counts as your own when you said it in
+  your own words.** When you tell Tacitus in chat to skip a kind of mail or
+  to change a setting, it saves the rule at once and follows it. After its
+  answer, it checks your message: if the rule quotes your own words and
+  says what it is about, it is marked as yours, and a line under the answer
+  says so. Only your own rules let Tacitus close items without asking, and
+  in the morning briefing too it closes an item by a rule only once it has
+  checked that the rule is yours. A rule Tacitus wrote on its own still
+  guides it, but it asks before it closes anything by it. Rules you had
+  before keep working as they did.
+- **"Soon" means the same everywhere: due by the end of the second working
+  day.** Home, a letter or other work on Home, Action requests and the
+  local briefing's dates at the top now all call an item soon when it is
+  due by the end of the second working day after today. Weekends do not
+  count, so on a Friday an item due on Tuesday is soon. Before, Home
+  counted 48 hours and the local briefing three calendar days.
 - **"It's done" closes on your own words.** When you tell Tacitus in chat
   that something is done, it closes as soon as Tacitus finishes its
   answer, once it finds those words in what you wrote. If it can't find

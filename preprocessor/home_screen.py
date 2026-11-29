@@ -603,7 +603,8 @@ def _due_at(day: str, zone: ZoneInfo) -> float | None:
 
 
 def _urgency(due: float | None, now: float) -> str:
-    """Home's urgency for a due moment (urgency.level, Home's horizon)."""
+    """Home's urgency for a due moment (urgency.level, the horizon every
+    surface shares)."""
     return _u.level(due or None, now, "home")
 
 

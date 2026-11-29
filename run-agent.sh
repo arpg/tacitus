@@ -1184,6 +1184,22 @@ case "$AGENT" in
         ;;
 esac
 
+# A close the run made by a standing rule (ledger.py close --user-rule)
+# waits, open, for the owner's process to check the rule against his own
+# record of the rules he set (owner_rules.py, owner-private): this script
+# runs as the owner, so it settles them here, once the model runs are done.
+# A scheduled run has no message of his, so no close on his word waits.
+set +e
+RULE_CLAIMS=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ledger.py" claims \
+    --run "cron-${AGENT}-${TIMESTAMP}" 2>>"$LOG_FILE")
+if [[ "$RULE_CLAIMS" == *'"id"'* ]]; then
+    EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ledger.py" check-claims \
+        --run "cron-${AGENT}-${TIMESTAMP}" --said-file /dev/null >>"$LOG_FILE" 2>&1 \
+        && log "Closes by a rule: checked against the owner's record." \
+        || log "WARNING: the check of the run's closes by a rule failed (see $LOG_FILE)."
+fi
+set -e
+
 # list-digest: the skill answers "nothing worth posting" with a one-line
 # sentinel (skills/list-digest.md). Skip the post, but still archive below:
 # the digests were judged, and leaving them in the inbox is what the agent

@@ -1820,9 +1820,13 @@ def cmd_update(args) -> int:
 #                  user's own messages of that conversation; in a lane
 #                  with no message of his (a cron lane, a plugin run, a
 #                  shell) it is a proposal he confirms on a card;
-#   --user-rule    the id of an active rule of the owner's in the
-#                  preferences store (active_rule); anything else is a
-#                  proposal;
+#   --user-rule    the id of an active rule of the preferences store: a
+#                  claim (closure.claim) the owner's process settles when
+#                  the run ends, the bot after a chat turn and run-agent.sh
+#                  after a scheduled run (check-claims): it closes when his
+#                  own record says the rule is his (active_rule), else it
+#                  stays a proposal; in a lane no owner step follows (a
+#                  plugin's run, a shell), and for any other id, a proposal;
 #   --duplicate-of closes at once when the two rows share a conversation
 #                  or a work case and the row it repeats is open; any
 #                  other repeat is a proposal, which a confirm folds.
@@ -1840,6 +1844,16 @@ def _lane() -> str:
     return "chat" if run else "cli"
 
 
+def _rule_run() -> str:
+    """The run whose end an owner process checks a rule close in: a chat
+    turn's (the bot, after the turn) or a scheduled run's (run-agent.sh,
+    after its model run); '' for a plugin's own run or a shell, where no
+    owner step follows."""
+    if plugin_source():
+        return ""
+    return (os.environ.get("EA_RUN_ID") or "").strip()
+
+
 def _claim_run() -> str:
     """The chat turn a model lane's claim belongs to (its run id, which the
     bot checks when the turn ends), or '' in a lane with no message of the
@@ -1852,10 +1866,31 @@ def _claim_run() -> str:
 
 def active_rule(rule_id: str) -> dict | None:
     """The owner's active rule of the preferences store with this id, or
-    None. A keep rule (scope privacy) is applied by code and never says
-    mail is no work, so it is not one; nor is a rule a resident process
-    wrote (provenance `assistant`): a lane cannot write a rule and then
-    close by it. A rule from before provenance was kept counts as his."""
+    None: a rule find_rule finds that his own record holds with the words
+    it has now (owner_rules.rule_evidence). The record is owner-private and
+    the store's own stamp is not proof, so a lane cannot write a rule, or
+    stamp one `owner`, and then close by it. Only an owner process reads
+    the record: in any other this is None, and a model lane's citation of a
+    rule is a claim the owner's process settles after the run
+    (_close_request)."""
+    rule = find_rule(rule_id)
+    if rule is None:
+        return None
+    try:
+        try:
+            import owner_rules as _orules
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import owner_rules as _orules
+        return rule if _orules.rule_evidence(rule) else None
+    except Exception as e:
+        print(f"NOTE: the owner's record of rules could not be read: {str(e)[:160]}", file=sys.stderr)
+        return None
+
+
+def find_rule(rule_id: str) -> dict | None:
+    """The active rule of the preferences store with this id, whoever
+    wrote it, or None. A keep rule (scope privacy) is applied by code and
+    never says mail is no work, so it is not one."""
     rule_id = str(rule_id or "").strip()
     if not rule_id:
         return None
@@ -1874,8 +1909,6 @@ def active_rule(rule_id: str) -> dict | None:
         scopes = [str(s) for s in (r.get("scopes") or [])]
         if r.get("status", "active") != "active" or (scopes and all(
                 s == "privacy" or s.startswith("privacy:") for s in scopes)):
-            return None
-        if r.get("provenance", "owner") != "owner":
             return None
         return r
     return None
@@ -1909,6 +1942,7 @@ class CloseRequest(NamedTuple):
     duplicate_of: str = ""
     then_claim: str = ""
     why: str = ""
+    rule: str = ""
 
 
 def _close_signal(args, row) -> tuple[str, dict, str]:
@@ -1919,6 +1953,12 @@ def _close_signal(args, row) -> tuple[str, dict, str]:
     if req.how == "error":
         return "", dict(req.evidence or {}), req.error
     return req.signal, dict(req.evidence or {}), ""
+
+
+def rule_quote(rule: dict) -> str:
+    """What a close by a rule records as its words: the owner's quote, else
+    the rule's own words."""
+    return " ".join(str(rule.get("quote") or rule.get("text") or "").split())[:300]
 
 
 def _close_request(db, args, row) -> CloseRequest:
@@ -1975,14 +2015,16 @@ def _close_request(db, args, row) -> CloseRequest:
         return CloseRequest("settle", "user_stated", evidence)
     if getattr(args, "user_rule", None):
         rule_id = str(args.user_rule).strip()
-        rule = active_rule(rule_id)
-        if rule is not None:
-            evidence["rule"] = rule_id
-            evidence["quote"] = " ".join(str(rule.get("quote") or rule.get("text") or "").split())[:300]
-            return CloseRequest("settle", "user_rule", evidence)
         if owner:
+            rule = active_rule(rule_id)
+            if rule is not None:
+                evidence["rule"] = rule_id
+                evidence["quote"] = rule_quote(rule)
+                return CloseRequest("settle", "user_rule", evidence)
             return CloseRequest("error", evidence=evidence,
                                 error=f"--user-rule {rule_id!r}: no active rule of the owner's has that id")
+        if resident and _rule_run() and find_rule(rule_id) is not None:
+            return CloseRequest("claim", target=args.id, rule=rule_id, evidence=evidence)
         evidence.update(asked_signal="user_rule", rule=rule_id[:200])
         return CloseRequest("settle", f"llm:{lane}", evidence)
     sig = (getattr(args, "signal", None) or "").strip()
@@ -2078,7 +2120,11 @@ def cmd_close(args) -> int:
     actor = "cli:" + (_lane() if not _is_owner() else "owner")
     sweep = False if getattr(args, "no_sweep", False) else None
     if req.how in ("claim", "propose"):
-        if req.how == "claim":
+        if req.how == "claim" and req.rule:
+            res = closure.claim(db, req.target, quote="", run=_rule_run(), lane=_lane(), actor=actor,
+                                note=note, skip_archive=bool(args.skip_archive), sweep=sweep,
+                                rule=req.rule, rule_text=str((find_rule(req.rule) or {}).get("text") or ""))
+        elif req.how == "claim":
             res = closure.claim(db, req.target, quote=req.quote, run=_claim_run(), lane=_lane(),
                                 actor=actor, note=note, duplicate_of=req.duplicate_of,
                                 skip_archive=bool(args.skip_archive), sweep=sweep)
@@ -2145,6 +2191,11 @@ def cmd_close(args) -> int:
 
 def _claim_message(action: str, req: CloseRequest) -> str:
     """What a model lane's checked close did, in its own words."""
+    if action == "claimed" and req.rule:
+        return ("Recorded under the rule. It closes when this run ends if the user's own record "
+                "says he set that rule; a rule the assistant wrote leaves it open for his OK. Say "
+                "it is closed only for a rule `preferences.py list` shows without \"written by the "
+                "assistant\".")
     if action == "claimed":
         return ("Recorded with the user's words. It closes when this turn ends, once those "
                 "words are found in the user's own messages in this conversation; report it "
@@ -2325,14 +2376,17 @@ def cmd_claims(args) -> int:
 
 
 def cmd_check_claims(args) -> int:
-    """After a chat turn (the bot, an owner process): settle the claims the
-    turn made against the user's own messages in its conversation, read
-    from --said-file (JSON {"said": ["...", ...]}, `-` for stdin). A close
-    found closes the row and archives its mail as `close` does; a claim not
-    found leaves the row open on its proposal (closure.check_claims)."""
+    """After a chat turn (the bot) or a scheduled run (run-agent.sh), as
+    the owner: settle the claims the run made, those on the user's word
+    against his own messages in its conversation, read from --said-file
+    (JSON {"said": ["...", ...]}, `-` for stdin; a scheduled run has none),
+    those by a rule against his own record of the rules he set
+    (active_rule). A close found closes the row and archives its mail as
+    `close` does; any other leaves the row open on its proposal
+    (closure.check_claims)."""
     import closure
     if not _is_owner():
-        _output({"error": "check-claims is the bot's, after a chat turn"})
+        _output({"error": "check-claims is the owner's step after a chat turn or a scheduled run"})
         return 1
     try:
         raw = sys.stdin.read() if args.said_file == "-" else Path(args.said_file).read_text()
@@ -2343,7 +2397,7 @@ def cmd_check_claims(args) -> int:
         return 1
     db = _get_db()
     before = {c["id"]: _read_row(db, c["id"]) for c in closure.claims(db, args.run)}
-    res = closure.check_claims(db, args.run, said)
+    res = closure.check_claims(db, args.run, said, rule_check=active_rule)
     db.commit()
     for c in res["closed"]:
         row = before.get(c["id"])
@@ -4609,9 +4663,10 @@ def main():
     p_claims.add_argument("--run", help="Those of one chat turn (its run id)")
 
     p_check = sub.add_parser("check-claims",
-                             help="The bot, after a chat turn: settle its claims against the "
-                                  "user's own messages", allow_abbrev=False)
-    p_check.add_argument("--run", required=True, help="The chat turn's run id")
+                             help="The owner's step after a chat turn or a scheduled run: settle "
+                                  "its claims against the user's own messages and his record of "
+                                  "his rules", allow_abbrev=False)
+    p_check.add_argument("--run", required=True, help="The run id of the turn or the scheduled run")
     p_check.add_argument("--said-file", required=True,
                          help='JSON {"said": ["<his message>", ...]}; - for stdin')
 

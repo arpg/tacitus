@@ -160,6 +160,7 @@ WRITERS = [
     W("alert", lambda m, p: m._stage({"id": "x"}), attr="PENDING"),
     W("owner_staged", lambda m, p: m.stage("autonomy", ["promote", "--task", "t", "--quote", "q"]),
       attr="STAGED_FILE"),
+    W("owner_rules", lambda m, p: m.stage("rule", "r1", "run-1"), attr="STAGED_FILE"),
     W("draft_events", lambda m, p: m.record("created", "d1", "create-draft"), attr="JOURNAL"),
     W("compile_letter", lambda m, p: m.record_build(Path("x.tex"), _staged(Path(tempfile.mkdtemp(dir=OWNER)) / "x.pdf")),
       attr="BUILDS_FILE"),
