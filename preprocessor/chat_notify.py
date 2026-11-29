@@ -262,6 +262,31 @@ def _send_slack(channel_key: str, parts: list[str], blocks: Optional[list]) -> b
     return all_ok
 
 
+LAST_EA_POST = "last-ea-post.json"
+
+
+def _note_ea_post(ref) -> None:
+    """Record where this EA-channel post went ({channel, ts, at, run_start},
+    owner private): the bot's event sweeper threads the cards a scheduled
+    run staged under the post that run made, not at the channel's top
+    level. `run_start` is the start run-agent.sh exports for its run
+    (EA_SCHEDULED_RUN_START); 0 for a post no run made, whose record
+    threads no card."""
+    try:
+        import time
+        try:
+            start = float(os.environ.get("EA_SCHEDULED_RUN_START") or 0)
+        except ValueError:
+            start = 0.0
+        path = _owner_trust().private_dir() / LAST_EA_POST
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"channel": ref.channel, "ts": ref.id,
+                                   "at": time.time(), "run_start": start}))
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"WARNING: the post's place was not recorded ({e}); its cards post at the top level")
+
+
 def _send_through_shadow(parts: list[str]) -> bool | None:
     """Beside a web chat shadow, the parts through the composite into the
     EA channel: the same posts on Slack, made with the bot's token, each
@@ -276,10 +301,11 @@ def _send_through_shadow(parts: list[str]) -> bool | None:
         channel = getattr(fe, "main_channel", "")
         if getattr(fe, "shadow", None) is None or not channel:
             return None
-        fe.post(channel, parts[0])
+        ref = fe.post(channel, parts[0])
     except Exception as e:
         print(f"WARNING: no web chat copy of this post ({e}); posting to Slack alone")
         return None
+    _note_ea_post(ref)
     ok = True
     for part in parts[1:]:
         try:

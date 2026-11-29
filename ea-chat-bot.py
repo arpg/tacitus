@@ -10885,6 +10885,54 @@ EVENT_SWEEP_IDLE_AGE_S = 120
 EVENT_SWEEP_BUSY_AGE_S = ROOM_TIMEOUT_SECONDS + 300
 
 
+SCHEDULED_RUN_MAX_S = 3600  # a run marker older than this was left by a killed run
+
+
+def _run_posts_recorded() -> bool:
+    """True where chat_notify records the EA-channel post a scheduled run
+    makes: Slack with the web chat as its shadow (_send_through_shadow).
+    The web chat alone and Slack alone record no post, so there the
+    sweeper never waits for a run and posts each card where it did."""
+    return getattr(FRONTEND, "shadow", None) is not None
+
+
+def _scheduled_run_active(now: float | None = None) -> bool:
+    """True while run-agent.sh runs a scheduled lane (its marker in the
+    private dir, younger than SCHEDULED_RUN_MAX_S)."""
+    now = time.time() if now is None else now
+    try:
+        marks = list(_chat.private_dir().glob("scheduled-run.*"))
+    except OSError:
+        return False
+    for m in marks:
+        try:
+            if now - m.stat().st_mtime < SCHEDULED_RUN_MAX_S:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _scheduled_post_for(mtime: float) -> dict | None:
+    """{channel, thread_ts} of the EA-channel post the scheduled run that
+    staged a card at `mtime` made, so the card goes into that post's
+    thread, beside the briefing that names it, not at the channel's top
+    level. chat_notify's record says when the run began (`run_start`, from
+    run-agent.sh); the card must be staged between that start and the
+    post, within an hour. None otherwise: a post no run made (an alert, a
+    tip, a flush after quiet hours) or a card staged before the run."""
+    try:
+        rec = json.loads((_chat.private_dir() / "last-ea-post.json").read_text())
+        at = float(rec.get("at") or 0)
+        start = float(rec.get("run_start") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if (mtime and start and rec.get("ts") and start <= mtime <= at
+            and at - mtime < SCHEDULED_RUN_MAX_S):
+        return {"channel": rec.get("channel") or CHANNEL_ID, "thread_ts": rec["ts"]}
+    return None
+
+
 def _pending_events_poller():
     """Sweep pending-event*.json and pending-schedule-send.json that no
     dispatch claimed.
@@ -10906,12 +10954,19 @@ def _pending_events_poller():
     and a tokened file with neither goes to the thread whose session has
     its token. Failing that, if exactly one dispatch was already running
     when the file was written, the confirmation goes into THAT
-    conversation. Only a genuinely orphaned file lands at the channel
-    root."""
+    conversation. Where a run's post is recorded (_run_posts_recorded:
+    Slack with the web chat as its shadow), the sweeper waits out a
+    scheduled run, and a card staged during it goes into the thread of the
+    post that run made (_scheduled_post_for). Only a genuinely orphaned
+    file lands at the channel root."""
     swept = (CALENDAR_ACTION_FILES + SCHEDULE_ACTION_FILES + CHANNEL_ACTION_FILES
              + PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)
+    threads_runs = _run_posts_recorded()
     while True:
         try:
+            if threads_runs and _scheduled_run_active():
+                time.sleep(60)  # its cards wait for the post it makes at its end
+                continue
             busy = _dispatches_active() > 0
             min_age = EVENT_SWEEP_BUSY_AGE_S if busy else EVENT_SWEEP_IDLE_AGE_S
             actions = _claim_event_actions(min_age_s=min_age,
@@ -10919,8 +10974,9 @@ def _pending_events_poller():
             actions += _recover_abandoned_claims(EVENT_SWEEP_BUSY_AGE_S,
                                                  files=swept)
             for action in actions:
-                owner = _dispatch_that_could_have_written(
-                    action.get("_mtime") or 0)
+                mtime = action.get("_mtime") or 0
+                owner = _dispatch_that_could_have_written(mtime) or (
+                    _scheduled_post_for(mtime) if threads_runs else None)
                 channel = (owner or {}).get("channel") or CHANNEL_ID
                 thread_ts = (owner or {}).get("thread_ts")
                 try:
