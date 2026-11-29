@@ -480,7 +480,8 @@ def test_the_style_reports_are_swept_with_the_residents_access(owner, child, mon
     victim = _victim(tmp_path, linked)
     (rep / "2026-08.json").symlink_to(victim)
     keep = types.SimpleNamespace(message=lambda m: "local", contact=lambda a: "local", ctx={})
-    assert sa.sweep(keep) == {"reports": 1, "pairs": 1, "closings": 0, "failed": 0}
+    assert sa.sweep(keep) == {"reports": 1, "pairs": 1, "closings": 0, "texts": 0, "work_record": 0,
+                              "failed": 0}
     assert json.loads((rep / "2026-09.json").read_text())["draft_edits"] == {"most_edited": [], "kept": 1}
     # a link at a report's name is neither read nor rewritten
     assert (rep / "2026-08.json").is_symlink() and victim.read_text() == linked

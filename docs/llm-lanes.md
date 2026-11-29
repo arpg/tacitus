@@ -2035,7 +2035,9 @@ what code kept, cut or refused from each answer; each item a briefing
 listed for you; what Home lists, recorded when it changes (an item comes,
 moves to another list, moves three places or more, is still there on a
 new day, or goes), never on every look, about 100 to 300 lines a day;
-each choice you make on Home and each Undo; and, once a night, what you
+each choice you make on Home and each Undo; each draft Tacitus wrote next
+to your own text, when you change it in its Send card and, once a month,
+against the email you sent; and, once a night, what you
 did with each listed item in the next 48 hours (sent as written, sent
 after an edit, cancelled, done, not done, later, waiting, no reply needed,
 told Tacitus, answered, or nothing), what came after it, and what you

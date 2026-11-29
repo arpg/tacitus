@@ -44,6 +44,18 @@ he started, never applies here):
     to their closing words once (CHECKED_KEY marks a checked report).
 In any other process nothing is decided (the resident cannot read the keep
 list or the rules) and the report is what it always was.
+
+The before and after texts. `most_edited` holds the full text of the
+drafts and of what the owner sent for one harvest cycle: the resident reads
+them after this run, and the owner's pass at the start of the next run
+takes `drafted` and `sent` out of every saved report (the figures, the
+subject and the recipients stay, so the digest still renders). With the
+work record on (item_work.py), the owner's run keeps every pair for good
+there first, kept mail's included: an `edit` record (where `sent`: the
+draft and the sent text as blobs, the thread and rows, the keep level, the
+figures, and whether the owner edited the draft in its Send card). A pair
+already there is not written again. With the work record off, the texts
+go after the cycle and nothing keeps them.
 """
 from __future__ import annotations
 
@@ -92,6 +104,14 @@ KEPT_NOTES = "style-analysis-kept.json"
 KEPT_PAIRS_READ = 5
 KEPT_TEXT_CHARS = 4000
 KEPT_LESSONS_MAX = 8
+# The texts of a saved pair, which leave the report after one cycle.
+PAIR_TEXTS = ("drafted", "sent")
+# The figures of a pair the work record keeps beside its texts.
+PAIR_FIGURES = ("subject", "to", "sent_at", "revisions", "draft_words", "sent_words",
+                "length_change_pct", "overlap_pct")
+# How far back the owner's edits in the card are read: a pair's draft was
+# captured within draft_capture.RETENTION_DAYS, and edited after that.
+CARD_EDIT_DAYS = 62
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +275,69 @@ def kept_notes() -> dict:
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _work_record():
+    """item_work when the work record is on in this process, else None."""
+    try:
+        import item_work
+        return item_work if item_work.enabled() else None
+    except Exception:
+        return None
+
+
+def _pair_key(pair: dict) -> tuple:
+    return (str(pair.get("sent_at") or ""), str(pair.get("subject") or ""))
+
+
+def card_edited(iw=None) -> set:
+    """The draft ids the owner edited in a Send card's Edit window
+    (draft_capture.note_owner_edit), from the work record; empty when it is
+    off."""
+    iw = iw or _work_record()
+    if iw is None:
+        return set()
+    since = iw._now() - timedelta(days=CARD_EDIT_DAYS)
+    return {str(r.get("draft_id")) for r in iw.edits(iw.CARD_EDIT, since=since) if r.get("draft_id")}
+
+
+def kept_pair_keys(iw) -> set:
+    """(sent time, subject) of every pair the work record keeps already."""
+    return {(str(r.get("sent_at") or ""), str(r.get("subject") or "")) for r in iw.edits(iw.SENT_EDIT)}
+
+
+def keep_pairs(pairs: list, keep, *, sent: dict | None = None, report: str = "",
+               have: set | None = None) -> int:
+    """Keep each pair that still has its texts for good in the owner's work
+    record (the module's doc), unless a record of it is there already
+    (`have`, kept_pair_keys(), which this extends). `sent` maps a sent time
+    to the message this run fetched; `report` names the saved report a pair
+    comes from. Returns how many were written: 0 in a process that is not
+    the owner's or with the work record off."""
+    iw = _work_record() if keep is not None else None
+    if iw is None:
+        return 0
+    have = kept_pair_keys(iw) if have is None else have
+    rows_of: dict = {}
+    if any(p.get("draft_id") for p in pairs):
+        try:
+            rows_of = iw._drafts_rows()
+        except Exception:
+            rows_of = {}
+    n = 0
+    for p in pairs:
+        if not isinstance(p, dict) or not any(p.get(k) for k in PAIR_TEXTS) or _pair_key(p) in have:
+            continue
+        msg = p.get("sent_message") or (sent or {}).get(p.get("sent_at")) or _as_sent(p, keep)
+        did = str(p.get("draft_id") or "")
+        conv = p.get("conversation_id") or msg.get("conversationId") or ""
+        d = iw.item(rows=rows_of.get(did) or [], conv=conv, keep=pair_level(p, keep, msg))
+        fields = {k: p.get(k) for k in PAIR_FIGURES}
+        if iw.edit(iw.SENT_EDIT, d, p.get("drafted") or "", p.get("sent") or "", draft_id=did,
+                   edited_in_card=bool(p.get("edited_in_card")), from_report=report, **fields):
+            have.add(_pair_key(p))
+            n += 1
+    return n
 
 
 # ---------------------------------------------------------------------------
@@ -498,15 +581,20 @@ def _report_files() -> list:
 
 def sweep(keep, msgs: list = ()) -> dict:
     """Take out of the saved reports what mail kept from hosted models put
-    there (the module's doc), in an owner process with `keep`
-    (keep_decision()). A pair the decision keeps now comes out, judged with
-    its sent message when this run fetched it, else with what the pair
-    holds, and `draft_edits.kept` counts it. A report not checked before
-    (no CHECKED_KEY) has its closing lines cut to their closing words once.
-    Returns the counts: reports rewritten, pairs and closing lines taken
-    out, reports that could not be rewritten."""
+    there, and the texts of the pairs whose cycle is over (the module's
+    doc), in an owner process with `keep` (keep_decision()). With the work
+    record on, each pair that still has its texts is kept there first. A
+    pair the decision keeps now comes out, judged with its sent message
+    when this run fetched it, else with what the pair holds, and
+    `draft_edits.kept` counts it; the pairs that stay lose `drafted` and
+    `sent`. A report not checked before (no CHECKED_KEY) has its closing
+    lines cut to their closing words once. Returns the counts: reports
+    rewritten, pairs, closing lines and pairs' texts taken out, pairs
+    written to the work record, reports that could not be rewritten."""
     sent = {m.get("sentDateTime"): m for m in msgs or [] if m.get("sentDateTime")}
-    counts = {"reports": 0, "pairs": 0, "closings": 0, "failed": 0}
+    counts = {"reports": 0, "pairs": 0, "closings": 0, "texts": 0, "work_record": 0, "failed": 0}
+    iw = _work_record()
+    have = kept_pair_keys(iw) if iw is not None else set()
     for path in _report_files():
         try:
             data = json.loads(_read_report(path) or "")
@@ -517,6 +605,9 @@ def sweep(keep, msgs: list = ()) -> dict:
         changed = False
         edits = data.get("draft_edits")
         if isinstance(edits, dict) and isinstance(edits.get("most_edited"), list):
+            # kept for good owner-side first, kept mail's too, then judged
+            counts["work_record"] += keep_pairs(edits["most_edited"], keep, sent=sent, report=path.name,
+                                                have=have)
             stay = [p for p in edits["most_edited"] if isinstance(p, dict) and hosted_may_read(
                 pair_level(p, keep, sent.get(p.get("sent_at")) or _as_sent(p, keep)))]
             gone = len(edits["most_edited"]) - len(stay)
@@ -525,6 +616,13 @@ def sweep(keep, msgs: list = ()) -> dict:
                 edits["kept"] = int(edits.get("kept") or 0) + gone
                 counts["pairs"] += gone
                 changed = True
+            # one cycle is over: the texts leave, the figures stay
+            for p in stay:
+                if any(k in p for k in PAIR_TEXTS):
+                    for k in PAIR_TEXTS:
+                        p.pop(k, None)
+                    counts["texts"] += 1
+                    changed = True
         if not data.get(CHECKED_KEY):
             closings = data.get("closings")
             if isinstance(closings, dict):
@@ -621,8 +719,10 @@ written from an earlier window and go stale.
 of the drafts the user changed most before sending. Read those first. Corpus
 rates say how the user writes; these say what the user takes OUT of what we write,
 which is the thing the guide keeps getting wrong. They are kept for one
-month only and this run purged the rest, so anything you do not draw out
-of them now is gone. `draft_edits.kept` counts pairs left out of the report
+month only: this run purged the rest, and the next run takes these texts
+out of the report, so anything you do not draw out of them now is gone.
+`edited_in_card` marks a draft the user changed in its Send card before
+sending. `draft_edits.kept` counts pairs left out of the report
 because their mail is kept away from hosted models; do not look for them.
 
 Post a short note to the EA Slack channel: which figures still hold,
@@ -683,8 +783,13 @@ def harvest_edits(msgs: list, keep=None) -> dict:
 
     This is the only signal that shows what the user *changed* rather than
     what the user writes, so the pairs are the most valuable thing in the
-    report. They are also a shadow copy of outgoing mail, so they live
-    exactly one harvest cycle and no longer.
+    report. They are also a shadow copy of outgoing mail, so in the
+    resident's space they live exactly one harvest cycle and no longer:
+    the next run's sweep takes their texts out of this report. With the
+    work record on, the owner's run keeps every pair there for good
+    (keep_pairs): `in_work_record` counts what this run wrote, and
+    `edited_in_card` counts the pairs whose draft the owner edited in its
+    Send card (each such pair in `most_edited` is marked too).
 
     With `keep` (keep_decision()) a pair whose mail is kept below full
     stays out of `most_edited` (the module's doc): `kept` counts those
@@ -700,6 +805,10 @@ def harvest_edits(msgs: list, keep=None) -> dict:
     except Exception as exc:
         print(f"  draft pairing failed: {exc}", file=sys.stderr)
         pairs = []
+    card = card_edited() if keep is not None else set()
+    for p in pairs:
+        if p.get("draft_id") and p["draft_id"] in card:
+            p["edited_in_card"] = True
     shown, held = pairs, []
     if keep is not None:
         shown = []
@@ -713,14 +822,21 @@ def harvest_edits(msgs: list, keep=None) -> dict:
                                    if p["overlap_pct"] >= 98)
         # Most-edited first: those are the ones worth reading.
         summary["most_edited"] = [
-            {k: p[k] for k in ("subject", "to", "sent_at", "revisions",
-                               "draft_words", "sent_words",
-                               "length_change_pct", "overlap_pct",
-                               "drafted", "sent")}
+            {**{k: p[k] for k in ("subject", "to", "sent_at", "revisions",
+                                  "draft_words", "sent_words",
+                                  "length_change_pct", "overlap_pct",
+                                  "drafted", "sent")},
+             **({"edited_in_card": True} if p.get("edited_in_card") else {})}
             for p in shown[:5]]
+        edited = sum(1 for p in pairs if p.get("edited_in_card"))
+        if edited:
+            summary["edited_in_card"] = edited
     if held:
         summary["kept"] = len(held)
         summary["kept_local"] = read_kept(held)
+    written = keep_pairs(pairs, keep)
+    if written:
+        summary["in_work_record"] = written
     try:
         summary["purged"] = draft_capture.purge()
     except Exception:

@@ -1855,11 +1855,17 @@ def cmd_update_draft(args):
             cc=[a.strip() for a in args.cc.split(",")] if getattr(args, "cc", None) else None)
     _draft_events.record("updated", args.message_id, verb="update-draft",
                          ledger_ids=getattr(args, "ledger_id", None))
-    # Overwrites the prior capture: the baseline for the style diff is the
-    # last thing the EA wrote, not its first attempt.
-    _draft_capture.capture(args.message_id, args.body, verb="update-draft",
-                           conversation_id=(result or {}).get(
-                               "conversationId", ""))
+    if _draft_capture.owner_edit():
+        # The owner's own edit from the bot's Edit window: the assistant's
+        # draft stays the baseline, and his text is recorded owner-side.
+        _draft_capture.note_owner_edit(args.message_id, args.body, msg=result,
+                                       ledger_ids=getattr(args, "ledger_id", None) or ())
+    else:
+        # Overwrites the prior capture: the baseline for the style diff is
+        # the last thing the EA wrote, not its first attempt.
+        _draft_capture.capture(args.message_id, args.body, verb="update-draft",
+                               conversation_id=(result or {}).get(
+                                   "conversationId", ""))
     print(json.dumps({"status": "updated", "message_id": args.message_id}))
 
 
@@ -2745,6 +2751,8 @@ if __name__ == "__main__":
         # A resident's request never speaks for the local writer
         # (keep_gate.LOCAL_WRITER_ENV, draft_gate rule 5).
         os.environ.pop("EA_DRAFT_WRITER", None)
+    # nor for the owner's Edit window (draft_capture.OWNER_EDIT_ENV)
+    _draft_capture.drop_owner_claim(_mediated)
     # Every id option is a plain mail id, whoever runs the tool.
     _mm_child.refuse_unplain_ids("graph_actions", getattr(args, "command", "") or "", sys.argv[1:])
     # An owner-side draft edit the mediator did not start holds the draft's

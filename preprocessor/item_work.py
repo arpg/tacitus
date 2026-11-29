@@ -33,6 +33,10 @@ level, the view sent):
     act       the owner's choice on Home: the choice, the act it is, an
               Undo (its `undo` names the choice it took back)
     outcome   the owner's first act within 48 hours of a `shown`, or a miss
+    edit      the assistant's draft (input) and the owner's own text (output):
+              `where` card, his edit in a Send card's Edit window
+              (draft_capture.note_owner_edit), or sent, the draft against
+              the email he sent (the monthly style report's pairs)
     tombstone what forget removed: the key's hash, the date, the count
     turn      one tool-using run of a harness (a chat turn, a lane): the
               prompt code built, the harness's steering, the transcript and
@@ -100,7 +104,7 @@ INDEX = "index.sqlite"
 FAILURES = "failures.jsonl"
 LOCK = ".lock"
 SCHEMA = 1
-KINDS = ("call", "decision", "verdict", "shown", "act", "outcome", "tombstone")
+KINDS = ("call", "decision", "verdict", "shown", "act", "outcome", "edit", "tombstone")
 PURPOSES = ("work", "tuning", "evaluation")
 VIEWS = ("full", "summary", "fixed line", "none")
 PURPOSE_ENV = "EA_WORK_PURPOSE"
@@ -119,6 +123,14 @@ SEND_PAIR_S = 600
 OUTCOME_LAG_DAYS = 3
 # The acts an outcome names after its first.
 THEN_MAX = 3
+# An `edit` record's `where`: the owner's edit in a Send card's Edit window,
+# and the draft against the email he sent.
+CARD_EDIT = "card"
+SENT_EDIT = "sent"
+EDIT_TASK = "draft_edit"
+# How long before a send an edit in the card still names it: a draft can
+# wait days between the edit and the send.
+EDIT_LOOKBACK = timedelta(days=14)
 # Home's `shown` records that are no showing of their own: a rank move is
 # the same showing, and `gone` says it left.
 NOT_A_SHOWING = ("rank", "gone")
@@ -797,6 +809,17 @@ def _act(surface: str, choice: str, d: dict, **fields) -> str:
     return write("act", rec, where="act")
 
 
+def _edit(where: str, d: dict, before: str, after: str, **fields) -> str:
+    """The assistant's draft and the owner's own text for one draft
+    (`where`: CARD_EDIT or SENT_EDIT), as the input and output blobs, so
+    forget treats them as any record's; the item with its keep level, and
+    what the caller adds (draft id, subject, the figures)."""
+    rec = {"where": str(where or ""), "items": [d] if d and d.get("key") else [],
+           "task": EDIT_TASK, "purpose": "work"}
+    rec.update({k: v for k, v in fields.items() if v not in (None, "", [], {})})
+    return write("edit", rec, {"input": before or "", "output": after or ""}, where="edit")
+
+
 # The public writers: each never raises into its caller.
 
 def _safe(fn, where: str, empty, *a, **k):
@@ -837,6 +860,28 @@ def shown(surface: str, entries) -> int:
 def act(surface: str, choice: str, d: dict, **fields) -> str:
     """The owner's choice on Home (see _act); the record id, or ''."""
     return _safe(_act, "act", "", surface, choice, d, **fields)
+
+
+def edit(where: str, d: dict, before: str, after: str, **fields) -> str:
+    """The assistant's draft and the owner's text (see _edit); the record
+    id, or ''."""
+    return _safe(_edit, "edit", "", where, d, before, after, **fields)
+
+
+def edits(where: str = "", *, since: datetime | None = None, base: Path | None = None) -> list[dict]:
+    """The `edit` records (of `where`) since `since` (default: all), oldest
+    first; [] when the record is off or unreadable. Never raises."""
+    try:
+        if not enabled():
+            return []
+        base = base or root()
+        sync(base)
+        recs = between(base, since or datetime(1970, 1, 1, tzinfo=timezone.utc),
+                       _now() + timedelta(days=1), kind="edit")
+        return [r for r in recs if not where or r.get("where") == where]
+    except Exception as e:
+        _fail("edits", e)
+        return []
 
 
 # ── reading ───────────────────────────────────────────────────────────
@@ -1503,9 +1548,10 @@ def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
                draft_outcomes=None, base: Path | None = None, merges: dict | None = None) -> list[dict]:
     """The owner's acts in [start, end): from the ledger's events (Later and
     Waiting on them among them), his choices on Home (with `base`, the
-    store), and the send measure's sends and cancels. A ledger event that
-    writes a choice he made on Home (the same act on the same item within
-    COMMIT_S after it) is that choice, counted once. Rows are followed
+    store), the send measure's sends and cancels, and (with `base`) a send
+    of a draft he edited in its Send card as `sent_after_edit`. A ledger
+    event that writes a choice he made on Home (the same act on the same
+    item within COMMIT_S after it) is that choice, counted once. Rows are followed
     through `merges` to their primary. [{ts, act, rows, conv, seq, signal,
     draft_id?, surface?}], oldest first."""
     own = conn is None
@@ -1549,6 +1595,7 @@ def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
             and -COMMIT_SLACK_S <= (a["ts"] - h["ts"]).total_seconds() <= COMMIT_S and _same_item(h, a)
             for h in home)]
         acts += [h for h in home if h["ts"] is not None and start <= h["ts"] < end]
+    rows_of: dict = {}
     try:
         rows_of = drafts_rows if drafts_rows is not None else _drafts_rows()
         if draft_outcomes is None:
@@ -1571,7 +1618,54 @@ def owner_acts(start: datetime, end: datetime, *, conn=None, drafts_rows=None,
                          "conv": conv_of_draft.get(did, ""), "seq": None, "signal": "", "draft_id": did})
     except Exception as e:
         print(f"item_work: the send measure is unread: {type(e).__name__}", file=sys.stderr)
+    if base is not None:
+        try:
+            acts += _sends_after_card_edit(acts, _card_edits(base, start, end, rows_of, merges or {}))
+        except Exception as e:
+            print(f"item_work: the edits in the card are unread: {type(e).__name__}", file=sys.stderr)
     return sorted((a for a in acts if a["ts"] is not None), key=lambda a: a["ts"])
+
+
+def _card_edits(base: Path, start: datetime, end: datetime, rows_of: dict,
+                merges: dict) -> list[dict]:
+    """The owner's edits in a Send card's Edit window from EDIT_LOOKBACK
+    before `start` to `end`, each with its draft's rows (its record's and
+    the draft journal's) and thread."""
+    sync(base)
+    out = []
+    for r in between(base, start - EDIT_LOOKBACK, end, kind="edit"):
+        ts = _utc(r.get("ts"))
+        if r.get("where") != CARD_EDIT or ts is None:
+            continue
+        d = ((r.get("items") or [{}])[0]) or {}
+        did = str(r.get("draft_id") or "")
+        rows = list(dict.fromkeys([str(x) for x in d.get("rows") or []]
+                                  + [str(x) for x in rows_of.get(did) or []]))
+        out.append({"ts": ts, "rows": [_registry().primary(x, merges) for x in rows],
+                    "conv": d.get("conv") or "", "draft_id": did})
+    return out
+
+
+def _sends_after_card_edit(acts: list[dict], edits: list[dict]) -> list[dict]:
+    """A send through the card (`sent`) that no send measure covers, of an
+    item whose draft the owner edited in the card after the item's last
+    send before it: `sent_after_edit`, at the send's time, which _first
+    folds into the send as it folds the send measure's own line."""
+    sends = [a for a in acts if a["act"] == "sent" and a["ts"] is not None]
+    measured = [a for a in acts if a["act"].startswith("sent_") and a["ts"] is not None]
+    out: list[dict] = []
+    for s in sends:
+        if any(_same_item(m, s) and abs((m["ts"] - s["ts"]).total_seconds()) <= SEND_PAIR_S
+               for m in measured + out):
+            continue
+        last = max((x["ts"] for x in sends if x["ts"] < s["ts"] and _same_item(x, s)), default=None)
+        hit = [e for e in edits if e["ts"] <= s["ts"] and (last is None or e["ts"] > last)
+               and _same_item(e, s)]
+        if hit:
+            out.append({"ts": s["ts"], "act": "sent_after_edit", "rows": s["rows"], "conv": s["conv"],
+                        "seq": None, "signal": "", "draft_id": hit[-1]["draft_id"],
+                        "edited_in_card": True})
+    return out
 
 
 def _acts_on(acts: list[dict], d: dict, merges: dict | None = None) -> list[dict]:
