@@ -905,6 +905,12 @@ def stage_reply(cand: dict, body: str, *, run_id: str, runner=None, note=None) -
                           "--conversation-id", cand.get("conversation_id") or "",
                           "--body", "x", "--body-file", body_path, *link], env=env)
     draft_id = out.get("id") or ""
+    if out.get("status") == "owner_edited":
+        # The owner edited the thread's draft in its Send card: it keeps his
+        # text (draft_owner), and the decision is his.
+        return {"ok": False, "why": "the owner edited the draft",
+                "owner": ("you edited the reply, and a newer message came in since"
+                          if out.get("news") else "you edited the reply on this thread")}
     if out.get("status") == "needs_owner":
         # create-reply holds the same rule for a scheduled lane
         # (draft_gate.cron_refusal): the reply is the owner's to decide.

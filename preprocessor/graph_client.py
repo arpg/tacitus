@@ -2704,7 +2704,8 @@ def preflight_check(message_id: str) -> dict:
                 break
     # The new text's own checks (Teams link, dashes, a weekday that is not
     # the date's), shared with the Gmail preflight.
-    errors += _mail_links.new_text_errors(new_body_html, body_type.lower() == "html")
+    errors += _mail_links.new_text_errors(new_body_html, body_type.lower() == "html",
+                                          own_dashes=_owner_dashes(message_id))
 
     # --- Warnings (review recommended) ---
 
@@ -2740,6 +2741,19 @@ def preflight_check(message_id: str) -> dict:
         "warnings": warnings,
         "draft_summary": draft_summary,
     }
+
+
+def _owner_dashes(draft_id: str) -> list:
+    """The dashes the owner typed in his own edit of this draft
+    (draft_owner.keys_for); [] when he made none or they cannot be read."""
+    try:
+        try:
+            import draft_owner
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import draft_owner
+        return draft_owner.keys_for(draft_id)
+    except Exception:
+        return []
 
 
 def draft_fingerprint(message_id: str) -> str:

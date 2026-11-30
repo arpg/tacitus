@@ -391,6 +391,14 @@ def assign(draft_id: str, tool_calls, *, run_id: str = "", thread_ts: str = "",
         calls = author_calls(tool_calls)
         if not calls and m != "remote":
             return {}
+        try:
+            import draft_owner
+            if draft_owner.edited(draft_id):
+                # The owner edited it in its card: the body is his text, and
+                # no writer swaps it (draft_owner).
+                return {}
+        except Exception:
+            return {}
         if graph is None:
             import graph_client as graph
         msg = graph.get_message_full(draft_id)
@@ -416,7 +424,7 @@ def assign(draft_id: str, tool_calls, *, run_id: str = "", thread_ts: str = "",
                 try:
                     import draft_capture
                     draft_capture.capture(draft_id, body, verb="draft-ab",
-                                          conversation_id=rec["conversation_id"])
+                                          conversation_id=rec["conversation_id"], msg=msg)
                 except Exception:
                     pass
             else:

@@ -551,7 +551,11 @@ def preflight_check(email: str, draft_id: str) -> dict:
                       else "Email body is completely empty.")
     if not to_list:
         errors.append("No recipients (To field is empty).")
-    errors += _mail_links.new_text_errors(new_text, False)
+    try:
+        own = _draft_owner_mod().keys_for(draft_id)
+    except Exception:
+        own = []
+    errors += _mail_links.new_text_errors(new_text, False, own_dashes=own)
     warnings = []
     if is_reply and not has_quoted:
         warnings.append("Reply has no quoted original thread. Recipient won't see "
@@ -1719,6 +1723,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _draft_owner_mod():
+    """draft_owner, whichever way this module was imported."""
+    try:
+        import draft_owner
+    except ModuleNotFoundError:
+        from preprocessor import draft_owner
+    return draft_owner
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
@@ -1727,6 +1740,9 @@ def main():
     except ModuleNotFoundError:
         from preprocessor import mail_mediation as _mm_child
     _mediated = _mm_child.check_child_parse(parser, args)  # the verb the mediator checked
+    # A resident's request never speaks for the owner's Edit window or the
+    # bot's dash backstop (draft_capture.drop_owner_claim).
+    _draft_owner_mod().drop_claims(_mediated)
     # Every id option is a plain mail id, whoever runs the tool.
     _mm_child.refuse_unplain_ids("gmail_client", getattr(args, "command", "") or "", sys.argv[1:])
     # An owner-side draft edit the mediator did not start holds the draft's
@@ -1752,6 +1768,13 @@ def main():
     elif args.command == "get-draft":
         result = get_draft(args.email, args.draft_id,
                            with_fingerprint=args.with_fingerprint)
+        owner = _draft_owner_mod()
+        if "error" not in result and owner.edited(args.draft_id):
+            # The read a chat turn he started makes before it revises his text.
+            result["owner_edited"] = ("The owner changed this draft in its Send card: this "
+                                      "body is his text. Revise from it, never from your "
+                                      "earlier draft.")
+            owner.note_read(args.draft_id)
         print(json.dumps(result, indent=2))
 
     elif args.command == "send-draft":
@@ -1880,6 +1903,12 @@ def main():
         if "error" in result:
             sys.exit(1)
     elif args.command == "update-draft":
+        owner = _draft_owner_mod()
+        why = owner.check(args.draft_id)
+        if why:
+            # The owner edited this draft in its Send card: it keeps his text.
+            print(json.dumps(owner.answer(args.draft_id, why, provider="gmail"), indent=2))
+            return
         with open(args.body_file, "r", encoding="utf-8") as f:
             body = f.read()
         to = [a.strip() for a in args.to.split(",") if a.strip()]
@@ -1890,6 +1919,10 @@ def main():
                               reply_to_message_id=args.reply_to_message_id,
                               thread_id=args.thread_id, quote=not args.no_quote)
         _journal("updated", result, "update-draft", args.email, args.ledger_id)
+        if "error" not in result and os.environ.get(owner.OWNER_EDIT_ENV) == "1":
+            # His own edit from the card's Edit window: kept owner-side.
+            owner.record(args.draft_id, body, conversation_id=result.get("thread_id") or "",
+                         provider="gmail")
         print(json.dumps(result, indent=2))
 
     else:

@@ -2295,7 +2295,9 @@ DRAIN_MAX_S = 80.0  # under systemd's default 90 s stop timeout
 def _inflight_file():
     """Owner-only: each row is re-dispatched as the owner's message after a
     restart, so it lives in the private dir and no copy from the resident's
-    space is ever taken."""
+    space is ever taken. A row's `owner_typed` is the proof a draft verb
+    reads that the run is a chat turn the owner started
+    (item_context.owner_run, INFLIGHT_FILE)."""
     return _chat.private_dir() / "bot-inflight.json"
 
 
@@ -2315,13 +2317,19 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
                        msg_ts: str = "", user_msg: str = "", user_id: str = "",
                        is_thread_reply: bool = False, session_key: str = "",
                        room_project: str = "") -> None:
+    # The owner typed this turn's message (owner_staged keeps it as typed):
+    # the proof a draft verb asks before it revises a draft he edited.
+    try:
+        owner_typed = bool(msg_ts) and _owner_staged.holds(msg_ts)
+    except Exception:
+        owner_typed = False
     with _dispatch_lock:
         _prune_dispatches_locked()
         _active_dispatches[run_id] = {
             "channel": channel, "thread_ts": thread_ts, "lane": lane,
             "msg_ts": msg_ts, "user_msg": user_msg[:6000], "user_id": user_id,
             "is_thread_reply": is_thread_reply, "session_key": session_key,
-            "room_project": room_project,
+            "room_project": room_project, "owner_typed": owner_typed,
             "started_at": time.time(), "expires_at": time.time() + ttl_s,
         }
         _persist_inflight_locked()
@@ -10089,6 +10097,11 @@ def _remote_text(prompt: str, *, purpose: str, max_tokens: int = 1500,
     return str(r.get("content") or "").strip() or None
 
 
+# What stands in for each character of a dash the owner typed while the
+# dash rules run (private-use characters outside _DASH_KEEP_RE's range).
+_OWNER_DASH_PH = {"\u2014": "\ue010", "\u2013": "\ue011", "-": "\ue012"}
+
+
 def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
     """Fetch the draft body, remove its em/en dashes, and update the draft
     in place.
@@ -10100,11 +10113,23 @@ def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
     measured against the reply alone, because a long quoted thread can
     absorb the loss of the whole reply.
 
+    A dash the owner typed in his own edit of the draft is his, not the
+    assistant's: the house rule is for the assistant's writing, so his
+    dashes are masked before the rules run and come back as he typed them
+    (draft_owner.own_dash_spans), and the remote model is not asked to
+    touch a body that holds any. The update-draft carries the backstop's
+    marker (draft_owner.BOT_REWRITE_ENV), the one bot write a draft he
+    edited takes.
+
     Returns (success, status_message). On any failure, returns False with
     a short reason; caller should fall back to the user-prompt path.
     """
     import subprocess as sp
     import tempfile
+    try:
+        from preprocessor import draft_owner as _do
+    except ImportError:
+        import draft_owner as _do
 
     # 1. Fetch the draft body
     try:
@@ -10132,13 +10157,20 @@ def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
     _prefix, new_part, quoted_part = _split_new_from_quoted(body, body_type)
     if not new_part.strip():
         return False, "draft has no new reply text above the quoted thread"
-    if not _has_authored_dash(new_part):
+    # The owner's own dashes stand in as placeholders no rule reads.
+    mine = _do.own_dash_spans(new_part, _do.keys_for(draft_id))
+    if mine and any(c in new_part for c in _OWNER_DASH_PH.values()):
+        return False, "the draft holds the characters that stand in for the owner's dashes"
+    held = new_part
+    for start, end in reversed(mine):
+        held = held[:start] + "".join(_OWNER_DASH_PH[c] for c in held[start:end]) + held[end:]
+    if not _has_authored_dash(held):
         return False, "no em/en dashes found in the new reply text"
 
     # 2. Fixed rules first; the remote model only for a dash they leave.
-    new_text = _replace_dashes(new_part)
+    new_text = _replace_dashes(held)
     rewriter = "fixed rules"
-    if _has_authored_dash(new_text):
+    if _has_authored_dash(new_text) and not mine:
         prompt = (
             "Rewrite the email text below to remove every em-dash and "
             "en-dash, and every double hyphen used as a dash, replacing "
@@ -10161,6 +10193,9 @@ def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
             # A dash the model left goes through the fixed rules again.
             new_text = _replace_dashes(remote)
             rewriter = "the remote model"
+
+    for ch, ph in _OWNER_DASH_PH.items():
+        new_text = new_text.replace(ph, ch)
 
     # The rewrite keeps the text and changes only the dashes, so a large
     # shrink means the model truncated or dropped structure. Measured
@@ -10192,6 +10227,7 @@ def _auto_rewrite_remove_dashes(draft_id: str) -> tuple[bool, str]:
                  "--body", "x", "--body-file", tmppath,
                  "--content-type", body_type],
                 capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
+                env={**os.environ, _do.BOT_REWRITE_ENV: "1"},
             )
             if result.returncode != 0:
                 return False, f"update-draft failed: {result.stderr[:200]}"

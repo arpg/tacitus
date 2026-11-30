@@ -26,6 +26,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import draft_capture as dc  # noqa: E402
+import draft_owner as do  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import item_work as iw  # noqa: E402
 import mail_actions as ma  # noqa: E402
@@ -142,6 +143,7 @@ def owner(env):
     clock pinned."""
     clock = Clock(T0)
     env["mp"].setattr(dc, "_is_owner", lambda: True)
+    env["mp"].setattr(do, "_is_owner", lambda: True)
     env["mp"].setattr(iw, "_owner", lambda: True)
     env["mp"].setattr(iw, "enabled", lambda: True)
     env["mp"].setattr(iw, "_now", clock)
@@ -240,11 +242,15 @@ def test_a_resident_process_keeps_the_before_text_and_records_nothing(owner):
     assert not any(w in _tree_text(owner["ea"]) for w in HIS_WORDS)
 
 
-def test_the_assistant_revising_after_his_edit_is_the_new_before_text(owner):
+def test_a_lane_after_his_edit_leaves_his_text_and_the_before_text(owner):
+    """A lane's revision after his edit no longer replaces his text
+    (draft_owner, tests/test_draft_owner_protect.py): the mailbox keeps his
+    words and the capture keeps the assistant's draft."""
     _update(owner, HIS)
     owner["mp"].delenv(dc.OWNER_EDIT_ENV)
     _update(owner, REVISED)
-    assert _capture()["body"] == REVISED and len(_edits(owner)) == 1
+    assert owner["patched"] == [(DRAFT_ID, HIS)]
+    assert _capture()["body"] == ASSISTANT and len(_edits(owner)) == 1
 
 
 def _ledger(rows, events):

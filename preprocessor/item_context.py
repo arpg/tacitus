@@ -435,6 +435,36 @@ def proven(turn) -> bool:
     return isinstance(turn, OwnerTurn) and turn.seal is _SEAL
 
 
+# The bot's registry of the turns it runs (owner-private, written by the bot
+# only): each entry carries `owner_typed` when the turn's message is one the
+# bot keeps as the owner typed it (owner_staged.holds, owner_turn's proof).
+INFLIGHT_FILE = "bot-inflight.json"
+# A registered turn older than this is not taken as live.
+OWNER_RUN_TTL_S = 3 * 3600
+
+
+def owner_run(run_id: str) -> bool:
+    """The proof, in any owner process (the mail mediator's child among
+    them), that the run with this id is a chat turn the owner started: the
+    bot's registry of live turns names the run with his typed message
+    (owner_turn's proof, taken when the bot dispatched it). The run id is
+    the bot's own (random) and the registry is owner-private, so a lane
+    cannot name itself into it. False for a button's turn, a scheduled run,
+    a plugin, a turn a restart re-ran, in a resident process, or when a
+    check fails."""
+    try:
+        if not run_id or not _ot.is_owner_process():
+            return False
+        data = json.loads(_ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE) or b"{}")
+        entry = data.get(str(run_id)) if isinstance(data, dict) else None
+        if not isinstance(entry, dict) or entry.get("owner_typed") is not True:
+            return False
+        age = time.time() - float(entry.get("started_at") or 0)
+        return 0 <= age <= OWNER_RUN_TTL_S
+    except Exception:
+        return False
+
+
 def view(part: Part, level: str, reader: str, purpose: str, *, turn: OwnerTurn | None = None) -> str:
     """How much of `part` this reader gets for this purpose (VIEWS): the
     one keep decision. `level` is the item's keep level (keep_gate); an

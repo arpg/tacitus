@@ -1120,7 +1120,9 @@ or read by your own model when one is set up. The before and after texts
 stay in a report until the next monthly run takes them out; with the work
 record on, that run keeps every pair there for good first. An edit you
 save in a Send card's Edit window stays out of the store: the store keeps
-Tacitus's draft. That store is shared
+Tacitus's draft, and no later run writes over your edit unless you ask
+for the change in chat. A draft for a thread you keep away from hosted
+models is kept in your private directory instead. That store is shared
 between the two users, so create it setgid:
 
 ```bash

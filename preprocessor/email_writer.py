@@ -223,8 +223,15 @@ def thread_text(conversation_id: str, *, graph) -> tuple[str, int]:
 
 
 def draft_text(draft_id: str, *, graph) -> tuple[str, str]:
-    """(the current draft's own words, its conversation id)."""
+    """(the current draft's own words, its conversation id). For a draft
+    the owner edited in its Send card, this read of his text is what lets
+    a chat turn he started revise it (draft_owner.note_read)."""
     msg = graph.get_message_full(draft_id) or {}
+    try:
+        import draft_owner
+        draft_owner.note_read(draft_id)
+    except Exception as e:
+        print(f"email_writer: the read of the draft was not noted: {type(e).__name__}", file=sys.stderr)
     return draft_ab.own_text(msg)[:DRAFT_CHARS], msg.get("conversationId") or ""
 
 

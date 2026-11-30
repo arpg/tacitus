@@ -3151,6 +3151,39 @@ reads to call the send `sent_after_edit`. The Send card is not affected:
 its fingerprint, the one-time token and the registry read the draft from
 the mail service.
 
+Whatever the work record's switch, that edit also leaves an owner-private
+record (`draft_owner.py`, `~/.ea-private/draft-owner-edits.json`): the
+draft, its thread, when, and the words around each dash he typed, never
+his text. A draft with that record keeps his text. `update-draft`,
+`create-reply`'s reuse of the thread's draft (and its `--force`/`--to`
+sibling) and Gmail's `update-draft` ask `draft_owner.check` first: a
+scheduled lane, the reply queue's turn or any run he did not start
+changes nothing and is told to say in one line whether a newer message
+came in on the thread since his edit; a chat turn he started
+(`item_context.owner_run`: the bot's owner-private registry of live turns
+marks the run whose message he typed, `owner_staged.holds`) is told to
+read his text first, and its write goes ahead once that run has read it
+(`get-message`/`get-draft` of the draft where the lane gets its text, or
+the writer's `--draft-id` revision, which reads it owner-side). His
+revision is not a capture. The dashes he typed are his: the send-time
+check does not block on them and the bot's dash backstop
+(`EA_DRAFT_BOT_REWRITE`, the one bot write such a draft takes) leaves
+them as typed. The drafting A/B does not swap the body of such a draft.
+
+A capture for a thread kept from hosted models is not written in resident
+space. In an owner process (the mediator's child runs every draft verb a
+lane asks for) `capture` asks the draft's keep level
+(`mail_privacy.row_decision` through `style_profiles._Keep`, the thread's
+level and each recipient's included); below `full` the body goes to
+`~/.ea-private/draft-bodies-kept.json`. The writer does not move it back:
+only the remote briefing's own `create-reply` vouches for the local writer
+(`EA_DRAFT_WRITER`), and a resident's request cannot prove its body is a
+hosted lane's own, so an unknown writer counts as the local one. Owner
+processes read both stores (`load_all`), so the style report's pairs,
+`ea_written`, `draft_backtest` and `create-reply`'s provenance check are
+unchanged; the style profiles' write pass moves out of the shared store
+what a keep decision keeps now (`sweep_kept`).
+
 At harvest the captures are paired against sent mail on `conversationId`
 — which survives the send, unlike the draft's own id — taking the
 earliest message sent *after* the capture, with an exact-subject
