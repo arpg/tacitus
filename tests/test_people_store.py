@@ -685,6 +685,64 @@ def test_events_are_append_only_and_a_level_is_the_owners(world):
 
 # ── outputs: counts and hashes only ──────────────────────────────────
 
+PLURAL = {"identifiers", "strings", "addresses", "collapse", "people", "services", "parts", "carry", "groups",
+          "pairs", "touch", "names", "reach", "rows", "differ", "runs", "lines", "keys", "forms", "merges", "kinds",
+          "vetoes", "events", "questions", "offices", "days"}
+# The first word after a count of two (a noun of two words, "name forms", is pinned by its phrase below).
+SINGULAR = {"identifier", "string", "address", "collapses", "person", "service", "part", "carries", "group", "pair",
+            "touches", "reaches", "row", "differs", "run", "line", "key", "form", "merge", "kind", "veto", "event",
+            "question", "day"}
+
+
+def _every_count(obj, n):
+    if isinstance(obj, dict):
+        return {k: _every_count(v, n) for k, v in obj.items()}
+    return n if isinstance(obj, int) and not isinstance(obj, bool) else obj
+
+
+def test_every_count_agrees_with_its_noun_for_one_and_for_many(world):
+    P.build(now=NOW)
+    P.shadow(now=NOW)
+    census, built, rep = P.census(), P.build(dry_run=True, now=NOW), P.report(7, today=NOW.date())
+    assert rep["latest"] and rep["store"]
+
+    def text(n):
+        return "\n".join(P.census_lines(_every_count(census, n)) + P.build_lines(_every_count(built, n))
+                         + P.report_lines(_every_count(rep, n)))
+    one, two = text(1), text(2)
+    for m in re.finditer(r"\b1 ((?:[\w'-]+ ){0,2}[\w'-]+)", one):
+        assert not set(m.group(1).split()) & PLURAL, m.group(0)
+    for m in re.finditer(r"\b2 ([\w'-]+)", two):
+        assert m.group(1) not in SINGULAR, m.group(0)
+    for phrase in ("1 service", "1 person in all", "1 distinct identifier (", "1 raw string,", "1 collapses",
+                   "1 office or system,", "1 Teams identifier,", "1 veto,", "the last day: 1 run, 1 line over 1 key",
+                   "of them 1 carries a full name", "1 touches the owner", "1 name form", "in the records: 1 name",
+                   "1 one-word name group,"):
+        assert phrase in one, phrase
+    for phrase in ("2 services", "2 people in all", "2 distinct pairs", "2 role-shaped local parts", "2 collapse",
+                   "2 offices or systems", "2 Teams identifiers", "2 vetoes", "the last 2 days: 2 runs, 2 lines over 2 keys",
+                   "of them 2 carry a full name", "2 touch the owner", "2 name forms", "in the records: 2 names",
+                   "2 one-word name groups"):
+        assert phrase in two, phrase
+
+
+def test_every_folder_made_for_the_store_is_the_owners_alone_whatever_the_umask(tmp_path):
+    kept = tmp_path / "kept"
+    kept.mkdir()
+    kept.chmod(0o750)
+    for mask, top in ((0o022, "loose"), (0o277, "strict")):
+        old = os.umask(mask)
+        try:
+            P._ensure_dir(tmp_path / top / "private" / P.SHADOW_DIR)
+            P._ensure_dir(kept / P.SHADOW_DIR)
+        finally:
+            os.umask(old)
+        for d in (tmp_path / top, tmp_path / top / "private", tmp_path / top / "private" / P.SHADOW_DIR):
+            assert d.stat().st_mode & 0o777 == 0o700, (oct(mask), d.name)
+    # A folder that was there keeps its mode; the one made in it is 0700.
+    assert kept.stat().st_mode & 0o777 == 0o750 and (kept / P.SHADOW_DIR).stat().st_mode & 0o777 == 0o700
+
+
 def test_no_name_or_address_reaches_any_output(world, capsys):
     assert P.main(["build", "--dry-run"]) == 0
     assert P.main(["build"]) == 0

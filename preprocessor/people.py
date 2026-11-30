@@ -960,6 +960,12 @@ def census(owner: bool = True, *, sources: Sources | None = None, teams_chats=No
     return counts(src, graph(src.sightings))
 
 
+def _n(count, one: str, many: str | None = None) -> str:
+    """A count with its word in the right number: `1 service`, `2 services`
+    (`many` when the plural is not `one` + s: person, people)."""
+    return f"{count} {one if count == 1 else (many or one + 's')}"
+
+
 def census_lines(c: dict) -> list[str]:
     """The census in plain lines: numbers and fixed words only."""
     i, x, p, s, n, r = (c["identifiers"], c["exact"], c["persons"], c["service"], c["names"], c["rows"])
@@ -969,36 +975,41 @@ def census_lines(c: dict) -> list[str]:
         "sources: " + ", ".join(f"{k} {c['sources'][k]}" for k in SOURCES if k in c["sources"]),
         f"  {states.get('read', 0)} read, {c['sources_skipped']} skipped"
         + ("" if c.get("complete", True) else "; the reads ran out of time"),
-        f"identifiers: {i['distinct']} distinct ({i['mail']} mail, {i['teams']} Teams)",
+        f"identifiers: {_n(i['distinct'], 'distinct identifier')} ({i['mail']} mail, {i['teams']} Teams)",
         "  by source: " + ", ".join(f"{k} {v}" for k, v in i["by_source"].items()),
-        f"exact rules: {x['raw_strings']} raw strings, {x['collapsed']} collapse by case and spacing; "
-        f"ledger senders {x['ledger_raw_strings']} raw, {x['ledger_senders']} distinct, "
-        f"{x['ledger_collapsed']} collapse",
+        f"exact rules: {_n(x['raw_strings'], 'raw string')}, of which {_n(x['collapsed'], 'collapses', 'collapse')} "
+        f"by case and spacing; ledger senders: {_n(x['ledger_raw_strings'], 'raw string')}, "
+        f"{_n(x['ledger_senders'], 'distinct address', 'distinct addresses')}, "
+        f"{_n(x['ledger_collapsed'], 'collapses', 'collapse')}",
         f"links by proof: P2 {c['links'].get('P2', 0)}, self {c['links'].get('self', 0)}",
-        f"people: {p['total']} ({p['person']} people, {p['service']} services, {p['self']} self); "
-        f"{p['two_or_more_identifiers']} with two or more identifiers",
-        f"services: {s['role_local_parts']} role-shaped local parts ({s['role_by_words']} by the design's "
-        f"words, {s['role_by_recurrence']} recurring at {ROLE_RECUR_DOMAINS}+ unrelated domains); "
-        f"{s['role_with_a_full_name']} of them carry a full name; {s['service_persons']} services",
-        f"proposals: C1 {pr['C1']} ({pr['c1_groups']} groups), C2 {pr['C2']}, C3 {pr['C3']}, C5 {pr['C5']}; "
-        f"{pr['distinct_pairs']} distinct pairs ({pr['touching_service']} touch a service, "
-        f"{pr['touching_self']} touch the owner)",
-        f"if every proposal were confirmed: {a['persons']} people, {a['groups_joined']} joined from "
-        f"{a['identifiers_in_them']} identifiers, the largest {a['largest']}",
-        f"never proposed: {c['never_proposed']['one_word_name_groups']} one-word name groups, "
-        f"{c['never_proposed']['same_local_part_unrelated_domains']} local parts at unrelated domains",
-        f"names in the records: {n['record_names']} ({n['one_person']} reach one person, {n['several']} several, "
-        f"{n['no_person']} none, {n['one_word']} one word); {n['no_address']} with no address",
-        f"  identifiers with a full name {n['identifiers_with_a_name']}, with two or more "
-        f"{n['identifiers_with_two_or_more_names']}",
-        f"rows: {r['core_with_address']} core rows with an address, {r['core_without_address']} without; "
+        f"people: {_n(p['total'], 'person', 'people')} in all ({_n(p['person'], 'person', 'people')}, "
+        f"{_n(p['service'], 'service')}, {p['self']} self); {p['two_or_more_identifiers']} with two or more "
+        f"identifiers",
+        f"services: {_n(s['role_local_parts'], 'role-shaped local part')} ({s['role_by_words']} by the "
+        f"design's words, {s['role_by_recurrence']} recurring at {ROLE_RECUR_DOMAINS}+ unrelated domains); "
+        f"of them {_n(s['role_with_a_full_name'], 'carries', 'carry')} a full name; "
+        f"{_n(s['service_persons'], 'service')}",
+        f"proposals: C1 {pr['C1']} ({_n(pr['c1_groups'], 'group')}), C2 {pr['C2']}, C3 {pr['C3']}, "
+        f"C5 {pr['C5']}; {_n(pr['distinct_pairs'], 'distinct pair')} (of them "
+        f"{_n(pr['touching_service'], 'touches', 'touch')} a service, "
+        f"{_n(pr['touching_self'], 'touches', 'touch')} the owner)",
+        f"if every proposal were confirmed: {_n(a['persons'], 'person', 'people')}, {a['groups_joined']} joined "
+        f"from {_n(a['identifiers_in_them'], 'identifier')}, the largest with {_n(a['largest'], 'identifier')}",
+        f"never proposed: {_n(c['never_proposed']['one_word_name_groups'], 'one-word name group')}, "
+        f"{_n(c['never_proposed']['same_local_part_unrelated_domains'], 'local part')} at unrelated domains",
+        f"names in the records: {_n(n['record_names'], 'name')} (of them "
+        f"{_n(n['one_person'], 'reaches', 'reach')} one person, {n['several']} several, {n['no_person']} none, "
+        f"{n['one_word']} one word); {n['no_address']} with no address",
+        f"  {_n(n['identifiers_with_a_name'], 'identifier')} with a full name, "
+        f"{n['identifiers_with_two_or_more_names']} with two or more",
+        f"rows: {_n(r['core_with_address'], 'core row')} with an address, {r['core_without_address']} without; "
         f"a person today (people table) {r['sender_in_people_table']}, after {r['sender_with_a_person']}; "
         f"{r['sender_in_a_proposal']} inside a proposal",
     ]
     if c.get("self"):
         out.append(f"the owner's addresses: {c['self'].get('tagger', 0)} by the tagger's keys, "
-                   f"{c['self'].get('admissions', 0)} by the admissions filter's, "
-                   f"{c['self'].get('disagree', 0)} differ")
+                   f"{c['self'].get('admissions', 0)} by the admissions filter's; "
+                   f"{_n(c['self'].get('disagree', 0), 'differs', 'differ')}")
     return out
 
 
@@ -1028,7 +1039,22 @@ def shadow_path() -> Path | None:
 
 
 def _ensure_dir(d: Path) -> None:
-    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """`d` and every missing folder above it, each made 0700 whatever the
+    umask (a folder that exists keeps its mode), then the owner checks on
+    `d`."""
+    missing: list[Path] = []
+    p = Path(d)
+    while not os.path.lexists(p) and p.parent != p:
+        missing.append(p)
+        p = p.parent
+    for p in reversed(missing):
+        try:
+            os.mkdir(p, 0o700)
+        except FileExistsError:
+            continue
+        # Set by path: the folder was just made in one of the owner's own,
+        # and a umask without the owner's read bit would refuse an open.
+        os.chmod(p, 0o700)
     _ot.check_owner_dir(d)
 
 
@@ -1196,6 +1222,24 @@ def _note_failure(e: Exception, now: datetime) -> None:
                         "key": type(e).__name__}], day)
     except Exception:
         pass
+
+
+def report_lines(rep: dict) -> list[str]:
+    """The shadow's report in plain lines: numbers and fixed words only."""
+    span = "the last day" if rep["days"] == 1 else f"the last {rep['days']} days"
+    out = [f"{span}: {_n(rep['runs'], 'run')}, {_n(rep['lines'], 'line')} over {_n(rep['keys'], 'key')}"]
+    out += [f"  {code} {n}" for code, n in rep["by"].items()]
+    if rep["latest"]:
+        out.append("the newest census:")
+        out += ["  " + x for x in census_lines(rep["latest"])]
+    if rep.get("store"):
+        st = rep["store"]
+        out.append(f"the store: {_n(st.get('people', 0), 'person', 'people')}, "
+                   f"{_n(st.get('identifiers', 0), 'identifier')}, "
+                   f"{_n(st.get('open_proposals', 0), 'open question')}; the next build adds "
+                   f"{_n(st.get('new_identifiers', 0), 'identifier')} and "
+                   f"{_n(st.get('new_proposals', 0), 'question')}")
+    return out
 
 
 def report(days: int, *, today: date, path: Path | None = None) -> dict:
@@ -2314,21 +2358,24 @@ def build_lines(rep: dict) -> list[str]:
         head,
         "sources: " + ", ".join(f"{k} {rep['sources'][k]}" for k in SOURCES if k in rep["sources"])
         + f" ({rep['sources_skipped']} skipped)",
-        f"{verb}: {w['persons']} people, {w['identifiers']} identifiers (P1 {w['links']['P1']}, "
-        f"P2 {w['links']['P2']}, self {w['links']['self']}), {w['names']} name forms; "
-        f"{w['merges_by_proof']} merges by proof ({w['proof_vetoed']} held back by your answer); "
-        f"{w['src_raised']} identifiers confirmed by a header, {w['kind_changed']} kinds changed",
+        f"{verb}: {_n(w['persons'], 'person', 'people')}, {_n(w['identifiers'], 'identifier')} "
+        f"(P1 {w['links']['P1']}, P2 {w['links']['P2']}, self {w['links']['self']}), "
+        f"{_n(w['names'], 'name form')}; {_n(w['merges_by_proof'], 'merge', 'merges')} by proof "
+        f"({w['proof_vetoed']} held back by your answer); "
+        f"{_n(w['src_raised'], 'identifier')} confirmed by a header, {_n(w['kind_changed'], 'kind')} changed",
         f"questions {'to record' if rep['dry_run'] else 'recorded'}: {p['pairs']} "
         f"(C1 {p['C1']}, C2 {p['C2']}, C3 {p['C3']}, C5 {p['C5']}, C4 {p['C4']}); "
         f"{w['proposals_known']} known already, {w['proposals_vetoed']} answered no before, "
         f"{w['proposals_one_person']} already one person",
-        f"the store {'would hold' if rep['dry_run'] else 'holds'}: {a['people']} people ({a['kinds']['person']} "
-        f"persons, {a['kinds']['service']} offices or systems, {a['kinds']['self']} the owner, {a['name_only']} "
-        f"by name only; "
-        f"{a['two_or_more_identifiers']} with two or more identifiers), {a['identifiers']['mail']} mail and "
-        f"{a['identifiers']['teams']} Teams identifiers, {a['names']} name forms",
+        f"the store {'would hold' if rep['dry_run'] else 'holds'}: {_n(a['people'], 'person', 'people')} "
+        f"({_n(a['kinds']['person'], 'person', 'people')}, "
+        f"{_n(a['kinds']['service'], 'office or system', 'offices or systems')}, {a['kinds']['self']} the owner, "
+        f"{a['name_only']} by name only; {a['two_or_more_identifiers']} with two or more identifiers), "
+        f"{a['identifiers']['mail']} mail and {_n(a['identifiers']['teams'], 'Teams identifier')}, "
+        f"{_n(a['names'], 'name form')}",
         f"  questions: {a['proposals']['open']} open, {a['proposals']['confirmed']} confirmed, "
-        f"{a['proposals']['rejected']} rejected; {a['vetoes']} vetoes, {a['merged']} merged; {a['events']} events",
+        f"{a['proposals']['rejected']} rejected; {_n(a['vetoes'], 'veto', 'vetoes')}, {a['merged']} merged; "
+        f"{_n(a['events'], 'event')}",
     ]
     return out
 
@@ -2494,7 +2541,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "shadow":
         now = _now()
         try:
-            print(f"{len(shadow(now=now))} lines")
+            print(_n(len(shadow(now=now)), "line"))
         except Exception as e:
             _note_failure(e, now)
             print(f"people.py shadow failed: {type(e).__name__}", file=sys.stderr)
@@ -2520,17 +2567,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(rep, indent=2, sort_keys=True))
             return 0
-        print(f"the last {rep['days']} days: {rep['runs']} runs, {rep['lines']} lines over {rep['keys']} keys")
-        for code, n in rep["by"].items():
-            print(f"  {code} {n}")
-        if rep["latest"]:
-            print("the newest census:")
-            print("\n".join("  " + x for x in census_lines(rep["latest"])))
-        if rep["store"]:
-            st = rep["store"]
-            print(f"the store: {st.get('people', 0)} people, {st.get('identifiers', 0)} identifiers, "
-                  f"{st.get('open_proposals', 0)} open questions; the next build adds "
-                  f"{st.get('new_identifiers', 0)} identifiers and {st.get('new_proposals', 0)} questions")
+        print("\n".join(report_lines(rep)))
         return 0
     rep = directory_probe()
     print(json.dumps(rep, indent=2, sort_keys=True) if args.json else "\n".join(probe_lines(rep)))

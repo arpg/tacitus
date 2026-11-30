@@ -467,7 +467,7 @@ def test_the_report_reads_the_counts(world, capsys, monkeypatch):
     assert P.report(7, today=NOW.date() + timedelta(days=30))["lines"] == 0
     assert P.main(["report", "--days", "3"]) == 0
     out = capsys.readouterr().out
-    assert "1 runs, 11 lines over 9 keys" in out and "identifiers: 27 distinct" in out
+    assert "the last 3 days: 1 run, 11 lines over 9 keys" in out and "identifiers: 27 distinct identifiers" in out
     _clean(out)
 
 
