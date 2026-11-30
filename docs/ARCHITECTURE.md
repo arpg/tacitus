@@ -980,7 +980,16 @@ set in one) is his word on the item. A newer word on the same row
 replaces the older. A reopen of any row of the item, other than a renewal
 on new mail, ends every earlier word on the item at once; a renewal
 leaves it standing. No word ends with age: a "no reply" stands until the
-item is reopened. `said` holds only text he wrote; `text` and
+item is reopened. A row closed before the event log existed has no close
+event; its metadata stands in: `closed_by` naming one of those signals is
+his word (source `before_log`), timed by its `at` (else the row's
+`closed_at`), in his words only when `closed_by` kept his quote, else
+what he did; whether it meant no reply is read from that quote and the
+closing line it kept. `reopened_at`, or the row open again with no
+`renewed_at`, ends it. A close the log records always wins over the
+metadata, and a close whose metadata names no signal of his (most old
+rows) is no word and blocks nothing: it cannot be told from a close by
+code. `said` holds only text he wrote; `text` and
 `provenance` say what describes the decision and whose words those are,
 so code's words for his click and the assistant's last action are never
 labelled his. A decision has room for a follow-up (`{ask, after}`) and a

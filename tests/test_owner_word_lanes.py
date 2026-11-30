@@ -279,6 +279,151 @@ def test_the_briefing_file_carries_his_word_and_no_copy(world):
         conn.close()
 
 
+# ── rows closed before the event log ─────────────────────────────────
+
+def _pre_log(path: Path) -> None:
+    """Threads whose closed rows predate the event log: their closes are in
+    the rows' metadata only (`closed_by`), with no close event.
+
+      conv-pre    his No reply needed click (Sep 1); new mail made an open row
+      conv-preq   an older `closed_by` that kept his quote
+      conv-nosig  a close whose metadata names no signal of his
+      conv-reop   his close, then reopened by hand (reopened_at after it)
+      conv-gone   his close; the row is open again with no mark of when
+      conv-renew2 his close; the row was renewed on new mail (renewed_at)
+      conv-both   metadata says one thing, the log's close event another"""
+    conn = sqlite3.connect(str(path))
+
+    def old(rid, conv, *, by, status="completed", meta=None, last_action="", closed="2025-09-01T10:00:00Z"):
+        W._row(conn, rid, "response_needed", status, f"Needs response: {conv}", conv, "sam.ito@example.org",
+               "2025-08-28T09:00:00Z", closed=closed if status == "completed" else "",
+               last_action=last_action, meta={"closed_by": by, **(meta or {})})
+
+    def new(rid, conv):
+        W._row(conn, rid, "response_needed", "open", f"Needs response: {conv} again", conv,
+               "sam.ito@example.org", "2026-03-08T09:00:00Z", notes="Asks again.",
+               meta={"thread_brief": W._brief(conv, f"Subject {conv}", "sam.ito@example.org", "Answer us.",
+                                              "2026-03-08T08:00:00Z")})
+    click = {"signal": "user_handled", "actor": "bot", "tier": "decisive", "at": "2025-09-01T10:00:00Z"}
+    old("response-pre1", "conv-pre", by=click, last_action=W.REPLY_CARD_NOTE)
+    new("response-pre2", "conv-pre")
+    old("response-preq1", "conv-preq", by={"signal": "user_stated", "quote": "Not this year. No reply.",
+                                           "at": "2025-09-02T10:00:00Z"},
+        last_action="not this year, per the owner")
+    new("response-preq2", "conv-preq")
+    old("response-nosig1", "conv-nosig", by={"actor": "bot", "at": "2025-09-01T10:00:00Z"},
+        last_action=W.REPLY_CARD_NOTE)
+    new("response-nosig2", "conv-nosig")
+    old("response-reop1", "conv-reop", by=click, status="open", meta={"reopened_at": "2025-10-01T10:00:00Z"},
+        last_action=W.REPLY_CARD_NOTE)
+    old("response-gone1", "conv-gone", by=click, status="open", last_action=W.REPLY_CARD_NOTE)
+    old("response-renew2", "conv-renew2", by=click, status="open", meta={"renewed_at": "2026-03-08T07:00:00Z"},
+        last_action=W.REPLY_CARD_NOTE)
+    old("response-both1", "conv-both", by={"signal": "user_stated", "quote": "Old words.",
+                                           "at": "2025-09-01T10:00:00Z"})
+    W._event(conn, "2025-09-01T10:00:00Z", "response-both1", "close", signal="user_stated",
+             evidence={"quote": "Yes, send the forms."})
+    old("response-both2", "conv-both2", by=click)
+    W._event(conn, "2025-09-01T10:00:00Z", "response-both2", "close", signal="user_archived", actor="mail_sync")
+    conn.commit()
+    conn.close()
+
+
+def test_a_close_from_before_the_event_log_is_his_word_in_every_pack(world):
+    import briefing_review as br
+    import home_deeper as hd
+    import prompt_logic
+    import reply_scan
+    from preprocessor import chat as _chat
+    sys.modules.setdefault("preprocessor.item_context", ic)
+    _pre_log(world)
+    (word,) = ic.words_for(["conv-pre"], lane="test")
+    (d,) = word
+    assert (d["row"], d["at"], d["source"], d["provenance"], d["said"], d["no_reply"]) == (
+        "response-pre1", "2025-09-01", "before_log", "code", "", True)
+    line = "On Sep 1 the user marked this as needing no reply."
+    assert ic.word_line(word) == line
+    (q,) = ic.words_for(["conv-preq"], lane="test")[0]
+    assert (q["said"], q["provenance"], q["no_reply"]) == ("Not this year. No reply.", "owner", True)
+    # the plan
+    b = {"open_obligations": W.open_rows(world), "owner_decisions": {}, "recently_closed": []}
+    cands = rb.candidates(b, today=W.TODAY)
+    got = {cands[x["ref"]]["ledger_id"]: x.get("owner_said", "") for x in rb._prompt_items(cands)}
+    assert got["response-pre2"] == line
+    assert got["response-preq2"] == 'On Sep 2 the user said: "Not this year. No reply." No reply goes out.'
+    # the review: its line, its same-thread row and its hold
+    ref = {c["ledger_id"]: r for r, c in cands.items() if c.get("ledger_id")}
+    items = {it["ledger_id"]: it for it in br.collect_items(
+        {"draft": [(ref["response-pre2"], "line")]}, cands)}
+    conn = sqlite3.connect(str(world))
+    try:
+        led = br.gather(list(items.values()), conn=conn)
+        rec = br.item_record(items["response-pre2"], led, level="full", projects=[], draft=None, evidence=[],
+                             shed={})
+        assert rec["same_thread"][0]["closed_by_owner"] == {"at": "2025-09-01T10:00",
+                                                            "decision": "marked this as needing no reply"}
+        local = br.item_record(items["response-pre2"], led, level="local", projects=[], draft=None,
+                               evidence=[], shed={})
+        assert local["owner_said"] == line
+        assert br.hard_checks(list(items.values()), led, today=W.TODAY)[ref["response-pre2"]]["why"] ==             "on Sep 1 you marked this as needing no reply"
+        # the deeper briefing
+        row = hd.read_row("reply:response-pre2", conn=conn)
+        pk = hd.build_packet("reply:response-pre2", {"kind": "reply", "title": "t"}, row, level="full",
+                             now=W.NOW.timestamp(), zone=ZoneInfo("America/Denver"),
+                             ledger=br.read_ledger(["response-pre2"], ["conv-pre"], conn=conn))
+        assert pk["owner_said"] == line
+        assert pk["same_thread"][0]["closed_by_owner"]["decision"] == "marked this as needing no reply"
+    finally:
+        conn.close()
+    # the reply queue, the Draft turn and the scan block
+    rows = ic.attach_words(W.open_rows(world), lane="reply_queue", compact=True)
+    (e,) = [x for x in ledger.reply_backlog(rows, W.TODAY, min_days=0, draft_convs=set())
+            if x["conversation_id"] == "conv-pre"]
+    owner_said = _fn("_reply_owner_said", {"_chat": _chat})
+    assert "he marked this as needing no reply. His tap gives no words for a reply: write no draft" in \
+        owner_said(e, False)
+    assert "he marked this as needing no reply. No reply goes out: write no draft" in reply_scan.owner_said(e)
+    # the chat extract
+    text = prompt_logic.extract_relevant_briefing(
+        "Did I answer Sam Ito?", {"open_obligations": [r for r in W.open_rows(world)
+                                                       if r["conversation_id"] == "conv-pre"]})
+    assert f"The owner's word on it: {line}" in text
+    # the draft gate at create-reply
+    assert draft_gate.cron_refusal(run_id="cron-morning-briefing-1", conversation_id="conv-pre", rows=[],
+                                   body="Sure.", keep_records=False) == \
+        "the owner marked this as needing no reply on Sep 1: no reply goes out"
+
+
+def test_an_old_close_with_no_signal_of_his_gives_nothing_that_blocks(world):
+    _pre_log(world)
+    assert ic.words_for(["conv-nosig"], lane="test") == [[]]
+    assert draft_gate.cron_refusal(run_id="cron-morning-briefing-1", conversation_id="conv-nosig", rows=[],
+                                   body="Sure.", keep_records=False) == ""
+
+
+def test_a_reopen_ends_an_old_close_and_a_renewal_keeps_it(world):
+    _pre_log(world)
+    reop, gone, renew = ic.words_for(["conv-reop", "conv-gone", "conv-renew2"], lane="test")
+    assert reop == [] and gone == []
+    assert [(d["row"], d["no_reply"]) for d in renew] == [("response-renew2", True)]
+    for conv in ("conv-reop", "conv-gone"):
+        assert draft_gate.cron_refusal(run_id="cron-morning-briefing-1", conversation_id=conv, rows=[],
+                                       body="Sure.", keep_records=False) == ""
+    # a reopen in the log after an old close ends it as well
+    conn = sqlite3.connect(str(world))
+    W._event(conn, "2026-03-09T09:00:00Z", "response-pre1", "reopen", signal="user_handled", actor="cli:cli")
+    conn.commit()
+    conn.close()
+    assert ic.words_for(["conv-pre"], lane="test") == [[]]
+
+
+def test_an_event_in_the_log_wins_over_the_metadata(world):
+    _pre_log(world)
+    both, archived = ic.words_for(["conv-both", "conv-both2"], lane="test")
+    assert [(d["said"], d["source"]) for d in both] == [("Yes, send the forms.", "ledger")]
+    assert archived == []                     # the log says the mail sync closed it: not his word
+
+
 # ── the copy, read only where the live read cannot see its row ───────
 
 def test_a_copy_on_a_row_the_item_does_not_cover_is_read_from_that_row_and_counted(world, tmp_path, monkeypatch):

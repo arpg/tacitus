@@ -42,8 +42,14 @@ until the item is reopened. `said` is only text he wrote; `text` is what
 describes the decision (his words, else the rule, else the close's note,
 else the row's last action) and `provenance` says whose words `text` is,
 so code's words for his click or the assistant's last action are never
-labelled his. A decision can carry a follow-up (follow_up: what to ask
-him, from which day) and a source of `chat`; nothing writes one yet. On a
+labelled his. A row closed before the event log has no close event: its
+metadata stands in (`closed_by` naming one of WORD_SIGNALS, timed by its
+`at`), with source `before_log`, his quote only when `closed_by` kept one,
+and `reopened_at` (or the row open again) as its reopen; a close the log
+records always wins over the metadata. A close whose metadata names no
+signal of his is no word, and cannot block a draft. A decision can carry
+a follow-up (follow_up: what to ask him, from which day) and a source of
+`chat`; nothing writes one yet. On a
 work case's key his word also holds the case's own decision (cases.accept
 or decline, with his quote when he gave one): the newest stands while the
 case is open, whatever happens to one of its rows.
@@ -134,7 +140,9 @@ READERS = ("local", "hosted", "code", "screen")
 VIEWS = ("full", "summary", "facts", "fixed line", "none")
 # Where a decision of his comes from: a close in the ledger, or (once the
 # chat capture exists) his words in a chat turn that named one item.
-WORD_SOURCES = ("ledger", "chat")
+# `before_log`: a close from before the event log, read off the row's
+# metadata (_before_log).
+WORD_SOURCES = ("ledger", "chat", "before_log")
 # The close signals that carry the owner's word on an item: what he said
 # in chat, his click (Handled, No reply needed), a standing rule of his,
 # and the old dashboard's Done. The ledger's OWNER_SIGNALS and the
@@ -328,7 +336,69 @@ def _decision(e: dict, row: dict) -> Decision:
         text, prov = str(row.get("last_action") or ""), "assistant"
     return decision(row=e["entry_id"], conversation_id=str(row.get("conversation_id") or ""),
                     ts=str(e.get("ts") or ""), signal=str(e.get("signal") or ""), text=text,
-                    provenance=prov, no_reply=_led.says_no_reply(f"{quote or rule} {note}"))
+                    provenance=prov, no_reply=_led.says_no_reply(f"{quote or rule} {note}"),
+                    source="before_log" if e.get("before_log") else "ledger")
+
+
+def _row_meta(row: dict) -> dict:
+    """A row's metadata, from its stored text or merged into the row."""
+    m = _meta(row)
+    return m if m or "closed_by" not in row else row
+
+
+def _before_log(row: dict, as_of: str = "") -> list[dict]:
+    """The transitions of a row closed before the event log, read off its
+    metadata, for a row with no close event in the log (the caller checks):
+    a close when `closed_by` names one of WORD_SIGNALS, timed by its `at`
+    (else the row's closed_at), with his quote only when `closed_by` holds
+    one and the closing line (`closed_note`, else the last action) as the
+    note, never as his words; and a reopen at `reopened_at` when he
+    reopened it after. A row open again with no mark of when (no
+    `reopened_at`, no `renewed_at` after the close) gives nothing: his word
+    on it is gone, and the time it ended is not known. What these rows
+    cannot tell: a close with no signal, or another signal, is not known to
+    be his, so it gives no word at all; and whether a word meant no reply
+    is read only from the quote and the closing line it kept."""
+    meta = _row_meta(row)
+    by = meta.get("closed_by")
+    sig = str((by.get("signal") if isinstance(by, dict) else by) or "")
+    if sig not in WORD_SIGNALS:
+        return []
+    by = by if isinstance(by, dict) else {}
+    at = str(by.get("at") or row.get("closed_at") or "")
+    if not at or (as_of and at > as_of):
+        return []
+    rid = str(row.get("id") or "")
+    quote = " ".join(str(by.get("quote") or "").split())
+    out = [{"seq": 0, "ts": at, "entry_id": rid, "kind": "close", "signal": sig,
+            "actor": str(by.get("actor") or ""), "evidence": json.dumps({"quote": quote}) if quote else "",
+            "note": str(meta.get("closed_note") or row.get("last_action") or ""), "before_log": True}]
+    reopened = str(meta.get("reopened_at") or "")
+    renewed = str(meta.get("renewed_at") or "")
+    if reopened >= at and (not as_of or reopened <= as_of):
+        out.append({"seq": 0, "ts": reopened, "entry_id": rid, "kind": "reopen", "signal": sig,
+                    "actor": "", "evidence": "", "note": "", "before_log": True})
+    elif str(row.get("status") or "") not in _reg.CLOSED_STATUSES and not renewed >= at:
+        return []
+    return out
+
+
+def _ts_key(ts) -> str:
+    return str(ts or "").replace(" ", "T")
+
+
+def _item_events(member: dict, events: dict, as_of: str = "") -> list[dict]:
+    """The item's transitions in order: the log's, and, for a member row
+    with no close event in the log, the ones its metadata holds
+    (_before_log). An event in the log always wins: a row the log has a
+    close for is read from the log alone. With no such row the log's order
+    (seq) stands; with one, time orders them."""
+    evs = [e for rid in member for e in (events or {}).get(rid) or ()]
+    closed = {e.get("entry_id") for e in evs if e.get("kind") == "close"}
+    extra = [x for rid, r in member.items() if rid not in closed for x in _before_log(r, as_of)]
+    if not extra:
+        return sorted(evs, key=lambda e: e.get("seq") or 0)
+    return sorted(evs + extra, key=lambda e: (_ts_key(e.get("ts")), e.get("seq") or 0))
 
 
 def _words(events: list[dict], rows: dict) -> list[Decision]:
@@ -352,9 +422,7 @@ def standing(rows, events: dict) -> dict[str, Decision]:
     gives them). For a pack that shows the rows of a thread one by one."""
     member = {str(r.get("id")): r for r in rows or () if isinstance(r, dict) and r.get("id")
               and _led.is_core_row(r)}
-    evs = sorted((e for rid in member for e in (events or {}).get(rid) or ()),
-                 key=lambda e: e.get("seq") or 0)
-    return {d["row"]: d for d in _words(evs, member)}
+    return {d["row"]: d for d in _words(_item_events(member, events), member)}
 
 
 def _case_words(conn, case_ids, as_of: str = "") -> dict[str, Decision]:
@@ -473,8 +541,7 @@ def _owner_words(keys, *, as_of: str | None = None, snap=None, conn=None) -> dic
         ids, convs = mem.get(key, (set(), set()))
         member = {rid: r for rid, r in rows.items() if _led.is_core_row(r)
                   and (rid in ids or (r.get("conversation_id") or "") in convs)}
-        evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
-        words = _words(evs, member)
+        words = _words(_item_events(member, events, as_of or ""), member)
         if key.startswith("case:") and key[5:] in cases:
             words = sorted(words + [cases[key[5:]]], key=lambda d: (d["ts"], d["row"]), reverse=True)
         out[key] = (words, set(member))
@@ -972,8 +1039,7 @@ def _parts_of(key: str, names, *, as_of: str, snap, conn, built: dict, mem, rows
                                gaps=("its notes can carry a copy of the owner's word "
                                      "(carry_owner_decisions) until the copies stop",))
     if "owner_word" in want:
-        evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
-        out["owner_word"] = _word_part(_words(evs, member))
+        out["owner_word"] = _word_part(_words(_item_events(member, events, as_of), member))
     brief = next((b for b in (lead_row.get("thread_brief"),
                               *(_meta(r).get("thread_brief") for r in member.values()))
                   if isinstance(b, dict) and b), {})
