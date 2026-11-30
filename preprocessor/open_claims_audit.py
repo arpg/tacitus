@@ -546,8 +546,12 @@ def prepare(*, agent: str, post: str, briefing: dict | None,
     `rendered` is the ledger ids a renderer knows its post shows (the
     remote briefing renders from refs, so it does not have to guess from
     words). Each is asked whether or not mail evidence turned up: its own
-    notes and last action can say it is done. `claude_safe` drops kept
-    mail from the evidence before the prompt is written."""
+    notes and last action can say it is done. `claude_safe` (the verdict
+    runs on a hosted model, a lane on its own: the chat-reads rule) drops
+    kept mail from the evidence and closed rows kept below Summary from
+    the closed-row evidence, and gives a claimed row kept below Summary as
+    its fixed line and dates (item_context.rows_for_lane) before the
+    prompt is written."""
     open_entries = open_entries if open_entries is not None else ledger_mod.get_open_entries()
     # A work case's part is done only on its delivery (cases.py): what a
     # post says about it is never asked here.
@@ -561,12 +565,16 @@ def prepare(*, agent: str, post: str, briefing: dict | None,
     shown = _rendered_claims(rendered or [], open_entries, found, now)
     shown_ids = {c["id"] for c in shown}
     claims = shown + [c for c in found if not c.get("parked_until") and c["id"] not in shown_ids]
+    # What the record and the prompt show of each row: for a hosted verdict
+    # the lane's view; the evidence is still matched on the whole row.
+    every = {c["id"]: c["entry"] for c in found + shown}
+    view = dict(zip(every, _lane_rows(list(every.values())))) if claude_safe else every
     record = {
         "ts": _now_iso(), "agent": agent, "post_chars": len(post or ""),
         "open_rows": len(open_entries), "claims": [], "asked": 0,
         "parked": [{"id": c["id"], "why_mentioned": c["why_mentioned"],
                     "parked_until": c["parked_until"],
-                    "description": (c["entry"].get("description") or "")[:160]}
+                    "description": (view[c["id"]].get("description") or "")[:160]}
                    for c in found if c.get("parked_until")],
         "fetch": "", "prompt": "",
     }
@@ -592,6 +600,8 @@ def prepare(*, agent: str, post: str, briefing: dict | None,
             closed_rows = ledger_mod.get_closed_entries_brief()
         except Exception:
             closed_rows = []
+    if claude_safe:
+        closed_rows = _lane_rows(closed_rows, drop=True)
     closed_index = cs.build_closed_identifier_index(closed_rows)
     df = cs.build_token_df(open_entries)
     asked: list[dict] = []
@@ -602,13 +612,35 @@ def prepare(*, agent: str, post: str, briefing: dict | None,
         c["evidence"] = ev
         record["claims"].append({"id": c["id"], "why_mentioned": c["why_mentioned"],
                                  "evidence": ev,
-                                 "description": (c["entry"].get("description") or "")[:160]})
+                                 "description": (view[c["id"]].get("description") or "")[:160]})
         if ev or c["why_mentioned"] == "rendered":
             asked.append(c)
     record["asked"] = len(asked)
     if asked:
-        record["prompt"] = build_prompt(agent, asked)
+        record["prompt"] = build_prompt(agent, [dict(c, entry=view[c["id"]]) for c in asked])
     return record
+
+
+def _lane_rows(rows: list, *, drop: bool = False) -> list:
+    """Rows as a hosted verdict, a lane on its own, may read them
+    (item_context.rows_for_lane: a row kept below Summary is its fixed
+    line and dates); with `drop` such rows are left out. Fails closed:
+    when the keep check cannot run, every row from mail is kept back."""
+    try:
+        try:
+            import item_context
+        except ModuleNotFoundError:
+            from preprocessor import item_context
+        shown = item_context.rows_for_lane(list(rows))
+    except Exception as e:
+        print(f"open_claims_audit: the keep check failed, rows from mail kept back: {str(e)[:120]}",
+              file=sys.stderr)
+        return [r for r in rows if not (r.get("conversation_id") or r.get("source_message_id"))] \
+            if drop else [{"id": r.get("id"), "type": r.get("type"),
+                           "description": "A kept message needs you."} for r in rows]
+    if drop:
+        return [r for r, v in zip(rows, shown) if v is r]
+    return shown
 
 
 # ── apply ─────────────────────────────────────────────────────────────
@@ -752,8 +784,10 @@ def _cmd_prepare(args) -> int:
     # EA_AUDIT_NO_FETCH=1 is the shell test's way of keeping run-agent.sh's
     # real audit block off Graph; production never sets it.
     no_fetch = args.no_fetch or os.environ.get("EA_AUDIT_NO_FETCH") == "1"
+    # The verdict runs on a hosted model (run-agent.sh asks Claude): a lane
+    # on its own, so the prompt holds what the keep rule lets it read.
     record = prepare(agent=args.agent, post=post, briefing=briefing,
-                     no_fetch=no_fetch)
+                     no_fetch=no_fetch, claude_safe=True)
     prompt = record.pop("prompt", "")
     if args.prompt_file:
         Path(args.prompt_file).write_text(prompt)

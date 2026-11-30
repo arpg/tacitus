@@ -125,9 +125,15 @@ def test_a_turn_a_restart_re_runs_is_not_his():
 def test_a_home_note_is_his_typed_turn_and_a_tap_is_not():
     note = BOT_SRC[BOT_SRC.index("def _home_note(item: dict"):BOT_SRC.index("def _note_answer(")]
     assert note.index("_owner_staged.remember(ts, words)") < note.index("handle_message_async")
-    for fn in ("_dispatch_reply_draft", "_desk_dispatch", "_remote_escalation_tick"):
+    for fn in ("_dispatch_reply_draft", "_remote_escalation_tick"):
         start = BOT_SRC.index(f"def {fn}(")
         assert "_owner_staged.remember" not in BOT_SRC[start:BOT_SRC.index("\ndef ", start + 10)], fn
+    # The desk ask keeps his words only for a question he typed in the Ask
+    # window (checked as his); a preset question's button is a tap.
+    desk = BOT_SRC[BOT_SRC.index("def _desk_dispatch("):]
+    desk = desk[:desk.index("\ndef ", 10)]
+    assert "if typed:\n        try:\n            _owner_staged.remember(ts, question)" in desk
+    assert BOT_SRC.count("typed=True)") == 1 and "item=meta.get(\"item\"), typed=True)" in BOT_SRC
 
 
 # ── the mediator's reads ─────────────────────────────────────────────
@@ -230,7 +236,8 @@ def test_each_kept_read_is_recorded_with_the_proof_and_what_was_read(owner, monk
 
 def _bot_fn(name: str, ns: dict):
     start = BOT_SRC.index(f"\ndef {name}(")
-    exec(compile(BOT_SRC[start:BOT_SRC.index("\ndef ", start + 10)], f"bot[{name}]", "exec"), ns)
+    end = min(i for i in (BOT_SRC.find("\ndef ", start + 10), BOT_SRC.find("\n@", start + 10)) if i > 0)
+    exec(compile(BOT_SRC[start:end], f"bot[{name}]", "exec"), ns)
     return ns[name]
 
 
@@ -533,6 +540,283 @@ def test_the_doctor_says_which_rule_is_in_force(priv, monkeypatch, mail, reads, 
     doc.check_chat_reads()
     assert rows and rows[0][0] == "PASS" and want in rows[0][2]
 
+
+# ── the other ledger verbs a resident runs ───────────────────────────
+
+def _verb(fn, **kw) -> dict:
+    out = io.StringIO()
+    with redirect_stdout(out):
+        fn(types.SimpleNamespace(**kw))
+    return json.loads(out.getvalue())
+
+
+def _propose(world, rid, why):
+    conn = sqlite3.connect(str(world))
+    meta = json.loads(conn.execute("SELECT metadata FROM ledger WHERE id = ?", (rid,)).fetchone()[0])
+    meta["close_proposal"] = {"why": why, "signal": "reply_sent", "at": "2026-03-09T10:00:00Z"}
+    conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?", (json.dumps(meta), rid))
+    conn.commit()
+    conn.close()
+
+
+def test_every_ledger_verb_that_prints_rows_gives_a_lane_on_its_own_the_fixed_line(world, monkeypatch):
+    monkeypatch.setenv("EA_RUN_ID", "cron-morning-20261130")
+    q = _verb(ledger.cmd_reply_queue, min_age=0)
+    kept = next(e for e in q["entries"] if e["id"] == "response-kept1")
+    assert kept["description"].startswith("A kept message") and not {"ask", "notes", "people", "subject"} & set(kept)
+    assert all("gist" not in m for m in kept["thread"]) and kept["age_days"] >= 0
+    room = next(e for e in q["entries"] if e["id"] == "response-panel4")
+    assert room["ask"] == "Join the review panel in April."                       # ordinary rows as they are
+    out = io.StringIO()
+    with redirect_stdout(out):
+        ledger.cmd_dump(types.SimpleNamespace(status="open"))
+    assert "Asks about the deadline" not in out.getvalue() and "Say when the deadline" not in out.getvalue()
+    assert "Room for the spring seminar" in out.getvalue()
+    full = {"owner_turn": True, "chat_reads": "full", "levels": {lv: "full" for lv in pr.LEVELS}}
+    with monkeypatch.context() as m:
+        m.setattr(ic, "reader_levels", lambda: full)                    # his own typed turn
+        q = _verb(ledger.cmd_reply_queue, min_age=0)
+        assert next(e for e in q["entries"] if e["id"] == "response-kept1")["ask"] == "Say when the deadline is."
+    _propose(world, "response-kept1", "the applicant wrote that the deadline was answered")
+    props = _verb(ledger.cmd_proposals, mark_carded=None)
+    kp = next(e for e in props["entries"] if e["id"] == "response-kept1")
+    assert "why" not in kp["proposal"] and "answered" not in json.dumps(kp) and "gist" not in json.dumps(kp)
+    assert kp["proposal"]["signal"] == "reply_sent"
+
+
+def test_claims_and_promoted_closes_follow_the_rule(world, monkeypatch):
+    import closure
+    conn = sqlite3.connect(str(world))
+    conn.row_factory = sqlite3.Row
+    meta = json.loads(conn.execute("SELECT metadata FROM ledger WHERE id='response-kept1'").fetchone()[0])
+    meta[closure.CLAIM_KEY] = {"run": "run-x", "quote": "done with it"}
+    conn.execute("UPDATE ledger SET metadata = ? WHERE id='response-kept1'", (json.dumps(meta),))
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("EA_RUN_ID", "cron-morning-20261130")
+    got = _verb(ledger.cmd_claims, run="run-x")["entries"]
+    assert got[0]["id"] == "response-kept1" and got[0]["quote"] == "done with it"
+    assert got[0]["description"].startswith("A kept message") and "Applicant" not in json.dumps(got)
+    monkeypatch.setattr(ledger, "_is_owner", lambda: True)
+    assert "Applicant" in json.dumps(_verb(ledger.cmd_claims, run="run-x"))
+
+
+# ── the briefing file: the lanes' copy and the owner's ───────────────
+
+def _briefing_of(world) -> dict:
+    rows = W.open_rows(world)
+    for r in rows:
+        if r.get("kept_level") or (r.get("thread_brief") or {}).get("kept_level"):
+            r["keep_level"] = keep_gate.label_level(r)
+    return {"generated_at": "2026-03-10T15:00:00+00:00", "mode": "full-daily-delta",
+            "open_obligations": rows, "reply_backlog": ledger.reply_backlog(rows, W.TODAY, min_days=0,
+                                                                            draft_convs=set()),
+            "owner_decisions": {"conv-kept": [{"said": "No reply, I will call them."}]},
+            "todays_events": [{"id": "ev-1", "subject": "Seminar", "start": "2026-03-10T10:00"}],
+            "working_hours": {"start": "09:00"}}
+
+
+def test_the_lanes_copy_keeps_every_unkept_entry_as_it_was(world):
+    b = _briefing_of(world)
+    view = ic.briefing_view(b, records=False)
+    assert b == _briefing_of(world)                                                # a new dict
+    for key in ("open_obligations", "reply_backlog"):
+        before = {e["id"]: e for e in b[key]}
+        after = {e["id"]: e for e in view[key]}
+        assert set(before) == set(after)
+        for rid, e in before.items():
+            if rid in ("response-kept1", "response-facts1"):
+                assert after[rid] != e and after[rid]["kept_level"] in ("Kept on your machine", "Facts only")
+            else:
+                assert after[rid] == e, rid                                     # pinned: unchanged
+    assert view["owner_decisions"] == b["owner_decisions"] and view["todays_events"] == b["todays_events"]
+    assert view["working_hours"] == b["working_hours"]
+    text = json.dumps(view)
+    assert "Asks about the deadline" not in text and "Say when the deadline is" not in text
+    facts = [e for k in ("open_obligations", "reply_backlog") for e in view[k] if e["id"] == "response-facts1"]
+    assert len(facts) == 2 and "Give a date" not in json.dumps(facts) and "Asks for a date" not in json.dumps(facts)
+    # a reply-queue entry takes its row's level (here, the row's own labels)
+    rq = next(e for e in view["reply_backlog"] if e["id"] == "response-kept1")
+    assert rq["kept_level"] == "Kept on your machine" and "from" not in rq
+
+
+def test_the_owner_reads_the_whole_copy_and_the_lanes_the_view(world, priv, monkeypatch, tmp_path):
+    import briefing_copy
+    import resident_io
+    monkeypatch.setattr(resident_io, "read_text", lambda p: Path(p).read_text())
+    monkeypatch.setattr(briefing_copy._ot, "is_owner_process", lambda: True)
+    monkeypatch.setattr(keep_gate, "_records", lambda: (lambda item: "full"))   # labels decide
+    path = tmp_path / "state" / "briefing-latest.json"
+    path.parent.mkdir()
+    b = _briefing_of(world)
+    assert briefing_copy.write(path, b) is True
+    lanes = path.read_text()
+    assert "Asks about the deadline" not in lanes and "Room for the spring seminar" in lanes
+    whole = briefing_copy.read_text(path)
+    assert json.loads(whole) == json.loads(json.dumps(b, default=str))
+    assert briefing_copy.owner_path(path).stat().st_mode & 0o777 == 0o600
+    # Another run's resident file: the owner reads that file, not an old copy.
+    import os
+    old = time.time() - briefing_copy.SAME_RUN_S - 60
+    os.utime(briefing_copy.owner_path(path), (old, old))
+    assert briefing_copy.read_text(path) == lanes
+    monkeypatch.setattr(briefing_copy._ot, "is_owner_process", lambda: False)   # a resident reads the file
+    os.utime(briefing_copy.owner_path(path), None)
+    assert briefing_copy.read_text(path) == lanes
+
+
+def test_the_owners_readers_take_the_whole_copy():
+    src = {n: (REPO / "preprocessor" / f"{n}.py").read_text()
+           for n in ("remote_briefing", "home_screen", "home_deeper", "list_digest", "preprocess")}
+    assert "briefing_copy.read_text(path)" in src["remote_briefing"]
+    assert "briefing_copy.read_text(self.path)" in src["home_screen"]
+    assert src["home_deeper"].count('_mod("briefing_copy").read_text(') == 2
+    assert "briefing_copy.read_text(args.input)" in src["list_digest"]
+    assert "briefing_copy.write(args.output, result)" in src["preprocess"]
+    assert "_bc.read_text(briefing_path)" in BOT_SRC
+
+
+# ── the open-claims audit's hosted prompt ────────────────────────────
+
+def test_the_audits_cli_path_asks_with_the_lanes_view(world, monkeypatch, tmp_path):
+    import open_claims_audit as oca
+    seen = {}
+    monkeypatch.setattr(oca, "prepare", lambda **kw: seen.update(kw) or {
+        "asked": 0, "parked": [], "claims": [], "ts": "t", "prompt": "", "fetch": ""})
+    monkeypatch.setattr(oca, "_append", lambda rec: True)
+    post = tmp_path / "post.txt"
+    post.write_text("draft")
+    with redirect_stdout(io.StringIO()):
+        oca._cmd_prepare(types.SimpleNamespace(post_file=str(post), briefing="", no_fetch=True, agent="morning",
+                                               prompt_file="", out=""))
+    assert seen["claude_safe"] is True
+
+
+def test_a_kept_claim_reaches_the_hosted_verdict_as_its_fixed_line(world, monkeypatch):
+    import open_claims_audit as oca
+    rows = W.open_rows(world)
+    kept = next(r for r in rows if r["id"] == "response-kept1")
+    claim = {"id": kept["id"], "entry": kept, "why_mentioned": "rendered", "parked_until": ""}
+    monkeypatch.setattr(oca, "extract_claims", lambda *a, **k: [])
+    monkeypatch.setattr(oca, "_rendered_claims", lambda *a, **k: [claim])
+    monkeypatch.setattr(keep_gate, "_records", lambda: (lambda item: "full"))
+    closed = [{"id": "response-kept0", "type": "response_needed", "description": "Needs response: Applicant question",
+               "notes": "the applicant asked about fees", "conversation_id": "conv-kept",
+               "kept_level": "Kept on your machine"}]
+    rec = oca.prepare(agent="morning", post="x", briefing=None, open_entries=rows, inbox=[], sent=[],
+                      events=[], archive=[], closed_rows=closed, rendered=[kept["id"]], claude_safe=True)
+    assert "Asks about the deadline" not in rec["prompt"] and "A kept message" in rec["prompt"]
+    assert "fees" not in rec["prompt"] and "Applicant" not in json.dumps(rec)
+    rec = oca.prepare(agent="morning", post="x", briefing=None, open_entries=rows, inbox=[], sent=[],
+                      events=[], archive=[], closed_rows=closed, rendered=[kept["id"]],
+                      claude_safe=False)                                  # the local judge
+    assert "Asks about the deadline" in rec["prompt"]
+
+
+# ── the scheduling backstop ──────────────────────────────────────────
+
+def test_the_backstop_gets_the_lanes_view_of_what_the_agent_read(owner, world, monkeypatch):
+    import sched_agent
+    listed, _ = _kept_mail(owner)
+    raw = json.loads(_raw(listed, "conv3"))
+    raw["_note"] = mp.FULL_NOTE                                      # his own full turn's read
+    rows = {"count": 2, "entries": [r for r in W.open_rows(world) if r["id"] in ("response-kept1", "task-room2")]}
+    monkeypatch.setattr(keep_gate, "_records", lambda: (lambda item: "full"))
+    results = [{"tool": "get-message", "args": {}, "parsed": raw},
+               {"tool": "ledger-list", "args": {}, "parsed": rows},
+               {"tool": "calendar-view", "args": {}, "parsed": {"events": ["kept as is"]}}]
+    mat = sched_agent._backstop_material({"history": "", "task_block": "", "user_msg": "find a time"},
+                                         {"writes": [], "reply": ""}, results)
+    assert "RAW TEXT" not in mat["reads"] and mp.FULL_NOTE not in mat["reads"]
+    assert "Asks about the deadline" not in mat["reads"] and "Room for the spring seminar" in mat["reads"]
+    assert "kept as is" in mat["reads"]
+    assert results[0]["parsed"]["body"] == "RAW TEXT"                   # the agent's own results unchanged
+    monkeypatch.setattr(mp, "read_view", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    assert "RAW TEXT" not in sched_agent._backstop_material({}, {"writes": []}, results[:1])["reads"]
+
+
+# ── the app's windows are the owner's ────────────────────────────────
+
+def _views_ns():
+    calls = {"desk": [], "edits": [], "journal": [], "posts": [], "warn": []}
+
+    class _Log:
+        def warning(self, m, *a, **k):
+            calls["warn"].append(m)
+        info = error = debug = warning
+    ns = {"json": json, "time": time, "threading": types.SimpleNamespace(
+              Thread=lambda target, args=(), daemon=True: types.SimpleNamespace(
+                  start=lambda: calls["edits"].append(args))),
+          "log": _Log(), "OWNER_SLACK_USER_ID": "U-OWNER", "CHANNEL_ID": "C-EA",
+          "FRONTEND": types.SimpleNamespace(bot_user_id="U-BOT",
+                                            post=lambda **kw: calls["posts"].append(kw)),
+          "_post_ownerless_refusal": lambda ev: None, "_apply_draft_edit": lambda m, b: None,
+          "_desk_dispatch": lambda *a, **k: calls["desk"].append((a, k)),
+          "_publish_home": lambda: None}
+    for name in ("_verify_button_user", "_view_from_owner"):
+        _bot_fn(name, ns)
+    ns["_FOREIGN_VIEW_NOTICE_S"] = 60.0
+    ns["_foreign_view_at"] = [-60.0]
+    for name in ("on_home_ask_submit", "handle_edit_draft_submit", "on_home_journal_submit"):
+        start = BOT_SRC.index(f"\ndef {name}(")
+        end = min(i for i in (BOT_SRC.find("\ndef ", start + 10), BOT_SRC.find("\n@app", start + 10)) if i > 0)
+        exec(compile(BOT_SRC[start:end], f"bot[{name}]", "exec"), ns)
+    return ns, calls
+
+
+def test_a_window_someone_else_submits_does_nothing_and_the_owner_is_told():
+    ns, calls = _views_ns()
+    ask = types.SimpleNamespace(user_id="U-OTHER", private_metadata=json.dumps({"item": "response-kept1"}),
+                                values={"q": {"text": {"value": "what did the applicant ask?"}}})
+    ns["on_home_ask_submit"](ask)
+    edit = types.SimpleNamespace(user_id="U-OTHER", private_metadata="{}",
+                                 values={"body_block": {"body": {"value": "new text"}}})
+    ns["handle_edit_draft_submit"](edit)
+    assert calls["desk"] == [] and calls["edits"] == []
+    assert len(calls["posts"]) == 1 and "Someone other than you sent a question" in calls["posts"][0]["text"]
+    assert calls["posts"][0]["channel"] == "C-EA"                       # once a minute at most
+    ns["on_home_ask_submit"](types.SimpleNamespace(**{**ask.__dict__, "user_id": "U-OWNER"}))
+    ns["handle_edit_draft_submit"](types.SimpleNamespace(**{**edit.__dict__, "user_id": "U-OWNER"}))
+    ((args, kw),) = calls["desk"]
+    assert args[1] == "what did the applicant ask?" and kw == {"item": "response-kept1", "typed": True}
+    assert len(calls["edits"]) == 1
+
+
+# ── what each block sent, in the work record ─────────────────────────
+
+def test_the_block_says_what_it_sent(world, owner):
+    text, ctx = _block(world, "response-kept1")
+    sent = ic.sent_parts(ctx)
+    assert sent["keep"] == "local" and sent["purpose"] == "chat_item"
+    views = {x["name"]: x["view"] for x in sent["parts"]}
+    assert views["row"] == "fixed line" and views["thread"] == "fixed line" and views["owner_word"] == "none"
+    assert all(set(x) == {"name", "version", "as_of", "view", "chars"} for x in sent["parts"])
+    _, full = _block(world, "response-kept1", turn=ic.run_turn(TYPED))
+    assert {x["name"]: x["view"] for x in ic.sent_parts(full)["parts"]}["row"] == "full"
+
+
+def test_the_turns_record_carries_the_blocks_manifest(world):
+    ns: dict = {}
+    for name in ("_work_about", "_turn_items", "_note_turn_items"):
+        _bot_fn(name, ns)
+    ns.update(_TURN_ITEMS={}, _TURN_ITEMS_MAX=2)
+    _, ctx = _block(world, "task-room2")
+    sent = ic.sent_parts(ctx)
+    with ns["_work_about"]("reply_draft", row={"ledger_id": "task-room2", "conversation_id": "conv-room"},
+                           parts=[sent]) as frame:
+        (d,) = frame["items"]
+        assert d["parts"] == sent["parts"] and d["keep"] == sent["keep"] and d["purpose"] == "chat_item"
+    ns["_note_turn_items"]("m-1", "handoff", [{"rows": ["task-room2"], "conv": "conv-room", **sent}])
+    (d,) = ns["_TURN_ITEMS"]["m-1"]["items"]
+    assert ns["_TURN_ITEMS"]["m-1"]["task"] == "handoff"
+    assert d["rows"] == ["task-room2"] and d["parts"] == sent["parts"]
+    for i in range(3):
+        ns["_note_turn_items"](f"m-{i + 2}", "desk_ask", [{"rows": ["task-room2"], **sent}])
+    assert len(ns["_TURN_ITEMS"]) == 2                                   # bounded
+    assert "parts.append(_ic.sent_parts(ctx))" in BOT_SRC
+    assert '_note_turn_items(str(seed.id), "handoff", parts)' in BOT_SRC
+    assert '_note_turn_items(ts, "desk_ask", [{"rows": [item], **p} for p in parts])' in BOT_SRC
+    assert "turn_record.update(_TURN_ITEMS.pop(str(msg_ts), None) or {})" in BOT_SRC
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

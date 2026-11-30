@@ -82,7 +82,11 @@ every place mail text enters a hosted turn asks it: the mail mediator's
 reads (mail_privacy, proving the run with run_turn), the bot's prefetch
 and inbox presearch, the item blocks of a chat turn, a Home note and a
 hand-off (block), and the resident's ledger reads (rows_for_reader, which
-asks the mediator through turn_reads.py).
+asks the mediator through turn_reads.py). Rows and entries a lane on its
+own is handed in bulk read through rows_for_lane (the open-claims audit,
+the scheduling backstop) and briefing_view (the preprocessor's file in the
+resident's space, briefing_copy.py); block's Context says what it sent
+(sent_parts, the work record's item descriptor).
 
 The shadow: with `"item_context": "shadow"` in the private
 remote-llm.json (off by default; `remote_llm.py set item_context shadow`),
@@ -120,7 +124,7 @@ import re
 import sqlite3
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, TypedDict
@@ -1332,7 +1336,7 @@ def block(thing, *, purpose: str, turn: OwnerTurn | None = None, row: str = "", 
         if own:
             conn.close()
     if lid and not r:
-        return f"(ledger item {lid} not found)", ctx
+        return f"(ledger item {lid} not found)", replace(ctx, views={n: "none" for n in ctx.views})
     # The row the turn is about counts toward the level even when the
     # registry puts it outside the item (the strictest of both).
     level = ctx.level if not lid or lid in ctx.rows else _keep.stricter(
@@ -1417,44 +1421,148 @@ def block(thing, *, purpose: str, turn: OwnerTurn | None = None, row: str = "", 
         lines = [x if not x.startswith("Notes: ") else "Notes: " + _cut(x[7:], max(40, len(x) - 7 - over))
                  for x in lines]
         text = "\n".join(lines + ids)
-    return (text if len(text) <= budget else text[:budget - 1].rstrip() + "…"), ctx
+    text = text if len(text) <= budget else text[:budget - 1].rstrip() + "…"
+    # The Context as sent: the asked row's part, each part's view in the
+    # block, the level it was read at (the work record keeps its manifest).
+    views = {**ctx.views, "row": rv, "thread": tv, "people": pv,
+             "owner_word": ctx.views.get("owner_word", "none") if words else "none"}
+    return text, replace(ctx, level=level, parts={**ctx.parts, "row": rpart}, views=views, chars=len(text))
 
 
-# The fields of a ledger row a hosted reader keeps when it reads the row
-# below Summary (row_view): what it is, its dates, its ids, the hold, and
-# the owner's own words. Never its notes, last action or thread record.
+def sent_parts(ctx: Context) -> dict:
+    """The work record's item descriptor fields for one block a call got
+    (manifest): its keep level, the purpose, and per part its version,
+    age, view and size."""
+    m = manifest([ctx])[0]
+    return {"keep": m["level"], "purpose": m["purpose"], "parts": m["parts"]}
+
+
+# The fields of a ledger row, or of a verb's entry about one (the reply
+# queue, the proposals, the claims, a briefing list), that a hosted reader
+# keeps when it reads the row below Summary (entry_view): what it is, its
+# dates and ids, the hold, the queue's own state and the owner's own words.
+# Never its notes, last action, ask, people or thread text.
 ROW_VIEW_KEYS = ("id", "type", "status", "priority", "closes_on", "deadline", "follow_up_after",
                  "snooze_until", "date_identified", "created_at", "updated_at", "closed_at",
                  "conversation_id", "source_message_id", "source", "held", "held_since", "owner_said")
+ENTRY_VIEW_KEYS = ROW_VIEW_KEYS + ("ledger_id", "message_id", "since", "age_days", "rung", "has_draft",
+                                   "kept", "total", "kind", "run", "quote", "signal", "claim_run", "rule",
+                                   "section", "rank", "ref", "key")
+# What a `facts` reading adds: the headers and the record's enums and dates.
+ENTRY_FACT_KEYS = ("from_name", "from_email", "from", "subject", "state", "scheduling", "needs_reply",
+                   "received", "offered_times")
+_QUEUED_KEYS = ("outcome", "draft_id", "inbound", "at")
+_PROPOSAL_KEYS = ("signal", "at", "by", "kind", "source", "carded_at")
+
+
+def _plain_from(entry: dict) -> str:
+    if entry.get("from_email"):
+        return " ".join(f"{entry.get('from_name') or ''} <{entry['from_email']}>".split())
+    frm = entry.get("from")
+    if isinstance(frm, dict):
+        frm = frm.get("address") or (frm.get("emailAddress") or {}).get("address")
+    return str(frm or "")
+
+
+def entry_view(entry: dict, level: str, read: str) -> dict:
+    """One row, or a verb's entry about a row, as a hosted reader that
+    reads mail kept at `level` at `read` (the rule) may have it: as it is
+    at summary or full; at facts its ids, dates, headers and the thread's
+    facts, with code's fixed line (sender and subject) as its description;
+    at local the fixed line and its dates and ids alone."""
+    if read in ("summary", "full") or not isinstance(entry, dict):
+        return entry
+    brief = entry.get("thread_brief") if isinstance(entry.get("thread_brief"), dict) else {}
+    facts = read == "facts"
+    out = {k: entry[k] for k in ENTRY_VIEW_KEYS if entry.get(k) not in (None, "", [])}
+    if facts:
+        out.update({k: entry[k] for k in ENTRY_FACT_KEYS if entry.get(k) not in (None, "", [])})
+    day = str(brief.get("last_inbound") or entry.get("since") or entry.get("received")
+              or entry.get("date_identified") or "")[:10]
+    out["description"] = _keep.kept_line("facts" if facts else "local", day=day,
+                                         who=_plain_from(entry) if facts else "",
+                                         subject=str(brief.get("subject") or entry.get("subject") or "")
+                                         if facts else "")
+    if facts:
+        tb = {k: brief[k] for k in THREAD_FACTS if brief.get(k) not in (None, "", [])}
+        if tb:
+            out["thread_brief"] = tb
+    if isinstance(entry.get("queued"), dict):
+        out["queued"] = {k: entry["queued"][k] for k in _QUEUED_KEYS if k in entry["queued"]}
+    if isinstance(entry.get("proposal"), dict):
+        out["proposal"] = {k: entry["proposal"][k] for k in _PROPOSAL_KEYS if k in entry["proposal"]}
+    for key in ("thread", "recent", "messages"):
+        if isinstance(entry.get(key), list):
+            keep = ("own", "received") + (("state", "from") if facts else ())
+            out[key] = [{k: m[k] for k in keep if k in m} for m in entry[key] if isinstance(m, dict)]
+    out["kept_level"] = _pr.plain(level if level in _pr.LEVELS else "local")
+    out["kept_note"] = ("Kept on the owner's machine: this run reads its "
+                        + ("facts alone." if facts else "dates alone.") + " Say that it needs him.")
+    return out
 
 
 def row_view(entry: dict, level: str, read: str) -> dict:
     """One row as `ledger.py get`, `list` and `search` print it, as a
-    hosted reader that reads mail kept at `level` at `read` (the rule) may
-    have it: the row as it is at summary or full; at facts its facts, its
-    sender and code's fixed line with sender and subject; at local the
-    fixed line and its dates and ids alone."""
-    if read in ("summary", "full"):
-        return entry
-    brief = entry.get("thread_brief") if isinstance(entry.get("thread_brief"), dict) else {}
-    facts = read == "facts"
-    out = {k: entry[k] for k in ROW_VIEW_KEYS if entry.get(k) not in (None, "", [])}
-    who = " ".join(f"{entry.get('from_name') or ''} <{entry.get('from_email') or ''}>".split()) \
-        if entry.get("from_email") and facts else ""
-    out["description"] = _keep.kept_line("facts" if facts else "local",
-                                         day=str(brief.get("last_inbound") or entry.get("date_identified")
-                                                 or "")[:10], who=who,
-                                         subject=str(brief.get("subject") or "") if facts else "")
-    if facts:
-        for k in ("from_name", "from_email"):
-            if entry.get(k):
-                out[k] = entry[k]
-        tb = {k: brief[k] for k in THREAD_FACTS if brief.get(k) not in (None, "", [])}
-        if tb:
-            out["thread_brief"] = tb
-    out["kept_level"] = _pr.plain(level if level in _pr.LEVELS else "local")
-    out["kept_note"] = ("Kept on the owner's machine: this run reads its "
-                        + ("facts alone." if facts else "dates alone.") + " Say that it needs him.")
+    hosted reader reading mail kept at `level` at `read` may have it
+    (entry_view)."""
+    return entry_view(entry, level, read)
+
+
+def rows_for_lane(entries: list, *, records=None) -> list:
+    """The rows (or entries about rows) as a lane that runs on its own
+    reads them, for an owner process that hands them to a hosted model
+    (the scheduling backstop, the open-claims audit, the briefing file):
+    each one's keep level from its labels and the mail's records
+    (keep_gate.levels, failing closed), kept ones as entry_view gives
+    them at that level."""
+    items = [e for e in entries if isinstance(e, dict)]
+    if not items:
+        return list(entries)
+    levels = _keep.levels(items, key=lambda i: str(id(i)), records=records)
+    return [entry_view(e, levels.get(str(id(e)), "full"), levels.get(str(id(e)), "full"))
+            if isinstance(e, dict) and levels.get(str(id(e)), "full") in ("local", "facts") else e
+            for e in entries]
+
+
+# Lists of a briefing file that hold no mail or row text a keep level
+# governs: his own words on each thread.
+BRIEFING_AS_IS = ("owner_decisions",)
+
+
+def briefing_view(data: dict, *, records=None) -> dict:
+    """The preprocessor's output as a lane that runs on its own may read it
+    (briefing_copy writes it into the resident's space): in every top-level
+    list, an entry about a row or a message kept below Summary is
+    entry_view at its level, all else as it is. An entry's level is the
+    strictest of its own (labels and the mail's records, keep_gate.levels,
+    failing closed) and that of every entry in the file about the same row
+    id or conversation (a reply-queue entry takes its row's). A new dict;
+    `data` is not changed."""
+    if not isinstance(data, dict):
+        return data
+    lists = {k: v for k, v in data.items()
+             if k not in BRIEFING_AS_IS and isinstance(v, list) and any(isinstance(x, dict) for x in v)}
+    every = [e for v in lists.values() for e in v if isinstance(e, dict)]
+    own = _keep.levels(every, key=lambda i: str(id(i)), records=records) if every else {}
+    by_id: dict = {}
+    by_conv: dict = {}
+    for e in every:
+        lv = own.get(str(id(e)), "full")
+        for ref, table in ((e.get("id") or e.get("ledger_id"), by_id), (e.get("conversation_id"), by_conv)):
+            if ref:
+                table[str(ref)] = _pr.stricter(table.get(str(ref), "full"), lv)
+    out = dict(data)
+    for k, v in lists.items():
+        shown = []
+        for e in v:
+            if not isinstance(e, dict):
+                shown.append(e)
+                continue
+            lv = _keep.stricter(own.get(str(id(e)), "full"),
+                                by_id.get(str(e.get("id") or e.get("ledger_id") or ""), "full"),
+                                by_conv.get(str(e.get("conversation_id") or ""), "full"))
+            shown.append(entry_view(e, lv, lv) if lv in ("local", "facts") else e)
+        out[k] = shown
     return out
 
 

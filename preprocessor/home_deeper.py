@@ -1536,7 +1536,7 @@ def _briefing_now() -> dict:
         path = H._ea_dir() / "state" / "briefing-latest.json"
         mtime = path.stat().st_mtime
         if mtime != _BRIEFING_CACHE["mtime"]:
-            text = _mod("resident_io").read_text(path)
+            text = _mod("briefing_copy").read_text(path)   # the whole owner copy
             data = json.loads(text) if text else {}
             _BRIEFING_CACHE.update(mtime=mtime, data=data if isinstance(data, dict) else {})
     except Exception:
@@ -1857,8 +1857,7 @@ def _sources() -> tuple[dict, str]:
     briefing: dict = {}
     try:
         H = _mod("home_screen")
-        rio = _mod("resident_io")
-        text = rio.read_text(H._ea_dir() / "state" / "briefing-latest.json")
+        text = _mod("briefing_copy").read_text(H._ea_dir() / "state" / "briefing-latest.json")
         briefing = json.loads(text) if text else {}
     except Exception:
         briefing = {}

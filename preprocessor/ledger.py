@@ -2774,7 +2774,7 @@ def cmd_reply_queue(args) -> int:
     queue = reply_backlog(rows, draft_convs=None, zone=zone,
                           cap=REPLY_BACKLOG_CAP, min_days=min(min_age, first))
     owed = queue[0]["total"] if queue else 0
-    entries = [e for e in queue if e["age_days"] >= min_age]
+    entries = shown_kept([e for e in queue if e["age_days"] >= min_age], rows)
     _output({"owed": owed, "count": len(entries), "entries": entries})
     return 0
 
@@ -2803,11 +2803,11 @@ def cmd_promoted(args) -> int:
         out["noted"] = done
     rows = closure.promoted_closes(db)
     db.close()
-    out.update(count=len(rows), entries=[
+    out.update(count=len(rows), entries=shown_kept([
         {"id": r["id"], "type": r.get("type"), "description": r.get("description"),
          "signal": (r.get("closed_by") or {}).get("signal"),
          "why": (r.get("closed_by") or {}).get("why") or "",
-         "closed_at": r.get("closed_at")} for r in rows])
+         "closed_at": r.get("closed_at")} for r in rows], rows))
     _output(out)
     return 0
 
@@ -2878,6 +2878,7 @@ def cmd_claims(args) -> int:
     import closure
     db = _get_db()
     rows = closure.claims(db, args.run or "")
+    rows = shown_kept(rows, _claim_rows(db, rows)) if rows and not _is_owner() else rows
     db.close()
     _output({"count": len(rows), "entries": rows})
     return 0
@@ -2995,7 +2996,7 @@ def cmd_proposals(args) -> int:
         db.commit()
     rows = closure.pending_proposals(db)
     db.close()
-    _output({"count": len(rows), "entries": [
+    _output({"count": len(rows), "entries": shown_kept([
         {"id": r["id"], "type": r.get("type"), "description": r.get("description"),
          "from_email": r.get("from_email"), "from_name": r.get("from_name"),
          "conversation_id": r.get("conversation_id"),
@@ -3004,7 +3005,7 @@ def cmd_proposals(args) -> int:
          # a claim of the user's word that waits for its turn's check
          # (closure.claim): the bot cards it only once that turn is over
          **({"claim_run": str(r["close_claim"].get("run") or "")}
-            if isinstance(r.get("close_claim"), dict) else {})} for r in rows]})
+            if isinstance(r.get("close_claim"), dict) else {})} for r in rows], rows)})
     return 0
 
 
@@ -3283,7 +3284,7 @@ def cmd_dump(args) -> int:
     ).fetchall()
     db.close()
 
-    entries = [_row_to_dict(r) for r in rows]
+    entries = shown_kept([_row_to_dict(r) for r in rows])
     _output(entries, pretty=True)
     return 0
 
@@ -3800,23 +3801,47 @@ def without_held(rows: list[dict], today=None) -> list[dict]:
     return [o for o in rows or [] if not is_held(o, today)]
 
 
-def shown_kept(entries: list[dict]) -> list[dict]:
-    """The rows `get`, `list` and `search` print, as the run that asked may
-    read them (item_context.rows_for_reader, the chat-reads rule): in a
-    resident process a row kept below Summary reads at the level the rule
-    gives this run, so a lane on its own gets its fixed line and dates (or
-    its facts) and a chat turn the owner started gets the row as it is. An
-    owner process (code) prints every row as it is. The database is the
-    resident's own file: this governs what these verbs print, not what a
-    process that opens the file can read."""
+def shown_kept(entries: list[dict], rows: list[dict] | None = None) -> list[dict]:
+    """What a read verb prints (`get`, `list`, `search`, `dump`, and the
+    entries `reply-queue`, `claims`, `proposals` and `promoted` give about
+    rows, matched by `id` to their full `rows`), as the run that asked may
+    read it (item_context.entry_view, the chat-reads rule): in a resident
+    process an entry about a row kept below Summary reads at the level the
+    rule gives this run, so a lane on its own gets its fixed line, dates
+    and ids (or its facts) and a chat turn the owner started gets it as it
+    is. An owner process (code) prints every entry as it is. The database
+    is the resident's own file: this governs what these verbs print, not
+    what a process that opens the file can read."""
     if _is_owner():
         return entries
+    rows = entries if rows is None else rows
+    import keep_gate
+    found = {str(r.get("id")): keep_gate.label_level(r) for r in rows if isinstance(r, dict) and r.get("id")}
+    if not any(lv in ("local", "facts") for lv in found.values()):
+        return entries
     try:
-        return _item_context().rows_for_reader(entries)
+        ic = _item_context()
+        levels = ic.reader_levels()["levels"]
+        view = ic.entry_view
     except Exception:
-        import keep_gate
-        return [{"id": e.get("id"), "status": e.get("status"), "kept_level": "Kept on your machine"}
-                if isinstance(e, dict) and keep_gate.kept(keep_gate.label_level(e)) else e for e in entries]
+        levels = {}
+
+        def view(e, lv, read):
+            return {"id": e.get("id"), "status": e.get("status"), "kept_level": "Kept on your machine"}
+    out = []
+    for e in entries:
+        lv = found.get(str(e.get("id"))) if isinstance(e, dict) else None
+        out.append(view(e, lv, levels.get(lv, lv)) if lv in ("local", "facts") else e)
+    return out
+
+
+def _claim_rows(db, entries: list[dict]) -> list[dict]:
+    """The full rows the claims name, for shown_kept."""
+    ids = sorted({str(e.get("id")) for e in entries if e.get("id")})
+    if not ids:
+        return []
+    q = ",".join("?" * len(ids))
+    return [_row_to_dict(r) for r in db.execute(f"SELECT * FROM ledger WHERE id IN ({q})", ids)]
 
 
 def shown_hold(entry: dict, today=None) -> dict:

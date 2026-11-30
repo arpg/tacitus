@@ -1079,8 +1079,16 @@ mediator's child checks the forwarded run id against the bot's live
 registry) decides the mediator's mail reads, the bot's prefetch and inbox
 presearch, the item blocks (`block`: the chat item and Home note, 3,000
 characters; the hand-off, 4,000) and the resident's ledger reads
-(`rows_for_reader`, asking the mediator through `turn_reads.py check`);
-docs/remote-llm.md "Chat reads" has the table.
+(`rows_for_reader`, asking the mediator through `turn_reads.py check`,
+for `get`, `list`, `search`, `reply-queue`, `claims`, `proposals`,
+`promoted` and `dump`). Rows and mail a lane on its own is handed in bulk
+read through `rows_for_lane` (the open-claims audit's hosted verdict, the
+scheduling backstop) and `briefing_view`: the preprocessor writes its
+output file twice (`briefing_copy.py`), the whole data owner-private for
+the owner's own readers (the local briefing lane, Home, the bot's
+extract, the list digest) and the lanes' view into `state/`. A block's
+Context says what it sent (`sent_parts`), and the turn's work record
+keeps it; docs/remote-llm.md "Chat reads" has the table.
 
 **The shadow.** With `"item_context": "shadow"` in the private
 `remote-llm.json` (off by default; `remote_llm.py set item_context

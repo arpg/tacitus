@@ -674,7 +674,7 @@ def test_every_chat_run_of_a_turn_carries_what_the_dispatcher_knows():
     assert 'run_kw = {"extra_env": arm_env, "record": turn_record,' in body
     assert 'run_kw = {"extra_env": None, "result_chars": 300, "record": turn_record}' in body
     assert body.count("record=turn_record)") == 1
-    assert '_work_about("reply_draft", row=row)' in BOT_SRC and '_work_about("home_note",' in BOT_SRC
+    assert '_work_about("reply_draft", row=row, parts=parts)' in BOT_SRC and '_work_about("home_note",' in BOT_SRC
     assert "_item_work.start_turn_worker()" in BOT_SRC
 
 

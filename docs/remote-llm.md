@@ -243,6 +243,20 @@ chat turn, a Home note and a hand-off, and the resident's `ledger.py get`,
 | A chat turn the owner started | `off` (the default) | its level, with `local` read as the record (the table above) |
 | A lane on its own: a scheduled run, a plugin, the briefing, the reconcile, a button's turn (Draft, Done, the reply queue), a turn the bot re-runs after a restart, any run id the bot did not register | either | its level: `local` is one fixed line with the date (a cron or plugin run: refused, as before); a kept ledger row prints its dates and that line |
 
+The same rule holds where rows and mail reach a lane on its own in bulk:
+`ledger.py reply-queue`, `claims`, `proposals`, `promoted` and `dump`
+print an entry about a kept row as `get` does; the preprocessor writes its
+output file twice (`briefing_copy.py`): the whole data to
+`<private_dir>/briefings/` for the owner's own readers (the local
+briefing lane, Home, the bot's briefing extract, the list digest), and to
+`state/` the view a lane on its own may read (a kept entry as its fixed
+line, or its facts; every other entry as before). The open-claims audit's
+hosted verdict and the scheduling agent's hosted backstop read the rows
+and mail they are handed the same way. A modal window of the app (the
+Ask window, a draft's Edit window, a project note) is acted on only when
+the owner submitted it; a question he types in the Ask window is a turn
+he started.
+
 "The owner started it" is proven, never claimed: the bot's owner-private
 registry of live turns names the run with his typed message
 (`item_context.run_turn`, from `owner_staged`), for at most three hours.

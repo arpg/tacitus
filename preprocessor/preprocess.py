@@ -3532,11 +3532,12 @@ if __name__ == "__main__":
             print("Retrying in 10s...", file=sys.stderr)
             time.sleep(10)
 
-    output = json.dumps(result, indent=2)
     if args.output:
-        # The output sits in the resident's state dir: a random temp name
-        # and a replace, so a link at the name is replaced, never followed.
-        _atomic.write_text(args.output, output, mode=0o664)
+        # The whole data stays owner-private for the owner's own readers;
+        # the file in the resident's state dir is what a lane on its own
+        # may read (briefing_copy, the chat-reads rule).
+        import briefing_copy
+        briefing_copy.write(args.output, result)
         print(f"Written to {args.output}", file=sys.stderr)
     else:
-        print(output)
+        print(json.dumps(result, indent=2))
