@@ -4,9 +4,13 @@
 
 Owner-side and read-only: it reads the ledger (through ledger.records),
 the item registry, the project store and the keep rules, and writes
-nothing but its own shadow log. No lane reads it yet: each lane still
-gathers, copies and cuts its own item facts. Lanes move onto it one at a
-time, each against the golden pins in tests/test_context_packs.py.
+nothing but its own shadow log. Every pack that carries the owner's word
+on an item reads it here (attach_words, word_line): the plan, the reply
+queue, the pre-send review, the deeper briefing, the Draft turn, the chat
+turn's scan block and briefing extract, the hand-off, the case
+candidates, the scheduling lanes and the draft gate. The other parts
+move onto it one lane at a time, each against the golden pins in
+tests/test_context_packs.py.
 
 The parts (Part), each with its source, the time its source last changed
 (as_of), the keep level its content needs (keep), whose words it holds
@@ -39,7 +43,22 @@ describes the decision (his words, else the rule, else the close's note,
 else the row's last action) and `provenance` says whose words `text` is,
 so code's words for his click or the assistant's last action are never
 labelled his. A decision can carry a follow-up (follow_up: what to ask
-him, from which day) and a source of `chat`; nothing writes one yet.
+him, from which day) and a source of `chat`; nothing writes one yet. On a
+work case's key his word also holds the case's own decision (cases.accept
+or decline, with his quote when he gave one): the newest stands while the
+case is open, whatever happens to one of its rows.
+
+How a pack shows it (word_line): his own words in quotes when he wrote
+them; otherwise what he did, in code's plain words ("On Mar 5 the user
+marked this as needing no reply."), never code's click phrase or the
+assistant's text as his. The assistant's text on a decision it described
+goes only where the reader may have it (word_notes, through view), as the
+assistant's. A row's copies (metadata `owner_said`, the line
+carry_owner_decisions puts first in its notes) are not read: own_notes
+takes the line out of the notes a pack shows. One exception, counted:
+a copied decision on a row the item does not cover (a conversation id
+that moved) is read from that row's own close events (attach_words), and
+the shadow log gets `copy_fallback` for it.
 
 The keep decision (view): reader class `local` (his own model) and `code`
 see every part whole. A hosted model in a lane that runs on its own (a
@@ -67,6 +86,8 @@ five minutes).
   copy_missing  the live read finds his word; the pack carries none
   copy_only     the pack carries a word; the live read finds none
   differs       both, and they differ (`what`: decisions, provenance, both)
+  copy_fallback a lane read a copied decision on a row the item does not
+                cover from that row's own events (attach_words, any lane)
 
     item_context.py audit-copies [--json]   copies on open rows against the live read
     item_context.py report [--days 7] [--json]   the shadow's counts by lane and code
@@ -127,6 +148,20 @@ CLICK_SIGNALS = ("user_handled", "user_dashboard")
 TAP_WORDS = re.compile(r"^(?:marked done (?:in|from) the [\w -]+|closed from the dashboard"
                        r"|not my obligation, from the [\w -]+)$", re.I)
 WORD_TEXT_CHARS = 300
+# A work case's own decision (cases.accept, cases.decline): his word on a
+# case item, as the signal a Decision names. A decision a migration carried
+# over (its actor, or case_briefing.CARRIED_QUOTE) is no word of his.
+CASE_SIGNALS = {"accept": "case_accept", "decline": "case_decline"}
+CARRIED_QUOTE = "recorded before letter cases"
+# How much of his words or a note a pack line shows (ledger.OWNER_SAID_CHARS).
+LINE_CHARS = _led.OWNER_SAID_CHARS
+# The keys of a decision as the briefing file and other carried copies
+# hold it: his own words only (`said`), never code's or the assistant's.
+CARRIED_KEYS = ("row", "at", "signal", "said", "no_reply", "provenance")
+# The copy carry_owner_decisions puts first in a row's notes
+# (ledger.owner_said_line): a pack never shows it (own_notes).
+_NOTES_COPY = re.compile(r'^(?:On \w{3} \d{1,2}|Earlier) the user said: "')
+_NOTES_COPY_END = re.compile(r'"(?: No reply goes out\.)?(?:\s+|$)')
 # The purposes the lanes will name, and whether a chat turn the owner
 # started can be one (a turn he typed; owner_turn proves it).
 PURPOSES = {
@@ -150,7 +185,7 @@ THREAD_FACTS = ("conversation_id", "subject", "latest", "last_inbound", "state",
                 "response_mode", "deadline", "scheduling", "offered_times", "kept_level")
 SHADOW_DIR = "item-context"
 SHADOW_FILE = "shadow.jsonl"
-SHADOW_CODES = ("copy_missing", "copy_only", "differs")
+SHADOW_CODES = ("copy_missing", "copy_only", "differs", "copy_fallback")
 SHADOW_LINE_KEYS = ("day", "at", "lane", "code", "key", "what")
 SHADOW_TAIL_BYTES = 256 * 1024
 # The newest decisions a copy holds (ledger.OWNER_SAID_MAX): a comparison
@@ -310,6 +345,48 @@ def _words(events: list[dict], rows: dict) -> list[Decision]:
     return sorted(standing.values(), key=lambda d: (d["ts"], d["row"]), reverse=True)
 
 
+def standing(rows, events: dict) -> dict[str, Decision]:
+    """{row id: his standing word on that row}, by the one rule over the
+    rows given (one item's rows: a reopen of any of them ends every
+    earlier word) and their events ({row id: [event]}, as ledger.records
+    gives them). For a pack that shows the rows of a thread one by one."""
+    member = {str(r.get("id")): r for r in rows or () if isinstance(r, dict) and r.get("id")
+              and _led.is_core_row(r)}
+    evs = sorted((e for rid in member for e in (events or {}).get(rid) or ()),
+                 key=lambda e: e.get("seq") or 0)
+    return {d["row"]: d for d in _words(evs, member)}
+
+
+def _case_words(conn, case_ids, as_of: str = "") -> dict[str, Decision]:
+    """{case id: the case's newest decision of his} (CASE_SIGNALS), read
+    from the case store's events in the same database. {} for a store
+    that has none."""
+    ids = sorted({str(c) for c in case_ids or () if c})
+    if not ids:
+        return {}
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    out: dict[str, Decision] = {}
+    try:
+        q = ",".join("?" * len(ids))
+        found = cur.execute(f"SELECT seq, ts, case_id, kind, actor, evidence FROM case_events "
+                            f"WHERE case_id IN ({q}) AND kind IN ('accept', 'decline') AND ts <= ? "
+                            f"ORDER BY seq", [*ids, as_of or "9999"]).fetchall()
+    except sqlite3.Error:
+        return {}
+    for e in found:
+        ev = _evidence(dict(e))
+        quote = " ".join(str(ev.get("quote") or "").split())
+        if e["actor"] == "migration" or quote == CARRIED_QUOTE:
+            out.pop(e["case_id"], None)
+            continue
+        out[e["case_id"]] = decision(
+            row=f"case:{e['case_id']}", conversation_id="", ts=str(e["ts"] or ""),
+            signal=CASE_SIGNALS[e["kind"]], text=quote, provenance="owner" if quote else "code",
+            no_reply=_led.says_no_reply(quote))
+    return out
+
+
 def _open_read():
     return _led.guarded_connect(_led.DB_PATH, read_only=True)
 
@@ -369,9 +446,16 @@ def _read(keys: list[str], *, as_of: str, snap, conn) -> tuple[dict, dict, dict]
 
 def owner_word(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[str, list[Decision]]:
     """{key: [Decision, newest first]} for each item key: the owner's word
-    on every row and thread the key covers (item_registry.members), as it
-    stood at `as_of` (now when None). Raises when the ledger cannot be
-    read: an unread word is not the same as no word."""
+    on every row and thread the key covers (item_registry.members), and on
+    a work case's key the case's own decision, as it stood at `as_of` (now
+    when None). Raises when the ledger cannot be read: an unread word is
+    not the same as no word."""
+    return {k: got[0] for k, got in _owner_words(keys, as_of=as_of, snap=snap, conn=conn).items()}
+
+
+def _owner_words(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[str, tuple]:
+    """{key: ([Decision, newest first], the row ids the item covers)}:
+    owner_word with the rows it read, for the copy fallback."""
     keys = [str(k) for k in dict.fromkeys(keys or ()) if k]
     if not keys:
         return {}
@@ -380,27 +464,325 @@ def owner_word(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[
     try:
         snap = snap if snap is not None else live_snap(conn=conn)
         mem, rows, events = _read(keys, as_of=as_of or "", snap=snap, conn=conn)
+        cases = _case_words(conn, [k[5:] for k in keys if k.startswith("case:")], as_of or "")
     finally:
         if own:
             conn.close()
-    out: dict[str, list[Decision]] = {}
+    out: dict[str, tuple] = {}
     for key in keys:
         ids, convs = mem.get(key, (set(), set()))
         member = {rid: r for rid, r in rows.items() if _led.is_core_row(r)
                   and (rid in ids or (r.get("conversation_id") or "") in convs)}
         evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
-        out[key] = _words(evs, member)
+        words = _words(evs, member)
+        if key.startswith("case:") and key[5:] in cases:
+            words = sorted(words + [cases[key[5:]]], key=lambda d: (d["ts"], d["row"]), reverse=True)
+        out[key] = (words, set(member))
     return out
 
 
 def _word_part(decisions: list[Decision]) -> Part:
+    """The owner_word part. Its keep: none while every decision is his
+    words or code's (a decision in code's words carries no mail text);
+    `summary` as soon as one is the assistant's text, which follows the
+    item's level (view)."""
     provs = {d["provenance"] for d in decisions}
     mixed = provs - {"owner"}
     prov = "owner" if not mixed else ("assistant" if "assistant" in mixed else "code")
     return make_part("owner_word", "ledger_events", list(decisions),
                      as_of=max((d["ts"] for d in decisions), default=""),
-                     keep="none" if not mixed else "summary", provenance=prov,
+                     keep="summary" if "assistant" in provs else "none", provenance=prov,
                      gaps=("words said in chat without a close are not read yet",))
+
+
+# ── the owner's word in a pack ───────────────────────────────────────
+
+def as_decision(d) -> Decision | None:
+    """A decision a pack or a file carries, in the Decision shape. One that
+    names its provenance keeps it; an older copy (ledger.owner_decisions'
+    shape) never says whose its `said` is, so its text is code's for a
+    click or a tap and the assistant's otherwise, never his."""
+    if not isinstance(d, dict):
+        return None
+    prov = d.get("provenance")
+    if prov in PROVENANCES:
+        text = d.get("text") if "text" in d else d.get("said")
+        source = d.get("source") if d.get("source") in WORD_SOURCES else "ledger"
+        fu = d.get("follow_up") if isinstance(d.get("follow_up"), dict) \
+            and set(d["follow_up"]) == {"ask", "after"} else None
+        return decision(row=str(d.get("row") or ""), conversation_id=str(d.get("conversation_id") or ""),
+                        ts=str(d.get("ts") or d.get("at") or ""), signal=str(d.get("signal") or ""),
+                        text=str(text or ""), provenance=prov, no_reply=bool(d.get("no_reply")),
+                        source=source, follow_up=fu)
+    said = " ".join(str(d.get("said") or "").split())
+    sig = str(d.get("signal") or "")
+    return decision(row=str(d.get("row") or ""), conversation_id=str(d.get("conversation_id") or ""),
+                    ts=str(d.get("at") or ""), signal=sig, text=said,
+                    provenance="code" if sig in CLICK_SIGNALS or TAP_WORDS.match(said) else "assistant",
+                    no_reply=bool(d.get("no_reply")))
+
+
+def carried(decisions) -> list[dict]:
+    """Decisions as a file or another lane carries them (CARRIED_KEYS): his
+    own words in `said`, '' for a decision in code's or the assistant's
+    words. Safe at every keep level: no mail text, no note."""
+    out = []
+    for d in decisions or ():
+        d = as_decision(d)
+        if d is not None:
+            out.append({"row": d["row"], "at": d["at"], "signal": d["signal"], "said": d["said"],
+                        "no_reply": d["no_reply"], "provenance": d["provenance"]})
+    return out
+
+
+def describe(d: dict, *, you: bool = False) -> str:
+    """What he did, in code's plain words, for a decision whose words are
+    not his: "marked this as needing no reply", "closed this". `you`
+    says it to him ("your standing rules")."""
+    d = as_decision(d) or {}
+    sig, text, no_reply = d.get("signal") or "", str(d.get("text") or ""), bool(d.get("no_reply"))
+    if sig == CASE_SIGNALS["accept"]:
+        return "said yes to this work"
+    if sig == CASE_SIGNALS["decline"]:
+        return "declined this work"
+    if sig in CLICK_SIGNALS or d.get("provenance") == "code":
+        if text.lower().startswith("not my obligation"):
+            return f"marked this as not {'yours' if you else 'his'} to do"
+        return "marked this as needing no reply" if no_reply else "marked this done"
+    base = (f"closed this under one of {'your' if you else 'his'} standing rules" if sig == "user_rule"
+            else "closed this")
+    return base + ("; no reply goes out" if no_reply else "")
+
+
+def _cut(text: str, cap: int) -> str:
+    t = " ".join(str(text or "").split())
+    if len(t) <= cap:
+        return t
+    cut = t[:cap - 1]
+    if " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def when(d: dict) -> str:
+    """'On Mar 4', or 'Earlier' when the day is not known."""
+    try:
+        day = date.fromisoformat(str((d or {}).get("at") or (d or {}).get("ts") or "")[:10])
+    except ValueError:
+        return "Earlier"
+    return f"On {day:%b} {day.day}"
+
+
+def his_words(d: dict) -> str:
+    """The decision's words when they are his, else ''."""
+    d = as_decision(d) or {}
+    return d.get("said") or "" if d.get("provenance") == "owner" else ""
+
+
+def word_line(decisions, *, notes: bool = False, cap: int = LINE_CHARS, who: str = "the user") -> str:
+    """The owner's newest word on the item as one line for a pack: his own
+    words in quotes when he wrote them ('On Mar 4 the user said: "Not
+    joining." No reply goes out.'), else what he did in code's plain
+    words ('On Mar 5 the user marked this as needing no reply.'). With
+    `notes` (word_notes: the reader may have the item's text), the
+    assistant's text on a decision it described follows, as the
+    assistant's. '' when there is none."""
+    d = next((as_decision(x) for x in decisions or () if as_decision(x) is not None), None)
+    if d is None:
+        return ""
+    said = his_words(d)
+    if said:
+        return f'{when(d)} {who} said: "{_cut(said, cap)}"' + (" No reply goes out." if d["no_reply"] else "")
+    line = f"{when(d)} {who} {describe(d)}."
+    if notes and d["provenance"] == "assistant" and d["text"]:
+        line += f' The assistant\'s note on it: "{_cut(d["text"], cap)}"'
+    return line
+
+
+def word_notes(decisions, level: str, reader: str, purpose: str, *, turn: OwnerTurn | None = None) -> bool:
+    """Whether a pack may add the assistant's text to the owner's word for
+    this reader (view on the owner_word part): his own words and code's go
+    at every level; the assistant's follows the item's level."""
+    ds = [x for x in (as_decision(d) for d in decisions or ()) if x is not None]
+    if not any(d["provenance"] == "assistant" for d in ds):
+        return False
+    return view(_word_part(ds), level, reader, purpose, turn=turn) in ("full", "summary")
+
+
+def word_manifest(decisions, level: str, reader: str, purpose: str) -> list[dict]:
+    """The work record's `parts` for a call that got the owner's word: the
+    part's name, version, as_of, the keep it needs, the view and its size."""
+    ds = [x for x in (as_decision(d) for d in decisions or ()) if x is not None]
+    if not ds:
+        return []
+    p = _word_part(ds)
+    return [{"name": p.name, "version": p.version, "as_of": p.as_of, "keep": p.keep,
+             "view": view(p, level if level in _pr.LEVELS else "full", reader, purpose), "chars": p.chars}]
+
+
+def own_notes(notes) -> str:
+    """A row's notes without the copies of the owner's word that
+    carry_owner_decisions put first in them (ledger.owner_said_line): a
+    pack reads his word live (attach_words), never from the notes."""
+    text = str(notes or "")
+    while True:
+        m = _NOTES_COPY.match(text)
+        if not m:
+            return text
+        end = _NOTES_COPY_END.search(text, m.end())
+        if not end:
+            return text
+        text = text[end.end():]
+
+
+def _keys_of(things, snap) -> list[str]:
+    keys = []
+    for t in things:
+        if isinstance(t, str):
+            keys.append(_reg.resolve("conversation", t, snap) if t else "")
+            continue
+        if not isinstance(t, dict):
+            keys.append("")
+            continue
+        lid = str(t.get("ledger_id") or t.get("id") or "")
+        brief = t.get("thread_brief") if isinstance(t.get("thread_brief"), dict) else \
+            (t.get("brief") if isinstance(t.get("brief"), dict) else {})
+        conv = str(t.get("conversation_id") or brief.get("conversation_id") or "")
+        if not lid and t.get("case"):
+            keys.append(_reg.key_of(case=str(t["case"])))
+        elif lid or conv:
+            keys.append(_reg.resolve("view", {"ledger_id": lid, "conversation_id": conv}, snap))
+        else:
+            keys.append("")
+    return keys
+
+
+def _copies(t) -> list[Decision]:
+    if not isinstance(t, dict):
+        return []
+    found = t.get("owner_said")
+    if not isinstance(found, list):
+        found = _meta(t).get("owner_said")
+    return [x for x in (as_decision(d) for d in found or ()) if x is not None] \
+        if isinstance(found, list) else []
+
+
+def words_for(things, *, lane: str, snap=None, conn=None, now: datetime | None = None,
+              path: Path | None = None) -> list[list[Decision]]:
+    """The owner's word on each thing's item, in order, newest first:
+    a row (its id and conversation), a briefing candidate or a reply
+    queue entry (ledger_id, conversation_id, a case's id), or a bare
+    conversation id. One registry pass and one ledger read for all.
+
+    A thing's own copy (`owner_said`, in it or in its metadata) is not
+    read, with one exception: a copied decision on a row the item does
+    not cover (a conversation id that moved) is read from that row's own
+    close events, and the shadow log gets `copy_fallback` for the item
+    under `lane`. Raises when the ledger cannot be read."""
+    things = list(things or ())
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keys = _keys_of(things, snap)
+        got = _owner_words({k for k in keys if k}, snap=snap, conn=conn)
+        extra: dict[int, list] = {}
+        for i, (t, key) in enumerate(zip(things, keys)):
+            if not key:
+                continue
+            covered = got.get(key, ([], set()))[1]
+            far = {d["row"] for d in _copies(t)} - covered
+            far = {r for r in far if r and not r.startswith("case:")}
+            if far:
+                extra[i] = sorted(far)
+        far_words: dict[str, Decision] = {}
+        if extra:
+            ids = sorted({r for rs in extra.values() for r in rs})
+            rec = _led.records(ids, [], conn=conn, naming=False)
+            for rid in ids:
+                row = rec["rows"].get(rid)
+                if row is not None:
+                    far_words.update(standing([row], {rid: rec["events"].get(rid) or []}))
+    finally:
+        if own:
+            conn.close()
+    out, fell = [], []
+    for i, key in enumerate(keys):
+        words = list(got.get(key, ([], set()))[0])
+        back = [far_words[r] for r in extra.get(i, ()) if r in far_words]
+        if back:
+            words = sorted(words + back, key=lambda d: (d["ts"], d["row"]), reverse=True)
+            fell.append(key)
+        out.append(words)
+    if fell:
+        _log_fallback(lane, fell, now=now, path=path)
+    return out
+
+
+def _log_fallback(lane: str, keys, *, now: datetime | None = None, path: Path | None = None) -> None:
+    """One `copy_fallback` line per lane and item a day, while the shadow
+    is on (codes and hashed keys only). Never raises."""
+    try:
+        path = path if path is not None else (shadow_path() if shadow_on() else None)
+        if path is None:
+            return
+        now = now or datetime.now(timezone.utc)
+        found = [_line(lane, "copy_fallback", k, now) for k in dict.fromkeys(keys) if k]
+        if found:
+            _append(found, path, found[0]["day"])
+    except Exception as e:
+        print(f"item_context: the fallback was not logged: {str(e)[:160]}", file=sys.stderr)
+
+
+def attach_words(items, *, lane: str, conn=None, snap=None, db_path: Path | None = None,
+                 compact: bool = False, now: datetime | None = None) -> list:
+    """Each dict's `owner_said` set to the owner's word on its item
+    (words_for), newest first, COPY_MAX at most, in place; the key goes
+    when he has none, so a copy is never read. `compact` writes the
+    carried shape (carried: no note, his own words only), for a file
+    hosted lanes read. When the ledger cannot be read, each keeps the
+    word it carries, in the Decision shape (a copy's text is never taken
+    as his words), and one line goes to stderr. Returns `items`."""
+    items = items if isinstance(items, list) else list(items or ())
+    live = [i for i in items if isinstance(i, dict)]
+    if not live:
+        return items
+    try:
+        if conn is None and db_path is not None:
+            conn = _led.guarded_connect(Path(db_path), read_only=True)
+            try:
+                words = words_for(live, lane=lane, conn=conn, snap=snap, now=now)
+            finally:
+                conn.close()
+        else:
+            words = words_for(live, lane=lane, conn=conn, snap=snap, now=now)
+    except Exception as e:
+        print(f"item_context: the owner's word was not read live ({lane}): {str(e)[:160]}",
+              file=sys.stderr)
+        words = [_copies(i) for i in live]
+    for i, w in zip(live, words):
+        w = list(w)[:COPY_MAX]
+        if w:
+            i["owner_said"] = carried(w) if compact else w
+        else:
+            i.pop("owner_said", None)
+    return items
+
+
+def words_by_conv(convs, *, lane: str, conn=None, snap=None, compact: bool = False) -> dict[str, list]:
+    """{conversation id: the owner's word on its item} for the threads that
+    have one (words_for on each conversation), COPY_MAX each. {} when the
+    ledger cannot be read (one line on stderr)."""
+    convs = sorted({str(c) for c in convs or () if c})
+    if not convs:
+        return {}
+    try:
+        words = words_for(convs, lane=lane, conn=conn, snap=snap)
+    except Exception as e:
+        print(f"item_context: the owner's word was not read live ({lane}): {str(e)[:160]}",
+              file=sys.stderr)
+        return {}
+    return {c: (carried(w[:COPY_MAX]) if compact else w[:COPY_MAX]) for c, w in zip(convs, words) if w}
 
 
 # ── the keep decision ────────────────────────────────────────────────
