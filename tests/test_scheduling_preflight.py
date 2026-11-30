@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Tests for the send-time scheduling preflight time-extraction
-(_extract_proposed_times in ea-chat-bot.py).
+(_extract_proposed_times in ea-chat-bot.py, which calls
+preprocessor/offer_check.proposed_times).
 
 The resident can propose a slot the OR-Tools solver never returned, or
 one that goes stale before send, so the preflight validates proposed
 draft times against the live calendar. This tests the parser that feeds
 it: it must capture DATED proposals and skip declines like "I can't make
 10 AM tomorrow", which carry no date anchor.
-
-Helpers are exec'd out of ea-chat-bot.py (the scheduler-trace test
-pattern) to avoid importing the module (slack_bolt + isolation gate).
 
 Every case runs on a pinned clock (NOW, or its own `now`): the parser drops
 times in the past, so a case read against the real clock fails once its
@@ -40,11 +38,11 @@ _TZ_EA_DIR = Path(tempfile.mkdtemp(prefix="preflight-tz-"))
 
 
 def _load_raw():
-    start = BOT_SRC.index("_MONTHS = {m: i for i, m in enumerate(")
-    end = BOT_SRC.index("def _scheduling_preflight(")
-    ns = {"re": re, "datetime": datetime, "timedelta": timedelta}
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[preflight]", "exec"), ns)
-    return ns["_extract_proposed_times"]
+    """The reader the bot's _extract_proposed_times calls
+    (preprocessor/offer_check.py, shared with the draft gate)."""
+    from preprocessor import offer_check
+    assert "return _offer_check.proposed_times(body, now)" in BOT_SRC
+    return offer_check.proposed_times
 
 
 def _load():

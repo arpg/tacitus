@@ -362,6 +362,8 @@ def get_events(
                 "source_calendar": email,
                 "source_type": "google",
                 "is_all_day": is_all_day,
+                # The account's own meeting (the solver's owner_placed).
+                "organizer_self": (item.get("organizer") or {}).get("self") is True,
                 "status": item.get("status", "confirmed"),
                 "response_status": next(
                     (

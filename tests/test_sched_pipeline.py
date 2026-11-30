@@ -740,7 +740,7 @@ def test_an_excluded_day_keeps_a_london_attendee_inside_london_hours(tmp_path, m
     se = importlib.reload(se)
     assert se.USER_TZ.key == "America/Denver"
     earliest, latest = date(2026, 11, 2), date(2026, 11, 4)
-    monkeypatch.setattr(se, "_get_organizer_busy_intervals", lambda latest_utc: ([], []))
+    monkeypatch.setattr(se, "_get_organizer_busy_intervals", lambda latest_utc, **_kw: ([], []))
     monkeypatch.setattr(se, "_get_internal_busy_slots", lambda *a, **k: {})
     monkeypatch.setattr(se, "_non_blocking_calendars", lambda: set())
     insts = [{"date": earliest + timedelta(days=i), "token": "wh", "start_min": 9 * 60, "end_min": 17 * 60,

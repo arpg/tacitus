@@ -29,12 +29,13 @@ def _fn(name):
 
 
 def _ns(**extra):
-    start = SRC.index("_MONTHS = {m: i for i, m in enumerate(")
-    end = SRC.index("def _proposed_duration_minutes(")
+    # The draft-time reader is preprocessor/offer_check.py; the bot's
+    # wrappers call it as _offer_check.
+    sys.path.insert(0, str(ROOT))
+    from preprocessor import offer_check
     ns = {"re": re, "json": json, "datetime": datetime, "timedelta": timedelta,
-          "SCRIPT_DIR": ROOT, "_USER_EMAIL": "owner@example.edu",
+          "SCRIPT_DIR": ROOT, "_USER_EMAIL": "owner@example.edu", "_offer_check": offer_check,
           "log": types.SimpleNamespace(warning=lambda *a, **k: None), **extra}
-    exec(compile(SRC[start:end], "bot[block]", "exec"), ns)
     for name in ("_proposed_duration_minutes", "_attendee_check_lines", "_event_attendee_warning"):
         exec(compile(_fn(name), f"bot[{name}]", "exec"), ns)
     return ns

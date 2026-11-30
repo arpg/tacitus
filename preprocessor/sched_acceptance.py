@@ -33,15 +33,20 @@ on the calendar. A reply that names several offered times or other times
 never reaches here: the detector files it as times proposed, with its
 own reason.
 
-stage() checks the slot on the user's calendars (scheduling_engine
-validate-draft, run as this process). A conflict does not stop the
-invite: the user offered the time and the other side took it, so the
-thread says what it overlaps and the Create click decides. An event on
-the calendar at that time that is this meeting (its subject, or the other
-person's name in it) stops it. Each acceptance staged or handed off is
-one line in the owner store (LOG): invite_eval scores the staged ones
-nightly, sched_backtest counts them, and a later run does not stage the
-same acceptance again.
+stage() checks the slot on the user's calendars as they are now
+(scheduling_engine validate-draft, run as this process, with the invitees
+as the request's people). An event on the calendar at that time that is
+this meeting (its subject, or the other person's name in it; never an EA
+hold) stops it. So does a meeting an invitee from outside the institution
+may not take (scheduling_engine.RequestGuard: a p0 or p1 meeting, or one
+the user set up): the user offered the time, but an offer that went
+unanswered gives no claim to it once the time is taken, and the reason
+opens the thread for new times. Any other conflict does not stop the
+invite (an invitee from inside, an EA hold, a p2): the thread says what
+it overlaps and the Create click decides. Each acceptance staged or
+handed off is one line in the owner store (LOG): invite_eval scores the
+staged ones nightly, sched_backtest counts them, and a later run does not
+stage the same acceptance again.
 
 Nothing here reads or writes mail. The offer's text stays in the owner
 process; the queue entry carries the event, the reason and short notes.
@@ -315,24 +320,38 @@ def _parse_json(out: str):
         return None
 
 
+def _invitees(event: dict) -> list[str]:
+    return [a.strip() for f in ("attendees", "optional_attendees")
+            for a in str(event.get(f) or "").split(",") if a.strip()]
+
+
 def validate(event: dict, runner=None) -> dict:
-    """{"conflicts": [subjects], "fetch_errors": bool, "checked": bool}
-    for the event's slot on the user's own calendars."""
+    """{"conflicts": [subjects], "blocked": [subjects the invitees' request
+    may not take, with why], "holds": [subjects of EA holds],
+    "fetch_errors": bool, "checked": bool} for the event's slot on the
+    user's own calendars."""
     runner = runner or run_engine
     start, end = _dt(event.get("start")), _dt(event.get("end"))
     minutes = int((end - start).total_seconds() // 60) if start and end else 30
-    rc, out, _err = runner(["validate-draft", "--times", json.dumps([event.get("start")]),
-                            "--duration", str(minutes)])
+    argv = ["validate-draft", "--times", json.dumps([event.get("start")]), "--duration", str(minutes)]
+    if _invitees(event):
+        argv += ["--recipients", ",".join(_invitees(event))]
+    rc, out, _err = runner(argv)
     parsed = _parse_json(out)
     if not isinstance(parsed, dict) or "issues" not in parsed:
-        return {"conflicts": [], "fetch_errors": False, "checked": False}
-    conflicts = []
+        return {"conflicts": [], "blocked": [], "holds": [], "fetch_errors": False, "checked": False}
+    conflicts, blocked, holds = [], [], []
     for i in parsed.get("issues") or []:
         if isinstance(i, dict) and i.get("type") == "conflict":
             subj = str(i.get("conflict_with") or "an event")
             if subj not in conflicts:
                 conflicts.append(subj)
-    return {"conflicts": conflicts, "fetch_errors": bool(parsed.get("calendar_fetch_errors")), "checked": True}
+            if i.get("protected") and subj not in [b for b, _w in blocked]:
+                blocked.append((subj, str(i["protected"])))
+            if i.get("level") == "hold" and subj not in holds:
+                holds.append(subj)
+    return {"conflicts": conflicts, "blocked": blocked, "holds": holds,
+            "fetch_errors": bool(parsed.get("calendar_fetch_errors")), "checked": True}
 
 
 def same_meeting(conflict: str, event: dict, names: list[str]) -> bool:
@@ -405,9 +424,17 @@ def stage(items: list[dict], *, runner=None, set_last_action=None, now: datetime
         if event:
             check = validate(event, runner)
             names = [w for w in str(it.get("from_name") or "").replace(",", " ").split() if w]
-            same = [c for c in check["conflicts"] if same_meeting(c, event, names)]
+            # An EA hold is the slot kept for this meeting, never the meeting.
+            same = [c for c in check["conflicts"]
+                    if c not in check.get("holds", []) and same_meeting(c, event, names)]
             if same:
                 why = f"A meeting at that time is already on your calendar: {same[0]}."
+                event = None
+            elif check.get("blocked"):
+                subj, level = check["blocked"][0]
+                why = (f"{acc.get('when') or 'The accepted time'} is no longer free: it now overlaps "
+                       f"{subj} on your calendar ({level}), which someone outside the institution "
+                       "does not get unless you say so.")
                 event = None
             else:
                 if check["conflicts"]:

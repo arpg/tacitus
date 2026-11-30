@@ -241,7 +241,8 @@ def test_stage_checks_the_calendar_notes_the_row_and_logs(store):
     assert it["staged_event"]["ledger_id"] == "sched-m-accept" and it["staged_event"]["source"] == "sched-acceptance"
     assert it["stage_when"] == "Mon Nov 30, 2:15-2:45 PM MT"
     assert it["stage_notes"] == ["That time now overlaps Office hours on your calendar."], "a conflict is said, not fatal"
-    assert runner.calls == [["validate-draft", "--times", '["2026-11-30T14:15:00-07:00"]', "--duration", "30"]]
+    assert runner.calls == [["validate-draft", "--times", '["2026-11-30T14:15:00-07:00"]', "--duration", "30",
+                             "--recipients", THEM]], "the check knows who the invite is for"
     assert notes == [("sched-m-accept", "2026-11-03: the invite for Mon Nov 30, 2:15-2:45 PM MT is staged from "
                                         "their acceptance and waits for your Create.")]
     log = sa._store_read()

@@ -24,7 +24,17 @@ stages the invite: the scheduling thread opens with "I staged the
 invite" and the Create card is in the user's DM. That thread needs only
 the confirming reply. Never stage a second event for it. A thread that
 opens with "I did not stage the invite" gives the reason; work it as a
-request.
+request. When someone outside the institution takes a time that a `p0`
+or `p1` meeting, or one the user set up, has filled since, code stages
+no invite: offer new times.
+
+**Someone outside the institution** never gets the time of a `p0` or
+`p1` meeting or of one the user set up, unless the user says so for that
+request (`/home/ea-bot/ea-system/skills/scheduling-rules.md`). A draft to
+them that names such a time is refused (`"status": "refused"`, with the
+time and the meeting). Offer the solver's times instead; when the user
+said this person may have it, pass his words with
+`--owner-allows "<his words>"`.
 
 **Booking links.** A cal.com or Calendly link someone sends is read with
 `booking_link.py`, which only reads: `propose` runs `propose-meeting`

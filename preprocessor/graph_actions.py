@@ -413,6 +413,10 @@ def cmd_create_draft(args):
             print(json.dumps({"status": "needs_owner", "reason": why,
                               "hint": _draft_gate().NEEDS_OWNER_HINT}, indent=2))
             return
+    why = _time_refusal(args, to_addrs + (cc_addrs or []))
+    if why:
+        _print_time_refusal(why, "create-draft")
+        return
     result = graph.create_draft(
         to=to_addrs,
         subject=args.subject,
@@ -565,6 +569,79 @@ def _scheduled_lane_refusal(args) -> str:
         recipient_count=_reply_all_count(message) if everyone else None)
 
 
+# The draft gate on times (offer_check): a draft to anyone outside the
+# institution that names a time a p0 or p1 meeting, or one the owner set
+# up, holds now is not made, unless the owner allowed it in his words.
+OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
+                     "draft to name a time a p0 or p1 meeting or one he set up holds, for "
+                     "someone outside the institution. Never your own words.")
+
+
+def _offer_check():
+    try:
+        import offer_check
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import offer_check
+    return offer_check
+
+
+def _addresses_of(*groups) -> list[str]:
+    out = []
+    for g in groups:
+        for r in (g if isinstance(g, list) else [g]):
+            a = str(((r or {}).get("emailAddress") or {}).get("address") or "").strip().lower() \
+                if isinstance(r, dict) else str(r or "").strip().lower()
+            if a and a not in out:
+                out.append(a)
+    return out
+
+
+def _split(value) -> list[str]:
+    return [a.strip() for a in str(value or "").split(",") if a.strip()]
+
+
+def _time_refusal(args, recipients) -> dict | None:
+    """offer_check.refusal for this draft verb; `recipients` is the
+    draft's people or a callable that reads them, called only when the
+    body names a time."""
+    oc = _offer_check()
+    body = getattr(args, "body", "") or ""
+    if getattr(args, "owner_allows", "") or not oc.offered_times(body):
+        return None
+    try:
+        people = recipients() if callable(recipients) else recipients
+        return oc.refusal(body, people)
+    except Exception as e:
+        print(f"Warning: the times in the draft were not checked: {e}", file=sys.stderr)
+        return None
+
+
+def _reply_recipients(args) -> list[str]:
+    """Who a reply goes to: --to when given, else the answered message's
+    sender and, on a reply-all, its To and Cc; then --cc."""
+    if getattr(args, "to", None):
+        people = _split(args.to)
+    else:
+        try:
+            msg = graph.get_message_full(args.message_id) or {}
+        except Exception:
+            # A stale id: the thread's newest message, which the reply
+            # re-resolves to (graph.create_draft).
+            conv = getattr(args, "conversation_id", None)
+            msgs = graph.get_conversation_messages(conv, top=10)[0] if conv else []
+            msg = sorted(msgs or [{}], key=lambda m: m.get("receivedDateTime", ""))[-1]
+        people = _addresses_of(msg.get("from"), list(msg.get("replyTo") or []))
+        if not getattr(args, "sender_only", False):
+            people += _addresses_of(list(msg.get("toRecipients") or []),
+                                    list(msg.get("ccRecipients") or []))
+    return people + _split(getattr(args, "cc", None))
+
+
+def _print_time_refusal(why: dict, verb: str) -> None:
+    _draft_events.record("skipped", "", verb=f"{verb}:time-taken")
+    print(json.dumps(why, indent=2))
+
+
 def _news_since(conversation_id: str, since: str) -> bool:
     """Whether the thread's newest message came after `since` (ISO, UTC).
     False when it cannot be read."""
@@ -654,6 +731,12 @@ def cmd_create_reply(args):
                                  "with --force"),
                 }, indent=2))
                 return
+    # The times the reply names, checked against the calendars now for the
+    # people it goes to (offer_check).
+    why = _time_refusal(args, lambda: _reply_recipients(args))
+    if why:
+        _print_time_refusal(why, "create-reply")
+        return
     # Idempotency: one reply draft per conversation. A retry after a partial
     # failure, a double dispatch, or an orphaned pre-restart run must reuse
     # the existing draft, not mint a sibling. This is CLAUDE.md rule 5a
@@ -1927,6 +2010,18 @@ def cmd_update_draft(args):
     if refusal:
         print(json.dumps(refusal))
         return
+    # The owner's own edit and the bot's dash backstop are never gated.
+    if not (_draft_capture.owner_edit() or os.environ.get(_draft_owner.BOT_REWRITE_ENV) == "1"):
+        def people():
+            if getattr(args, "to", None):
+                return _split(args.to) + _split(getattr(args, "cc", None))
+            draft = graph.get_message_full(args.message_id) or {}
+            return _addresses_of(list(draft.get("toRecipients") or []),
+                                 list(draft.get("ccRecipients") or [])) + _split(getattr(args, "cc", None))
+        why = _time_refusal(args, people)
+        if why:
+            _print_time_refusal(why, "update-draft")
+            return
     result = graph.update_draft(args.message_id, args.body, args.content_type)
     if getattr(args, "to", None) or getattr(args, "cc", None):
         graph.set_draft_recipients(
@@ -2448,6 +2543,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "comma-separated). Sending the draft closes exactly "
                         "these rows; with none named, a send closes only a "
                         "reply row on its thread.")
+    p.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                   help=OWNER_ALLOWS_HELP)
     p.set_defaults(func=cmd_create_draft)
 
     # create-reply
@@ -2475,6 +2572,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "comma-separated). Sending the draft closes exactly "
                         "these rows; with none named, a send closes only a "
                         "reply row on its thread.")
+    p.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                   help=OWNER_ALLOWS_HELP)
     p.set_defaults(func=cmd_create_reply)
 
     # create-forward (the whole thread, with a comment above it)
@@ -2504,6 +2603,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "comma-separated). Sending the draft closes exactly "
                         "these rows; with none named, a send closes only a "
                         "reply row on its thread.")
+    p.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                   help=OWNER_ALLOWS_HELP)
     p.set_defaults(func=cmd_update_draft)
 
     # delete-draft

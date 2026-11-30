@@ -10439,131 +10439,22 @@ def _run_post_draft_hook(draft_id: str, channel: str, thread_ts: str,
         log.warning(f"post-draft hook: slack post failed: {e}")
 
 
-_MONTHS = {m: i for i, m in enumerate(
-    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
-     "oct", "nov", "dec"], start=1)}
-_WEEKDAYS = {d: i for i, d in enumerate(
-    ["monday", "tuesday", "wednesday", "thursday", "friday",
-     "saturday", "sunday"])}
-_TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b", re.I)
-# "12 to 2 pm", "1:00-1:30 PM", "from 11 until 1 pm": a range, whose START
-# is the proposed time; the start borrows the end's am/pm when it has none.
-_RANGE_RE = re.compile(
-    r"\b(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?(?:m\.?)?\s*(?:-|–|—|to|until|till)\s*"
-    r"(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?\b", re.I)
-_MONTHDAY_RE = re.compile(
-    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b",
-    re.I)
-_WEEKDAY_RE = re.compile(
-    r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
-# Only the draft's own words: everything after the first quoted-history
-# divider is mail the thread already carries (Outlook rule, header block,
-# plain "From:" line, Gmail's "On ... wrote:").
-_QUOTE_SPLIT_RE = re.compile(
-    r"_{10,}"
-    r"|(?:^|\n)[ \t]*(?s:From:.{0,200}?\n[ \t]*(?:Sent|Date|To):)"
-    r"|(?:^|\n)[ \t]*From: .+?(?:\n|$)"
-    r"|(?:^|\n)[ \t]*On .{10,80} wrote:",
-    re.IGNORECASE)
-# A draft proposes times when it talks like one. A draft that merely
-# names when something happens is an announcement, not a proposal.
-_PROPOSAL_CUE_RE = re.compile(
-    r"\b(works? for (you|me|us)|would work|could work|how about|how does|how do|"
-    r"could (do|meet|talk|chat)|can (do|meet|talk|chat)|available|availability|"
-    r"free (at|on|that|then)|propose|proposing|options?|alternatives?|"
-    r"let me know which|which works|pick (one|a time)|does .{1,30} work|"
-    r"meet (at|on)|call (at|on)|hold (the |that )?time|slots?|works?|"
-    r"(could|can|would) you (do|make|meet|join|manage))\b", re.I)
+# The reader of proposed times in a draft lives in preprocessor/offer_check.py:
+# this Send card preflight and the draft gate where drafts are made
+# (graph_actions, mail_actions) read a body the same way.
+from preprocessor import offer_check as _offer_check
 
 
 def _extract_proposed_times(body: str, now: "datetime | None" = None) -> list[str]:
-    """Pull proposed meeting times out of a draft body as ISO datetimes
-    in the user's zone (user_tz). Reads only the draft's own text above any quoted
-    history, and only when that text proposes times. A clock time counts
-    when its line also carries a weekday or month+day anchor, so "I can't
-    make 10 AM tomorrow" is skipped while "Thursday Jun 25: 9:15 AM" is
-    captured. A range yields its start. A weekday alone means its next
-    occurrence: today's only while the time is less than an hour gone,
-    else next week's. Times already in the past are not proposals. `now`
-    pins the clock (tests). Fail-open: a parse miss means no warning,
-    never a block."""
-    try:
-        from preprocessor import user_tz as _user_tz
-        tz = _user_tz.zone()
-    except Exception:
-        tz = datetime.now().astimezone().tzinfo
-    own = _QUOTE_SPLIT_RE.split(body or "", maxsplit=1)[0]
-    if not _PROPOSAL_CUE_RE.search(own):
-        return []
-    now = now.astimezone(tz) if now else datetime.now(tz)
-    out: list[str] = []
-    seen: set[str] = set()
-    for line in own.splitlines():
-        rng = _RANGE_RE.search(line)
-        tm = _TIME_RE.search(line)
-        if not rng and not tm:
-            continue
-        md = _MONTHDAY_RE.search(line)
-        wd = _WEEKDAY_RE.search(line)
-        if not md and not wd:
-            continue  # no date anchor -> not a dated proposal
-        if rng:
-            h, mnt = int(rng.group(1)), int(rng.group(2) or 0)
-            mer = (rng.group(3) or "").lower()
-            end_h, end_mer = int(rng.group(4)), rng.group(6).lower()
-            if not mer:
-                mer = end_mer if (h <= end_h or h == 12) else ("a" if end_mer == "p" else "p")
-        else:
-            h, mnt, mer = int(tm.group(1)), int(tm.group(2) or 0), tm.group(3).lower()
-        if h > 12 or mnt > 59:
-            continue
-        hour = h % 12 + (12 if mer == "p" else 0)
-        if md:
-            month = _MONTHS[md.group(1).lower()[:3]]
-            day = int(md.group(2))
-            year = now.year
-            try:
-                dt = datetime(year, month, day, hour, mnt, tzinfo=tz)
-            except ValueError:
-                continue
-            if (dt - now).days < -30:        # date already well past -> next year
-                dt = dt.replace(year=year + 1)
-        else:                                 # weekday-only -> next occurrence
-            target = _WEEKDAYS[wd.group(1).lower()]
-            ahead = (target - now.weekday()) % 7
-            dt = (now + timedelta(days=ahead)).replace(
-                hour=hour, minute=mnt, second=0, microsecond=0)
-            if dt < now - timedelta(hours=1):
-                dt += timedelta(days=7)
-        if dt < now - timedelta(hours=1):
-            continue  # a time that has passed is a reference, not a proposal
-        iso = dt.isoformat()
-        if iso in seen:
-            continue
-        seen.add(iso)
-        out.append(iso)
-        if len(out) >= 6:
-            break
-    return out
+    """The times a draft proposes, as ISO datetimes in the user's zone
+    (offer_check.proposed_times). Fail-open: a parse miss means no warning."""
+    return _offer_check.proposed_times(body, now)
 
 
 def _proposed_duration_minutes(body: str) -> int:
-    """The meeting length a draft states with a range ("9-10 AM",
-    "1:00-1:30 PM"): the first range in its own text, else 30."""
-    own = _QUOTE_SPLIT_RE.split(body or "", maxsplit=1)[0]
-    for m in _RANGE_RE.finditer(own):
-        h, mnt = int(m.group(1)), int(m.group(2) or 0)
-        end_h, end_m, end_mer = int(m.group(4)), int(m.group(5) or 0), m.group(6).lower()
-        mer = (m.group(3) or "").lower()
-        if not mer:
-            mer = end_mer if (h <= end_h or h == 12) else ("a" if end_mer == "p" else "p")
-        if h > 12 or end_h > 12:
-            continue
-        start = (h % 12 + (12 if mer == "p" else 0)) * 60 + mnt
-        end = (end_h % 12 + (12 if end_mer == "p" else 0)) * 60 + end_m
-        if 0 < end - start <= 8 * 60:
-            return end - start
-    return 30
+    """The meeting length a draft states with a range, else 30
+    (offer_check.duration_minutes)."""
+    return _offer_check.duration_minutes(body)
 
 
 def _scheduling_preflight(body: str, recipients: str = "") -> str:

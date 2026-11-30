@@ -132,7 +132,12 @@ shows the recipients, the subject, the files on the draft and the body.
 When the body proposes meeting times, a preflight line checks each one
 against the user's calendars (`validate-draft`) and the internal recipients'
 own (`check-attendees`), for the length the draft states; a calendar
-invite's Create card carries the same invitee check. It has five
+invite's Create card carries the same invitee check. Before the card, the
+draft gate on times (`offer_check.refusal`, run by `graph_actions` and
+`mail_actions` where the draft is made) refuses a draft to anyone outside
+the institution that names a time a `p0` or `p1` meeting, or one the owner
+set up, holds now (`scheduling_engine.RequestGuard`), unless the lane
+passes the owner's words as `--owner-allows`. It has five
 buttons: Send (mints the token and sends), Edit (opens the body in
 a modal; Save runs `update-draft` and redraws the draft's live block, the
 one the registry names, so the reviewed text is the sent text; a draft
@@ -240,9 +245,11 @@ offer went to several people or not to the one who answered, the reply
 hedges, the reply took a window longer than the meeting, no length is
 known, the time has passed. `queue_scheduling` registers the request
 (an acceptance whose message a needs-response row already holds still
-goes on, once, with that row), runs `validate-draft` on the slot (a
-conflict is noted, not fatal; an event at that time that is this
-meeting stops it), sets the row's `last_action`, logs the acceptance in
+goes on, once, with that row), runs `validate-draft` on the slot with
+the invitees as its recipients (a conflict is noted, not fatal; an event
+at that time that is this meeting stops it, and so does a meeting an
+invitee from outside the institution may not take), sets the row's
+`last_action`, logs the acceptance in
 the owner store (`sched-acceptances.jsonl`) and queues the item with its
 `staged_event`. The bot's proactive tick posts the thread's line and the
 Create card through the same `_post_staged_action` every staged event
@@ -3594,7 +3601,7 @@ Files that participate in prompt construction and action execution:
 | `skills/*.md` | Task-specific instructions loaded by keyword match |
 | `preprocessor/graph_actions.py` | Outlook CLI with confirmation-token gating; HTML body stripping for get-message and get-conversation (which reads a whole thread in one GET on conversationId, quoted history stripped); `--repeat*` flags on create-event, validated before the token is consumed |
 | `preprocessor/graph_client.py` | MSAL auth + Graph API library (defense-in-depth token validation); the sign-in's loopback listener takes only the redirect with the flow's state, on 127.0.0.1 and ::1; the published app's scopes, redirect and method come only from the private secrets.env; search_messages uses single-page fetch (not graph_get_all); `parse_repeat_days`/`build_recurrence` for series; `showAs: busy` on created events |
-| `preprocessor/scheduling_engine.py` | Calendar math: five subcommands (`propose-meeting`, `validate-draft`, `check-attendees`, `log-decision`, `review-patterns`) plus `reschedule-brief`; `--ignore-event <id>` treats one of the user's own events as free for a call; an open proposal returns separate windows while offered times and a poll reply (`ENUMERATE_FROM` options) keep every quarter-hour start; an attendee's `timezone` (and `hours`) becomes stated availability of their working hours on the user's clock; `[note]` marker drops informational events from busy intervals; `_is_movable_block` treats only exactly-one-attendee events as offerable 1:1s; all-day events classified and reported as `all_day_events` for LLM judgment ([SCHEDULING.md](SCHEDULING.md)) |
+| `preprocessor/scheduling_engine.py` | Calendar math: five subcommands (`propose-meeting`, `validate-draft`, `check-attendees`, `log-decision`, `review-patterns`) plus `reschedule-brief`; `--ignore-event <id>` treats one of the user's own events as free for a call; an open proposal returns separate windows while offered times and a poll reply (`ENUMERATE_FROM` options) keep every quarter-hour start; an attendee's `timezone` (and `hours`) becomes stated availability of their working hours on the user's clock; `[note]` marker drops informational events from busy intervals; `_is_movable_block` treats only exactly-one-attendee events as offerable 1:1s; `RequestGuard` keeps a request from outside the institution (decided from the addresses) off every `p0` or `p1` meeting and every meeting the owner set up (no conditional option, no `--ignore-event`, `validate-draft --recipients` lists `blocked_for_requester`) unless `--owner-allows` carries his words; all-day events classified and reported as `all_day_events` for LLM judgment ([SCHEDULING.md](SCHEDULING.md)) |
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
@@ -3633,6 +3640,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
+| `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight) and `offered_times` (the lines that offer or confirm a time); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft to anyone outside the institution naming a time `validate-draft` blocks for its recipients is refused (status `refused`, with the time, the meeting and what to do) unless `--owner-allows` carries the owner's words; a draft only to people inside is never checked; fails open |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |

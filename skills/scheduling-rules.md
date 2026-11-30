@@ -169,9 +169,11 @@ Two more marker classes appear on calendars and both are normal:
   the raw event.
   - `p0 [auto]`: blocks, never offered away (lectures, group and
     department meetings, a 1:1 with someone outside the institution, a visit).
-  - `p1 [auto]`: blocks, but the relaxation pass may offer it as a
-    "requires moving X" option (a 1:1 inside the institution); an overbook candidate
-    that needs the user's approval (`/home/ea-bot/ea-system/skills/fill-poll.md`).
+  - `p1 [auto]`: blocks, but for a request from inside the institution the
+    relaxation pass may offer it as a "requires moving X" option (a 1:1 inside
+    the institution); an overbook candidate that needs the user's approval
+    (`/home/ea-bot/ea-system/skills/fill-poll.md`). Never for a request from
+    outside (below).
   - `p2 [auto]`: does not block; a mild penalty (an invite the user has not
     accepted). An option on top of one carries the note "Overlaps X (...,
     p2 on EA-Managed)"; say so when you propose it.
@@ -635,6 +637,28 @@ or "I can skip Y to make this work":
   your 1:1 with Jordan").
 
 NEVER silently ignore a conflict or silently move a meeting.
+
+### A request from someone outside the institution
+
+The user's rule, held in code: someone outside the institution never gets
+the time of a `p0` or `p1` meeting, or of a meeting the user set up, unless
+the user says so for that request. The solver decides who is outside from
+the attendees' addresses. For such a request `propose-meeting` offers no
+time over those meetings, not even as a conditional option, and refuses an
+`--ignore-event` on one (`ignore_refused`); `not_offered` names what it kept
+back. A time offered on the thread before gets the same check when it is
+named again: a hold that still stands keeps the slot (re-offer it with
+`--ignore-event <hold id>`), a slot another meeting took is gone.
+
+The draft verbs check every time a draft names for its recipients (the
+draft gate). A draft to someone outside that names a taken time is not
+made: the answer is `"status": "refused"` with the time, the meeting and
+what to do. Then run `propose-meeting` and offer its times, or tell the
+user the time is taken. When he says in this conversation that this person
+may have that time ("give Pat my Thursday 9:00, I will move Lee"), pass his
+words: `--owner-allows "<his words>"` on `propose-meeting`, `validate-draft`,
+`mail_actions.py create-reply` / `create-draft` / `update-draft` and
+`email_writer.py write`. Never write that flag with your own words.
 
 ## Decision history (`log-decision` / `review-patterns`)
 

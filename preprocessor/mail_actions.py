@@ -175,6 +175,43 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
                                               else None))
 
 
+OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
+                     "draft to name a time a p0 or p1 meeting or one he set up holds, for "
+                     "someone outside the institution. Never your own words.")
+
+
+def _gmail_time_refusal(args, acct: str, body: str) -> dict | None:
+    """The draft gate on times (offer_check) for a Gmail draft verb, the one
+    graph_actions holds on Outlook. The owner's own edit and the bot's dash
+    backstop are never gated."""
+    import offer_check
+    import draft_capture
+    import draft_owner
+    if (getattr(args, "owner_allows", "") or not offer_check.offered_times(body)
+            or draft_capture.owner_edit() or os.environ.get(draft_owner.BOT_REWRITE_ENV) == "1"):
+        return None
+    try:
+        if args.command == "create-reply" and not args.to:
+            orig = getattr(args, "_answered", None) or {}
+            people = _addrs(orig.get("from"), orig.get("reply_to"))
+            if not args.sender_only:
+                people += _addrs(orig.get("to"), orig.get("cc"))
+        elif args.command == "update-draft" and not args.to:
+            import gmail_client
+            d = gmail_client.get_draft(acct, args.draft_id) or {}
+            people = _addrs(d.get("to"), d.get("cc"))
+        else:
+            people = _addrs(args.to)
+        people += _addrs(getattr(args, "cc", None))
+        why = offer_check.refusal(body, [a for a in people if a.lower() != acct.lower()])
+    except Exception as e:
+        print(f"Warning: the times in the draft were not checked: {e}", file=sys.stderr)
+        return None
+    if why:
+        why.update(provider="gmail", account=acct)
+    return why
+
+
 def _gmail_reply_cc(acct: str, orig: dict, extra: str) -> str:
     """The Cc of a Gmail reply-all: the answered message's To and Cc and the
     caller's --cc, less the account itself and the sender (who gets the To
@@ -302,6 +339,8 @@ def _provider_argv(args, acct: str | None) -> tuple[list[str], str]:
         argv += ["--message-id" if outlook else "--draft-id", args.draft_id]
     if outlook and getattr(args, "content_type", None):
         argv += ["--content-type", args.content_type]
+    if outlook and getattr(args, "owner_allows", ""):
+        argv.append(f"--owner-allows={args.owner_allows}")
     return argv, ""
 
 
@@ -403,6 +442,11 @@ def cmd_delegated(args) -> int:
                              "with --force"),
                 "provider": "gmail", "account": acct,
             }, indent=2))
+            return 0
+    if args.provider == "gmail" and args.command in ("create-draft", "create-reply", "update-draft"):
+        why = _gmail_time_refusal(args, acct, body)
+        if why:
+            print(json.dumps(why, indent=2))
             return 0
     pargv, err = _provider_argv(args, acct)
     if err:
@@ -685,6 +729,8 @@ def build_parser() -> argparse.ArgumentParser:
                                "Never to answer a conversation: that is create-reply.")
     p_cdraft.add_argument("--ledger-id", action="append", default=[], dest="ledger_id",
                           help="A ledger row this draft delivers (repeat for more)")
+    p_cdraft.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                        help=OWNER_ALLOWS_HELP)
     p_cdraft.set_defaults(func=cmd_delegated)
 
     p_crep = sub.add_parser("create-reply", allow_abbrev=False,
@@ -714,6 +760,8 @@ def build_parser() -> argparse.ArgumentParser:
                         dest="content_type", help="Outlook only")
     p_crep.add_argument("--ledger-id", action="append", default=[], dest="ledger_id",
                         help="A ledger row this draft delivers (repeat for more)")
+    p_crep.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                        help=OWNER_ALLOWS_HELP)
     p_crep.set_defaults(func=cmd_delegated)
 
     p_udraft = sub.add_parser("update-draft", allow_abbrev=False,
@@ -736,6 +784,8 @@ def build_parser() -> argparse.ArgumentParser:
                           dest="content_type", help="Outlook only")
     p_udraft.add_argument("--ledger-id", action="append", default=[], dest="ledger_id",
                           help="A ledger row this draft delivers (repeat for more)")
+    p_udraft.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
+                        help=OWNER_ALLOWS_HELP)
     p_udraft.set_defaults(func=cmd_delegated)
 
     p_ddraft = sub.add_parser("delete-draft", allow_abbrev=False, help="Delete a draft")
