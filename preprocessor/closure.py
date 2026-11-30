@@ -87,7 +87,7 @@ DEMOTED = "demoted"
 # dashboard, a standing rule they wrote that says such mail is no work.
 USER_SIGNALS = frozenset({
     "user_stated", "user_confirmed", "user_dashboard", "user_handled",
-    "user_sent_myself", "user_feedback", "user_rule",
+    "user_sent_myself", "user_feedback", "user_rule", "user_declined",
 })
 # The EA's own action named this row and the user approved it: a sent draft
 # (`--ledger-id`), a created event, a scheduled send that went out.
@@ -102,8 +102,10 @@ REPLY_SIGNALS = frozenset({
 # detector row, the one row whose whole content is that mail.
 ARCHIVE_SIGNALS = frozenset({"user_archived"})
 # Bookkeeping that loses no obligation: a duplicate folded into a row that
-# stays open, a detector sibling answered by the same evidence.
-STRUCTURAL_SIGNALS = frozenset({"duplicate_of", "detector_sibling"})
+# stays open, a detector sibling answered by the same evidence, and an
+# item that follows its parts (ledger.roll_up: every part done, every part
+# declined, no part left). Never the owner's word, never learned from.
+STRUCTURAL_SIGNALS = frozenset({"duplicate_of", "detector_sibling"}) | _ledger.ROLLUP_SIGNALS
 # A rule the owner turned on in the install's settings, applied by code
 # that runs as the owner: the admissions filter moved an applicant's mail
 # to its folder, and such mail is no work. Only an owner process names it.
@@ -208,6 +210,10 @@ def tier(signal: str, entry: dict) -> str:
         # settle() refuses every other signal before it gets here
         # (cases.signal_allowed).
         return DECISIVE if cases.signal_allowed(signal, entry) else PROPOSAL
+    if _ledger.is_item(entry):
+        # An item takes no evidence: the owner's word on the whole of it,
+        # and its parts' roll-up, close it (settle's item branch).
+        return DECISIVE if signal in USER_SIGNALS or signal in _ledger.ROLLUP_SIGNALS else PROPOSAL
     if signal in USER_SIGNALS or signal in STRUCTURAL_SIGNALS or signal in RULE_SIGNALS:
         return DECISIVE
     if _ledger.is_waiting(entry):
@@ -377,9 +383,10 @@ def _veto(meta: dict, signal: str, at: str) -> None:
 
 # Signals whose evidence answers the row's whole thread up to that moment,
 # so the detector rows of earlier mail on it close too: the user's word, a
-# reply in the thread itself. A duplicate, an archive of one mail, a linked
-# send from another thread or a scheduled send answer only their row.
-SWEEP_SIGNALS = USER_SIGNALS | REPLY_SIGNALS | {"user_confirmed"}
+# reply in the thread itself. A decline, a duplicate, an archive of one
+# mail, a linked send from another thread or a scheduled send answer only
+# their row.
+SWEEP_SIGNALS = (USER_SIGNALS - {"user_declined"}) | REPLY_SIGNALS | {"user_confirmed"}
 
 
 def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
@@ -490,6 +497,11 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     entry = _ledger._row_to_dict(row)
     if not cases.signal_allowed(signal, entry, note=note):
         return {"action": "skipped", "why": cases.refusal(entry)}
+    if _ledger.is_item(entry) and not cases.is_case_row(entry):
+        return _settle_item(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
+                            evidence_ts=evidence_ts, why=why)
+    if signal in _ledger.ROLLUP_SIGNALS:
+        return {"action": "skipped", "why": "only an item closes when its parts do"}
     if (signal not in USER_SIGNALS and not is_plugin_row(entry)
             and vetoed(entry, signal, evidence_ts)):
         return {"action": "vetoed", "why": f"the user kept this row open against {signal}"}
@@ -513,11 +525,59 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
                    evidence=evidence, evidence_ts=evidence_ts, _row=row)
 
 
+def _open_parts(conn, item_id: str) -> list:
+    return [r for r in _ledger._part_rows(conn, item_id) if r["status"] in _ledger.OPEN_STATUSES]
+
+
+def _settle_item(conn, row, *, signal: str, actor: str, note: str, evidence, evidence_ts: str,
+                 why: str) -> dict:
+    """settle for an item (type `item`) that is no work case's: it takes
+    no evidence. Its parts' roll-up closes it (ledger.ROLLUP_SIGNALS, once
+    no part is open). The owner's word on the whole item (a user signal)
+    closes every open part first, each through settle with the same signal
+    and evidence that names the item (`with_item`), then the item; roll-up
+    stands aside for it meanwhile. Anything else is refused."""
+    item_id = row["id"]
+    if signal in _ledger.ROLLUP_SIGNALS:
+        if _open_parts(conn, item_id):
+            return {"action": "skipped", "why": "a part is still open"}
+        ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
+                         evidence_ts=evidence_ts, tier_=DECISIVE, sweep=False)
+        if not ids:
+            return already_closed(conn, item_id)
+        return {"action": "closed", "tier": DECISIVE, "signal": signal, "ids": ids}
+    if signal not in USER_SIGNALS:
+        return {"action": "skipped", "why": _ledger.ITEM_REFUSAL}
+    closed: list[str] = []
+    with _ledger.holding_roll_up(item_id):
+        for part in _open_parts(conn, item_id):
+            ev = dict(evidence) if isinstance(evidence, dict) else (
+                {"evidence": evidence} if evidence not in (None, "") else {})
+            ev["with_item"] = item_id
+            res = settle(conn, part["id"], signal=signal, actor=actor, note=note, evidence=ev,
+                         evidence_ts=evidence_ts, why=why)
+            if res.get("action") == "closed":
+                closed += [i for i in res.get("ids") or [] if i not in closed]
+        left = [r["id"] for r in _open_parts(conn, item_id)]
+        if left:
+            return {"action": "skipped", "why": f"a part stayed open: {', '.join(left[:5])}",
+                    "ids": closed}
+        conn.row_factory = sqlite3.Row
+        fresh = conn.execute("SELECT * FROM ledger WHERE id = ?", (item_id,)).fetchone()
+        ids = _close_row(conn, fresh, signal=signal, actor=actor, note=note, evidence=evidence,
+                         evidence_ts=evidence_ts, tier_=DECISIVE, sweep=False)
+    if not ids:
+        return already_closed(conn, item_id)
+    return {"action": "closed", "tier": DECISIVE, "signal": signal, "ids": ids + closed,
+            "parts": closed}
+
+
 # A model's proposal that a row repeats another (ledger_reconcile, or a
 # model lane's `close --duplicate-of` that cannot close at once, signal
 # `llm:<lane>-duplicate`); its evidence names the other row (`of`), and
 # older ones say it in the why.
-DUPLICATE_PROPOSALS = frozenset({"llm:reconcile-duplicate"})
+# cases.REPEAT_SIGNAL: a later request on a case code could not place.
+DUPLICATE_PROPOSALS = frozenset({"llm:reconcile-duplicate", "case_repeat"})
 _DUPLICATE_WHY = re.compile(r"^duplicate of (\S+?):")
 _DUE_LABEL = re.compile(r"^Due \d{4}-\d{2}-\d{2}:")
 
@@ -623,6 +683,8 @@ def propose_or_promote(conn: sqlite3.Connection, entry_id: str, *, signal: str, 
         entry = _ledger._row_to_dict(row)
         if not cases.signal_allowed(signal, entry, note=note):
             return {"action": "skipped", "why": cases.refusal(entry)}
+        if _ledger.is_item(entry) and not cases.is_case_row(entry):
+            return {"action": "skipped", "why": _ledger.ITEM_REFUSAL}
         if (not vetoed(entry, signal, evidence_ts)
                 and hill_move(signal, entry, actor, PROPOSAL) == PROMOTED):
             ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
@@ -649,6 +711,10 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     entry = _ledger._row_to_dict(row)
     if not cases.signal_allowed(signal, entry, note=note):
         return {"action": "skipped", "why": cases.refusal(entry)}
+    if _ledger.is_item(entry) and not cases.is_case_row(entry) and not _claimed(evidence):
+        # An item takes no evidence; a model lane's claim of the owner's
+        # words on the whole item is his word, proposed until it is found.
+        return {"action": "skipped", "why": _ledger.ITEM_REFUSAL}
     if not is_plugin_row(entry) and vetoed(entry, signal, evidence_ts):
         return {"action": "vetoed", "why": f"the user kept this row open against {signal}"}
     meta = _meta(row)
@@ -669,14 +735,28 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     return {"action": "proposed", "tier": PROPOSAL, "signal": signal, "ids": [row["id"]]}
 
 
+def _claimed(evidence) -> bool:
+    """The evidence of a claim (claim()): the owner's words or his rule."""
+    return isinstance(evidence, dict) and "claim" in evidence and bool(
+        evidence.get("quote") or evidence.get("rule"))
+
+
 def confirm(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> dict:
-    """The user agreed the row is done: close it on their word."""
+    """The user agreed the row is done: close it on their word (on an item
+    that is no work case's, every open part first: _settle_item)."""
     conn.row_factory = sqlite3.Row
     row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
     if row is None or row["status"] not in _ledger.OPEN_STATUSES:
         return {"action": "skipped", "why": "not an open row"}
     prop = _meta(row).get("close_proposal") or {}
     why = prop.get("why") or "looked done"
+    entry = _ledger._row_to_dict(row)
+    if _ledger.is_item(entry) and not cases.is_case_row(entry):
+        record_event(conn, entry_id, "confirm", tier=DECISIVE, signal=prop.get("signal") or "",
+                     actor=actor, evidence=prop.get("evidence"), note=why)
+        return _settle_item(conn, row, signal="user_confirmed", actor=actor,
+                            note=f"Confirmed done in chat: {why}"[:600],
+                            evidence={"proposal": prop}, evidence_ts="", why=why)
     # The confirm event goes with the close, just before it: no confirm is
     # counted for a row another process closed in the meantime.
     ids = _close_row(conn, row, signal="user_confirmed", actor=actor,
@@ -1030,24 +1110,27 @@ def infer_signal(note: str) -> str:
 
 
 def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | None = None,
-                note: str = "", demote: bool = True) -> dict:
+                note: str = "", demote: bool = True, signal: str = "") -> dict:
     """A closed row is open again: the evidence that closed it was wrong.
     Records the event (its note: `note`, else the closing line) and vetoes
     the closing signal, and any other evidence no newer than now, for this
     row. A close at once (decisive or promoted) that the user reopens moves
     its signal back to proposing at once (closure_policy.demote_now), unless
     `demote` is False (a migration's reopen, no verdict on the signal); the
-    nightly run keeps the numbers. Returns the metadata to write (the
-    caller owns the row update: ledger.patch)."""
+    nightly run keeps the numbers. `signal` names the reopen's own signal
+    in its event (roll-up's part_reopened) in place of the closing one.
+    Returns the metadata to write (the caller owns the row update:
+    ledger.patch)."""
     meta = dict(meta if meta is not None else _meta(row))
     closed_by = meta.get("closed_by") if isinstance(meta.get("closed_by"), dict) else {}
+    own_signal = signal
     signal = closed_by.get("signal") or infer_signal(row["last_action"] or "")
     now = _now()
     if signal and signal not in USER_SIGNALS:
         _veto(meta, signal, now)
     _veto(meta, KEPT_OPEN, now)
     meta["reopened_at"] = now
-    record_event(conn, row["id"], "reopen", signal=signal, actor=actor,
+    record_event(conn, row["id"], "reopen", signal=own_signal or signal, actor=actor,
                  evidence={"closed_by": closed_by}, note=(note or row["last_action"] or "")[:400],
                  ts=now)
     how = closed_by.get("tier") or ""
@@ -1151,7 +1234,9 @@ def report(conn: sqlite3.Connection, since: str = "") -> dict:
                 slot(sig)["promoted"] += 1
             last_close[eid] = sig
         elif k in ("reopen", "renew") and eid in last_close:
-            key = "renewed" if is_renewal(k, e["actor"]) else "reopened"
+            # An item its part reopened (roll-up) is no false close.
+            key = "renewed" if (is_renewal(k, e["actor"])
+                                or e["signal"] == _ledger.PART_REOPENED) else "reopened"
             slot(last_close.pop(eid))[key] += 1
         elif k == "propose":
             slot(sig)["proposed"] += 1

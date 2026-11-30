@@ -2,8 +2,9 @@
 """Items and their parts as today's data implies them, in shadow
 (docs/ARCHITECTURE.md, "Parts inside one item: the tree in shadow").
 
-Owner-side and read-only. It changes no row, no schema and nothing the
-owner sees, and writes nothing but its own log. The design gives an item
+Owner-side. Read-only but for the owner's backfill and unbackfill (the
+end of this docstring): it changes no row otherwise, no schema and nothing
+the owner sees, and writes nothing but its own log. The design gives an item
 parts, one level deep (issue #381); before any of it is built, this module
 derives the tree a backfill would make from what exists today, and counts
 what the placement rules would do with each row that stands alone.
@@ -98,6 +99,15 @@ a sha1) and counts. Never a title, a name or a line of text.
 
     item_tree.py report --days N [--json]   lines by code and by rule
     item_tree.py plan [--json]              the backfill's census, counts only
+    item_tree.py backfill --dry-run         what the backfill would write (counts,
+                                            hashed ids), read-only
+    item_tree.py backfill --cases-only      the owner's step: work cases onto rows
+    item_tree.py verify                     check it (exit 1 on a failing check)
+    item_tree.py unbackfill                 the way back
+    item_tree.py metrics --days N           structure writes and corrections
+
+The backfill (below, "the backfill") is the one part of this module that
+writes; everything else reads.
 """
 from __future__ import annotations
 
@@ -223,8 +233,8 @@ def derive(snap: _reg.Snap) -> Tree:
     case_ids: set = set()
     for case in sorted(snap.cases or [], key=lambda c: str(c.get("id"))):
         cid = str(case.get("id") or "")
-        if not cid:
-            continue
+        if not cid or str(case.get("status") or "") == "merged":
+            continue    # a merged case's parts are the case it joined
         case_ids.add(cid)
         req = str(case.get("case_ledger_id") or "")
         ref, made = (req, "request_row") if req else (f"case:{cid}", "case_id")
@@ -1125,7 +1135,7 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
         cur.row_factory = sqlite3.Row
         rows = {}
         for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed') AND "
-                             + _led.CORE_ROW_SQL):
+                             + _led.CORE_ROW_SQL + " AND NOT " + _led.MADE_ITEM_SQL):
             d = _led._row_to_dict(r)
             rows[str(d["id"])] = d
         if cases is None:
@@ -1219,6 +1229,352 @@ def parts_line(c: dict) -> str:
             f"rows under an item: {c.get('parts', 0)}{broken}; items: {c.get('items', 0)}")
 
 
+# ── the backfill: work cases onto rows (the owner's step) ───────────
+# backfill makes each work case's rows mirror it (case_tree.sync: the
+# request row promoted to be the case's item, or an item made with the
+# case's id, and each part's row put under it), one transaction per case,
+# idempotent and resumable, and turns dual-write on so the rows follow the
+# store from then on. Rows that share a mail thread are not made into
+# items here: their one line with its parts inside changes what Home, the
+# briefing and the reply queue show, which is the step that moves those
+# surfaces (the parts design's B3). unbackfill turns dual-write off and
+# puts every row back as it was, reading the events: each part's item
+# before its first attach, each promoted row's type before its promotion;
+# a made item is removed. verify checks the result against the store and
+# the readers.
+
+def _hashes(ids) -> list[str]:
+    return sorted(hashed(f"row:{i}") for i in ids)
+
+
+def _ct():
+    try:
+        from . import case_tree as mod
+    except ImportError:
+        import case_tree as mod
+    return mod
+
+
+def _cases_mod():
+    try:
+        from . import cases as mod
+    except ImportError:
+        import cases as mod
+    return mod
+
+
+def _case_ids(conn) -> list[str]:
+    try:
+        return [str(r[0]) for r in conn.execute("SELECT id FROM cases ORDER BY id")]
+    except sqlite3.OperationalError:
+        return []   # no case store yet
+
+
+def _thread_items(conn) -> int:
+    """The shared threads a later step makes into items (counts only)."""
+    try:
+        return int(plan(conn=conn)["items"].get("thread", 0))
+    except Exception:
+        return 0
+
+
+def backfill(*, dry_run: bool = False, conn=None) -> dict:
+    """Mirror every work case onto rows (case_tree.sync per case, its own
+    transaction), and turn dual-write on first. With `dry_run`, read-only:
+    what it would write. Counts and hashed ids only: {"cases", "ops": {op:
+    n}, "keys": {op: [hashed]}, "problems": [{"why", "key"}], "threads_left",
+    "dry_run"}."""
+    ct = _ct()
+    own = conn is None
+    if own:
+        conn = (_led.guarded_connect(_led.DB_PATH, read_only=True) if dry_run
+                else _cases_mod().connect())
+    try:
+        ops: Counter = Counter()
+        keys: dict = defaultdict(set)
+        problems: list = []
+        ids = _case_ids(conn)
+        if not dry_run:
+            if conn.in_transaction:
+                conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            ct.set_tree(conn, True)
+            conn.commit()
+        for cid in ids:
+            w = ct.want(conn, cid)
+            if w is None:
+                continue
+            for o in ct.steps(conn, w):
+                ops[o["op"]] += 1
+                keys[o["op"]].add(o["row"])
+                if o["op"] == "problem":
+                    problems.append({"why": o["why"], "key": hashed(f"row:{o['row']}")})
+            if not dry_run:
+                got = ct.sync(conn, cid, actor=ct.BACKFILL_ACTOR, verb="backfill", force=True)
+                if got.get("error"):
+                    problems.append({"why": got["error"], "key": hashed(f"case:{cid}")})
+        return {"cases": len(ids), "ops": dict(sorted(ops.items())),
+                "keys": {op: _hashes(v) for op, v in sorted(keys.items())},
+                "problems": problems, "threads_left": _thread_items(conn), "dry_run": bool(dry_run)}
+    finally:
+        if own:
+            conn.close()
+
+
+def _first_parent(conn, row_id: str):
+    """The item a row was under before code first attached it (its first
+    event that moved parent_id: [old, new]); None when it had none."""
+    for (ev,) in conn.execute("SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind IN "
+                              "('add', 'update') ORDER BY seq", (row_id,)).fetchall():
+        try:
+            ch = (json.loads(ev or "{}") or {}).get("changed") or {}
+        except (ValueError, AttributeError):
+            continue
+        pair = ch.get("parent_id") if isinstance(ch, dict) else None
+        if isinstance(pair, list) and len(pair) == 2:
+            return pair[0]
+    return None
+
+
+def unbackfill(*, conn=None) -> dict:
+    """The way back: dual-write off, then per work case item (its own
+    transaction) each part back under the item it had before (none, for
+    every part the backfill attached) with its `part` key gone, and the
+    item itself retired: a promoted row gets the type it had and loses
+    `work`; a made item is removed. Idempotent. {"items", "parts",
+    "demoted", "unmade", "problems"}."""
+    ct = _ct()
+    own = conn is None
+    conn = conn or _cases_mod().connect()
+    out = {"items": 0, "parts": 0, "demoted": 0, "unmade": 0, "problems": []}
+    try:
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        ct.set_tree(conn, False)
+        conn.commit()
+        cur = conn.cursor()
+        cur.row_factory = sqlite3.Row
+        items = cur.execute(
+            "SELECT * FROM ledger WHERE type = ? AND (CASE WHEN json_valid(metadata) THEN "
+            "json_extract(metadata, '$.work.case_id') END) IS NOT NULL ORDER BY id", (_led.ITEM,)).fetchall()
+        case_items = {r["id"] for r in items}
+        for item in items:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for part in _led._part_rows(conn, item["id"]):
+                    was = _first_parent(conn, part["id"])
+                    back = was if was and was not in case_items and _led.is_item(
+                        _led._sql_row(conn, str(was))) else _led.DROP
+                    _led.patch(part["id"], meta={"part": _led.DROP}, actor=ct.BACKFILL_ACTOR,
+                               verb="unbackfill", what="taken_out", touch=False, parent_id=back, conn=conn)
+                    out["parts"] += 1
+                fresh = _led._sql_row(conn, item["id"])
+                out[ct.retire(conn, fresh, actor=ct.BACKFILL_ACTOR, verb="unbackfill")] += 1
+                out["items"] += 1
+                conn.commit()
+            except Exception as e:
+                conn.rollback()
+                out["problems"].append({"why": f"{type(e).__name__}: {str(e)[:160]}",
+                                        "key": hashed(f"row:{item['id']}")})
+        return out
+    finally:
+        if own:
+            conn.close()
+
+
+def verify(*, conn=None) -> dict:
+    """Check the backfill read-only: every case's item and parts as the
+    store implies them (case_tree.steps has nothing left to do), no part
+    whose item is missing or no item, no item a case does not want, the
+    census of `plan` equal to the database's (parts_state), no new
+    split or join against the registry for a case, no case whose own row a
+    later request took over (cases.taken_over; `cases.py
+    repair-request-rows` mends it), and the readers' pins:
+    no made item in the open rows the readers list (get_open_entries), in
+    the closed rows Home lists or in the recently closed; every promoted
+    row read as the type it had; every case item a case row to the close
+    policy, the reply queue and the registry. {"ok", "checks": {name: n
+    failing}, "keys": {name: [hashed]}, "census": {...}}."""
+    ct = _ct()
+    own = conn is None
+    conn = conn or _led.guarded_connect(_led.DB_PATH, read_only=True)
+    bad: dict = defaultdict(set)
+    try:
+        cur = conn.cursor()
+        cur.row_factory = sqlite3.Row
+        want_parts, want_items = 0, set()
+        for cid in _case_ids(conn):
+            w = ct.want(conn, cid)
+            if w is None:
+                continue
+            if w.item:
+                want_items.add(w.item)
+                want_parts += len(w.parts)
+            for o in ct.steps(conn, w):
+                name = {"make": "case_without_item", "promote": "case_without_item",
+                        "attach": "part_not_attached", "take_out": "part_of_no_case",
+                        "retire": "item_of_no_case", "problem": "problem"}.get(o["op"], "out_of_step")
+                if o["op"] in ("make", "promote") and w.status != "open":
+                    name = "closed_case_without_item"
+                bad[name].add(o["row"])
+        st = _led.parts_state(conn, count=True)
+        if st.get("broken"):
+            for r in cur.execute("SELECT p.id FROM ledger p LEFT JOIN ledger i ON i.id = p.parent_id "
+                                 "WHERE p.parent_id IS NOT NULL AND (i.id IS NULL OR i.type IS NOT 'item')"):
+                bad["parent_not_item"].add(r["id"])
+        items = {r["id"]: r for r in cur.execute("SELECT * FROM ledger WHERE type = ?", (_led.ITEM,))}
+        for iid, r in items.items():
+            d = _led._row_to_dict(r)
+            if iid in want_items and not _cases_mod().is_case_row(d):
+                bad["case_item_not_case_row"].add(iid)
+            if _led.work_of(r).get("made") == _led.PROMOTED and d.get("type") == _led.ITEM:
+                bad["promoted_reads_as_item"].add(iid)
+        closure = _led._closure_mod()
+        for iid in want_items & set(items):
+            d = _led._row_to_dict(items[iid])
+            if _led.reply_owed(d) or closure.tier("user_replied_outlook", d) != closure.PROPOSAL:
+                bad["case_item_reads_new"].add(iid)
+        made = {i for i, r in items.items() if _led.made_item(r)}
+        listed = {str(r.get("id")) for r in _led.get_open_entries(include_plugins=True)}
+        bad["made_item_listed"] |= made & listed
+        bad["made_item_closed_listed"] |= made & {str(r["id"]) for r in _led.get_recently_closed(
+            days=3650)}
+        census = plan(conn=conn)
+        if census["parts_column"].get("parts") != want_parts:
+            bad["census_parts"].add(f"{census['parts_column'].get('parts')}!={want_parts}")
+        case_items_planned = census["items"]["request_row"] + census["items"]["case_id"]
+        if case_items_planned != len(want_items):
+            bad["census_items"].add(f"{case_items_planned}!={len(want_items)}")
+        snap_rows = {}
+        for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed') AND "
+                             + _led.CORE_ROW_SQL + " AND NOT " + _led.MADE_ITEM_SQL):
+            snap_rows[str(r["id"])] = _led._row_to_dict(r)
+        cases = _cs().load_cases(conn, open_only=False)
+        snap = _reg.Snap(today=_led.local_today(), rows=snap_rows, cases=cases, merges=_merges_on(conn))
+        tree = derive(snap)
+        for f in compare(tree, _reg.build(snap), snap):
+            if f["code"] in ("split", "join") and (str(f["key"]).startswith("case:") or any(
+                    str(f["key"]).endswith(i) for i in want_items)):
+                bad[f"registry_{f['code']}"].add(str(f["key"]))
+        factory, conn.row_factory = conn.row_factory, sqlite3.Row
+        try:
+            for f in _cases_mod().taken_over(conn):
+                bad["request_row_taken_over"].add(f["case"])
+        finally:
+            conn.row_factory = factory
+        on = ct.tree_on(conn)
+    finally:
+        if own:
+            conn.close()
+    checks = {k: len(v) for k, v in sorted(bad.items()) if v}
+    return {"ok": not checks and on, "dual_write": on, "checks": checks,
+            "keys": {k: sorted(hashed(f"row:{i}") for i in v)[:20] for k, v in sorted(bad.items()) if v},
+            "census": {"case_items": len(want_items), "case_parts": want_parts,
+                       "items": st.get("items"), "rows_under_an_item": st.get("parts"),
+                       "made_items": len(made)}}
+
+
+# ── the metrics: structure writes and corrections, from events ───────
+# Counts only, from ledger_events alone (the parts design's section 6.2):
+# parts code attached (by actor), parts moved or taken out (by code, and
+# by the owner, which no surface offers yet), roll-up closes by signal,
+# the items roll-up opened again, parts closed with their item on his word,
+# items made, promoted, retired and removed, and the --all-parts refusals
+# by lane.
+
+def metrics(days: int, *, conn=None, today: date | None = None) -> dict:
+    days = max(1, int(days))
+    since = ((today or _led.local_today()) - timedelta(days=days - 1)).isoformat()
+    own = conn is None
+    conn = conn or _led.guarded_connect(_led.DB_PATH, read_only=True)
+    out: dict = defaultdict(Counter)
+    try:
+        cur = conn.cursor()
+        cur.row_factory = sqlite3.Row
+        try:
+            evs = cur.execute("SELECT kind, signal, actor, evidence FROM ledger_events WHERE ts >= ? "
+                              "ORDER BY seq", (since,)).fetchall()
+        except sqlite3.OperationalError:
+            evs = []
+    finally:
+        if own:
+            conn.close()
+    for e in evs:
+        kind, sig, actor = e["kind"], str(e["signal"] or ""), str(e["actor"] or "")
+        try:
+            ev = json.loads(e["evidence"] or "{}")
+        except ValueError:
+            ev = {}
+        ev = ev if isinstance(ev, dict) else {}
+        code = actor.startswith(("code:", "detector:"))
+        pair = (ev.get("changed") or {}).get("parent_id") if isinstance(ev.get("changed"), dict) else None
+        if kind in ("add", "update") and isinstance(pair, list) and len(pair) == 2:
+            old, new = pair
+            who = "code" if code else "owner"
+            if new and not old:
+                out["attached"][actor if code else who] += 1
+            elif old and new:
+                out["moved"][who] += 1
+            elif old and not new:
+                out["taken_out"][f"{who}:{ev.get('verb') or ''}" if code else who] += 1
+        if kind == "update" and ev.get("what") in ("promoted", "retired", "unmade"):
+            out["items"][ev["what"]] += 1
+        if kind == "add" and ((ev.get("changed") or {}).get("type") or [None, None])[-1] == _led.ITEM:
+            out["items"]["made"] += 1
+        if kind == "close" and sig in _led.ROLLUP_SIGNALS:
+            out["rollup_closes"][sig] += 1
+        if kind == "close" and ev.get("with_item"):
+            out["closed_with_item"][sig] += 1
+        if kind == "reopen" and sig == _led.PART_REOPENED:
+            out["rollup_reopens"]["reopen"] += 1
+        if kind == "renew" and actor == _led.ROLLUP_ACTOR:
+            out["rollup_reopens"]["renew"] += 1
+        if kind == "refuse" and sig == "all_parts":
+            out["all_parts_refused"][actor.removeprefix("cli:") or "?"] += 1
+    return {"since": since, "days": days, **{k: dict(sorted(v.items())) for k, v in sorted(out.items())}}
+
+
+def _print_counts(title: str, got: dict) -> None:
+    print(title)
+    for k, v in got.items():
+        if isinstance(v, dict):
+            print(f"  {k}: " + (", ".join(f"{a} {n}" for a, n in v.items()) if v else "none"))
+        elif not isinstance(v, list):
+            print(f"  {k}: {v}")
+
+
+def _structure_cmd(args) -> int:
+    if args.cmd == "backfill" and not args.dry_run and not args.cases_only:
+        print("Shared mail threads are not made into items yet (that step changes what Home and the "
+              "briefing show). Run with --cases-only to mirror the work cases.", file=sys.stderr)
+        return 2
+    started = time.monotonic()
+    if args.cmd == "backfill":
+        got = backfill(dry_run=args.dry_run)
+        title = ("Backfill, dry run (nothing written):" if args.dry_run
+                 else "Backfill done (dual-write is on):")
+    elif args.cmd == "unbackfill":
+        got = unbackfill()
+        title = "Unbackfill done (dual-write is off):"
+    elif args.cmd == "verify":
+        got = verify()
+        title = f"Verify: {'all checks pass' if got['ok'] else 'checks failing'}"
+    else:
+        got = metrics(args.days)
+        title = f"Parts metrics since {got['since']} (counts only):"
+    if args.json:
+        print(json.dumps(got, indent=2, sort_keys=True))
+    else:
+        _print_counts(title, got)
+        if args.cmd == "backfill":
+            print(f"  shared threads left for a later step: {got['threads_left']}")
+        print(f"({time.monotonic() - started:.1f} s)")
+    if args.cmd == "verify":
+        return 0 if got["ok"] else 1
+    return 1 if got.get("problems") else 0
+
+
 def _refuse() -> int:
     print("item_tree.py reads the owner's own stores: run it as the owner.", file=sys.stderr)
     return 2
@@ -1233,9 +1589,23 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--json", action="store_true")
     pp = sub.add_parser("plan", help="the census a backfill would produce, counts only")
     pp.add_argument("--json", action="store_true")
+    bp = sub.add_parser("backfill", help="mirror every work case onto rows (the owner's step)")
+    bp.add_argument("--dry-run", action="store_true", help="read-only: what it would write")
+    bp.add_argument("--cases-only", action="store_true",
+                    help="work cases only (shared threads wait for a later step); needed for a run")
+    bp.add_argument("--json", action="store_true")
+    up = sub.add_parser("unbackfill", help="the way back: every row as it was before the backfill")
+    up.add_argument("--json", action="store_true")
+    vp = sub.add_parser("verify", help="check the backfill against the case store and the readers")
+    vp.add_argument("--json", action="store_true")
+    mp = sub.add_parser("metrics", help="structure writes and corrections, counts only")
+    mp.add_argument("--days", type=int, default=7)
+    mp.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     if not _ot.is_owner_process():
         return _refuse()
+    if args.cmd in ("backfill", "unbackfill", "verify", "metrics"):
+        return _structure_cmd(args)
     if args.cmd == "report":
         rep = report(args.days, today=_led.local_today())
         if args.json:

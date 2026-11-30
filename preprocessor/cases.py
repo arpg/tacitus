@@ -63,6 +63,7 @@ store refuses writes, so nothing is lost or written twice.
     cases.py questions [--kind K]
     cases.py answer --question <id> --choice "<the answer>" [--date YYYY-MM-DD]
     cases.py migrate [--apply] [--report <path>]
+    cases.py repair-request-rows [--dry-run]   (the owner's: a case's own row back)
 """
 from __future__ import annotations
 
@@ -289,6 +290,22 @@ def _closure():
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _tree(conn, *case_ids: str) -> None:
+    """The case's ledger rows follow the store (case_tree.mirror: its item
+    and its parts), once the owner's backfill turned that on. Called once
+    at the end of each write that changes a case's shape; it never fails
+    the write."""
+    try:
+        try:
+            import case_tree
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import case_tree
+        case_tree.mirror(conn, *case_ids)
+    except Exception as e:
+        print(f"cases: the case's rows were not mirrored: {type(e).__name__}: {str(e)[:160]}",
+              file=sys.stderr)
 
 
 def _json(text, default):
@@ -920,6 +937,7 @@ def ensure_case(conn, kind: str, counterpart_name: str = "", counterpart_email: 
             conn.execute("UPDATE cases SET status = 'open', closed_at = NULL, updated_at = ? "
                          "WHERE id = ?", (_now(), r["id"]))
             _event(conn, r["id"], "reopen", actor=actor)
+            _tree(conn, r["id"])
             found = {"case": r["id"]}
     if found.get("case"):
         cid = found["case"]
@@ -967,7 +985,10 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     part's row closes on its submission. The row's type stays one of the
     nine (a row a reply would finish becomes a `task`). A plugin's row is
     never a core case's. In a project room's turn the row goes under the
-    room's project (_room_place)."""
+    room's project (_room_place). A row linked as the case's (`role`
+    "case") becomes the case's row only when the case has none, or its row
+    is gone: a later request never takes it over (second_request decides
+    what such a row is)."""
     r = _row(conn, ledger_id)
     if r is None or not _ledger().is_core_row(r):
         return False
@@ -991,11 +1012,158 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
     # stays as it is written.
     fields = {"type": "task"} if led.canonical_type(r["type"]) in led.REPLY_TYPES else {}
     led.patch(ledger_id, fields, linked, actor=actor or "code:cases", verb="case-link", conn=conn)
-    if role == "case":
+    if role == "case" and not request_row(conn, case_id):
         conn.execute("UPDATE cases SET case_ledger_id = ?, updated_at = ? WHERE id = ?",
                      (ledger_id, _now(), case_id))
     _room_place(conn, case_id, ledger_id, actor=actor)
+    _tree(conn, case_id)
     return True
+
+
+# ── a later request on a case that has its row ─────────────────────────
+# The counterpart's own request is the case's row, and stays it. Another
+# request of theirs on the same case is one of three things, by the
+# structure the store already holds (owner decisions on sub-items):
+#   new     it names a place (a part) the case does not have: new work on
+#           the same item. Each new place is a part (ingest_record adds it
+#           with a row of its own, which the service's own mail replaces, so
+#           evidence on that thread reaches it); a case row that had closed
+#           opens again (a renewal: his earlier word stood); the mail's row
+#           folds into the case's row, which holds the request.
+#   repeat  it names nothing new, and it is on the case row's thread or
+#           says the same thing on another one (the same subject): it folds
+#           into the case's row ("Same thing", never a part).
+#   unsure  anything else (another subject on another thread, a place it
+#           already has with another date or already delivered): code does
+#           not guess. The case's row stays; the mail's row stays open as
+#           its own, with a proposal to put the two together that the
+#           owner confirms (a confirm folds it) or keeps apart.
+# Each is a case event `request` naming the row, what it was taken as and
+# the case's row.
+REPEAT_SIGNAL = "case_repeat"   # closure.DUPLICATE_PROPOSALS: a confirm folds it
+_LABEL = re.compile(r"^[A-Za-z][\w ]{0,30}:\s+")
+
+
+def request_row(conn, case_id: str) -> str:
+    """The case's own row (`case_ledger_id`) while it exists and is a core
+    row; "" for a case with none."""
+    r = conn.execute("SELECT case_ledger_id FROM cases WHERE id = ?", (case_id,)).fetchone()
+    lid = str((r["case_ledger_id"] if r else "") or "")
+    row = _row(conn, lid)
+    return lid if row is not None and _ledger().is_core_row(row) else ""
+
+
+def _subject_key(text: str) -> str:
+    """A subject as a later mail would repeat it: no intake label ("Needs
+    response:"), no "Re:" or "Reminder:", lower case words; "" when too
+    short to trust (title_key's rule)."""
+    t = _TITLE_PREFIX.sub("", _LABEL.sub("", str(text or "")))
+    t = " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())
+    return t if len(t) >= 12 else ""
+
+
+def _same_content(conn, first, rec: dict) -> bool:
+    """A later mail says what the case's row said: its thread, or the same
+    subject on another thread."""
+    conv = str(rec.get("conversation_id") or "")
+    if conv and conv == str(first["conversation_id"] or ""):
+        return True
+    meta = _json(first["metadata"], {})
+    brief = meta.get("thread_brief") if isinstance(meta.get("thread_brief"), dict) else {}
+    theirs = _subject_key(brief.get("subject") or first["description"] or "")
+    return bool(theirs) and theirs == _subject_key(rec.get("subject") or "")
+
+
+def classify_request(conn, case_id: str, first, rec: dict, found: dict) -> str:
+    """What a later request of the counterpart's is: new, repeat or
+    unsure (the block above). Pure but for reads of the store."""
+    unsure = False
+    for d in found.get("parts") or []:
+        name = str(d.get("name") or "").strip()
+        if not name:
+            continue
+        pid = same_part(conn, case_id, name)
+        if not pid:
+            return "new"
+        p = conn.execute("SELECT state, due FROM case_parts WHERE id = ?", (pid,)).fetchone()
+        due = _ck.day(d.get("due") or "")
+        if p["state"] not in OPEN_STATES or (due and p["due"] and due != p["due"]):
+            unsure = True
+    if unsure:
+        return "unsure"
+    return "repeat" if _same_content(conn, first, rec) else "unsure"
+
+
+def second_request(conn, case_id: str, ledger_id: str, rec: dict, found: dict, *,
+                   actor: str = "") -> dict:
+    """Take in a later request row of the counterpart's on a case that has
+    its own row (the block above). The case's row never changes. Returns
+    {"as": new | repeat | unsure, "case_row"}. The caller adds the places
+    the mail names (ingest_record)."""
+    k = _kind_for_case(conn, case_id)
+    first_id = request_row(conn, case_id)
+    first = _row(conn, first_id)
+    how = classify_request(conn, case_id, first, rec, found)
+    led, actor_ = _ledger(), actor or "code:cases"
+    out: dict = {"as": how, "case_row": first_id}
+    if how == "new" and first["status"] not in led.OPEN_STATUSES:
+        led.patch(first_id, {"status": "open"}, actor=actor_, verb="case-request",
+                  renew=str(rec.get("received") or "") or _now(), conn=conn)
+    if how in ("new", "repeat"):
+        link_row(conn, ledger_id, case_id, role="case", actor=actor)
+        _closure().settle(conn, ledger_id, signal="duplicate_of", actor=actor or "cases",
+                          note=(f"more places for the same {k.noun.lower()} request as {first_id}"
+                                if how == "new" else f"the same {k.noun.lower()} request as {first_id}"),
+                          evidence={"duplicate_of": first_id})
+    else:
+        _closure().propose(conn, ledger_id, signal=REPEAT_SIGNAL, actor=actor_,
+                           note=f"Looks like the same {k.noun.lower()} request as an earlier message "
+                                "from them", evidence={"of": first_id, "case": case_id})
+    _event(conn, case_id, "request", actor=actor,
+           evidence={"ledger_id": ledger_id, "as": how, "case_row": first_id})
+    return out
+
+
+def taken_over(conn) -> list[dict]:
+    """The cases a later request row took over before second_request: the
+    case's row is closed or gone while another open row says it is the
+    case's own (its link names the case, role "case"). [{"case", "row",
+    "open": [row ids, earliest first]}]."""
+    out = []
+    for c in conn.execute("SELECT id, case_ledger_id FROM cases ORDER BY id").fetchall():
+        first = _row(conn, c["case_ledger_id"] or "")
+        if first is not None and first["status"] in ("open", "follow_up", "snoozed"):
+            continue
+        rows = [r for r in conn.execute(
+            "SELECT * FROM ledger WHERE status IN ('open', 'follow_up', 'snoozed') AND metadata LIKE ? "
+            "AND (source IS NULL OR source = '') ORDER BY date_identified, id", (f'%{c["id"]}%',))
+            if case_link(dict(r)).get("case") == c["id"] and case_link(dict(r)).get("role") == "case"
+            and not _ledger().made_item(r)]    # an item code made mirrors the case; no request
+        if rows:
+            out.append({"case": c["id"], "row": c["case_ledger_id"] or "", "open": [r["id"] for r in rows]})
+    return out
+
+
+def repair_request_rows(conn, *, dry_run: bool = False, actor: str = "") -> dict:
+    """Mend each case taken_over finds: its earliest open request row is the
+    case's row again (a case event `repair`), any other open one gets the
+    proposal to put it with that row (second_request's unsure), and the
+    case's rows follow (_tree). With `dry_run`, what it would do."""
+    found = taken_over(conn)
+    if dry_run:
+        return {"dry_run": True, "cases": len(found), "repairs": found}
+    for f in found:
+        keep, rest = f["open"][0], f["open"][1:]
+        conn.execute("UPDATE cases SET case_ledger_id = ?, updated_at = ? WHERE id = ?",
+                     (keep, _now(), f["case"]))
+        for lid in rest:
+            _closure().propose(conn, lid, signal=REPEAT_SIGNAL, actor=actor or "code:cases",
+                               note="Looks like the same request as an earlier message from them",
+                               evidence={"of": keep, "case": f["case"]})
+        _event(conn, f["case"], "repair", actor=actor,
+               evidence={"case_row": [f["row"], keep], "proposed": rest})
+        _tree(conn, f["case"])
+    return {"dry_run": False, "cases": len(found), "repairs": found}
 
 
 # ── a project room ─────────────────────────────────────────────────────
@@ -1219,6 +1387,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
         _sync_row_date(conn, existing, actor=actor)
         pull_date(conn, case_id, existing, actor=actor)
         stated_date(conn, case_id, actor=actor)
+        _tree(conn, case_id)
         return existing
     did = _id(k.prefixes[1], case_id, norm_part(name) or sender or link or now, now,
               os.urandom(4).hex())
@@ -1248,6 +1417,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
     _sync_row_date(conn, did, actor=actor)
     pull_date(conn, case_id, did, actor=actor)
     stated_date(conn, case_id, actor=actor)
+    _tree(conn, case_id)
     return did
 
 
@@ -1453,6 +1623,7 @@ def set_state(conn, part_id: str, state: str, evidence: str = "", actor: str = "
     done = _maybe_close_case(conn, d["case_id"], actor=actor)
     out["case_closed"] = done is not None
     out["closed"] += done or []
+    _tree(conn, d["case_id"])
     return out
 
 
@@ -1529,6 +1700,7 @@ def accept(conn, case_id: str, *, actor: str = "", quote: str = "", do_by: str =
     elif stated_date(conn, case_id, actor=actor):
         out["do_by"] = str(_col(conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone(),
                                 "do_by"))
+    _tree(conn, case_id)
     return out
 
 
@@ -1564,6 +1736,7 @@ def decline(conn, case_id: str, *, actor: str = "", quote: str = "") -> dict:
             if res.get("action") == "closed":
                 closed += res.get("ids") or []
     _event(conn, case_id, "decline", actor=actor, evidence={"quote": quote} if quote else "")
+    _tree(conn, case_id)
     return {"case": case_id, "decision": "declined", "closed": closed}
 
 
@@ -1655,6 +1828,7 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
                  "updated_at = ? WHERE id = ?", (now, f"merged into {into_id}", now, from_id))
     _event(conn, into_id, "merge", actor=actor, evidence={"from": from_id})
     _event(conn, from_id, "merged", actor=actor, evidence={"into": into_id})
+    _tree(conn, from_id, into_id)   # the merged case lets go of its rows first
     return {"into": into_id, "from": from_id}
 
 
@@ -2314,19 +2488,19 @@ def ingest_record(conn, rec: dict, *, ledger_id: str = "", keep_level: str = "fu
         add_material(conn, cid, material_kind(k, name), name, actor=actor)
     if email and not found.get("automated"):
         # The person's own mail: it is the case's row (the decision, then
-        # the umbrella), and its listed places are parts with dates.
-        c = conn.execute("SELECT * FROM cases WHERE id = ?", (cid,)).fetchone()
-        if ledger_id and not c["case_ledger_id"]:
+        # the umbrella), and its listed places are parts with dates. A later
+        # request of theirs is a repeat, a new ask or a question for the
+        # owner, never a second case row (second_request).
+        first = request_row(conn, cid)
+        if ledger_id and not first:
             link_row(conn, ledger_id, cid, role="case")
-        elif ledger_id and c["case_ledger_id"] and ledger_id != c["case_ledger_id"]:
-            link_row(conn, ledger_id, cid, role="case")
-            _closure().settle(conn, ledger_id, signal="duplicate_of", actor=actor,
-                              note=f"the same {k.noun.lower()} case as {c['case_ledger_id']}",
-                              evidence={"duplicate_of": c["case_ledger_id"]})
+        elif ledger_id and ledger_id != first:
+            out["request"] = second_request(conn, cid, ledger_id, rec, found, actor=actor)["as"]
         for d in found.get("parts") or []:
             add_part(conn, cid, d["name"], d.get("due", ""), actor=actor)
         if new_case:
             out["question"] = out.get("question") or ask_decision(conn, cid)
+        _tree(conn, cid)
         return out
     did = add_part(conn, cid, found.get("part") or "", found.get("due", ""),
                    found.get("method", "unknown"), found.get("link", ""), ledger_id,
@@ -2761,6 +2935,10 @@ def main(argv=None) -> int:
     s.add_argument("--question", required=True)
     s.add_argument("--choice", required=True)
     s.add_argument("--date", default="", help="with a yes: the case's one date, YYYY-MM-DD")
+    s = sub.add_parser("repair-request-rows", allow_abbrev=False,
+                       help="the owner's step: a case whose own row a later request took over gets "
+                            "its first open request row back")
+    s.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("migrate", allow_abbrev=False)
     s.add_argument("--apply", action="store_true")
     s.add_argument("--report", default="", help="write the full report (with names) to this file")
@@ -2773,6 +2951,22 @@ def main(argv=None) -> int:
              "guide": k.guide, "source": k.source} for k in kinds().values()]})
     if args.cmd == "migrate" and args.apply and not _is_owner():
         return _err("migrate --apply is the owner's step: run it from the owner's shell")
+    if args.cmd == "repair-request-rows":
+        if not _is_owner():
+            return _err("repair-request-rows is the owner's step: run it from the owner's shell")
+        led = _ledger()
+        if args.dry_run:
+            conn = led.guarded_connect(led.DB_PATH, read_only=True)
+            conn.row_factory = sqlite3.Row
+        else:
+            conn = connect()
+        try:
+            got = repair_request_rows(conn, dry_run=args.dry_run, actor=actor)
+            if not args.dry_run:
+                conn.commit()
+            return _out({"ok": True, **got})
+        finally:
+            conn.close()
     if args.cmd == "decline" and not args.quote and not _is_owner():
         return _err("decline needs --quote with the owner's own words")
     if args.cmd == "migrate" and not args.apply:

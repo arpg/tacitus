@@ -952,10 +952,10 @@ by rule; `item_tree.py plan` prints the census a backfill would produce
 (items, parts, request rows, shared threads, repeats), counts only, and a
 line on the database's parts column below. Both run only as the owner.
 
-**The parts column (the shape, unused yet).** A ledger row may name its
+**The parts column.** A ledger row may name its
 item in `parent_id`; an item is a row of type `item`, every trait off, so
-no rule keyed on a type set reaches one. Nothing writes either yet. Only
-code may: `ledger.lodge` and `ledger.patch` take a part's item by their
+no rule keyed on a type set reaches one. Only code writes either
+(below, the backfill of work cases): `ledger.lodge` and `ledger.patch` take a part's item by their
 own `parent_id` argument and a type `item` only with `item_type`; the
 command line refuses `add --type item`, `--set type=item`, a change of an
 item's type and `--set parent_id`, and `ledger.py types` lists `item`
@@ -975,6 +975,58 @@ channel once. `ledger.is_item`, `parent_of` and `parts_of` read it (a key
 lookup and the index). The resident can still change the file; until the
 database leaves its reach (#381), a guard it drops is back at the next
 open, and `item_tree.py plan` counts any row that breaks the shape.
+
+**Roll-up.** An item takes no evidence of its own (`closure.settle`'s item
+branch refuses a reply, an archive, a calendar match, a lapse or a
+model's reading, as a close and as a proposal). `ledger.roll_up`, called
+from `ledger.status_changed` after a part's own events, closes it when its
+last open part closes (`parts_done`, or `parts_declined` when every part
+was declined), reopens it when a part is reopened (`part_reopened`),
+renews it when a part is renewed or a new open part joins, and closes it
+(`item_emptied`) when its last part is taken out. These signals are
+structural: decisive, never the owner's word, never moved by the hill
+climb, left out of the close labels and the work record's acts. The
+owner's word on the whole item closes every open part first (each close
+names the item, `with_item`), then the item; a model lane's close of an
+item with two or more open parts needs `ledger.py close --all-parts`, and
+is otherwise refused with the parts' titles (a `refuse` event). Not done
+on an item its own close ended reopens those parts with it; on an item
+whose parts closed one by one, `update --status open` answers with the
+closed parts and asks which.
+
+**Work cases onto rows (phase A: the case store stays the writer).**
+`item_tree.py backfill --cases-only`, the owner's step, mirrors each work
+case onto rows through `preprocessor/case_tree.py`, one transaction per
+case: the request row becomes the case's item (its id, thread, events,
+hold and project links kept; `work` names the case and the type it had),
+a case with no request row gets an item whose id is the case's, and each
+part's row goes under it with `part` naming the case part. Every attach is
+an event with the old and the new item; `--dry-run` prints counts and
+hashed ids only; `verify` checks the rows against the store and the
+readers; `unbackfill` turns it all back from the events; `metrics` counts
+structure writes, roll-up closes and refusals by lane. From the backfill
+on, each case write in `cases.py` ends with one `case_tree.mirror` call
+(dual-write), which never fails the case's write. A case's item follows
+its case, not its parts: the case store closes it as it always closed the
+case's own row, and roll-up leaves it alone. Nothing the owner sees
+changes: a row's dict and the readers' own queries show a promoted row
+with the type it had (`ledger.shown_type`, `SHOWN_TYPE_SQL`), and every
+list leaves out an item made as a new row (`ledger.made_item`,
+`MADE_ITEM_SQL`, in the shared source filter). Rows that share a mail
+thread stay as they are until the surfaces move (the design's B3).
+
+**A case keeps its own row.** The counterpart's first request is the
+case's row (`case_ledger_id`) for good: a later request of theirs never
+takes it over (`cases.second_request`). By what the store holds, it is a
+new ask (a place the case lacks: a new part, the mail's row folded into
+the case's row, a closed case row renewed), a repeat (nothing new, on the
+same thread or with the same subject: folded), or, where code cannot
+tell, a row of its own with a proposal to put the two together that the
+owner confirms. A case event `request` says which. `item_tree.py verify`
+counts cases an earlier takeover left with a closed case row and an open
+request row (`cases.taken_over`); `cases.py repair-request-rows
+[--dry-run]`, the owner's step, gives each its first open request row
+back, and the mirrored rows follow.
 
 ## Item context: what Tacitus knows about an item
 

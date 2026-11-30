@@ -48,7 +48,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import project_store  # noqa: E402
-from ledger import ON_USER_TYPES, canonical_type  # noqa: E402
+from ledger import ON_USER_TYPES, canonical_type, made_item_sql, shown_type_sql  # noqa: E402
 
 PORT = int(os.environ.get("EA_DASH_PORT", "8377"))
 HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
@@ -219,9 +219,9 @@ def unfiled_items(limit: int = 40) -> list:
     conn = project_store._get_db()
     try:
         rows = [dict(r) for r in conn.execute(
-            "SELECT l.id, l.type, l.description, l.from_name, l.from_email, "
+            f"SELECT l.id, {shown_type_sql('l')} AS type, l.description, l.from_name, l.from_email, "
             "l.deadline, l.source_message_id FROM ledger l "
-            "WHERE l.status NOT IN ('completed','closed') "
+            f"WHERE l.status NOT IN ('completed','closed') AND NOT {made_item_sql('l')} "
             "AND l.id NOT IN (SELECT ledger_id FROM project_ledger) "
             "AND l.id NOT IN (SELECT ledger_id FROM loose_ledger) "
             "AND l.id NOT IN (SELECT merged_id FROM item_merges) "
@@ -434,7 +434,7 @@ def build_desk(limit: int = 8) -> list:
         try:
             items = [dict(r) for r in conn.execute(
                 "SELECT l.id, l.description, l.deadline, l.last_action, "
-                "l.updated_at, l.source_message_id, l.type, "
+                f"l.updated_at, l.source_message_id, {shown_type_sql('l')} AS type, "
                 "l.follow_up_after "
                 "FROM project_ledger pl JOIN ledger l "
                 "ON l.id=pl.ledger_id WHERE pl.project_id=? "

@@ -1429,8 +1429,9 @@ def act_of(ev: dict) -> str:
         return "done"
     if kind in ("reject", "hold"):
         return "not_done"
-    if kind == "reopen" and (ev.get("actor") or "") != c.RENEW_ACTOR:
-        return "not_done"
+    if kind == "reopen" and (ev.get("actor") or "") != c.RENEW_ACTOR \
+            and sig != c._ledger.PART_REOPENED:
+        return "not_done"   # an item its part reopened is the part's act, counted there
     if kind == "update":
         # Later and Waiting on them (ledger.py update records `what`), when
         # no lane, detector or code made the change.
