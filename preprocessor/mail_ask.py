@@ -13,21 +13,29 @@ above the forwarded part and none of what was forwarded. This verb reads
 the full text (forwarded and quoted parts included) where the mail token
 is, and the lane gets the answer alone.
 
-Keep levels (privacy_rules.py) hold as they do for the reads:
+Keep levels (privacy_rules.py) hold as they do for the reads, at the
+level the chat-reads rule reads them at (item_context.reads, with the
+run's proof from item_context.run_turn):
 
   facts           refused: no text and no summary leave the machine
-  local, summary  the answer is the local model's own words: a run of
+  local           a lane on its own (no typed message of the owner's
+                  started the run) is refused (LOCAL_REFUSAL); a chat turn
+                  he started reads it as summary
+  summary         the answer is the local model's own words: a run of
                   VERBATIM_WORDS words copied from the mail is asked
                   again once, then refused; the files are not read
   full            the answer may quote; the PDFs on a message are read too
 
-The strictest level of any message read is the level of the answer. A
-cron lane's question about a kept thread is refused before it runs
-(mail_privacy.release_precheck). Exit 0 with an answer, 1 with an error.
+A chat turn the owner started, with his `chat_reads` at `full`, reads
+every level as full. The strictest level of any message read is the level
+of the answer. A cron lane's question about a kept thread is refused
+before it runs (mail_privacy.release_precheck). Exit 0 with an answer, 1
+with an error.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -91,6 +99,11 @@ ASK_NOTE = ("The local model's answer from the full text of this mail, forwarded
 FACTS_REFUSAL = ("This mail is kept at facts only (keep_from_frontier): no text and no "
                  "summary of it leave the user's machine, so no question about it is answered. "
                  "The user reads it in Outlook.")
+# A lane on its own (no typed message of the owner's started it) gets the
+# fixed line for mail kept on the machine: no answer about it.
+LOCAL_REFUSAL = ("This mail is kept on the user's machine, and this run did not start from his "
+                 "typed message, so no question about it is answered. Say that it needs him; he "
+                 "reads it in Outlook.")
 
 
 def _err(message: str, **extra) -> dict:
@@ -243,10 +256,13 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
     msgs = [m for m in msgs if not m.get("isDraft")] or msgs
     dec = decide(msgs, conv, cfg=cfg)
     level = dec["level"]
-    if level == "facts":
+    read = read_level(level)
+    if read == "local":
+        return _err(LOCAL_REFUSAL, kept_level=_plain(level))
+    if read == "facts":
         return _err(FACTS_REFUSAL, kept_level="Facts only")
     texts = [message_text(m, whole=bool(message_id) or i == 0) for i, m in enumerate(msgs)]
-    if not dec["files_kept"]:
+    if not dec["files_kept"] or read == "full":
         import mail_privacy as mp
         for i, m in enumerate(msgs):
             body = (m.get("body") or {})
@@ -255,7 +271,7 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
             if att_text:
                 texts[i] = f"{texts[i]}\n\n{att_text}"
     email, cut = compose(msgs, texts)
-    own_words = level != "full"
+    own_words = read != "full"
     system = PROMPT.format(quote_rule=QUOTE_RULES["own" if own_words else "may_quote"],
                            words=ANSWER_WORDS)
     convo = [{"role": "system", "content": system},
@@ -298,12 +314,26 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
         out["answer_cut"] = "the answer was longer than this; ask about fewer items at once"
     if cut:
         out["text_cut"] = True
-    if level != "full":
+    if read != "full":
         out["kept_level"] = _plain(level)
         if dec.get("reason"):
             import mail_privacy as mp
             out[mp.KEPT_FIELD] = dec["reason"]
     return out
+
+
+def read_level(level: str, run_id: str | None = None) -> str:
+    """The level this run reads mail kept at `level` at: the chat-reads
+    rule (item_context.reads) with the run's proof (item_context.run_turn,
+    from EA_RUN_ID, which the mediator forwards). A check that fails reads
+    `local` as `local`."""
+    run = os.environ.get("EA_RUN_ID", "") if run_id is None else run_id
+    try:
+        import item_context
+        return item_context.reads(level, "hosted", "chat_item", turn=item_context.run_turn(run))
+    except Exception:
+        import privacy_rules
+        return level if level in privacy_rules.LEVELS else "local"
 
 
 def _plain(level: str) -> str:

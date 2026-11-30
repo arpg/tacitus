@@ -40,7 +40,10 @@ level, the view sent):
     tombstone what forget removed: the key's hash, the date, the count
     turn      one tool-using run of a harness (a chat turn, a lane): the
               prompt code built, the harness's steering, the transcript and
-              what it did (the block "tool-using turns" below)
+              what it did (the block "tool-using turns" below); `reads`
+              says whether the owner-turn rule applied (the proof) and his
+              `chat_reads`, and the mediator's `mail_read` decisions of the
+              same run id give each kept thread's level and what was read
 
 A scrubber runs before every write and takes out one-time tokens, button
 payloads, OAuth and API tokens, passwords, cookies, authorization headers,
@@ -757,10 +760,14 @@ def _hosted_call(task: str, prompt: str, result: dict, *, model: str, seconds: f
 
 
 def _decision(rule: str, *, inputs: dict | None = None, choice: str = "", items=None,
-             results=None, task: str = "") -> str:
+             results=None, task: str = "", run_id: str = "") -> str:
     """Code's own choice where no model ran: the rule, its inputs, and per
-    item what it chose (`results`: [{key, ref, choice, why}])."""
+    item what it chose (`results`: [{key, ref, choice, why}]). `run_id`
+    names the run it was made for (the mediator's, which has no
+    EA_RUN_ID of its own), so the run's `turn` record joins it."""
     rec = {"rule": rule, "inputs": inputs or {}}
+    if run_id:
+        rec["run_id"] = str(run_id)[:64]
     if choice:
         rec["choice"] = choice
     if results:
@@ -2050,6 +2057,20 @@ class Capture:
         return c
 
 
+def reads_of(run_id: str) -> dict:
+    """What a turn's record keeps of the chat-reads rule (`reads`): whether
+    the run was proven a chat turn the owner started when it ran (the bot's
+    registry, item_context.run_turn) and his `chat_reads` then. With the
+    mediator's `mail_read` decisions, joined by run id, it tells an export
+    which kept mail a hosted model read in full. Called while the run is
+    live; never raises."""
+    try:
+        import item_context
+        return item_context.turn_record(item_context.run_turn(str(run_id or "")))
+    except Exception:
+        return {"owner_turn": False, "chat_reads": "off"}
+
+
 def claude_meta(args, extra_env: dict | None = None) -> dict:
     """What a Claude Code command line says of its run: model, effort, the
     session (its id, resumed or new, kept on disk or not), whether it runs
@@ -2836,6 +2857,9 @@ def record_turn(spool: dict, *, base: Path | None = None, reader=None, tree: Pat
         for k in ("context", "template", "label"):
             if meta.get(k):
                 rec[k] = meta[k]
+        if isinstance(meta.get("reads"), dict):
+            rec["reads"] = {"owner_turn": bool(meta["reads"].get("owner_turn")),
+                            "chat_reads": "full" if meta["reads"].get("chat_reads") == "full" else "off"}
         out = {"v": SCHEMA, "id": rid, "ts": _iso(now)}
         out.update({k: v for k, v in rec.items() if k != "id"})
         line = _canon(scrub(out)) + b"\n"

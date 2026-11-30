@@ -568,7 +568,9 @@ def _escalation_prompt(brief: dict | None = SURVEY_BRIEF) -> str:
     def fn(name):
         start = src.index(f"\ndef {name}(")
         return src[start:src.index("\ndef ", start + 1)]
-    ns = {"re": re}
+    # No ledger here: the hand-off reads the briefing's copy of its thread
+    # (the bot's _handoff_block finds no row).
+    ns = {"re": re, "_handoff_block": lambda e, parts=None: ""}
     exec(fn("_untrusted_field"), ns)
     exec(fn("_remote_escalation_item"), ns)
     exec(fn("_remote_escalation_prompt"), ns)

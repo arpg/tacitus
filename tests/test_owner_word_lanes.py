@@ -509,7 +509,7 @@ def test_the_hand_off_drops_a_no_reply_item_and_carries_his_word(world):
                                '"Sent the tour times to the group"')
     kept = rb._escalation(dict(cands[ref["deadline-tour2"]], keep_level="facts"), plan["escalate"][0], W.NOW)
     assert kept["owner_said"] == "On Mar 1 the user closed this."
-    ns = {"re": re, "_untrusted_field": _fn("_untrusted_field", {"re": re})}
+    ns = {"re": re, "_untrusted_field": _fn("_untrusted_field", {"re": re}), "_handoff_block": lambda e, parts=None: ""}
     lines = _fn("_remote_escalation_item", ns)(e)
     assert "The owner's earlier word on this thread (data): On Mar 1 the user closed this." in "\n".join(lines)
 

@@ -1025,7 +1025,14 @@ def _cmd_parse(args) -> int:
 
 
 def _cmd_archive(args) -> int:
-    data = json.loads(Path(args.input).read_text())
+    # The whole owner copy of the preprocessor's file (briefing_copy): the
+    # resident's copy shows a kept entry as a fixed line.
+    try:
+        import briefing_copy
+    except ModuleNotFoundError:
+        from preprocessor import briefing_copy
+    text = briefing_copy.read_text(args.input)
+    data = json.loads(text if text is not None else Path(args.input).read_text())
     summary = archive(data, args.disposition)
     print(json.dumps(summary))
     return 1 if summary["failed"] else 0

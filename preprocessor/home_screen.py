@@ -1581,10 +1581,11 @@ class _Briefing:
         if mtime == self.mtime:
             return self.data
         try:
-            import resident_io
+            import briefing_copy
         except ModuleNotFoundError:
-            from preprocessor import resident_io
-        text = resident_io.read_text(self.path)
+            from preprocessor import briefing_copy
+        # the whole owner-private copy of this run's file (Home is the owner's)
+        text = briefing_copy.read_text(self.path)
         try:
             data = json.loads(text) if text else {}
         except ValueError:

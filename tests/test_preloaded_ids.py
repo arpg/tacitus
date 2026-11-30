@@ -121,9 +121,11 @@ def _presearch_fn(fake_hits: list[dict]):
         return subprocess.CompletedProcess(a, 0, stdout=json.dumps(fake_hits), stderr="")
 
     import re as _re
+    # Ordinary mail: the chat-reads rule hands it on as it is (_mail_view).
     ns = {"re": _re, "json": json, "log": _Log(), "SCRIPT_DIR": ROOT,
           "subprocess": type("S", (), {"run": staticmethod(_run)})}
     exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[presearch]", "exec"), ns)
+    ns["_mail_view"] = lambda verb, data, msg_id="": data
     return ns["_presearch_inbox"]
 
 

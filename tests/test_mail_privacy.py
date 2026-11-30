@@ -467,9 +467,14 @@ def test_enforce_leaves_a_room_read_alone_and_sealed_keeps_the_cron_rules(priv):
     raw = json.dumps({"id": kept["id"], "body": "RAW", "conversation_id": "conv3"})
     out, refusal = mp.release_filter("graph_actions", "get-message", [], "cron-morning", raw)
     assert out == "" and refusal == mp.KEPT_REFUSAL
+    # A run the bot's registry does not name as his typed turn is a lane on
+    # its own: a message kept on the machine is its fixed line
+    # (tests/test_chat_reads.py has his own turn).
     out, refusal = mp.release_filter("graph_actions", "get-message", [], "room-run", raw)
     assert refusal == "" and "RAW" not in out
-    assert json.loads(out)["kept_from_frontier"] == "listed domain mil"
+    got = json.loads(out)
+    assert got["kept_level"] == "Kept on your machine" and "kept_from_frontier" not in got
+    assert got["body"].startswith("A kept message") and mp.FIXED_NOTE in got["_note"]
 
 
 def test_sealed_failure_refuses_the_read(priv, monkeypatch):

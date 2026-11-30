@@ -1962,8 +1962,10 @@ def audit_post(agent: str, text: str, b: dict, *, dry_run: bool, chat=None,
 # ── the run ───────────────────────────────────────────────────────────
 
 def _load(path: str) -> dict:
-    import resident_io
-    text = resident_io.read_text(path)
+    """The briefing as the preprocessor wrote it: the whole owner-private
+    copy of this run's file (briefing_copy), this lane being local."""
+    import briefing_copy
+    text = briefing_copy.read_text(path)
     if text is None:
         raise OSError(f"cannot read {path}")
     data = json.loads(text)

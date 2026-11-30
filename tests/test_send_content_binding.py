@@ -794,6 +794,8 @@ NON_MAIL_TOOLS = {
     "poll_filler": "preprocessor/poll_filler.py",
     # Reads Sent Items into the local style database; no draft verb.
     "style_profiles": "preprocessor/style_profiles.py",
+    # The chat-reads rule's answer for a run: reads two owner-private files.
+    "turn_reads": "preprocessor/turn_reads.py",
 }
 NON_MAIL_DRAFT_MARKERS = ("update-draft", "update_draft(", "attach-file", "attach_file(",
                           "remove-attachment", "drafts().update(", "graph_patch(")

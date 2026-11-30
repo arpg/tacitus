@@ -700,12 +700,31 @@ def _owner_words(rows: list[dict]) -> list[str]:
         return ["" for _ in rows]
 
 
+def _kept_read(ob: dict, levels: dict | None) -> str:
+    """The level the turn reads this row at, for a row kept below Summary
+    by its own labels (keep_gate.label_level); '' for any other row or
+    with no `levels`."""
+    if levels is None:
+        return ""
+    try:
+        import keep_gate
+        lv = keep_gate.label_level(ob)
+    except Exception:
+        return "local"
+    return str(levels.get(lv, lv)) if lv in ("local", "facts") else ""
+
+
 def extract_relevant_briefing(msg: str, briefing: dict,
-                               max_items: int = 5) -> str:
+                               max_items: int = 5, levels: dict | None = None) -> str:
     """Extract briefing data relevant to a Slack message.
 
     Returns a formatted string (1-3KB) for inclusion in the Claude prompt.
     Returns empty string if briefing is empty or no relevant data found.
+    `levels` is the chat-reads rule's answer for the turn
+    (item_context.levels_for: {keep level: the level it reads at}): a row
+    kept below Summary that the turn reads at `local` is code's fixed line
+    with its ids, at `facts` that line with sender and subject; None
+    shows every row as the file holds it.
     """
     if not briefing:
         return ""
@@ -745,6 +764,17 @@ def extract_relevant_briefing(msg: str, briefing: dict,
 
                 conv_id = ob.get("conversation_id", "")
                 brief = ob.get("thread_brief")
+                read = _kept_read(ob, levels)
+                if read in ("local", "facts"):
+                    import keep_gate
+                    b = brief if isinstance(brief, dict) else {}
+                    desc = keep_gate.kept_line(read, day=str(b.get("last_inbound") or "")[:10],
+                                               who=from_email if read == "facts" else "",
+                                               subject=str(b.get("subject") or ""))
+                    from_email = from_email if read == "facts" else ""
+                    notes = last_action = ""
+                    poll_urls = all_urls = []
+                    brief = None
 
                 lines.append(f"{i}. [{ob_id}] {desc}")
                 lines.append(f"   From: {from_email} | Status: {status}")

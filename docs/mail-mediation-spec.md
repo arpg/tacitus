@@ -100,6 +100,14 @@ ea-bot has no route to any of these.
   too. The answer carries counts and the touched addresses, never a message; a failed read is
   one JSON error and leaves the profiles as they were. `get` and `stats` read the local
   database and are not mediated.
+- `turn_reads.py`: `check`. The chat-reads rule's answer for the asking run: whether the
+  bot's owner-private registry of live turns names its forwarded run id with the owner's
+  typed message (`item_context.run_turn`), his `chat_reads`, and how far it reads each keep
+  level. It reads that registry and the owner's config and answers with those alone. The
+  resident's `ledger.py get`, `list` and `search` ask it before they print a row kept below
+  Summary (docs/remote-llm.md, "Chat reads"). The mail reads' own filter asks the same rule
+  in the mediator, by the run id the request carries: a run id names a turn only while the
+  registry holds it as his typed turn, so a resident process cannot claim one.
 
 **GATED (owner-only, button; NEVER mediated):**
 - `graph_actions`: `send-draft`, `send-gmail-draft`, `schedule-send`, `request-confirm`

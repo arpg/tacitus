@@ -1478,28 +1478,63 @@ def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
                             convs.add(rec["conversation_id"])
         classes: dict[str, int] = {}
         levels: dict[str, int] = {}
+        read: dict[str, int] = {}
         flagged = []
         ctx = privacy_rules.context()
-        for c in convs:
+        mode, cron = remote_llm.mode("mail"), _cron_lane(run_id)
+        turn = None if cron else run_turn(run_id)
+        items = []
+        for c in sorted(convs):
             cls = conversation_class(c, index, ctx)
             classes[cls] = classes.get(cls, 0) + 1
             lvl = conversation_level(c, index, ctx)
             levels[lvl] = levels.get(lvl, 0) + 1
+            got = served(lvl, mode=mode, cron=cron, turn=turn)
+            read[got] = read.get(got, 0) + 1
+            items.append((c, lvl, got))
             if cls in ("confidential", "kept") or lvl != "full":
                 flagged.append(c)
         rid = str(run_id or "")[:64]
         import model_routing
         name = str(model or "").strip()[:40]
+        owner = turn is not None   # run_turn gives a proof or None
         remote_llm.append(RELEASES, {
             "ts": _iso(_now()), "verb": verb, "run_id": rid,
             "shadow": rid.startswith("shadow-"),
-            "sealed": remote_llm.mode("mail") == "sealed",
+            "sealed": mode == "sealed",
             "messages": len(pairs), "threads": len(convs),
             "classes": classes, "levels": levels, "flagged_threads": flagged[:20],
             "model": name or "unknown", "hosted": model_routing.is_hosted(name),
+            "owner_turn": owner, "read": read,
         })
+        note_read(verb, rid, items, owner_turn=owner, chat_reads=turn.reads if owner else "off",
+                  mode=mode, model=name)
     except Exception as e:
         print(f"mail_privacy.note_release: {e}", file=sys.stderr)
+
+
+def note_read(verb: str, run_id: str, items, *, owner_turn: bool, chat_reads: str, mode: str,
+              model: str = "") -> str:
+    """The work record's line for one mail read a hosted turn got (a
+    `decision` of rule `mail_read`, joined to the turn's record by its run
+    id): whether the owner-turn rule applied (the proof was there), his
+    setting, and per thread its keep level and what the turn read of it
+    (`view`: full text, summary, facts, fixed line, none). An export keeps
+    what a hosted model read apart from what only the local model saw.
+    Only threads kept below full are recorded (ordinary mail reads the
+    same in every turn). Never raises; '' when nothing was written."""
+    try:
+        items = [(c, lvl, got) for c, lvl, got in items if lvl != "full"]
+        if not items:
+            return ""
+        import item_work
+        return item_work.decision(
+            "mail_read", run_id=run_id,
+            inputs={"verb": verb, "owner_turn": bool(owner_turn), "chat_reads": chat_reads,
+                    "mode": mode, "model": model},
+            items=[item_work.item(conv=c, keep=lvl, view=got) for c, lvl, got in items[:40]])
+    except Exception:
+        return ""
 
 
 # ── enforce and sealed: what a lane's mail read returns ──────────────
@@ -1509,7 +1544,10 @@ def note_release(tool: str, verb: str, argv: list, run_id: str, stdout: str,
 # Every lane, a cron lane or a bot run (a room, a thread, the DM; on Claude,
 # Codex or any model), gets a message kept at any level as that level's
 # view: the remote model's record in place of the text (local, summary) or
-# FACT_FIELDS alone (facts). Ordinary mail reads as before. The files of a
+# FACT_FIELDS alone (facts). The chat-reads rule (run_turn, below) refines
+# it: at `local` only a chat turn the owner started gets the record, any
+# other bot run gets a fixed line; with his `chat_reads` at `full` his own
+# turn gets every message as it is. Ordinary mail reads as before. The files of a
 # kept message, and of applicant mail at every level, are refused to every
 # lane (FILE_VERBS): no download, no PDF scan, no image description.
 #
@@ -1558,6 +1596,77 @@ ASK_VERB = ("mail_actions", "ask")
 
 def _cron_lane(run_id: str) -> bool:
     return str(run_id or "").startswith("cron-")
+
+
+# The chat-reads rule (item_context.reads) at the mediator: a read in a
+# chat turn the owner started, proven by the bot's registry of live turns
+# (item_context.run_turn, never the run id alone), reads his mail in full
+# when his `chat_reads` is `full`: the real text, no seal, no keep view,
+# the files of kept mail too. With `chat_reads` `off` such a turn reads as
+# a chat read did before (the record at `local`). Every other run is a
+# lane on its own: a cron or plugin run as before (a kept thread refused,
+# its rows dropped), any other run (a button's turn, a re-run, a forged
+# id) gets a fixed line for a message kept on the machine.
+FULL_NOTE = ("Full text: the owner started this turn, so his mail reads in full here, kept "
+             "mail included. Keep its text out of ledger notes: lanes that run on their own read them.")
+FIXED_NOTE = ("Kept mail: a message marked kept_level \"Kept on your machine\" shows its date "
+              "alone, because this run did not start from the owner's typed message. Do not ask "
+              "for more; say that it needs him.")
+FIXED_KEYS = ("id", "message_id", "conversation_id", "conversationId", "received", "receivedDateTime",
+              "sent", "sentDateTime", "is_draft", "isDraft")
+
+
+def run_turn(run_id: str):
+    """item_context.run_turn's proof for this run, or None (a cron or
+    plugin run, no proof, or the check failed)."""
+    if not run_id or _cron_lane(run_id):
+        return None
+    try:
+        import item_context
+        return item_context.run_turn(run_id)
+    except Exception:
+        return None
+
+
+def _read(level: str, turn) -> str:
+    """The level a hosted turn reads mail kept at `level` at (the rule)."""
+    try:
+        import item_context
+        return item_context.reads(level, "hosted", "chat_item", turn=turn)
+    except Exception:
+        return level if level in privacy_rules.LEVELS else "local"
+
+
+def reads_full(turn) -> bool:
+    """The rule reads everything at full for this turn: his own, with
+    `chat_reads` at `full`."""
+    return turn is not None and _read("local", turn) == "full"
+
+
+def served(level: str, *, mode: str, cron: bool = False, turn=None) -> str:
+    """What a read hands a hosted lane of a message kept at `level`
+    (item_context.VIEWS): `full` the text, `summary` the record, `facts`,
+    `fixed line`, or `none` (a cron lane's kept row, dropped)."""
+    if cron and level == "local":
+        return "none"
+    read = _read(level, None if cron else turn)
+    if read == "full":
+        return "full" if mode != "sealed" or reads_full(turn) else "summary"
+    if read == "local":
+        return "fixed line"
+    return read
+
+
+def fixed_view(m: dict, verb: str) -> dict:
+    """One message as a lane on its own gets a message kept on the
+    machine: its ids, its dates and code's fixed line (keep_gate.kept_line)."""
+    import keep_gate
+    out = {k: m[k] for k in FIXED_KEYS if k in m}
+    day = str(m.get("received") or m.get("receivedDateTime") or m.get("sent") or m.get("sentDateTime") or "")[:10]
+    out["text" if verb == "get-conversation" else "body" if verb == "get-message" else "preview"] = \
+        keep_gate.kept_line("local", day=day)
+    out["kept_level"] = privacy_rules.plain("local")
+    return out
 
 
 def _flag_value(argv: list, flag: str) -> str:
@@ -1669,7 +1778,8 @@ def release_precheck(tool: str, verb: str, argv: list, run_id: str) -> str:
         # a unified get-draft names its Outlook message as --draft-id
         mid = _flag_value(argv, "--message-id") or _flag_value(argv, "--draft-id")
         rec = index["by_id"].get(mid) if mid else None
-        if verb in FILE_VERBS and rec is not None and decision_of(rec, index=index, ctx=ctx)["files_kept"]:
+        if (verb in FILE_VERBS and rec is not None and decision_of(rec, index=index, ctx=ctx)["files_kept"]
+                and not reads_full(run_turn(run_id))):
             return FILES_REFUSAL
         if not cron:
             return ""
@@ -1774,7 +1884,12 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     what the lane got is sealed on the side and recorded for the ghost
     week. sealed: the cron rules, and every lane gets the remote model's
     records in place of message text, each at its level; each sealed read
-    is recorded the same way."""
+    is recorded the same way. The chat-reads rule decides how far each
+    lane reads (run_turn, item_context.reads): a chat turn the owner
+    started with `chat_reads` at `full` gets the read as it ran, marked
+    FULL_NOTE when the rule lifted a seal or a keep view; a lane on its own
+    that is not a cron lane gets a message kept on the machine as a fixed
+    line (fixed_view)."""
     tool, verb = as_graph_read(tool, verb, argv)
     if tool != "graph_actions" or verb not in RELEASE_VERBS:
         return stdout, ""
@@ -1782,12 +1897,15 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
     if m not in ("enforce", "ghost", "sealed"):
         return stdout, ""
     cron = _cron_lane(run_id)
+    turn = None if cron else run_turn(run_id)
     try:
         if not (stdout or "").strip():
             return stdout, ""
         try:
             data = json.loads(stdout)
         except ValueError:
+            if reads_full(turn):
+                return stdout, ""
             if cron or m == "sealed":
                 raise
             # A bot run's read that is not JSON (an error text) names no
@@ -1797,6 +1915,11 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
             return stdout, ""
         index, cfg = load_index(), remote_llm.config()
         ctx = keep_context(cfg)
+        if reads_full(turn):
+            if verb not in SEAL_VERBS or not (m == "sealed" or kept_rows(verb, data, index=index, cfg=cfg,
+                                                                           ctx=ctx)):
+                return stdout, ""
+            return json.dumps(_with_note(data, FULL_NOTE), indent=2, default=str), ""
         changed = False
         if cron:
             pruned, refusal = _prune_kept(data, index, cfg, ctx=ctx, views=False)
@@ -1807,12 +1930,13 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
         out = json.dumps(data, indent=2, default=str) if changed else stdout
         if verb not in SEAL_VERBS:
             return out, ""
+        fixed = _read("local", turn) == "local"
         if m == "sealed":
             # A fresh parse: seal_output edits in place, and the record
             # keeps the text the lane would have had.
             t0 = time.monotonic()
             try:
-                sealed = seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx)
+                sealed = seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx, fixed_local=fixed)
             except Exception as e:
                 _ghost_record(verb, argv, run_id, out, seal_s=time.monotonic() - t0,
                               seal_error=str(e), index=index)
@@ -1824,13 +1948,45 @@ def release_filter(tool: str, verb: str, argv: list, run_id: str, stdout: str) -
         # view; ordinary mail passes as it is.
         kept = kept_rows(verb, data, index=index, cfg=cfg, ctx=ctx)
         if kept:
-            out = json.dumps(seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx, only=kept),
+            out = json.dumps(seal_output(verb, json.loads(out), index=index, cfg=cfg, ctx=ctx, only=kept,
+                                         fixed_local=fixed),
                              indent=2, default=str)
         if m == "ghost":
             _ghost(verb, argv, run_id, out)
         return out, ""
     except Exception as e:
         return "", f"The mail gate could not check this read ({str(e)[:120]}); refused."
+
+
+def _with_note(data, note: str):
+    if isinstance(data, dict):
+        data["_note"] = note
+    elif isinstance(data, list):
+        data.append({"_note": note})
+    return data
+
+
+def read_view(verb: str, data, *, turn=None):
+    """A read's JSON (get-message, get-conversation, search-mail or
+    list-mail, as graph_actions prints it) as the chat-reads rule hands it
+    to a hosted turn, for an owner process that read the mail itself (the
+    bot's prefetch and inbox presearch): `turn` is owner_turn's proof, or
+    None for a lane on its own. What the mediator would serve that turn,
+    with no model call: a message the local model has not read yet comes
+    back as `remote_unread` where a record is due. The data, edited in
+    place where the rule keeps something."""
+    m = remote_llm.mode("mail")
+    if m not in ("enforce", "ghost", "sealed") or verb not in SEAL_VERBS or reads_full(turn):
+        return data
+    index, cfg = load_index(), remote_llm.config()
+    ctx = keep_context(cfg)
+    fixed = _read("local", turn) == "local"
+    if m == "sealed":
+        return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, fixed_local=fixed, inline=False)
+    kept = kept_rows(verb, data, index=index, cfg=cfg, ctx=ctx)
+    if not kept:
+        return data
+    return seal_output(verb, data, index=index, cfg=cfg, ctx=ctx, only=kept, fixed_local=fixed, inline=False)
 
 
 # ── sealed: the remote model's record in place of the text ───────────
@@ -1939,12 +2095,14 @@ def _graph_message(m: dict) -> dict:
 
 def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None = None,
                 graph=None, chat=None, budget_s: float = SEAL_BUDGET_S, ctx: dict | None = None,
-                only: set[str] | None = None):
+                only: set[str] | None = None, fixed_local: bool = False, inline: bool = True):
     """The read verb's JSON with every message text replaced by the remote
     model's record at the message's keep level (_sealed_fields; a facts
     row keeps FACT_FIELDS alone). Messages the model has not read are
-    extracted here first, within the budget. `only` seals those row ids
-    and leaves the rest as they are (a kept message in an enforce read)."""
+    extracted here first, within the budget (not with `inline` False).
+    `only` seals those row ids and leaves the rest as they are (a kept
+    message in an enforce read). `fixed_local`: a message kept on the
+    machine is its fixed line alone (fixed_view), for a lane on its own."""
     index = index if index is not None else load_index()
     cfg = cfg if cfg is not None else remote_llm.config()
     ctx = ctx if ctx is not None else keep_context(cfg)
@@ -1968,13 +2126,20 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
     text_rows = [m for m in rows if verb in ("get-message", "get-conversation")]
     unread = [m for m in text_rows if m.get("id") and index["by_id"].get(m["id"]) is None
               and not m.get("is_draft")]
-    if unread:
+    if unread and inline:
         _inline_records([_graph_message(m) for m in unread], graph=graph or _default_graph(),
                         cfg=cfg, chat=chat, budget_s=budget_s)
         index = load_index()
 
     decided = [(m, *row_decision(m, index, cfg, ctx, conv=conv)) for m in rows]
+    fixed = 0
     for m, rec, dec in decided:
+        if fixed_local and dec.get("level") == "local":
+            view = fixed_view(m, verb)
+            m.clear()
+            m.update(view)
+            fixed += 1
+            continue
         fields = _sealed_fields(rec, dec)
         for k in _TEXT_KEYS:
             m.pop(k, None)
@@ -1986,6 +2151,8 @@ def seal_output(verb: str, data, *, index: dict | None = None, cfg: dict | None 
             m.clear()
             m.update(view)
     note = SEALED_NOTE if only is None else KEPT_NOTE
+    if fixed:
+        note = f"{note} {FIXED_NOTE}"
     if isinstance(data, dict):
         if only is None:
             data["sealed"] = True

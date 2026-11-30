@@ -364,9 +364,11 @@ def test_run_agent_tries_the_remote_lane_and_skips_claude_after_it():
 
 def _prompt_ns():
     # No mail conversation has a thread yet (item_threads), unless a test says so.
+    # No ledger here: each hand-off reads the briefing's copy of its thread
+    # (_handoff_block finds nothing).
     ns = {"re": __import__("re"), "_untrusted_field": lambda t, n=140: str(t or "")[:n],
           "_item_thread": lambda e: None, "_item_thread_record": lambda batch, thread: None,
-          "_HANDOFF_TURNS": {}}
+          "_HANDOFF_TURNS": {}, "_handoff_block": lambda e, parts=None: ""}
     for name in ("_remote_escalation_item", "_remote_escalation_prompt",
                  "_remote_escalation_batch_prompt"):
         exec(_fn(name), ns)
@@ -421,7 +423,7 @@ def test_the_tick_hands_a_briefing_to_one_turn(tmp_path):
         "_remote_escalations_seen": lambda: (_json.loads(seen_file.read_text()) if seen_file.exists() else {}),
         "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or _Seed()),
         "_atomic": types.SimpleNamespace(write_json=lambda p, d, **k: p.write_text(_json.dumps(d))),
-        "handle_message_async": None, "_keep_split": lambda items: (list(items), []),
+        "handle_message_async": None, "_keep_split": lambda items: (list(items), []), "_note_turn_items": lambda *a: None,
         "threading": types.SimpleNamespace(Thread=lambda target, args, daemon, kwargs=None: types.SimpleNamespace(
             start=lambda: turns.append((args, kwargs)))),
     })
@@ -465,7 +467,7 @@ def _tick_ns(tmp_path, post, write_json):
         "_remote_escalations_seen": lambda: (_json.loads(seen_file.read_text()) if seen_file.exists() else {}),
         "FRONTEND": types.SimpleNamespace(post=post),
         "_atomic": types.SimpleNamespace(write_json=write_json),
-        "handle_message_async": None, "_keep_split": lambda items: (list(items), []),
+        "handle_message_async": None, "_keep_split": lambda items: (list(items), []), "_note_turn_items": lambda *a: None,
         "threading": types.SimpleNamespace(Thread=lambda target, args, daemon, kwargs=None: types.SimpleNamespace(
             start=lambda: turns.append(args))),
     })
@@ -1251,7 +1253,7 @@ def test_the_bot_never_opens_a_topic_for_a_kept_hand_off(tmp_path):
         "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or types.SimpleNamespace(
             id="m1", thread_key="topic-1")),
         "_atomic": types.SimpleNamespace(write_json=lambda p, d, **k: p.write_text(_json.dumps(d))),
-        "handle_message_async": None,
+        "handle_message_async": None, "_note_turn_items": lambda *a: None,
         "threading": types.SimpleNamespace(Thread=lambda target, args, daemon, kwargs=None: types.SimpleNamespace(
             start=lambda: turns.append(args))),
     })

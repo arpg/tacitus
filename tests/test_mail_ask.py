@@ -7,6 +7,7 @@ refused before it runs. Made-up people, domains and ids; every Graph and
 model call is a stub."""
 import io
 import json
+import time
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -104,6 +105,19 @@ def env(tmp_path, monkeypatch):
     return d
 
 
+def _his_turn(env, monkeypatch, reads="off", run="run-typed-1", typed=True, started=None):
+    """A chat turn the owner typed, as the bot registers it (its live
+    registry, owner-private), with his `chat_reads`; EA_RUN_ID as the
+    mediator forwards it."""
+    import item_context
+    monkeypatch.setattr(item_context._ot, "is_owner_process", lambda: True)
+    owner_trust.write_owner_file(env / rl.CONFIG_FILE, json.dumps(dict(CFG, chat_reads=reads)).encode(),
+                                 mode=0o600)
+    owner_trust.write_owner_file(env / item_context.INFLIGHT_FILE, json.dumps(
+        {run: {"lane": "mono", "owner_typed": typed, "started_at": started or time.time()}}).encode(), mode=0o600)
+    monkeypatch.setenv("EA_RUN_ID", run)
+
+
 def _thread(officer_in_thread=True):
     first = _msg(MID1, ORGANIZER, "Panelist info", "Please send your gap by Nov 11.",
                  to=(OFFICER, ME) if officer_in_thread else (ME,), received="2026-11-06T20:00:00Z")
@@ -114,7 +128,8 @@ def _thread(officer_in_thread=True):
 
 # ── what the model reads ──────────────────────────────────────────────
 
-def test_a_forward_is_read_whole_and_a_reply_without_its_quoted_history(env):
+def test_a_forward_is_read_whole_and_a_reply_without_its_quoted_history(env, monkeypatch):
+    _his_turn(env, monkeypatch)   # his typed turn, chat_reads off
     graph, chat = FakeGraph(_thread()), Chat("Lee's gap is about trusting one picture.")
     out = mail_ask.ask("What gap did Lee submit?", conversation_id=CONV, graph=graph, chat=chat,
                        cfg=rl.config())
@@ -144,7 +159,8 @@ def test_a_long_thread_loses_its_oldest_text_first(monkeypatch):
 
 # ── keep levels ───────────────────────────────────────────────────────
 
-def test_a_thread_with_a_listed_participant_is_answered_in_own_words_without_files(env):
+def test_a_thread_with_a_listed_participant_is_answered_in_own_words_without_files(env, monkeypatch):
+    _his_turn(env, monkeypatch)   # his typed turn, chat_reads off
     msgs = _thread()
     msgs[1]["hasAttachments"] = True
     graph, chat = FakeGraph(msgs), Chat("Lee wants one trusted picture.")
@@ -154,6 +170,41 @@ def test_a_thread_with_a_listed_participant_is_answered_in_own_words_without_fil
     assert out[mp.KEPT_FIELD] == "listed domain mil"
     assert mail_ask.QUOTE_RULES["own"] in chat.calls[0]["messages"][0]["content"]
     assert graph.attachment_reads == []
+
+
+@pytest.mark.parametrize("run,typed,age", [
+    ("", True, 0),                        # no run id: a lane on its own
+    ("cron-morning-1", True, 0),          # a scheduled lane
+    ("cron-plugin-digest-1", True, 0),    # a plugin run
+    ("tap-1", False, 0),                  # a button's turn (Draft): registered, not typed
+    ("forged-1", None, 0),                # a run id the bot never registered
+    ("run-typed-1", True, 4 * 3600),      # his turn, past the proof's age limit
+])
+def test_a_lane_on_its_own_gets_no_answer_about_mail_kept_on_the_machine(env, monkeypatch, run, typed, age):
+    import time as _t
+    # The registry holds his live typed turn "run-typed-1" in every case
+    # but the ones under test; a forged id names a run it does not hold.
+    _his_turn(env, monkeypatch, reads="full", run=run if typed is not None and run else "run-other",
+              typed=bool(typed), started=_t.time() - age)
+    monkeypatch.setenv("EA_RUN_ID", run)
+    chat = Chat("anything")
+    out = mail_ask.ask("What gap did Lee submit?", conversation_id=CONV, graph=FakeGraph(_thread()), chat=chat,
+                       cfg=rl.config())
+    assert out["error"] == mail_ask.LOCAL_REFUSAL and out["kept_level"] == pr.plain("local")
+    assert chat.calls == []
+
+
+def test_his_own_turn_with_chat_reads_full_may_quote_kept_mail_and_read_its_files(env, monkeypatch):
+    _his_turn(env, monkeypatch, reads="full")
+    msgs = _thread()
+    msgs[1]["hasAttachments"] = True
+    copied = "Operators get conflicting reports from three sensor feeds and need one picture they can trust."
+    graph, chat = FakeGraph(msgs), Chat(copied)
+    out = mail_ask.ask("What gap did Lee submit?", conversation_id=CONV, graph=graph, chat=chat,
+                       cfg=rl.config())
+    assert out["answer"] == copied and len(chat.calls) == 1
+    assert mail_ask.QUOTE_RULES["may_quote"] in chat.calls[0]["messages"][0]["content"]
+    assert "kept_level" not in out and graph.attachment_reads == [MID2]
 
 
 def test_ordinary_mail_may_quote_and_its_files_are_read(env):
@@ -179,7 +230,8 @@ def test_facts_only_mail_answers_nothing(env, monkeypatch):
 
 # ── the verbatim check ────────────────────────────────────────────────
 
-def test_a_copied_run_is_asked_again_in_own_words(env):
+def test_a_copied_run_is_asked_again_in_own_words(env, monkeypatch):
+    _his_turn(env, monkeypatch)   # his typed turn, chat_reads off
     copied = "Lee said operators get conflicting reports from three sensor feeds and need one picture."
     chat = Chat(copied, "Lee wants a single trusted view built from several disagreeing sensors.")
     out = mail_ask.ask("What gap?", conversation_id=CONV, graph=FakeGraph(_thread()), chat=chat,
@@ -189,7 +241,8 @@ def test_a_copied_run_is_asked_again_in_own_words(env):
     assert out["answer"].startswith("Lee wants a single trusted view")
 
 
-def test_a_model_that_keeps_copying_is_refused(env):
+def test_a_model_that_keeps_copying_is_refused(env, monkeypatch):
+    _his_turn(env, monkeypatch)   # his typed turn, chat_reads off
     copied = "Operators get conflicting reports from three sensor feeds and need one picture they can trust."
     out = mail_ask.ask("What gap?", conversation_id=CONV, graph=FakeGraph(_thread()),
                        chat=Chat(copied, copied), cfg=rl.config())

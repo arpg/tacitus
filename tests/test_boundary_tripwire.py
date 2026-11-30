@@ -212,6 +212,9 @@ WRITERS = [
     W("preprocess", lambda m, p: m.save_seen_messages({"m1"}), attr="SEEN_MESSAGES_FILE"),
     W("preprocess", lambda m, p: m.save_seen_conversations({"c1": "2026-09-29"}), attr="SEEN_CONVERSATIONS_FILE"),
     W("preprocess", lambda m, p: m.save_surfaced_responses({"c1": ""}), attr="SURFACED_RESPONSES_FILE"),
+    # the preprocessor's output file, the lanes' copy (the whole one is owner-private)
+    W("briefing_copy", lambda m, p: m.write(p, {"generated_at": "2026-11-30T00:00:00Z", "rows": []}),
+      name="state/briefing-latest.json"),
     W("closure_scrubber", _veto, name="state/closure-scrubber-vetoes.json"),
     W("calendar_reconciler", lambda m, p: m._write_gap_warned(["k"]), attr="GAP_WARNED_FILE"),
     W("admissions_filter", lambda m, p: m.save_state(m._empty_state(), p), attr="STATE_FILE"),

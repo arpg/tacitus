@@ -434,7 +434,7 @@ meeting confirmation is the body.
    `list-mail` row carries `conversation_id`. `--full` keeps quotes;
    `--max-chars` bounds each message.
 9b. SEALED AND KEPT MAIL. A read with `"sealed": true` or `kept_level`
-   gives the local model's record, not the text: `text`/`body` is a
+   gives a record or a fixed line, not the text: `text`/`body` is a
    summary; `remote_record` has the ask, deadline, offered times and
    people; `own: true` marks the user's mail; `remote_unread: true`: try
    again in a minute. The row's `thread_brief` (`ledger.py get`) has the

@@ -93,7 +93,7 @@ def _tick_ns(tmp_path, queue, joined):
     posts, turns = [], []
     seen_file = tmp_path / "seen.json"
     ns = {"re": __import__("re"), "json": json, "datetime": datetime, "timezone": timezone,
-          "_untrusted_field": lambda t, n=140: str(t or "")[:n],
+          "_untrusted_field": lambda t, n=140: str(t or "")[:n], "_handoff_block": lambda e, parts=None: "",
           "REMOTE_ESCALATIONS": tmp_path / "q.json", "REMOTE_ESCALATIONS_SEEN": seen_file,
           "REMOTE_ESCALATION_BATCH_MAX": 2, "_CONV_ID_RE": __import__("re").compile(r"^[A-Za-z0-9=]{6,}$"),
           "CHANNEL_ID": "main", "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
@@ -102,7 +102,7 @@ def _tick_ns(tmp_path, queue, joined):
           "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k) or types.SimpleNamespace(
               id=f"m{len(posts)}", thread_key=k.get("thread_ts") or f"t-new{len(posts)}")),
           "_atomic": types.SimpleNamespace(write_json=lambda p, d, **k: p.write_text(json.dumps(d))),
-          "handle_message_async": None, "_keep_split": lambda items: (list(items), []),
+          "handle_message_async": None, "_keep_split": lambda items: (list(items), []), "_note_turn_items": lambda *a: None,
           "_item_thread": lambda e: joined.get(e.get("conversation_id")),
           "_item_thread_record": lambda batch, thread: None, "_HANDOFF_TURNS": {},
           "threading": types.SimpleNamespace(Thread=lambda target, args, daemon, kwargs=None:
@@ -135,7 +135,8 @@ def test_a_hand_off_joins_the_thread_its_conversation_has(tmp_path):
 def test_the_hand_off_names_its_row_so_its_draft_links_to_it():
     """A row id ends in its message id's tail, "=" included: the hand-off
     names the row, and the draft verb's --ledger-id with it."""
-    ns = {"re": __import__("re"), "_untrusted_field": lambda t, n=140: str(t or "")[:n]}
+    ns = {"re": __import__("re"), "_untrusted_field": lambda t, n=140: str(t or "")[:n],
+          "_handoff_block": lambda e, parts=None: ""}
     exec(_fn("_remote_escalation_item"), ns)
     lines = "\n".join(ns["_remote_escalation_item"]({"conversation_id": CONV, "ledger_id": ROW,
                                                       "subject": "Workshop homework"}))

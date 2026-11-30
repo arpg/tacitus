@@ -1399,10 +1399,48 @@ def backstop_model() -> str:
         return BACKSTOP_MODEL
 
 
+# The reads whose output carries ledger rows, and those that carry mail,
+# by the agent's tool name (TOOLS): the backstop masks both.
+BACKSTOP_LEDGER_TOOLS = ("ledger-list", "ledger-search")
+BACKSTOP_MAIL_TOOLS = {"get-conversation": "get-conversation", "get-message": "get-message",
+                       "search-mail": "search-mail"}
+
+
+def _lane_view(tool: str, parsed):
+    """One read's output as the backstop, a hosted review that runs on
+    its own (purpose `backstop`, never a turn the owner typed), may read
+    it, whatever the local agent was given: ledger rows kept below
+    Summary as their fixed line and dates (item_context.rows_for_lane),
+    mail as the mail gate serves a lane on its own (mail_privacy.read_view
+    with no proof: the record, its facts or a fixed line, never text his
+    own turn was given). A copy; the agent's own results are not changed.
+    Fails closed: when the check cannot run, the read is left out."""
+    if parsed is None or (tool not in BACKSTOP_LEDGER_TOOLS and tool not in BACKSTOP_MAIL_TOOLS):
+        return parsed
+    try:
+        data = json.loads(json.dumps(parsed, default=str))
+        if tool in BACKSTOP_LEDGER_TOOLS:
+            import item_context
+            if isinstance(data, dict) and isinstance(data.get("entries"), list):
+                data["entries"] = item_context.rows_for_lane(data["entries"])
+            return data
+        import mail_privacy
+        if isinstance(data, dict) and data.get("_note") == mail_privacy.FULL_NOTE:
+            data.pop("_note")
+        elif isinstance(data, list):
+            data = [m for m in data if not (isinstance(m, dict) and m.get("_note") == mail_privacy.FULL_NOTE)]
+        return mail_privacy.read_view(BACKSTOP_MAIL_TOOLS[tool], data, turn=None)
+    except Exception as e:
+        print(f"sched_agent: the backstop's read was left out, the keep check failed: {str(e)[:120]}",
+              file=sys.stderr)
+        return {"left_out": "the keep check could not run on this read"}
+
+
 def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
     reads = []
     for r in results:
-        body = (json.dumps(r.get("parsed"), default=str) if r.get("parsed") is not None
+        parsed = _lane_view(str(r.get("tool") or ""), r.get("parsed"))
+        body = (json.dumps(parsed, default=str) if parsed is not None
                 else "(no JSON output)")
         reads.append(f"### {r.get('tool')} {json.dumps(r.get('args') or {})[:400]}\n"
                      f"{body[:BACKSTOP_OBS_CHARS]}")
