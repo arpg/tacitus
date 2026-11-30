@@ -892,6 +892,16 @@ function takeCounts(ch, row) {
   for (const [tk, n] of Object.entries(row.unread_threads)) S.unread.set(tkey(ch, tk), Number(n) || 0);
   S.counted.set(ch, row.as_of || 0);
 }
+// Mark all as read: each channel with unread messages is read up to its newest message; Action requests that wait
+// for a tap stay. A failure leaves that channel's count for the next try.
+async function markAllRead() {
+  $('read-all').disabled = true;
+  for (const c of S.channels.filter((c) => unreadFor(c.id) > 0)) {
+    await call('POST', `/channels/${enc(c.id)}/read`, {}).then((out) => takeCounts(c.id, out)).catch(() => {});
+  }
+  $('read-all').disabled = false;
+  redraw();
+}
 // The stream brings events in order: the page's counts of a channel take in this event and each one before it.
 const passed = (ch, seq) => { if (seq > (S.counted.get(ch) || 0)) S.counted.set(ch, seq); };
 
@@ -948,6 +958,9 @@ function renderChannels() {
   box.replaceChildren(...recentPart(), ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
     ...(more.length || rooms.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
     ...(more.length && rooms.length ? [h('hr', { class: 'rooms-rule' })] : []), ...rooms);
+  const readAll = $('read-all');
+  readAll.hidden = !S.channels.some((c) => unreadFor(c.id) > 0);
+  if (readAll.hidden) readAll.disabled = false;
   const old = rows.filter((c) => c.archived);
   if (old.length) {
     box.append(h('details', { class: 'archived', open: old.some((c) => c.id === S.channel) },
@@ -1062,7 +1075,9 @@ function renderThreads() {
     return;
   }
   const sorted = [...th.list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
-  const shown = S.filter === 'all' ? sorted : sorted.filter((p) => stateOf(S.channel, threadOf(p)) === S.filter);
+  const shown = S.filter === 'all' ? sorted : S.filter === 'unread'
+    ? sorted.filter((p) => countOf(tkey(S.channel, threadOf(p))) > 0)
+    : sorted.filter((p) => stateOf(S.channel, threadOf(p)) === S.filter);
   const chips = h('div', { class: 'filters', role: 'group', 'aria-label': 'Show conversations' }, FILTERS.map(([v, label]) =>
     h('button', { type: 'button', class: 'filter' + (v === S.filter ? ' on' : ''), 'aria-pressed': String(v === S.filter),
       'data-filter': v, onclick: () => setFilter(v) }, label)));
@@ -1733,7 +1748,7 @@ function setFilter(v) {
 // The sticker's words per state (`none` has no sticker); the filters, with
 // what an empty list says under each.
 const STICKERS = { needs_you: 'Needs you', working: 'Working', waiting: 'Waiting', done: 'Done' };
-const FILTERS = [['all', 'All', ''], ['needs_you', 'Needs you', 'Nothing here needs you.'],
+const FILTERS = [['all', 'All', ''], ['unread', 'Unread', 'Nothing here is unread.'], ['needs_you', 'Needs you', 'Nothing here needs you.'],
   ['waiting', 'Waiting', 'Nothing here is waiting.'], ['done', 'Done', 'Nothing here is done.']];
 const FILTER_KEY = 'tacitus-thread-filter';
 const NEEDS = 'needs'; // the Needs you route (#/needs): no channel id is this word
@@ -2727,6 +2742,7 @@ function ownerActions() {
   box.addEventListener('click', (e) => { const b = e.target.closest('.msg-act'); if (b) openStrip(b.closest('.msg'), true); });
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
+  $('read-all').addEventListener('click', markAllRead);
   $('search-open').addEventListener('click', openSearch);
   $('search-close').addEventListener('click', () => { closeSearch(); $('search-open').focus(); });
   $('search-q').addEventListener('input', () => { clearTimeout(S.searchTimer); S.searchTimer = setTimeout(runSearch, 250); });

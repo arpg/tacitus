@@ -616,6 +616,18 @@ class Stub:
                 self.cond.notify_all()
             return out
 
+    def mark_channel_read(self, channel: str) -> dict:
+        """Mark all as read: the channel's floor rises to its newest message,
+        with a `read` event (`thread_key` "")."""
+        with self.cond:
+            self.floors[channel] = max([m["seq"] for m in self.messages if m["channel"] == channel]
+                                       + [self.floors.get(channel, 0)])
+            out = {"channel": channel, "thread_key": "", **self.counts(channel)}
+            self.eseq += 1
+            self.events.append((self.eseq, "read", out))
+            self.cond.notify_all()
+            return out
+
     def _event(self, typ: str, m: dict) -> None:
         self.eseq += 1
         self.events.append((self.eseq, typ, self.view(m)))
@@ -1655,6 +1667,11 @@ class Handler(BaseHTTPRequestHandler):
                 "x": int(time.time()) + 600, "b": s.bundle_hash(), "a": "https://relay.example.net/"}))
             return self._json(200, {"link": link, "qr": link, "expires": int(time.time()) + 600,
                                     "origin": "relay", "bundle": s.bundle_hash(), "access": "chat"})
+        if len(parts) == 3 and parts[0] == "channels" and parts[2] == "read":
+            s.read_posts.append({"channel": parts[1], "thread_key": ""})
+            if parts[1] not in s.channels:
+                return self._json(404, {"error": "no such channel"})
+            return self._json(200, s.mark_channel_read(parts[1]))
         if len(parts) == 5 and parts[0] == "channels" and parts[2] == "threads" and parts[4] == "read":
             body = json.loads(self._body() or b"{}")
             s.read_posts.append({"channel": parts[1], "thread_key": parts[3], **body})

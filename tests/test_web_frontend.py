@@ -1060,6 +1060,31 @@ def test_reading_a_thread_is_a_post_and_the_stream_tells_every_app(fe):
     assert owner(fe, "POST", path, {}, {"Origin": "https://evil.example.test"})[0] == 403
 
 
+def test_mark_all_as_read_clears_every_thread_of_the_channel(fe):
+    a = fe.post("main", "a")
+    fe.post("main", "a2", thread_ts=a.thread_key)
+    fe.post("main", "b")
+    s = Stream(fe)
+    try:
+        s.lines(lambda seen: "retry: 3000" in seen)
+        status, _h, body = owner(fe, "POST", "/api/channels/main/read", {})
+        out = json.loads(body)
+        assert status == 200 and (out["channel"], out["unread"], out["unread_threads"]) == ("main", 0, {})
+        (ev,) = s.events(1)
+        assert ev["event"] == "read" and json.loads(ev["data"]) == out
+    finally:
+        s.close()
+    chans = {c["id"]: c for c in json.loads(owner(fe, "GET", "/api/channels")[2])}
+    assert chans["main"]["unread"] == 0
+    c = fe.post("main", "c")  # a message after the mark is unread again
+    chans = {c["id"]: c for c in json.loads(owner(fe, "GET", "/api/channels")[2])}
+    assert chans["main"]["unread_threads"] == {c.thread_key: 1}
+    assert owner(fe, "POST", "/api/channels/nope/read", {})[0] == 404
+    assert owner(fe, "GET", "/api/channels/main/read")[0] == 404
+    assert call(fe, "POST", "/api/channels/main/read", {})[0] == 401
+    assert owner(fe, "POST", "/api/channels/main/read", {}, {"Origin": "https://evil.example.test"})[0] == 403
+
+
 def test_a_relayed_device_that_may_chat_may_mark_a_thread_read(fe):
     """Reading a thread sends nothing: a chat action, which the relay client
     forwards from a device at "chat", as it does a message."""
