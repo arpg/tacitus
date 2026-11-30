@@ -305,7 +305,8 @@ def rows(conn, case: dict) -> dict[str, dict]:
         except (TypeError, ValueError):
             meta = {}
         if isinstance(meta, dict):
-            d.update(meta)
+            # As ledger._row_to_dict: a key named like a column never shows over it.
+            d.update({k: v for k, v in meta.items() if k not in r.keys()})
         out[str(d.get("id"))] = d
     return out
 

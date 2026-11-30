@@ -495,6 +495,20 @@ PARENT_FIELD_REFUSED = ("parent_id is refused as a column or a metadata key: onl
                         "under an item, with lodge's or patch's own parent_id")
 
 
+def column_key_problem(keys) -> str:
+    """Why a metadata write that names these keys is refused, or "": a key
+    named like a column would stand for the column to some readers and not
+    to others, so the column is set instead (normalize repairs an old row
+    that has one)."""
+    bad = sorted(k for k in keys if k in CORE_COLUMNS)
+    if not bad:
+        return ""
+    if "parent_id" in bad:
+        return PARENT_FIELD_REFUSED
+    return (f"metadata key {bad[0]!r} is the name of a column: set the column {bad[0]} itself "
+            f"(a field, or --set {bad[0]}=...)")
+
+
 def types_with(trait: str) -> frozenset:
     """The types that have `trait` on. Rules read these sets, never a list
     of type names of their own."""
@@ -1045,7 +1059,8 @@ def _now() -> str:
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
-    """Convert a database row to a clean dict, merging metadata."""
+    """Convert a database row to a clean dict, merging metadata (never over
+    a column)."""
     d = dict(row)
     meta = {}
     if d.get("metadata"):
@@ -1066,13 +1081,12 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
         except (ValueError, TypeError):
             pass
 
-    parent = d.get("parent_id")
-    d.update(meta)
-    if "parent_id" in meta:     # the column is a row's only item; a stray key never shows over it
-        if parent:
-            d["parent_id"] = parent
-        else:
-            d.pop("parent_id", None)
+    # A metadata key named like a column never shows over it, nor fills it
+    # when it is empty: the column is the row's value (normalize moves an
+    # old row's key into its empty column; lodge and patch refuse to write
+    # one, column_key_problem).
+    columns = set(dict(row)) | CORE_COLUMNS
+    d.update({k: v for k, v in meta.items() if k not in columns})
     return d
 
 
@@ -1481,8 +1495,11 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     fields = dict(fields)
     entry_id = str(fields.pop("id", "") or "")
     meta = dict(fields.pop("metadata", None) or {})
-    if "parent_id" in fields or "parent_id" in meta:
+    if "parent_id" in fields:
         raise ValueError(PARENT_FIELD_REFUSED)
+    problem = column_key_problem(meta)
+    if problem:
+        raise ValueError(problem)
     unknown = sorted(set(fields) - set(LODGE_COLUMNS))
     if unknown:
         raise ValueError(f"lodge takes no column {', '.join(unknown)}")
@@ -1790,8 +1807,13 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
     is no such row. Raises ValueError, with nothing written, for a write a
     check refuses."""
     fields = dict(fields or {})
-    if "parent_id" in fields or (isinstance(meta, dict) and "parent_id" in meta):
+    if "parent_id" in fields:
         raise ValueError(PARENT_FIELD_REFUSED)
+    if isinstance(meta, dict):
+        # A key named like a column may only be taken out (DROP: the repair).
+        problem = column_key_problem(k for k, v in meta.items() if v is not DROP)
+        if problem:
+            raise ValueError(problem)
     if parent_id is not None and (kind != "update" or quiet):
         raise ValueError("parent_id: a part's item moves in an update write, with its event")
     unknown = sorted(set(fields) - PATCH_COLUMNS)
@@ -1837,8 +1859,9 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         if any(m.get(k) != prior.get(k) for k in POLICY_META):
             raise ValueError("close-policy metadata is written only by `close --user-said` and "
                              "`reject --user-said`")
-        if m.get("parent_id") != prior.get("parent_id"):
-            raise ValueError(PARENT_FIELD_REFUSED)
+        problem = column_key_problem(k for k in m if k not in prior or m[k] != prior[k])
+        if problem:
+            raise ValueError(problem)
     else:
         m = dict(prior)
         for k, v in (meta or {}).items():
@@ -1955,34 +1978,74 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
 # context, the work record, closure.report), is the write's one event.
 
 def write_close(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
-                actor: str, evidence=None) -> dict:
+                actor: str, evidence=None, lead: dict | None = None) -> dict:
     """Close one row as closure decided, in `db`'s transaction: status
     completed, closed_at and updated_at `at`, the closing note as the last
     action, and the metadata `meta(current)` returns (`meta` is called on
     the row's metadata as read under the write lock). Records the `close`
-    event (tier, signal, actor, evidence, note, at) and calls
-    status_changed when the status moves. Commits only what it began on a
-    connection in autocommit mode; otherwise the caller commits. Returns
-    {"found", "id", "changed", "before", "after", "event"}."""
+    event (tier, signal, actor, evidence, note, at), after `lead` (the
+    record_event arguments of an event that belongs before it: a confirm),
+    and calls status_changed when the status moves. Commits only what it
+    began on a connection in autocommit mode; otherwise the caller commits.
+
+    A row that is no longer open under the lock (another process closed it
+    after the caller read it) is left as it is: nothing is written and no
+    event is recorded, as settle would have done had it read the row then,
+    so no close is counted twice. Returns {"found", "id", "changed",
+    "before", "after", "event"}, with "already" (the status) and
+    "closed_by" (the signal that closed it) for such a row."""
     return _one_write(db, lambda: _write_close_row(
         db, entry_id, meta=meta, note=note, at=at, signal=signal, tier=tier, actor=actor,
-        evidence=evidence), own=False)
+        evidence=evidence, lead=lead), own=False)
 
 
 def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
-                     actor: str, evidence) -> dict:
+                     actor: str, evidence, lead) -> dict:
     row = _sql_row(db, entry_id)
     if row is None:
         return {"found": False, "id": entry_id, "changed": False, "before": None, "after": None,
                 "event": False}
+    if row["status"] not in OPEN_STATUSES:
+        by = _meta_of(row).get("closed_by")
+        return {"found": True, "id": entry_id, "changed": False, "before": row, "after": row,
+                "event": False, "already": row["status"],
+                "closed_by": str(by.get("signal") or "") if isinstance(by, dict) else ""}
     m = meta(_meta_of(row))
     sets = {"status": DONE_STATUS, "closed_at": at, "last_action": note, "updated_at": at,
             "metadata": json.dumps(m, sort_keys=True, default=str)}
     after = _apply(db, entry_id, row, sets)
-    event = _closure_mod().record_event(db, entry_id, "close", tier=tier, signal=signal,
-                                        actor=actor, evidence=evidence, note=note, ts=at)
+    closure = _closure_mod()
+    if lead:
+        closure.record_event(db, entry_id, **lead)
+    event = closure.record_event(db, entry_id, "close", tier=tier, signal=signal,
+                                 actor=actor, evidence=evidence, note=note, ts=at)
     return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
             "event": event}
+
+
+def write_policy_meta(db, entry_id: str, change) -> dict:
+    """The close policy's own metadata write (closure._write_meta, and only
+    it): `change(current)` returns the row's new metadata from its metadata
+    as read under the write lock (_one_write), the close-policy keys
+    (POLICY_META) included, which patch and lodge refuse. Metadata only: no
+    updated_at, no status, no event (the policy records its own). Returns
+    {"found", "changed"}."""
+    return _one_write(db, lambda: _write_policy_meta_row(db, entry_id, change), own=False)
+
+
+def _write_policy_meta_row(db, entry_id: str, change) -> dict:
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return {"found": False, "changed": False}
+    prior = _meta_of(row)
+    new = change(dict(prior))
+    if new == prior:
+        return {"found": True, "changed": False}
+    problem = column_key_problem(k for k in new if k not in prior or new[k] != prior[k])
+    if problem:
+        raise ValueError(problem)
+    _apply(db, entry_id, row, {"metadata": json.dumps(new, sort_keys=True, default=str)})
+    return {"found": True, "changed": True}
 
 
 def cmd_add(args) -> int:
@@ -4824,12 +4887,13 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
         meta_changed = False
         for key in list(meta):
             name = field_name(key)
-            if name == "parent_id" or (name == key and name not in CORE_COLUMNS):
-                continue    # a stray metadata parent_id stays: only code writes the column
+            if name == key and name not in CORE_COLUMNS:
+                continue
             value = meta.pop(key)
             meta_changed = True
             if name not in CORE_COLUMNS or name in ("id", "type", "status", "metadata",
-                                                     "created_at", "updated_at", "source"):
+                                                     "created_at", "updated_at", "source",
+                                                     "parent_id"):
                 if name not in CORE_COLUMNS:
                     meta.setdefault(name, value)
                 continue

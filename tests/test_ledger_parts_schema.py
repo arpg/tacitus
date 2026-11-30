@@ -221,6 +221,58 @@ def test_with_no_part_and_no_item_every_reader_sees_what_it_saw(led):
     assert all(r.get("parent_id") is None for r in after_cols.values())
 
 
+SHADOW = {"status": "completed", "type": "waiting", "deadline": "2026-01-01", "conversation_id": "conv-other",
+          "description": "not the description", "source": "plugin:x", "from_email": "x@example.org",
+          "keep": 2}
+
+
+def test_a_metadata_key_named_like_a_column_never_shows_over_it(led, monkeypatch):
+    """An old row whose metadata holds keys named like columns reads as
+    its columns everywhere the readers above read it; such a key is never
+    written again, and normalize still repairs the row."""
+    conn = sqlite3.connect(str(led["path"]))
+    world(conn)
+    put(conn, "response-w13", type="response_needed", conversation_id="conv-w13", from_email="d@example.org",
+        source_message_id="m-w13", date_identified="2026-11-12T09:00:00Z", metadata=SHADOW)
+    conn.commit()
+    conn.close()
+    got = readings()
+    want = {"id": "response-w13", "type": "response_needed", "status": "open", "conversation_id": "conv-w13",
+            "description": "desc response-w13", "from_email": "d@example.org", "keep": 2}
+    for seen in ([r for r in got["rows"] if r["id"] == "response-w13"],
+                 [r for r in got["open"] if r["id"] == "response-w13"],
+                 [r for r in got["open_all"] if r["id"] == "response-w13"],
+                 [got["home"]["by_id"]["response-w13"]]):
+        assert len(seen) == 1
+        assert {k: seen[0].get(k) for k in want} == want
+        assert "deadline" not in seen[0] and "source" not in seen[0]
+    assert "response-w13" in [r.get("id") for r in got["home"]["replies"]]
+    assert "response-w13" in [r.get("id") for r in got["queue"]]
+    assert got["tiers"]["response-w13"]["user_replied_outlook"] == "decisive"
+    assert got["reply_owed"]["response-w13"] and got["core"]["response-w13"]
+    # Never written again: lodge, patch (a key or a function) and the setters.
+    with pytest.raises(ValueError, match="'status' is the name of a column"):
+        ledger.lodge({"id": "task-w14", "type": "task", "metadata": {"status": "completed"}}, by="code:x")
+    for kw in ({"meta": {"deadline": "2026-12-01"}}, {"meta": lambda m: {**m, "type": "task"}}):
+        with pytest.raises(ValueError, match="is the name of a column"):
+            ledger.patch("task-w3", actor="code:x", **kw)
+    with pytest.raises(ValueError, match="is the name of a column"):
+        ledger.set_metadata("task-w3", notes="x")
+    assert ledger.get_entry("task-w14") is None
+    # Taking one out is the repair, and allowed.
+    ledger.patch("response-w13", meta={"from_email": ledger.DROP}, actor="code:x", touch=False)
+    # normalize moves a key into its empty column and keeps a differing one in the notes.
+    conn = ledger.guarded_connect(ledger.DB_PATH)
+    ledger.normalize_rows(conn)
+    conn.commit()
+    conn.close()
+    fixed = columns(led["path"])["response-w13"]
+    assert (fixed["status"], fixed["type"], fixed["deadline"], fixed["conversation_id"], fixed["source"]) == \
+        ("open", "response_needed", "2026-01-01", "conv-w13", None)
+    assert json.loads(fixed["metadata"]) == {"keep": 2}
+    assert "written to metadata as conversation_id: conv-other" in fixed["notes"]
+
+
 def _intake() -> None:
     needs = [
         {"message_id": "msg-r1", "conversation_id": "AAAAAAAAAAAAconv-r1-0001", "subject": "Parking pass",
@@ -658,8 +710,8 @@ def test_a_stray_metadata_parent_id_never_shows_over_the_column(shaped):
     conn.commit()
     conn.close()
     after = columns(ledger.DB_PATH)
-    assert after["task-x"]["parent_id"] is None
-    assert json.loads(after["task-x"]["metadata"]) == {"parent_id": "item-a", "parent-id": "item-b"}
+    assert after["task-x"]["parent_id"] is None and after["task-a1"]["parent_id"] == "item-a"
+    assert json.loads(after["task-x"]["metadata"]) == {}, "normalize drops it: never moves it in"
 
 
 def test_the_read_helpers_are_cheap_and_read_the_column(shaped):

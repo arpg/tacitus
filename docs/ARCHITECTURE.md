@@ -3767,9 +3767,17 @@ repeats, and the bot's card and note stamps, are `patch` writes with
 their own events (`fold`, `update`). `ledger.status_changed` is called
 exactly once for each write that changes a row's status, on every path
 (the closes included): the seam where a part's state will roll up to its
-item. Only the close policy's own state (a proposal, a claim, a reject's
-vetoes) is still written by `closure.py` itself, and it never changes a
-status.
+item. A close of a row another process closed after `settle` read it
+writes nothing and records no second close (the answer says the row was
+already closed, and by which signal), so no close is counted twice. The
+close policy's own state (a proposal, a claim, a reject's vetoes) comes in
+by `ledger.write_policy_meta`: only the keys the policy changed are
+written, onto the metadata as read under the write lock, so another
+writer's key survives; it is the one path that writes the close-policy
+keys, and it never changes a status. A metadata key named like a column
+is never written (`lodge` and `patch` refuse it and name the column to
+set) and never read over the column (`_row_to_dict`); `normalize` moves an
+old row's key into its empty column.
 
 A row says what finishes it when it is written: `ledger.py add
 --closes-on reply|submission|event|manual|lapse`. That is how a task whose

@@ -587,10 +587,10 @@ def test_a_work_case_closes_its_part_and_its_request_row_once_each(led, hook):
 
 
 def test_no_module_writes_a_status_outside_the_ledgers_door():
-    """The only `UPDATE ledger` statements are the ledger module's own
-    (patch and write_close) and the close policy's metadata-only write
-    (closure._write_meta: proposals, rejects, claims). A status written
-    anywhere else would never reach status_changed."""
+    """The only `UPDATE ledger` statement is the ledger module's own
+    (_apply: patch, write_close and the close policy's metadata write,
+    write_policy_meta). A status written anywhere else would never reach
+    status_changed."""
     found = []
     roots = [REPO / "preprocessor", REPO / "ea_plugins", REPO / "scripts", REPO / "botcore"]
     files = [p for r in roots if r.exists() for p in sorted(r.rglob("*.py"))] + [REPO / "ea-chat-bot.py"]
@@ -598,9 +598,7 @@ def test_no_module_writes_a_status_outside_the_ledgers_door():
         text = path.read_text(errors="replace")
         for m in re.finditer(r"(?is)\bupdate\s+ledger\s+set\b(.{0,200}?)\bwhere\b", text):
             found.append((path.relative_to(REPO).as_posix(), " ".join(m.group(1).split())))
-    assert sorted(found) == [
-        ("preprocessor/closure.py", "metadata = ?"),
-        ("preprocessor/ledger.py", "{', '.join(f'{c} = ?' for c in sets)}")]
+    assert sorted(found) == [("preprocessor/ledger.py", "{', '.join(f'{c} = ?' for c in sets)}")]
 
 
 if __name__ == "__main__":
