@@ -903,8 +903,10 @@ def _note_ns():
     calls["owner"] = []
     fe = _NoteWeb(calls)
     notes: dict = {}
+    # The owner's typed words, as the bot keeps them (owner_staged.remember).
+    staged = types.SimpleNamespace(remember=lambda ts, words: calls.setdefault("remembered", []).append((ts, words)))
     ns.update(FRONTEND=fe, _load_home_notes=lambda: json.loads(json.dumps(notes)),
-              _save_home_notes=lambda d: (notes.clear(), notes.update(d)))
+              _save_home_notes=lambda d: (notes.clear(), notes.update(d)), _owner_staged=staged)
     return ns, calls, notes, kept, fe
 
 
@@ -926,6 +928,9 @@ def test_the_bot_posts_the_note_as_the_owners_message_and_runs_one_turn():
     assert (channel, thread, msg, user, reply) == ("main", "p1", "n1", "U1", True)
     assert '"Yes, but after Dec 21."' in prompt and "--ledger-id response-ana" in prompt
     assert "Ledger item response-ana" in prompt and "write no draft for a question alone" in prompt
+    # His note is his typed words: kept as he typed them before the turn
+    # starts, so the turn is one he started (item_context.owner_turn).
+    assert calls["remembered"] == [("n1", "Yes, but after Dec 21.")]
     assert ns["_home_notes"]()[0]["state"] == "working"
     assert calls["told"] == ["home", "reply:response-ana"]                     # the open item reads it again
     again = ns["_home_note"](dict(ITEM), "And the room?")

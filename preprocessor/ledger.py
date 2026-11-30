@@ -3079,7 +3079,7 @@ def cmd_get(args) -> int:
         _output({"error": f"Entry not found: {args.id}"})
         return 1
 
-    _output(shown_hold(_row_to_dict(row)))
+    _output(shown_kept([shown_hold(_row_to_dict(row))])[0])
     return 0
 
 
@@ -3145,7 +3145,7 @@ def cmd_list(args) -> int:
     db.close()
 
     today = local_today()
-    entries = [shown_hold(_row_to_dict(r), today) for r in rows]
+    entries = shown_kept([shown_hold(_row_to_dict(r), today) for r in rows])
     _output({"count": len(entries), "entries": entries})
     return 0
 
@@ -3199,7 +3199,7 @@ def cmd_search(args) -> int:
     db.close()
 
     today = local_today()
-    entries = [shown_hold(_row_to_dict(r), today) for r in rows]
+    entries = shown_kept([shown_hold(_row_to_dict(r), today) for r in rows])
     out = {"count": len(entries), "query": args.query, "entries": entries}
     if conv_id:
         out["conversation_id"] = conv_id
@@ -3798,6 +3798,25 @@ def is_held(entry: dict, today=None) -> bool:
 def without_held(rows: list[dict], today=None) -> list[dict]:
     """`rows` less the ones the owner holds (is_held)."""
     return [o for o in rows or [] if not is_held(o, today)]
+
+
+def shown_kept(entries: list[dict]) -> list[dict]:
+    """The rows `get`, `list` and `search` print, as the run that asked may
+    read them (item_context.rows_for_reader, the chat-reads rule): in a
+    resident process a row kept below Summary reads at the level the rule
+    gives this run, so a lane on its own gets its fixed line and dates (or
+    its facts) and a chat turn the owner started gets the row as it is. An
+    owner process (code) prints every row as it is. The database is the
+    resident's own file: this governs what these verbs print, not what a
+    process that opens the file can read."""
+    if _is_owner():
+        return entries
+    try:
+        return _item_context().rows_for_reader(entries)
+    except Exception:
+        import keep_gate
+        return [{"id": e.get("id"), "status": e.get("status"), "kept_level": "Kept on your machine"}
+                if isinstance(e, dict) and keep_gate.kept(keep_gate.label_level(e)) else e for e in entries]
 
 
 def shown_hold(entry: dict, today=None) -> dict:

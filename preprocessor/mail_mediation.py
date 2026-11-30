@@ -222,6 +222,13 @@ SAFE = {
     # cron writes the same file). The resident gets the counts and the
     # touched addresses back, never a message.
     "style_profiles": {"sync"},
+    # The chat-reads rule's answer for the asking run (turn_reads.py):
+    # whether the bot's registry proves it a chat turn the owner started
+    # (item_context.run_turn) and how far it reads each keep level. It
+    # reads one owner-private file and the owner's setting, and answers
+    # with that alone; the resident's ledger reads ask it before they show
+    # a kept row.
+    "turn_reads": {"check"},
 }
 GATED = {
     "graph_actions": {

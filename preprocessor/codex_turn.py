@@ -458,6 +458,7 @@ def _work_record(res: dict, sent: str, *, started: float, run_id: str, live: boo
         cap.started = started
         item_work.turn_capture(cap, harness="codex", meta={
             "lane": f"chat:{lane}" if lane else "chat", "room": lane, "model": model, "run_id": run_id,
+            "reads": item_work.reads_of(run_id),
             "purpose": "" if live else "evaluation", "persisted": True, "session_file": False,
             "rc": res.get("exit_code"), "ok": not res.get("harness_error"),
             "timed_out": "timed out" in str(res.get("harness_error") or ""),

@@ -211,7 +211,7 @@ fired, the participants), the rules in force and the user's engagement now.
 
 | Level | Plain words | The cron lanes | A chat turn | Ledger, threads, cards | Files |
 |---|---|---|---|---|---|
-| `local` | Kept on your machine | dropped; a cron read is refused | the local model's record, never the text | a `kept-` row with the record's summary (not for applicant mail, which the weekly admissions digest covers) | never read or described |
+| `local` | Kept on your machine | dropped; a cron read is refused | the local model's record, never the text (a turn he did not type: a fixed line) | a `kept-` row with the record's summary (not for applicant mail, which the weekly admissions digest covers) | never read or described |
 | `facts` | Facts only | `FACT_FIELDS` alone: sender, subject, dates, offered and taken times, the kind of ask, the deadline, file names | the same | rows and cards from the facts; the brief has no gist | never |
 | `summary` | Summary | the record: summary, ask, deadline, times; no verbatim quote | the same | rows, threads and cards as sealed mail; the brief names the level | never |
 | `full` | Normal mail | as the mail mode gives | as the mail mode gives | as before | read; applicant files stay on the machine |
@@ -224,6 +224,45 @@ channel hosted turns read names a kept item in code's fixed words only.
 One check decides it for every path (`preprocessor/keep_gate.py`,
 docs/llm-lanes.md 2.3), and when it cannot read the records every item
 from mail reads `local`.
+
+The table is the rule with `chat_reads` at `off`; the next section says
+what a chat turn reads when it is `full`.
+
+### Chat reads (`chat_reads`, `item_context.reads`)
+
+One rule decides how far a hosted turn reads the owner's mail, wherever
+mail text enters a turn: the mediator's reads (`get-message`,
+`get-conversation`, `search`, `list-mail`, the file reads, `ask`), the
+bot's prefetch of a message and its inbox presearch, the item blocks of a
+chat turn, a Home note and a hand-off, and the resident's `ledger.py get`,
+`list` and `search`.
+
+| The turn | `chat_reads` | Mail kept at a level reads at |
+|---|---|---|
+| A chat turn the owner started (he typed the message, or a Home note) | `full` | full: the real text, keep-list mail and its files too |
+| A chat turn the owner started | `off` (the default) | its level, with `local` read as the record (the table above) |
+| A lane on its own: a scheduled run, a plugin, the briefing, the reconcile, a button's turn (Draft, Done, the reply queue), a turn the bot re-runs after a restart, any run id the bot did not register | either | its level: `local` is one fixed line with the date (a cron or plugin run: refused, as before); a kept ledger row prints its dates and that line |
+
+"The owner started it" is proven, never claimed: the bot's owner-private
+registry of live turns names the run with his typed message
+(`item_context.run_turn`, from `owner_staged`), for at most three hours.
+A resident process cannot read that registry, so its ledger reads ask the
+mediator (`turn_reads.py check`, a SAFE verb). A read his `full` turn gets
+in place of a seal or a keep view carries a `_note` that says it is the
+full text; a fixed line carries one that says why.
+
+`chat_reads` lives in the owner-private `remote-llm.json`
+(`remote_llm.py set chat_reads full`); the doctor says which rule is in
+force. Set it to `full` only when every mailbox the EA reads may go to a
+hosted model whenever you ask in chat: do not use it when a mailbox holds
+restricted or regulated data (student records under FERPA, health
+information, export-controlled or classified work, anything your
+institution's data policy keeps off outside services). Lanes that run on
+their own read the same with either setting. The work record notes, per
+turn, whether the proof was there and the setting (`reads` on a `turn`
+record), and per mediated read of kept mail its level and what the turn
+got (a `mail_read` decision with the run id), so an export keeps what a
+hosted model read apart from what only the local model saw.
 
 The gate applies under `enforce`, `ghost` and `sealed`; under `shadow` the
 levels only label. `mail_privacy.FACT_FIELDS` is the one list a `facts`
@@ -315,7 +354,10 @@ closing word, and its sample and closing line go to
 later is moved out on the next pass. The local writer (`email_writer.py`)
 reads the kept samples back as the owner; a hosted reader gets them only
 in a chat turn the owner started, with `owner_turn`'s proof and
-`chat_reads` at `full` (the project pack the bot adds to that turn).
+`chat_reads` at `full` (the project pack the bot adds to that turn). A
+turn's own `style_profiles.py get` reads the resident's database, so it
+never has them: the writer drafts with them owner-side, and his turn can
+read his sent mail itself.
 
 The monthly style report (`state/style-analysis/`, which the resident's
 hosted session reads) takes the same decision: a draft-vs-sent pair whose
@@ -343,12 +385,14 @@ The verb runs owner-side (a mediated read, on its own thread like an
 image read). The local model reads the whole text, forwarded and quoted
 parts included (a reply's quoted history is left to the thread, a
 forward is read whole), and the lane gets its answer alone with the
-messages it names. The thread's strictest keep level holds: at `facts`
-the verb answers nothing; below `full` the answer is in the model's own
-words (a run of 12 words copied from the mail is asked again once, then
-refused) and the files are not read; at `full` the PDFs are read too. A
-cron lane's question about a kept thread is refused before it runs, as
-its reads are.
+messages it names. The thread's strictest keep level holds, read by the
+chat-reads rule: at `facts` the verb answers nothing; at `local` a lane on
+its own gets no answer, and a chat turn the owner started gets one as at
+`summary`; below `full` the answer is in the model's own words (a run of
+12 words copied from the mail is asked again once, then refused) and the
+files are not read; at `full` the PDFs are read too. With `chat_reads` at
+`full` his turn reads every level as `full`. A cron lane's question about
+a kept thread is refused before it runs, as its reads are.
 
 ## The shadow run
 

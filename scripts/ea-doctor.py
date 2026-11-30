@@ -1847,6 +1847,32 @@ def check_privacy_rules():
     {"PASS": ok, "WARN": warn}[status]("privacy rules", detail, fix)
 
 
+def check_chat_reads():
+    """Which rule decides how far a chat turn reads mail kept from hosted
+    models (item_context.reads, the owner's `chat_reads` in the private
+    remote-llm.json), in plain words. PASS either way: both are the
+    owner's choice."""
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    name = "chat reads of kept mail"
+    try:
+        import remote_llm
+        cfg = remote_llm.config()
+        gate = remote_llm.enforcing("mail", cfg)
+        full = cfg.get("chat_reads") == "full"
+    except Exception as e:
+        warn(name, f"unreadable: {e}")
+        return
+    if not gate:
+        ok(name, "the mail gate is off: every lane reads mail as it is")
+    elif full:
+        ok(name, "a chat message you type lets that turn read any of your mail in full, kept mail too; "
+                 "scheduled runs, plugins and button taps get what each keep level allows")
+    else:
+        ok(name, "a chat message you type lets that turn read kept mail as its keep level allows (a "
+                 "summary for mail kept on your machine); scheduled runs, plugins and button taps get "
+                 "one fixed line for it")
+
+
 def check_model_routing():
     """The owner's routing table (preprocessor/model_routing.py): the model
     each task runs on now, and the local model's state from its breaker
@@ -2147,6 +2173,7 @@ def main() -> int:
         check_plugins(ea_dir)
         check_remote_llm()
         check_privacy_rules()
+        check_chat_reads()
         check_model_routing()
         if not NEEDS_SLACK:
             check_push()

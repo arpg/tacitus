@@ -805,7 +805,9 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             # briefing run: codes and hashed keys only.
             "item_context": ("off", "shadow"),
             # A chat turn the owner started reads any mail at full
-            # (item_context.view); `off` keeps each keep level.
+            # (item_context.reads, the chat-reads rule: the mediator's
+            # reads, the bot's prefetch, the item blocks, the resident's
+            # ledger reads); `off` keeps each keep level.
             "chat_reads": ("off", "full"),
             # The people shadow (people.py), in the local briefing run:
             # salted hashes and counts only.
