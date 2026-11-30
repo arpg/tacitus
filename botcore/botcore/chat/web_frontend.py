@@ -1459,10 +1459,11 @@ class WebStore:
         state = r["st_state"] if r["st_state"] in _ts.STATES else None
         if state is None:
             return {"state": "none", "state_by": None, "state_reason": "", "state_at": None,
-                    "stale": False, "tap": False}
+                    "stale": False, "tap": False, "aside": False}
         return {"state": state, "state_by": r["st_by"], "state_reason": r["st_reason"] or "",
                 "state_at": r["st_at"], "stale": bool(r["st_stale"]),
-                "tap": _ts.waits_on_tap(state, r["st_by"], r["st_reason"])}
+                "tap": _ts.waits_on_tap(state, r["st_by"], r["st_reason"]),
+                "aside": _ts.put_aside(state, r["st_by"], r["st_reason"])}
 
     # the state of a conversation (docs/webchat-state.md)
 
@@ -1478,6 +1479,7 @@ class WebStore:
         out = {k: row[k] for k in ("channel", "thread_key", "state", "by", "reason", "at")}
         out["stale"] = bool(row.get("stale"))
         out["tap"] = _ts.waits_on_tap(row["state"], row["by"], row["reason"])
+        out["aside"] = _ts.put_aside(row["state"], row["by"], row["reason"])
         return out
 
     def _last_at(self, channel: str, thread_key: str) -> float | None:
@@ -1531,7 +1533,8 @@ class WebStore:
             stale = _ts.is_stale(state, by, now, last, now - _ts.STALE_S)
             new = {"channel": channel, "thread_key": thread_key, "state": state, "by": by,
                    "reason": reason or "", "at": now, "stale": stale,
-                   "tap": _ts.waits_on_tap(state, by, reason)}
+                   "tap": _ts.waits_on_tap(state, by, reason),
+                   "aside": _ts.put_aside(state, by, reason)}
             self._conn.execute(
                 "INSERT INTO thread_state(channel, thread_key, state, by, reason, at, judged_seq, "
                 "stale) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(channel, thread_key) DO UPDATE SET "
@@ -5560,7 +5563,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._events(query)
                 return None
             if segs == ["needs"]:
-                self._json(200, {"threads": fe.named(store.needs(NEEDS_CAP))})
+                # What the owner put aside with Not done waits outside Needs
+                # you (thread_state.put_aside); the engine still reads it.
+                self._json(200, {"threads": fe.named([r for r in store.needs(NEEDS_CAP)
+                                                      if not r.get("aside")])})
                 return None
             if segs == ["requests"]:
                 self._json(200, fe.requests(self._int(query, "limit", REQUESTS_LIMIT, 1, REQUESTS_CAP)))

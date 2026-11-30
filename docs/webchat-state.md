@@ -35,7 +35,12 @@ thread: the colleague has not replied yet").
 
 ## Rules (decisive, in this order; the first that fires wins)
 
-1. Owner override newer than the last message: keep it.
+1. Owner override newer than the last message: keep it. His Not done
+   on a conversation whose item is now held (it holds the item, as on
+   Home and the cards) reads as put aside: `waiting`, by him, "You put
+   this aside for now." When the hold ends with nothing new in the
+   conversation, his Not done stands: `needs_you`, "You put this aside,
+   and it needs you again."
 1a. The owner's change to a live card. The owner wrote after every card
    the conversation holds or links to (after its posting, a revision in
    place and its outcome), and the bot has not answered (rule 3's test):
@@ -108,6 +113,14 @@ thread: the colleague has not replied yet").
    message, including threads that ended open: it marks a finished turn,
    not a closed conversation. A thread that ends on the bot's prose goes
    to the model; silence for some hours is no rule either.
+5a. An item the owner put aside: when every item its linked rows belong
+   to is held (Not done, `ledger.is_held`) or covered by his no-reply
+   word, and one is held: `waiting`, "You put this aside for now." A
+   message from Tacitus does not end it; the hold's own ends do (new mail
+   on its thread, its date near, his own work on it). His own message in
+   the conversation is his work: it ends the hold (`ledger.py unhold`),
+   as Home's note does. The host reads the word (`stands`, from the rows
+   as they are now) for each batch of threads with linked rows.
 6. A ledger row linked to the thread (by a conversation id or a
    `ledger_id` in a card, or a row id in the text): an `open` or
    `follow_up` row of type `response_needed`, `scheduling` or
@@ -115,7 +128,13 @@ thread: the colleague has not replied yet").
    `snoozed` -> `waiting`; else, when every linked row is `completed` ->
    `done`. An open row of any other type (`task`, `deadline`, `waiting`,
    `reimbursement`, `dispute`) is no rule: the thread goes to the model
-   with the row's type, status, deadline and last action.
+   with the row's type, status, deadline and last action. Under the
+   owner's standing word that no reply is needed, covering every item the
+   rows belong to (no open row on them but the reply, no reopen since), an
+   open reply row needs nothing: `done`, "You said this needs no reply."
+   (the same admission as the model's answer). A live card, an
+   unanswered or failed turn and his own tap still say needs you: they
+   are about the conversation, not the item.
 7. The thread's first message is from the bot and the owner never wrote
    in it: `none`, whatever it says, whether or not a notifier key was
    recorded and whether or not its title matches a known pattern. Only
@@ -208,6 +227,7 @@ the thread (`[bot, <time>] card "Confirm send" in Action requests: Sent.`;
 card registry's 7 days; `: waiting for a button` while live; a link to
 no card the store holds gives no line), the channel's kind and
 name, the linked ledger rows' type, status, deadline and last action,
+the owner's own word on the items the conversation names (below), and
 today's date. The prompt is
 `thread_state.PROMPT`. Output, JSON only: `{"state": one of the five,
 "reason": "<one sentence in plain words>", "confidence": 0..1}`, parsed
@@ -230,8 +250,9 @@ next tick starts none. One call holds up to 20 threads, newest first, as
 many as fit 100 KB of prompt (a command-line argument holds 128 KiB),
 the rest wait for the next tick. The prompt is
 `thread_state.BATCH_PROMPT`: the same words as the local prompt, with
-each thread's part (`batch_part`: its channel, its linked rows and its
-messages, as the local prompt gives them) under a ref line
+each thread's part (`batch_part`: its channel, its linked rows, the
+owner's word and its messages, as the local prompt gives them, at what
+the keep rule below lets a hosted model read) under a ref line
 (`=== conversation c1 ===`; a message line always opens with its
 author, so no message can forge one). Output: one JSON array of
 `{"ref", "state", "reason", "confidence"}`, parsed as strictly as the
@@ -253,6 +274,71 @@ set `thread_state` to local too to keep chat text off the hosted model.
 Each answer the observer hears carries `via` (local or hosted), and its
 closure label keeps it as `model_via`, and `closure_eval.py` scores the
 two models apart (docs/ea/closure-signals.md, "By model").
+
+**What the model reads about items.** The thread-state call is a lane
+that runs on its own, never a turn the owner started, so what a hosted
+model may read about a conversation follows the keep level of what the
+conversation is about (`web_thread_state.about`, through
+`item_context.for_conversations` and its one keep decision, `view`):
+
+- What it is about: the rows it links to, the mail conversations its
+  cards name, the thread an alert or a hand-off opened for an item
+  (`item_threads`), and the cards it links to in Action requests. Its
+  level is the strictest of theirs (`keep_gate`, failing closed: mail
+  whose records cannot be read is `local`).
+- Its messages go to the hosted model only when that level is `full`.
+  The messages mix the owner's words with Tacitus's, and a turn he
+  started may have read kept mail into them, so a conversation about
+  anything kept below `full` is not in the hosted call at all: no ref
+  line, no rows, no messages. The owner's own model reads it whole
+  (`web_thread_state.kept_answer`, whatever the route, when a local
+  model is set up); when none answers, code sets its state, `by` rule,
+  so a model reads it again once one can (`thread_state.code_state`:
+  the owner's standing word; an open linked row is needs you, or waiting
+  when it waits on someone; Tacitus's last message asks him something;
+  else the state stays).
+- A conversation that names no item has no level to read. On an install
+  that keeps mail on its own machine (a local model is set up) it reads
+  as `local` and goes the same way: a turn he started may have restated
+  kept mail in it without naming the mail. On an install with no local
+  model nothing is kept, and it goes as before.
+- In the hosted call each linked row goes at its item's view (a kept
+  row: its type, status and date and the fixed line, never its last
+  action), and a card's title at its own items' level (a kept card:
+  `home_screen.kept_title`, and its outcome in one word). Today only
+  conversations at `full` reach the call, so these views are a second
+  wall, not the first.
+- A failure to read any of this keeps every conversation of that batch
+  off the hosted model.
+
+The owner's word reaches both models as his word
+(`item_context.owner_word`): his quote where he gave one, else the
+decision in plain words that say whose words they are ("by his tap; the
+app's words for it", "Tacitus's note, not his words"), and the close note
+of a row his word closed is left out of the row. A reopen ends his word
+at once. The model proposes and code admits (`thread_state.admit`): when
+his word that no reply is needed covers every item the conversation
+names (no open row on them but the reply he said needs none), or he
+holds one with Not done and the rest are covered or held, the model may
+set done, none, waiting or working; a needs you becomes done ("You said
+this needs no reply.") or waiting ("You put this aside for now."). The
+closure label keeps the model's own state beside the one written. The
+rules hold to the same word (rules 1, 5a and 6).
+
+Each call's record (`item_work`, task `thread_state`) names the items it
+was about, with their keep level and the views the call took; an answer
+code held to his word is a `verdict`, a state code set with no model a
+`decision`. With the item context shadow on, each tick also compares
+every conversation's state with the state of the items it names, codes
+and hashed keys only, and changes neither (`item_context.py report`):
+`done_open` (the conversation says done; an item it names is open and
+needs him), `held_needs_you` (it says needs you; an item is held),
+`no_reply_needs_you` (it says needs you; his no-reply word covers every
+item), with who set the conversation's state; and `kept_off` (a
+conversation the keep rule holds off the hosted model, counted on either
+route) and `kept_code` (one code set), `linked` or `unlinked`; and
+`not_done_unheld` (a Not done that held nothing, so it needs him as
+before), `linked` or `unlinked`.
 
 When the model runs: a tick every 5 minutes. The tick first runs the
 rules over every thread with a message in the last 14 days (newest
@@ -345,8 +431,13 @@ rows and the thread. Done elsewhere confirms a linked row that carries a
 close proposal, and closes any other open linked row on the owner's word
 (its mail is archived as any close archives it) and logs the missed
 closure. Not done rejects a close proposal (on a live card, its Not
-done) or reopens a row a signal closed in the last 7 days. See
-docs/ea/closure-signals.md.
+done) or reopens a row a signal closed in the last 7 days, and holds
+each row it kept open or opened again; any other open linked row is held
+as it is (at most 3). Not done means what it means on Home and the cards:
+still open, not now (docs/webchat.md, "Open, not now"). The engine then
+reads the thread again, and rule 1 puts it aside. A Not done with nothing
+to hold (no linked row, or none open) is as before: needs you, and the
+shadow counts it (`not_done_unheld`). See docs/ea/closure-signals.md.
 
 The header button flips its label when a rule changes the open thread's
 state (a press on a card settles it a moment later). A tap that lands
@@ -356,9 +447,9 @@ it: a card's Done followed at once by the header's Done never lands as Not done.
 ## API (under `base_path`, owner-only like the rest)
 
 - `GET /api/channels/<id>/threads` (the existing threads route) rows gain `state`, `state_by`, `state_reason`, `state_at` and `stale`; a thread with no state row has `"state": "none"`, `state_by` and `state_at` null, `state_reason` "" and `stale` false.
-- `GET /api/needs` -> `{"threads": [...]}`: every thread whose state is `needs_you` or `waiting`, in channels that are not archived, each row as the threads route gives it plus `channel` and `channel_name`, `needs_you` first, then newest first (by `last_at`). Cap 200. One query; it moves no read mark (the app calls it on every stream connect and after each `thread_state` event). `needs` is a reserved channel id: the store refuses a channel with it.
+- `GET /api/needs` -> `{"threads": [...]}`: every thread whose state is `needs_you` or `waiting`, in channels that are not archived, less one the owner put aside (`aside`), each row as the threads route gives it plus `channel` and `channel_name`, `needs_you` first, then newest first (by `last_at`). Cap 200. One query; it moves no read mark (the app calls it on every stream connect and after each `thread_state` event). `needs` is a reserved channel id: the store refuses a channel with it.
 - `POST /api/threads/<channel>/<thread_key>/state` (both parts URL-encoded) body `{"state": "done" | "needs_you" | "waiting"}` -> the thread's row as the threads route gives it, with `channel_name`; `state_by` becomes `owner`. Only those three are settable (400 for anything else, 404 for an unknown channel or thread; a message id names its thread). Through the relay this is a chat action, allowed for an approved device at "chat" (it changes no mail and sends nothing); a device kept off the card buttons may still take it.
-- SSE event `thread_state`: `{"channel", "thread_key", "state", "by", "reason", "at", "stale"}` on every change, and whenever a state's stale mark changes (on or off the shelf).
+- SSE event `thread_state`: `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap", "aside"}` on every change (`aside`: put aside with Not done, `thread_state.put_aside`), and whenever a state's stale mark changes (on or off the shelf).
 
 A threads row:
 
@@ -379,7 +470,7 @@ A needs row is the same with `"channel_name": "dm"`.
 - **Needs you** at the top of the channel list, above the places, with a count badge of the `needs_you` threads that are not stale; tapping it shows the `/api/needs` list, which leaves out what waits on a tap (a request in Action requests, and a conversation whose state is only that its request waits, the row's `tap`: docs/webchat.md, Action requests), each card carrying its channel's name under the title; opening a card goes to that thread in its channel (the hash route). With stale rows the list has two parts: "This week" (the fresh rows) and "Older", shut at first, its count on the button that opens it ("Older (12)") and "Done (N)" beside it, which asks once ("Mark all 12 older items done? They leave Needs you. Nothing is sent or deleted.") and then posts `done` to the state route for each, one at a time.
 - **A stale sticker** is muted (no accent, no amber) and says how long the state has waited: "Needs you · 9 days", "Waiting · 16 days", in every list.
 - **Filter chips** at the top of a channel's thread list: All, Needs you, Waiting, Done. The choice is per browser (localStorage), default All.
-- **Override**: in the thread header a small button "Done" (or "Not done" when the state is done); long-press on a card does the same on a phone. It calls the state route; the sticker updates from the SSE event.
+- **Override**: in the thread header a small button "Done" (or "Not done" when the state is done); long-press on a card does the same on a phone. It calls the state route; the sticker updates from the SSE event. After a Not done that holds its item the sticker is "Waiting" ("You put this aside for now."), and the conversation leaves the Needs you list: it is under the Waiting chip of its channel.
 - The app keeps every id and class the tests pin; new strings are plain words; the line cap in `test_the_app_stays_small` rises with a reason line.
 
 ## Out of scope for v0

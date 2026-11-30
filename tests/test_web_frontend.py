@@ -1785,7 +1785,8 @@ def test_the_owner_sets_a_thread_s_state_and_the_stream_says_so(fe):
         assert json.loads(ev["data"]) == {"channel": "main", "thread_key": a.thread_key,
                                           "state": "done", "by": "owner",
                                           "reason": "You tapped Done.",
-                                          "at": row["state_at"], "stale": False, "tap": False}
+                                          "at": row["state_at"], "stale": False, "tap": False,
+                                          "aside": False}
     finally:
         s.close()
     stored = fe.store.thread_state("main", a.thread_key)
