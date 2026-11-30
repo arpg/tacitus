@@ -262,7 +262,8 @@ def test_his_edit_survives_the_reply_queues_draft_turn(box):
 def test_his_edit_survives_a_scheduled_run_even_with_force(box):
     _his_edit(box)
     box.mp.setattr(ga, "_draft_gate", lambda: types.SimpleNamespace(
-        autonomous_run=lambda rid: str(rid).startswith("cron-"), cron_refusal=lambda **k: "",
+        autonomous_run=lambda rid: str(rid).startswith("cron-"),
+        gated_run=lambda rid: str(rid).startswith(("cron-", "proactive-")), cron_refusal=lambda **k: "",
         NEEDS_OWNER_HINT=""))
     got = _reply(box, LANE, env={"EA_RUN_ID": "cron-briefing-1"})
     assert got["status"] == "owner_edited"

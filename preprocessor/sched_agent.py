@@ -1359,6 +1359,7 @@ Withhold when any of these holds:
 - the reply goes to the wrong people: reply-all on a poll or on a message that asked only the user, a missing or extra attendee on the event, a wrong address;
 - the draft does not answer what the sender asked, invents a fact, or misnames someone;
 - the staged event and the draft disagree, or the event lacks a field the rules require;
+- a draft goes against the owner's earlier word on its thread (below), unless he typed this turn's request and it asks for that reply;
 - a scheduling rule below is broken.
 Say ok when the writes would pass a careful assistant's own check. Do not withhold for style.
 When the agent wrote nothing, review its reply the same way: every time it names must appear as free in the solver or calendar output it saw; the question the user or sender asked must be answered; a reply that asks the user for something the agent could have read from its own tool output, or that says it could not find a thread it had in its results, is withheld.
@@ -1368,6 +1369,9 @@ When the agent wrote nothing, review its reply the same way: every time it names
 
 ## The request
 {request}
+
+## The owner's earlier word on the threads it wrote to
+{owner_word}
 
 ## What the agent read (its tool calls and their results)
 {reads}
@@ -1412,9 +1416,36 @@ def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
                                       "User: " + str(job.get("user_msg") or "")) if s.strip())
     return {"rules": _repo_text(RULES_FILE)[:20_000],
             "request": request[:BACKSTOP_MATERIAL_CHARS // 3],
+            "owner_word": owner_word_lines(job, turn),
             "reads": "\n\n".join(reads)[:BACKSTOP_MATERIAL_CHARS],
             "writes": "\n\n".join(writes) or "(nothing)",
             "reply": str(turn.get("reply") or "")[:2000]}
+
+
+def owner_word_lines(job: dict, turn: dict) -> str:
+    """The owner's word on each thread the turn wrote a draft to, read
+    live (item_context: his words, or what he did; never a note, so it
+    goes at every keep level), and whether he typed this turn's request.
+    "(none)" when he has none on them or it cannot be read."""
+    convs = sorted({str((w.get("args") or {}).get("conversation_id") or "")
+                    for w in turn.get("writes") or [] if w.get("executed")} - {""})
+    lines = []
+    if convs:
+        try:
+            import item_context
+            found = item_context.words_by_conv(convs, lane="backstop")
+            lines = [item_context.word_line(found[c]) for c in convs if found.get(c)]
+        except Exception as e:
+            print(f"sched_agent: the owner's word was not read: {str(e)[:160]}", file=sys.stderr)
+    if not lines:
+        return "(none)"
+    try:
+        import draft_gate
+        typed = not draft_gate.gated_run(str(job.get("run_id") or ""))
+    except Exception:
+        typed = False
+    return "\n".join(lines + ["The user typed this turn's request." if typed else
+                               "No one typed this turn's request: the proactive scheduler started it."])
 
 
 def _hosted_json(prompt: str, schema: dict, model: str) -> tuple[dict, dict]:
