@@ -1388,7 +1388,9 @@ def verify(*, conn=None) -> dict:
     store implies them (case_tree.steps has nothing left to do), no part
     whose item is missing or no item, no item a case does not want, the
     census of `plan` equal to the database's (parts_state), no new
-    split or join against the registry for a case, and the readers' pins:
+    split or join against the registry for a case, no case whose own row a
+    later request took over (cases.taken_over; `cases.py
+    repair-request-rows` mends it), and the readers' pins:
     no made item in the open rows the readers list (get_open_entries), in
     the closed rows Home lists or in the recently closed; every promoted
     row read as the type it had; every case item a case row to the close
@@ -1455,6 +1457,12 @@ def verify(*, conn=None) -> dict:
             if f["code"] in ("split", "join") and (str(f["key"]).startswith("case:") or any(
                     str(f["key"]).endswith(i) for i in want_items)):
                 bad[f"registry_{f['code']}"].add(str(f["key"]))
+        factory, conn.row_factory = conn.row_factory, sqlite3.Row
+        try:
+            for f in _cases_mod().taken_over(conn):
+                bad["request_row_taken_over"].add(f["case"])
+        finally:
+            conn.row_factory = factory
         on = ct.tree_on(conn)
     finally:
         if own:

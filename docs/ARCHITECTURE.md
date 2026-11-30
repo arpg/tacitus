@@ -1015,6 +1015,19 @@ list leaves out an item made as a new row (`ledger.made_item`,
 `MADE_ITEM_SQL`, in the shared source filter). Rows that share a mail
 thread stay as they are until the surfaces move (the design's B3).
 
+**A case keeps its own row.** The counterpart's first request is the
+case's row (`case_ledger_id`) for good: a later request of theirs never
+takes it over (`cases.second_request`). By what the store holds, it is a
+new ask (a place the case lacks: a new part, the mail's row folded into
+the case's row, a closed case row renewed), a repeat (nothing new, on the
+same thread or with the same subject: folded), or, where code cannot
+tell, a row of its own with a proposal to put the two together that the
+owner confirms. A case event `request` says which. `item_tree.py verify`
+counts cases an earlier takeover left with a closed case row and an open
+request row (`cases.taken_over`); `cases.py repair-request-rows
+[--dry-run]`, the owner's step, gives each its first open request row
+back, and the mirrored rows follow.
+
 ## Item context: what Tacitus knows about an item
 
 What Tacitus knows about one obligation (the owner's earlier word on its

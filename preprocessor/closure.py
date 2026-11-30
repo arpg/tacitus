@@ -576,7 +576,8 @@ def _settle_item(conn, row, *, signal: str, actor: str, note: str, evidence, evi
 # model lane's `close --duplicate-of` that cannot close at once, signal
 # `llm:<lane>-duplicate`); its evidence names the other row (`of`), and
 # older ones say it in the why.
-DUPLICATE_PROPOSALS = frozenset({"llm:reconcile-duplicate"})
+# cases.REPEAT_SIGNAL: a later request on a case code could not place.
+DUPLICATE_PROPOSALS = frozenset({"llm:reconcile-duplicate", "case_repeat"})
 _DUPLICATE_WHY = re.compile(r"^duplicate of (\S+?):")
 _DUE_LABEL = re.compile(r"^Due \d{4}-\d{2}-\d{2}:")
 
