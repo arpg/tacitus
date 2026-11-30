@@ -99,10 +99,11 @@ the administrator consents [M6].
 | `reviewer` | `Mail.ReadWrite Calendars.Read MailboxSettings.Read` |
 | `assistant`, `collaborator` (and the default) | `Mail.ReadWrite Mail.Send Calendars.ReadWrite MailboxSettings.Read` |
 
-Left out: `User.Read` (the ID token names the account), `Contacts.Read`,
-`People.Read` and `Files.Read` (the code calls none of them), and
-`Tasks.ReadWrite` (Microsoft To Do, optional; an install that wants it
-uses its own registration). None of the requested permissions needs
+Left out: `User.Read` (the ID token names the account), `Contacts.Read`
+and `Files.Read` (the code calls neither), `People.Read` (only the name
+lookup, `resolve-contact`, uses it, and it reports a failure without it),
+and `Tasks.ReadWrite` (Microsoft To Do, optional; an install that wants
+it uses its own registration). None of the requested permissions needs
 admin consent by Graph's own table [M7]; the next section says why an
 administrator consents anyway.
 

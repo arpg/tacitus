@@ -1015,6 +1015,17 @@ def append_text(path, text: str) -> bool:
         return _fail("append to", p, e)
 
 
+def append_line(path, line: str) -> bool:
+    """Append one line to a file that readers take lines from under the
+    update lock (update_text): the append takes the same lock, so a reader
+    that rewrites the file cannot lose it. When the locked update fails
+    (a sandbox that refuses it), a plain append, as append_text."""
+    line = line if line.endswith("\n") else line + "\n"
+    if update_text(path, lambda old: (old if not old or old.endswith("\n") else old + "\n") + line):
+        return True
+    return append_text(path, line)
+
+
 def replace_text(path, text: str, mode: int = 0o664) -> bool:
     """Replace `path` with `text` (UTF-8) atomically, the new file at `mode`
     (direct: through atomic_io)."""

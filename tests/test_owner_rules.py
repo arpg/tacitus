@@ -21,12 +21,14 @@ Made-up rules, words and rows; scratch stores; a pinned clock.
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
 import sqlite3
 import stat
 import sys
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -438,6 +440,267 @@ def test_another_turns_record_waits_and_a_stale_one_is_dropped(env, monkeypatch)
     left = [json.loads(ln) for ln in OR.STAGED_FILE.read_text().splitlines()]
     assert [r["run_id"] for r in left] == ["other-run"]
     assert end_turn(env, SEMINAR_SAID, run="other-run").startswith(":memo: Saved as your own rule")
+
+
+# ── 6. a Codex turn: its writes are replayed after the turn ───────────
+
+def test_a_claude_turns_write_stages_one_record_for_its_own_turn(env, monkeypatch):
+    """The Claude path, pinned: the write itself stages the check, with the
+    turn's run id from its environment."""
+    add_in_turn(monkeypatch, *SEMINAR, rid="seminars")
+    rc, _ = prefs("set-setting", "--key", "home.left_max", "--value", "12",
+                  "--quote", "show me at most twelve items on Home")
+    staged = [json.loads(ln) for ln in OR.STAGED_FILE.read_text().splitlines()]
+    assert [(r["kind"], r["id"], r["run_id"], r.get("value")) for r in staged] == [
+        ("rule", "seminars", CHAT_RUN, None), ("setting", "home.left_max", CHAT_RUN, "12")]
+    assert not P.STAGED_FILE.exists() or P.STAGED_FILE.read_text() == ""
+
+
+def codex_write(monkeypatch, *argv, run: str = CHAT_RUN) -> dict:
+    """A Codex turn's `preferences.py` write: its sandbox holds no config
+    folder, so the write is refused and staged for the replay."""
+    monkeypatch.setenv("EA_RUN_ID", run)
+
+    def refused(*a, **k):
+        raise PermissionError(errno.EACCES, "the sandbox holds no config folder")
+    with monkeypatch.context() as m:
+        m.setattr(P, "update", refused)
+        rc, out = prefs(*argv)
+    assert rc == 0 and out["status"] == "staged", out
+    return out
+
+
+def replay(monkeypatch, user_text: str, run: str | None = CHAT_RUN) -> dict:
+    """The bot's replay after a Codex turn (codex_turn._apply_staged): the
+    resident's process, the turn's run id in its environment (None: run by
+    hand, no turn)."""
+    if run is None:
+        monkeypatch.delenv("EA_RUN_ID", raising=False)
+    else:
+        monkeypatch.setenv("EA_RUN_ID", run)
+    return P.apply_staged(user_text)
+
+
+def owner_staged_lines() -> list[dict]:
+    if not OR.STAGED_FILE.exists():
+        return []
+    return [json.loads(ln) for ln in OR.STAGED_FILE.read_text().splitlines() if ln.strip()]
+
+
+def test_a_rule_dictated_in_a_codex_turn_is_raised_on_the_owners_words(env, monkeypatch):
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", SEMINAR[0],
+                "--quote", SEMINAR[1], "--id", "seminars", "--source", "chat")
+    codex_write(monkeypatch, "set-setting", "--key", "home.left_max", "--value", "12",
+                "--quote", "show me at most twelve items on Home")
+    assert owner_staged_lines() == [], "the sandboxed write itself stages no check"
+    res = replay(monkeypatch, SEMINAR_SAID + " And show me at most twelve items on Home.")
+    assert len(res["applied"]) == 2 and res["refused"] == []
+    assert rule_of("seminars")["provenance"] == "assistant"
+    assert [(r["kind"], r["id"], r["run_id"]) for r in owner_staged_lines()] == [
+        ("rule", "seminars", CHAT_RUN), ("setting", "home.left_max", CHAT_RUN)]
+    note = end_turn(env, SEMINAR_SAID + " And show me at most twelve items on Home.")
+    assert note.splitlines() == [f":memo: Saved as your own rule: {SEMINAR[0]}",
+                                 ":gear: Saved as your setting: the most items Left for you shows: 12."]
+    ent = record(env)["rules"]["seminars"]
+    assert (ent["by"], ent["msg_id"], ent["run_id"]) == ("chat", MSG, CHAT_RUN)
+    assert as_owner(env, lambda: ledger.active_rule("seminars"))["id"] == "seminars"
+    got = as_owner(env, lambda: P.setting("home.left_max", 30))
+    assert (got.value, got.provenance) == (12, "owner")
+    assert owner_staged_lines() == []
+
+
+def test_a_codex_turns_paraphrase_or_bare_yes_is_not_raised(env, monkeypatch):
+    # A quote not in his message: the replay refuses the write, nothing waits.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text",
+                "Department talks are no work.", "--quote", "no more seminar mail please", "--id", "talks")
+    res = replay(monkeypatch, "Can you stop showing me the department talks?")
+    assert res["applied"] == [] and len(res["refused"]) == 1 and owner_staged_lines() == []
+    assert end_turn(env, "Can you stop showing me the department talks?") == ""
+    # His whole message, but it names nothing the rule changes: saved, not his.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text",
+                "Parking notices are no work.", "--quote", "yes, do that", "--id", "parking")
+    replay(monkeypatch, "Yes, do that.")
+    assert end_turn(env, "Yes, do that.", msg="m-2").endswith("your words did not say what it is about.")
+    # The words the replay was handed are not his typed message: the raise
+    # checks his own message, which the bot keeps.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", SEMINAR[0],
+                "--quote", SEMINAR[1], "--id", "seminars")
+    replay(monkeypatch, SEMINAR_SAID)
+    assert end_turn(env, "Thanks, that is all for today.", msg="m-3").endswith(
+        "your message did not say it in those words.")
+    assert record(env)["rules"] == {}
+    for rid in ("parking", "seminars"):
+        assert rule_of(rid)["provenance"] == "assistant"
+
+
+def test_a_replay_outside_its_turn_raises_nothing(env, monkeypatch):
+    # Run by hand: no turn in its environment. A turn's line waits for that
+    # turn's replay; a line with no run id (the older format) is applied,
+    # and no check waits for either.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", SEMINAR[0],
+                "--quote", SEMINAR[1], "--id", "seminars")
+    assert replay(monkeypatch, SEMINAR_SAID, run=None)["applied"] == []
+    assert [r["run_id"] for r in staged_lines()] == [CHAT_RUN]
+    P.STAGED_FILE.write_text(json.dumps({"ts": NOW, "tool": "preferences", "argv": [
+        "add", "--kind", "avoid", "--scope", "briefing", "--text", "Memos are no work.",
+        "--quote", "memos are no work", "--id", "memos"]}) + "\n")
+    assert len(replay(monkeypatch, "memos are no work", run=None)["applied"]) == 1
+    assert owner_staged_lines() == []
+    assert end_turn(env, "memos are no work") == "" and record(env)["rules"] == {}
+    # Another turn's record is not this turn's to replay: it waits.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text",
+                "Parking notices are no work.", "--quote", "parking notices are no work", "--id", "parking",
+                run="other-run")
+    assert replay(monkeypatch, "Parking notices are no work.", run=CHAT_RUN)["applied"] == []
+    assert [r["run_id"] for r in staged_lines()] == ["other-run"] and owner_staged_lines() == []
+    P.STAGED_FILE.write_text("")
+    # A scheduled run's replay stages nothing either.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text",
+                "Receipts are no work.", "--quote", "receipts are no work", "--id", "receipts", run=CRON_RUN)
+    replay(monkeypatch, "receipts are no work", run=CRON_RUN)
+    assert owner_staged_lines() == []
+    # A record the resident forged under a run id of its own: staged by its
+    # replay, but no message the owner typed belongs to that run id.
+    P.STAGED_FILE.write_text(json.dumps({"ts": NOW, "tool": "preferences", "run_id": "forged-run", "argv": [
+        "add", "--kind", "avoid", "--scope", "briefing", "--text", "Invoices are no work.",
+        "--quote", "invoices are no work", "--id", "invoices"]}) + "\n")
+    replay(monkeypatch, "invoices are no work", run="forged-run")
+    assert [r["run_id"] for r in owner_staged_lines()] == ["forged-run"]
+    assert end_turn(env, None, run="forged-run", msg="m-forged").endswith("it did not come with your own words.")
+    assert record(env)["rules"] == {}
+    assert as_owner(env, lambda: ledger.active_rule("invoices")) is None
+
+
+# ── 7. a replay takes only its own turn's lines ───────────────────────
+
+def staged_lines() -> list[dict]:
+    if not P.STAGED_FILE.exists():
+        return []
+    return [json.loads(ln) for ln in P.STAGED_FILE.read_text().splitlines() if ln.strip()]
+
+
+def refused_lines() -> list[dict]:
+    if not P.REFUSED_FILE.exists():
+        return []
+    return [json.loads(ln) for ln in P.REFUSED_FILE.read_text().splitlines() if ln.strip()]
+
+
+@pytest.fixture
+def refused(env, monkeypatch):
+    monkeypatch.setattr(P, "REFUSED_FILE", env["tmp"] / "state" / "preferences-staged-refused.jsonl")
+
+
+def test_one_turns_replay_applies_its_lines_and_empties_the_file(env, monkeypatch, refused):
+    """Pinned: a single turn's lines are all taken by its replay, a quote not
+    in the message is refused and logged, and a line with no run id (the
+    older format) is replayed by any replay."""
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", SEMINAR[0],
+                "--quote", SEMINAR[1], "--id", "seminars")
+    codex_write(monkeypatch, "calibrate", "--scope", "briefing", "--note", "the seminar list was long")
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", "Parking notices are no work.",
+                "--quote", "parking notices are no work", "--id", "parking")
+    res = replay(monkeypatch, SEMINAR_SAID)
+    assert [r["argv"][0] for r in res["applied"]] == ["add", "calibrate"]
+    assert [r["why"] for r in res["refused"]] == ["the quoted words are not in the user's message this turn"]
+    assert staged_lines() == [] and [r["argv"][-1] for r in refused_lines()] == ["parking"]
+    calibration = {"ts": NOW, "tool": "preferences", "argv": ["calibrate", "--scope", "briefing", "--note", "old"]}
+    for run in (None, CHAT_RUN):
+        P.STAGED_FILE.write_text(json.dumps(calibration) + "\n")
+        assert len(replay(monkeypatch, "", run=run)["applied"]) == 1 and staged_lines() == []
+
+
+TURN_A, TURN_B = "18c0ffee000-aaaaaaaaaaaa", "18c0ffee000-bbbbbbbbbbbb"
+NOW_TS = datetime.fromisoformat("2026-11-20T17:00:00+00:00").timestamp()
+SAID_A = "Skip the department seminar announcements from now on. Parking notices are no work either."
+SAID_B = "Show me at most twelve items on Home."
+
+
+def test_two_turns_lines_in_one_file_each_replay_takes_only_its_own(env, monkeypatch, refused):
+    """Two threads on Codex at once: their lines interleave in the one
+    staged file. Each replay applies its own turn's lines on its own
+    message, leaves the other's in place, and stages the owner's check for
+    its own turn only."""
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text", SEMINAR[0],
+                "--quote", SEMINAR[1], "--id", "seminars", run=TURN_A)
+    codex_write(monkeypatch, "set-setting", "--key", "home.left_max", "--value", "12",
+                "--quote", "show me at most twelve items on Home", run=TURN_B)
+    # Turn B's quote is in turn A's message too: it must not be applied on A's words.
+    codex_write(monkeypatch, "add", "--kind", "avoid", "--scope", "briefing", "--text",
+                "Parking notices are no work.", "--quote", "parking notices are no work", "--id", "parking",
+                run=TURN_B)
+    codex_write(monkeypatch, "calibrate", "--scope", "briefing", "--note", "turn a's note", run=TURN_A)
+    res = replay(monkeypatch, SAID_A, run=TURN_A)
+    assert [(r["run_id"], r["argv"][0]) for r in res["applied"]] == [(TURN_A, "add"), (TURN_A, "calibrate")]
+    assert res["refused"] == [] and "stale" not in res
+    assert [(r["run_id"], r["argv"][0]) for r in staged_lines()] == [(TURN_B, "set-setting"), (TURN_B, "add")]
+    assert "parking" not in {r["id"] for r in P.load()["rules"]}
+    assert [(r["id"], r["run_id"]) for r in owner_staged_lines()] == [("seminars", TURN_A)]
+    # Turn B's replay, on B's message: its setting applies, its rule's quote is
+    # not in B's message, so it is refused, never taken on A's words.
+    res = replay(monkeypatch, SAID_B, run=TURN_B)
+    assert [r["argv"][0] for r in res["applied"]] == ["set-setting"]
+    assert [(r["argv"][-1], r["why"]) for r in res["refused"]] == [
+        ("parking", "the quoted words are not in the user's message this turn")]
+    assert staged_lines() == [] and len(refused_lines()) == 1
+    assert [(r["id"], r["run_id"]) for r in owner_staged_lines()] == [("seminars", TURN_A),
+                                                                      ("home.left_max", TURN_B)]
+    # Each turn's check raises on its own message only.
+    assert end_turn(env, SAID_B, run=TURN_B, msg="m-b") == \
+        ":gear: Saved as your setting: the most items Left for you shows: 12."
+    assert end_turn(env, SAID_A, run=TURN_A, msg="m-a") == f":memo: Saved as your own rule: {SEMINAR[0]}"
+
+
+def test_a_line_whose_turn_never_replays_is_dropped_once_and_logged(env, monkeypatch, refused):
+    old = {"ts": "2026-11-20T15:00:00+00:00", "tool": "preferences", "run_id": "gone-run",
+           "argv": ["calibrate", "--scope", "briefing", "--note", "never replayed"]}
+    young = dict(old, ts="2026-11-20T16:30:00+00:00", run_id="later-run")
+    mine = dict(old, ts="2026-11-20T14:00:00+00:00", run_id=TURN_A)
+    P.STAGED_FILE.write_text("".join(json.dumps(r) + "\n" for r in (old, young, mine)))
+    now = NOW_TS
+    monkeypatch.setenv("EA_RUN_ID", TURN_A)
+    res = P.apply_staged("", now=now)
+    assert [r["run_id"] for r in res["applied"]] == [TURN_A], "its own line, however old, is replayed"
+    assert [r["run_id"] for r in res["stale"]] == ["gone-run"] and res["refused"] == []
+    assert [r["run_id"] for r in staged_lines()] == ["later-run"]
+    assert [(r["run_id"], r["why"]) for r in refused_lines()] == [
+        ("gone-run", "no replay of its own turn came within 60 minutes")]
+    res = P.apply_staged("", now=now)
+    assert "stale" not in res and len(refused_lines()) == 1, "dropped and logged once"
+    assert [r["run_id"] for r in staged_lines()] == ["later-run"]
+
+
+def test_a_replay_rewrites_the_file_under_the_lock_staging_appends_under(env, monkeypatch, refused):
+    """A turn's sandbox appends while another turn's replay rewrites the
+    file: the append takes the same lock (resident_io.append_line), so no
+    line is lost, and a replay that takes nothing leaves the file as it is."""
+    import threading
+    monkeypatch.setenv("EA_RUN_ID", TURN_A)
+    errors: list = []
+
+    def stage_many():
+        try:
+            for i in range(60):
+                for run in (TURN_B, TURN_A):
+                    line = {"ts": "2026-11-20T16:59:00+00:00", "tool": "preferences", "run_id": run,
+                            "argv": ["calibrate", "--scope", "briefing", "--note", f"{run[-4:]} {i}"]}
+                    assert resident_io.append_line(P.STAGED_FILE, json.dumps(line))
+        except Exception as e:                           # surfaced below
+            errors.append(e)
+    t = threading.Thread(target=stage_many)
+    t.start()
+    applied = 0
+    try:
+        while t.is_alive():
+            applied += len(P.apply_staged("", now=NOW_TS)["applied"])
+    finally:
+        t.join(timeout=60)
+    applied += len(P.apply_staged("", now=NOW_TS)["applied"])
+    assert not t.is_alive() and errors == []
+    assert applied == 60, "every line of turn A applied exactly once"
+    assert [r["argv"][-1] for r in staged_lines()] == [f"bbbb {i}" for i in range(60)], "turn B's lines all kept"
+    before = P.STAGED_FILE.stat().st_mtime_ns
+    assert P.apply_staged("", now=NOW_TS)["applied"] == []
+    assert P.STAGED_FILE.stat().st_mtime_ns == before
 
 
 def test_names_what_it_changes():

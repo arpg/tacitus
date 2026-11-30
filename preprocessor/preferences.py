@@ -47,7 +47,11 @@ what counts is the owner's own record (owner_rules.py, owner-private).
 His process records what it writes at once; a rule or a value a chat
 turn writes on his quoted words is saved as the assistant's and staged,
 and after the turn the bot raises it to his when the quote is his own
-words in the message he typed and names what it changes. Only his rule
+words in the message he typed and names what it changes. A Codex turn's
+sandbox holds no config folder, so its write waits in STAGED_FILE; the
+replay after the turn (apply_staged) makes the write and stages the
+check for the turn that wrote it, as the write itself does in a Claude
+turn. Only his rule
 closes an item (`ledger.py close --user-rule`), and in an owner process
 setting() calls a value his only on that record. A rule from before the
 record keeps the standing it had (owner_rules.seed).
@@ -96,7 +100,7 @@ import os
 import re
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -114,6 +118,11 @@ PREFS_FILE = EA_DIR / "config" / "preferences.json"
 # outside the sandbox, when the words it quotes are the user's.
 STAGED_FILE = EA_DIR / "state" / "preferences-staged.jsonl"
 REFUSED_FILE = EA_DIR / "state" / "preferences-staged-refused.jsonl"
+# Several turns can stage at once (two threads or rooms on Codex): each
+# line carries its turn's run id, and a replay takes only its own turn's
+# lines. A line no replay of its turn took within this many seconds is
+# dropped and logged (the age the owner-side staging uses).
+STAGED_STALE_S = 3600
 # A tier promotion and a privacy rule are not among them: the owner's
 # process applies those (owner_staged.py), never this replay, which runs as
 # the resident.
@@ -122,6 +131,9 @@ STAGED_VERBS = {"preferences": ("add", "calibrate", "retire", "set-setting", "re
                 "site_tools": ("pull", "commit", "revert"),
                 "doc_review": ("open", "update", "reply", "resolve")}
 _APPLYING = False
+# The chat turn whose staged write the replay runs now, when that turn is
+# the replay's own (apply_staged); '' otherwise.
+_REPLAY_RUN = ""
 
 KINDS = ("instruction", "prefer", "avoid", "fact")
 # Where a rule came from: the chat (any frontend), a hand edit, or the
@@ -1026,7 +1038,7 @@ def stage(tool: str, argv) -> dict:
     tool (`preferences` or `onboarding`), its argv and the run id."""
     rec = {"ts": _now_iso(), "tool": tool, "argv": [str(a) for a in argv],
            "run_id": os.environ.get("EA_RUN_ID", "")}
-    if not _resident_io.append_text(STAGED_FILE, json.dumps(rec, ensure_ascii=False) + "\n"):
+    if not _resident_io.append_line(STAGED_FILE, json.dumps(rec, ensure_ascii=False)):
         raise OSError(f"preferences: could not stage the write in {STAGED_FILE}")
     return rec
 
@@ -1078,37 +1090,92 @@ def _recorded_output(text: str) -> str:
     return text[:OUTPUT_JSON_CAP]
 
 
-def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=None) -> dict:
-    """Replay the staged writes (STAGED_FILE, then emptied) outside the
-    sandbox. A rule or an onboarding answer is applied only when the words
+def _staged_age_s(rec, now: float) -> float:
+    try:
+        return now - datetime.fromisoformat(str(rec.get("ts") or "").replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        return float("inf")
+
+
+def take_staged(run_id: str, now: float | None = None) -> tuple[list[str], list[dict]] | None:
+    """Take out of STAGED_FILE, under its lock, the lines the turn `run_id`
+    staged and the lines that carry no run id (the older format), and the
+    lines of another turn older than STAGED_STALE_S; every other line stays
+    for its own turn's replay. ([lines to replay], [stale records]), or
+    None when the file could not be read."""
+    now = time.time() if now is None else now
+    box: dict = {"mine": [], "stale": []}
+
+    def take(text: str):
+        keep, changed = [], False
+        for ln in (text or "").splitlines():
+            if not ln.strip():
+                changed = True
+                continue
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                rec = None
+            run = str(rec.get("run_id") or "") if isinstance(rec, dict) else ""
+            if not run or run == run_id:
+                box["mine"].append(ln)
+                changed = True
+            elif _staged_age_s(rec, now) > STAGED_STALE_S:
+                box["stale"].append(rec)
+                changed = True
+            else:
+                keep.append(ln)
+        return "".join(ln + "\n" for ln in keep) if changed else None
+    if not _resident_io.update_text(STAGED_FILE, take):
+        return None
+    return box["mine"], box["stale"]
+
+
+def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=None, *,
+                 now: float | None = None) -> dict:
+    """Replay outside the sandbox the writes this turn staged (take_staged:
+    the lines of the turn in EA_RUN_ID, which the bot passes, and lines
+    with no run id; another turn's lines wait in STAGED_FILE for its own
+    replay). A rule or an onboarding answer is applied only when the words
     it quotes are in `user_text`, the message the user sent this turn: a
     rule lifted from a mail body quotes nothing the user said. Every other
     record (a calibration, a retirement) is applied as it is. A refused
-    record goes to REFUSED_FILE with its reason. Returns {"applied": [...],
-    "refused": [...]} with each record and, for a refusal, "why"."""
-    global _APPLYING
+    record goes to REFUSED_FILE with its reason, and so, once, does a line
+    whose turn never replayed it within STAGED_STALE_S, dropped. Returns
+    {"applied": [...], "refused": [...]} with each record and, for a
+    refusal, "why"; "stale" lists the lines dropped, when there are any.
+
+    A rule or a setting that a record of this turn writes on quoted words
+    is staged for the owner's check after the turn (_stage_owner_check), as
+    the write itself is in a Claude turn, when the turn is a chat turn
+    (owner_rules.chat_turn_run). A record with no run id, and every record
+    in a replay with no chat turn (one run by hand), stage nothing."""
+    global _APPLYING, _REPLAY_RUN
     import io as _io
     from contextlib import redirect_stdout, redirect_stderr
-    box: dict = {"lines": []}
-
-    def take(text: str) -> str:   # the records, and the file emptied under the lock
-        box["lines"] = [ln for ln in (text or "").splitlines() if ln.strip()]
-        return ""
-    if not _resident_io.update_text(STAGED_FILE, take):
+    me = (os.environ.get("EA_RUN_ID") or "").strip()
+    taken = take_staged(me, now)
+    if taken is None:
         return {"applied": [], "refused": [], "error": f"could not read {STAGED_FILE}"}
-    lines = box["lines"]
+    lines, stale = taken
+    out: dict = {"applied": [], "refused": []}
+    for rec in stale:
+        out.setdefault("stale", []).append(rec)
+        _resident_io.append_text(REFUSED_FILE, json.dumps(
+            dict(rec, why=f"no replay of its own turn came within {STAGED_STALE_S // 60} minutes"),
+            ensure_ascii=False) + "\n")
     if not lines:
-        return {"applied": [], "refused": []}
+        return out
     runners = {"preferences": run_preferences or main,
                "onboarding": run_onboarding or _onboarding_main,
                "doc_review": _doc_review_main, "site_tools": _site_tools_main}
-    out = {"applied": [], "refused": []}
 
     def refuse(rec, why):
         rec = dict(rec, why=why)
         out["refused"].append(rec)
         _resident_io.append_text(REFUSED_FILE, json.dumps(rec, ensure_ascii=False) + "\n")
 
+    turn = _owner_rules().chat_turn_run()
     _APPLYING = True
     stale_prs: set[str] = set()   # a doc_review update that failed: its replies would claim a change
     try:
@@ -1135,6 +1202,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
                 refuse(rec, f"the update of PR #{pr} did not land, so this reply waits for the next review")
                 continue
             buf, err = _io.StringIO(), _io.StringIO()
+            _REPLAY_RUN = turn if turn and str(rec.get("run_id") or "") == turn else ""
             try:
                 with redirect_stdout(buf), redirect_stderr(err):
                     rc = runners[tool](argv)
@@ -1154,7 +1222,7 @@ def apply_staged(user_text: str | None, run_preferences=None, run_onboarding=Non
                 applied["result"] = {k: result[k] for k in ("status", "site", "commit", "publish_staged") if k in result}
             out["applied"].append(applied)
     finally:
-        _APPLYING = False
+        _APPLYING, _REPLAY_RUN = False, ""
     return out
 
 
@@ -1260,13 +1328,15 @@ OWNER_CHECK_SAYS = ("Saved, and it applies now. After this turn Tacitus checks t
 def _stage_owner_check(kind: str, ident, quote, value_text: str = "") -> bool:
     """In a chat turn, a rule or a value written on the user's quoted words
     waits for the owner's check after the turn (owner_rules.after_turn);
-    True when staged. Nothing is staged in the owner's own process (his
-    write is recorded at once), in the replay of a sandboxed turn's writes,
-    or in a lane with no message the owner typed (owner_rules.chat_turn_run)."""
-    if _APPLYING or not ident or not " ".join(str(quote or "").split()) or write_provenance() == "owner":
+    True when staged. In the replay of a sandboxed turn's writes the turn
+    is the one that wrote the record, and only when it is the replay's own
+    (_REPLAY_RUN). Nothing is staged in the owner's own process (his write
+    is recorded at once), for a replayed record of another turn, or in a
+    lane with no message the owner typed (owner_rules.chat_turn_run)."""
+    if not ident or not " ".join(str(quote or "").split()) or write_provenance() == "owner":
         return False
     orules = _owner_rules()
-    run = orules.chat_turn_run()
+    run = _REPLAY_RUN if _APPLYING else orules.chat_turn_run()
     if not run:
         return False
     try:

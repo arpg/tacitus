@@ -39,9 +39,18 @@ whole words) and the quote names what it changes (names_change,
 names_value). Raised, it is recorded with the message id and the time, and
 the store's stamp follows, for display; otherwise it stays the assistant's.
 The lines under the reply say which. A lane with no message the owner typed
-(a scheduled run, a plugin's run, the replay of a Codex turn's writes, a
-shell) stages nothing, and a staged record that no turn of its own takes
-within STALE_S is dropped.
+(a scheduled run, a plugin's run, a shell) stages nothing, and a staged
+record that no turn of its own takes within STALE_S is dropped.
+
+A Codex turn. Its sandbox cannot write the store, so its write waits in
+preferences.STAGED_FILE and the bot replays it after the turn as the
+resident (preferences.apply_staged, which codex_turn runs before the
+turn's result comes back, so before this step). The replay stages the
+same record here, with the run id of the turn that wrote it, and only
+when that turn is the replay's own (EA_RUN_ID, which the bot passes);
+this step then raises it on the owner's typed words exactly as above. A
+replay with no chat turn (one run by hand) stages nothing, and a record
+staged under a run id with no message he typed is never raised.
 
 Names what it changes. His words alone are not enough: the model reads his
 message and writes the rule, so "yes, do that", or a whole message about
@@ -402,7 +411,7 @@ def stage(kind: str, ident: str, run_id: str, *, value_text: str = "") -> dict:
     rec = {"ts": _now_iso(), "kind": kind, "id": str(ident), "run_id": str(run_id)}
     if value_text:
         rec["value"] = _words(value_text)[:200]
-    if not _resident_io.append_text(STAGED_FILE, json.dumps(rec, ensure_ascii=False) + "\n"):
+    if not _resident_io.append_line(STAGED_FILE, json.dumps(rec, ensure_ascii=False)):
         raise OSError(f"owner_rules: could not stage the check in {STAGED_FILE}")
     return rec
 

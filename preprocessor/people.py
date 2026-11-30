@@ -104,10 +104,12 @@ from pathlib import Path
 from typing import Iterable, TypedDict
 
 try:
+    from . import graph_scopes as _gs
     from . import ledger as _led
     from . import owner_trust as _ot
     from . import privacy_rules as _pr
 except ImportError:  # run from preprocessor/
+    import graph_scopes as _gs
     import ledger as _led
     import owner_trust as _ot
     import privacy_rules as _pr
@@ -1206,30 +1208,6 @@ DIRECTORY_READS = {
     "own_contacts": ("the owner's own Outlook contacts", ("Contacts.Read", "Contacts.ReadWrite")),
 }
 PROOF_READS = ("user_by_id", "chat_members")
-# The resources whose scopes are Graph's: no prefix, Graph's address, or
-# Graph's application id.
-_GRAPH_PREFIXES = ("https://graph.microsoft.com/", "00000003-0000-0000-c000-000000000000/")
-
-
-def _token_cache_path() -> Path:
-    """graph_client's MSAL token cache (graph_client.CACHE_FILE), under the
-    EA tree."""
-    return _ot.ea_dir() / "auth" / "msal_token_cache.json"
-
-
-def _scopes_in_cache(text: str) -> set[str]:
-    """The Graph scopes the cached tokens were granted (each entry's
-    `target`). A token itself (`secret`) is dropped as it is parsed."""
-    data = json.loads(text, object_hook=lambda o: {k: v for k, v in o.items() if k != "secret"})
-    out: set[str] = set()
-    for section in ("AccessToken", "RefreshToken"):
-        for entry in ((data or {}).get(section) or {}).values():
-            for s in str((entry or {}).get("target") or "").split():
-                if "/" not in s:
-                    out.add(s)
-                elif s.lower().startswith(_GRAPH_PREFIXES):
-                    out.add(s.rsplit("/", 1)[-1])
-    return {s for s in out if s and not s.startswith(".")}
 
 
 def directory_probe(*, cache_text: str | None = None, settings: dict | None = None) -> dict:
@@ -1243,13 +1221,10 @@ def directory_probe(*, cache_text: str | None = None, settings: dict | None = No
     scopes: set[str] = set()
     read_from = "nothing"
     if cache_text is None:
-        try:
-            cache_text = _ot.read_owner_file(_token_cache_path(), allow_private_group=True).decode("utf-8")
-        except (OSError, _ot.OwnerTrustError, UnicodeDecodeError):
-            cache_text = None
+        cache_text = _gs.read_cache_text()
     if cache_text:
         try:
-            scopes = _scopes_in_cache(cache_text)
+            scopes = _gs.scopes_in_cache(cache_text)
         except (ValueError, AttributeError):
             scopes = set()
         read_from = "token cache" if scopes else read_from

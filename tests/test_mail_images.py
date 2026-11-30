@@ -597,7 +597,7 @@ def test_a_codex_chat_turn_keeps_view_image_and_names_the_image_verb(monkeypatch
     monkeypatch.setattr(ct, "context_files", lambda cwd: [])
     monkeypatch.setattr(ct, "live_write_paths", lambda: [ct.REAL_EA_DIR / "state"])
     monkeypatch.setattr(ct, "_ensure_live_cwd", lambda runner=None: None)
-    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None: {})
+    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None, run_id="": {})
     monkeypatch.setattr(ct, "_prefetch_sites", lambda runner=None: {"status": "ok", "sites": []})
     monkeypatch.setattr(ct, "_prefetch_pages", lambda text, runner=None: [])
     monkeypatch.setattr(cg, "ensure_codex_tmp", lambda runner=None: cg.CODEX_TMP)

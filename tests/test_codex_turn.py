@@ -56,7 +56,7 @@ def _no_resident(monkeypatch):
     monkeypatch.setattr(ct, "live_write_paths", lambda: list(FAKE_WRITES))
     made = []
     monkeypatch.setattr(ct, "_ensure_live_cwd", lambda runner=None: made.append(ct.LIVE_CWD))
-    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None: {})
+    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None, run_id="": {})
     monkeypatch.setattr(ct, "_prefetch_sites", lambda runner=None: {"status": "ok", "sites": []})
     monkeypatch.setattr(ct, "_prefetch_pages", lambda text, runner=None: [])
     return made
@@ -479,19 +479,25 @@ def test_the_staged_preference_writes_are_applied_after_a_live_turn_as_the_resid
     assert cmd[-4:] == [str(ct.BOT_TREE / "preprocessor" / "preferences.py"), "apply-staged", "--user-text-file", "-"]
     assert inp == "for LoR uploads, just do them", "the user's message, on stdin"
     assert len(out["applied"]) == 1 and len(out["refused"]) == 1
-    # the live turn hands the user's message over and carries the outcome
+    assert not any(c.startswith("EA_RUN_ID=") for c in cmd), "no turn named: the replay raises nothing"
+    # The turn's run id goes in the replay's environment, so a rule the
+    # turn wrote on the owner's words waits for his check after the turn.
+    _REAL_APPLY_STAGED("for LoR uploads, just do them", runner=runner, run_id="run-7")
+    assert "EA_RUN_ID=run-7" in runs[1][0] and runs[1][0].index("EA_RUN_ID=run-7") < runs[1][0].index("python3")
+    # the live turn hands the user's message and its run id over and carries the outcome
     seen = []
-    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None: seen.append(text) or {"applied": [1], "refused": []})
+    monkeypatch.setattr(ct, "_apply_staged", lambda text, runner=None, run_id="": seen.append((text, run_id))
+                        or {"applied": [1], "refused": []})
     run = _codex([{"output": "ok", "thread_id": "th"}])
     rec = ct.run_turn("P", thread_key="t-p", run_id="r", live=True, fresh_prompt="P", codex_run=run,
                       user_text="just do them", scratch_runner=_scratch)
-    assert seen == ["just do them"] and rec["preferences"] == {"applied": [1], "refused": []}
+    assert seen == [("just do them", "r")] and rec["preferences"] == {"applied": [1], "refused": []}
     ghost = _codex([{"output": "ok", "thread_id": "th"}])
     # The ghost's scratch is made as the resident; the fake runner keeps the
     # test off sudo on a host with no resident user.
     ct.run_turn("P", thread_key="t-g", run_id="r", live=False, fresh_prompt="P", codex_run=ghost, persist=False,
                 scratch_runner=_scratch)
-    assert seen == ["just do them"], "a ghost turn applies nothing"
+    assert seen == [("just do them", "r")], "a ghost turn applies nothing"
 
 
 def test_the_live_directory_is_made_as_the_resident_inside_the_state():
