@@ -162,6 +162,9 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
     exec(compile(BOT_SRC[pv:BOT_SRC.index("def _case_card_failed(")], "bot[press]", "exec"), ns)
     exec(compile(BOT_SRC[start:end], "bot[replies]", "exec"), ns)
     ns["_load_reply_cards"] = lambda: store.get("d", {})
+    # The owner's mail records are not here: every row reads unkept unless
+    # a test says otherwise.
+    ns["_reply_keep_level"] = lambda row: "full"
     ns["_reply_clock"] = lambda: clock
     return ns, calls
 
@@ -440,6 +443,32 @@ def test_each_rows_draft_runs_beside_the_others():
     assert (f"the brief goes to `/state/reply-body-{ts_ann}.brief.txt` and the body to "
             f"`/state/reply-body-{ts_ann}.txt`") in prompt_ann
     assert f"/state/reply-body-{ts_bo}.txt" in prompt_bo and ts_ann not in prompt_bo
+
+
+def test_a_draft_turn_on_a_kept_thread_gets_its_ids_and_never_its_notes():
+    """A Draft tap starts a turn the owner typed nothing in: on a thread kept
+    below Summary it gets the row's ids (and at Facts only its sender and
+    subject), never the notes the local model wrote, and the writer makes
+    the draft owner-side."""
+    row = _q("ren", 6, conversation_id="conv-kept-1", message_id="AAMkKept1=",
+             subject="Gauge visit", notes="Kept on your machine. The settlement offer stands.")
+    ns, _ = _bot([row])
+    assert "Ledger item response-ren: made up" in ns["_reply_draft_prompt"](dict(row, conversation_id="",
+                                                                              message_id=""))
+    ns["_reply_keep_level"] = lambda r: "local"
+    local = ns["_reply_draft_prompt"](row)
+    assert "settlement" not in local and "made up" not in local and "Gauge visit" not in local
+    assert "Conversation id: conv-kept-1" in local and "Message id: AAMkKept1=" in local
+    assert "`--ledger-id response-ren`" in local and "do not read the thread" in local
+    assert "Read the row" not in local
+    ns["_reply_keep_level"] = lambda r: "facts"
+    facts = ns["_reply_draft_prompt"](row)
+    assert "Subject: Gauge visit" in facts and "From: Ren <ren@example.edu>" in facts
+    assert "settlement" not in facts
+    ns["_reply_keep_level"] = lambda r: "summary"
+    summary = ns["_reply_draft_prompt"](row)
+    assert "Ledger item response-ren: made up" in summary and "Read the row" in summary
+    assert "Give email_writer.py the thread's --conversation-id, --message-id" in summary
 
 
 def test_the_question_first_is_the_threads_own_turn():

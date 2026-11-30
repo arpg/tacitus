@@ -788,7 +788,6 @@ NON_MAIL_TOOLS = {
     "drive_client": "preprocessor/drive_client.py",
     "scheduling_engine": "preprocessor/scheduling_engine.py",
     "deck_serve": "preprocessor/deck_serve.py",
-    "email_writer": "preprocessor/email_writer.py",
     "plugin_cards": "preprocessor/plugin_cards.py",
     "web_browser": "preprocessor/web_browser.py",
     "poll_filler": "preprocessor/poll_filler.py",
@@ -797,6 +796,14 @@ NON_MAIL_TOOLS = {
 }
 NON_MAIL_DRAFT_MARKERS = ("update-draft", "update_draft(", "attach-file", "attach_file(",
                           "remove-attachment", "drafts().update(", "graph_patch(")
+# A SAFE tool whose verb runs a mail CLI's own draft verb in a child process
+# and writes no draft itself: email_writer, which makes the draft for a kept
+# thread owner-side (its "Where the body goes"). The child is the draft
+# verb as a lane runs it: it journals the change and, not being a mediated
+# child, takes the draft lock itself (mail_mediation.hold_owner_draft_lock).
+DELEGATING_TOOLS = {"email_writer": "preprocessor/email_writer.py"}
+DIRECT_DRAFT_WRITES = ("update_draft(", "attach_file(", "drafts().update(", "graph_patch(",
+                       "create_draft(", "create_reply(")
 
 MAIL_MODULES = {"graph_actions": ga, "gmail_client": gm, "mail_actions": ma}
 
@@ -893,6 +900,14 @@ def test_every_safe_verb_is_classified():
             assert not wrong, f"{tool}: {sorted(wrong)} write drafts but are listed as not"
             stale = listed - set(verbs)
             assert not stale, f"{tool}: {sorted(stale)} are listed but no longer SAFE"
+        elif tool in DELEGATING_TOOLS:
+            src = (ROOT / DELEGATING_TOOLS[tool]).read_text()
+            hits = [k for k in DIRECT_DRAFT_WRITES if k in src]
+            assert not hits, f"{tool} writes a draft itself ({hits}); classify its verbs"
+            assert '"mail_actions.py"' in src, f"{tool} no longer runs the mail CLI's draft verb"
+            import email_writer as ew
+            assert "EA_MEDIATED_VERB" in ew._LANE_DROPS, (
+                "the draft verb's child must take the draft lock itself: it is no mediated child")
         else:
             assert tool in NON_MAIL_TOOLS, (
                 f"SAFE tool {tool} is not classified: add it to NON_MAIL_TOOLS if it "

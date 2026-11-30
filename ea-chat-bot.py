@@ -3161,6 +3161,34 @@ def _body_file_path(msg_ts: str, step_id: str | None = None) -> str:
     return f"{EA_BOT_HOME}/.ea/state/reply-body-{safe_ts}.txt"
 
 
+# A body or a brief file in the resident's state this long after it was
+# written is from a run that is over (_purge_stale_bodies).
+STALE_BODY_S = 3600
+
+
+def _purge_stale_bodies(now: float | None = None) -> int:
+    """Remove the email bodies and writer briefs an earlier run left in the
+    resident's state: each reply-body*.txt (the operating file's
+    reply-body.txt, a turn's reply-body-<ts>.txt and its .brief.txt) an hour
+    after it was written. The writer's body for a kept thread never lands
+    there now (email_writer, "Where the body goes"); this takes out what
+    older runs left. How many went; never raises."""
+    import glob as _glob
+    gone = 0
+    try:
+        cutoff = (time.time() if now is None else now) - STALE_BODY_S
+        for f in _glob.glob(str(EA_DIR / "state" / "reply-body*.txt")):
+            try:
+                if os.path.getmtime(f) < cutoff:
+                    os.unlink(f)
+                    gone += 1
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return gone
+
+
 def _tools_block(body_file: str, needed_modules: set[str] | None = None) -> str:
     """Return the tools documentation block (shared between mono and step prompts).
 
@@ -7257,14 +7285,19 @@ def _reply_draft_prompt(row: dict, answer: str = "", words: str = "",
                + ("The card offered answers and the owner took none of them: ask the "
                   "question here in one line and write no draft before the owner answers. "
                   if _reply_choices(row) else ""))
+    level = _reply_keep_level(row)
+    open_ = level in ("summary", "full")
     return (
         f"{lead}\n\n"
-        f"{_item_context(rid)}\n\n"
+        f"{_item_context(rid) if open_ else _reply_kept_context(row, level)}\n\n"
         + _reply_owner_said(row, decided=bool(answer or words))
         + f"The thread has waited {_days(row.get('age_days') or 0)} for the owner's reply. "
-        f"Read the row (`{ledger_py} get --id {rid}`), then the thread. Write the reply and "
+        + (f"Read the row (`{ledger_py} get --id {rid}`), then the thread. " if open_ else "")
+        + f"Write the reply and "
         f"create it as a draft on that thread now, with `--ledger-id {rid}`; the Send card "
-        "goes to the owner's DM. A reply about a meeting carries times from the solver. "
+        "goes to the owner's DM. Give email_writer.py the thread's --conversation-id, "
+        f"--message-id and `--ledger-id {rid}` too: on a kept thread it makes the draft itself "
+        "and says draft_created. A reply about a meeting carries times from the solver. "
         + (f"Other replies are written at the same time, so this turn's files are its own: "
            f"the brief goes to `{files[0]}` and the body to `{files[1]}`. " if files else "")
         + how
@@ -7276,6 +7309,49 @@ def _reply_draft_prompt(row: dict, answer: str = "", words: str = "",
         "or it asks nothing), `--outcome left --note \"<what happened, one line>\"`; you could "
         "not write it, `--outcome blocked --note \"<why, in plain words>\"`. The record is how "
         "the owner's card learns what happened.")
+
+
+def _reply_keep_level(row: dict) -> str:
+    """The row's keep level for a Draft turn (keep_gate.levels: what the
+    row says, and for a row from mail the owner's mail records too). A row
+    from mail reads `local` when the check cannot run."""
+    from_mail = bool(row.get("conversation_id") or row.get("message_id"))
+    try:
+        import keep_gate  # noqa: PLC0415  (preprocessor/ on sys.path)
+        if not from_mail:
+            return keep_gate.label_level(row)
+        return keep_gate.levels([row], key=lambda r: "row").get("row", "local")
+    except Exception as e:
+        log.warning(f"Draft turn: keep check unavailable: {e}")
+        return "local" if from_mail else "full"
+
+
+def _reply_kept_context(row: dict, level: str) -> str:
+    """The item block of a Draft turn on a thread kept below Summary, in
+    place of _item_context: the row's ids, and at Facts only its sender and
+    subject too; never its notes, ask or summary, which a turn the owner
+    started with a tap and no words may not read (keep_gate). The local
+    writer reads the thread owner-side and makes the draft itself
+    (email_writer, "Where the body goes")."""
+    rid = row["id"]
+    one_line = _chat.card_text.one_line
+    facts = level == "facts"
+    lines = [f"Ledger item {rid}: a reply on a thread kept on the owner's machine"
+             + (" (facts only)." if facts else "; nothing of its text leaves it.")]
+    if facts:
+        name = one_line(row.get("from_name") or "", 80)
+        lines.append(f"From: {name + ' ' if name else ''}<{row.get('from') or ''}>")
+        lines.append(f"Subject: {one_line(row.get('subject') or row.get('description') or '', 200)}")
+    if row.get("message_id"):
+        lines.append(f"Message id: {row['message_id']}")
+    if row.get("conversation_id"):
+        lines.append(f"Conversation id: {row['conversation_id']}")
+    lines.append("Its text, summary and notes stay there; do not read the thread or the row's "
+                 "notes. Write the brief from the owner's words in this prompt (with none, the "
+                 "brief says: answer their latest message as the owner would), then run "
+                 "email_writer.py with these ids and `--ledger-id " + rid + "`: the local writer "
+                 "reads the thread on the owner's machine and makes the draft itself.")
+    return "\n".join(lines)
 
 
 def _reply_owner_said(row: dict, decided: bool) -> str:
@@ -15495,18 +15571,7 @@ def handle_message_async(
         except Exception:
             pass
         return
-    # Purge stale reply-body-*.txt files older than 1 hour
-    try:
-        import glob as _glob
-        cutoff = time.time() - 3600
-        for f in _glob.glob(str(EA_DIR / "state" / "reply-body-*.txt")):
-            try:
-                if os.path.getmtime(f) < cutoff:
-                    os.unlink(f)
-            except OSError:
-                pass
-    except Exception:
-        pass
+    _purge_stale_bodies()
 
     held_session_lock = None
     ack = ("hourglass_flowing_sand" if not session_key and _thread_busy(channel, thread_ts)
@@ -17699,7 +17764,10 @@ def _proactive_acceptance_reply_prompt(name: str, subject: str, conversation_id:
             f"number only if the thread shows one) to /home/ea-bot/.ea/state/sched-brief.txt, run "
             "python3 /home/ea-bot/ea-system/preprocessor/email_writer.py write --to <their address> "
             "--brief-file /home/ea-bot/.ea/state/sched-brief.txt --out /home/ea-bot/.ea/state/reply-body.txt "
-            f"--conversation-id {conversation_id} (on exit 3 or 4 give the same brief to the "
+            f"--conversation-id {conversation_id} "
+            + (f"--message-id {message_id} " if message_id else "") +
+            "(when its answer says draft_created, the writer made the draft itself: skip to the "
+            "line below; on exit 3 or 4 give the same brief to the "
             "email-author subagent), then python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py "
             "create-reply --provider outlook "
             + (f"--message-id {message_id} " if message_id else "") +

@@ -698,6 +698,10 @@ thread when a lane acts on it or the user asks in a room or thread.
   sent is also recorded in the owner-private `outbound-owner.jsonl`
   (size, hash, first 200 characters, size of the whole request), and the
   daily outbound review posts a count and size line.
+  On a thread or to a recipient kept below full, in a run the owner did
+  not start with `chat_reads` at full, the body stays owner-side: the
+  writer makes the draft itself and the lane gets its id and a fixed line
+  (docs/llm-lanes.md 2.4).
 
 Not covered: Teams DMs in the briefing, the user's own sent mail where
 it appears, ledger notes written before enforce, and plugins.

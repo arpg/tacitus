@@ -3184,6 +3184,20 @@ processes read both stores (`load_all`), so the style report's pairs,
 unchanged; the style profiles' write pass moves out of the shared store
 what a keep decision keeps now (`sweep_kept`).
 
+The writer's body for such a thread never reaches a hosted lane either
+(`email_writer.py`, "Where the body goes"). The local writer reads kept mail
+in full; its body goes back to the lane (stdout and `--out`) only when the
+mail gate does not change reads, or the thread, the draft and every recipient
+read `full`, or the run is a chat turn the owner started with `chat_reads`
+at `full`. Otherwise the writer runs the lane's own draft verb itself
+(`mail_actions.py` in a child process that takes the draft lock and journals
+the change as a lane's call does, with no owner claim), writes nothing to
+`--out`, and answers with the draft id and a fixed line (`keep_gate.kept_line`
+below Summary). The lane names the rows with `--ledger-id` on the writer. The
+reply queue's Draft turn on such a thread gets the row's ids, not its notes,
+and the bot clears every `reply-body*.txt` in the resident's state an hour
+after it was written.
+
 At harvest the captures are paired against sent mail on `conversationId`
 — which survives the send, unlike the draft's own id — taking the
 earliest message sent *after* the capture, with an exact-subject

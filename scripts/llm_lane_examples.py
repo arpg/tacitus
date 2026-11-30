@@ -241,6 +241,29 @@ def build() -> dict[str, str]:
         rep["since"] = "2026-10-13T15:00:00Z"
         out["send-measure"] = _block({"remote_writer": rep})
 
+        # A kept thread in a run the owner did not start: the writer makes
+        # the draft itself and the lane gets no body.
+        kept_mail = next(m for m in MAIL if m["id"] == "msg-kept")
+
+        class ThreadGraph:
+            def get_conversation_messages(self, conversation_id, **kw):
+                msg = _graph_message(kept_mail)
+                return [dict(msg, body={"contentType": "text", "content": kept_mail["preview"]})], False
+
+        def lane_draft_verb(argv, timeout):
+            return 0, {"status": "reply_draft_created", "id": "AAMkReplyDraft7", "provider": "outlook"}
+
+        def kept_body(messages, **kw):
+            return {"content": "Hi J.,\n\nConfirmed: the scope paragraph stands as we discussed."
+                               "\n\nKit", "contents": [], "latency_ms": 1900}
+        route = email_writer.Route(to=kept_mail["from"], message_id=kept_mail["id"],
+                                   ledger_ids=["response-white-paper"], owner_full=False,
+                                   runner=lane_draft_verb)
+        answer, code = email_writer.write(kept_mail["from"], "SAY: confirm the scope paragraph.",
+                                          str(body_file), conversation_id=kept_mail["conv"],
+                                          graph=ThreadGraph(), chat=kept_body, route=route)
+        out["writer-kept"] = f"exit {code}\n" + _block(answer)
+
         out["list-digest"] = _list_digest_post()
         out["admissions-digest"] = _admissions_post()
         out["briefing-morning"], out["briefing-afternoon"] = _briefings()
@@ -657,7 +680,7 @@ def _admissions_post() -> str:
 
 ORDER = ("gate-classes", "gate-before", "gate-after", "gate-unread", "gate-summary",
          "gate-ready", "digest", "kept-refused", "kept-pruned", "writer-brief", "writer-ok",
-         "writer-fallback", "send-measure", "list-digest", "admissions-digest",
+         "writer-fallback", "writer-kept", "send-measure", "list-digest", "admissions-digest",
          "briefing-morning", "briefing-afternoon", "briefing-brief", "sealed-conversation",
          "thread-brief", "escalation-prompt", "ghost-read", "ghost-grade", "ghost-sched-grade",
          "ghost-summary")

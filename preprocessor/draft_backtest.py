@@ -19,7 +19,10 @@ Then:
   * a Sonnet judge with the sent email: which body is closer to it.
 
 Mail labelled keep_from_frontier never goes to the judge: it is scored
-by edit ratio alone.
+by edit ratio alone. The label covers the keep list and the one keep
+decision (the owner's rules, the thread's level), and the judge asks that
+decision again for each item, so an item built before a rule kept its
+thread stays out too.
 
 Verbs (owner process):
     scan [--days 21]     pair subagent calls with drafts (reads ea-bot's transcripts as ea-bot)
@@ -66,6 +69,31 @@ def _kept_item(x: dict) -> bool:
     """A backtest item kept from hosted models, under either name of the
     label (items built before the rename carry keep_from_anthropic)."""
     return bool(x.get("keep_from_frontier") or x.get("keep_from_anthropic"))
+
+
+def _kept_now(x: dict, keep=None) -> bool:
+    """The item's thread or recipient kept below full by the one keep
+    decision as it stands now (draft_capture.keep_level: the owner's rules
+    and the thread's level, not the keep list alone), so an item labelled
+    before a rule kept its thread still stays from the hosted judge. A
+    check that fails counts as kept."""
+    try:
+        import draft_capture
+        msg = {"conversationId": x.get("conversation_id") or "", "subject": "", "isDraft": True,
+               "toRecipients": [{"emailAddress": {"address": a}} for a in [x.get("recipient")] if a],
+               "body": {"contentType": "text", "content": x.get("sent_body") or ""}}
+        return draft_capture.keep_level(msg, keep) != "full"
+    except Exception:
+        return True
+
+
+def _keep():
+    """One keep decision for a pass (style_profiles._Keep), or None."""
+    try:
+        import style_profiles
+        return style_profiles._Keep()
+    except Exception:
+        return None
 
 
 def _parse(s) -> datetime | None:
@@ -240,6 +268,7 @@ def build(*, graph=None, log=print) -> dict:
     caps = _captured()
     user = mail_tuning._user_addresses()
     cfg = remote_llm.config()
+    keep = _keep()
     pairs = remote_llm.read(PAIRS)
     remote_llm.purge([ITEMS])
     convs: dict[str, list] = {}
@@ -290,6 +319,11 @@ def build(*, graph=None, log=print) -> dict:
                 if why:
                     item["keep_from_frontier"] = why
                     break
+            # The one keep decision on every message, the owner's rules
+            # and the thread's level included.
+            if not _kept_item(item) and keep is not None and any(
+                    keep.message(m) != "full" for m in convs[cid] if isinstance(m, dict)):
+                item["keep_from_frontier"] = "kept by the owner's rules"
         # The contact the subagent would look up: the one the prompt names,
         # else the draft's first To address.
         to = [a for a in cap.get("to") or [] if isinstance(a, str)]
@@ -409,8 +443,10 @@ def judge(*, log=print, seed: int = 21) -> dict:
     random order, for every item outside the kept list with both bodies."""
     remote = {r["draft_id"]: r for r in remote_llm.read(REMOTE)
               if r.get("qwen_body") and not r.get("need")}
+    keep = _keep()
     items = [x for x in remote_llm.read(ITEMS)
-             if x["draft_id"] in remote and x.get("claude_body") and not _kept_item(x)]
+             if x["draft_id"] in remote and x.get("claude_body") and not _kept_item(x)
+             and not _kept_now(x, keep)]
     rng = random.Random(seed)
     jobs = []
     for order in ("claude_first", "remote_first"):
