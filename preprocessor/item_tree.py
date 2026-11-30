@@ -1072,6 +1072,14 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
                 "json_extract(metadata, '$.closed_by.signal') END) = 'duplicate_of'").fetchone()[0])
         except sqlite3.Error:
             folded = 0
+        try:
+            st = _led.parts_state(conn, count=True)
+            schema = {"column": st["column"], "parts": st["parts"], "items": st["items"],
+                      "broken": st["broken"], "guards": sum(v == "ok" for v in st["schema"].values()),
+                      "of": len(st["schema"])}
+        except sqlite3.Error:
+            schema = {"column": False, "parts": None, "items": None, "broken": None, "guards": 0,
+                      "of": len(_led.PART_SCHEMA)}
     finally:
         conn.row_factory = factory
         if own:
@@ -1091,7 +1099,8 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
             "open_rows": len(rows), "plain_open": len(tree.plain), "orphans": len(tree.orphans),
             "repeats": {"merges": merges_all, "merges_open_primary": len(tree.merge_pairs),
                         "folded": folded},
-            "codes": {c: codes[c] for c in CODES if codes.get(c)}}
+            "codes": {c: codes[c] for c in CODES if codes.get(c)},
+            "parts_column": schema}
 
 
 def _merges_on(conn) -> dict:
@@ -1120,6 +1129,16 @@ def _print_plan(p: dict) -> None:
           f"{r['folded']} rows closed as a repeat")
     if p["codes"]:
         print("Codes: " + ", ".join(f"{c} {n}" for c, n in p["codes"].items()))
+    print(parts_line(p.get("parts_column") or {}))
+
+
+def parts_line(c: dict) -> str:
+    """The plan's line on the database's parts column (ledger.parts_state)."""
+    if not c.get("column"):
+        return "Parts column: not added yet (the next open of the database adds it)"
+    broken = f", {c['broken']} breaking the shape" if c.get("broken") else ""
+    return (f"Parts column: added, {c.get('guards', 0)} of {c.get('of', 0)} shape guards in place; "
+            f"rows under an item: {c.get('parts', 0)}{broken}; items: {c.get('items', 0)}")
 
 
 def _refuse() -> int:

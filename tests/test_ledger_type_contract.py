@@ -28,6 +28,8 @@ EXEMPT = {
         (1, "the audit's reimbursement section reports that one kind, as stored"),
     ("preprocessor/mail_privacy.py", 'kept_row_type(res) == "scheduling"'):
         (1, "kept_row_type's own result, one of the core types it writes"),
+    ("preprocessor/item_work.py", 'ev.get("type") == "item"'):
+        (2, "a Codex transcript event of the kind `item`, not a ledger row's type"),
 }
 
 

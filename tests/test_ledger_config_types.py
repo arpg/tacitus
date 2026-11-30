@@ -78,7 +78,8 @@ def test_without_a_block_the_types_are_the_built_ins():
     with tempfile.TemporaryDirectory() as d:
         out = json.loads(_run(d, "types").stdout)
         assert out["config_types"] == {} and out["config_errors"] == []
-        assert set(out["types"]) == set(ledger_mod.TYPES) - set(ledger_mod.CONFIG_TYPES)
+        assert set(out["types"]) == \
+            set(ledger_mod.TYPES) - set(ledger_mod.CONFIG_TYPES) - set(ledger_mod.CODE_TYPES)
 
 
 def _run_py(ea_dir, code):
