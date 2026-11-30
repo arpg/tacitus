@@ -1264,8 +1264,10 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
 # draft-claim note (preprocess.py), the work cases (cases.py) and the
 # letter migration (letters.py), the mail sync (ledger_sync.py), the
 # nightly reconcile (ledger_reconcile.py) and the kept-mail rows
-# (mail_privacy.py). closure.py's close, propose, fold, claim and card
-# writes are the close decision (closure.settle) and stay there.
+# (mail_privacy.py), and closure.py's repeat fold and card stamps. A close
+# (closure.settle's decision, its sibling sweep included) comes in by
+# write_close, below. The close policy's own state (a proposal, a claim, a
+# reject's vetoes: closure._write_meta) stays closure's.
 #
 # One transaction: the row is read under the write lock (BEGIN IMMEDIATE,
 # or inside the caller's open transaction), the change is worked out from
@@ -1289,11 +1291,15 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
 #
 # The event: one `update` (row_changes: old and new for short values and
 # for the thread ids, a length and a hash for text), or the transition the
-# caller names (`kind`: hold, unhold) with its own evidence; none when
-# nothing changed. A reopen keeps its own event beside the update, which
-# leaves out what the reopen records. A write under `quiet` records none:
-# QUIET names the refreshes that are not work on the item, and such a
-# write changes its own metadata key and nothing else.
+# caller names (`kind`: hold, unhold, fold) with its own evidence and
+# signal; none when nothing changed. A reopen keeps its own event beside
+# the update, which leaves out what the reopen records. A write under
+# `quiet` records none: QUIET names the refreshes that are not work on the
+# item, and such a write changes its own metadata key and nothing else.
+#
+# A close is closure.settle's decision, and its row change comes in by
+# write_close (below), patch's sibling: the same transaction, lock and
+# status hook, and the `close` event as the write's one event.
 PATCH_STEPS = {
     "hold": "a status, a snooze date or a follow-up date set on the row is a new decision on "
             "it: the owner's hold ends for good",
@@ -1310,8 +1316,10 @@ QUIET = {
     "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
 }
 QUIET_META = frozenset(QUIET)
-# The transitions patch records in place of an `update` for its caller.
-PATCH_KINDS = ("update", "hold", "unhold")
+# The transitions patch records in place of an `update` for its caller
+# (a fold: a repeat's newer date handed to the row it repeats,
+# closure.fold_duplicate).
+PATCH_KINDS = ("update", "hold", "unhold", "fold")
 # The columns a write may change (updated_at moves with `touch`).
 PATCH_COLUMNS = frozenset(CORE_COLUMNS - {"id", "metadata", "created_at", "updated_at"})
 # What a renew's own event records (closure.note_renew): its update event
@@ -1329,11 +1337,53 @@ DROP = _Drop()
 
 
 def status_changed(db, entry_id: str, old: str, new: str) -> None:
-    """Called by patch once for each write that changes a row's status, in
-    the write's transaction. The seam for sub-items: a child row (one level
-    under a parent, by parent_id) will roll its state up to its parent
-    here. No behaviour yet."""
+    """Called once for each write that changes a row's status (patch, and
+    write_close for every close), in the write's transaction. The seam for
+    sub-items: a part (one level under an item, by parent_id) will roll its
+    state up to its item here. No behaviour yet."""
     return None
+
+
+def _apply(db, entry_id: str, before, sets: dict):
+    """Write `sets` to the row (read as `before` under the write lock) and
+    call status_changed when its status moved. The row after the write."""
+    if not sets:
+        return before
+    db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
+               (*sets.values(), entry_id))
+    after = _sql_row(db, entry_id)
+    old, new = dict(before).get("status"), dict(after).get("status")
+    if new != old:
+        status_changed(db, entry_id, old, new)
+    return after
+
+
+def _one_write(db, write, *, own: bool) -> dict:
+    """Run `write()` (it returns a dict with "changed") as one write: under
+    the write lock (BEGIN IMMEDIATE when no transaction is open, else in the
+    caller's) and a savepoint that a failure rolls back. A write that
+    changed nothing gives back a lock it took at once; one this call began
+    is committed when the connection is its own or in autocommit mode, and
+    is otherwise the caller's to commit."""
+    begun = False
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+        begun = True
+    db.execute("SAVEPOINT ledger_patch")
+    try:
+        out = write()
+    except BaseException:
+        db.execute("ROLLBACK TO ledger_patch")
+        db.execute("RELEASE ledger_patch")
+        if begun:
+            db.rollback()
+        raise
+    db.execute("RELEASE ledger_patch")
+    if begun and not out["changed"]:
+        db.rollback()       # nothing written: the write lock goes back at once
+    elif own or (begun and _autocommits(db)):
+        db.commit()
+    return out
 
 
 def _closure_mod():
@@ -1374,8 +1424,8 @@ def _autocommits(db) -> bool:
 def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, surface: str = "",
           verb: str = "patch", what: str = "", note: str = "", kind: str = "update",
           evidence=None, quiet: str = "", skip: dict | None = None, touch: bool = True,
-          renew: str = "", reopen_actor: str = "", conn: sqlite3.Connection | None = None,
-          db_path: Path | None = None) -> dict:
+          renew: str = "", reopen_actor: str = "", signal: str = "",
+          conn: sqlite3.Connection | None = None, db_path: Path | None = None) -> dict:
     """Change one existing row: `fields` (PATCH_COLUMNS) and `meta`
     (metadata keys merged into the row's; DROP removes one). A value may be
     a function of the current one (None for a key the row lacks; DROP
@@ -1385,8 +1435,9 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
 
     `actor` is the event's (owner, lane:<name>, detector:<name>,
     code:<name>); `surface`, `verb`, `what` and `note` go in it. `kind`
-    names a transition (hold, unhold) recorded with `evidence` in place of
-    the update event. `quiet` names a refresh (QUIET) that records none.
+    names a transition (hold, unhold, fold) recorded with `evidence` and
+    `signal` in place of the update event. `quiet` names a refresh (QUIET)
+    that records none.
     `skip` maps a PATCH_STEPS name to why this caller leaves it out.
     `renew` is the time of the new message a closed row opens again on
     (intake's renew, closure.note_renew); `reopen_actor` is the reopen's
@@ -1414,36 +1465,19 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
                              f"`reject --user-said` write it")
     own = conn is None
     db = _patch_db(db_path) if own else conn
-    begun = False
     try:
-        if not db.in_transaction:
-            db.execute("BEGIN IMMEDIATE")
-            begun = True
-        db.execute("SAVEPOINT ledger_patch")
-        try:
-            out = _patch_row(db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb,
-                             what=what, note=note, kind=kind, evidence=evidence, quiet=quiet,
-                             skip=skip, touch=touch, renew=renew, reopen_actor=reopen_actor)
-        except BaseException:
-            db.execute("ROLLBACK TO ledger_patch")
-            db.execute("RELEASE ledger_patch")
-            if begun:
-                db.rollback()
-            raise
-        db.execute("RELEASE ledger_patch")
-        if begun and not out["changed"]:
-            db.rollback()       # nothing written: the write lock goes back at once
-        elif own or (begun and _autocommits(db)):
-            db.commit()
+        return _one_write(db, lambda: _patch_row(
+            db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb, what=what,
+            note=note, kind=kind, evidence=evidence, quiet=quiet, skip=skip, touch=touch,
+            renew=renew, reopen_actor=reopen_actor, signal=signal), own=own)
     finally:
         if own:
             db.close()
-    return out
 
 
 def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: str, verb: str,
                what: str, note: str, kind: str, evidence, quiet: str, skip: dict, touch: bool,
-               renew: str, reopen_actor: str) -> dict:
+               renew: str, reopen_actor: str, signal: str) -> dict:
     """patch's read, checks and write, in its transaction."""
     closure = _closure_mod()
     row = _sql_row(db, entry_id)
@@ -1527,12 +1561,7 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
     sets = {col: val for col, val in new.items() if col == "updated_at" or val != cur.get(col)}
     if m != prior:
         sets["metadata"] = json.dumps(m, sort_keys=True, default=str)
-    if sets:
-        db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
-                   (*sets.values(), entry_id))
-    after = _sql_row(db, entry_id) if sets else row
-    if dict(after).get("status") != cur.get("status"):
-        status_changed(db, entry_id, cur.get("status"), dict(after).get("status"))
+    after = _apply(db, entry_id, row, sets)
     event = False
     if sets and not quiet:
         if kind == "update":
@@ -1540,9 +1569,51 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
                                   surface=surface, what=what, verb=verb, note=note,
                                   skip=(RENEW_FIELDS if renew else REOPEN_FIELDS) if reopening else ())
         else:
-            event = closure.record_event(db, entry_id, kind, actor=actor, evidence=evidence, note=note)
+            event = closure.record_event(db, entry_id, kind, signal=signal, actor=actor,
+                                         evidence=evidence, note=note)
     return {"found": True, "id": entry_id, "changed": bool(sets), "before": row, "after": after,
             "reopened": reopening, "event": event}
+
+
+# ── write_close: the row change of a close settle decided ──────────────
+# closure.settle decides a close (closure._close_row for the row,
+# _sweep_siblings for the detector rows the same evidence answers); this is
+# its write, and nothing else calls it. patch refuses a close of an open
+# row, so a close never comes in by a field write. The same door as patch
+# (_one_write: the write lock, a savepoint, the caller's transaction) and
+# the same status hook; the `close` event, in the shape every reader of
+# closes knows (the hill climb, closure_labels, owner_decisions, the item
+# context, the work record, closure.report), is the write's one event.
+
+def write_close(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
+                actor: str, evidence=None) -> dict:
+    """Close one row as closure decided, in `db`'s transaction: status
+    completed, closed_at and updated_at `at`, the closing note as the last
+    action, and the metadata `meta(current)` returns (`meta` is called on
+    the row's metadata as read under the write lock). Records the `close`
+    event (tier, signal, actor, evidence, note, at) and calls
+    status_changed when the status moves. Commits only what it began on a
+    connection in autocommit mode; otherwise the caller commits. Returns
+    {"found", "id", "changed", "before", "after", "event"}."""
+    return _one_write(db, lambda: _write_close_row(
+        db, entry_id, meta=meta, note=note, at=at, signal=signal, tier=tier, actor=actor,
+        evidence=evidence), own=False)
+
+
+def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
+                     actor: str, evidence) -> dict:
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return {"found": False, "id": entry_id, "changed": False, "before": None, "after": None,
+                "event": False}
+    m = meta(_meta_of(row))
+    sets = {"status": DONE_STATUS, "closed_at": at, "last_action": note, "updated_at": at,
+            "metadata": json.dumps(m, sort_keys=True, default=str)}
+    after = _apply(db, entry_id, row, sets)
+    event = _closure_mod().record_event(db, entry_id, "close", tier=tier, signal=signal,
+                                        actor=actor, evidence=evidence, note=note, ts=at)
+    return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
+            "event": event}
 
 
 def cmd_add(args) -> int:
@@ -2284,11 +2355,9 @@ def cmd_promoted(args) -> int:
         done = []
         for rid in args.noted:
             row = db.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
-            if row is None or not closure.mark_noted(db, rid):
+            if row is None or not closure.mark_noted(db, rid, actor=getattr(args, "actor", ""),
+                                                     surface=getattr(args, "surface", "")):
                 continue
-            record_change(db, rid, "update", before=row, after=_read_row(db, rid),
-                          actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
-                          verb="noted")
             arch = _archive_after_close(db, row, [rid], skip=False)
             db.commit()
             done.append({"id": rid, **arch})
@@ -2482,13 +2551,8 @@ def cmd_proposals(args) -> int:
         return 1
     db = _get_db()
     if getattr(args, "mark_carded", None):
-        before = {rid: _read_row(db, rid) for rid in args.mark_carded}
-        closure.mark_carded(db, args.mark_carded)
-        for rid, row in before.items():
-            if row is not None:
-                record_change(db, rid, "update", before=row, after=_read_row(db, rid),
-                              actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
-                              verb="carded")
+        closure.mark_carded(db, args.mark_carded, actor=getattr(args, "actor", ""),
+                            surface=getattr(args, "surface", ""))
         db.commit()
     rows = closure.pending_proposals(db)
     db.close()

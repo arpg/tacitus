@@ -3734,10 +3734,18 @@ unless the caller leaves one out by name, with its reason (`skip`): the
 date sweeps and intake's reopen keep a hold, `normalize` keeps a hold and
 `closed_at`, the appending writers and the owner-side setters keep no
 closing line, and the letter migration's reopen demotes no signal.
-`ledger.status_changed` is called once for each write that changes a
-row's status: the seam where a sub-item's state will roll up to its
-parent. `closure.py`'s own close, propose, fold, claim and card writes are
-the close decision and stay there.
+A close is `closure.settle`'s decision, and its row change comes in by
+`ledger.write_close`, `patch`'s sibling on the same lock and transaction:
+the row, its detector siblings the same evidence answers, each with its
+`close` event as the write's one event, in the shape every reader of
+closes knows. The fold that hands a repeat's newer date to the row it
+repeats, and the bot's card and note stamps, are `patch` writes with
+their own events (`fold`, `update`). `ledger.status_changed` is called
+exactly once for each write that changes a row's status, on every path
+(the closes included): the seam where a part's state will roll up to its
+item. Only the close policy's own state (a proposal, a claim, a reject's
+vetoes) is still written by `closure.py` itself, and it never changes a
+status.
 
 A row says what finishes it when it is written: `ledger.py add
 --closes-on reply|submission|event|manual|lapse`. That is how a task whose
