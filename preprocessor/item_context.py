@@ -95,6 +95,12 @@ five minutes).
   copy_fallback a lane read a copied decision on a row the item does not
                 cover from that row's own events (attach_words, any lane)
 
+The thread-state lane (a section of its own, below the shadow): the web
+chat's thread-state call reads what a conversation is about here
+(for_conversations: the items it names, their keep level, his word, the
+view of each part for a hosted reader), and its shadow writes the codes
+in THREAD_STATE_CODES (state_codes, log_codes).
+
     item_context.py audit-copies [--json]   copies on open rows against the live read
     item_context.py report [--days 7] [--json]   the shadow's counts by lane and code
     item_context.py show --key K --purpose P --reader R [--json]
@@ -1362,9 +1368,10 @@ def shadow(cands: dict, *, now: datetime | None = None, path: Path | None = None
 
 def thread_state_shadow(rows: list[dict], *, now: datetime | None = None, path: Path | None = None,
                         conn=None, snap=None) -> list[dict]:
-    """What the web chat's thread-state call is given about items (lane
+    """What the web chat's thread-state rules read about items (lane
     `thread_state`: web_thread_state.ledger_rows, each linked row's type,
-    status, deadline and last action) against owner_word on each item the
+    status, deadline and last action; the model's call reads his word
+    through for_conversations besides) against owner_word on each item the
     rows belong to. It never carries his quote or the no-reply mark: an
     item with his word whose rows show no closed row of that word is
     `copy_missing`; one that shows only such a row's last action (its
@@ -1397,6 +1404,285 @@ def thread_state_shadow(rows: list[dict], *, now: datetime | None = None, path: 
         found.append(_line("thread_state", "differs" if traced else "copy_missing", key, now,
                            "provenance" if traced else ""))
     return _append(found, path, found[0]["day"]) if found else []
+
+
+# ── the thread-state lane: what a conversation is about ──────────────
+# The web chat's thread-state call (web_thread_state.about) reads here
+# what each conversation is about: the items it names, their keep level,
+# the owner's word on them and their state, and each part's view for a
+# hosted reader. A section of its own: the item packs above stay as they
+# are, and view() is not changed.
+
+# The codes the thread-state lane writes to the shadow, beside copy_missing
+# and differs:
+#   done_open           the conversation says done; an item it names is open
+#                       and needs him (its state needs_you or confirm, and
+#                       no word of his that no reply is needed covers it)
+#   held_needs_you      the conversation says needs you; an item it names is
+#                       held (his Not done)
+#   no_reply_needs_you  the conversation says needs you; his word that no
+#                       reply is needed covers every item it names
+#   kept_off            a conversation the hosted model may not read, counted
+#                       on either route (`what`: linked, it names a kept
+#                       item; unlinked, it names none and the install keeps
+#                       mail on its own machine)
+#   kept_code           such a conversation, set by code: no local model
+#                       answered
+THREAD_STATE_CODES = ("done_open", "held_needs_you", "no_reply_needs_you", "kept_off", "kept_code")
+# A row's fields the thread-state call reads.
+STATE_ROW_FIELDS = ("type", "status", "deadline", "last_action")
+
+
+def conversation_part() -> Part:
+    """A web chat conversation's own messages as the thread-state call
+    takes them. They mix the owner's words with Tacitus's, and a turn he
+    started may have restated his mail in full, so the part needs the
+    whole of the level of what the conversation is about (keep `full`,
+    provenance `assistant`): a hosted reader gets it only at `full`."""
+    return make_part("conversation", "webchat", {}, keep="full", provenance="assistant")
+
+
+def card_part() -> Part:
+    """A card's title as the thread-state call reads it: Tacitus's words,
+    which may name the mail it is about."""
+    return make_part("work", "drafts", {}, keep="summary", provenance="assistant")
+
+
+def _refuse_records(_item):
+    raise RuntimeError("the keep records could not be read")
+
+
+def _keep_records(records):
+    """keep_gate.levels' `records`: the given ones; None reads the owner's
+    once for the batch, and when they cannot be read every item from mail
+    reads `local` (each check raises, and levels fails closed)."""
+    if records is not None:
+        return records
+    try:
+        return _keep._records()
+    except Exception:
+        return _refuse_records
+
+
+def _resolve_store_key(key: str, snap) -> str:
+    """An item_threads key (`row:<id>`, `case:<id>`, or a bare
+    conversation id) as a registry key."""
+    kind, _, value = str(key or "").partition(":")
+    if kind == "row" and value:
+        return _reg.resolve("row", value, snap)
+    if kind == "case" and value:
+        return _reg.resolve("case", value, snap)
+    return _reg.resolve("conversation", str(key or ""), snap)
+
+
+def _item_facts(keys, *, snap, conn, records=None, levels: bool = True) -> dict[str, dict]:
+    """{key: {"level", "state", "held", "covered", "rows", "convs", "words",
+    "member"}} for each item key, in one registry pass and one ledger read:
+    its keep level (strictest of its rows, failing closed; '' without
+    `levels`), its state (item_registry.state; done when every row is
+    closed, '' when it has none), whether he holds it, whether his word
+    that no reply is needed covers it (no open row but the reply he said
+    needs none), and his standing word."""
+    keys = sorted({k for k in keys if k})
+    if not keys:
+        return {}
+    mem, rows, events = _read(keys, as_of="", snap=snap, conn=conn)
+    built = {it.key: it for it in _reg.build(snap)}
+    recs = _keep_records(records) if levels else None
+    out: dict[str, dict] = {}
+    for key in keys:
+        ids, convs = mem.get(key, (set(), set()))
+        member = {rid: r for rid, r in rows.items() if _led.is_core_row(r)
+                  and (rid in ids or (r.get("conversation_id") or "") in convs)}
+        evs = sorted((e for rid in member for e in events.get(rid) or ()), key=lambda e: e["seq"])
+        words = _words(evs, member)
+        item = built.get(key)
+        state = _reg.state(item, snap.today) if item is not None else ("done" if member else "")
+        open_rows = [_merged(r) for r in member.values()
+                     if str(r.get("status") or "") not in _reg.CLOSED_STATUSES]
+        covered = any(d["no_reply"] for d in words) and all(_led.closes_on_reply(r) for r in open_rows)
+        out[key] = {"level": _level(list(member.values()), key, recs) if levels else "",
+                    "state": state, "held": state == "held", "covered": covered,
+                    "rows": sorted(member), "convs": sorted(convs), "words": words, "member": member}
+    return out
+
+
+def _link_keys(link: dict, snap) -> tuple[dict, set, dict]:
+    """(row id -> its item key, the item keys the conversation names, card
+    message id -> the item keys the card names) for one conversation."""
+    by_row: dict[str, str] = {}
+    for r in link.get("rows") or ():
+        if isinstance(r, dict) and r.get("id"):
+            by_row[str(r["id"])] = _reg.resolve("view", {"ledger_id": str(r["id"]),
+                                                         "conversation_id": str(r.get("conversation_id") or "")},
+                                                snap)
+    named = {k for k in by_row.values() if k}
+    named |= {_reg.resolve("conversation", str(c), snap) for c in link.get("convs") or () if c}
+    named |= {_resolve_store_key(k, snap) for k in link.get("keys") or () if k}
+    named.discard("")
+    cards: dict[str, set] = {}
+    for mid, ck in (link.get("cards") or {}).items():
+        found = {_reg.resolve("row", str(i), snap) for i in (ck or {}).get("ids") or () if i}
+        found |= {_reg.resolve("conversation", str(c), snap) for c in (ck or {}).get("convs") or () if c}
+        cards[str(mid)] = found - {""}
+    return by_row, named, cards
+
+
+def _row_line(level: str, member: dict, others=()) -> str:
+    """The fixed line for a kept row (keep_gate.kept_line): its thread's
+    date (from its own thread record, else one of its item's), and at
+    `facts` its sender and subject."""
+    m = _merged(member) if member else {}
+    brief = next((b for b in (m.get("thread_brief"), *(_meta(o).get("thread_brief") for o in others))
+                  if isinstance(b, dict) and b), {})
+    who = " ".join(f"{m.get('from_name') or ''} <{m.get('from_email') or ''}>".split()) \
+        if m.get("from_email") else ""
+    return _keep.kept_line(level, day=str(brief.get("last_inbound") or "")[:10], who=who,
+                           subject=str(brief.get("subject") or ""))
+
+
+def for_conversations(links: list[dict], *, unknown: str = "full", conn=None, snap=None,
+                      records=None) -> list[dict]:
+    """What each web chat conversation is about, for the thread-state call
+    (purpose `thread_state`, a lane that runs on its own: never a turn the
+    owner started). `links[i]`: {"rows": the linked rows as
+    web_thread_state.ledger_rows gives them, "convs": the conversation ids
+    it names, "keys": the item_threads keys of the thread, "cards": {card
+    message id: {"ids", "convs"} its card names}}. One answer each:
+
+      named     whether it names any item (a row, a mail conversation, a
+                thread opened for one, a card's item)
+      level     the strictest keep level of every item it and its cards
+                name (keep_gate, failing closed); `unknown` when it names
+                none (the caller's choice: `local` on an install that keeps
+                mail on its own machine)
+      messages  the view of its own messages for a hosted reader
+                (conversation_part): `full` only at level full
+      stands    `no_reply` when his word that no reply is needed covers
+                every item it names, `hold` when every one is covered or
+                held and one is held, else ''
+      items     {key: {"level", "state", "held", "covered", "rows", "conv"}}
+      rows      {row id: {"key", "view", "data", "line"}}: each linked
+                row's type, status, deadline and last action at its item's
+                view for a hosted reader; `line` the fixed line at `fixed
+                line`
+      words     {key: {"view", "data", "full"}}: his standing word on each
+                item, as a hosted reader may have it, and whole
+      cards     {message id: {"level", "view"}}: a card's title at its own
+                items' level
+
+    Raises when the ledger cannot be read; the caller keeps the
+    conversation off the hosted model then."""
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keyed = [_link_keys(link, snap) for link in links]
+        every = set()
+        for by_row, named, cards in keyed:
+            every |= named | set(by_row.values())
+            for ks in cards.values():
+                every |= ks
+        facts = _item_facts(every, snap=snap, conn=conn, records=records)
+    finally:
+        if own:
+            conn.close()
+    talk, card = conversation_part(), card_part()
+    out = []
+    for link, (by_row, named, cards) in zip(links, keyed):
+        mine = named | set(by_row.values())
+        mine.discard("")
+        with_cards = set(mine)
+        for ks in cards.values():
+            with_cards |= ks
+        levels = [facts[k]["level"] for k in with_cards if k in facts]
+        level = _keep.stricter(*levels) if levels else (unknown if unknown in _pr.LEVELS else "local")
+        rows = {}
+        for r in link.get("rows") or ():
+            rid = str((r or {}).get("id") or "")
+            key = by_row.get(rid, "")
+            f = facts.get(key) or {}
+            lv = f.get("level") or level
+            part = make_part("row", "ledger", {k: r.get(k) for k in STATE_ROW_FIELDS if r.get(k)},
+                             keep="summary", provenance="assistant")
+            v = view(part, lv, "hosted", "thread_state")
+            members = f.get("member") or {}
+            rows[rid] = {"key": key, "view": v, "data": apply_view(part, v) or {},
+                         "line": _row_line(lv, members.get(rid) or {}, members.values())
+                         if v == "fixed line" else ""}
+        words = {}
+        for key in sorted(mine):
+            ws = (facts.get(key) or {}).get("words") or []
+            if ws:
+                part = _word_part(ws)
+                v = view(part, facts[key]["level"], "hosted", "thread_state")
+                words[key] = {"view": v, "data": apply_view(part, v) or [], "full": list(ws)}
+        items = {k: {"level": facts[k]["level"], "state": facts[k]["state"], "held": facts[k]["held"],
+                     "covered": facts[k]["covered"], "rows": facts[k]["rows"],
+                     "conv": (facts[k]["convs"] or [""])[0]} for k in sorted(mine) if k in facts}
+        stands = ""
+        if items and all(i["covered"] or i["held"] for i in items.values()):
+            stands = "hold" if any(i["held"] for i in items.values()) else "no_reply"
+        card_views = {}
+        for mid, ks in cards.items():
+            lvs = [facts[k]["level"] for k in ks if k in facts]
+            lv = _keep.stricter(*lvs) if lvs else "full"
+            card_views[mid] = {"level": lv, "view": view(card, lv, "hosted", "thread_state")}
+        out.append({"named": bool(with_cards), "level": level,
+                    "messages": view(talk, level, "hosted", "thread_state"), "stands": stands,
+                    "items": items, "rows": rows, "words": words, "cards": card_views})
+    return out
+
+
+def state_codes(threads: list[dict], *, conn=None, snap=None) -> list[tuple[str, str, str]]:
+    """(code, item key, `by`) for each conversation whose state and the
+    state of an item it names disagree in a way code can see (done_open,
+    held_needs_you, no_reply_needs_you). `threads`: {"state", "by",
+    "ledger" (its linked rows), "convs", "keys" (item_threads keys)}. Which
+    one wins on screen is not changed here."""
+    want = [t for t in threads if isinstance(t, dict) and t.get("state") in ("done", "needs_you")
+            and (t.get("ledger") or t.get("convs") or t.get("keys"))]
+    if not want:
+        return []
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        named = []
+        for t in want:
+            by_row, keys, _cards = _link_keys({"rows": t.get("ledger"), "convs": t.get("convs"),
+                                               "keys": t.get("keys")}, snap)
+            named.append(sorted((keys | set(by_row.values())) - {""}))
+        facts = _item_facts({k for ks in named for k in ks}, snap=snap, conn=conn, levels=False)
+    finally:
+        if own:
+            conn.close()
+    found: list[tuple[str, str, str]] = []
+    for t, keys in zip(want, named):
+        items = [(k, facts[k]) for k in keys if k in facts]
+        by = str(t.get("by") or "")
+        if t["state"] == "done":
+            found += [("done_open", k, by) for k, f in items
+                      if f["state"] in ("needs_you", "confirm") and not f["covered"]]
+            continue
+        held = [k for k, f in items if f["held"]]
+        found += [("held_needs_you", k, by) for k in held]
+        if items and not held and all(f["covered"] for _k, f in items):
+            found += [("no_reply_needs_you", k, by) for k, _f in items]
+    return found
+
+
+def log_codes(found, *, lane: str = "thread_state", now: datetime | None = None,
+              path: Path | None = None) -> list[dict]:
+    """Append (code, key, what) lines to the shadow, codes and hashed keys
+    only, once per lane, code and key a day; the lines written. Nothing
+    in a process that is not the owner's."""
+    path = path if path is not None else shadow_path()
+    if path is None or not found:
+        return []
+    now = now or datetime.now(timezone.utc)
+    lines = [_line(lane, code, key, now, what) for code, key, what in found if key]
+    return _append(lines, path, lines[0]["day"]) if lines else []
 
 
 def _today() -> date:

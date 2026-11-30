@@ -81,16 +81,35 @@ post, a card's own conversation or one with a live card, at most
 hours hold. The rules and the model never read a nudge (its id is in
 the store's `nudges` table), so it changes no state.
 
+What a conversation is about. A host may give `about(ctxs, reader)`: for
+each thread a model step reads, what the conversation is about, as that
+reader (`local` or `hosted`) may have it (ITEM_KEYS): whether its messages
+may go to the hosted model at all (`hosted`), its linked rows as the
+reader may see them, the owner's own word on its items (`words`), the
+kept form of a card's title (`titles`), the word that stands on every
+item it names (`stands`) and the host's own record of the call (`work`).
+A conversation the host keeps off the hosted model is read by the
+owner's own model (`kept`, whatever the route) or, when none answers, by
+code (code_state: his word, the linked rows, Tacitus's last question).
+Whichever model answers, code admits the answer (admit): a needs_you
+against the word that stands becomes that word's state. With no host
+`about` every conversation goes as it did before. `work(descriptors)` is
+the host's record frame around each call. The keep decision is the
+host's: this module has none of its own.
+
 Observer. A host may set `observer` on the engine: it hears each owner
 tap (`owner_tap`, from the web front end's override route, on a thread of
-its own) and each model answer (with `via`, local or hosted), with the
-thread as the rules read it, so the host can keep them as labelled
-examples and act on a tap (the EA's web_thread_state: closure labels and
-the ledger write-back). A failing observer is logged and changes no
-state.
+its own), each model answer (with `via`, local or hosted, and `admitted`,
+the word code held it to), each state code set for a kept conversation
+(`code`) and, once a tick, the state of every thread the tick read
+(`states`), with the thread as the rules read it, so the host can keep
+them as labelled examples and act on a tap (the EA's web_thread_state:
+closure labels and the ledger write-back). A failing observer is logged
+and changes no state.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -729,6 +748,15 @@ BATCH_HEAD = "=== conversation {ref} ==="
 
 PROMPT_MESSAGES = 30
 PROMPT_TEXT_CHARS = 500
+# The owner's own word on the items, as the host words it: one line each,
+# under this head, at most WORD_CAP lines of WORD_CHARS.
+WORDS_HEAD = ("The owner's own word on these items, newest first. It stands until he reopens "
+              "the item:")
+WORD_CAP = 5
+WORD_CHARS = 400
+# A card the host names in its kept form: its outcome in one word.
+KEPT_OUTCOMES = {"acted": "handled", "failed": "failed", "expired": "expired",
+                 "busy": "under way"}
 PROMPT_CHARS = 9000
 REASON_CHARS = 200
 # The JSON schema of the answer, for a model server that constrains output.
@@ -749,14 +777,25 @@ def _when(ts: Any) -> str:
         return "?"
 
 
-def _line(m: dict, now: float) -> str:
+def _kept_title(m: dict, titles: dict | None) -> str:
+    """The title the host gives a card in its kept form (the host's
+    `titles`, by message id), or ''."""
+    if not titles:
+        return ""
+    return plain(titles.get(str(m.get("id") or "")), 120)
+
+
+def _line(m: dict, now: float, titles: dict | None = None) -> str:
     who = "owner" if m.get("author") == "owner" else "bot"
     head = f"[{who}, {_when(m.get('posted_at'))}]"
     kind = m.get("kind")
+    kept = _kept_title(m, titles) if kind in ("card", "status") else ""
     if kind == "card":
         state = "waiting for a button" if _live(m, now) else "no live buttons"
-        return f'{head} card "{_card_title(m)}": {state}'
+        return f'{head} card "{kept or _card_title(m)}": {state}'
     if kind == "status":
+        if kept:
+            return f'{head} card "{kept}": {KEPT_OUTCOMES.get(outcome(m.get("text")), "handled")}'
         title = plain(_card(m).get("title"), 80)
         name = f'card "{title}"' if title else "card"
         return f"{head} {name}: {plain(m.get('text'), 160)}"
@@ -769,14 +808,17 @@ def _line(m: dict, now: float) -> str:
     return f"{head} {text}"
 
 
-def _linked_line(c: dict, now: float) -> tuple[float, str] | None:
+def _linked_line(c: dict, now: float, titles: dict | None = None) -> tuple[float, str] | None:
     """A card the conversation links to as one prompt line in the shape of a card in the thread, with the time it
     last changed: `card "Title" in Action requests:` and its outcome (its
     status line, `failed`, `expired`, or waiting for a button). None for a
-    link to no card (a card the store does not hold)."""
+    link to no card (a card the store does not hold). A card the host
+    names in its kept form shows that title, and its outcome in one word,
+    never its status line's words."""
     if c.get("kind") not in ("card", "status") or not isinstance(c.get("card"), dict):
         return None
-    title = plain(_card(c).get("title") or (c.get("text") if c.get("kind") == "card" else ""), 80)
+    kept = _kept_title(c, titles)
+    title = kept or plain(_card(c).get("title") or (c.get("text") if c.get("kind") == "card" else ""), 80)
     name = f'card "{title}" in {LINKED_PLACE}' if title else f"card in {LINKED_PLACE}"
     if c.get("kind") == "card":
         what = ("waiting for a button" if _live(c, now)
@@ -784,19 +826,22 @@ def _linked_line(c: dict, now: float) -> tuple[float, str] | None:
                 else "no live buttons")
     elif outcome(c.get("text")) == "failed":
         what = "failed"
+    elif kept:
+        what = KEPT_OUTCOMES.get(outcome(c.get("text")), "handled")
     else:
         what = plain(c.get("text"), 160) or "handled"
     at = _changed_at(c)
     return at, f"[bot, {_when(at)}] {name}: {what}"
 
 
-def _message_lines(messages: list[dict], now: float, linked: list[dict] | None = None) -> str:
+def _message_lines(messages: list[dict], now: float, linked: list[dict] | None = None,
+                   titles: dict | None = None) -> str:
     """The thread's lines for a prompt, with one line for each card the
     conversation links to in another thread, placed by the time it last
     changed: the first message stays; past the caps the oldest of the
     rest go, and a line says how many."""
-    lines = [_line(m, now) for m in messages]
-    extra = sorted((got for got in (_linked_line(c, now) for c in linked or [])
+    lines = [_line(m, now, titles) for m in messages]
+    extra = sorted((got for got in (_linked_line(c, now, titles) for c in linked or [])
                     if got is not None), key=lambda got: got[0])
     if extra and lines:
         merged, j = lines[:1], 1
@@ -814,21 +859,28 @@ def _message_lines(messages: list[dict], now: float, linked: list[dict] | None =
                      + rest)
 
 
-def _ledger_text(ledger: list[dict] | None) -> str:
+def _ledger_text(ledger: list[dict] | None, words: list[str] | None = None) -> str:
     """The linked ledger rows for a prompt ("" with none): type, status,
-    deadline and last action."""
-    if not ledger:
-        return ""
+    deadline and last action, and a row's fixed line where the host gives
+    one in place of its words (`line`). Then the owner's own word on the
+    items, one line each, as the host words it (`words`); none, and the
+    text is what it was before the host gave words."""
     items = []
-    for r in ledger[:5]:
+    for r in (ledger or [])[:5]:
         item = f"type {r.get('type') or '?'}, status {r.get('status') or '?'}"
         if r.get("deadline"):
             item += f", deadline {str(r['deadline'])[:40]}"
         if r.get("last_action"):
             item += f", last action: {' '.join(str(r['last_action']).split())[:200]}"
+        if r.get("line"):
+            item += f"; {' '.join(str(r['line']).split())[:200]}"
         items.append(item)
-    return "\nThe conversation is linked to items on the owner's task list:\n" + \
-        "\n".join(f"- {i}" for i in items)
+    out = ("\nThe conversation is linked to items on the owner's task list:\n"
+           + "\n".join(f"- {i}" for i in items)) if items else ""
+    said = [" ".join(str(w).split())[:WORD_CHARS] for w in (words or [])[:WORD_CAP] if str(w).strip()]
+    if said:
+        out += f"\n{WORDS_HEAD}\n" + "\n".join(f"- {w}" for w in said)
+    return out
 
 
 def _channel_words(channel: dict | None) -> tuple[str, str]:
@@ -842,31 +894,35 @@ def _today(now: float) -> str:
 
 def judge_prompt(messages: list[dict], *, channel: dict | None = None,
                  ledger: list[dict] | None = None, now: float | None = None,
-                 linked: list[dict] | None = None) -> str:
+                 linked: list[dict] | None = None, words: list[str] | None = None,
+                 titles: dict | None = None) -> str:
     """The model's prompt: the thread's messages (author, time, text, and a
     card's title and outcome, never its body or fields), one line for each
     card the conversation links to in Action requests (its title and
     outcome, as a card in the thread shows), the channel's kind and name,
-    the linked ledger rows' type, status, deadline and last action, and
-    today's date. The first message stays; past the caps the oldest of
-    the rest go."""
+    the linked ledger rows' type, status, deadline and last action, the
+    owner's own word on its items (`words`, from the host) and today's
+    date. The first message stays; past the caps the oldest of the rest
+    go."""
     now = time.time() if now is None else float(now)
     name, kind = _channel_words(channel)
-    return PROMPT.format(today=_today(now), name=name, kind=kind, ledger=_ledger_text(ledger),
-                         messages=_message_lines(messages, now, linked))
+    return PROMPT.format(today=_today(now), name=name, kind=kind, ledger=_ledger_text(ledger, words),
+                         messages=_message_lines(messages, now, linked, titles))
 
 
 def batch_part(ref: str, messages: list[dict], *, channel: dict | None = None,
                ledger: list[dict] | None = None, now: float | None = None,
-               linked: list[dict] | None = None) -> str:
+               linked: list[dict] | None = None, words: list[str] | None = None,
+               titles: dict | None = None) -> str:
     """One conversation's part of the hosted prompt: its ref line, its
     channel and linked rows, and its messages with its linked cards, as
     judge_prompt gives them. A message line always opens with its author,
-    so no message can start a ref line of its own."""
+    and a word of the owner's with a dash, so no message can start a ref
+    line of its own."""
     now = time.time() if now is None else float(now)
     name, kind = _channel_words(channel)
     return (f"{BATCH_HEAD.format(ref=ref)}\nThe channel is \"{name}\" (kind: {kind})."
-            f"{_ledger_text(ledger)}\n\n{_message_lines(messages, now, linked)}")
+            f"{_ledger_text(ledger, words)}\n\n{_message_lines(messages, now, linked, titles)}")
 
 
 def batch_prompt(parts: list[str], *, now: float | None = None) -> str:
@@ -965,6 +1021,67 @@ def model_verdict(answer: dict | None, prev: dict | None) -> tuple[str, str, str
     return answer["state"], "model", answer["reason"]
 
 
+# ── what the conversation is about: the host's item info ──────────────
+
+# The keys of the host's item info for one conversation (about()); each
+# may be absent: whether its messages may go to the hosted model, its rows
+# as the reader may see them, the owner's word, the kept form of card
+# titles, the word that stands on every item it names, the host's record
+# of the call, and whether it names any item.
+ITEM_KEYS = ("hosted", "ledger", "words", "titles", "stands", "work", "named")
+# The owner's own word that stands on every item a conversation names, as
+# the host reads it (`stands`): no reply needed (and nothing open on the
+# item but the reply), or an item he set aside with Not done. The model
+# may set done, none, waiting or working then; its needs_you becomes the
+# word's state, with code's reason.
+WORD_STATES = {"no_reply": ("done", "You said this needs no reply."),
+               "hold": ("waiting", "You put this aside for now.")}
+# A conversation no model may read now (kept off the hosted model, and the
+# owner's own model does not answer): code's reasons.
+CODE_OPEN = "Something linked to this is still open."
+CODE_WAITS = "Something linked to this waits on someone else."
+CODE_ASKED = "Tacitus asked you something."
+CODE_STAYS = "Your own model could not read this, so the state stays as it was."
+
+
+def admit(answer: dict | None, item: dict | None) -> tuple[dict | None, str]:
+    """(the answer code admits, the word it held the answer to, or ''). The
+    model proposes, code admits: a needs_you that counts (MIN_CONFIDENCE
+    or more) on a conversation whose items all carry the owner's standing
+    word (`stands`: WORD_STATES) becomes that word's state and reason.
+    Every other answer goes as it came."""
+    stands = str((item or {}).get("stands") or "")
+    if answer is None or stands not in WORD_STATES or answer.get("state") != "needs_you" \
+            or float(answer.get("confidence") or 0) < MIN_CONFIDENCE:
+        return answer, ""
+    state, reason = WORD_STATES[stands]
+    return {"state": state, "reason": reason, "confidence": float(answer["confidence"])}, stands
+
+
+def code_state(ctx: dict, item: dict | None = None) -> tuple[str, str]:
+    """(state, reason) for a conversation no model may read now, in code:
+    the owner's word that stands on its items (WORD_STATES); else an open
+    linked row (waiting when every open one is of the waiting type, else
+    needs_you); else Tacitus's last message asks him something; else the
+    state it had (none when it had none)."""
+    stands = str((item or {}).get("stands") or "")
+    if stands in WORD_STATES:
+        return WORD_STATES[stands]
+    open_ = [r for r in ctx.get("ledger") or []
+             if str(r.get("status") or "") in ("open", "follow_up", "waiting")]
+    if open_:
+        if all(str(r.get("type") or "") == "waiting" or str(r.get("status")) == "waiting"
+               for r in open_):
+            return "waiting", CODE_WAITS
+        return "needs_you", CODE_OPEN
+    said = [m for m in ctx.get("messages") or []
+            if m.get("kind") in ("message", "file") and not _notice(m)]
+    if said and said[-1].get("author") != "owner" and asks(said[-1].get("text")):
+        return "needs_you", CODE_ASKED
+    prev = ctx.get("prev") or {}
+    return (prev["state"] if prev.get("state") in STATES else "none"), CODE_STAYS
+
+
 # ── the engine ────────────────────────────────────────────────────────
 
 Ledger = Callable[[list, list], list]
@@ -975,10 +1092,21 @@ Hosted = Callable[[str], "str | None"]
 # route(): one of ROUTES, read at each tick.
 Route = Callable[[], str]
 # observer(event, ctx, *, now, store, **info): event "owner" (info: row,
-# the state row the tap wrote, and before, the row it replaced) or "model"
-# (info: answer, the parsed answer or None, row, the row written, and via,
-# "local" or "hosted").
+# the state row the tap wrote, and before, the row it replaced), "model"
+# (info: answer, the parsed answer or None, row, the row written, via,
+# "local" or "hosted", admitted, the word code held a needs_you to or '',
+# and calls, what the host's record frame gave back), "code" (info: row,
+# the state code set for a kept conversation no model could read) or
+# "states" (ctx None; info: threads, one {"channel", "key", "state", "by",
+# "ledger", "ids", "convs"} for each thread the tick read, its state as
+# the tick left it before any model answered).
 Observer = Callable[..., None]
+# about(ctxs, reader): the host's item info (ITEM_KEYS) for each context,
+# as `reader` (local or hosted) may have it; None for none.
+About = Callable[[list, str], list]
+# work(descriptors): the host's record frame around one model call, a
+# context manager (the EA's item_work.about).
+Work = Callable[[list], Any]
 # Seconds between two log lines about the same failing hosted call.
 HOSTED_LOG_S = 3600.0
 
@@ -1001,7 +1129,11 @@ class ThreadStates:
     `nudge(channel, thread_key, text)` posts the bot's "Still need this?"
     line into the store alone and records it (a falsy answer: not posted);
     `quiet()` is True while the owner's quiet hours hold. With no nudge
-    nothing is posted."""
+    nothing is posted. `about(ctxs, reader)` says what each conversation
+    a model reads is about (ITEM_KEYS); `kept(prompt)` is the owner's own
+    model for a conversation `about` keeps off the hosted model (None:
+    code sets its state); `work(descriptors)` is the host's record frame
+    around a call. With no `about` every conversation goes as before."""
 
     def __init__(self, store: Callable[[], Any], *, ledger: Ledger | None = None,
                  model: Model | None = None, devices: Callable[[], Any] | None = None,
@@ -1011,7 +1143,9 @@ class ThreadStates:
                  poll_s: float = POLL_S, model_cap: int = MODEL_CAP, rule_cap: int = RULE_CAP,
                  clock: Callable[[], float] = time.time,
                  nudge: Callable[[str, str, str], Any] | None = None,
-                 quiet: Callable[[], bool] | None = None, nudge_cap: int = NUDGE_CAP) -> None:
+                 quiet: Callable[[], bool] | None = None, nudge_cap: int = NUDGE_CAP,
+                 about: About | None = None, kept: Model | None = None,
+                 work: Work | None = None) -> None:
         self._store = store
         self.ledger = ledger
         self.model = model
@@ -1041,6 +1175,16 @@ class ThreadStates:
         self.nudge_cap = int(nudge_cap)
         # The host's observer of owner taps and model answers (owner_tap).
         self.observer: Observer | None = None
+        # What each conversation is about (about), the owner's own model for
+        # a conversation kept off the hosted model (kept), and the host's
+        # record frame around a call (work).
+        self.about = about
+        self.kept = kept
+        self.work = work
+        # The owner's own model gave no answer this tick: a kept
+        # conversation goes to code until the next tick.
+        self._local_down = False
+        self._kept_calls = 0
 
     # running
 
@@ -1170,6 +1314,7 @@ class ThreadStates:
                      now=self.clock(), linked=ctx.get("linked"))
         if got is None:
             return "open"
+        ctx["decided"] = got
         self._store().set_thread_state(ctx["channel"], ctx["key"], *got, judged_seq=ctx["newest"])
         return "rule"
 
@@ -1187,39 +1332,121 @@ class ThreadStates:
         answered (the row is written), "unavailable" when no model could."""
         if self.model is None:
             return "unavailable"
-        prompt = judge_prompt(ctx["messages"], channel=ctx["channel_row"], ledger=ctx["ledger"],
-                              now=self.clock(), linked=ctx.get("linked"))
+        return self._ask_local(ctx, self.model)
+
+    def _ask_local(self, ctx: dict, call: Model) -> str:
+        """One thread to the owner's own model, which reads it whole (the
+        host's item info for the `local` reader: the rows as they are and
+        his word): "model" when it answered (the row is written),
+        "unavailable" when it did not."""
+        ctx["item"] = {**(ctx.get("item") or {}), **self._about([ctx], "local")[0]}
+        item = ctx["item"]
+        rows = item["ledger"] if isinstance(item.get("ledger"), list) else ctx["ledger"]
+        prompt = judge_prompt(ctx["messages"], channel=ctx["channel_row"], ledger=rows,
+                              now=self.clock(), linked=ctx.get("linked"), words=item.get("words"))
+        stack, frame = self._frame([ctx])
         try:
-            text = self.model(prompt)
+            with stack:
+                text = call(prompt)
         except Exception as e:
             log.warning("web chat: the thread-state model failed: %s", e)
             text = None
+        calls = list(frame.get("calls") or []) if isinstance(frame, dict) else []
         if text is None:
             return "unavailable"
         answer = parse_answer(text)
         if answer is None:
             log.info("web chat: the thread-state model's answer did not parse for %s/%s",
                      ctx["channel"], ctx["key"])
-        self._write_answer(ctx, answer, "local")
+        self._write_answer(ctx, answer, "local", calls=calls)
         return "model"
 
-    def _write_answer(self, ctx: dict, answer: dict | None, via: str) -> dict:
+    def _write_answer(self, ctx: dict, answer: dict | None, via: str, *, calls=()) -> dict:
         """Write one model answer (a parsed answer, or None for one that did
-        not parse) as the thread's state, and tell the observer."""
-        state, by, reason = model_verdict(answer, ctx["prev"])
+        not parse) as the thread's state, as code admits it (admit: a
+        needs_you against the owner's standing word becomes that word's
+        state), and tell the observer the model's own answer and the word
+        code held it to."""
+        took, word = admit(answer, ctx.get("item"))
+        state, by, reason = model_verdict(took, ctx["prev"])
         row = self._store().set_thread_state(ctx["channel"], ctx["key"], state, by, reason,
                                              judged_seq=ctx["newest"])
-        self._observe("model", ctx, answer=answer, row=row, via=via)
+        self._observe("model", ctx, answer=answer, row=row, via=via, admitted=word,
+                      calls=list(calls))
         return row
+
+    # what each conversation is about (the host's item info)
+
+    def _about(self, ctxs: list[dict], reader: str) -> list[dict]:
+        """The host's item info for each context as `reader` may have it;
+        {} each with no host. A host that fails keeps every one of them off
+        the hosted model (it could not say what they are about) and gives
+        the local reader nothing more; logged once an hour."""
+        if self.about is None or not ctxs:
+            return [{} for _ in ctxs]
+        try:
+            got = list(self.about(ctxs, reader) or [])
+            if len(got) != len(ctxs):
+                raise ValueError(f"{len(got)} answers for {len(ctxs)} conversations")
+            return [g if isinstance(g, dict) else {} for g in got]
+        except Exception as e:
+            self._hourly("about", "web chat: what the conversations are about could not be read, so "
+                                  "none goes to the hosted model this time: %s", e)
+            return [{"hosted": False} if reader == "hosted" else {} for _ in ctxs]
+
+    def _frame(self, ctxs: list[dict]) -> tuple[contextlib.ExitStack, Any]:
+        """(a stack to hold the call in, the frame): the host's record frame
+        around one call, entered, naming the items of each conversation in
+        it (their `work` descriptors, with the conversation's ref in a
+        batch). An empty stack and None with no host, or when the frame
+        fails: the call goes on without it."""
+        stack = contextlib.ExitStack()
+        if self.work is None:
+            return stack, None
+        try:
+            descs = []
+            for c in ctxs:
+                ref = c.get("ref") or ""
+                for d in (c.get("item") or {}).get("work") or []:
+                    if isinstance(d, dict):
+                        descs.append({**d, "ref": ref} if ref else dict(d))
+            return stack, stack.enter_context(self.work(descs))
+        except Exception as e:
+            self._warn("work", "web chat: the record of a thread-state call has no items: %s", e)
+            return contextlib.ExitStack(), None
+
+    def _judge_kept(self, ctx: dict) -> str:
+        """A conversation the host keeps off the hosted model: the owner's
+        own model reads it when it can (`kept`, whatever the route; at most
+        model_cap a tick, none after one that gave no answer), else code
+        sets its state (code_state, `by` rule, so a model reads it again
+        once one can). "local" or "code"."""
+        if self.kept is not None and not self._local_down and self._kept_calls < self.model_cap:
+            self._kept_calls += 1
+            if self._ask_local(ctx, self.kept) == "model":
+                return "local"
+            self._local_down = True
+        state, reason = code_state(ctx, ctx.get("item"))
+        row = self._store().set_thread_state(ctx["channel"], ctx["key"], state, "rule", reason,
+                                             judged_seq=ctx["newest"])
+        prev = ctx.get("prev") or {}
+        # The tick asks again while no model can read it: the observer hears
+        # a state code set, not each tick that kept it.
+        if (prev.get("state"), prev.get("by"), prev.get("reason")) != (state, "rule", reason):
+            self._observe("code", ctx, row=row)
+        return "code"
 
     def judge_hosted(self, keys: list[tuple[str, str]]) -> dict:
         """The hosted model on the threads the rules leave open (`keys`,
         newest first): one call over up to hosted_cap of them, as many as
         fit HOSTED_PROMPT_BYTES, each under its ref. Once the engine runs,
         the call goes on a worker thread and the tick does not wait for it;
-        while one is under way no other starts. Returns {"calls" (0 or 1),
-        "asked", and, when the tick waited for the call, "judged" and
-        "unanswered"}."""
+        while one is under way no other starts. A conversation the host
+        keeps off the hosted model (its `about` says `hosted` False) is not
+        in the call: the owner's own model reads it, or code sets its state
+        (_judge_kept). Returns {"calls" (0 or 1), "asked", "kept_local" and
+        "kept_code" when there were such, and, when the tick waited for the
+        call, "judged" and "unanswered"}."""
         out = {"calls": 0, "asked": 0}
         if self.hosted is None or not keys or self._stop.is_set():
             return out
@@ -1235,17 +1462,33 @@ class ThreadStates:
                     batch.append(ctx)
             if len(batch) >= self.hosted_cap:
                 break
+        batch = batch[:self.hosted_cap]
+        # What each conversation is about: one the host keeps off the
+        # hosted model (its items are kept on the owner's machine) goes to
+        # the owner's own model, or to code.
+        send: list[dict] = []
+        for ctx, info in zip(batch, self._about(batch, "hosted")):
+            ctx["item"] = info
+            if info.get("hosted") is False:
+                way = self._judge_kept(ctx)
+                out[f"kept_{way}"] = out.get(f"kept_{way}", 0) + 1
+            else:
+                send.append(ctx)
         now = self.clock()
         items: list[tuple[str, dict]] = []
         parts: list[str] = []
         size = len(batch_prompt([], now=now).encode())
-        for ctx in batch[:self.hosted_cap]:
+        for ctx in send:
             ref = f"c{len(items) + 1}"
-            part = batch_part(ref, ctx["messages"], channel=ctx["channel_row"],
-                              ledger=ctx["ledger"], now=now, linked=ctx.get("linked"))
+            item = ctx.get("item") or {}
+            rows = item["ledger"] if isinstance(item.get("ledger"), list) else ctx["ledger"]
+            part = batch_part(ref, ctx["messages"], channel=ctx["channel_row"], ledger=rows, now=now,
+                              linked=ctx.get("linked"), words=item.get("words"),
+                              titles=item.get("titles"))
             need = len(part.encode()) + 2
             if items and size + need > HOSTED_PROMPT_BYTES:
                 break
+            ctx["ref"] = ref
             items.append((ref, ctx))
             parts.append(part)
             size += need
@@ -1268,20 +1511,23 @@ class ThreadStates:
         is asked again too; one whose item does not parse keeps its state
         with the model's "no answer it could use"."""
         got = {"judged": 0, "unanswered": len(items)}
+        stack, frame = self._frame([ctx for _ref, ctx in items])
         try:
-            text = self.hosted(prompt) if self.hosted is not None else None
+            with stack:
+                text = self.hosted(prompt) if self.hosted is not None else None
         except Exception as e:
             self._hourly("hosted", "web chat: the hosted model did not judge the thread states; "
                                    "they stay as they were: %s", e)
             text = None
         if text is None or self._stop.is_set():
             return got
+        calls = list(frame.get("calls") or []) if isinstance(frame, dict) else []
         answers = parse_batch(text, [ref for ref, _ctx in items])
         for ref, ctx in items:
             if ref not in answers:
                 continue
             try:
-                self._write_answer(ctx, answers[ref], "hosted")
+                self._write_answer(ctx, answers[ref], "hosted", calls=calls)
             except Exception as e:
                 log.warning("web chat: a hosted thread state was not written: %s", e)
                 continue
@@ -1343,10 +1589,16 @@ class ThreadStates:
         calls and none after a call no model could answer; hosted makes one
         call over up to hosted_cap threads (judge_hosted); auto asks the
         local model and, when it does not answer, hands the threads left to
-        the hosted call."""
+        the hosted call. A conversation the host keeps off the hosted model
+        goes to the owner's own model or to code (judge_hosted). Then the
+        observer hears the state of every thread the tick read
+        (`states`)."""
         store = self._store()
         now = self.clock()
         route = self._route_now = self._route()
+        self._local_down = False
+        self._kept_calls = 0
+        read: list[dict] = []
         since = now - ACTIVE_DAYS * 86400
         rows = store.active_threads(since, self.rule_cap)
         keys = [(r["channel"], r["thread_key"]) for r in rows]
@@ -1360,6 +1612,7 @@ class ThreadStates:
         decided = 0
         for i in range(0, len(keys), BATCH):
             for ctx in self.contexts(keys[i:i + BATCH]):
+                read.append(ctx)
                 if self._apply(ctx) == "rule":
                     decided += 1
                     continue
@@ -1385,16 +1638,38 @@ class ThreadStates:
                 calls += 1
                 if self.judge(fresh) == "unavailable":
                     stopped = True
+                    self._local_down = True
                     left = open_[i:] if route == "auto" else []
                     break
         if stopped and not left:
             log.info("web chat: no model answered for thread states; the rules alone set them "
                      "until the next tick")
         hosted = self.judge_hosted(left) if left else {"calls": 0, "asked": 0}
+        self._states(read)
         return {"threads": len(keys), "rules": decided, "open": len(open_), "model_calls": calls,
                 "stopped": stopped, "route": route, "hosted_calls": hosted["calls"],
-                "hosted_threads": hosted["asked"], "stale": self.shelve(now),
+                "hosted_threads": hosted["asked"], "kept_local": hosted.get("kept_local", 0),
+                "kept_code": hosted.get("kept_code", 0), "stale": self.shelve(now),
                 "nudges": self.nudges(now)}
+
+    def _states(self, read: list[dict]) -> None:
+        """Tell the observer the state of each thread the tick read, as the
+        rules left it (a rule's decision, else the state it had): the host
+        compares it with the state of the items it names. Nothing with no
+        observer."""
+        if self.observer is None or not read:
+            return
+        threads = []
+        for ctx in read:
+            got = ctx.get("decided")
+            prev = ctx.get("prev") or {}
+            state, by = (got[0], got[1]) if got else (prev.get("state"), prev.get("by"))
+            if state:
+                threads.append({"channel": ctx["channel"], "key": ctx["key"], "state": state,
+                                "by": by or "", "ledger": ctx.get("ledger") or [],
+                                "ids": list(ctx.get("ids") or []), "convs": list(ctx.get("convs") or [])})
+        if threads:
+            self._observe("states", None, threads=threads)
 
     # a conversation's cards in Action requests, the stale shelf, the nudge
 

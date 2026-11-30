@@ -208,6 +208,7 @@ the thread (`[bot, <time>] card "Confirm send" in Action requests: Sent.`;
 card registry's 7 days; `: waiting for a button` while live; a link to
 no card the store holds gives no line), the channel's kind and
 name, the linked ledger rows' type, status, deadline and last action,
+the owner's own word on the items the conversation names (below), and
 today's date. The prompt is
 `thread_state.PROMPT`. Output, JSON only: `{"state": one of the five,
 "reason": "<one sentence in plain words>", "confidence": 0..1}`, parsed
@@ -230,8 +231,9 @@ next tick starts none. One call holds up to 20 threads, newest first, as
 many as fit 100 KB of prompt (a command-line argument holds 128 KiB),
 the rest wait for the next tick. The prompt is
 `thread_state.BATCH_PROMPT`: the same words as the local prompt, with
-each thread's part (`batch_part`: its channel, its linked rows and its
-messages, as the local prompt gives them) under a ref line
+each thread's part (`batch_part`: its channel, its linked rows, the
+owner's word and its messages, as the local prompt gives them, at what
+the keep rule below lets a hosted model read) under a ref line
 (`=== conversation c1 ===`; a message line always opens with its
 author, so no message can forge one). Output: one JSON array of
 `{"ref", "state", "reason", "confidence"}`, parsed as strictly as the
@@ -253,6 +255,68 @@ set `thread_state` to local too to keep chat text off the hosted model.
 Each answer the observer hears carries `via` (local or hosted), and its
 closure label keeps it as `model_via`, and `closure_eval.py` scores the
 two models apart (docs/ea/closure-signals.md, "By model").
+
+**What the model reads about items.** The thread-state call is a lane
+that runs on its own, never a turn the owner started, so what a hosted
+model may read about a conversation follows the keep level of what the
+conversation is about (`web_thread_state.about`, through
+`item_context.for_conversations` and its one keep decision, `view`):
+
+- What it is about: the rows it links to, the mail conversations its
+  cards name, the thread an alert or a hand-off opened for an item
+  (`item_threads`), and the cards it links to in Action requests. Its
+  level is the strictest of theirs (`keep_gate`, failing closed: mail
+  whose records cannot be read is `local`).
+- Its messages go to the hosted model only when that level is `full`.
+  The messages mix the owner's words with Tacitus's, and a turn he
+  started may have read kept mail into them, so a conversation about
+  anything kept below `full` is not in the hosted call at all: no ref
+  line, no rows, no messages. The owner's own model reads it whole
+  (`web_thread_state.kept_answer`, whatever the route, when a local
+  model is set up); when none answers, code sets its state, `by` rule,
+  so a model reads it again once one can (`thread_state.code_state`:
+  the owner's standing word; an open linked row is needs you, or waiting
+  when it waits on someone; Tacitus's last message asks him something;
+  else the state stays).
+- A conversation that names no item has no level to read. On an install
+  that keeps mail on its own machine (a local model is set up) it reads
+  as `local` and goes the same way: a turn he started may have restated
+  kept mail in it without naming the mail. On an install with no local
+  model nothing is kept, and it goes as before.
+- In the hosted call each linked row goes at its item's view (a kept
+  row: its type, status and date and the fixed line, never its last
+  action), and a card's title at its own items' level (a kept card:
+  `home_screen.kept_title`, and its outcome in one word). Today only
+  conversations at `full` reach the call, so these views are a second
+  wall, not the first.
+- A failure to read any of this keeps every conversation of that batch
+  off the hosted model.
+
+The owner's word reaches both models as his word
+(`item_context.owner_word`): his quote where he gave one, else the
+decision in plain words that say whose words they are ("by his tap; the
+app's words for it", "Tacitus's note, not his words"), and the close note
+of a row his word closed is left out of the row. A reopen ends his word
+at once. The model proposes and code admits (`thread_state.admit`): when
+his word that no reply is needed covers every item the conversation
+names (no open row on them but the reply he said needs none), or he
+holds one with Not done and the rest are covered or held, the model may
+set done, none, waiting or working; a needs you becomes done ("You said
+this needs no reply.") or waiting ("You put this aside for now."). The
+closure label keeps the model's own state beside the one written.
+
+Each call's record (`item_work`, task `thread_state`) names the items it
+was about, with their keep level and the views the call took; an answer
+code held to his word is a `verdict`, a state code set with no model a
+`decision`. With the item context shadow on, each tick also compares
+every conversation's state with the state of the items it names, codes
+and hashed keys only, and changes neither (`item_context.py report`):
+`done_open` (the conversation says done; an item it names is open and
+needs him), `held_needs_you` (it says needs you; an item is held),
+`no_reply_needs_you` (it says needs you; his no-reply word covers every
+item), with who set the conversation's state; and `kept_off` (a
+conversation the keep rule holds off the hosted model, counted on either
+route) and `kept_code` (one code set), `linked` or `unlinked`.
 
 When the model runs: a tick every 5 minutes. The tick first runs the
 rules over every thread with a message in the last 14 days (newest

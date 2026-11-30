@@ -1659,6 +1659,23 @@ def test_the_route_follows_the_table_and_each_model_answers_on_its_own(routing, 
     assert wts.model_answer("prompt") is None
 
 
+def test_a_kept_conversation_goes_to_the_local_model_whatever_the_route(routing, monkeypatch):
+    calls = []
+    monkeypatch.setattr(rl, "chat", lambda messages, **kw: calls.append(kw) or {"content": GOOD})
+    for value in ("local", "auto", "hosted"):
+        routing(value, LOCAL)
+        assert wts.kept_answer("prompt") == GOOD, value
+    assert {c["purpose"] for c in calls} == {"chat-thread-state"}
+    routing("hosted", rl._off())
+    assert wts.kept_answer("prompt") is None and len(calls) == 3
+
+    def boom(messages, **kw):
+        raise rl.RemoteLLMError("circuit open after repeated failures")
+    monkeypatch.setattr(rl, "chat", boom)
+    routing("hosted", LOCAL)
+    assert wts.kept_answer("prompt") is None
+
+
 def test_a_failed_hosted_run_answers_none_and_logs_once_an_hour(routing, monkeypatch, caplog):
     def fail(prompt):
         raise RuntimeError("claude rc=1: usage limit")
@@ -1726,6 +1743,8 @@ def test_the_bot_turns_the_states_on_for_its_web_chat():
     assert wts.enable(f) and f.thread_states.ledger is wts.ledger_rows \
         and f.thread_states.model is wts.model_answer
     assert f.thread_states.hosted is wts.hosted_answer and f.thread_states.route is wts.route
+    assert f.thread_states.about is wts.about and f.thread_states.kept is wts.kept_answer \
+        and f.thread_states.work is wts.work
     assert not wts.enable(object())
     assert f.thread_states.observer is wts.observe
 

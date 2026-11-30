@@ -240,9 +240,11 @@ def test_the_briefing_extract_carries_the_word_live_and_never_the_notes_copy(wor
         assert blocks[lid].count("the user said") == 1
 
 
-# ── the thread-state call (web_thread_state.ledger_rows, thread_state) ─
+# ── the thread-state call (web_thread_state.ledger_rows, about; thread_state) ─
 
-THREAD_STATE_PIN = (
+# What the rules read (ledger_rows), and the item context shadow measures:
+# closed rows' close notes as last actions, no word of his.
+RULES_PIN = (
     "\nThe conversation is linked to items on the owner's task list:\n"
     "- type response_needed, status open\n"
     "- type response_needed, status completed, last action: not joining, per the owner\n"
@@ -250,22 +252,42 @@ THREAD_STATE_PIN = (
     "- type follow_up, status open\n"
     "- type response_needed, status completed, last action: No reply needed: the owner's click on the "
     "Replies card")
+# What the model reads (about, for either reader: both items are kept at
+# full): his word with whose words it is, and no close note his word says.
+THREAD_STATE_PIN = (
+    "\nThe conversation is linked to items on the owner's task list:\n"
+    "- type response_needed, status open\n"
+    "- type response_needed, status completed\n"
+    "- type scheduling, status open\n"
+    "- type follow_up, status open\n"
+    "- type response_needed, status completed\n"
+    "The owner's own word on these items, newest first. It stands until he reopens the item:\n"
+    "- 2026-03-05, by his tap; the app's words for it: No reply needed: the owner's click on the Replies "
+    "card. No reply goes out.\n"
+    "- 2026-03-04, in his own words: \"Not joining the panel. No response please.\" No reply goes out.")
 
 
-def test_the_thread_state_call_sees_close_notes_and_no_word(world):
+def test_the_thread_state_call_reads_his_word_as_his_word(world):
     import web_thread_state as wts
     from chat import thread_state as ts
     rows = wts.ledger_rows(["response-panel4"], ["conv-panel", "conv-room"], db_path=world)
     assert sorted(rows[0]) == ["conversation_id", "deadline", "id", "last_action", "status", "type"]
-    assert ts._ledger_text(rows) == THREAD_STATE_PIN
-    msgs = [{"seq": 1, "author": "owner", "posted_at": W.NOW.timestamp() - 3600, "kind": "message",
-             "text": "Is the panel thing settled?"}]
-    for prompt in (ts.judge_prompt(msgs, channel={"name": "EA", "kind": "dm"}, ledger=rows,
-                                   now=W.NOW.timestamp()),
-                   ts.batch_part("c1", msgs, channel={"name": "EA", "kind": "dm"}, ledger=rows,
-                                 now=W.NOW.timestamp())):
+    assert ts._ledger_text(rows) == RULES_PIN
+    msgs = [{"seq": 1, "id": "w1", "author": "owner", "posted_at": W.NOW.timestamp() - 3600,
+             "kind": "message", "text": "Is the panel thing settled?"}]
+    ctx = {"channel": "main", "key": "t1", "messages": msgs, "ledger": rows,
+           "convs": ["conv-panel", "conv-room"], "linked": []}
+    hosted, local = (wts.about([ctx], reader, db_path=world, records=False)[0]
+                     for reader in ("hosted", "local"))
+    assert hosted["hosted"] is True and hosted["stands"] == local["stands"] == ""
+    for info in (hosted, local):
+        assert ts._ledger_text(info["ledger"], info["words"]) == THREAD_STATE_PIN
+    for prompt in (ts.judge_prompt(msgs, channel={"name": "EA", "kind": "dm"}, ledger=local["ledger"],
+                                   words=local["words"], now=W.NOW.timestamp()),
+                   ts.batch_part("c1", msgs, channel={"name": "EA", "kind": "dm"}, ledger=hosted["ledger"],
+                                 words=hosted["words"], now=W.NOW.timestamp())):
         assert THREAD_STATE_PIN in prompt
-        assert "Not joining the panel" not in prompt and "the user said" not in prompt
+        assert "the user said" not in prompt and "per the owner" not in prompt
 
 
 # ── what the shadow measures on these packs ──────────────────────────

@@ -1098,6 +1098,19 @@ live and no copy, (b) a copy and no word live, (c) both, with different
 decisions; and how many copies give words that are not his as his.
 Counts and hashed keys only.
 
+**Thread states.** The web chat's thread-state call reads its items
+through `for_conversations`, a section of its own beside the item packs:
+what a conversation names (rows, mail conversations, the thread opened
+for an item, the cards it links to), their keep level, the owner's word
+and their state. Its messages go to a hosted model only when everything
+it names is kept at `full` (`view` of the `conversation` part); one that
+names nothing reads as `local` where the install keeps mail on its own
+machine. Anything else goes to the owner's own model, or code sets its
+state. His word reaches the call with its provenance, and code admits the
+model's answer against it. `state_codes` logs where a conversation's
+state and its item's state disagree, without changing which one wins
+(docs/webchat-state.md, "What the model reads about items").
+
 ## People: the shadow
 
 Today a person is one mail address, and what is known about a person is
