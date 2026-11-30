@@ -1092,9 +1092,13 @@ once a day, and within 30 seconds of reading, it appends to
 other sources were read than last time (a failed source counts as unread;
 nothing is compared), `incomplete` when the reads ran out of time, and one
 `census` line with the day's counts; a run that fails writes one `failed`
-line (the error's kind). `people.py report --days N` reads them. The post
-and the run record never change; a failure to start it is one line on
-stderr.
+line (the error's kind). Once the store exists (below), the same run also
+says how it differs from the fresh graph: `store_new_ident` for an
+identifier the next build adds, `store_new_proposal:<rule>` for a question
+it has not recorded (keyed as that question's `would_propose` line), and
+one `store` line of counts; `store_unread` when it could not be read.
+`people.py report --days N` reads them. The post and the run record never
+change; a failure to start it is one line on stderr.
 
 **Directory reads.** `people.py directory-probe [--json]`, as the owner,
 says which directory reads the current Microsoft sign-in would allow: a
@@ -1105,14 +1109,110 @@ granted (the token cache's `target`, through `graph_scopes.py`; no token is
 decoded or sent), else the `GRAPH_SCOPES` setting, and makes no network
 call. Where no read gives proof, the store will ask the owner instead.
 
-**Organizations and roles** are not built. The module names the words the
-store will use, after the W3C Organization Ontology (the owner's choice):
+**Organizations and roles** are not filled. The module names the words the
+store uses, after the W3C Organization Ontology (the owner's choice):
 `Organization`, `OrganizationalUnit`, `Role`, `Post`, `Membership` (member,
 organization, role, `member_during`) and `ReportsTo`, with the Microsoft
 Graph and SCIM fields a directory read would fill (`companyName`,
 `department`, `jobTitle`, `manager`) mapped onto them in a comment. `level`
 is not an ORG term: an attribute of a role or a post that only the owner or
-a directory read sets, which policy will key on.
+a directory read sets, which policy will key on. The store creates their
+tables empty (below).
+
+## People: the store
+
+`people.sqlite` in `<private dir>/people/` (the folder 0700, the file
+0600), the second core store beside the ledger. It gives every sender a
+stable person id. It changes no surface and no prompt, and nothing reads it
+to make a decision yet.
+
+**Who opens it.** Only an owner process, through `people.py`: the folder
+and the file pass the same checks as every owner-private store (this
+user's own, not a link, not writable by another, outside every resident
+tree; the file single-linked; modes set 0700 and 0600 on each write).
+Any other process gets `NotOwner` in plain words from every function, the
+lookups included, and nothing is created. A filtered view for the resident
+is a later step; until then the resident has no read of the store.
+
+**Tables.** `persons` (an opaque `p_` id that is never reused; `kind`
+person, service or self, and who set it; `name_only` for a person known
+only by name; `merged_into`; created and updated), `identifiers` (the
+normalized `mail:` or `teams:` identifier is the key, so one person each;
+the person, the source and time it was first seen, and who asserted it:
+owner, directory, header, assistant, model or code; a later header raises
+a lane's word, nothing lowers it), `names` (name forms with their
+`name_key`, the identifier they came with, source and src; never a key),
+`facts` (a field and value with who wrote it and when; nothing writes it
+yet), `proposals` (one row per pair of persons: the first rule and every
+rule that found it, first seen, `open`, `confirmed` or `rejected`, and
+`asked_at`, `answered_at`, `answered_by`), `vetoes` (a pair the owner
+called two people), `events` (append-only by trigger: create, link, src,
+kind, propose, ask, merge, unmerge, veto, each with its actor), and the
+ORG tables `org_organizations`, `org_units`, `org_roles`, `org_posts`,
+`org_memberships`, `org_reports_to`, empty, with a `level` on a role or a
+post that only `owner` or `directory` may set (a check in the schema).
+
+**The build.** `people.py build [--dry-run] [--json]`, as the owner,
+reads the sources (`read_sources`), builds the graph, and writes one
+person per graph person: the owner's own addresses as the one `self`
+person first, then every other. Links come by proof only: the same
+identifier after normalizing (P1), one object with a Teams id and an
+address (P2), the owner's own addresses. When a proof joins identifiers
+that are already two persons, code merges them (the actor `code:build`),
+unless the owner called that pair two people. Every question the graph
+makes (C1, C2, C3, C5) is recorded `open` and never applied; a pair that
+is already one person, vetoed, or asked before in any state is not asked
+again. C4 (a name-only person's full name equal to a name of exactly one
+person with an address) is the store's own question. One transaction per
+batch of 500, so a build stopped between batches leaves each batch before
+it whole and the next build finishes the work; a second build changes
+nothing; a later one adds identifiers, names and questions and never drops
+a person. One build runs at a time (`.build.lock` there). `--dry-run` runs
+the same writes on a copy in memory (the store, when there is one, is
+opened read-only) and prints the same counts. The output is counts only:
+people, identifiers by rule, name forms, merges by proof, questions by
+rule, and what the store holds after.
+
+**The nightly refresh** is the owner's own crontab line (the install adds
+none):
+`50 2 * * *  python3 /opt/ea-system/preprocessor/people.py build >> $HOME/.ea-private/logs/people-build.log 2>&1`.
+
+**Merge and its undo.** A merge points one person at another
+(`merged_into`) and moves no identifier, so `unmerge(merge event)` clears
+one field, writes `unmerge` and vetoes the pair. `merge`, `confirm`
+(the owner's "Same person": a merge naming the question), `reject`
+("Different people": the question rejected and the pair vetoed) and
+`unmerge` take `by="owner:..."` only; no command-line verb, mediated verb
+or lane reaches them, and the card that asks is a later step. Each merge
+event records what it would carry by the owner's decisions, read from his
+policy files and never written to them: a keep crosses at once and only
+downward (to the side with none, every identifier there); his engagement,
+person rules, per-person autonomy and admissions restores cross to the
+other side's addresses on his word, and a merge by proof lists them under
+`waits_for_owner`. Policy still reads its own files.
+
+**Lookups for later steps.** `person_for(kind, value)` (merges followed to
+the end), `identifiers_of(person)`, `names_of(person)` (the owner's first,
+then a directory's or a header's, a lane's, a model's) and
+`kind_of(person)`, read-only, each one connection or the caller's.
+`ensure_person(name_form=..., about=True)` gives the person an item is
+about a record at once (owner decision 2): the name-only record of that
+full name when one exists, else a new one, joined to a person with an
+address only by a C4 question; a one-word name always makes a new record
+and is never asked about.
+
+**The pace of questions.** `next_proposal(now)` gives the one "Same
+person?" question to show: at most one a day (the day of `now` in its own
+zone) and five in any seven days, counted from the `ask` events that
+`mark_asked` writes. A question asked today and not answered stays the
+day's question. Otherwise the order is: never asked first; then the pairs
+that touch the most open core rows by sender, so an answer first joins up
+work that is still open; then the most rows in all; then the most rules
+that agree; then the oldest. It returns ids and counts only.
+
+**Forgetting a person** (owner decision 6) is not built; its place in the
+module is marked. It will delete the person from this store and list the
+policy entries that name them, and it does not rewrite the work record.
 
 ## The work record: every model call, kept for good
 

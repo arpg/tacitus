@@ -286,6 +286,18 @@ style profiles, the VIP file, the list settings and the project store are
 resident space, so none of them lifts a level; a snooze the EA wakes is
 no restore by the user (`ea_moves.moved_in_by_ea`).
 
+The people store (`<private_dir>/people/people.sqlite`; the folder 0700,
+the file 0600) gives each address and Teams identity a stable person: one
+record per person, the addresses and names seen for them and where each
+came from, and the "same person?" questions not yet asked. Only the
+owner's own processes open it: `people.py build`, run by hand or by the
+owner's nightly job. The resident cannot read it, and no hosted model sees
+it. Code joins two addresses by itself only on proof (one address written
+two ways, one Teams entry that shows both, the user's own addresses);
+everything else waits as a question for the user. No keep decision reads
+it yet: the keep list, the privacy rules and the engaged-person store
+above still decide alone.
+
 The preferences digest shows every privacy rule added or retired too. A
 rule that opens mail names one person by address, and nothing in the
 store raises the keep list. A rule by name only keeps mail closer: the
