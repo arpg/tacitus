@@ -484,11 +484,7 @@ def connect(db_path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(led.SCHEMA)
-    for migration in led.MIGRATIONS:
-        try:
-            conn.execute(migration)
-        except sqlite3.OperationalError:
-            pass
+    led.migrate(conn)
     ensure_schema(conn)
     _closure().ensure_schema(conn)
     return conn

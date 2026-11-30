@@ -137,7 +137,8 @@ def test_list_filters_take_the_old_words(ea):
 
 def test_types_lists_the_vocabulary(ea):
     out = _cli(ea, "types")
-    assert set(out["types"]) == set(ledger_mod.TYPES)
+    assert set(out["types"]) == set(ledger_mod.TYPES) - ledger_mod.CODE_TYPES
+    assert set(out["code_types"]) == {"item"}
     assert out["statuses"] == list(ledger_mod.STATUSES)
 
 

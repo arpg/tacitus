@@ -25,6 +25,9 @@ Checks:
   13. ea-bot creds carry a refresh token (resident can re-authenticate)
   14. Outlook sign-in renews                 (the ledger sync's last run got a token)
   15. the mail mediator runs                 (when mail mediation is on)
+  16. the ledger's parts column and guards   (added or put back here as on
+                                              every open; alerts when they
+                                              cannot be)
 
 Alerting:
   - One consolidated message to the 'ea-assistant' webhook, bypassing the
@@ -919,6 +922,18 @@ def check_mail_mediator() -> tuple[bool, str]:
                    f"cron lanes fail; fix: sudo systemctl restart {MEDIATOR_UNIT}")
 
 
+def check_ledger_parts() -> tuple[bool, str]:
+    """The ledger's parts column, its index and its shape guards
+    (ledger.parts_health): the same step every open of the ledger runs, so
+    a failure to add them reaches the health channel once, and a guard a
+    writer dropped is put back within one tick."""
+    try:
+        import ledger
+    except Exception as e:
+        return (True, f"parts check skipped ({type(e).__name__})")
+    return ledger.parts_health()
+
+
 CHECKS = [
     ("service_active", check_service_active),
     ("service_enabled", check_service_enabled),
@@ -936,6 +951,7 @@ CHECKS = [
     ("ea_bot_login", check_ea_bot_login),
     ("mail_sign_in", check_mail_sign_in),
     ("mail_mediator", check_mail_mediator),
+    ("ledger_parts", check_ledger_parts),
 ]
 
 

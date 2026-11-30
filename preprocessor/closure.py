@@ -298,9 +298,23 @@ def _meta(row) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
-def _write_meta(conn, entry_id: str, meta: dict) -> None:
-    conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
-                 (json.dumps(meta, sort_keys=True, default=str), entry_id))
+def _write_meta(conn, entry_id: str, meta: dict, row) -> None:
+    """The close policy's own state (a proposal, a claim, a reject's
+    vetoes): `meta` was worked out from `row`'s metadata, and only the keys
+    it set, changed or removed are written, onto the metadata as read under
+    the write lock (ledger.write_policy_meta), so a key another writer set
+    since that read stays. No event (each caller records its own) and no
+    updated_at, as before."""
+    base = _meta(row)
+    put = {k: v for k, v in meta.items() if k not in base or base[k] != v}
+    gone = [k for k in base if k not in meta]
+
+    def change(current: dict) -> dict:
+        current.update(put)
+        for k in gone:
+            current.pop(k, None)
+        return current
+    _ledger.write_policy_meta(conn, entry_id, change)
 
 
 def kept_open_at(entry: dict) -> str:
@@ -370,24 +384,27 @@ SWEEP_SIGNALS = USER_SIGNALS | REPLY_SIGNALS | {"user_confirmed"}
 
 def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
                evidence_ts: str, tier_: str, sweep: bool | None = None,
-               why: str = "") -> list[str]:
-    """Write the close and its event; sweep the detector siblings the same
-    evidence answers. Returns the ids closed (the row first). A promoted
-    close keeps `why`, the line the bot's note gives the user."""
+               why: str = "", lead: dict | None = None) -> list[str]:
+    """Write the close and its event (ledger.write_close, the ledger's door
+    for a close; `lead` an event that goes just before it); sweep the
+    detector siblings the same evidence answers. Returns the ids closed
+    (the row first), or [] when another process closed the row since it was
+    read: nothing is written then (already_closed says how it was). A
+    promoted close keeps `why`, the line the bot's note gives the user."""
     now = _now()
-    meta = _meta(row)
-    meta["closed_by"] = {"signal": signal, "actor": actor, "tier": tier_, "at": now}
-    if tier_ == PROMOTED:
-        meta["closed_by"]["why"] = (why or note or "")[:300]
-    meta.pop("close_proposal", None)
-    meta.pop(CLAIM_KEY, None)
-    meta.pop(REJECT_CLAIM_KEY, None)
-    conn.execute(
-        "UPDATE ledger SET status = 'completed', closed_at = ?, last_action = ?, "
-        "updated_at = ?, metadata = ? WHERE id = ?",
-        (now, note, now, json.dumps(meta, sort_keys=True, default=str), row["id"]))
-    record_event(conn, row["id"], "close", tier=tier_, signal=signal, actor=actor,
-                 evidence=evidence, note=note, ts=now)
+
+    def closing(meta: dict) -> dict:
+        meta["closed_by"] = {"signal": signal, "actor": actor, "tier": tier_, "at": now}
+        if tier_ == PROMOTED:
+            meta["closed_by"]["why"] = (why or note or "")[:300]
+        meta.pop("close_proposal", None)
+        meta.pop(CLAIM_KEY, None)
+        meta.pop(REJECT_CLAIM_KEY, None)
+        return meta
+    done = _ledger.write_close(conn, row["id"], meta=closing, note=note, at=now, signal=signal,
+                               tier=tier_, actor=actor, evidence=evidence, lead=lead)
+    if not done["changed"]:
+        return []
     closed = [row["id"]]
     if sweep if sweep is not None else signal in SWEEP_SIGNALS:
         closed += _sweep_siblings(conn, row, note=note, actor=actor,
@@ -423,22 +440,35 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
         born = _parse(sib["date_identified"] or sib["created_at"])
         if cutoff is not None and born is not None and born > cutoff + timedelta(minutes=2):
             continue
-        meta = _meta(sib)
-        meta["closed_by"] = {"signal": "detector_sibling", "actor": actor,
-                             "tier": DECISIVE, "at": now, "with": row["id"]}
-        meta.pop("close_proposal", None)
+        def closing(meta: dict) -> dict:
+            meta["closed_by"] = {"signal": "detector_sibling", "actor": actor,
+                                 "tier": DECISIVE, "at": now, "with": row["id"]}
+            meta.pop("close_proposal", None)
+            return meta
         sib_note = f"co-closed with {row['id']}: {note}"
         # email_archived stays as it is: the close's archive step
         # (ledger._archive_after_close) moves the sibling's own mail and
         # sets it then.
-        conn.execute(
-            "UPDATE ledger SET status = 'completed', closed_at = ?, last_action = ?, "
-            "updated_at = ?, metadata = ? WHERE id = ?",
-            (now, sib_note, now, json.dumps(meta, sort_keys=True, default=str), sib["id"]))
-        record_event(conn, sib["id"], "close", tier=DECISIVE, signal="detector_sibling",
-                     actor=actor, evidence={"with": row["id"]}, note=sib_note, ts=now)
-        out.append(sib["id"])
+        done = _ledger.write_close(conn, sib["id"], meta=closing, note=sib_note, at=now,
+                                   signal="detector_sibling", tier=DECISIVE, actor=actor,
+                                   evidence={"with": row["id"]})
+        if done["changed"]:
+            out.append(sib["id"])
     return out
+
+
+def already_closed(conn, entry_id: str) -> dict:
+    """settle's answer for a row that is not open (closed before it read
+    the row, or by another process between its read and its write): the
+    status, and the signal that closed it."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    row = cur.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
+    if row is None:
+        return {"action": "skipped", "why": "no such row"}
+    by = _meta(row).get("closed_by")
+    return {"action": "skipped", "why": f"already {row['status']}",
+            "closed_by": str(by.get("signal") or "") if isinstance(by, dict) else ""}
 
 
 def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
@@ -456,7 +486,7 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     if row is None:
         return {"action": "skipped", "why": "no such row"}
     if row["status"] not in _ledger.OPEN_STATUSES:
-        return {"action": "skipped", "why": f"already {row['status']}"}
+        return already_closed(conn, entry_id)
     entry = _ledger._row_to_dict(row)
     if not cases.signal_allowed(signal, entry, note=note):
         return {"action": "skipped", "why": cases.refusal(entry)}
@@ -470,10 +500,11 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
                        evidence=evidence, evidence_ts=evidence_ts, _row=row, _tier=DEMOTED)
     if t == DECISIVE or move == PROMOTED:
         t = move or t
-        out = {"action": "closed", "tier": t, "signal": signal,
-               "ids": _close_row(conn, row, signal=signal, actor=actor, note=note,
-                                 evidence=evidence, evidence_ts=evidence_ts, tier_=t,
-                                 sweep=sweep, why=why)}
+        ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
+                         evidence_ts=evidence_ts, tier_=t, sweep=sweep, why=why)
+        if not ids:
+            return already_closed(conn, entry_id)
+        out = {"action": "closed", "tier": t, "signal": signal, "ids": ids}
         if signal == "duplicate_of" and isinstance(evidence, dict) and evidence.get("duplicate_of"):
             out["folded"] = fold_duplicate(conn, row, str(evidence["duplicate_of"]), actor=actor,
                                            quote=str(evidence.get("quote") or ""))
@@ -518,17 +549,17 @@ def fold_duplicate(conn: sqlite3.Connection, dup_row, primary_id: str, *, actor:
     def born(r) -> str:
         return str(r["date_identified"] or r["created_at"] or "")
     if new_due and new_due != old_due and (not old_due or born(dup_row) > born(prim)):
-        now = _now()
-        line = f"{now[:10]}: its date is {new_due}, from a newer message about the same item"
-        desc = str(prim["description"] or "")
-        if _DUE_LABEL.match(desc):
-            desc = f"Due {new_due}:" + desc[len("Due 0000-00-00:"):]
-        conn.execute("UPDATE ledger SET deadline = ?, description = ?, last_action = ?, "
-                     "updated_at = ? WHERE id = ?",
-                     (new_due, desc, f"{line}. {prim['last_action'] or ''}".strip()[:2000], now,
-                      primary_id))
-        record_event(conn, primary_id, "fold", signal="duplicate_of", actor=actor,
-                     evidence={"from": dup_row["id"], "deadline": [old_due, new_due]}, note=line)
+        line = f"{_now()[:10]}: its date is {new_due}, from a newer message about the same item"
+
+        def relabel(desc):
+            desc = str(desc or "")
+            return f"Due {new_due}:" + desc[len("Due 0000-00-00:"):] if _DUE_LABEL.match(desc) else desc
+        # One write through the ledger's door, with the `fold` event as its
+        # one event (ledger.patch).
+        _ledger.patch(primary_id, {"deadline": new_due, "description": relabel,
+                                   "last_action": lambda old: f"{line}. {old or ''}".strip()[:2000]},
+                      actor=actor, kind="fold", signal="duplicate_of", note=line, verb="fold",
+                      evidence={"from": dup_row["id"], "deadline": [old_due, new_due]}, conn=conn)
         out["deadline"] = new_due
     if quote:
         res = settle(conn, primary_id, signal="user_stated", actor=actor,
@@ -594,10 +625,11 @@ def propose_or_promote(conn: sqlite3.Connection, entry_id: str, *, signal: str, 
             return {"action": "skipped", "why": cases.refusal(entry)}
         if (not vetoed(entry, signal, evidence_ts)
                 and hill_move(signal, entry, actor, PROPOSAL) == PROMOTED):
-            return {"action": "closed", "tier": PROMOTED, "signal": signal,
-                    "ids": _close_row(conn, row, signal=signal, actor=actor, note=note,
-                                      evidence=evidence, evidence_ts=evidence_ts,
-                                      tier_=PROMOTED, why=note)}
+            ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
+                             evidence_ts=evidence_ts, tier_=PROMOTED, why=note)
+            if not ids:
+                return already_closed(conn, entry_id)
+            return {"action": "closed", "tier": PROMOTED, "signal": signal, "ids": ids}
     return propose(conn, entry_id, signal=signal, actor=actor, note=note, evidence=evidence,
                    evidence_ts=evidence_ts, _row=row)
 
@@ -630,7 +662,7 @@ def propose(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
         "first_at": current.get("first_at") or _now(), "at": _now(),
         "carded": current.get("carded", ""),
     }
-    _write_meta(conn, row["id"], meta)
+    _write_meta(conn, row["id"], meta, row)
     if signal not in (current.get("signals") or []):
         record_event(conn, row["id"], "propose", tier=_tier, signal=signal,
                      actor=actor, evidence=evidence, note=note)
@@ -645,12 +677,16 @@ def confirm(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user") -> 
         return {"action": "skipped", "why": "not an open row"}
     prop = _meta(row).get("close_proposal") or {}
     why = prop.get("why") or "looked done"
-    record_event(conn, row["id"], "confirm", tier=DECISIVE, signal=prop.get("signal") or "",
-                 actor=actor, evidence=prop.get("evidence"), note=why)
-    out = {"action": "closed", "tier": DECISIVE, "signal": "user_confirmed",
-           "ids": _close_row(conn, row, signal="user_confirmed", actor=actor,
-                             note=f"Confirmed done in chat: {why}"[:600],
-                             evidence={"proposal": prop}, evidence_ts="", tier_=DECISIVE)}
+    # The confirm event goes with the close, just before it: no confirm is
+    # counted for a row another process closed in the meantime.
+    ids = _close_row(conn, row, signal="user_confirmed", actor=actor,
+                     note=f"Confirmed done in chat: {why}"[:600], evidence={"proposal": prop},
+                     evidence_ts="", tier_=DECISIVE,
+                     lead={"kind": "confirm", "tier": DECISIVE, "signal": prop.get("signal") or "",
+                           "actor": actor, "evidence": prop.get("evidence"), "note": why})
+    if not ids:
+        return already_closed(conn, entry_id)
+    out = {"action": "closed", "tier": DECISIVE, "signal": "user_confirmed", "ids": ids}
     if any(is_duplicate_proposal(s) for s in {prop.get("signal")} | set(prop.get("signals") or [])):
         ev = prop.get("evidence") if isinstance(prop.get("evidence"), dict) else {}
         m = _DUPLICATE_WHY.match(str(prop.get("why") or ""))
@@ -679,7 +715,7 @@ def reject(conn: sqlite3.Connection, entry_id: str, *, actor: str = "user",
     for sig in prop.get("signals") or ([prop["signal"]] if prop.get("signal") else []):
         _veto(meta, sig, now)
     _veto(meta, KEPT_OPEN, now)
-    _write_meta(conn, row["id"], meta)
+    _write_meta(conn, row["id"], meta, row)
     evidence = {"signals": prop.get("signals")}
     if quote:
         evidence["quote"] = quote
@@ -788,7 +824,7 @@ def claim(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: str, lane
                        "skip_archive": bool(skip_archive), "sweep": sweep}
     if rule:
         meta[CLAIM_KEY].update(rule=rule, rule_text=_cut(rule_text or rule, 300))
-    _write_meta(conn, entry_id, meta)
+    _write_meta(conn, entry_id, meta, row)
     _ledger.record_change(conn, entry_id, "update", before=before,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?",
                                              (entry_id,)).fetchone(),
@@ -812,7 +848,7 @@ def claim_reject(conn: sqlite3.Connection, entry_id: str, *, quote: str, run: st
     meta = _meta(before)
     meta[REJECT_CLAIM_KEY] = {"quote": " ".join(str(quote or "").split())[:CLAIM_QUOTE_CHARS],
                               "run": run, "actor": actor, "at": _now()}
-    _write_meta(conn, entry_id, meta)
+    _write_meta(conn, entry_id, meta, before)
     _ledger.record_change(conn, entry_id, "update", before=before,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?",
                                              (entry_id,)).fetchone(),
@@ -875,14 +911,14 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
         heard = said_in(quote, said)
         actor = str(c.get("actor") or checker)
         if kind == "close" and row["status"] not in _ledger.OPEN_STATUSES:
-            _write_meta(conn, rid, meta)   # closed another way meanwhile
+            _write_meta(conn, rid, meta, row)   # closed another way meanwhile
             continue
         if kind == "close" and c.get("rule"):
-            _write_meta(conn, rid, meta)
+            _write_meta(conn, rid, meta, row)
             _check_rule_claim(conn, row, c, run, rule_check, actor, checker, out)
             continue
         if kind == "reject":
-            _write_meta(conn, rid, meta)
+            _write_meta(conn, rid, meta, row)
             if heard:
                 reject(conn, rid, actor=actor, quote=quote)
                 out["rejected"].append({"id": rid, "description": row["description"] or ""})
@@ -897,7 +933,7 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                                        "description": row["description"] or ""})
             continue
         if heard:
-            _write_meta(conn, rid, meta)
+            _write_meta(conn, rid, meta, row)
             ev = {"quote": quote, "claim": run, "found": True}
             dup = str(c.get("duplicate_of") or "")
             target = conn.execute("SELECT status FROM ledger WHERE id = ?", (dup,)).fetchone() \
@@ -924,7 +960,7 @@ def check_claims(conn: sqlite3.Connection, run: str, said, *,
                 and prop["evidence"].get("claim") == run:
             prop["why"] = why
             prop["evidence"] = {**prop["evidence"], "found": False}
-        _write_meta(conn, rid, meta)
+        _write_meta(conn, rid, meta, row)
         _ledger.record_change(conn, rid, "update", before=row,
                               after=conn.execute("SELECT * FROM ledger WHERE id = ?",
                                                  (rid,)).fetchone(),
@@ -963,7 +999,7 @@ def _check_rule_claim(conn, row, c: dict, run: str, rule_check, actor: str, chec
             and prop["evidence"].get("claim") == run:
         prop["why"] = why
         prop["evidence"] = {**prop["evidence"], "found": False}
-    _write_meta(conn, rid, meta)
+    _write_meta(conn, rid, meta, fresh)
     _ledger.record_change(conn, rid, "update", before=fresh,
                           after=conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone(),
                           actor=checker, verb="claim-check", note=why,
@@ -1075,17 +1111,20 @@ def pending_proposals(conn: sqlite3.Connection, *, include_plugins: bool = False
     return out
 
 
-def mark_carded(conn: sqlite3.Connection, entry_ids, at: str = "") -> None:
-    """Note that these proposals are on a card, so the next card skips them."""
+def mark_carded(conn: sqlite3.Connection, entry_ids, at: str = "", *, actor: str = "",
+                surface: str = "") -> None:
+    """Note that these proposals are on a card, so the next card skips them
+    (ledger.patch: one `update` event per row it stamps)."""
     conn.row_factory = sqlite3.Row
-    for eid in entry_ids:
-        row = conn.execute("SELECT * FROM ledger WHERE id = ?", (eid,)).fetchone()
-        if row is None:
-            continue
-        meta = _meta(row)
-        if isinstance(meta.get("close_proposal"), dict):
-            meta["close_proposal"]["carded"] = at or _now()
-            _write_meta(conn, eid, meta)
+    stamp = at or _now()
+
+    def carded(prop):
+        if isinstance(prop, dict):
+            return {**prop, "carded": stamp}
+        return _ledger.DROP if prop is None else prop
+    for eid in dict.fromkeys(entry_ids):
+        _ledger.patch(eid, meta={"close_proposal": carded}, actor=actor, surface=surface,
+                      verb="carded", touch=False, conn=conn)
 
 
 def report(conn: sqlite3.Connection, since: str = "") -> dict:
@@ -1167,7 +1206,7 @@ def repair_renewals(conn: sqlite3.Connection) -> list[str]:
             vetoes.pop(k, None)
         vetoes[NEW_ASK] = max([str(vetoes.get(NEW_ASK) or "")] + sorted(stamps))
         meta["close_vetoes"] = vetoes
-        _write_meta(conn, row["id"], meta)
+        _write_meta(conn, row["id"], meta, row)
         changed.append(row["id"])
     return changed
 
@@ -1187,16 +1226,19 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
     return out
 
 
-def mark_noted(conn: sqlite3.Connection, entry_id: str, at: str = "") -> bool:
-    """Note that the user was told of this promoted close."""
+def mark_noted(conn: sqlite3.Connection, entry_id: str, at: str = "", *, actor: str = "",
+               surface: str = "") -> bool:
+    """Note that the user was told of this promoted close (ledger.patch:
+    one `update` event)."""
     conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT * FROM ledger WHERE id = ?", (entry_id,)).fetchone()
-    if row is None:
-        return False
-    meta = _meta(row)
-    cb = meta.get("closed_by") if isinstance(meta.get("closed_by"), dict) else None
-    if not cb or cb.get("tier") != PROMOTED:
-        return False
-    cb["noted"] = at or _now()
-    _write_meta(conn, entry_id, meta)
-    return True
+    stamp = at or _now()
+    told = []
+
+    def noted(cb):
+        if not isinstance(cb, dict) or cb.get("tier") != PROMOTED:
+            return _ledger.DROP if cb is None else cb
+        told.append(True)
+        return {**cb, "noted": stamp}
+    _ledger.patch(entry_id, meta={"closed_by": noted}, actor=actor, surface=surface, verb="noted",
+                  touch=False, conn=conn)
+    return bool(told)

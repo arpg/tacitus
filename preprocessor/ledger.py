@@ -328,6 +328,83 @@ CREATE INDEX IF NOT EXISTS idx_ledger_deadline ON ledger(deadline);
 -- ALTER TABLE ADD COLUMN for `source` on pre-existing databases.
 """
 
+# ── Parts: one level under an item (issue #381) ─────────────────────────
+# A row may be a part of an item: `parent_id` names the item. An item is a
+# row of type `item` (ITEM), which only code writes: it holds the request,
+# and each of its parts one thing owed. One level only. Nothing writes a
+# parent or an item yet: this is the shape and its guards.
+#
+# The guards are SQLite triggers, so they hold for every writer of the
+# file, a direct `sqlite3` write included: a part's item exists, is
+# top-level, is of type item and has the part's source; a row is never its
+# own item and an item is never a part; a row that holds parts never
+# becomes a part; an item that holds parts keeps its type, id and source
+# and is never deleted. lodge and patch check the same first
+# (_part_problem), so code gets a plain error before the trigger's.
+#
+# The column, its index and the triggers are migrations (PARTS_MIGRATIONS,
+# the tail of MIGRATIONS). migrate_parts adds what is missing, and puts
+# back an index or trigger whose text is not its definition (one a writer
+# dropped or replaced), in one transaction: a failure rolls back whole,
+# leaves the ledger as it was and usable, and is tried again at the next
+# open. Every open of the ledger runs it (_get_db, cases.connect); the
+# sentinel runs it too and reports a failure to the health channel
+# (parts_health).
+ITEM = "item"
+PARTS_COLUMN = "ALTER TABLE ledger ADD COLUMN parent_id TEXT"
+PART_INDEX = "idx_ledger_parent"
+# Each definition as SQLite keeps it in sqlite_master (no IF NOT EXISTS).
+PART_SCHEMA = {
+    PART_INDEX: "CREATE INDEX idx_ledger_parent ON ledger(parent_id)",
+    "ledger_part_insert": """CREATE TRIGGER ledger_part_insert BEFORE INSERT ON ledger
+BEGIN
+  SELECT RAISE(ABORT, 'parts: a row is never its own item') WHERE NEW.parent_id = NEW.id;
+  SELECT RAISE(ABORT, 'parts: no such item')
+    WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger WHERE id = NEW.parent_id);
+  SELECT RAISE(ABORT, 'parts: only an item holds parts')
+    WHERE NEW.parent_id IS NOT NULL AND (SELECT type FROM ledger WHERE id = NEW.parent_id) IS NOT 'item';
+  SELECT RAISE(ABORT, 'parts: a part holds no parts (one level)')
+    WHERE NEW.parent_id IS NOT NULL AND (SELECT parent_id FROM ledger WHERE id = NEW.parent_id) IS NOT NULL;
+  SELECT RAISE(ABORT, 'parts: an item is never a part') WHERE NEW.parent_id IS NOT NULL AND NEW.type = 'item';
+  SELECT RAISE(ABORT, 'parts: a part and its item share a source')
+    WHERE NEW.parent_id IS NOT NULL AND TRIM(COALESCE((SELECT source FROM ledger WHERE id = NEW.parent_id), ''))
+      != TRIM(COALESCE(NEW.source, ''));
+  SELECT RAISE(ABORT, 'parts: a row that holds parts stays a top-level item with their source')
+    WHERE EXISTS (SELECT 1 FROM ledger WHERE parent_id = NEW.id)
+      AND (NEW.type IS NOT 'item' OR NEW.parent_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM ledger WHERE parent_id = NEW.id
+          AND TRIM(COALESCE(source, '')) != TRIM(COALESCE(NEW.source, ''))));
+END""",
+    "ledger_part_update": """CREATE TRIGGER ledger_part_update BEFORE UPDATE OF id, type, source, parent_id ON ledger
+BEGIN
+  SELECT RAISE(ABORT, 'parts: a row is never its own item') WHERE NEW.parent_id = NEW.id;
+  SELECT RAISE(ABORT, 'parts: no such item')
+    WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ledger WHERE id = NEW.parent_id);
+  SELECT RAISE(ABORT, 'parts: only an item holds parts')
+    WHERE NEW.parent_id IS NOT NULL AND (SELECT type FROM ledger WHERE id = NEW.parent_id) IS NOT 'item';
+  SELECT RAISE(ABORT, 'parts: a part holds no parts (one level)')
+    WHERE NEW.parent_id IS NOT NULL AND (SELECT parent_id FROM ledger WHERE id = NEW.parent_id) IS NOT NULL;
+  SELECT RAISE(ABORT, 'parts: an item is never a part') WHERE NEW.parent_id IS NOT NULL AND NEW.type = 'item';
+  SELECT RAISE(ABORT, 'parts: a part and its item share a source')
+    WHERE NEW.parent_id IS NOT NULL AND TRIM(COALESCE((SELECT source FROM ledger WHERE id = NEW.parent_id), ''))
+      != TRIM(COALESCE(NEW.source, ''));
+  SELECT RAISE(ABORT, 'parts: a row that holds parts cannot become a part')
+    WHERE NEW.parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM ledger WHERE parent_id = OLD.id);
+  SELECT RAISE(ABORT, 'parts: an item keeps its type, id and source while it holds parts')
+    WHERE EXISTS (SELECT 1 FROM ledger WHERE parent_id = OLD.id)
+      AND (NEW.type IS NOT 'item' OR NEW.id IS NOT OLD.id
+           OR TRIM(COALESCE(NEW.source, '')) != TRIM(COALESCE(OLD.source, '')));
+END""",
+    "ledger_part_delete": """CREATE TRIGGER ledger_part_delete BEFORE DELETE ON ledger
+WHEN EXISTS (SELECT 1 FROM ledger WHERE parent_id = OLD.id)
+BEGIN
+  SELECT RAISE(ABORT, 'parts: an item that holds parts is never deleted');
+END""",
+}
+PART_TRIGGERS = tuple(k for k in PART_SCHEMA if k != PART_INDEX)
+PARTS_MIGRATIONS = (PARTS_COLUMN, *(re.sub(r"^CREATE (INDEX|TRIGGER) ", r"CREATE \1 IF NOT EXISTS ", sql)
+                                    for sql in PART_SCHEMA.values()))
+
 # Migrations for existing databases (ALTER TABLE is idempotent-safe via try/except)
 MIGRATIONS = [
     "ALTER TABLE ledger ADD COLUMN conversation_id TEXT",
@@ -345,6 +422,10 @@ MIGRATIONS = [
     # to a thread the ledger is still tracking.
     "ALTER TABLE ledger ADD COLUMN gmail_thread_id TEXT",
     "CREATE INDEX IF NOT EXISTS idx_ledger_gmail_thread ON ledger(gmail_thread_id)",
+    # A part's item (the parts block above). migrate() runs these as one
+    # transaction (migrate_parts); a caller that runs the list one statement
+    # at a time gets the same schema.
+    *PARTS_MIGRATIONS,
 ]
 
 # The id prefixes of the rows preprocess.py's inbox detectors write: one
@@ -400,7 +481,32 @@ TYPES = {
     "dispute": Type("a billing or refund dispute"),
     "draft_pending": Type("a staged draft waiting for the user to send it",
                           closes_on_reply=True, deliverable=True),
+    # Every trait off: a rule keyed on a type set never reaches an item.
+    ITEM: Type("a request that holds the things owed for it (its parts); it closes when they do"),
 }
+# The types only code writes (lodge and patch refuse them otherwise):
+# `ledger.py types` lists them apart, and no lane adds or sets one.
+CODE_TYPES = frozenset({ITEM})
+ITEM_REFUSED_ADD = ("only code makes an item (the type `item`): add the row with its own type, "
+                    "and code puts it with an item")
+ITEM_REFUSED_SET = "only code makes a row an item or changes an item's type"
+PARENT_REFUSED = "--set parent_id is refused: only code puts a row under an item"
+PARENT_FIELD_REFUSED = ("parent_id is refused as a column or a metadata key: only code puts a row "
+                        "under an item, with lodge's or patch's own parent_id")
+
+
+def column_key_problem(keys) -> str:
+    """Why a metadata write that names these keys is refused, or "": a key
+    named like a column would stand for the column to some readers and not
+    to others, so the column is set instead (normalize repairs an old row
+    that has one)."""
+    bad = sorted(k for k in keys if k in CORE_COLUMNS)
+    if not bad:
+        return ""
+    if "parent_id" in bad:
+        return PARENT_FIELD_REFUSED
+    return (f"metadata key {bad[0]!r} is the name of a column: set the column {bad[0]} itself "
+            f"(a field, or --set {bad[0]}=...)")
 
 
 def types_with(trait: str) -> frozenset:
@@ -604,7 +710,8 @@ def checked_type(value: str | None, source: str | None) -> str:
         return t
     if t not in TYPES:
         raise ValueError(f"unknown type {value!r}; use one of: "
-                         + ", ".join(f"{k} ({v.meaning})" for k, v in TYPES.items()))
+                         + ", ".join(f"{k} ({v.meaning})" for k, v in TYPES.items()
+                                     if k not in CODE_TYPES))
     return t
 
 
@@ -648,6 +755,7 @@ CORE_COLUMNS = {
     "date_identified", "deadline",
     "follow_up_after", "snooze_until", "last_action", "notes", "priority",
     "email_archived", "source", "metadata", "created_at", "updated_at", "closed_at",
+    "parent_id",
 }
 
 # Metadata only the close policy writes (closure.claim, closure.claim_reject):
@@ -731,12 +839,219 @@ def _get_db() -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    migrate(conn)
+    return conn
+
+
+def migrate(conn) -> dict:
+    """Every migration, on an open connection: each earlier one on its own
+    (one already done fails and is passed by), then the parts schema in
+    one transaction (migrate_parts, whose result this returns). Never
+    raises for the parts schema: the ledger works without it."""
     for migration in MIGRATIONS:
+        if migration in PARTS_MIGRATIONS:
+            continue
         try:
             conn.execute(migration)
         except sqlite3.OperationalError:
             pass  # Column already exists
-    return conn
+    return migrate_parts(conn)
+
+
+def parts_state(conn, *, count: bool = False) -> dict:
+    """The parts schema as the database holds it, read-only: "column" (the
+    ledger has parent_id), "schema" ({index or trigger: "ok" | "missing" |
+    "changed"}), "complete" (all of it, as defined). With `count`: "parts"
+    (rows with an item), "items" (rows of type item) and "broken" (parts
+    whose item is missing, not an item, not top-level or of another
+    source, or that are items themselves); None without the column."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(ledger)").fetchall()}
+    have = {(r[0], r[1]): r[2] for r in conn.execute(
+        "SELECT type, name, sql FROM sqlite_master WHERE type IN ('index', 'trigger') AND name IN (%s)"
+        % ",".join("?" * len(PART_SCHEMA)), tuple(PART_SCHEMA)).fetchall()}
+    schema = {}
+    for name, sql in PART_SCHEMA.items():
+        key = ("index" if name == PART_INDEX else "trigger", name)
+        schema[name] = "missing" if key not in have else "ok" if have[key] == sql else "changed"
+    out = {"column": "parent_id" in cols, "schema": schema,
+           "complete": "parent_id" in cols and all(v == "ok" for v in schema.values())}
+    if count:
+        if out["column"]:
+            out["parts"] = conn.execute("SELECT COUNT(*) FROM ledger WHERE parent_id IS NOT NULL").fetchone()[0]
+            out["broken"] = conn.execute(
+                "SELECT COUNT(*) FROM ledger p LEFT JOIN ledger i ON i.id = p.parent_id "
+                "WHERE p.parent_id IS NOT NULL AND (i.id IS NULL OR i.type IS NOT 'item' "
+                "OR i.parent_id IS NOT NULL OR p.type = 'item' OR p.id = p.parent_id "
+                "OR TRIM(COALESCE(i.source, '')) != TRIM(COALESCE(p.source, '')))").fetchone()[0]
+        else:
+            out["parts"] = out["broken"] = None
+        out["items"] = conn.execute("SELECT COUNT(*) FROM ledger WHERE type = ?", (ITEM,)).fetchone()[0]
+    return out
+
+
+def migrate_parts(conn) -> dict:
+    """Add the parts column, its index and its triggers where missing, and
+    put back any whose text is not its definition, in one transaction
+    (BEGIN IMMEDIATE, or a savepoint in the caller's). Already complete: one
+    read, no lock. Returns {"ok", "added": [names], "error"}; a failure
+    rolls everything back and is not raised."""
+    try:
+        if parts_state(conn)["complete"]:
+            return {"ok": True, "added": [], "error": ""}
+    except sqlite3.Error as e:
+        return {"ok": False, "added": [], "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    begun = not conn.in_transaction
+    added: list[str] = []
+    try:
+        conn.execute("BEGIN IMMEDIATE" if begun else "SAVEPOINT ledger_parts")
+        state = parts_state(conn)       # again, under the write lock
+        if not state["column"]:
+            conn.execute(PARTS_COLUMN)
+            added.append("parent_id")
+        for name, sql in PART_SCHEMA.items():
+            if state["schema"][name] == "ok":
+                continue
+            if state["schema"][name] == "changed":
+                kind = "INDEX" if name == PART_INDEX else "TRIGGER"
+                conn.execute(f"DROP {kind} IF EXISTS {name}")
+            conn.execute(sql)
+            added.append(name)
+        conn.execute("COMMIT" if begun else "RELEASE ledger_parts")
+        return {"ok": True, "added": added, "error": ""}
+    except sqlite3.Error as e:
+        try:
+            if begun:
+                conn.rollback()
+            else:
+                conn.execute("ROLLBACK TO ledger_parts")
+                conn.execute("RELEASE ledger_parts")
+        except sqlite3.Error:
+            pass
+        return {"ok": False, "added": [], "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+def parts_health(db_path: Path | None = None) -> tuple[bool, str]:
+    """The sentinel's check of the parts schema (ok, one line): the same
+    step every open of the ledger runs (migrate_parts), so it never alerts
+    only because nothing opened the ledger since an update, and a schema a
+    writer changed is put back here too. A database busy past its timeout
+    is tried again at the next check."""
+    path = Path(db_path or DB_PATH)
+    if not path.exists():
+        return True, "no ledger database yet"
+    try:
+        conn = guarded_connect(path)
+    except Exception as e:
+        return True, f"parts check skipped: the ledger did not open ({type(e).__name__})"
+    try:
+        got = migrate_parts(conn)
+    finally:
+        conn.close()
+    if got["ok"]:
+        return True, ("the parts column and its guards are in place"
+                      + (f" (put back now: {', '.join(got['added'])})" if got["added"] else ""))
+    if "locked" in got["error"] or "busy" in got["error"]:
+        return True, "the ledger was busy; the parts schema is checked again next time"
+    return False, ("the ledger's parts column or its guards could not be added "
+                   f"({got['error']}); the assistant works without them, nothing uses them yet, "
+                   "and every open of the ledger tries again")
+
+
+def _source_word(value) -> str:
+    """A source as the triggers compare it (TRIM, NULL as blank)."""
+    return str(value or "").strip(" ")
+
+
+def _holds_parts(db, entry_id: str) -> bool:
+    try:
+        return db.execute("SELECT 1 FROM ledger WHERE parent_id = ? LIMIT 1", (entry_id,)).fetchone() \
+            is not None
+    except sqlite3.OperationalError:
+        return False    # no parts column yet: no row holds parts
+
+
+def _part_problem(db, entry_id: str, row_type, row_source, parent_id: str) -> str:
+    """Why row `entry_id` (of `row_type` and `row_source`) cannot be a part
+    of `parent_id`, or "": the triggers' rules, in plain words, checked
+    before the write so code gets this error and not the trigger's."""
+    if "parent_id" not in {r[1] for r in db.execute("PRAGMA table_info(ledger)").fetchall()}:
+        return "the ledger has no parts column yet; the next open of the ledger adds it"
+    if parent_id == entry_id:
+        return "a row is never its own item"
+    item = _sql_row(db, parent_id)
+    if item is None:
+        return f"no row {parent_id}"
+    if item["type"] != ITEM:
+        return f"{parent_id} is not an item: only an item holds parts"
+    if item["parent_id"]:
+        return f"{parent_id} is a part itself: one level only"
+    if row_type == ITEM:
+        return "an item is never a part"
+    if _source_word(item["source"]) != _source_word(row_source):
+        return "a part and its item share a source"
+    if _holds_parts(db, entry_id):
+        return f"{entry_id} holds parts and cannot become a part"
+    return ""
+
+
+def _field(row, key: str):
+    if row is None:
+        return None
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return row.get(key) if isinstance(row, dict) else None
+
+
+def is_item(row) -> bool:
+    """True for an item: a row of type `item` (which only code writes), the
+    request its parts are owed for. Pure, over one row (a dict as get
+    reads it, a sqlite3.Row, or None)."""
+    return canonical_type(_field(row, "type")) == ITEM
+
+
+def _reader(conn, db_path):
+    if conn is not None:
+        return conn, False
+    return guarded_connect(db_path or DB_PATH, read_only=True), True
+
+
+def parent_of(row, *, conn=None, db_path: Path | None = None) -> dict | None:
+    """The item a part is under, as get reads it; None for a row that is no
+    part, or whose item is gone. One read by primary key."""
+    pid = _field(row, "parent_id")
+    if not pid:
+        return None
+    db, own = _reader(conn, db_path)
+    try:
+        found = _sql_row(db, str(pid))
+    finally:
+        if own:
+            db.close()
+    return _row_to_dict(found) if found is not None else None
+
+
+def parts_of(item_id: str, *, conn=None, db_path: Path | None = None) -> list[dict]:
+    """The parts under an item, as get reads them, by id (their order on
+    screen is the reader's: no date decides it); [] for a row with none, or
+    a ledger with no parts column yet. One read on idx_ledger_parent."""
+    if not item_id:
+        return []
+    db, own = _reader(conn, db_path)
+    try:
+        cur = db.cursor()
+        cur.row_factory = sqlite3.Row
+        try:
+            found = cur.execute("SELECT * FROM ledger WHERE parent_id = ? ORDER BY id",
+                                (str(item_id),)).fetchall()
+        except sqlite3.OperationalError as e:
+            if "no such column" in str(e):
+                return []
+            raise
+    finally:
+        if own:
+            db.close()
+    return [_row_to_dict(r) for r in found]
 
 
 def _now() -> str:
@@ -744,7 +1059,8 @@ def _now() -> str:
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict:
-    """Convert a database row to a clean dict, merging metadata."""
+    """Convert a database row to a clean dict, merging metadata (never over
+    a column)."""
     d = dict(row)
     meta = {}
     if d.get("metadata"):
@@ -765,7 +1081,12 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
         except (ValueError, TypeError):
             pass
 
-    d.update(meta)
+    # A metadata key named like a column never shows over it, nor fills it
+    # when it is empty: the column is the row's value (normalize moves an
+    # old row's key into its empty column; lodge and patch refuse to write
+    # one, column_key_problem).
+    columns = set(dict(row)) | CORE_COLUMNS
+    d.update({k: v for k, v in meta.items() if k not in columns})
     return d
 
 
@@ -962,8 +1283,9 @@ TEXT_FIELDS = frozenset({"description", "notes", "last_action", "from_email", "f
 # Columns every write moves, or that an event never needs.
 UNRECORDED = frozenset({"updated_at", "metadata", "id"})
 # The thread ids, kept whole in an event whatever their length: a row moved
-# to another thread is read back from its history.
+# to another thread is read back from its history. A part's item too.
 THREAD_FIELDS = frozenset({"conversation_id", "gmail_thread_id"})
+WHOLE_FIELDS = THREAD_FIELDS | {"parent_id"}
 # A value this short (and not text) is kept as it is; longer, a hash.
 SHORT_CHARS = 80
 
@@ -992,7 +1314,7 @@ def _digest(value) -> tuple[int, str]:
 def _short(field: str, value) -> bool:
     if field in TEXT_FIELDS:
         return False
-    if field in THREAD_FIELDS:
+    if field in WHOLE_FIELDS:
         return value is None or isinstance(value, str)
     return value is None or isinstance(value, (bool, int, float)) or \
         (isinstance(value, str) and len(value) <= SHORT_CHARS)
@@ -1142,7 +1464,8 @@ def _checked_skips(skip, project: str) -> dict:
 
 def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
           skip: dict | None = None, project: str | None = None,
-          conn: sqlite3.Connection | None = None, db_path: Path | None = None) -> dict:
+          conn: sqlite3.Connection | None = None, db_path: Path | None = None,
+          parent_id: str = "", item_type: bool = False) -> dict:
     """Create one ledger row from `fields` (LODGE_COLUMNS, an "id", and
     the row's first metadata as a dict under "metadata"). A column given is
     written as given (None is NULL, "" is ""); one not given is NULL, or
@@ -1157,6 +1480,13 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     and nothing is committed (the caller commits or rolls back); without
     it, lodge opens the ledger (`db_path`, else DB_PATH).
 
+    Structure is code's alone, by two arguments no command line passes:
+    `parent_id` lodges the row as a part of that item (checked as the
+    triggers check it, _part_problem; recorded in the add event's
+    `changed`), and `item_type` lets the row be an item (type `item`,
+    CODE_TYPES), which is refused otherwise. An item keeps its type through
+    the end-on-add step.
+
     Returns {"added": True, "id", "entry" (the stored row, as get reads
     it), "told" (what row_end_on_add tells the writer), "project" (when
     placed)}, or {"added": False, "exists": True, "id"} when the id is
@@ -1165,6 +1495,11 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     fields = dict(fields)
     entry_id = str(fields.pop("id", "") or "")
     meta = dict(fields.pop("metadata", None) or {})
+    if "parent_id" in fields:
+        raise ValueError(PARENT_FIELD_REFUSED)
+    problem = column_key_problem(meta)
+    if problem:
+        raise ValueError(problem)
     unknown = sorted(set(fields) - set(LODGE_COLUMNS))
     if unknown:
         raise ValueError(f"lodge takes no column {', '.join(unknown)}")
@@ -1206,8 +1541,15 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         status, implied_type = checked_status(fields.get("status") or "open")
         fields["status"] = status
         fields["type"] = checked_type(implied_type or fields["type"], fields.get("source"))
+        if fields["type"] in CODE_TYPES and not item_type:
+            raise ValueError(ITEM_REFUSED_ADD)
         if meta.get("closes_on"):
             meta["closes_on"] = _checked_closes_on(meta["closes_on"])
+        parent_id = str(parent_id or "")
+        if parent_id:
+            problem = _part_problem(db, entry_id, fields["type"], fields.get("source"), parent_id)
+            if problem:
+                raise ValueError(f"parent_id: {problem}")
 
         # Every closure signal on mail joins on the thread's id: read it
         # from the message when only the message id is given.
@@ -1217,7 +1559,9 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         told = {}
         if "end_on_add" not in skip and status in OPEN_STATUSES:
             told = row_end_on_add(entry_id, fields, meta)
-            fields["type"] = told.pop("type", fields["type"])
+            retyped = told.pop("type", fields["type"])
+            if fields["type"] not in CODE_TYPES:
+                fields["type"] = retyped
 
         now = _now()
         given = fields.get("date_identified")
@@ -1226,6 +1570,9 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
                 "updated_at"]
         values = [entry_id, *(fields[c] for c in LODGE_COLUMNS if c in fields),
                   json.dumps(meta), now, now]
+        if parent_id:
+            cols.append("parent_id")
+            values.append(parent_id)
         try:
             db.execute(f"INSERT INTO ledger ({', '.join(cols)}) "
                        f"VALUES ({', '.join('?' * len(cols))})", values)
@@ -1264,8 +1611,10 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
 # draft-claim note (preprocess.py), the work cases (cases.py) and the
 # letter migration (letters.py), the mail sync (ledger_sync.py), the
 # nightly reconcile (ledger_reconcile.py) and the kept-mail rows
-# (mail_privacy.py). closure.py's close, propose, fold, claim and card
-# writes are the close decision (closure.settle) and stay there.
+# (mail_privacy.py), and closure.py's repeat fold and card stamps. A close
+# (closure.settle's decision, its sibling sweep included) comes in by
+# write_close, below. The close policy's own state (a proposal, a claim, a
+# reject's vetoes: closure._write_meta) stays closure's.
 #
 # One transaction: the row is read under the write lock (BEGIN IMMEDIATE,
 # or inside the caller's open transaction), the change is worked out from
@@ -1289,11 +1638,15 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
 #
 # The event: one `update` (row_changes: old and new for short values and
 # for the thread ids, a length and a hash for text), or the transition the
-# caller names (`kind`: hold, unhold) with its own evidence; none when
-# nothing changed. A reopen keeps its own event beside the update, which
-# leaves out what the reopen records. A write under `quiet` records none:
-# QUIET names the refreshes that are not work on the item, and such a
-# write changes its own metadata key and nothing else.
+# caller names (`kind`: hold, unhold, fold) with its own evidence and
+# signal; none when nothing changed. A reopen keeps its own event beside
+# the update, which leaves out what the reopen records. A write under
+# `quiet` records none: QUIET names the refreshes that are not work on the
+# item, and such a write changes its own metadata key and nothing else.
+#
+# A close is closure.settle's decision, and its row change comes in by
+# write_close (below), patch's sibling: the same transaction, lock and
+# status hook, and the `close` event as the write's one event.
 PATCH_STEPS = {
     "hold": "a status, a snooze date or a follow-up date set on the row is a new decision on "
             "it: the owner's hold ends for good",
@@ -1310,10 +1663,13 @@ QUIET = {
     "kept_received": "the kept-mail sync stamps the newest record of the thread it has read",
 }
 QUIET_META = frozenset(QUIET)
-# The transitions patch records in place of an `update` for its caller.
-PATCH_KINDS = ("update", "hold", "unhold")
-# The columns a write may change (updated_at moves with `touch`).
-PATCH_COLUMNS = frozenset(CORE_COLUMNS - {"id", "metadata", "created_at", "updated_at"})
+# The transitions patch records in place of an `update` for its caller
+# (a fold: a repeat's newer date handed to the row it repeats,
+# closure.fold_duplicate).
+PATCH_KINDS = ("update", "hold", "unhold", "fold")
+# The columns a write may change (updated_at moves with `touch`); a part's
+# item only by patch's own parent_id.
+PATCH_COLUMNS = frozenset(CORE_COLUMNS - {"id", "metadata", "created_at", "updated_at", "parent_id"})
 # What a renew's own event records (closure.note_renew): its update event
 # leaves these out.
 RENEW_FIELDS = frozenset({"status", "closed_at", "meta.renewed_at", "meta.close_vetoes"})
@@ -1329,11 +1685,53 @@ DROP = _Drop()
 
 
 def status_changed(db, entry_id: str, old: str, new: str) -> None:
-    """Called by patch once for each write that changes a row's status, in
-    the write's transaction. The seam for sub-items: a child row (one level
-    under a parent, by parent_id) will roll its state up to its parent
-    here. No behaviour yet."""
+    """Called once for each write that changes a row's status (patch, and
+    write_close for every close), in the write's transaction. The seam for
+    sub-items: a part (one level under an item, by parent_id) will roll its
+    state up to its item here. No behaviour yet."""
     return None
+
+
+def _apply(db, entry_id: str, before, sets: dict):
+    """Write `sets` to the row (read as `before` under the write lock) and
+    call status_changed when its status moved. The row after the write."""
+    if not sets:
+        return before
+    db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
+               (*sets.values(), entry_id))
+    after = _sql_row(db, entry_id)
+    old, new = dict(before).get("status"), dict(after).get("status")
+    if new != old:
+        status_changed(db, entry_id, old, new)
+    return after
+
+
+def _one_write(db, write, *, own: bool) -> dict:
+    """Run `write()` (it returns a dict with "changed") as one write: under
+    the write lock (BEGIN IMMEDIATE when no transaction is open, else in the
+    caller's) and a savepoint that a failure rolls back. A write that
+    changed nothing gives back a lock it took at once; one this call began
+    is committed when the connection is its own or in autocommit mode, and
+    is otherwise the caller's to commit."""
+    begun = False
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+        begun = True
+    db.execute("SAVEPOINT ledger_patch")
+    try:
+        out = write()
+    except BaseException:
+        db.execute("ROLLBACK TO ledger_patch")
+        db.execute("RELEASE ledger_patch")
+        if begun:
+            db.rollback()
+        raise
+    db.execute("RELEASE ledger_patch")
+    if begun and not out["changed"]:
+        db.rollback()       # nothing written: the write lock goes back at once
+    elif own or (begun and _autocommits(db)):
+        db.commit()
+    return out
 
 
 def _closure_mod():
@@ -1374,8 +1772,9 @@ def _autocommits(db) -> bool:
 def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, surface: str = "",
           verb: str = "patch", what: str = "", note: str = "", kind: str = "update",
           evidence=None, quiet: str = "", skip: dict | None = None, touch: bool = True,
-          renew: str = "", reopen_actor: str = "", conn: sqlite3.Connection | None = None,
-          db_path: Path | None = None) -> dict:
+          renew: str = "", reopen_actor: str = "", signal: str = "",
+          conn: sqlite3.Connection | None = None, db_path: Path | None = None,
+          parent_id=None, item_type: bool = False) -> dict:
     """Change one existing row: `fields` (PATCH_COLUMNS) and `meta`
     (metadata keys merged into the row's; DROP removes one). A value may be
     a function of the current one (None for a key the row lacks; DROP
@@ -1385,8 +1784,9 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
 
     `actor` is the event's (owner, lane:<name>, detector:<name>,
     code:<name>); `surface`, `verb`, `what` and `note` go in it. `kind`
-    names a transition (hold, unhold) recorded with `evidence` in place of
-    the update event. `quiet` names a refresh (QUIET) that records none.
+    names a transition (hold, unhold, fold) recorded with `evidence` and
+    `signal` in place of the update event. `quiet` names a refresh (QUIET)
+    that records none.
     `skip` maps a PATCH_STEPS name to why this caller leaves it out.
     `renew` is the time of the new message a closed row opens again on
     (intake's renew, closure.note_renew); `reopen_actor` is the reopen's
@@ -1394,11 +1794,28 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
     caller's transaction and nothing is committed; without it, patch opens
     the ledger (`db_path`, else DB_PATH).
 
+    Structure is code's alone, by two arguments no command line passes:
+    `parent_id` puts the row under that item (checked as the triggers check
+    it, _part_problem), or takes it out with DROP; None leaves it. The
+    change is in the update event's `changed`, old and new, whole.
+    `item_type` lets the write make the row an item or change an item's
+    type (CODE_TYPES), which is refused otherwise; an item that holds parts
+    keeps its type either way.
+
     Returns {"found", "id", "changed", "before", "after" (sqlite3.Row),
     "reopened", "event"}; "found" False, with nothing written, when there
     is no such row. Raises ValueError, with nothing written, for a write a
     check refuses."""
     fields = dict(fields or {})
+    if "parent_id" in fields:
+        raise ValueError(PARENT_FIELD_REFUSED)
+    if isinstance(meta, dict):
+        # A key named like a column may only be taken out (DROP: the repair).
+        problem = column_key_problem(k for k, v in meta.items() if v is not DROP)
+        if problem:
+            raise ValueError(problem)
+    if parent_id is not None and (kind != "update" or quiet):
+        raise ValueError("parent_id: a part's item moves in an update write, with its event")
     unknown = sorted(set(fields) - PATCH_COLUMNS)
     if unknown:
         raise ValueError(f"patch takes no column {', '.join(unknown)}")
@@ -1414,36 +1831,20 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
                              f"`reject --user-said` write it")
     own = conn is None
     db = _patch_db(db_path) if own else conn
-    begun = False
     try:
-        if not db.in_transaction:
-            db.execute("BEGIN IMMEDIATE")
-            begun = True
-        db.execute("SAVEPOINT ledger_patch")
-        try:
-            out = _patch_row(db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb,
-                             what=what, note=note, kind=kind, evidence=evidence, quiet=quiet,
-                             skip=skip, touch=touch, renew=renew, reopen_actor=reopen_actor)
-        except BaseException:
-            db.execute("ROLLBACK TO ledger_patch")
-            db.execute("RELEASE ledger_patch")
-            if begun:
-                db.rollback()
-            raise
-        db.execute("RELEASE ledger_patch")
-        if begun and not out["changed"]:
-            db.rollback()       # nothing written: the write lock goes back at once
-        elif own or (begun and _autocommits(db)):
-            db.commit()
+        return _one_write(db, lambda: _patch_row(
+            db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb, what=what,
+            note=note, kind=kind, evidence=evidence, quiet=quiet, skip=skip, touch=touch,
+            renew=renew, reopen_actor=reopen_actor, signal=signal, parent_id=parent_id,
+            item_type=item_type), own=own)
     finally:
         if own:
             db.close()
-    return out
 
 
 def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: str, verb: str,
                what: str, note: str, kind: str, evidence, quiet: str, skip: dict, touch: bool,
-               renew: str, reopen_actor: str) -> dict:
+               renew: str, reopen_actor: str, signal: str, parent_id, item_type: bool) -> dict:
     """patch's read, checks and write, in its transaction."""
     closure = _closure_mod()
     row = _sql_row(db, entry_id)
@@ -1458,6 +1859,9 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         if any(m.get(k) != prior.get(k) for k in POLICY_META):
             raise ValueError("close-policy metadata is written only by `close --user-said` and "
                              "`reject --user-said`")
+        problem = column_key_problem(k for k in m if k not in prior or m[k] != prior[k])
+        if problem:
+            raise ValueError(problem)
     else:
         m = dict(prior)
         for k, v in (meta or {}).items():
@@ -1487,6 +1891,28 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
     if status == DONE_STATUS and cur.get("status") in OPEN_STATUSES:
         raise ValueError(f"{entry_id} is open: a close is closure.settle's decision "
                          "(`ledger.py close`), never a field write")
+    # Structure: a row becomes an item, stops being one or moves under one
+    # only by code (item_type, parent_id); the triggers hold the same rules.
+    if "type" in new and (new["type"] in CODE_TYPES) != (cur.get("type") in CODE_TYPES):
+        if not item_type:
+            raise ValueError(ITEM_REFUSED_SET)
+        if cur.get("type") in CODE_TYPES and _holds_parts(db, entry_id):
+            raise ValueError("parent_id: an item keeps its type while it holds parts")
+    if parent_id is not None:
+        if "parent_id" not in cur:
+            raise ValueError("parent_id: the ledger has no parts column yet; the next open of the "
+                             "ledger adds it")
+        if parent_id is DROP:
+            new["parent_id"] = None
+        else:
+            pid = str(parent_id or "")
+            problem = _part_problem(db, entry_id, new.get("type", cur.get("type")), cur.get("source"),
+                                    pid) if pid else "name the item, or DROP to take the row out"
+            if problem:
+                raise ValueError(f"parent_id: {problem}")
+            new["parent_id"] = pid
+    elif cur.get("parent_id") and new.get("type") in CODE_TYPES:
+        raise ValueError("parent_id: an item is never a part")
 
     now = _now()
     closed = cur.get("status") in ("completed", "closed")
@@ -1527,12 +1953,7 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
     sets = {col: val for col, val in new.items() if col == "updated_at" or val != cur.get(col)}
     if m != prior:
         sets["metadata"] = json.dumps(m, sort_keys=True, default=str)
-    if sets:
-        db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
-                   (*sets.values(), entry_id))
-    after = _sql_row(db, entry_id) if sets else row
-    if dict(after).get("status") != cur.get("status"):
-        status_changed(db, entry_id, cur.get("status"), dict(after).get("status"))
+    after = _apply(db, entry_id, row, sets)
     event = False
     if sets and not quiet:
         if kind == "update":
@@ -1540,9 +1961,91 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
                                   surface=surface, what=what, verb=verb, note=note,
                                   skip=(RENEW_FIELDS if renew else REOPEN_FIELDS) if reopening else ())
         else:
-            event = closure.record_event(db, entry_id, kind, actor=actor, evidence=evidence, note=note)
+            event = closure.record_event(db, entry_id, kind, signal=signal, actor=actor,
+                                         evidence=evidence, note=note)
     return {"found": True, "id": entry_id, "changed": bool(sets), "before": row, "after": after,
             "reopened": reopening, "event": event}
+
+
+# ── write_close: the row change of a close settle decided ──────────────
+# closure.settle decides a close (closure._close_row for the row,
+# _sweep_siblings for the detector rows the same evidence answers); this is
+# its write, and nothing else calls it. patch refuses a close of an open
+# row, so a close never comes in by a field write. The same door as patch
+# (_one_write: the write lock, a savepoint, the caller's transaction) and
+# the same status hook; the `close` event, in the shape every reader of
+# closes knows (the hill climb, closure_labels, owner_decisions, the item
+# context, the work record, closure.report), is the write's one event.
+
+def write_close(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
+                actor: str, evidence=None, lead: dict | None = None) -> dict:
+    """Close one row as closure decided, in `db`'s transaction: status
+    completed, closed_at and updated_at `at`, the closing note as the last
+    action, and the metadata `meta(current)` returns (`meta` is called on
+    the row's metadata as read under the write lock). Records the `close`
+    event (tier, signal, actor, evidence, note, at), after `lead` (the
+    record_event arguments of an event that belongs before it: a confirm),
+    and calls status_changed when the status moves. Commits only what it
+    began on a connection in autocommit mode; otherwise the caller commits.
+
+    A row that is no longer open under the lock (another process closed it
+    after the caller read it) is left as it is: nothing is written and no
+    event is recorded, as settle would have done had it read the row then,
+    so no close is counted twice. Returns {"found", "id", "changed",
+    "before", "after", "event"}, with "already" (the status) and
+    "closed_by" (the signal that closed it) for such a row."""
+    return _one_write(db, lambda: _write_close_row(
+        db, entry_id, meta=meta, note=note, at=at, signal=signal, tier=tier, actor=actor,
+        evidence=evidence, lead=lead), own=False)
+
+
+def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str, tier: str,
+                     actor: str, evidence, lead) -> dict:
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return {"found": False, "id": entry_id, "changed": False, "before": None, "after": None,
+                "event": False}
+    if row["status"] not in OPEN_STATUSES:
+        by = _meta_of(row).get("closed_by")
+        return {"found": True, "id": entry_id, "changed": False, "before": row, "after": row,
+                "event": False, "already": row["status"],
+                "closed_by": str(by.get("signal") or "") if isinstance(by, dict) else ""}
+    m = meta(_meta_of(row))
+    sets = {"status": DONE_STATUS, "closed_at": at, "last_action": note, "updated_at": at,
+            "metadata": json.dumps(m, sort_keys=True, default=str)}
+    after = _apply(db, entry_id, row, sets)
+    closure = _closure_mod()
+    if lead:
+        closure.record_event(db, entry_id, **lead)
+    event = closure.record_event(db, entry_id, "close", tier=tier, signal=signal,
+                                 actor=actor, evidence=evidence, note=note, ts=at)
+    return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
+            "event": event}
+
+
+def write_policy_meta(db, entry_id: str, change) -> dict:
+    """The close policy's own metadata write (closure._write_meta, and only
+    it): `change(current)` returns the row's new metadata from its metadata
+    as read under the write lock (_one_write), the close-policy keys
+    (POLICY_META) included, which patch and lodge refuse. Metadata only: no
+    updated_at, no status, no event (the policy records its own). Returns
+    {"found", "changed"}."""
+    return _one_write(db, lambda: _write_policy_meta_row(db, entry_id, change), own=False)
+
+
+def _write_policy_meta_row(db, entry_id: str, change) -> dict:
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return {"found": False, "changed": False}
+    prior = _meta_of(row)
+    new = change(dict(prior))
+    if new == prior:
+        return {"found": True, "changed": False}
+    problem = column_key_problem(k for k in new if k not in prior or new[k] != prior[k])
+    if problem:
+        raise ValueError(problem)
+    _apply(db, entry_id, row, {"metadata": json.dumps(new, sort_keys=True, default=str)})
+    return {"found": True, "changed": True}
 
 
 def cmd_add(args) -> int:
@@ -1556,6 +2059,9 @@ def cmd_add(args) -> int:
             continue
         k, v = pair.split("=", 1)
         k = field_name(k)
+        if k == "parent_id":
+            _output({"error": PARENT_REFUSED})
+            return 1
         (core_extra if k in CORE_COLUMNS else metadata)[k] = v
     if getattr(args, "closes_on", None):
         metadata["closes_on"] = args.closes_on
@@ -1667,11 +2173,11 @@ def cmd_update(args) -> int:
             continue
         k, v = pair.split("=", 1)
         k = field_name(k)
-        if k == "source" or k in POLICY_META:
+        if k == "source" or k in POLICY_META or k == "parent_id":
             # A row's source is set once, when a plugin adds it: a new one
             # would take a core row off every list. The claim keys are the
-            # close policy's (closure.claim).
-            _output({"error": f"--set {k} is refused: "
+            # close policy's (closure.claim). A part's item is code's.
+            _output({"error": PARENT_REFUSED if k == "parent_id" else f"--set {k} is refused: "
                               + ("a row's source never changes" if k == "source"
                                  else "only `close --user-said` and `reject --user-said` write it")})
             db.close()
@@ -2284,11 +2790,9 @@ def cmd_promoted(args) -> int:
         done = []
         for rid in args.noted:
             row = db.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone()
-            if row is None or not closure.mark_noted(db, rid):
+            if row is None or not closure.mark_noted(db, rid, actor=getattr(args, "actor", ""),
+                                                     surface=getattr(args, "surface", "")):
                 continue
-            record_change(db, rid, "update", before=row, after=_read_row(db, rid),
-                          actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
-                          verb="noted")
             arch = _archive_after_close(db, row, [rid], skip=False)
             db.commit()
             done.append({"id": rid, **arch})
@@ -2482,13 +2986,8 @@ def cmd_proposals(args) -> int:
         return 1
     db = _get_db()
     if getattr(args, "mark_carded", None):
-        before = {rid: _read_row(db, rid) for rid in args.mark_carded}
-        closure.mark_carded(db, args.mark_carded)
-        for rid, row in before.items():
-            if row is not None:
-                record_change(db, rid, "update", before=row, after=_read_row(db, rid),
-                              actor=getattr(args, "actor", ""), surface=getattr(args, "surface", ""),
-                              verb="carded")
+        closure.mark_carded(db, args.mark_carded, actor=getattr(args, "actor", ""),
+                            surface=getattr(args, "surface", ""))
         db.commit()
     rows = closure.pending_proposals(db)
     db.close()
@@ -4366,6 +4865,8 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
         except ValueError:
             status, implied = row["status"], ""
         new_type = implied or canonical_type(row["type"])
+        if row["type"] in CODE_TYPES:
+            new_type = row["type"]      # an item's type is code's (patch, item_type)
         if not plugin and new_type not in TYPES:
             report["unknown_types"].append([row["id"], row["type"]])
             new_type = row["type"]
@@ -4391,7 +4892,8 @@ def normalize_rows(conn: sqlite3.Connection) -> dict:
             value = meta.pop(key)
             meta_changed = True
             if name not in CORE_COLUMNS or name in ("id", "type", "status", "metadata",
-                                                     "created_at", "updated_at", "source"):
+                                                     "created_at", "updated_at", "source",
+                                                     "parent_id"):
                 if name not in CORE_COLUMNS:
                     meta.setdefault(name, value)
                 continue
@@ -4458,7 +4960,9 @@ def cmd_normalize(args) -> int:
 
 def cmd_types(args) -> int:
     """The type and status words a row may carry."""
-    _output({"types": {k: v.meaning for k, v in TYPES.items()}, "statuses": list(STATUSES),
+    _output({"types": {k: v.meaning for k, v in TYPES.items() if k not in CODE_TYPES},
+             "code_types": {k: TYPES[k].meaning for k in sorted(CODE_TYPES)},
+             "statuses": list(STATUSES),
              "aliases": {**TYPE_ALIASES, **STATUS_IS_TYPE},
              "config_types": {k: v._asdict() for k, v in CONFIG_TYPES.items()},
              "config_errors": CONFIG_TYPE_ERRORS,

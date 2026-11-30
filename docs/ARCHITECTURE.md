@@ -937,8 +937,32 @@ changed. Lines go once per code, rule and key pair a day to
 `item:#` and 12 hex characters) and counts, never a title, a name or a
 line of text. `item_tree.py report --days N` counts the lines by code and
 by rule; `item_tree.py plan` prints the census a backfill would produce
-(items, parts, request rows, shared threads, repeats), counts only. Both
-run only as the owner.
+(items, parts, request rows, shared threads, repeats), counts only, and a
+line on the database's parts column below. Both run only as the owner.
+
+**The parts column (the shape, unused yet).** A ledger row may name its
+item in `parent_id`; an item is a row of type `item`, every trait off, so
+no rule keyed on a type set reaches one. Nothing writes either yet. Only
+code may: `ledger.lodge` and `ledger.patch` take a part's item by their
+own `parent_id` argument and a type `item` only with `item_type`; the
+command line refuses `add --type item`, `--set type=item`, a change of an
+item's type and `--set parent_id`, and `ledger.py types` lists `item`
+apart, under `code_types`. A move is in the update event's `changed`, old
+and new, whole. SQLite triggers hold the shape for every writer of the
+file, a direct `sqlite3` write included: a part's item exists, is
+top-level, is an item and has the part's source; a row is never its own
+item and an item is never a part; a row that holds parts never becomes a
+part; an item that holds parts keeps its type, id and source and is never
+deleted. The column, its index (`idx_ledger_parent`) and the triggers
+are migrations: every open of the ledger (`ledger.migrate`) adds whatever
+is missing and puts back an index or trigger whose text is not its
+definition, in one short transaction that a failure rolls back whole,
+leaving the ledger as it was and usable; the sentinel runs the same step
+every ten minutes (`ledger_parts`) and reports a failure to the health
+channel once. `ledger.is_item`, `parent_of` and `parts_of` read it (a key
+lookup and the index). The resident can still change the file; until the
+database leaves its reach (#381), a guard it drops is back at the next
+open, and `item_tree.py plan` counts any row that breaks the shape.
 
 ## Item context: what Tacitus knows about an item
 
@@ -3512,7 +3536,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
-| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch` |
+| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch` |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -3834,10 +3858,26 @@ unless the caller leaves one out by name, with its reason (`skip`): the
 date sweeps and intake's reopen keep a hold, `normalize` keeps a hold and
 `closed_at`, the appending writers and the owner-side setters keep no
 closing line, and the letter migration's reopen demotes no signal.
-`ledger.status_changed` is called once for each write that changes a
-row's status: the seam where a sub-item's state will roll up to its
-parent. `closure.py`'s own close, propose, fold, claim and card writes are
-the close decision and stay there.
+A close is `closure.settle`'s decision, and its row change comes in by
+`ledger.write_close`, `patch`'s sibling on the same lock and transaction:
+the row, its detector siblings the same evidence answers, each with its
+`close` event as the write's one event, in the shape every reader of
+closes knows. The fold that hands a repeat's newer date to the row it
+repeats, and the bot's card and note stamps, are `patch` writes with
+their own events (`fold`, `update`). `ledger.status_changed` is called
+exactly once for each write that changes a row's status, on every path
+(the closes included): the seam where a part's state will roll up to its
+item. A close of a row another process closed after `settle` read it
+writes nothing and records no second close (the answer says the row was
+already closed, and by which signal), so no close is counted twice. The
+close policy's own state (a proposal, a claim, a reject's vetoes) comes in
+by `ledger.write_policy_meta`: only the keys the policy changed are
+written, onto the metadata as read under the write lock, so another
+writer's key survives; it is the one path that writes the close-policy
+keys, and it never changes a status. A metadata key named like a column
+is never written (`lodge` and `patch` refuse it and name the column to
+set) and never read over the column (`_row_to_dict`); `normalize` moves an
+old row's key into its empty column.
 
 A row says what finishes it when it is written: `ledger.py add
 --closes-on reply|submission|event|manual|lapse`. That is how a task whose

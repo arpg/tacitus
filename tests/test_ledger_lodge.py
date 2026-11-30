@@ -159,7 +159,7 @@ def row(**cols) -> dict:
                               "source_message_id", "conversation_id", "date_identified", "deadline",
                               "follow_up_after", "snooze_until", "last_action", "notes", "priority",
                               "source", "metadata", "created_at", "updated_at", "closed_at",
-                              "gmail_thread_id")}
+                              "gmail_thread_id", "parent_id")}
     base.update(status="open", email_archived=0, metadata="{}", created_at=NOW, updated_at=NOW)
     base.update(cols)
     return base

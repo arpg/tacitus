@@ -32,7 +32,10 @@ def test_the_types_and_their_meanings_are_unchanged():
         "reimbursement": "receipts and reimbursement paperwork",
         "dispute": "a billing or refund dispute",
         "draft_pending": "a staged draft waiting for the user to send it",
+        "item": "a request that holds the things owed for it (its parts); it closes when they do",
     }
+    assert ledger_mod.CODE_TYPES == {"item"}
+    assert all(not getattr(ledger_mod.TYPES["item"], t) for t in ledger_mod.TRAITS)
 
 
 def test_the_rules_read_the_traits():
