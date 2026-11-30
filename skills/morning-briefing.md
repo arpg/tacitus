@@ -325,9 +325,11 @@ applies: money, contracts or legal commitments; program officers or
 deans; declining an invitation or request; a first email to someone
 outside the institution's domains; or a decision only the user can make. Say what
 the decision is, not that a decision exists. An item or row with
-`owner_said` is a thread the user already decided, in his words: never
-draft against it. When it says no reply goes out, the one line is "They
-asked again. On <day> you said no reply. Still no reply?". `create-reply` holds these rules in code for a scheduled run:
+`owner_said` is a thread the user already decided: `said` holds his own
+words, and is empty when he decided by a click or a rule. Never draft
+against it, and never quote a row's notes as his words. When `no_reply`
+is true, the one line is "They asked again. On <day> you said no reply.
+Still no reply?". `create-reply` holds these rules in code for a scheduled run:
 when it answers `needs_owner`, record its `reason` as the decision; never
 retry it. A row with `kept_level` "Kept on your machine" or "Facts only"
 stays on the user's own model: never read or draft it, and never put its
