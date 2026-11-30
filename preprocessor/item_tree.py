@@ -42,13 +42,19 @@ wins, with no word lists:
           ref        X shares a reference identifier (project_store's
                      ENTITY_RE in the description) with a row open or
                      closed in the last 120 days
-  offer   r2         the same counterpart (the same address, a shared
-                     person-name token, or a shared rare thread
-                     participant), text similarity 0.3 or more, within 45
-                     days, both open at once, and no stream veto
+  offer   r2         the same counterpart, text similarity 0.3 or more,
+                     within 45 days, both open at once, and no stream veto.
+                     The counterpart: where both rows have people on their
+                     counterpart roles (the people store's links, below),
+                     a person they share; else, as before the store, the
+                     same address, a shared person-name token, or a shared
+                     rare thread participant
           r3         a shared project, within 14 days, similarity 0.2 or
                      more, no stream veto; only when r2 finds nothing
   veto    r2 | r3    a pair the rule matched that the stream veto removed
+  apart   r2         a pair the name tokens would offer (or veto) that the
+                     people store keeps apart: both rows have people, and
+                     none is shared
   form               an item the attaches would make over a plain row
                      (`n` its rows); an attach to an existing item forms
                      none
@@ -73,10 +79,15 @@ that 40 rows or fewer carry. The stream veto: each of the two rows has
 three or more near-identical rows (digit-masked similarity 0.7 or more)
 from its own sender on other threads, and the two share no reference
 identifier.
-One identity per person does not exist yet (the people store holds a
-small share of senders): the counterpart test uses what exists, the
-address, the name tokens and the thread record's names. The case work key
-(cases.find_case) is not run here.
+The counterpart by person (an owner process, once the people store and
+the rows' links exist: people.counterparts): a row's people are those on
+its asker, about, owed_to and waiting_on links, merges followed, an office
+or a system only through about, never the owner. When both rows have
+people, a shared person decides and the name tokens leave the test; when
+either has none, the test is today's. Each r2 offer or veto decided by
+person carries `basis`: `person` (the name tokens agree) or `person_only`
+(only the people store finds them one counterpart); a line with no basis
+used the tokens. The case work key (cases.find_case) is not run here.
 
 The shadow (`shadow`, from Home's tick beside the registry's shadow, under
 the same `home.registry` "shadow" setting and at the same cadence) writes
@@ -116,14 +127,16 @@ except ImportError:  # run from preprocessor/
 
 CODES = ("split", "join", "case_no_row", "part_other_thread", "thread_case_mix", "orphan_part",
          "merge_pair")
-PLACE_CODES = ("attach", "offer", "veto", "ambiguous", "form")
+PLACE_CODES = ("attach", "offer", "veto", "ambiguous", "form", "apart")
 RULES = ("thread", "renew", "ref", "r2", "r3")
 MADE = ("request_row", "case_id", "thread")
 LOG_DIR = "item-tree"
 LOG_FILE = "shadow.jsonl"
 LOG_TAIL_BYTES = 512 * 1024
 # The fields a line may carry: codes, rules, hashed keys and a count.
-LINE_KEYS = ("day", "at", "code", "rule", "key", "with", "n")
+LINE_KEYS = ("day", "at", "code", "rule", "key", "with", "n", "basis")
+# How an r2 line's counterpart was decided (absent: the name tokens).
+BASES = ("person", "person_only")
 _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 DAY_S = 86400.0
 
@@ -456,19 +469,22 @@ class Corpus:
         self.text: Tfidf | None = None
         self.masked: Tfidf | None = None
         self.by: dict[str, dict] = {k: defaultdict(list) for k in
-                                    ("conv", "sender", "person", "people", "ref", "project")}
+                                    ("conv", "sender", "person", "people", "ref", "project", "pid")}
+        self.pids: dict[str, frozenset] = {}
         self._stream: dict[str, int] = {}
         self.signature: Any = None
 
     @classmethod
     def from_rows(cls, rows: list[dict], *, people: list | None = None, projects: list | None = None,
-                  signature: Any = None) -> "Corpus":
+                  signature: Any = None, pids: dict | None = None) -> "Corpus":
         """`rows`: dicts with id, status, description, from_email,
         from_name, conversation_id, gmail_thread_id, date_identified,
         created_at, closed_at, source and `people` (the thread record's
         people list, or its JSON); every row of the ledger, a plugin's too
         (its words count for the name tokens only). `people`: (name,
-        aliases) of the people store. `projects`: (project id, row id)."""
+        aliases) of the people store. `projects`: (project id, row id).
+        `pids`: {row id: the person ids on its counterpart roles}
+        (people.counterparts), None before the people store."""
         c = cls()
         c.signature = signature
         raw: set = set()
@@ -514,6 +530,7 @@ class Corpus:
             if str(lid) in c.recs:
                 proj[str(lid)].add(str(pid))
         c.projects = {k: frozenset(v) for k, v in proj.items()}
+        c.pids = {str(k): frozenset(v) for k, v in (pids or {}).items() if str(k) in c.recs and v}
         c.text = Tfidf(docs_w, max_df=MAX_DF)
         c.masked = Tfidf(docs_m, max_df=None)
         for lid in sorted(c.recs):
@@ -531,6 +548,8 @@ class Corpus:
                 c.by["ref"][x].append(lid)
             for p in c.projects.get(lid, ()):
                 c.by["project"][p].append(lid)
+            for p in sorted(c.pids.get(lid, ())):
+                c.by["pid"][p].append(lid)
         return c
 
     # the pair signals, as the study's feat() names them
@@ -560,9 +579,25 @@ class Corpus:
         return self.stream_row(a) >= STREAM_MIN and self.stream_row(b) >= STREAM_MIN
 
     def counterpart(self, a: str, b: str) -> bool:
-        """The same counterpart, from what exists (no identity per person
-        yet): the same address, a shared person-name token, or a shared
-        rare participant of the thread record."""
+        """The same counterpart (counterpart_basis's answer)."""
+        return self.counterpart_basis(a, b)[0]
+
+    def counterpart_basis(self, a: str, b: str) -> tuple[bool, str, bool]:
+        """(the same counterpart, the basis, what the name tokens say): by
+        person when both rows have people on their counterpart roles (a
+        shared person decides; basis `person`, or `person_only` when the
+        tokens would not match), else the tokens' answer (basis '')."""
+        tokens = self.token_counterpart(a, b)
+        pa, pb = self.pids.get(a), self.pids.get(b)
+        if pa and pb:
+            same = bool(pa & pb)
+            return same, ("person" if tokens or not same else "person_only"), tokens
+        return tokens, "", tokens
+
+    def token_counterpart(self, a: str, b: str) -> bool:
+        """The same counterpart from the rows' own fields (the test before
+        the people store): the same address, a shared person-name token,
+        or a shared rare participant of the thread record."""
         ra, rb = self.recs[a], self.recs[b]
         if ra.sender and ra.sender == rb.sender:
             return True
@@ -587,11 +622,13 @@ class Corpus:
 
 def read_signature(conn) -> tuple:
     """A cheap fingerprint of what the corpus reads: the ledger's row count
-    and newest change, the people store's, the project links' count."""
+    and newest change, the project store's people, the project links'
+    count, the rows' people links."""
     out: list = []
     for sql in ("SELECT COUNT(*), MAX(updated_at) FROM ledger",
                 "SELECT COUNT(*), MAX(updated_at) FROM people",
-                "SELECT COUNT(*) FROM project_ledger"):
+                "SELECT COUNT(*) FROM project_ledger",
+                "SELECT COUNT(*), MAX(at), COUNT(person_id) FROM item_people"):
         try:
             out.append(tuple(conn.execute(sql).fetchone() or ()))
         except sqlite3.Error:
@@ -602,7 +639,9 @@ def read_signature(conn) -> tuple:
 def read_corpus(conn, *, signature: Any = None) -> Corpus:
     """The corpus from the ledger database on `conn` (read-only use): every
     row's text fields and the thread record's people, the people store's
-    names, the project links. A missing table reads as empty."""
+    names, the project links, and in an owner process the person ids on
+    each row's counterpart roles (people.counterparts; none before the
+    people store). A missing table reads as empty."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(ledger)")}
     want = ["id", "status", "description", "from_email", "from_name", "conversation_id",
             "gmail_thread_id", "date_identified", "created_at", "closed_at", "source"]
@@ -623,7 +662,20 @@ def read_corpus(conn, *, signature: Any = None) -> Corpus:
         proj = [(r[0], r[1]) for r in conn.execute("SELECT project_id, ledger_id FROM project_ledger")]
     except sqlite3.Error:
         proj = []
-    return Corpus.from_rows(rows, people=ppl, projects=proj, signature=signature)
+    return Corpus.from_rows(rows, people=ppl, projects=proj, signature=signature, pids=_counterparts(conn))
+
+
+def _counterparts(conn) -> dict | None:
+    """people.counterparts on the ledger connection, None when the people
+    store or the links cannot be read (the tokens' test stands)."""
+    try:
+        try:
+            from . import people as _people
+        except ImportError:
+            import people as _people
+        return _people.counterparts(conn)
+    except Exception:
+        return None
 
 
 # ── what code would do with each plain row ───────────────────────────
@@ -689,6 +741,8 @@ def place_one(x: str, tree: Tree, snap_row: dict, corpus: Corpus, now: float, me
         cands |= set(corpus.by["people"].get(p, ()))
     for p in corpus.projects.get(x, ()):
         cands |= set(corpus.by["project"].get(p, ()))
+    for p in corpus.pids.get(x, ()):
+        cands |= set(corpus.by["pid"].get(p, ()))
     found: dict = {"r2": {}, "r3": {}}
     for y in sorted(cands):
         if not _seen(y, x, tree, corpus, merged):
@@ -700,30 +754,41 @@ def place_one(x: str, tree: Tree, snap_row: dict, corpus: Corpus, now: float, me
         if gap > R2_DAYS:
             continue
         sim = corpus.sim_c(x, y)
-        r2 = sim >= R2_SIM and corpus.first_open(x, y) and corpus.counterpart(x, y)
+        near = sim >= R2_SIM and corpus.first_open(x, y)
+        same, basis, tokens = corpus.counterpart_basis(x, y) if near else (False, "", False)
+        r2 = near and same
+        t = _target(y, tree)
+        if near and tokens and not same:
+            out.append({"code": "apart", "rule": "r2", "key": key, "with": t, "basis": "person"})
         r3 = not r2 and gap <= R3_DAYS and sim >= R3_SIM and corpus.same_project(x, y)
         if not (r2 or r3):
             continue
         rule = "r2" if r2 else "r3"
-        t = _target(y, tree)
         if corpus.stream_pair(x, y):
-            out.append({"code": "veto", "rule": rule, "key": key, "with": t})
+            out.append({"code": "veto", "rule": rule, "key": key, "with": t,
+                        **({"basis": basis} if r2 and basis else {})})
             continue
-        if sim > found[rule].get(t, (-1.0, ""))[0]:
-            found[rule][t] = (sim, y)
+        if sim > found[rule].get(t, (-1.0, "", ""))[0]:
+            found[rule][t] = (sim, y, basis if r2 else "")
     rule = "r2" if found["r2"] else "r3"
     pick = found[rule]
     if not pick:
         return out
-    offers: dict = {t: s for t, (s, _y) in pick.items() if t.startswith("item:")}
+    offers: dict = {t: s for t, (s, _y, _b) in pick.items() if t.startswith("item:")}
+    bases: dict = {t: b for t, (_s, _y, b) in pick.items() if t.startswith("item:")}
     rows = sorted(t[4:] for t in pick if t.startswith("row:"))
     if len(rows) == 1:
         offers[f"row:{rows[0]}"] = pick[f"row:{rows[0]}"][0]
+        bases[f"row:{rows[0]}"] = pick[f"row:{rows[0]}"][2]
     elif rows:
         offers["rows:" + ",".join(rows)] = max(pick[f"row:{r}"][0] for r in rows)
+        got = {pick[f"row:{r}"][2] for r in rows}
+        bases["rows:" + ",".join(rows)] = "person_only" if "person_only" in got else \
+            ("person" if "person" in got else "")
     cap = OFFER_CAP if rule == "r2" else min(OFFER_CAP, R3_SLOTS)
     for t in sorted(offers, key=lambda k: (-offers[k], k))[:cap]:
-        out.append({"code": "offer", "rule": rule, "key": key, "with": t})
+        out.append({"code": "offer", "rule": rule, "key": key, "with": t,
+                    **({"basis": bases[t]} if bases.get(t) else {})})
     return out
 
 
@@ -826,6 +891,8 @@ def line(found: dict, *, day: str, at: float) -> dict:
         rec["with"] = hashed(str(found["with"]))
     if isinstance(found.get("n"), int):
         rec["n"] = int(found["n"])
+    if found.get("basis") in BASES:
+        rec["basis"] = found["basis"]
     return rec
 
 
@@ -974,7 +1041,9 @@ def report(days: int, *, today: date, path: Path | None = None) -> dict:
     code, rule and key pair on one day. `codes` the tree's differences by
     code (and `keys`, the distinct keys); `placed` the placement lines by
     code and rule; `attach_to` attaches to an existing item or to a plain
-    row; `formed` the items the attaches would make and their rows."""
+    row; `formed` the items the attaches would make and their rows;
+    `r2_basis` the r2 offers and vetoes by how the counterpart was decided
+    (`tokens`, `person`, `person_only`) and the pairs held `apart`."""
     days = max(1, int(days))
     since = (today - timedelta(days=days - 1)).isoformat()
     recs = [r for r in read_log(path) if since <= str(r.get("day") or "") <= today.isoformat()]
@@ -982,6 +1051,7 @@ def report(days: int, *, today: date, path: Path | None = None) -> dict:
     keys: dict = defaultdict(set)
     placed: dict = defaultdict(Counter)
     attach_to: Counter = Counter()
+    basis: Counter = Counter()
     formed = {"items": 0, "rows": 0}
     for r in recs:
         code = str(r["code"])
@@ -995,6 +1065,8 @@ def report(days: int, *, today: date, path: Path | None = None) -> dict:
             placed[code][str(r.get("rule") or "")] += 1
             if code == "attach":
                 attach_to["item" if str(r.get("with") or "").startswith("item:") else "row"] += 1
+            if r.get("rule") == "r2":
+                basis["apart" if code == "apart" else str(r.get("basis") or "tokens")] += 1
     order = {c: i for i, c in enumerate(CODES)}
     return {"since": since, "until": today.isoformat(), "days": days,
             "codes": {c: codes[c] for c in sorted(codes, key=lambda c: order.get(c, 99))},
@@ -1002,7 +1074,8 @@ def report(days: int, *, today: date, path: Path | None = None) -> dict:
             "placed": {c: dict(sorted(placed[c].items(), key=lambda kv: (RULES.index(kv[0])
                                                                         if kv[0] in RULES else 99)))
                        for c in PLACE_CODES if c in placed},
-            "attach_to": dict(attach_to), "formed": formed}
+            "attach_to": dict(attach_to), "formed": formed,
+            "r2_basis": {k: basis.get(k, 0) for k in ("tokens", "person", "person_only", "apart")}}
 
 
 def _print_report(rep: dict) -> None:
@@ -1020,6 +1093,11 @@ def _print_report(rep: dict) -> None:
               f"to a row standing alone {rep['attach_to'].get('row', 0)}")
     print(f"  items the attaches would form: {rep['formed']['items']} "
           f"over {rep['formed']['rows']} rows")
+    b = rep.get("r2_basis") or {}
+    if any(b.values()):
+        print(f"  r2 counterpart: by name tokens {b.get('tokens', 0)}, "
+              f"by person {b.get('person', 0) + b.get('person_only', 0)} "
+              f"(found only by person {b.get('person_only', 0)}); kept apart by person {b.get('apart', 0)}")
 
 
 def _rows_by_id(conn, ids) -> dict:

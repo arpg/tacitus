@@ -914,10 +914,8 @@ that stands alone, code would attach it on its own to the item with a
 part on its thread (`thread`), to a row on its thread closed in the last
 30 days (`renew`), or to a row open or closed in the last 120 days that
 shares a reference identifier (`ref`, `project_store.ENTITY_RE`). Else it
-would only offer at most three items: `r2`, the same counterpart (the
-address, a person-name token from the data's own name fields, or a rare
-participant of the thread record; there is no one identity per person
-yet), text similarity 0.3 or more, within 45 days, both open at once; or
+would only offer at most three items: `r2`, the same counterpart, text
+similarity 0.3 or more, within 45 days, both open at once; or
 `r3` (at most two, only when r2 finds none), the same project, within 14
 days, similarity 0.2 or more. Similarity is a TF-IDF cosine over
 character 3- to 5-grams with names taken out. The stream veto removes a
@@ -926,6 +924,20 @@ masked) from their sender on other threads and that share no identifier
 (`veto` lines count it). A row attaches to its one best item; two items
 are never put together through it. `form` lines count the items the
 attaches would make.
+
+The same counterpart is decided by person where it can be: in an owner
+process, once the people store and the rows' links exist
+(`people.counterparts`), a row's people are those on its asker, about,
+owed_to and waiting_on links, merges followed, an office or a system only
+through `about`, never the owner. When both rows have people, a shared
+person decides and name tokens leave the test; when either has none, the
+test is the one before the store: the address, a person-name token from
+the data's own name fields, or a rare participant of the thread record. An
+r2 line decided by person carries `basis` (`person` when the name tokens
+agree, `person_only` when only the people store finds the counterpart);
+`apart` lines count the pairs the tokens would have matched that the
+people store keeps apart. `item_tree.py report` counts r2 by basis, so a
+week of the shadow shows what the store changes.
 
 It runs from Home's tick beside the registry's shadow, under the same
 `home.registry` "shadow" setting and at most every five minutes, on a
@@ -988,7 +1000,13 @@ changed, the keep level its content needs, whose words it holds
 from what exists today: `identity` (key, rows, lead row, case, state, next
 step), `row`, `owner_word`, `thread` (the row's copy of the local model's
 record; the record store itself is not read yet), `project` (explicit
-links only) and `people` (the sender and the record's people). Each part
+links only) and `people` (the sender and the record's people; in an owner
+process, once the people store and the rows' links exist, also the item's
+people by role from `item_people`, through `people.people_part`: a role,
+an opaque and stable person reference, the person's name and kind, the
+row, never an address; a hosted reader gets the role and the reference at
+every level, the name and kind from `facts` up, and nothing of anyone's
+tone). Each part
 lists what it does not yet cover; the parts not built (`mail_text`,
 `history`, `work`, `outcomes`, `calendar`, `rules`, `conversation`,
 `digest`) are listed as missing. Rows come through `ledger.records`, the
@@ -1299,6 +1317,93 @@ that agree; then the oldest. It returns ids and counts only.
 **Forgetting a person** (owner decision 6) is not built; its place in the
 module is marked. It will delete the person from this store and list the
 policy entries that name them, and it does not rewrite the work record.
+
+## People: the links to rows
+
+Who a row involves is one table in the ledger database, `item_people`
+(`ref`, `role`, `ident`, `person_id`, `src`, `at`, `by`; one line per row,
+role and identifier), created by the ledger's migration list. It changes no
+surface, and nothing reads it to make a decision: no keep, privacy, tier or
+send check reads a row's people.
+
+**What a line says.** `ref` is a ledger row: a plain row, an item or a
+part. A link stays on the row it describes (the request row or item holds
+asker and about; a part holds owed_to, waiting_on and copied), so nothing
+moves when a row becomes a part. `role` is `asker` (the source message's
+sender), `owed_to` (who receives the deliverable when that is not the
+asker: a portal, a program, a journal's office), `waiting_on` (whom the
+owner waits for), `copied` (the To and Cc besides the owner and the sender,
+at most 20) or `about` (the person a request is about). `ident` is what the
+source named and is never rewritten: `mail:<address>` or `teams:<id>`
+(normalized by `people.ident`), `name:<as written>`, `pid:<person id>`.
+`person_id` is the people store's person, filled only by an owner process.
+`src` is where the link came from, best first: `owner`, `header`, `code`
+(structure over the headers, as a waiting row's other side), `case`,
+`record` (the local model's record named the role), `assistant` (a lane's
+claim). `by` is the writer's actor.
+
+**One writer.** `ledger.write_people(db, ref, add=..., remove=...)`, in the
+caller's transaction. A new link is written as given; a link the row has
+keeps its identifier and its writer, takes a better src (a header confirms
+a lane's claim; nothing lowers one) and a person when it had none. Each
+change is one `update` event on the row (the `ledger_events` shape), whose
+evidence names each link by role, identifier kind and a hash, never an
+address or a name; the backfill's events say `backfill`.
+
+**The lodge step.** `people` in `ledger.LODGE_STEPS`, on every creation
+path. It works out the links before the insert (`people.lodge_links`) and
+folds them into the row's `add` event. Identity is code's: the local
+model's record names a role (the letter's person and destinations, the
+work's counterpart), and a name reaches a person with an address only when
+the thread's own headers pair that name with exactly one address; any other
+name for `about` makes a name-only person at once (owner decision 2,
+`people.ensure_person`) and one for `owed_to` a name-only office or system
+(`people.ensure_service`), each joined to someone only by the owner's
+answer to a C4 question. The work's counterpart is owed only when the
+headers do not pair it with the sender. In an owner process with a people
+store, each link gets its person at once (an address first seen there
+becomes a person of one identifier, `people.ensure_ident`; the store is
+never created here), and the owner is never waited on or copied. What
+each path has:
+
+| Path | verb | What the step reads |
+|---|---|---|
+| intake's rows (`preprocess.update_ledger_from_analysis`) | intake | the sender and its name, the To and Cc (the owner's address and group lists left out), the record the item carries, and the owner's mail records of the message and its thread |
+| `add_entry` (intake's scheduling and priority rows) | add_entry | the sender and its name, and the mail records |
+| a work case's new row (`cases._new_row`) | case | the sender of the message the case read, and the mail records |
+| a kept-mail row (`mail_privacy.sync_kept_rows`) | kept | the sender, and the mail records (participants, the letter and work fields) |
+| the CLI's `add` (the lanes, the plugin helper) | add | `--from-email` as the asker and each `--person ROLE:WHO`, all the assistant's claim |
+
+The first four are owner processes, so their sender is a `header` link. A
+resident process (a chat turn's `ledger.py add`) cannot open the people
+store or the mail records: every link it writes is `assistant` with no
+person, and a name it gives never reaches an existing person.
+
+**The owner's pass.** The nightly `people.py build` gives every link with no
+person its person (`fill_links`), as lodge would have, and removes a
+waiting or copied link that turns out to be the owner. `people.py
+link-items [--dry-run | --apply]` is the backfill for rows that exist, a
+dry run unless `--apply`: from the same structure (the sender of every row
+that has one, header when a message is behind it; the thread's
+participants and the record's roles where the mail records hold them; a
+work case's counterpart and a letter part's destination), one transaction
+per batch of 500 rows, each row's change one event marked `backfill`.
+Idempotent; the dry run resolves people on a copy of the store in memory
+and writes nothing; counts only.
+
+**A lane's claim never outranks the headers.** It is kept with its
+provenance. `people_of` marks a claimed asker other than the one the
+headers give, and a claimed role for someone the headers or code already
+give another role, as not standing.
+
+**Readers** (owner process; read-only). `people.people_of(ref)`: the row's
+links and its parts' (`ledger.parts_of`), and for a part its item's asker
+and about, each with its whole person (merges followed) and `standing`.
+`people.items_of(person, roles=None)`: the rows a whole person is on,
+including links no pass has filled yet that carry one of their
+identifiers. The item context's `people` part (`people.people_part`, below
+"Item context"). The item tree's R2 (`people.counterparts`, below "Parts
+inside one item").
 
 ## The work record: every model call, kept for good
 
@@ -3876,7 +3981,9 @@ running plugin's own tag), the status, the type and `closes_on`; and it
 records one `add` event in the insert's transaction with the caller's
 actor (`by`), surface and verb. Its other steps (`ledger.LODGE_STEPS`:
 the end-on-add rule, the conversation id read from the message, the
-owner's earlier word, placement, the note for Home) run unless the caller
+owner's earlier word, placement, the note for Home, the row's people in
+`item_people`, folded into the `add` event: "People: the links to rows")
+run unless the caller
 leaves one out by name, with its reason (`skip`): intake keeps the type
 its detector gives, names no project and leaves Home's note out
 (`ledger.INTAKE_SKIPS`); intake's own inserts read no mail; its scheduling
