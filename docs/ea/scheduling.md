@@ -24,17 +24,24 @@ stages the invite: the scheduling thread opens with "I staged the
 invite" and the Create card is in the user's DM. That thread needs only
 the confirming reply. Never stage a second event for it. A thread that
 opens with "I did not stage the invite" gives the reason; work it as a
-request. When someone outside the institution takes a time that a `p0`
-or `p1` meeting, or one the user set up, has filled since, code stages
-no invite: offer new times.
+request. When the time they took is no longer free, code stages no
+invite: offer new times, never confirm it.
 
-**Someone outside the institution** never gets the time of a `p0` or
-`p1` meeting or of one the user set up, unless the user says so for that
-request (`/home/ea-bot/ea-system/skills/scheduling-rules.md`). A draft to
-them that names such a time is refused (`"status": "refused"`, with the
-time and the meeting). Offer the solver's times instead; when the user
-said this person may have it, pass his words with
-`--owner-allows "<his words>"`.
+**A taken time is never offered or confirmed.** A draft that names a time
+not free on the calendar now is refused (`"status": "refused"`, with the
+time and the meeting), whoever it goes to; the thread's own hold and the
+recipients' own meeting do not count. Someone outside the institution
+also never gets the time of a `p0` or `p1` meeting or of one the user set
+up (`/home/ea-bot/ea-system/skills/scheduling-rules.md`). Offer the
+solver's times instead; when the user said the time is fine anyway, pass
+his words with `--owner-allows "<his words>"`.
+
+**Offered times are held once sent.** Code holds each time a sent message
+offers on the user's Outlook calendar ("Hold: offered to <address>",
+tentative, no attendees) until a time is picked and its invite created, a
+newer offer replaces it, `offer_holds.days` days pass, or the time passes.
+`--no-hold` on the draft verb skips it when the user says so; to drop one,
+`graph_actions.py clear-hold --event-id <id>`.
 
 **Booking links.** A cal.com or Calendly link someone sends is read with
 `booking_link.py`, which only reads: `propose` runs `propose-meeting`

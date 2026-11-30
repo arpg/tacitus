@@ -252,6 +252,7 @@ def _post_ns():
         _event_card=lambda *a, **kw: cards.append((a, kw)) or "card",
         _repeat_summary=lambda r: "weekly",
         _event_attendee_warning=lambda *a: "WARN",
+        _event_calendar_check=lambda *a, **k: {"line": "", "refused": ""},
         _event_time_local=lambda v: v,
         _event_time_text=lambda v, *a: v,
         # A Google event gets no join block: the card shows the text as staged.
@@ -291,7 +292,7 @@ def _exec_ns():
                           "repeat_until", "repeat_count"),
           "log": types.SimpleNamespace(exception=lambda *a: None)}
     posted = []
-    ns.update(_remote_llm_note=lambda *a: None,
+    ns.update(_remote_llm_note=lambda *a: None, _release_holds_under=lambda *a: None,
               _replace_buttons_with_status=lambda *a: None,
               FRONTEND=types.SimpleNamespace(post=lambda **kw: posted.append(kw)))
     exec(_bot_fn("_csv"), ns)
@@ -557,7 +558,7 @@ def _exec_fn(name):
     ns = {"json": json, "SCRIPT_DIR": Path("/srv/ea"),
           "log": types.SimpleNamespace(exception=lambda *a: None)}
     posted = []
-    ns.update(_remote_llm_note=lambda *a: None,
+    ns.update(_remote_llm_note=lambda *a: None, _release_holds_under=lambda *a: None,
               _replace_buttons_with_status=lambda *a: None,
               # The click-time re-read (test_event_card_gate covers it):
               # here the event still reads as its card showed it.

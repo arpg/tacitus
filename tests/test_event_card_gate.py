@@ -568,6 +568,7 @@ def _time_poster_ns(monkeypatch):
         "_resolve_online_location": lambda loc, online: loc,
         "_repeat_summary": lambda r: "",
         "_event_attendee_warning": lambda *a, **k: "",
+        "_event_calendar_check": lambda *a, **k: {"line": "", "refused": ""},
         "_invite_body_as_sent": lambda body, online: body,
         "_read_calendar_event": lambda event_id, google="": read(),
         "_staged_button_value": lambda base, payload: payloads.append(payload) or VALUE,

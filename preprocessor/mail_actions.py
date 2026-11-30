@@ -176,8 +176,10 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
 
 
 OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
-                     "draft to name a time a p0 or p1 meeting or one he set up holds, for "
-                     "someone outside the institution. Never your own words.")
+                     "draft to name a time that is taken on his calendar (for someone outside "
+                     "the institution, a p0 or p1 meeting or one he set up). Never your own words.")
+NO_HOLD_HELP = ("The owner said the times this draft offers are not to be held on his "
+                "calendar once it is sent.")
 
 
 def _gmail_time_refusal(args, acct: str, body: str) -> dict | None:
@@ -203,7 +205,10 @@ def _gmail_time_refusal(args, acct: str, body: str) -> dict | None:
         else:
             people = _addrs(args.to)
         people += _addrs(getattr(args, "cc", None))
-        why = offer_check.refusal(body, [a for a in people if a.lower() != acct.lower()])
+        import offer_holds
+        thread = getattr(args, "thread_id", None) or (getattr(args, "_answered", None) or {}).get("thread_id") or ""
+        why = offer_check.refusal(body, [a for a in people if a.lower() != acct.lower()],
+                                  ignore=offer_holds.hold_ids(thread) if thread else ())
     except Exception as e:
         print(f"Warning: the times in the draft were not checked: {e}", file=sys.stderr)
         return None
@@ -341,6 +346,8 @@ def _provider_argv(args, acct: str | None) -> tuple[list[str], str]:
         argv += ["--content-type", args.content_type]
     if outlook and getattr(args, "owner_allows", ""):
         argv.append(f"--owner-allows={args.owner_allows}")
+    if outlook and getattr(args, "no_hold", False):
+        argv.append("--no-hold")
     return argv, ""
 
 
@@ -479,6 +486,15 @@ def cmd_delegated(args) -> int:
         sys.stdout.write(text)
         return rc
     result = _shape(args.command, args.provider, result)
+    if (args.provider == "gmail" and getattr(args, "no_hold", False) and isinstance(result, dict)
+            and args.command in ("create-draft", "create-reply", "update-draft")):
+        # graph_actions records it on Outlook; a Gmail draft here.
+        try:
+            import offer_holds
+            offer_holds.mark_no_hold(str(result.get("id") or result.get("draft_id")
+                                         or getattr(args, "draft_id", "") or ""))
+        except Exception as e:
+            print(f"Warning: --no-hold was not recorded: {e}", file=sys.stderr)
     for row in (result if isinstance(result, list) else [result]):
         if isinstance(row, dict) and ("id" in row or row is result):
             row.setdefault("id", row.get("draft_id") or row.get("message_id") or "")
@@ -731,6 +747,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="A ledger row this draft delivers (repeat for more)")
     p_cdraft.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
                         help=OWNER_ALLOWS_HELP)
+    p_cdraft.add_argument("--no-hold", action="store_true", dest="no_hold", help=NO_HOLD_HELP)
     p_cdraft.set_defaults(func=cmd_delegated)
 
     p_crep = sub.add_parser("create-reply", allow_abbrev=False,
@@ -762,6 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="A ledger row this draft delivers (repeat for more)")
     p_crep.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
                         help=OWNER_ALLOWS_HELP)
+    p_crep.add_argument("--no-hold", action="store_true", dest="no_hold", help=NO_HOLD_HELP)
     p_crep.set_defaults(func=cmd_delegated)
 
     p_udraft = sub.add_parser("update-draft", allow_abbrev=False,
@@ -786,6 +804,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="A ledger row this draft delivers (repeat for more)")
     p_udraft.add_argument("--owner-allows", default="", dest="owner_allows", metavar="WORDS",
                         help=OWNER_ALLOWS_HELP)
+    p_udraft.add_argument("--no-hold", action="store_true", dest="no_hold", help=NO_HOLD_HELP)
     p_udraft.set_defaults(func=cmd_delegated)
 
     p_ddraft = sub.add_parser("delete-draft", allow_abbrev=False, help="Delete a draft")

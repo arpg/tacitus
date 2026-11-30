@@ -134,10 +134,16 @@ against the user's calendars (`validate-draft`) and the internal recipients'
 own (`check-attendees`), for the length the draft states; a calendar
 invite's Create card carries the same invitee check. Before the card, the
 draft gate on times (`offer_check.refusal`, run by `graph_actions` and
-`mail_actions` where the draft is made) refuses a draft to anyone outside
-the institution that names a time a `p0` or `p1` meeting, or one the owner
-set up, holds now (`scheduling_engine.RequestGuard`), unless the lane
-passes the owner's words as `--owner-allows`. It has five
+`mail_actions` where the draft is made) refuses a draft that names a time
+not free on the calendar now, whoever it goes to (the thread's own hold
+and the recipients' own meeting aside); for someone outside the
+institution the refusal names the rule that a `p0` or `p1` meeting, or one
+the owner set up, is never theirs (`scheduling_engine.RequestGuard`). The
+lane passes the owner's words as `--owner-allows` when he said the time is
+fine anyway. A staged invite's Create card names what its time overlaps
+(`offer_check.event_check`), and an invite that would give someone outside
+such a time gets no card: the thread gets the reason and one turn is told
+it, unless the staged event carries `owner_allows`. It has five
 buttons: Send (mints the token and sends), Edit (opens the body in
 a modal; Save runs `update-draft` and redraws the draft's live block, the
 one the registry names, so the reviewed text is the sent text; a draft
@@ -247,8 +253,9 @@ known, the time has passed. `queue_scheduling` registers the request
 (an acceptance whose message a needs-response row already holds still
 goes on, once, with that row), runs `validate-draft` on the slot with
 the invitees as its recipients (a conflict is noted, not fatal; an event
-at that time that is this meeting stops it, and so does a meeting an
-invitee from outside the institution may not take), sets the row's
+at that time that is this meeting stops it, and so does anything else
+there but the thread's own hold, so a taken time is never confirmed),
+releases the thread's holds on the other offered times, sets the row's
 `last_action`, logs the acceptance in
 the owner store (`sched-acceptances.jsonl`) and queues the item with its
 `staged_event`. The bot's proactive tick posts the thread's line and the
@@ -261,6 +268,16 @@ stage opens the thread as before, its reason in the first line.
 replays the window's threads and counts what code would stage.
 
 ## Holds the EA may clear itself
+
+A sent offer holds its times (`offer_holds.py`). When a message that
+offers or confirms times goes out (the Send button, "I sent it myself", or
+a send from Outlook the bot notices), each time it names that is free gets
+an Outlook EA hold titled "Hold: offered to <address>", recorded against
+the thread in the owner-private `offer-holds.json`. A staged acceptance
+releases the thread's other holds, an event created over a hold releases
+it, a newer offer on the thread replaces them, and the bot's tick releases
+those past `offer_holds.days` (a preferences setting, 0 for none) or past
+their time. `--no-hold` on a draft verb and the setting at 0 place none.
 
 Two kinds of hold exist, and both are released without a button. On
 the EA-Managed Google calendar every event is the EA's own (no
@@ -3640,7 +3657,8 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
-| `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight) and `offered_times` (the lines that offer or confirm a time); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft to anyone outside the institution naming a time `validate-draft` blocks for its recipients is refused (status `refused`, with the time, the meeting and what to do) unless `--owner-allows` carries the owner's words; a draft only to people inside is never checked; fails open |
+| `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; fails open |
+| `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |

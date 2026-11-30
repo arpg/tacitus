@@ -102,7 +102,8 @@ def test_the_create_card_names_busy_invitees(monkeypatch):
     assert ns["_event_attendee_warning"]("2026-11-02T09:00:00", "2026-11-02T10:00:00", "", "") == ""
     card = _fn("_event_card")
     assert "lines = [warning] if warning else []" in card and "fallback.append(warning)" in card
-    assert "_event_attendee_warning(\n                           start, end, attendees" in _fn("_post_event_confirmation")
+    assert "_event_attendee_warning(\n                               start, end, attendees" in _fn("_post_event_confirmation")
+    assert 'taken["line"]' in _fn("_post_event_confirmation"), "the calendar line goes on the card too"
     pre = _fn("_scheduling_preflight")
     assert '"--duration", str(duration)' in pre and "_attendee_check_lines(times, duration, recipients)" in pre
 

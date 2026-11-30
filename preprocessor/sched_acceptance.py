@@ -35,18 +35,19 @@ own reason.
 
 stage() checks the slot on the user's calendars as they are now
 (scheduling_engine validate-draft, run as this process, with the invitees
-as the request's people). An event on the calendar at that time that is
-this meeting (its subject, or the other person's name in it; never an EA
-hold) stops it. So does a meeting an invitee from outside the institution
-may not take (scheduling_engine.RequestGuard: a p0 or p1 meeting, or one
-the user set up): the user offered the time, but an offer that went
-unanswered gives no claim to it once the time is taken, and the reason
-opens the thread for new times. Any other conflict does not stop the
-invite (an invitee from inside, an EA hold, a p2): the thread says what
-it overlaps and the Create click decides. Each acceptance staged or
-handed off is one line in the owner store (LOG): invite_eval scores the
-staged ones nightly, sched_backtest counts them, and a later run does not
-stage the same acceptance again.
+as the request's people and the thread's own holds left out, which are
+the slot kept for it: offer_holds). An event on the calendar at that time
+that is this meeting (its subject, or the other person's name in it;
+never an EA hold) stops it. So does anything else there, whoever
+accepted: the user offered the time, but an offer gives no claim to it
+once something else holds it, and a reply never confirms a time that is
+taken. The reason opens the thread for new times; for an invitee from
+outside the institution over a p0 or p1 meeting or one the user set up
+(scheduling_engine.RequestGuard) it names that rule. A staged acceptance
+releases the thread's holds on the other offered times. Each acceptance
+staged or handed off is one line in the owner store (LOG): invite_eval
+scores the staged ones nightly, sched_backtest counts them, and a later
+run does not stage the same acceptance again.
 
 Nothing here reads or writes mail. The offer's text stays in the owner
 process; the queue entry carries the event, the reason and short notes.
@@ -325,22 +326,26 @@ def _invitees(event: dict) -> list[str]:
             for a in str(event.get(f) or "").split(",") if a.strip()]
 
 
-def validate(event: dict, runner=None) -> dict:
+def validate(event: dict, runner=None, ignore=()) -> dict:
     """{"conflicts": [subjects], "blocked": [subjects the invitees' request
-    may not take, with why], "holds": [subjects of EA holds],
-    "fetch_errors": bool, "checked": bool} for the event's slot on the
-    user's own calendars."""
+    may not take, with why], "holds": [subjects of EA holds], "held":
+    [subjects of holds for another open offer], "fetch_errors": bool,
+    "checked": bool} for the event's slot on the user's own calendars.
+    `ignore` are the thread's own holds, which are the slot kept for it."""
     runner = runner or run_engine
     start, end = _dt(event.get("start")), _dt(event.get("end"))
     minutes = int((end - start).total_seconds() // 60) if start and end else 30
     argv = ["validate-draft", "--times", json.dumps([event.get("start")]), "--duration", str(minutes)]
     if _invitees(event):
         argv += ["--recipients", ",".join(_invitees(event))]
+    for eid in ignore or ():
+        argv += ["--ignore-event", eid]
     rc, out, _err = runner(argv)
     parsed = _parse_json(out)
     if not isinstance(parsed, dict) or "issues" not in parsed:
-        return {"conflicts": [], "blocked": [], "holds": [], "fetch_errors": False, "checked": False}
-    conflicts, blocked, holds = [], [], []
+        return {"conflicts": [], "blocked": [], "holds": [], "held": [], "fetch_errors": False,
+                "checked": False}
+    conflicts, blocked, holds, held = [], [], [], []
     for i in parsed.get("issues") or []:
         if isinstance(i, dict) and i.get("type") == "conflict":
             subj = str(i.get("conflict_with") or "an event")
@@ -350,8 +355,26 @@ def validate(event: dict, runner=None) -> dict:
                 blocked.append((subj, str(i["protected"])))
             if i.get("level") == "hold" and subj not in holds:
                 holds.append(subj)
-    return {"conflicts": conflicts, "blocked": blocked, "holds": holds,
+            if i.get("held_for_offer") and subj not in held:
+                held.append(subj)
+    return {"conflicts": conflicts, "blocked": blocked, "holds": holds, "held": held,
             "fetch_errors": bool(parsed.get("calendar_fetch_errors")), "checked": True}
+
+
+def _offer_holds():
+    try:
+        import offer_holds
+    except ModuleNotFoundError:
+        from preprocessor import offer_holds
+    return offer_holds
+
+
+def _thread_holds(holds, conversation_id: str) -> list[str]:
+    try:
+        return list(holds.hold_ids(conversation_id))
+    except Exception as e:
+        print(f"  offer holds not read: {e}", file=sys.stderr)
+        return []
 
 
 def same_meeting(conflict: str, event: dict, names: list[str]) -> bool:
@@ -394,7 +417,7 @@ def seen(item: dict, records: list[dict] | None = None) -> bool:
 
 
 def stage(items: list[dict], *, runner=None, set_last_action=None, now: datetime | None = None,
-          record: bool = True) -> list[dict]:
+          record: bool = True, holds=None) -> list[dict]:
     """Stage the invite for each item whose `acceptance` carries an event;
     give the others their `handoff` reason. Returns the items to queue: a
     kept item that ends without an event is dropped, since no model may
@@ -421,29 +444,42 @@ def stage(items: list[dict], *, runner=None, set_last_action=None, now: datetime
         why = acc.get("why") or ""
         notes = list(acc.get("notes") or [])
         check: dict = {}
+        conv = it.get("conversation_id") or ""
         if event:
-            check = validate(event, runner)
+            holds = holds or _offer_holds()
+            check = validate(event, runner, ignore=_thread_holds(holds, conv))
             names = [w for w in str(it.get("from_name") or "").replace(",", " ").split() if w]
-            # An EA hold is the slot kept for this meeting, never the meeting.
+            # An EA hold is the slot kept for a meeting, never the meeting.
             same = [c for c in check["conflicts"]
                     if c not in check.get("holds", []) and same_meeting(c, event, names)]
+            when = acc.get("when") or "The accepted time"
             if same:
                 why = f"A meeting at that time is already on your calendar: {same[0]}."
                 event = None
             elif check.get("blocked"):
                 subj, level = check["blocked"][0]
-                why = (f"{acc.get('when') or 'The accepted time'} is no longer free: it now overlaps "
-                       f"{subj} on your calendar ({level}), which someone outside the institution "
-                       "does not get unless you say so.")
+                why = (f"{when} is no longer free: it now overlaps {subj} on your calendar ({level}), "
+                       "which someone outside the institution does not get unless you say so.")
+                event = None
+            elif check["conflicts"]:
+                # Whoever took it: a reply never confirms a time that is taken.
+                subj = check["conflicts"][0]
+                held = " (on hold for an open offer)" if subj in check.get("held", []) else ""
+                why = f"{when} is no longer free: it now overlaps {subj} on your calendar{held}."
                 event = None
             else:
-                if check["conflicts"]:
-                    notes.append("That time now overlaps " + "; ".join(check["conflicts"][:2]) + " on your calendar.")
                 if check["fetch_errors"]:
                     notes.append("A calendar could not be read, so conflicts are not fully checked.")
                 elif not check["checked"]:
                     notes.append("The calendar check did not run.")
         if event:
+            # The other side picked this time: the thread's holds on the
+            # other times go; this one stays until its invite exists.
+            try:
+                holds.release(conv, keep_start=event["start"], keep_end=event["end"],
+                              why="the other side picked a time")
+            except Exception as e:
+                print(f"  offer holds not released: {e}", file=sys.stderr)
             row_id = it.get("row_id") or ""
             event = dict(event, ledger_id=row_id)
             it.update(staged_event=event, stage_when=acc.get("when") or "", stage_notes=notes)

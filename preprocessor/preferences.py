@@ -568,6 +568,10 @@ SETTINGS: dict[str, Spec] = {
                                   "rough minutes a question for you takes"),
     "home.minutes.proposal": Spec("minutes", "home_screen", "MINUTES", "proposal",
                                   "rough minutes a \"Looks done\" check takes"),
+    # Holds on the times an offer promised (offer_holds.py).
+    "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",
+                             "days a hold on a time you offered stays after you send it "
+                             "(0: no holds)"),
 }
 # Words that name a policy wherever they stand in a key, beside the names
 # policy_names() reads from where the policies live.

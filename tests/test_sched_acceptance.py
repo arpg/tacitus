@@ -234,13 +234,13 @@ def store(tmp_path, monkeypatch):
 
 def test_stage_checks_the_calendar_notes_the_row_and_logs(store):
     notes = []
-    runner = _engine(conflicts=("Office hours",))
+    runner = _engine()
     out = sa.stage([_item(_plan())], runner=runner, set_last_action=lambda rid, t: notes.append((rid, t)), now=NOW)
     assert len(out) == 1 and "acceptance" not in out[0]
     it = out[0]
     assert it["staged_event"]["ledger_id"] == "sched-m-accept" and it["staged_event"]["source"] == "sched-acceptance"
     assert it["stage_when"] == "Mon Nov 30, 2:15-2:45 PM MT"
-    assert it["stage_notes"] == ["That time now overlaps Office hours on your calendar."], "a conflict is said, not fatal"
+    assert it["stage_notes"] == []
     assert runner.calls == [["validate-draft", "--times", '["2026-11-30T14:15:00-07:00"]', "--duration", "30",
                              "--recipients", THEM]], "the check knows who the invite is for"
     assert notes == [("sched-m-accept", "2026-11-03: the invite for Mon Nov 30, 2:15-2:45 PM MT is staged from "
@@ -248,6 +248,15 @@ def test_stage_checks_the_calendar_notes_the_row_and_logs(store):
     log = sa._store_read()
     assert [r["status"] for r in log] == ["staged"] and log[0]["minutes"] == 30 and log[0]["sender"] == THEM
     assert sa.seen(_item(None)) and not sa.seen(_item(None, message_id="m-other", received="2026-11-04T10:00:00Z"))
+
+
+def test_a_time_taken_since_the_offer_is_handed_off_not_staged(store):
+    """A reply never confirms a time that is taken, whoever accepted it."""
+    out = sa.stage([_item(_plan())], runner=_engine(conflicts=("Office hours",)),
+                   set_last_action=lambda *a: None, now=NOW)
+    assert "staged_event" not in out[0]
+    assert out[0]["handoff"] == ("Mon Nov 30, 2:15-2:45 PM MT is no longer free: it now overlaps "
+                                 "Office hours on your calendar.")
 
 
 def test_stage_hands_off_the_meeting_already_on_the_calendar_and_drops_kept_mail(store):

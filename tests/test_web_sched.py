@@ -311,6 +311,9 @@ def acc_bot(bot):
     """The bot fixture with the acceptance path's functions and a stand-in
     for the staged-action poster that records what it would post."""
     ns, fe, queue = bot
+    from datetime import datetime
+    ns.setdefault("datetime", datetime)
+    ns.setdefault("_EMAIL_IN_TEXT", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"))
     for name in ("_proactive_acceptance_reply_prompt", "_sched_acceptance_line", "_sched_post_acceptance"):
         exec(compile(_fn_body(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
     posted: list = []
@@ -345,6 +348,10 @@ def test_an_accepted_time_posts_its_create_card_and_a_reply_only_turn(acc_bot, m
     channel, t2, _ts, prompt, user_id, is_reply = _Thread.started[0]
     assert (channel, t2, user_id, is_reply) == ("sched", thread, "proactive-scheduler", False)
     assert "already staged" in prompt and "Do not stage another event" in prompt and "create-reply" in prompt
+    # it checks the time first, with code's notes, and never confirms a taken one
+    assert ("validate-draft --times '[\"2026-11-30T14:15:00-07:00\"]' --duration 30 "
+            "--recipients dana.example77@example.org") in prompt
+    assert "That time now overlaps Office hours" in prompt and "never confirm it" in prompt
     assert json.loads(ns["SCHED_PROACTIVE_SEEN"].read_text())[CONV] == {"thread": thread, "messages": ["m-acc"]}
 
 

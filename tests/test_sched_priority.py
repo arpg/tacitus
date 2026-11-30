@@ -53,6 +53,7 @@ _EA = Path(tempfile.mkdtemp(prefix="ea-test-sched-priority-"))
 os.environ["EA_DIR"] = str(_EA)
 
 import offer_check  # noqa: E402
+import offer_holds  # noqa: E402
 import sched_acceptance as sa  # noqa: E402
 import sched_thread_state as st  # noqa: E402
 import scheduling_engine as se  # noqa: E402
@@ -243,7 +244,8 @@ def test_a_time_offered_then_taken_by_a_p1_meeting_is_never_offered_or_confirmed
     # A model that confirms the time anyway gets no draft.
     why = offer_check.refusal(CONFIRM, [OUTSIDE, OWNER], now=NOW)
     assert why["status"] == "refused" and why["times"] == [THU_9]
-    assert why["conflicts"] == [{"time": THU_9, "meeting": "Lee / Kit", "why": "a p1 meeting"}]
+    assert why["conflicts"] == [{"time": THU_9, "meeting": "Lee / Kit", "level": "p1", "why": "a p1 meeting",
+                                 "held": False}]
     assert "Thu Jan 14, 9:00 AM overlaps Lee / Kit" in why["reason"]
     assert any("propose-meeting" in step for step in why["do_this_instead"])
 
@@ -325,22 +327,156 @@ def test_his_own_meeting_at_that_time_is_not_taken_from_him(cal):
     assert offer_check.refusal(CONFIRM, [OUTSIDE], now=NOW) is None
 
 
-# ── a slot still held for him ─────────────────────────────────────────
+# ── holds on the times an offer promised ─────────────────────────────
 
-def test_a_slot_still_held_and_free_can_be_offered_and_confirmed_again(cal):
-    cal["ea"].append(managed("HOLD: call with Pat", "hold-pat", _at(THU, 9), _at(THU, 9, 30)))
-    again = propose([pat(THU_ONLY)], last=THU, ignore=["hold-pat"])
+def outlook_hold(subject, eid, start, end):
+    """An EA hold as Outlook keeps it: tentative, tagged, no attendees."""
+    return {"subject": subject, "id": eid, "seriesMasterId": None,
+            "start": {"dateTime": _utc(start), "timeZone": "UTC"},
+            "end": {"dateTime": _utc(end), "timeZone": "UTC"},
+            "attendees": [], "isOrganizer": True, "showAs": "tentative", "categories": ["EA Hold"]}
+
+
+@pytest.fixture
+def holds(cal, monkeypatch):
+    """offer_holds on the made-up calendar: a hold it creates lands there,
+    and clear-hold takes it off."""
+    made, cleared = [], []
+
+    def create(subject, start, end):
+        eid = f"hold-{len(made) + 1}"
+        cal["outlook"].append(outlook_hold(subject, eid, datetime.fromisoformat(start),
+                                           datetime.fromisoformat(end)))
+        made.append((subject, start, end))
+        return eid
+
+    def clear(event_id):
+        before = len(cal["outlook"])
+        cal["outlook"][:] = [e for e in cal["outlook"] if e["id"] != event_id]
+        cleared.append(event_id)
+        return "cleared" if len(cal["outlook"]) < before else "gone"
+    monkeypatch.setattr(offer_holds, "create", create)
+    monkeypatch.setattr(offer_holds, "clear", clear)
+    monkeypatch.setattr(offer_holds, "_now", lambda: NOW_SENT)
+    return types.SimpleNamespace(made=made, cleared=cleared)
+
+
+NOW_SENT = datetime(2027, 1, 4, 11, 15, tzinfo=TZ)        # the offer goes out
+FRI_10 = "2027-01-15T10:00:00-07:00"
+ONE_LINE_OFFER = ("Hi Pat,\n\nThursday January 14 9:00 to 9:30 am MT or any 30-minute slot Friday "
+                  "January 15 between 10:00 and 11:30 am MT? Let me know which works.\n\nKit")
+
+
+def test_a_sent_offer_holds_its_times_so_an_internal_request_gets_another(cal, holds):
+    """The incident with the hold placed: the internal invite is told the
+    slot is held and gets another time; his yes then finds it free."""
+    placed = offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE, OWNER], now=NOW_SENT)
+    assert [(h["start"], h["end"]) for h in placed] == [
+        (THU_9, "2027-01-14T09:30:00-07:00"), (FRI_10, "2027-01-15T11:30:00-07:00")]
+    assert holds.made[0][0] == "Hold: offered to " + OUTSIDE
+    assert offer_holds.hold_ids("conv-pat") == ["hold-1", "hold-2"]
+    # The internal request for Thursday 9:00 is told it is held, not given it.
+    inside = propose([sam()], last=THU)
+    assert starts(inside) == ([], [])
+    assert [(h["start"], h["note"]) for h in inside["on_hold"]] == [(THU_9, "on hold for an open offer")]
+    # Asked openly, it gets another time.
+    anywhere = propose([{"email": COLLEAGUE, "name": "Sam", "type": "internal"}], last=THU, num=3)
+    assert anywhere["options"] and THU_9 not in starts(anywhere)[0]
+    # A draft to the colleague naming the held time is refused; his own reply on the thread is not.
+    to_sam = CONFIRM.replace("Hi Pat", "Hi Sam")
+    why = offer_check.refusal(to_sam, [COLLEAGUE], now=NOW)
+    assert why["status"] == "refused" and "(on hold for an open offer)" in why["reason"]
+    assert offer_check.refusal(CONFIRM, [OUTSIDE], now=NOW, ignore=offer_holds.hold_ids("conv-pat")) is None
+    # He takes Thursday: the invite stages over his own hold, with no note,
+    # and the Friday hold goes; Thursday's stays until the invite exists.
+    [out] = sa.stage([_acceptance_item()], runner=engine, now=NOW, record=False,
+                     set_last_action=lambda *a: None)
+    assert out["staged_event"]["start"] == THU_9 and out["stage_notes"] == []
+    assert holds.cleared == ["hold-2"] and offer_holds.hold_ids("conv-pat") == ["hold-1"]
+    # The invite is created: the hold under it goes.
+    assert [h["event_id"] for h in offer_holds.release_overlapping("2027-01-14T09:00:00",
+                                                                    "2027-01-14T09:30:00")] == ["hold-1"]
+    assert offer_holds.hold_ids("conv-pat") == []
+
+
+def test_no_hold_on_a_taken_time_or_their_own_meeting(cal, holds):
+    lees_p1_meeting(cal)
+    cal["outlook"].append(meeting("Pat / Kit", "ev-pat", _at(FRI, 10), minutes=90, attendees=[OUTSIDE]))
+    assert offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE], now=NOW_SENT) == []
+    assert holds.made == []
+
+
+def test_no_hold_when_the_owner_said_not_to(cal, holds, monkeypatch):
+    offer_holds.mark_no_hold("draft-1")
+    assert offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE], draft_id="draft-1", now=NOW_SENT) == []
+    monkeypatch.setattr(offer_holds, "hold_days", lambda: 0)
+    assert offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE], draft_id="draft-2", now=NOW_SENT) == []
+    assert holds.made == []
+    # the draft verbs record the owner's word
+    import graph_actions as ga
+    args = ga.build_parser().parse_args(["create-reply", "--message-id", "m-1", "--body", "x", "--no-hold"])
+    ga._note_no_hold(args, "draft-3")
+    assert offer_holds.no_hold("draft-3")
+
+
+def test_each_release_path_clears_its_holds(cal, holds, monkeypatch):
+    def offer():
+        return offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE], now=NOW_SENT)
+    # stale: the offer days have passed since the send
+    assert len(offer()) == 2
+    assert offer_holds.sweep(NOW_SENT + timedelta(days=4)) == []
+    assert len(offer_holds.sweep(NOW_SENT + timedelta(days=5))) == 2 and offer_holds.load()["holds"] == []
+    # the time passed (with a longer setting, so only the passed one goes)
+    monkeypatch.setattr(offer_holds, "hold_days", lambda: 30)
+    assert len(offer()) == 2
+    gone = offer_holds.sweep(datetime(2027, 1, 14, 9, 45, tzinfo=TZ))
+    assert [h["start"] for h in gone] == [THU_9]
+    assert [h["start"] for h in offer_holds.holds_for("conv-pat")] == [FRI_10]
+    offer_holds.release("conv-pat", why="test reset")
+    # a newer offer on the thread replaces the older one
+    assert len(offer()) == 2
+    newer = "Hi Pat,\n\nHow about Friday January 15 at 2:00 to 2:30 pm MT instead? Let me know if that works.\n\nKit"
+    placed = offer_holds.place("conv-pat", newer, [OUTSIDE], now=NOW_SENT)
+    assert [h["start"] for h in placed] == ["2027-01-15T14:00:00-07:00"]
+    assert [h["start"] for h in offer_holds.holds_for("conv-pat")] == ["2027-01-15T14:00:00-07:00"]
+    # the owner says to drop it: the lane's clear-hold forgets it
+    import graph_actions as ga
+    [hid] = offer_holds.hold_ids("conv-pat")
+    monkeypatch.setattr(ga, "graph", types.SimpleNamespace(
+        clear_hold=lambda eid: {"status": "hold_cleared", "event_id": eid}))
+    with redirect_stdout(io.StringIO()):
+        ga.cmd_clear_hold(types.SimpleNamespace(event_id=hid))
+    assert offer_holds.hold_ids("conv-pat") == []
+    # a hold deleted by hand is forgotten when it comes due
+    assert len(offer()) == 2
+    cal["outlook"][:] = [e for e in cal["outlook"] if not e["id"].startswith("hold-")]
+    assert len(offer_holds.sweep(NOW_SENT + timedelta(days=30))) == 2
+    assert offer_holds.load()["holds"] == []
+
+
+def test_a_slot_still_held_and_free_can_be_offered_and_confirmed_again(cal, holds):
+    offer_holds.place("conv-pat", ONE_LINE_OFFER, [OUTSIDE], now=NOW_SENT)
+    [thu, _fri] = offer_holds.hold_ids("conv-pat")
+    again = propose([pat(THU_ONLY)], last=THU, ignore=[thu])
     assert starts(again)[0] == [THU_9] and again["ignore_refused"] == []
     v = validate([THU_9], recipients=OUTSIDE)
     [c] = conflicts(v)
-    assert (c["level"], c["protected"]) == ("hold", "") and v["blocked_for_requester"] == []
-    assert offer_check.refusal(CONFIRM, [OUTSIDE], now=NOW) is None
-    # His yes stages the invite: the hold named after him is the slot kept
-    # for this meeting, not the meeting already on the calendar.
+    assert (c["level"], c["protected"], c["held_for_offer"]) == ("hold", "", True)
+    assert offer_check.refusal(CONFIRM, [OUTSIDE], now=NOW, ignore=[thu]) is None
     [out] = sa.stage([_acceptance_item()], runner=engine, now=NOW, record=False,
                      set_last_action=lambda *a: None)
-    assert out["staged_event"]["start"] == THU_9 and "handoff" not in out
-    assert out["stage_notes"] == ["That time now overlaps HOLD: call with Pat on your calendar."]
+    assert out["staged_event"]["start"] == THU_9 and out["stage_notes"] == []
+
+
+def test_an_ea_managed_hold_named_after_him_is_not_his_meeting(cal):
+    """The hold is the slot kept for a meeting, never the meeting: it does
+    not end the acceptance as "already on your calendar"."""
+    cal["ea"].append(managed("HOLD: call with Pat", "hold-pat", _at(THU, 9), _at(THU, 9, 30)))
+    [out] = sa.stage([_acceptance_item()], runner=engine, now=NOW, record=False,
+                     set_last_action=lambda *a: None)
+    assert "staged_event" not in out
+    assert out["handoff"] == ("Thu Jan 14, 9:00-9:30 AM MT is no longer free: it now overlaps "
+                              "HOLD: call with Pat on your calendar.")
 
 
 def test_an_outlook_hold_is_a_hold():
@@ -348,6 +484,27 @@ def test_an_outlook_hold_is_a_hold():
             "isOrganizer": True}
     assert se.event_level(hold) == "hold"
     assert se.event_level(dict(hold, categories=[])) == "p0", "a personal block"
+
+
+# ── someone inside: a taken time is never confirmed either ─────────────
+
+def test_an_inside_persons_yes_to_a_time_since_taken_is_handed_off(cal):
+    cal["outlook"].append(meeting("Group review", "ev-grp", _at(THU, 9),
+                                  attendees=[INSIDE, "jo.member@example.edu"]))
+    item = _acceptance_item()
+    plan = item["acceptance"]
+    plan["event"] = dict(plan["event"], attendees=COLLEAGUE)
+    [out] = sa.stage([dict(item, **{"from": COLLEAGUE, "from_name": "Sam Colleague"})], runner=engine,
+                     now=NOW, record=False, set_last_action=lambda *a: None)
+    assert "staged_event" not in out
+    assert out["handoff"] == ("Thu Jan 14, 9:00-9:30 AM MT is no longer free: it now overlaps "
+                              "Group review on your calendar.")
+    # and a model that confirms it anyway gets no draft
+    why = offer_check.refusal(CONFIRM.replace("Hi Pat", "Hi Sam"), [COLLEAGUE], now=NOW)
+    assert why["status"] == "refused" and "Group review" in why["reason"]
+    assert offer_check.OUTSIDE_RULE not in why["reason"]
+    assert offer_check.refusal(CONFIRM.replace("Hi Pat", "Hi Sam"), [COLLEAGUE], now=NOW,
+                               owner_allows="Confirm Sam, I will skip the review") is None
 
 
 # ── the draft gate ────────────────────────────────────────────────────
@@ -362,13 +519,19 @@ def test_a_line_that_says_its_time_does_not_work_is_not_an_offer(cal):
     assert offer_check.refusal(body, [OUTSIDE]) is None
 
 
-def test_a_draft_only_to_people_inside_is_not_checked(cal):
-    lees_p1_meeting(cal)
+def test_one_line_that_offers_two_days_gives_both_times():
+    now = datetime(2027, 1, 4, 10, 0, tzinfo=TZ)
+    assert offer_check.offered_slots(ONE_LINE_OFFER, now) == [
+        (THU_9, "2027-01-14T09:30:00-07:00"), (FRI_10, "2027-01-15T11:30:00-07:00")]
+    assert offer_check.proposed_times("How about 2 pm Tuesday or 10 am Wednesday?", now) == \
+        ["2027-01-05T14:00:00-07:00"], "a time before the first date keeps the one-time reading"
 
+
+def test_a_draft_with_no_time_or_no_one_is_not_checked(cal):
     def boom(argv):
-        raise AssertionError("no calendar read for a draft inside")
-    assert offer_check.refusal(CONFIRM, [COLLEAGUE, OWNER], now=NOW, runner=boom) is None
+        raise AssertionError("no calendar read")
     assert offer_check.refusal("Thanks, see you then.", [OUTSIDE], now=NOW, runner=boom) is None
+    assert offer_check.refusal(CONFIRM, [OWNER], now=NOW, runner=boom) is None
 
 
 def test_the_gate_fails_open_when_the_calendar_cannot_be_checked(cal):
@@ -393,27 +556,27 @@ def _create_reply(monkeypatch, body, *, sender=OUTSIDE, owner_allows=""):
         AmbiguousReplyTarget=Exception))
     args = types.SimpleNamespace(message_id="m-poke", conversation_id="conv-pat", cc=None,
                                  sender_only=False, to=None, content_type="Text", body=body,
-                                 force=False, ledger_id=[], owner_allows=owner_allows)
+                                 force=False, ledger_id=[], owner_allows=owner_allows, no_hold=False)
     buf = io.StringIO()
     with redirect_stdout(buf):
         ga.cmd_create_reply(args)
     return json.loads(buf.getvalue()), made, skipped
 
 
-def test_create_reply_refuses_a_taken_time_to_someone_outside(cal, monkeypatch):
+def test_create_reply_refuses_a_taken_time_to_anyone(cal, monkeypatch):
     lees_p1_meeting(cal)
     out, made, skipped = _create_reply(monkeypatch, CONFIRM)
     assert out["status"] == "refused" and made == [] and out["times"] == [THU_9]
-    assert skipped == ["create-reply:time-taken"]
+    assert skipped == ["create-reply:time-taken"] and offer_check.OUTSIDE_RULE in out["reason"]
     # A free time goes through.
     out, made, _ = _create_reply(monkeypatch, CONFIRM.replace("Thursday, January 14", "Friday, January 15"))
     assert out["status"] == "reply_draft_created" and len(made) == 1
     # The owner's own words let the taken time through for this request.
     out, made, _ = _create_reply(monkeypatch, CONFIRM, owner_allows=ALLOWS)
     assert out["status"] == "reply_draft_created" and len(made) == 1
-    # A reply to someone inside is not checked: today's rules.
+    # Someone inside gets no taken time either, without the outside rule.
     out, made, _ = _create_reply(monkeypatch, CONFIRM, sender=COLLEAGUE)
-    assert out["status"] == "reply_draft_created" and len(made) == 1
+    assert out["status"] == "refused" and made == [] and offer_check.OUTSIDE_RULE not in out["reason"]
 
 
 def test_mail_actions_passes_the_owners_words_on_and_the_writer_too():
@@ -421,14 +584,139 @@ def test_mail_actions_passes_the_owners_words_on_and_the_writer_too():
     import mail_actions
     args = mail_actions.build_parser().parse_args(
         ["create-reply", "--provider", "outlook", "--message-id", "m-1", "--body-file", "/dev/null",
-         "--owner-allows", ALLOWS])
+         "--owner-allows", ALLOWS, "--no-hold"])
     argv, err = mail_actions._provider_argv(args, None)
-    assert err == "" and argv[-1] == f"--owner-allows={ALLOWS}"
+    assert err == "" and argv[-2:] == [f"--owner-allows={ALLOWS}", "--no-hold"]
     import graph_actions as ga
-    assert ga.build_parser().parse_args(argv).owner_allows == ALLOWS
+    parsed = ga.build_parser().parse_args(argv)
+    assert parsed.owner_allows == ALLOWS and parsed.no_hold is True
     w = email_writer.build_parser().parse_args(
         ["write", "--to", OUTSIDE, "--brief-file", "b", "--out", "o", "--message-id", "m-1",
-         "--owner-allows", ALLOWS])
+         "--owner-allows", ALLOWS, "--no-hold"])
     route = email_writer.route_for(w, OUTSIDE)
     verb, opts = route.plan("")
-    assert verb == "create-reply" and ("--owner-allows", ALLOWS) in opts
+    assert verb == "create-reply" and ("--owner-allows", ALLOWS) in opts and ("--no-hold", None) in opts
+
+
+# ── the Create card ───────────────────────────────────────────────────
+
+def test_event_check_names_what_the_time_overlaps_and_refuses_an_outside_invitee(cal):
+    lees_p1_meeting(cal)
+    out = offer_check.event_check("2027-01-14T09:00:00", "2027-01-14T09:30:00", [OUTSIDE])
+    assert [(c["meeting"], c["level"], c["why"]) for c in out["conflicts"]] == [("Lee / Kit", "p1", "a p1 meeting")]
+    assert out["refused"] == ("I did not post the invite for Thu Jan 14, 9:00 AM: it overlaps Lee / Kit "
+                              "(a p1 meeting), and someone outside the institution does not get that time "
+                              "unless you say so.")
+    inside = offer_check.event_check("2027-01-14T09:00:00", "2027-01-14T09:30:00", [COLLEAGUE])
+    assert inside["refused"] == "" and [c["meeting"] for c in inside["conflicts"]] == ["Lee / Kit"]
+    allowed = offer_check.event_check("2027-01-14T09:00:00", "2027-01-14T09:30:00", [OUTSIDE],
+                                      owner_allows=ALLOWS)
+    assert allowed["refused"] == "" and allowed["conflicts"], "his tap decides, and the card still says it"
+
+
+BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+
+
+def _bot_fn(name: str) -> str:
+    start = BOT_SRC.index(f"\ndef {name}(")
+    ends = [i for i in (BOT_SRC.find("\ndef ", start + 1), BOT_SRC.find("\n_", start + 1),
+                        BOT_SRC.find("\n@", start + 1)) if i > 0]
+    return BOT_SRC[start:min(ends)]
+
+
+def _card_ns(check):
+    import re as _re
+    posted, cards, turns = [], [], []
+    ns = {"json": json, "re": _re, "datetime": datetime,
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
+          "_EMAIL_IN_TEXT": _re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
+          "_USER_FIRST_NAME": "Kit", "_STAGED_REFUSALS": set(),
+          "_untrusted_field": lambda v, n=200: str(v)[:n],
+          "FRONTEND": types.SimpleNamespace(post=lambda **kw: posted.append(kw) or types.SimpleNamespace(id="p1")),
+          "threading": types.SimpleNamespace(Thread=lambda target, args, daemon: types.SimpleNamespace(
+              start=lambda: turns.append(args))),
+          "handle_message_async": None,
+          "_staged_google_target": lambda *a, **k: ("", True),
+          "_event_time_local": lambda v: v, "_event_time_text": lambda v, *a: v,
+          "_resolve_online_location": lambda loc, online: loc, "_repeat_summary": lambda r: "",
+          "_staged_button_value": lambda base, payload: "v",
+          "_event_card": lambda *a, **kw: cards.append(kw) or "card",
+          "_event_attendee_warning": lambda *a: "",
+          "_invite_body_as_sent": lambda body, online: body,
+          "_deliver_confirmation": lambda *a: None,
+          "_event_calendar_check": check}
+    for name in ("_post_event_confirmation", "_refuse_staged_invite"):
+        exec(compile(_bot_fn(name), name, "exec"), ns)
+    return ns, posted, cards, turns
+
+
+def test_the_create_card_says_the_time_is_taken_and_an_outside_invite_is_refused_back_to_the_lane():
+    line = ":warning: *That time is taken:* Lee / Kit (p1) is on your calendar then."
+    ns, posted, cards, turns = _card_ns(lambda *a, **k: {"line": line, "refused": ""})
+    ns["_post_event_confirmation"]("sched", "t1", "Sync", "2027-01-14T09:00:00", "2027-01-14T09:30:00",
+                                   COLLEAGUE)
+    assert cards and cards[0]["warning"] == line and posted == [] and turns == []
+    refused = ":no_entry_sign: I did not post the invite for 2027-01-14T09:00:00: that time is taken by Lee / Kit (p1)"
+    seen = {}
+
+    def check(*a, **k):
+        seen.update(k)
+        return {"line": line, "refused": refused}
+    ns, posted, cards, turns = _card_ns(check)
+    for _ in range(2):
+        ns["_post_event_confirmation"]("sched", "t1", "Call", "2027-01-14T09:00:00", "2027-01-14T09:30:00",
+                                       OUTSIDE, conversation_id="conv-pat")
+    assert cards == [] and [p["text"] for p in posted] == [refused, refused]
+    assert seen == {"owner_allows": "", "conversation_id": "conv-pat"}
+    assert len(turns) == 1, "the lane is told once"
+    channel, thread, _ts, prompt, user, resume = turns[0]
+    assert (channel, thread, user, resume) == ("sched", "t1", "proactive-scheduler", True)
+    assert "Do not stage that invite again" in prompt and "owner_allows" in prompt
+    # the staged event's owner_allows and conversation reach the check
+    act = _bot_fn("_post_staged_action")
+    assert 'owner_allows=str(act.get("owner_allows") or "")' in act
+    assert 'conversation_id=str(ev.get("conversation_id") or "")' in act
+
+
+# ── every scheduling round leaves its dump ────────────────────────────
+
+def test_a_proactive_round_with_no_solver_call_writes_its_dump(tmp_path):
+    ns = {"json": json, "_owner_log_dir": lambda: tmp_path,
+          "_identify_scheduler_call": lambda tc: None,
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)}
+    exec(compile(_bot_fn("_write_scheduler_dump"), "dump", "exec"), ns)
+    cr = types.SimpleNamespace(tool_calls=[("Bash", 0.1, "email_writer.py write", "{}"),
+                                           ("Bash", 0.2, "mail_actions.py create-reply", "{}")],
+                               cost_usd=None, num_turns=1, duration_ms=1)
+    args = dict(msg_ts="w9001", user_msg="[Proactive scheduling task]", thread_ts="t9", needed_modules={"scheduling"},
+                prompt_mode="scheduling-only-slim", cr=cr, claude_text="drafted", scheduler_trace=None)
+    assert ns["_write_scheduler_dump"](**args) is None, "a turn elsewhere with no solver call writes none"
+    path = ns["_write_scheduler_dump"](**args, always=True)
+    dump = json.loads(Path(path).read_text())
+    assert dump["msg_ts"] == "w9001" and [t["args_summary"] for t in dump["tool_calls"]] == [
+        "email_writer.py write", "mail_actions.py create-reply"]
+    assert "always=sched_lane or user_id == \"proactive-scheduler\"" in BOT_SRC
+
+
+# ── the send is where the hold is placed ──────────────────────────────
+
+def test_every_send_path_holds_the_times_it_offered():
+    send = _bot_fn("_execute_send")
+    ok = send[send.index('if send_data.get("status") == "sent":'):]
+    assert "_hold_offered_times(" in ok and 'body=current.get("body", "")' in ok
+    assert "_hold_offered_times(conversation_id, channel=channel" in _bot_fn("handle_sent_myself")
+    assert "_hold_offered_times(conv," in _bot_fn("_reconcile_vanished_drafts")
+    assert "_release_holds_under(event_data)" in _bot_fn("_execute_event_create")
+    assert "_sweep_offer_holds()" in BOT_SRC
+
+
+def test_the_sent_message_is_read_from_the_thread(cal):
+    sent = datetime(2027, 1, 4, 18, 15, tzinfo=timezone.utc)
+    msgs = [{"from": {"emailAddress": {"address": OUTSIDE}}, "sentDateTime": "2027-01-03T18:00:00Z",
+             "body": {"content": "Can we meet?"}},
+            {"from": {"emailAddress": {"address": OWNER}}, "sentDateTime": "2027-01-04T18:15:00Z",
+             "toRecipients": [{"emailAddress": {"address": OUTSIDE}}], "ccRecipients": [],
+             "body": {"content": ONE_LINE_OFFER + "\n\nFrom: Pat\nSent: Sunday\nCan we meet?"}}]
+    got = offer_holds.sent_offer("conv-pat", sent.timestamp() - 30, messages=msgs)
+    assert got["recipients"] == [OUTSIDE] and "between 10:00 and 11:30" in got["body"]
+    assert offer_holds.sent_offer("conv-pat", sent.timestamp() + 3600, messages=msgs) == {}

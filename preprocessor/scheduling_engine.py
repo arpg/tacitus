@@ -617,6 +617,15 @@ def event_level(event: dict) -> str:
     return "p1" if _is_movable_block(event) else "p0"
 
 
+def _offer_hold(event: dict) -> bool:
+    """An EA hold on a time an offer promised (offer_holds), by its title."""
+    try:
+        from offer_check import HOLD_PREFIX
+    except ModuleNotFoundError:
+        from preprocessor.offer_check import HOLD_PREFIX
+    return str(event.get("subject") or "").startswith(HOLD_PREFIX)
+
+
 def owner_placed(event: dict) -> bool:
     """A meeting the user set up: he organised it and someone else is on it.
     Graph says isOrganizer; a Google event carries organizer_self."""
@@ -1302,6 +1311,9 @@ def cmd_validate_draft(args):
                     "level": event_level(event),
                     "owner_placed": owner_placed(event),
                 }
+                if issue["level"] == "hold" and _offer_hold(event):
+                    # The slot an offer to someone promised (offer_holds).
+                    issue["held_for_offer"] = True
                 if guard is not None:
                     issue["theirs"] = guard.theirs(event)
                     issue["protected"] = guard.protects(event)
@@ -1892,6 +1904,7 @@ def _build_candidate_slots(
         guard = RequestGuard.for_attendees(spec.get("attendees") or [],
                                            owner_allows=spec.get("owner_allows") or "")
     protected_info = {}        # slot_index -> {subject, reason}, not offered for this request
+    held_info = {}             # slot_index -> {subject, start, end}: on hold for an open offer
     others_out = set()         # slots closed by anything but the organizer's meetings
 
     token_block_reasons = {}   # slot_index -> reason label (for 'excluded')
@@ -1976,6 +1989,11 @@ def _build_candidate_slots(
 
         attendees = event.get("attendees", [])
         is_movable = _is_movable_block(event)
+        if _offer_hold(event) and event_level(event) == "hold":
+            for s in range(max(0, event_start_idx), min(total_slots, event_end_idx)):
+                held_info[s] = {"subject": event.get("subject", "Hold"),
+                                "start": busy_start.astimezone(USER_TZ).isoformat(),
+                                "end": busy_end.astimezone(USER_TZ).isoformat()}
         protected = guard.protects(event) if is_movable else ""
         if protected:
             # Movable for a request from inside, never for this one.
@@ -2300,6 +2318,8 @@ def _build_candidate_slots(
         "requester": guard.report(),
         "protected_info": {s: v for s, v in protected_info.items()
                            if s in wh_slots and s not in others_out},
+        "held_info": {s: v for s, v in held_info.items()
+                      if s in wh_slots and s not in others_out},
         "ignore_refused": ignore_refused,
         # Token-preference transparency (see cmd_propose_meeting 'excluded'):
         "token_block_reasons": token_block_reasons,
@@ -2831,6 +2851,16 @@ def cmd_propose_meeting(args):
                 seen_p.add(key)
                 protected.append(info)
     requester["not_offered"] = protected[:6]
+    # Slots on hold for an offer still open to someone else (offer_holds):
+    # said, so a request that wants one hears it is held.
+    held, seen_h = [], set()
+    if len(primary_results) < num_options:
+        for s in sorted(slot_info.get("held_info") or {}):
+            info = slot_info["held_info"][s]
+            if (info["subject"], info["start"]) not in seen_h:
+                seen_h.add((info["subject"], info["start"]))
+                held.append(dict(info, note="on hold for an open offer"))
+    requester["on_hold"] = held[:6]
     requester["ignore_refused"] = slot_info.get("ignore_refused") or []
     if requester["not_offered"] or requester["ignore_refused"]:
         requester["requester_note"] = REQUESTER_NOTE
