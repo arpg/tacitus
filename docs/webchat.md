@@ -1254,6 +1254,12 @@ until you want it."
   they write (any `ledger.py update --status`, `--snooze-until` or
   `--follow-up-after` drops the hold). Unfolding it alone does not.
 - A kept row is held the same way: the hold records times, never text.
+- **The conversation is put aside too.** The thread header's Not done
+  holds the conversation's open linked rows the same way, and the
+  conversation then waits ("You put this aside for now."), off the Needs
+  you list, until the hold ends: the same ends as above, never a new
+  message from Tacitus. His own message there is his work on it and ends
+  the hold (docs/webchat-state.md, rules 1 and 5a).
 
 ### The item unfolded (one list)
 

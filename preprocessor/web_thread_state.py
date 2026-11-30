@@ -47,6 +47,14 @@ web chat's store. This module gives it what only the EA has:
       model, whatever the route, when a local model is set up; else None
       (code sets its state).
 
+  stands(ctxs)
+      for the rules (thread_state.decide's `stands`): the owner's word that
+      stands on what each conversation's linked rows belong to
+      (item_context.conversation_stands): `hold` when he set it aside with
+      Not done (ledger.is_held, read from the rows as they are now),
+      `no_reply` when his word that no reply is needed covers it, else ''.
+      The registry's snapshot it resolves keys with is kept SNAP_S seconds.
+
   work(descriptors)
       the work record's frame around one thread-state call
       (item_work.about, task `thread_state`): each item it is about, with
@@ -116,7 +124,15 @@ web chat's store. This module gives it what only the EA has:
         the row is then held, still open and not now (`ledger.py hold`,
         ledger.is_held: out of Home's list and the briefing until new mail,
         its date or the owner brings it back), and gets item_feedback's
-        `still_open`.
+        `still_open`. Any other open linked row is held as it is: Not done
+        means what it means on Home and the cards. The engine then reads
+        the thread again, and a conversation whose rows are held is put
+        aside (thread_state.ASIDE) until the hold ends. A Not done that
+        holds nothing (no linked row, or none to hold) needs him as before,
+        and goes to the shadow (`not_done_unheld`).
+      - The owner's own message in a conversation whose item he put aside
+        is his work on it: its held linked rows' holds end (`ledger.py
+        unhold`), as Home's note ends them.
 
       Nothing is written for an automated post (a briefing names many
       rows), for more than WRITEBACK_CAP rows, or for several open rows
@@ -364,6 +380,38 @@ def keeps_mail() -> bool:
         return bool(_routing.local_ready(_remote.config()))
     except Exception:
         return True
+
+
+# How long the registry's snapshot that stands() resolves keys with is
+# kept: the rules read it on every change. The rows the word is read
+# from are read fresh each time.
+SNAP_S = 60.0
+_snap_memo: dict = {"at": -1e18, "snap": None, "path": None}
+
+
+def _snap(conn, path) -> object:
+    """The registry's snapshot of the ledger at `path`, read again after
+    SNAP_S seconds or for another ledger."""
+    mono = time.monotonic()
+    if _snap_memo["snap"] is None or _snap_memo["path"] != str(path) or mono - _snap_memo["at"] >= SNAP_S:
+        _snap_memo.update(at=mono, snap=_ic().live_snap(conn=conn), path=str(path))
+    return _snap_memo["snap"]
+
+
+def stands(ctxs: list[dict], *, db_path: Path | None = None, snap=None) -> list[str]:
+    """The owner's word that stands on what each conversation names, for
+    the rules (see the module's note). Raises when the ledger cannot be
+    read: the engine then gives the rules no word."""
+    threads = thread_keys()
+    links = [{"rows": ctx.get("ledger") or [], "convs": ctx.get("convs") or [],
+              "keys": threads.get((str(ctx.get("channel")), str(ctx.get("key"))), [])} for ctx in ctxs]
+    path = db_path or _ledger.DB_PATH
+    conn = _ledger.guarded_connect(path, read_only=True)
+    try:
+        return _ic().conversation_stands(links, conn=conn,
+                                         snap=snap if snap is not None else _snap(conn, path))
+    finally:
+        conn.close()
 
 
 def thread_keys() -> dict[tuple[str, str], list[str]]:
@@ -645,6 +693,9 @@ CLI_TIMEOUT_S = 180
 # Rows a tap may close: the ledger's open statuses, and the older
 # `waiting` status.
 OPEN_STATUSES = tuple(_ledger.OPEN_STATUSES) + ("waiting",)
+# Rows Not done holds (ledger.py hold takes an open row; a snoozed one has
+# its own day).
+HOLD_STATUSES = ("open", "follow_up")
 # Interaction types whose threads name rows in passing (a briefing lists
 # many): a tap there writes nothing back.
 NO_WRITEBACK = frozenset({"automated", "briefing_reply"})
@@ -726,7 +777,8 @@ def writeback_plan(ctx: dict, state: str, *, now: float,
                    entries: list[dict] | None = None) -> dict:
     """What a tap writes back: {"action", "ops": [(op, ledger id), ...]},
     with "card": (channel, message id) for a proposal card the tap
-    answers. op is confirm, close, reject or reopen. The action says why
+    answers, and for Not done "held", the linked rows already held. op
+    is confirm, close, reject, reopen or hold. The action says why
     nothing is written when the ops are empty (none, automated,
     ambiguous)."""
     if state not in _ts.WRITES_BACK:
@@ -765,12 +817,24 @@ def writeback_plan(ctx: dict, state: str, *, now: float,
             continue
         if auto_closed(e) or (e.get("last_action") or "") == WEB_DONE_NOTE:
             ops.append(("reopen", e["id"]))
-    if not ops:
-        return {"action": "none", "ops": []}
+    held = [e["id"] for e in found if _ledger.is_held(e)]
     if len(ops) > WRITEBACK_CAP:
-        return {"action": "ambiguous", "ops": []}
+        return {"action": "ambiguous", "ops": [], "held": held}
+    # Not done on any other open row is what it is on Home and the cards:
+    # still open, not now (at most WRITEBACK_CAP of them). A row already
+    # held stays as it is.
+    holds = [("hold", e["id"]) for e in found
+             if str(e.get("status") or "") in HOLD_STATUSES
+             and not isinstance(e.get("close_proposal"), dict) and e["id"] not in held]
+    if len(holds) > WRITEBACK_CAP:
+        if not ops:
+            return {"action": "ambiguous", "ops": [], "held": held}
+        holds = []
+    ops += holds
+    if not ops:
+        return {"action": "none", "ops": [], "held": held}
     names = sorted({op for op, _ in ops})
-    return {"action": "_".join(names), "ops": ops}
+    return {"action": "_".join(names), "ops": ops, "held": held}
 
 
 def _cli(script: str, *args: str) -> dict:
@@ -836,6 +900,8 @@ def run_writeback(plan: dict) -> list[dict]:
                 res = RUN("ledger.py", "reject", "--id", lid, "--actor", WEB_SOURCE, *where)
                 _hold(lid, res.get("ok"), where)
                 RUN("item_feedback.py", "--id", lid, "--kind", "still_open", "--source", WEB_SOURCE)
+            elif op == "hold":
+                res = RUN("ledger.py", "hold", "--id", lid, "--actor", WEB_SOURCE, *where)
             elif op == "reopen":
                 res = RUN("ledger.py", "update", "--id", lid, "--status", "open", "--last-action",
                           f"{today}: reopened; the owner marked the conversation as needing "
@@ -872,6 +938,9 @@ def observe(event: str, ctx: dict, *, now: float, store=None, **info) -> None:
     if event == "states":
         _states_shadow(info.get("threads") or [])
         return
+    if event == "wrote":
+        _unhold(ctx)
+        return
     if event == "code":
         _work_note("decision", ctx, **info)
         _shadow_codes([("kept_code", chat_key(ctx),
@@ -896,7 +965,27 @@ def observe(event: str, ctx: dict, *, now: float, store=None, **info) -> None:
                                  writeback=plan["action"])
     except Exception as e:
         log.warning("web chat: the owner tap was not recorded as a closure label: %s", e)
-    run_writeback({**plan, "surface": "chat"})
+    done = run_writeback({**plan, "surface": "chat"})
+    if str(row.get("state") or "") == "needs_you" and not plan.get("card") \
+            and not plan.get("held") and not any(d["ok"] for d in done):
+        # A Not done that held nothing: it needs him, as before.
+        _shadow_codes([("not_done_unheld", chat_key(ctx), "linked" if ctx.get("ledger") else "unlinked")])
+
+
+def _unhold(ctx: dict) -> None:
+    """The owner wrote in a conversation whose item he put aside: his own
+    work on it ends each held linked row's hold (`ledger.py unhold`), as
+    Home's note does. Never raises."""
+    try:
+        for e in _entries([r.get("id") for r in ctx.get("ledger") or []])[:WRITEBACK_CAP]:
+            if not _ledger.is_held(e):
+                continue
+            res = RUN("ledger.py", "unhold", "--id", e["id"], "--actor", WEB_SOURCE,
+                      "--why", "the owner wrote in its conversation", "--surface", "chat")
+            log.info("web chat: the hold on %s ended: %s", e["id"],
+                     "ok" if res.get("ok") else res.get("error") or res.get("_exit"))
+    except Exception as e:
+        log.warning("web chat: a hold the owner worked on did not end: %s", e)
 
 
 def enable(frontend) -> bool:
@@ -906,7 +995,7 @@ def enable(frontend) -> bool:
     if not callable(on):
         return False
     states = on(ledger=ledger_rows, model=model_answer, hosted=hosted_answer, route=route,
-                quiet=quiet_now, about=about, kept=kept_answer, work=work)
+                quiet=quiet_now, about=about, kept=kept_answer, work=work, stands=stands)
     if states is not None and hasattr(states, "observer"):
         states.observer = observe
     return True

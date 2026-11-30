@@ -85,7 +85,7 @@ two lanes compare the owner's word their packs carry with owner_word and
 append one line per difference to `<private dir>/item-context/shadow.jsonl`,
 once per lane, code and key a day, codes and hashed keys only: `plan`, the
 local briefing run's candidates (shadow, from remote_briefing.run), and
-`thread_state`, the rows the web chat's thread-state call is given
+`thread_state`, the rows the web chat's thread-state rules read
 (thread_state_shadow, from web_thread_state.ledger_rows, at most every
 five minutes).
 
@@ -1428,7 +1428,11 @@ def thread_state_shadow(rows: list[dict], *, now: datetime | None = None, path: 
 #                       mail on its own machine)
 #   kept_code           such a conversation, set by code: no local model
 #                       answered
-THREAD_STATE_CODES = ("done_open", "held_needs_you", "no_reply_needs_you", "kept_off", "kept_code")
+#   not_done_unheld     the owner's Not done on a conversation held nothing
+#                       (`what`: unlinked, it names no row; linked, its rows
+#                       gave nothing to hold), so it needs him as before
+THREAD_STATE_CODES = ("done_open", "held_needs_you", "no_reply_needs_you", "kept_off", "kept_code",
+                      "not_done_unheld")
 # A row's fields the thread-state call reads.
 STATE_ROW_FIELDS = ("type", "status", "deadline", "last_action")
 
@@ -1480,9 +1484,10 @@ def _item_facts(keys, *, snap, conn, records=None, levels: bool = True) -> dict[
     "member"}} for each item key, in one registry pass and one ledger read:
     its keep level (strictest of its rows, failing closed; '' without
     `levels`), its state (item_registry.state; done when every row is
-    closed, '' when it has none), whether he holds it, whether his word
-    that no reply is needed covers it (no open row but the reply he said
-    needs none), and his standing word."""
+    closed, '' when it has none), whether he holds it (an open row of it
+    held, ledger.is_held, read from the rows as they are now), whether his
+    word that no reply is needed covers it (no open row but the reply he
+    said needs none), and his standing word."""
     keys = sorted({k for k in keys if k})
     if not keys:
         return {}
@@ -1501,8 +1506,9 @@ def _item_facts(keys, *, snap, conn, records=None, levels: bool = True) -> dict[
         open_rows = [_merged(r) for r in member.values()
                      if str(r.get("status") or "") not in _reg.CLOSED_STATUSES]
         covered = any(d["no_reply"] for d in words) and all(_led.closes_on_reply(r) for r in open_rows)
+        held = any(_led.is_held(r, snap.today) for r in open_rows)
         out[key] = {"level": _level(list(member.values()), key, recs) if levels else "",
-                    "state": state, "held": state == "held", "covered": covered,
+                    "state": state, "held": held, "covered": covered,
                     "rows": sorted(member), "convs": sorted(convs), "words": words, "member": member}
     return out
 
@@ -1620,9 +1626,7 @@ def for_conversations(links: list[dict], *, unknown: str = "full", conn=None, sn
         items = {k: {"level": facts[k]["level"], "state": facts[k]["state"], "held": facts[k]["held"],
                      "covered": facts[k]["covered"], "rows": facts[k]["rows"],
                      "conv": (facts[k]["convs"] or [""])[0]} for k in sorted(mine) if k in facts}
-        stands = ""
-        if items and all(i["covered"] or i["held"] for i in items.values()):
-            stands = "hold" if any(i["held"] for i in items.values()) else "no_reply"
+        stands = _stands(items.values())
         card_views = {}
         for mid, ks in cards.items():
             lvs = [facts[k]["level"] for k in ks if k in facts]
@@ -1632,6 +1636,36 @@ def for_conversations(links: list[dict], *, unknown: str = "full", conn=None, sn
                     "messages": view(talk, level, "hosted", "thread_state"), "stands": stands,
                     "items": items, "rows": rows, "words": words, "cards": card_views})
     return out
+
+
+def _stands(items) -> str:
+    """The owner's word that stands on every item: `hold` when each is
+    covered by his no-reply word or held and one is held, `no_reply` when
+    his no-reply word covers each, else ''."""
+    items = list(items)
+    if not items or not all(i["covered"] or i["held"] for i in items):
+        return ""
+    return "hold" if any(i["held"] for i in items) else "no_reply"
+
+
+def conversation_stands(links: list[dict], *, conn=None, snap=None) -> list[str]:
+    """For the thread-state rules: the owner's word that stands on what
+    each conversation names (`links` as for_conversations takes them), as
+    for_conversations' `stands`, with no keep read. Raises when the
+    ledger cannot be read; the rules then read no word."""
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        named = []
+        for link in links:
+            by_row, keys, _cards = _link_keys(link, snap)
+            named.append((keys | set(by_row.values())) - {""})
+        facts = _item_facts({k for ks in named for k in ks}, snap=snap, conn=conn, levels=False)
+    finally:
+        if own:
+            conn.close()
+    return [_stands(facts[k] for k in sorted(ks) if k in facts) for ks in named]
 
 
 def state_codes(threads: list[dict], *, conn=None, snap=None) -> list[tuple[str, str, str]]:

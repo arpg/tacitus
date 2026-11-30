@@ -456,7 +456,8 @@ def test_a_change_runs_the_rules_at_once_and_appends_the_event(store):
     assert events == [("thread_state", {"channel": "main", "thread_key": row["thread_key"],
                                         "state": "working", "by": "rule",
                                         "reason": "You wrote last and Tacitus has not answered yet.",
-                                        "at": st["at"], "stale": False, "tap": False})]
+                                        "at": st["at"], "stale": False, "tap": False,
+                                        "aside": False})]
     # a card outcome is a change too
     card = store.add_message("dm", mid=None, thread_key=None, author="bot", kind="card",
                              text="Confirm send", card=live_card())
@@ -1879,11 +1880,13 @@ def test_needs_me_rejects_a_proposal_and_reopens_a_recent_auto_close(writeback):
         ("ledger.py", "hold", "--id", "response-Aa1=", "--actor", "web-chat", *chat),
         ("ledger.py", "update", "--id", "task-Ab1=", "--status", "open", "--last-action", note,
          "--actor", "web-chat", *chat),
-        ("ledger.py", "hold", "--id", "task-Ab1=", "--actor", "web-chat", *chat)]
+        ("ledger.py", "hold", "--id", "task-Ab1=", "--actor", "web-chat", *chat),
+        # any other open row is held as it is: Not done means not now
+        ("ledger.py", "hold", "--id", "task-Open=", "--actor", "web-chat", *chat)]
     assert [c for c in calls if c[0] == "item_feedback.py"] == [
         ("item_feedback.py", "--id", rid, "--kind", "still_open", "--source", "web-chat")
         for rid in ("deadline-Ac1=", "response-Aa1=", "task-Ab1=")]
-    assert _labels()[-1]["features"]["writeback"] == "reject_reopen"
+    assert _labels()[-1]["features"]["writeback"] == "hold_reject_reopen"
     # one more target than the cap: nothing
     more = rows[:3] + [_row("response-Bb2=", status="completed", closed_at=ago(1),
                             closed_by={"signal": "linked_send"})]

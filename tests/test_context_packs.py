@@ -16,8 +16,8 @@ changed in exactly these ways:
   - the copy of his word in a row's notes is not shown: the extract gives
     his word on its own line, read live;
   - a work case's candidate carries his word on the case's threads.
-The thread-state call is not moved yet: it sees no word of his, only
-closed rows' close notes as last actions."""
+The thread-state call and its rules read his word with its provenance
+(item_context.for_conversations), and set no state against it."""
 from __future__ import annotations
 
 import sqlite3
@@ -288,6 +288,16 @@ def test_the_thread_state_call_reads_his_word_as_his_word(world):
                                  words=hosted["words"], now=W.NOW.timestamp())):
         assert THREAD_STATE_PIN in prompt
         assert "the user said" not in prompt and "per the owner" not in prompt
+    # The rules read his word too: an open task on the room's thread stands
+    # outside it, so the open reply row needs him; the panel's thread alone
+    # is all covered by his no-reply word, and rule 6 says so.
+    snap = R.Snap(today=W.TODAY, rows={r["id"]: r for r in W.open_rows(world)}, cases=[W.CASE])
+    panel = [r for r in rows if r["conversation_id"] == "conv-panel"]
+    assert wts.stands([ctx, {**ctx, "ledger": panel, "convs": ["conv-panel"]}], db_path=world,
+                      snap=snap) == ["", "no_reply"]
+    assert ts.decide(msgs + [{**msgs[0], "seq": 2, "id": "w2", "author": "bot", "text": "Not yet."}],
+                     ledger=panel, stands="no_reply", now=W.NOW.timestamp()) == \
+        ("done", "rule", "You said this needs no reply.")
 
 
 # ── what the shadow measures on these packs ──────────────────────────

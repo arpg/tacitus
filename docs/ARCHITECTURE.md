@@ -1080,7 +1080,7 @@ rule for chat reads does not change here.
 `remote-llm.json` (off by default; `remote_llm.py set item_context
 shadow`), two lanes compare the owner's word their packs carry with
 `owner_word`: the local briefing run's candidates (`plan`), and the rows
-the web chat's thread-state call is given (`thread_state`, at most every
+the web chat's thread-state rules read (`thread_state`, at most every
 five minutes). Each difference goes once a day per lane, code and key to
 `<private dir>/item-context/shadow.jsonl`, codes and hashed keys only:
 `copy_missing` (his word live, none in the pack), `copy_only` (a word in
@@ -1107,9 +1107,12 @@ it names is kept at `full` (`view` of the `conversation` part); one that
 names nothing reads as `local` where the install keeps mail on its own
 machine. Anything else goes to the owner's own model, or code sets its
 state. His word reaches the call with its provenance, and code admits the
-model's answer against it. `state_codes` logs where a conversation's
-state and its item's state disagree, without changing which one wins
-(docs/webchat-state.md, "What the model reads about items").
+model's answer against it; the rules read it too (`conversation_stands`):
+his Not done holds the item and puts the conversation aside until the hold
+ends, and under his no-reply word an open reply row needs nothing.
+`state_codes` logs where a conversation's state and its item's state
+disagree, without changing which one wins (docs/webchat-state.md, "What
+the model reads about items").
 
 ## People: the shadow
 

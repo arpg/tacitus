@@ -88,10 +88,15 @@ def _about(world):
     return lambda ctxs, reader: wts.about(ctxs, reader, db_path=world, records=False, snap=_snap(world))
 
 
+def _stands(world):
+    """The EA's stands() over the world, on a pinned day."""
+    return lambda ctxs: wts.stands(ctxs, db_path=world, snap=_snap(world))
+
+
 def engine(store, world, *, host=True, route="hosted", hosted=None, model=None, kept=None, **kw):
     """The engine over the store and the world's ledger, with the EA's
-    about() when `host`."""
-    more = {"about": _about(world)} if host else {}
+    about() and stands() when `host`."""
+    more = {"about": _about(world), "stands": _stands(world)} if host else {}
     return ts.ThreadStates(lambda: store, ledger=_ledger(world), hosted=hosted, model=model,
                            kept=kept, route=lambda: route, clock=lambda: NOW, **more, **kw)
 
@@ -428,6 +433,201 @@ def test_admit_holds_only_a_needs_you_that_counts():
     assert ts.admit(None, {"stands": "no_reply"}) == (None, "")
 
 
+# ── the rules hold to his word too ───────────────────────────────────
+
+def test_rule_6_needs_nothing_under_his_no_reply_word_until_a_reopen(world, store, no_local):
+    key = talk(store, "Did `response-panel4` get an answer?", "Not yet.")
+    e = engine(store, world, hosted=Hosted())
+    e.tick()
+    row = store.thread_state("main", key)
+    assert (row["state"], row["by"], row["reason"]) == ("done", "rule", "You said this needs no reply.")
+    # without the owner's word (no host), rule 6 says needs you, as before
+    assert ts.decide(store.thread("main", key), ledger=wts.ledger_rows(["response-panel4"], [], db_path=world),
+                     now=NOW)[0] == "needs_you"
+    reopen(world, "response-panel1")
+    e.tick()
+    row = store.thread_state("main", key)
+    assert (row["state"], row["by"], row["reason"]) == ("needs_you", "rule",
+                                                         ts.LEDGER_REASONS["response_needed"])
+
+
+def test_an_open_task_on_the_thread_stands_outside_his_no_reply_word(world, store, no_local):
+    conn = sqlite3.connect(str(world))
+    W._row(conn, "task-panel5", "task", "open", "Book the panel room", "conv-panel",
+           "robin.vale@example.org", "2026-03-09T09:00:00Z")
+    conn.commit()
+    conn.close()
+    key = talk(store, "Did `response-panel4` get an answer?", "Not yet.")
+    engine(store, world, hosted=Hosted()).tick()
+    assert store.thread_state("main", key)["state"] == "needs_you"
+
+
+# ── Not done holds the item and puts the conversation aside ──────────
+
+class WorldCLI:
+    """The CLIs a tap runs, against the world's ledger: a hold and its end
+    as ledger.py writes them (cmd_hold, cmd_unhold); the rest recorded."""
+
+    def __init__(self, world):
+        self.world = world
+        self.calls: list[tuple] = []
+
+    def __call__(self, script, *args):
+        self.calls.append((script, *args))
+        if script != "ledger.py" or args[0] not in ("hold", "unhold"):
+            return {"ok": True, "_exit": 0}
+        rid = args[args.index("--id") + 1]
+        conn = sqlite3.connect(str(self.world))
+        conn.row_factory = sqlite3.Row
+        row = ledger._row_to_dict(conn.execute("SELECT * FROM ledger WHERE id = ?", (rid,)).fetchone())
+        meta = json.loads(conn.execute("SELECT metadata FROM ledger WHERE id = ?", (rid,)).fetchone()[0] or "{}")
+        if args[0] == "hold":
+            meta["hold"] = {"at": W.NOW_TS, "day": "2026-03-10", "inbound": ledger.latest_inbound(row),
+                            "by": "web-chat"}
+        else:
+            meta["hold"] = {**meta["hold"], "ended": W.NOW_TS}
+        conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?", (json.dumps(meta), rid))
+        conn.commit()
+        conn.close()
+        return {"ok": True, "_exit": 0, "id": rid}
+
+    def ran(self, verb: str) -> list[str]:
+        return [c[c.index("--id") + 1] for c in self.calls if c[:2] == ("ledger.py", verb)]
+
+
+VISIT_BRIEF = {"conversation_id": "conv-visit", "subject": "Visit dates", "last_inbound": "2026-03-08T08:00:00Z",
+               "messages": [{"id": "m-visit", "own": False, "from": "dana.reyes@example.org",
+                             "received": "2026-03-08T08:00:00Z", "gist": "Asks for visit dates."}]}
+
+
+def visit(world) -> None:
+    """An open reply row with nothing of his on it: the rules say needs you."""
+    conn = sqlite3.connect(str(world))
+    W._row(conn, "response-visit1", "response_needed", "open", "Needs response: Visit dates", "conv-visit",
+           "dana.reyes@example.org", "2026-03-08T09:00:00Z", meta={"thread_brief": VISIT_BRIEF})
+    conn.commit()
+    conn.close()
+
+
+def new_mail(world) -> None:
+    """The other side writes again on the thread: the thread record says so."""
+    conn = sqlite3.connect(str(world))
+    meta = json.loads(conn.execute("SELECT metadata FROM ledger WHERE id = 'response-visit1'").fetchone()[0])
+    meta["thread_brief"] = {**meta["thread_brief"], "last_inbound": "2026-03-10T12:00:00Z"}
+    conn.execute("UPDATE ledger SET metadata = ? WHERE id = 'response-visit1'", (json.dumps(meta),))
+    conn.commit()
+    conn.close()
+
+
+def not_done(store, e, key) -> dict:
+    """The header's Not done on a conversation shown as done, as the route
+    writes it (web_frontend.web_set_state), then the engine's tap."""
+    seq = store.newest_seq("main", key)
+    store.set_thread_state("main", key, "done", "model", "It reads so.", judged_seq=seq)
+    before = store.thread_state("main", key)
+    row = store.set_thread_state("main", key, "needs_you", "owner", ts.OWNER_REASONS["needs_you"],
+                                 judged_seq=seq)
+    e.owner_tap("main", key, row, before).join(5)
+    return store.thread_state("main", key)
+
+
+@pytest.fixture
+def tap(world, store, no_local, monkeypatch, tmp_path):
+    visit(world)
+    cli = WorldCLI(world)
+    monkeypatch.setattr(wts, "RUN", cli)
+    log = tmp_path / "priv" / "item-context" / "shadow.jsonl"
+    monkeypatch.setattr(ic, "shadow_on", lambda cfg=None: True)
+    monkeypatch.setattr(ic, "shadow_path", lambda: log)
+    e = engine(store, world, hosted=Hosted())
+    e.observer = wts.observe
+    e.changed()  # the watermark
+    return {"cli": cli, "e": e, "log": log}
+
+
+def _held(world) -> bool:
+    return ledger.is_held(next(r for r in W.open_rows(world) if r["id"] == "response-visit1"), W.TODAY)
+
+
+def test_not_done_holds_the_row_and_puts_the_conversation_aside(world, store, tap):
+    key = talk(store, "Is `response-visit1` answered?", "Not yet: the dates are still open.")
+    tap["e"].tick()
+    assert store.thread_state("main", key)["state"] == "needs_you"       # rule 6
+    row = not_done(store, tap["e"], key)
+    assert tap["cli"].ran("hold") == ["response-visit1"] and _held(world)
+    assert (row["state"], row["by"], row["reason"]) == ("waiting", "owner", ts.ASIDE)
+    # out of Needs you: the store marks it, the route and the app leave it out
+    mine = next(r for r in store.needs() if r["thread_key"] == key)
+    assert mine["aside"] is True and mine["state"] == "waiting"
+    # a new message from Tacitus alone does not bring it back
+    store.add_message("main", mid=None, thread_key=key, author="bot", kind="message",
+                      text="Dana asked about the dates again in the thread.", posted_at=NOW - HOUR)
+    tap["e"].changed()
+    tap["e"].tick()
+    row = store.thread_state("main", key)
+    assert (row["state"], row["by"], row["reason"]) == ("waiting", "rule", ts.ASIDE)
+    # new mail on its thread ends the hold, and brings both back
+    new_mail(world)
+    assert not _held(world)
+    tap["e"].tick()
+    row = store.thread_state("main", key)
+    assert (row["state"], row["by"]) == ("needs_you", "rule")
+    assert not next(r for r in store.needs() if r["thread_key"] == key)["aside"]
+
+
+def test_a_hold_that_ends_with_nothing_new_brings_his_not_done_back(world, store, tap):
+    key = talk(store, "Is `response-visit1` answered?", "Not yet.")
+    assert not_done(store, tap["e"], key)["state"] == "waiting"
+    tap["e"].tick()
+    assert store.thread_state("main", key)["reason"] == ts.ASIDE
+    new_mail(world)
+    tap["e"].tick()
+    row = store.thread_state("main", key)
+    assert (row["state"], row["by"], row["reason"]) == ("needs_you", "owner", ts.BACK)
+
+
+def test_a_hold_that_ends_in_a_close_shows_the_close(world, store, tap):
+    key = talk(store, "Is `response-visit1` answered?", "Not yet.")
+    not_done(store, tap["e"], key)
+    conn = sqlite3.connect(str(world))
+    conn.execute("UPDATE ledger SET status = 'completed', closed_at = ? WHERE id = 'response-visit1'",
+                 (W.NOW_TS,))
+    conn.commit()
+    conn.close()
+    tap["e"].tick()
+    assert store.thread_state("main", key)["state"] == "done"
+
+
+def test_his_own_message_is_his_work_on_it(world, store, tap):
+    key = talk(store, "Is `response-visit1` answered?", "Not yet.")
+    not_done(store, tap["e"], key)
+    store.add_message("main", mid=None, thread_key=key, author="owner", kind="message",
+                      text="Let us answer Dana today.", posted_at=NOW - 120)
+    tap["e"].changed()
+    assert tap["cli"].ran("unhold") == ["response-visit1"] and not _held(world)
+    assert store.thread_state("main", key)["state"] == "working"
+    store.add_message("main", mid=None, thread_key=key, author="bot", kind="message",
+                      text="Which dates should I offer?", posted_at=NOW - 60)
+    tap["e"].changed()
+    assert store.thread_state("main", key)["state"] == "needs_you"
+
+
+def test_a_not_done_with_nothing_to_hold_is_as_before_and_counted(world, store, tap):
+    key = talk(store, PLAIN_ASK, PLAIN_ANSWER)
+    row = not_done(store, tap["e"], key)
+    assert (row["state"], row["by"], row["reason"]) == ("needs_you", "owner", "You tapped Not done.")
+    assert tap["cli"].ran("hold") == []
+    lines = [json.loads(x) for x in tap["log"].read_text().splitlines()]
+    assert [(x["code"], x["what"], x["key"]) for x in lines] == [
+        ("not_done_unheld", "unlinked", ic.hashed_key(f"chat:main/{key}"))]
+
+
+def test_put_aside_is_its_own_mark():
+    assert ts.put_aside("waiting", "owner", ts.ASIDE) and ts.put_aside("waiting", "rule", ts.ASIDE)
+    assert not ts.put_aside("waiting", "model", "It waits on them.")
+    assert not ts.put_aside("needs_you", "owner", ts.ASIDE)
+
+
 # ── one state for one item: the disagreements, in the shadow ──────────
 
 LEAK = ("panel", "budget", "room", "robin", "example", "conv-", "response-", "task-", "said",
@@ -471,15 +671,16 @@ def test_the_tick_tells_the_shadow_each_state_and_what_was_kept(world, store, ke
     monkeypatch.setattr(ic, "shadow_path", lambda: log)
     monkeypatch.setattr(ic, "live_snap", lambda **kw: _snap(world))
     monkeypatch.setattr(wts, "_states_at", [-1e18])
-    # needs you by its open reply row (rule 6), against his word that no reply goes out
+    # its open reply row under his word that no reply goes out: done by rule
+    # 6, so no disagreement is left to count
     panel = talk(store, "Did `response-panel4` get an answer?", "Not yet.")
     _unkept(store)
     e = engine(store, world, hosted=Hosted())
     e.observer = wts.observe
     e.tick()
-    assert store.thread_state("main", panel)["by"] == "rule"
+    assert store.thread_state("main", panel)["state"] == "done"
     got = {(json.loads(x)["code"], json.loads(x).get("what")) for x in log.read_text().splitlines()}
-    assert got == {("kept_off", "unlinked"), ("kept_code", "unlinked"), ("no_reply_needs_you", "rule")}
+    assert got == {("kept_off", "unlinked"), ("kept_code", "unlinked")}
     # on the local route the keep rule is counted too: the owner's own model reads it
     more_rows(world)
     kept = talk(store, KEPT_ASK, KEPT_ANSWER)

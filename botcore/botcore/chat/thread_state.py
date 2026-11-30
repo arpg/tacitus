@@ -9,7 +9,9 @@ the owner reads.
 decide() is the rules, a pure function over a thread's stored messages
 (the store's message JSON, oldest first), the channel row, the linked
 ledger rows, the notifier key that opened the thread, the relay's
-devices and the previous state row. It returns (state, by, reason) when
+devices, the previous state row and the owner's word on what its rows
+belong to (`stands`: Not done's hold puts it aside, his no-reply word
+leaves an open reply row needing nothing). It returns (state, by, reason) when
 a rule is decisive and None when the model must judge. The rules run in
 the order docs/webchat-state.md gives and the first that fires wins.
 
@@ -362,6 +364,21 @@ def names_card_place(text: str | None) -> bool:
     return any(f"in {p}" in t for p in POINTER_PLACES)
 
 
+# Not done puts a conversation aside, as it holds its item (the owner's
+# word on Home and on the cards: still open, not now): it waits, out of
+# Needs you, until the hold ends (new mail on its thread, its date near,
+# his own work on it), whatever Tacitus writes meanwhile. When the hold
+# ends with nothing new in the conversation, it needs him again.
+ASIDE = "You put this aside for now."
+BACK = "You put this aside, and it needs you again."
+
+
+def put_aside(state: str | None, by: str | None, reason: str | None) -> bool:
+    """True for a conversation the owner put aside with Not done: Needs
+    you leaves it out."""
+    return state == "waiting" and str(reason or "") == ASIDE
+
+
 def waits_on_tap(state: str | None, by: str | None, reason: str | None) -> bool:
     """True when a state says only that a card waits for a tap: rule 2 (a
     live card in the thread) or rule 2b (its card in Action requests).
@@ -524,6 +541,15 @@ def _ledger_state(rows: list[dict]) -> tuple[str, str] | None:
     return None
 
 
+def _rows_state(rows: list[dict] | None, stands: str = "") -> tuple[str, str] | None:
+    """Rule 6 as the owner's word lets it say: an open reply row under his
+    standing word that no reply is needed needs nothing."""
+    got = _ledger_state(rows or [])
+    if got and got[0] == "needs_you" and stands == "no_reply":
+        return "done", "You said this needs no reply."
+    return got
+
+
 def device_code(text: str | None) -> str:
     """The pairing code a new-device notice names ("123456"), or ""."""
     m = DEVICE_NOTICE_RE.search(plain_text(text))
@@ -614,7 +640,7 @@ def reply_over_card(messages: list[dict], linked: list[dict] | None,
 def decide(messages: list[dict], *, channel: dict | None = None,
            ledger: list[dict] | None = None, prev: dict | None = None, origin: str = "",
            devices: list[dict] | None = None, now: float | None = None,
-           linked: list[dict] | None = None) -> tuple[str, str, str] | None:
+           linked: list[dict] | None = None, stands: str = "") -> tuple[str, str, str] | None:
     """(state, by, reason) when a rule is decisive, else None (the model
     judges; only ever for a thread the owner has written in, since rule 7
     settles every other). `messages` is the thread oldest first (a message may carry
@@ -623,7 +649,10 @@ def decide(messages: list[dict], *, channel: dict | None = None,
     None; `origin` the notifier key that opened the thread, "" when none
     was recorded; `devices` the relay's device rows, None when no relay
     runs; `linked` the cards in other threads the conversation links to
-    (rule 2b)."""
+    (rule 2b); `stands` the owner's word that stands on every item its
+    linked rows belong to, as the host reads it (WORD_STATES: `hold`, he
+    set one aside with Not done; `no_reply`, his word that no reply is
+    needed covers them all)."""
     if not messages:
         return None
     now = time.time() if now is None else float(now)
@@ -631,8 +660,20 @@ def decide(messages: list[dict], *, channel: dict | None = None,
     first = messages[0]
 
     # 1. The owner's override holds until a new message lands after it.
+    # His Not done on an item that is now held puts the conversation aside
+    # (his tap, still); once the hold ends with nothing new here, the rows
+    # say what it is (closed, waiting), else his Not done stands: it needs
+    # him again.
     if prev and prev.get("by") == "owner" and prev.get("state") in STATES \
             and newest <= int(prev.get("judged_seq") or 0):
+        aside = put_aside(prev["state"], "owner", prev.get("reason"))
+        if stands == "hold" and (prev["state"] == "needs_you" or aside):
+            return "waiting", "owner", ASIDE
+        if aside:
+            got = _rows_state(ledger, stands)
+            if got and got[0] != "needs_you":
+                return got[0], "owner", got[1]
+            return "needs_you", "owner", BACK
         return prev["state"], "owner", str(prev.get("reason") or OWNER_REASONS.get(prev["state"], ""))
 
     # 2. A card whose buttons still act, unless the owner wrote after it
@@ -693,8 +734,16 @@ def decide(messages: list[dict], *, channel: dict | None = None,
     # 5. (The bot's check on the first message is no rule: it marks a
     # finished turn, not a finished conversation.)
 
-    # 6. A linked ledger row.
-    got = _ledger_state(ledger or [])
+    # 5a. An item the owner put aside (Not done): the conversation waits,
+    # out of Needs you, until the hold ends; a message from Tacitus does
+    # not end it.
+    if stands == "hold":
+        return "waiting", "rule", ASIDE
+
+    # 6. A linked ledger row; an open reply row under his standing word
+    # that no reply is needed needs nothing (the same admission as the
+    # model's answer: admit).
+    got = _rows_state(ledger, stands)
     if got:
         return got[0], "rule", got[1]
 
@@ -1096,14 +1145,18 @@ Route = Callable[[], str]
 # (info: answer, the parsed answer or None, row, the row written, via,
 # "local" or "hosted", admitted, the word code held a needs_you to or '',
 # and calls, what the host's record frame gave back), "code" (info: row,
-# the state code set for a kept conversation no model could read) or
-# "states" (ctx None; info: threads, one {"channel", "key", "state", "by",
+# the state code set for a kept conversation no model could read),
+# "wrote" (the owner wrote in a conversation whose item he put aside: his
+# own work on it, which ends the hold) or "states" (ctx None; info: threads, one {"channel", "key", "state", "by",
 # "ledger", "ids", "convs"} for each thread the tick read, its state as
 # the tick left it before any model answered).
 Observer = Callable[..., None]
 # about(ctxs, reader): the host's item info (ITEM_KEYS) for each context,
 # as `reader` (local or hosted) may have it; None for none.
 About = Callable[[list, str], list]
+# stands(ctxs): the owner's word that stands on what each context's linked
+# rows belong to, for the rules (decide's `stands`: hold, no_reply or '').
+Stands = Callable[[list], list]
 # work(descriptors): the host's record frame around one model call, a
 # context manager (the EA's item_work.about).
 Work = Callable[[list], Any]
@@ -1133,7 +1186,10 @@ class ThreadStates:
     a model reads is about (ITEM_KEYS); `kept(prompt)` is the owner's own
     model for a conversation `about` keeps off the hosted model (None:
     code sets its state); `work(descriptors)` is the host's record frame
-    around a call. With no `about` every conversation goes as before."""
+    around a call. With no `about` every conversation goes as before.
+    `stands(ctxs)` gives the rules the owner's word on what each
+    conversation's rows belong to (decide's `stands`); with none they read
+    no word."""
 
     def __init__(self, store: Callable[[], Any], *, ledger: Ledger | None = None,
                  model: Model | None = None, devices: Callable[[], Any] | None = None,
@@ -1145,7 +1201,7 @@ class ThreadStates:
                  nudge: Callable[[str, str, str], Any] | None = None,
                  quiet: Callable[[], bool] | None = None, nudge_cap: int = NUDGE_CAP,
                  about: About | None = None, kept: Model | None = None,
-                 work: Work | None = None) -> None:
+                 work: Work | None = None, stands: Stands | None = None) -> None:
         self._store = store
         self.ledger = ledger
         self.model = model
@@ -1181,6 +1237,9 @@ class ThreadStates:
         self.about = about
         self.kept = kept
         self.work = work
+        # The owner's word on what each conversation's rows belong to, for
+        # the rules (Not done's hold, his no-reply word).
+        self.stands = stands
         # The owner's own model gave no answer this tick: a kept
         # conversation goes to code until the next tick.
         self._local_down = False
@@ -1304,14 +1363,32 @@ class ThreadStates:
             c["ledger"] = [r for r in rows if r.get("id") in ids
                            or (r.get("conversation_id") and r.get("conversation_id") in convs)]
             c["devices"] = devices
+            c["stands"] = ""
+        self._read_stands([c for c in out if c["ledger"]])
         return out
+
+    def _read_stands(self, ctxs: list[dict]) -> None:
+        """Each context's `stands` from the host, for the contexts with
+        linked rows; '' when it fails (logged once): the rules then read
+        no word, as before."""
+        if self.stands is None or not ctxs:
+            return
+        try:
+            got = list(self.stands(ctxs) or [])
+            if len(got) != len(ctxs):
+                raise ValueError(f"{len(got)} answers for {len(ctxs)} conversations")
+        except Exception as e:
+            self._hourly("stands", "web chat: the owner's word could not be read for the rules: %s", e)
+            return
+        for c, word in zip(ctxs, got):
+            c["stands"] = word if word in WORD_STATES else ""
 
     def _apply(self, ctx: dict) -> str:
         """The rules on one context: "rule" when one was decisive (the row
         is written), "open" when the model must judge."""
         got = decide(ctx["messages"], channel=ctx["channel_row"], ledger=ctx["ledger"],
                      prev=ctx["prev"], origin=ctx["origin"], devices=ctx.get("devices"),
-                     now=self.clock(), linked=ctx.get("linked"))
+                     now=self.clock(), linked=ctx.get("linked"), stands=ctx.get("stands") or "")
         if got is None:
             return "open"
         ctx["decided"] = got
@@ -1572,9 +1649,21 @@ class ThreadStates:
         keys += [k for k in self._origins(store, refs) if k not in keys]
         for i in range(0, len(keys), BATCH):
             for ctx in self.contexts(keys[i:i + BATCH]):
+                if ctx.get("stands") == "hold" and self._owner_wrote(ctx):
+                    # His own work on what he put aside: the host ends the hold.
+                    self._observe("wrote", ctx)
                 if self._apply(ctx) == "open" and self._soon():
                     self._due = True
         return len(keys)
+
+    @staticmethod
+    def _owner_wrote(ctx: dict) -> bool:
+        """The conversation's newest message is the owner's own, typed here
+        since its state was last judged (not one copied from the past)."""
+        msgs = ctx.get("messages") or []
+        last = msgs[-1] if msgs else {}
+        return last.get("author") == "owner" and not last.get("history") \
+            and int(last.get("seq") or 0) > int((ctx.get("prev") or {}).get("judged_seq") or 0)
 
     def tick(self) -> dict:
         """The rules over every thread active in the last ACTIVE_DAYS days
@@ -1766,8 +1855,16 @@ class ThreadStates:
             except Exception as e:
                 log.warning("web chat: the thread for an owner tap could not be read: %s", e)
                 return
-            if got:
-                self._observe("owner", got[0], row=dict(row), before=dict(before or {}))
+            if not got:
+                return
+            self._observe("owner", got[0], row=dict(row), before=dict(before or {}))
+            # The host acted on the tap (Not done holds the item): the rules
+            # read the thread again, so a tap that put it aside shows so.
+            try:
+                for ctx in self.contexts([(channel, key)]):
+                    self._apply(ctx)
+            except Exception as e:
+                log.warning("web chat: the thread was not read again after an owner tap: %s", e)
         t = threading.Thread(target=run, name="webchat-state-owner", daemon=True)
         t.start()
         return t

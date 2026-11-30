@@ -1742,7 +1742,7 @@ if (!FILTERS.some(([v]) => v === S.filter)) S.filter = 'all';
 
 // A thread row carries state_by, state_reason, state_at; an event carries by, reason, at.
 const rowState = (r) => ({ state: r.state, by: r.state_by ?? r.by, reason: r.state_reason ?? r.reason, at: r.state_at ?? r.at ?? 0,
-  stale: Boolean(r.stale), tap: Boolean(r.tap) });
+  stale: Boolean(r.stale), tap: Boolean(r.tap), aside: Boolean(r.aside) });
 const stateOf = (ch, tk) => (S.states.get(tkey(ch, tk)) || {}).state || 'none';
 // A state the bot put on the stale shelf: a week or more with no change.
 const staleOf = (r) => Boolean((S.states.get(tkey(r.channel, threadOf(r))) || {}).stale);
@@ -1765,10 +1765,10 @@ function noteState(ch, r, asked) {
 // The Needs you list as the bot gave it, less the threads whose state has
 // moved on since: needs you first, then the newest. What waits on a tap is
 // Action requests' alone, as the bot leaves it out: a request there, and a
-// conversation whose only wait is its request (`tap`).
+// conversation whose only wait is its request (`tap`); what he put aside with Not done (`aside`) waits off it.
 function needsRows() {
   const rank = (r) => ({ needs_you: 0, waiting: 1 })[stateOf(r.channel, threadOf(r))];
-  const tap = (r) => (S.states.get(tkey(r.channel, threadOf(r))) || {}).tap || !conversation(r, chan(r.channel) || {});
+  const tap = (r) => ((s) => s.tap || s.aside)(S.states.get(tkey(r.channel, threadOf(r))) || {}) || !conversation(r, chan(r.channel) || {});
   return S.needs.filter((r) => rank(r) !== undefined && !tap(r))
     .sort((a, b) => rank(a) - rank(b) || (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 }
@@ -1818,7 +1818,7 @@ function toClaude() {
 function onState(d) {
   putState(tkey(d.channel, d.thread_key), rowState(d));
   const p = (S.threads.get(d.channel) || { list: [] }).list.find((x) => threadOf(x) === d.thread_key);
-  if (p && !S.needs.some((r) => r.channel === d.channel && threadOf(r) === d.thread_key)) S.needs.push({ ...p, channel: d.channel });
+  if (p && !d.aside && !S.needs.some((r) => r.channel === d.channel && threadOf(r) === d.thread_key)) S.needs.push({ ...p, channel: d.channel });
   clearTimeout(S.needsTimer);
   S.needsTimer = setTimeout(loadNeeds, 400);
   stateShown();
