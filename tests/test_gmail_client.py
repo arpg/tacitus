@@ -53,6 +53,24 @@ def test_extract_body_plain_text():
     assert "ABC123" in out
 
 
+_FORWARD_HTML = (
+    "<html><head><title>Booking</title><style>.np_body { font-size: 18px; }</style>"
+    "<script>var x = 1;</script></head><body><div>Tickets for the trip.</div>"
+    "<!-- tracking --><div>---------- Forwarded message ---------</div>"
+    "<style type='text/css'>.np_heading1 { margin: 0px; }</style>"
+    "<p>Your booking is confirmed.</p></body></html>")
+
+
+def test_a_cards_text_leaves_out_style_script_head_and_comments():
+    # A forwarded airline confirmation's card showed its CSS.
+    html_part = {"mimeType": "text/html", "body": {"data": _b64(_FORWARD_HTML)}}
+    for out in (gmail_client._extract_body({"mimeType": "multipart/alternative", "parts": [html_part]}),
+                gmail_client._text_parts({"mimeType": "multipart/mixed", "parts": [html_part]})[0]):
+        assert "Tickets for the trip." in out and "Your booking is confirmed." in out
+        for hidden in (".np_body", ".np_heading1", "font-size", "var x", "tracking", "Booking"):
+            assert hidden not in out, (hidden, out)
+
+
 def test_extract_body_multipart_prefers_plain():
     payload = {
         "mimeType": "multipart/alternative",
