@@ -1346,6 +1346,17 @@ def attach_files(email: str, draft_id: str, files: list, names: list | None = No
             "attached": attached, "attachment_bytes": total}
 
 
+# What a reader never sees: a style sheet, a script, the head and comments.
+# Stripping only the tags left their contents, so a forwarded newsletter's
+# card showed pages of CSS. graph_actions drops the same for Outlook.
+_INVISIBLE_RE = re.compile(r"<(style|script|head|title)\b[^>]*>.*?</\1\s*>|<!--.*?-->",
+                           re.IGNORECASE | re.DOTALL)
+
+
+def _drop_invisible(html_body: str) -> str:
+    return _INVISIBLE_RE.sub("", html_body or "")
+
+
 def _extract_body(payload: dict) -> str:
     """Extract plain text body from Gmail message payload."""
     mime_type = payload.get("mimeType", "")
@@ -1375,7 +1386,7 @@ def _extract_body(payload: dict) -> str:
     if plain_body:
         return plain_body
     if html_body:
-        text = re.sub(r'<br\s*/?>', '\n', html_body, flags=re.IGNORECASE)
+        text = re.sub(r'<br\s*/?>', '\n', _drop_invisible(html_body), flags=re.IGNORECASE)
         text = re.sub(r'<[^>]+>', '', text)
         import html
         return html.unescape(text).strip()
@@ -1423,7 +1434,7 @@ def _text_parts(payload: dict) -> list[str]:
     def _html_text(h: str) -> str:
         t = re.sub(r"""<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>(.*?)</a>""",
                    lambda m: f"{m.group(4)} [{m.group(1) or m.group(2) or m.group(3) or ''}]",
-                   h, flags=re.IGNORECASE | re.DOTALL)   # keep the link addresses
+                   _drop_invisible(h), flags=re.IGNORECASE | re.DOTALL)   # keep the link addresses
         t = re.sub(r'<br\s*/?>', '\n', t, flags=re.IGNORECASE)
         t = re.sub(r'<[^>]+>', '', t)
         return _html.unescape(t).strip()
