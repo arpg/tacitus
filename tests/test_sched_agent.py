@@ -602,7 +602,7 @@ def test_backstop_withholds_defective_writes_and_claude_takes_the_turn(store, mo
     assert "EA_RUN_ID=r1" in del_draft and del_draft[del_draft.index("--message-id") + 1] == "draft-9"
     del_event = next(c for c in runner.cmds if "delete-event" in c)
     assert del_event[del_event.index("--event-id") + 1] == "hold-3" and "--confirm-token" not in del_event
-    assert removed == ["/home/ea-bot/.ea/state/pending-event.json"]
+    assert removed == [str(sa.EA_BOT_HOME / ".ea" / "state" / "pending-event.json")]
     assert [(w["tool"], w["ok"], w["how"]) for w in turn["withdrawn"]] == [
         ("create-reply", True, "delete-draft draft-9"), ("stage-event", True, "removed pending-event.json"),
         ("ea-managed-hold", True, "delete-event hold-3"), ("log-decision", True, "left as is")]

@@ -67,9 +67,19 @@ import codex_cli  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
+def _account_home(user: str) -> str:
+    """The account's home from the user database (/Users/<user> on macOS),
+    /home/<user> when the account is unknown here."""
+    import pwd
+    try:
+        return pwd.getpwnam(user).pw_dir
+    except KeyError:
+        return f"/home/{user}"
+
+
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 RESIDENT = os.environ.get("EA_RESIDENT_USER", "ea-bot")
-BOT_HOME = Path(os.environ.get("EA_BOT_HOME", f"/home/{RESIDENT}"))
+BOT_HOME = Path(os.environ.get("EA_BOT_HOME") or _account_home(RESIDENT))
 BOT_TREE = Path(os.environ.get("EA_BOT_SCRIPT_DIR", str(BOT_HOME / "ea-system")))
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 

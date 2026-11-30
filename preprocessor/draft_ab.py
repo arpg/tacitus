@@ -48,12 +48,22 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import remote_llm  # noqa: E402
 
+def _account_home(user: str) -> str:
+    """The account's home from the user database (/Users/<user> on macOS),
+    /home/<user> when the account is unknown here."""
+    import pwd
+    try:
+        return pwd.getpwnam(user).pw_dir
+    except KeyError:
+        return f"/home/{user}"
+
+
 ASSIGN = "draft-ab.jsonl"
 OUTCOMES = "draft-ab-outcomes.jsonl"
 REPO = Path(__file__).resolve().parent.parent
 AGENT_FILE = REPO / ".claude" / "agents" / "email-author.md"
 VOICE_GUIDE = REPO / "docs" / "ea" / "drafting-voice.md"
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", "/home/ea-bot"))
+EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME") or _account_home("ea-bot"))
 REMOTE_TIMEOUT_S = 60
 UNCHANGED = 0.02
 _PATH = re.compile(r"(/home/ea-bot/[\w./-]+)")
