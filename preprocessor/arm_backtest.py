@@ -48,8 +48,18 @@ import claude_cli as _claude_cli  # noqa: E402
 import ghost_backtest as _gb  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 
+def _account_home(user: str) -> str:
+    """The account's home from the user database (/Users/<user> on macOS),
+    /home/<user> when the account is unknown here."""
+    import pwd
+    try:
+        return pwd.getpwnam(user).pw_dir
+    except KeyError:
+        return f"/home/{user}"
+
+
 REPO = Path(__file__).resolve().parent.parent
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", "/home/ea-bot"))
+EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME") or _account_home("ea-bot"))
 EA_BOT_TREE = EA_BOT_HOME / "ea-system"
 CLAUDE_BIN = str(EA_BOT_HOME / ".local" / "bin" / "claude")
 SCHED_HEADER = "# Scheduling Assistant"
