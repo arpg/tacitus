@@ -694,8 +694,12 @@ class Route:
     def __init__(self, *, to: str, cc=(), provider: str = "outlook", message_id: str = "",
                  subject: str = "", ledger_ids=(), sender_only: bool = False,
                  owner_full: bool | None = None, active: bool | None = None, keep=None,
-                 runner=None):
+                 runner=None, owner_allows: str = "", no_hold: bool = False):
         self.to, self.cc = to, [a for a in cc if a]
+        # The owner's words allowing a time the draft gate refuses
+        # (offer_check), passed on to the draft verb.
+        self.owner_allows = " ".join(str(owner_allows or "").split())[:300]
+        self.no_hold = bool(no_hold)
         self.provider, self.message_id, self.subject = provider, message_id, subject
         self.ledger_ids, self.sender_only = list(ledger_ids), sender_only
         self.active = _gate_on() if active is None else bool(active)
@@ -782,6 +786,8 @@ class Route:
         """(the draft verb, its options as (flag, value) pairs; value None
         for a switch), or why there is nothing to make the draft on."""
         rows = [("--ledger-id", r) for r in self.ledger_ids]
+        rows += [("--owner-allows", self.owner_allows)] if self.owner_allows else []
+        rows += [("--no-hold", None)] if self.no_hold else []
         cc = [("--cc", ",".join(self.cc))] if self.cc else []
         base = [("--provider", self.provider)]
         if draft_id:
@@ -1167,6 +1173,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--subject", default="", help="the subject of a new email")
     p.add_argument("--cc", default="", help="comma-separated addresses for the Cc line")
     p.add_argument("--sender-only", action="store_true", help="reply to the sender alone")
+    p.add_argument("--owner-allows", default="", dest="owner_allows",
+                   help="the owner's own words allowing a time the draft gate refuses "
+                        "(passed on to the draft verb)")
+    p.add_argument("--no-hold", action="store_true", dest="no_hold",
+                   help="the owner said the times offered are not to be held once sent")
     p.add_argument("--provider", default="outlook", choices=["outlook", "gmail"],
                    help="the mailbox the draft goes in")
     return ap
@@ -1185,7 +1196,8 @@ def route_for(a, to: str) -> Route:
             raise ArgError(f"--cc {x!r} is not an email address")
     return Route(to=to, cc=cc, provider=a.provider, message_id=a.message_id.strip(),
                  subject=" ".join((a.subject or "").split())[:300], ledger_ids=rows,
-                 sender_only=bool(a.sender_only))
+                 sender_only=bool(a.sender_only), owner_allows=a.owner_allows,
+                 no_hold=bool(a.no_hold))
 
 
 def main(argv: list[str] | None = None) -> int:

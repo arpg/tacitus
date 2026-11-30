@@ -82,6 +82,8 @@ def _ns(tmp: Path):
         "_resolve_online_location": lambda loc, online: loc,
         # The invitee check reads live calendars; not under test here.
         "_event_attendee_warning": lambda *a, **k: "",
+        # The calendar line reads live calendars too (test_sched_priority).
+        "_event_calendar_check": lambda *a, **k: {"line": "", "refused": ""},
         # The owner-side event read and the join block (test_event_card_gate
         # covers them); here, a fixed read and the body as staged.
         "_invite_body_as_sent": lambda body, online: body,

@@ -445,7 +445,7 @@ def test_a_draft_that_leaves_drafts_outside_its_card_is_retired_with_the_right_l
     class Cards:
         def by_ref(self, channel, ts):
             return {"actions": {"approve_send": {"value": {"conversation_id": convs.get(ts, "")}}}}
-    lines, marks, closed, filed, moved = [], [], [], [], []
+    lines, marks, closed, filed, moved, held = [], [], [], [], [], []
 
     def close(ch, th, conv, d, **kw):
         closed.append(conv)
@@ -457,6 +457,7 @@ def test_a_draft_that_leaves_drafts_outside_its_card_is_retired_with_the_right_l
         "_replace_buttons_with_status": lambda ch, ts, text: lines.append((ts, text)),
         "_close_ledger_for_draft": close,
         "_file_admissions_after_send": lambda conv: filed.append(conv),
+        "_hold_offered_times": lambda conv, **k: held.append((conv, k)),
         "_retire_empty_bulk_cards": lambda: None,
         "_with_closed": lambda s, a: s + "".join(f"\n:white_check_mark: Off your list: {d}" for d in a),
         "_card_ref": lambda ch, ts: (ch, ts),
@@ -468,6 +469,7 @@ def test_a_draft_that_leaves_drafts_outside_its_card_is_retired_with_the_right_l
                            "2": ":wastebasket: Deleted in Outlook; not sent."}
     assert sorted(marks) == [("dGone", "consumed"), ("dSent", "consumed")]
     assert closed == ["cSent"] and filed == ["cSent"]
+    assert [c for c, _k in held] == ["cSent"], "the times a sent offer named are held; a deleted one holds none"
     assert sorted(moved) == [("DM", "1"), ("DM", "2")]
     # throttled: an unforced second call inside the window does nothing
     lines.clear()

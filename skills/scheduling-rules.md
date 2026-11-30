@@ -117,9 +117,20 @@ Holds marked `[auto]` belong to the reconciler. It rewrites their times within
 meeting instead. Editing the token WORD on an `[auto]` mirror IS preserved,
 which is how the user overrides a mirror's protection level.
 
-Be a real assistant with this: when you propose times for a meeting, offer to
-HOLD the top option(s) on the EA-Managed calendar so they aren't taken while the
-other side decides, and tell the user what you held.
+**Holds on offered times are code's.** When a message that offers or confirms
+times is sent, code holds each time on the user's Outlook calendar: tentative,
+tagged "EA Hold", no attendees, titled "Hold: offered to <address>" (at most four
+per message, a window up to two hours, only a time that is free). They go when
+the other side picks a time (the others at once, the picked one when its invite
+is created), when a newer offer on the thread replaces them, after the
+`offer_holds.days` setting (default 5 days) or when the time passes. Do not hold
+offered times yourself on top. When the user says not to hold this offer, pass
+`--no-hold` on the draft verb (`mail_actions.py create-reply` / `create-draft` /
+`update-draft`, or `email_writer.py write`); when he says to drop a hold, find
+it in `graph_actions.py calendar-view` (`ea_hold: true`, that title) and run
+`clear-hold --event-id <id>`. A request that wants a held time hears it in
+`propose-meeting`'s `on_hold` ("on hold for an open offer") and in
+`validate-draft` (`held_for_offer`); say so, and do not offer it.
 
 ### Preference tokens (how the calendar defines the rules)
 
@@ -169,9 +180,11 @@ Two more marker classes appear on calendars and both are normal:
   the raw event.
   - `p0 [auto]`: blocks, never offered away (lectures, group and
     department meetings, a 1:1 with someone outside the institution, a visit).
-  - `p1 [auto]`: blocks, but the relaxation pass may offer it as a
-    "requires moving X" option (a 1:1 inside the institution); an overbook candidate
-    that needs the user's approval (`/home/ea-bot/ea-system/skills/fill-poll.md`).
+  - `p1 [auto]`: blocks, but for a request from inside the institution the
+    relaxation pass may offer it as a "requires moving X" option (a 1:1 inside
+    the institution); an overbook candidate that needs the user's approval
+    (`/home/ea-bot/ea-system/skills/fill-poll.md`). Never for a request from
+    outside (below).
   - `p2 [auto]`: does not block; a mild penalty (an invite the user has not
     accepted). An option on top of one carries the note "Overlaps X (...,
     p2 on EA-Managed)"; say so when you propose it.
@@ -635,6 +648,34 @@ or "I can skip Y to make this work":
   your 1:1 with Jordan").
 
 NEVER silently ignore a conflict or silently move a meeting.
+
+### A request from someone outside the institution
+
+The user's rule, held in code: someone outside the institution never gets
+the time of a `p0` or `p1` meeting, or of a meeting the user set up, unless
+the user says so for that request. The solver decides who is outside from
+the attendees' addresses. For such a request `propose-meeting` offers no
+time over those meetings, not even as a conditional option, and refuses an
+`--ignore-event` on one (`ignore_refused`); `not_offered` names what it kept
+back. A time offered on the thread before gets the same check when it is
+named again: a hold that still stands keeps the slot (re-offer it with
+`--ignore-event <hold id>`), a slot another meeting took is gone.
+
+The draft verbs check every time a draft names for its recipients (the
+draft gate), for everyone: a reply never offers or confirms a time that is
+not free on the calendar now, the thread's own hold and the recipients' own
+meeting aside. A draft that names a taken time is not made: the answer is
+`"status": "refused"` with the time, the meeting and what to do (for someone
+outside, it also names the rule above). Then run `propose-meeting` and offer
+its times, or tell the user the time is taken. A staged invite gets the same
+check on its Create card: what the time overlaps is a line on the card, and
+an invite that gives someone outside a time this rule keeps from them gets no
+card; put `"owner_allows": "<his words>"` in `pending-event.json` only when he
+said this person may have it. When he says in this conversation that this person
+may have that time ("give Pat my Thursday 9:00, I will move Lee"), pass his
+words: `--owner-allows "<his words>"` on `propose-meeting`, `validate-draft`,
+`mail_actions.py create-reply` / `create-draft` / `update-draft` and
+`email_writer.py write`. Never write that flag with your own words.
 
 ## Decision history (`log-decision` / `review-patterns`)
 

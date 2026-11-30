@@ -570,6 +570,130 @@ def _is_movable_block(event: dict) -> bool:
     return addr.lower().endswith(_internal_domains())
 
 
+# --- Who is asking: a request from outside the institution -------------------
+# The owner's rule: a meeting request from someone outside the institution
+# never takes the time of a p0 or p1 meeting, nor of a meeting the owner set
+# up himself, unless he said so for that request. "Takes" covers every way:
+# an option over it, a conditional "if we move X", an --ignore-event that
+# lifts it, a time named in a draft (offer_check) and an accepted time whose
+# invite code would stage (sched_acceptance). The owner states the exception
+# in chat and the lane passes his words as --owner-allows. A request from
+# inside keeps the rules above: the relaxation pass may offer a p1 meeting.
+# A p2 meeting and an EA hold stay as they are for everyone: a p2 does not
+# block, and a hold is the EA's own claim, which a re-offer of the held slot
+# lifts with --ignore-event.
+
+def _addr_of(a) -> str:
+    if isinstance(a, str):
+        return a.strip().lower()
+    if isinstance(a, dict):
+        return str((a.get("emailAddress") or {}).get("address")
+                   or a.get("email") or "").strip().lower()
+    return ""
+
+
+def _is_outlook_hold(event: dict) -> bool:
+    """An Outlook hold the EA placed (tagged 'EA Hold', tentative, no
+    attendees, the user's own)."""
+    try:
+        return bool(graph.is_ea_hold(event)[0])
+    except Exception:
+        return False
+
+
+def event_level(event: dict) -> str:
+    """The level an event holds against a new meeting: its [auto] mirror's
+    word ("p0", "p1", "p2", "note") when it has one; "hold" for an EA hold;
+    else the level the mirror would give it: "p1" for a 1:1 the relaxation
+    pass may offer (one person inside the institution), "p0" for the rest
+    (a personal block, a group, a 1:1 with someone outside)."""
+    if event.get("source_calendar") == "ea-managed":
+        return "hold"
+    level = event.get("mirror_level")
+    if level:
+        return level
+    if _is_outlook_hold(event):
+        return "hold"
+    return "p1" if _is_movable_block(event) else "p0"
+
+
+def _offer_hold(event: dict) -> bool:
+    """An EA hold on a time an offer promised (offer_holds), by its title."""
+    try:
+        from offer_check import HOLD_PREFIX
+    except ModuleNotFoundError:
+        from preprocessor.offer_check import HOLD_PREFIX
+    return str(event.get("subject") or "").startswith(HOLD_PREFIX)
+
+
+def owner_placed(event: dict) -> bool:
+    """A meeting the user set up: he organised it and someone else is on it.
+    Graph says isOrganizer; a Google event carries organizer_self."""
+    if not (event.get("attendees") or []):
+        return False
+    return event.get("isOrganizer") is True or event.get("organizer_self") is True
+
+
+class RequestGuard:
+    """What one request may take. `addrs` are the people the request is
+    for (the attendees, or a draft's recipients), the user left out; it
+    is outside when any of them is not on an institution domain, or when
+    the caller typed one as external. An install whose profile names no
+    institution domain cannot tell an address from outside, so only the
+    typed word counts there. `owner_allows` is the owner's own words
+    allowing it for this request."""
+
+    def __init__(self, addrs=(), *, typed_external: bool = False, owner_allows: str = ""):
+        import institution
+        own = {a for a in (_user_email(),) if a}
+        self.addrs = {a for a in (_addr_of(x) for x in addrs or ()) if a} - own
+        known = bool(institution.domains())
+        self.outside = sorted(a for a in self.addrs if known and not institution.is_internal(a))
+        self.external = bool(typed_external or self.outside)
+        self.owner_allows = str(owner_allows or "").strip()
+
+    @classmethod
+    def for_attendees(cls, attendees: list, owner_allows: str = "") -> "RequestGuard":
+        attendees = [a for a in attendees or [] if isinstance(a, dict)]
+        typed = any(str(a.get("type") or "").lower() == "external" for a in attendees)
+        return cls([a.get("email") or "" for a in attendees], typed_external=typed,
+                   owner_allows=owner_allows)
+
+    @property
+    def guarding(self) -> bool:
+        return self.external and not self.owner_allows
+
+    def theirs(self, event: dict) -> bool:
+        """The event already has one of the request's people on it: it is
+        their own meeting (the one to move, or the one confirmed)."""
+        return bool(self.addrs & {_addr_of(a) for a in event.get("attendees") or []})
+
+    def protects(self, event: dict) -> str:
+        """Why this request may not take the event's time, or ''."""
+        if not self.guarding or self.theirs(event):
+            return ""
+        level = event_level(event)
+        if level in ("p0", "p1"):
+            return f"a {level} meeting"
+        if level not in ("note", "hold") and owner_placed(event):
+            return "a meeting the owner set up"
+        return ""
+
+    def report(self) -> dict:
+        return {"requester": "outside" if self.external else "inside",
+                "outside_addresses": self.outside,
+                "owner_exception": self.owner_allows}
+
+
+OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
+                     "request from outside the institution to take the time of a p0 or p1 "
+                     "meeting or of one he set up. Never your own words.")
+REQUESTER_NOTE = ("A request from outside the institution never takes the time of a p0 or "
+                  "p1 meeting or of a meeting the owner set up, so those times are not "
+                  "offered. Only when the owner says so for this request, run again with "
+                  "--owner-allows \"<his words>\".")
+
+
 def _fetch_ea_managed_events(earliest_date: date, latest_date: date) -> list:
     """Raw EA-Managed calendar event instances across [earliest, latest].
 
@@ -838,13 +962,15 @@ def _mirror_level(e: dict, start, end, index: dict) -> str:
     return ""
 
 
-def _build_busy_intervals(all_events: list, keep_soft: bool = False) -> list[tuple]:
+def _build_busy_intervals(all_events: list, keep_soft: bool = False,
+                          guard: "RequestGuard | None" = None) -> list[tuple]:
     """Build busy intervals from events, skipping non-blocking calendars and all-day events.
     Returns list of (start_dt, end_dt, event_dict) tuples.
 
     An event whose [auto] mirror says p2 or [note] is not busy time; with
     keep_soft it is kept anyway, for a caller that lists events. A kept
-    event carries its mirror's level as "mirror_level"."""
+    event carries its mirror's level as "mirror_level". A p2 meeting the
+    user set up stays busy for a request from outside (`guard`)."""
     non_blocking = _non_blocking_calendars()
     mirrors = _mirror_index(all_events)
 
@@ -881,9 +1007,11 @@ def _build_busy_intervals(all_events: list, keep_soft: bool = False) -> list[tup
         except Exception:
             continue
         level = _mirror_level(e, s, t, mirrors)
+        tagged = {**e, "mirror_level": level} if level else e
         if level in ("p2", "note") and not keep_soft:
-            continue
-        busy.append((s, t, {**e, "mirror_level": level} if level else e))
+            if not (level == "p2" and guard is not None and guard.protects(tagged)):
+                continue
+        busy.append((s, t, tagged))
     return busy
 
 
@@ -1098,18 +1226,32 @@ def compute_free_slots(
     }
 
 
+def _recipient_list(args) -> list[str]:
+    raw = getattr(args, "recipients", None) or ""
+    return [a.strip() for a in re.split(r"[,;\s]+", raw) if a.strip()]
+
+
 def cmd_validate_draft(args):
-    """Final safety check before creating a draft with proposed times."""
+    """Final safety check before creating a draft with proposed times.
+
+    With --recipients (who the draft goes to), each conflict says whether
+    that request may take the time (RequestGuard), and the times it may not
+    are listed in `blocked_for_requester`."""
     times = json.loads(args.times)
     duration = args.duration
 
     parsed_times = [_parse_user_dt(t) for t in times]
     days_ahead = max(14, (max(parsed_times) - datetime.now(timezone.utc)).days + 2)
 
+    recipients = _recipient_list(args)
+    guard = (RequestGuard(recipients, owner_allows=getattr(args, "owner_allows", "") or "")
+             if recipients else None)
+    refused: list = []
     outlook_events, google_events = _fetch_all_events(days_ahead)
     all_events = outlook_events + google_events
     busy_intervals, ignored_events, ignore_not_found = _drop_ignored_events(
-        _build_busy_intervals(all_events), _ignore_ids(args))
+        _build_busy_intervals(all_events, guard=guard), _ignore_ids(args),
+        guard=guard, refused=refused)
 
     # Token preferences (working hours / no-meeting / prefs) for the proposed
     # dates, read from the EA-Managed calendar.
@@ -1156,16 +1298,26 @@ def cmd_validate_draft(args):
                 "detail": w,
             })
 
-        # Check calendar conflicts
+        # Check calendar conflicts. Each says the meeting's level and, for
+        # the draft's recipients, whether their request may take its time.
         for busy_s, busy_e, event in busy_intervals:
             if slot_start < busy_e and slot_end > busy_s:
-                issues.append({
+                issue = {
                     "proposed_time": time_str,
                     "type": "conflict",
                     "conflict_with": event.get("subject", "event"),
                     "conflict_start": busy_s.isoformat(),
                     "conflict_end": busy_e.isoformat(),
-                })
+                    "level": event_level(event),
+                    "owner_placed": owner_placed(event),
+                }
+                if issue["level"] == "hold" and _offer_hold(event):
+                    # The slot an offer to someone promised (offer_holds).
+                    issue["held_for_offer"] = True
+                if guard is not None:
+                    issue["theirs"] = guard.theirs(event)
+                    issue["protected"] = guard.protects(event)
+                issues.append(issue)
 
         # All-day events on that date. A hard-blocking one (conference,
         # travel, showAs oof) IS a conflict; a hold or an unrecognized title
@@ -1204,6 +1356,16 @@ def cmd_validate_draft(args):
     unproposable = sorted({i["proposed_time"] for i in issues
                            if i["type"] == "preference_warning"
                            and _blocks_a_proposal(i.get("detail", ""))})
+    # The times the recipients' request may not take, whoever named them:
+    # a draft gate (offer_check) refuses a draft that names one.
+    blocked = sorted({i["proposed_time"] for i in issues
+                      if i["type"] == "conflict" and i.get("protected")})
+    requester = {}
+    if guard is not None:
+        requester = dict(guard.report(), blocked_for_requester=blocked,
+                         ignore_refused=refused)
+        if blocked or refused:
+            requester["requester_note"] = REQUESTER_NOTE
     output = {
         "valid": len(hard_issues) == 0,
         "proposable": not hard_issues and not unproposable,
@@ -1225,6 +1387,7 @@ def cmd_validate_draft(args):
         # and any id that matched nothing on the merged calendars.
         "ignored_events": ignored_events,
         "ignore_not_found": ignore_not_found,
+        **requester,
         "checked_at": datetime.now(USER_TZ).isoformat(),
     }
     print(json.dumps(output, indent=2))
@@ -1270,12 +1433,16 @@ def _event_summary(e: dict, start=None, end=None) -> dict:
     }
 
 
-def _drop_ignored_events(busy_intervals: list, ignored: set) -> tuple:
+def _drop_ignored_events(busy_intervals: list, ignored: set,
+                         guard: "RequestGuard | None" = None,
+                         refused: list | None = None) -> tuple:
     """Remove the busy intervals of the events in `ignored`.
 
     Returns (kept_intervals, ignored_summaries, ids_not_found). An id that
     matched nothing is reported, not silently accepted: a typo would
-    otherwise read as "the meeting is still there".
+    otherwise read as "the meeting is still there". An event a request from
+    outside may not take (`guard`) stays busy and is added to `refused`,
+    with the reason.
     """
     if not ignored:
         return busy_intervals, [], []
@@ -1283,8 +1450,14 @@ def _drop_ignored_events(busy_intervals: list, ignored: set) -> tuple:
     for s, t, e in busy_intervals:
         eid = _event_id(e)
         if eid and eid in ignored:
-            dropped.append(_event_summary(e, s, t))
             seen.add(eid)
+            why = guard.protects(e) if guard is not None else ""
+            if why:
+                if refused is not None:
+                    refused.append(dict(_event_summary(e, s, t), reason=why))
+                kept.append((s, t, e))
+                continue
+            dropped.append(_event_summary(e, s, t))
         else:
             kept.append((s, t, e))
     return kept, dropped, sorted(ignored - seen)
@@ -1615,7 +1788,7 @@ def _slot_index_to_time(index: int, origin: datetime) -> datetime:
     return origin + timedelta(minutes=index * 15)
 
 
-def _get_organizer_busy_intervals(latest: datetime) -> tuple:
+def _get_organizer_busy_intervals(latest: datetime, guard: "RequestGuard | None" = None) -> tuple:
     """The organizer's merged calendars up to `latest`.
 
     Returns ([(start_dt, end_dt, event_dict)], all_events).
@@ -1623,7 +1796,7 @@ def _get_organizer_busy_intervals(latest: datetime) -> tuple:
     days_ahead = max(14, (latest - datetime.now(timezone.utc)).days + 2)
     outlook_events, google_events = _fetch_all_events(days_ahead)
     all_events = outlook_events + google_events
-    return _build_busy_intervals(all_events), all_events
+    return _build_busy_intervals(all_events, guard=guard), all_events
 
 
 def _get_internal_busy_slots(
@@ -1723,6 +1896,16 @@ def _build_candidate_slots(
 
     p1_weight = weights.get("p1_soft", 3.0)
     p2_weight = weights.get("p2_pref", 0.5)
+    # Who is asking (RequestGuard). For a request from outside, a meeting's
+    # p1 [auto] mirror is a hard block like p0: the time stays the meeting's
+    # even when its own calendar could not be read.
+    guard = spec.get("guard")
+    if not isinstance(guard, RequestGuard):
+        guard = RequestGuard.for_attendees(spec.get("attendees") or [],
+                                           owner_allows=spec.get("owner_allows") or "")
+    protected_info = {}        # slot_index -> {subject, reason}, not offered for this request
+    held_info = {}             # slot_index -> {subject, start, end}: on hold for an open offer
+    others_out = set()         # slots closed by anything but the organizer's meetings
 
     token_block_reasons = {}   # slot_index -> reason label (for 'excluded')
     wh_slots = set()           # slots inside a wh window (any work day)
@@ -1767,9 +1950,12 @@ def _build_candidate_slots(
                 continue
             start_slot = inst["start_min"] // 15
             end_slot = (inst["end_min"] + 14) // 15   # ceil to cover partials
+            mirror_p1 = tok == "p1" and _mirror_level_of(inst["label"]) == "p1"
             for s in range(start_slot, min(end_slot, 96)):
                 idx = day_base + s
-                if tok in ("nm", "p0"):
+                if tok in ("nm", "p0") or (mirror_p1 and guard.guarding):
+                    if not mirror_p1:
+                        others_out.add(idx)
                     hard_blocked.add(idx)
                     token_block_reasons.setdefault(idx, inst["label"])
                 elif tok in ("p1", "p2"):
@@ -1782,11 +1968,14 @@ def _build_candidate_slots(
 
     # --- Step 2: Organizer calendar ---
     organizer_busy, organizer_events = _get_organizer_busy_intervals(
-        end_dt.astimezone(timezone.utc))
+        end_dt.astimezone(timezone.utc), guard=guard)
     # --ignore-event: the named events of the user's own are free time for
     # this solve. Reported on slot_info so the caller can see what was lifted.
+    # A request from outside cannot lift a meeting it may not take.
+    ignore_refused: list = []
     organizer_busy, ignored_events, ignore_not_found = _drop_ignored_events(
-        organizer_busy, set(spec.get("ignore_events") or []))
+        organizer_busy, set(spec.get("ignore_events") or []),
+        guard=guard, refused=ignore_refused)
 
     # Movable 1:1 set (for relaxation pass)
     movable_1on1s = set()  # set of slot indices that are blocked by 1:1s
@@ -1800,6 +1989,19 @@ def _build_candidate_slots(
 
         attendees = event.get("attendees", [])
         is_movable = _is_movable_block(event)
+        if _offer_hold(event) and event_level(event) == "hold":
+            for s in range(max(0, event_start_idx), min(total_slots, event_end_idx)):
+                held_info[s] = {"subject": event.get("subject", "Hold"),
+                                "start": busy_start.astimezone(USER_TZ).isoformat(),
+                                "end": busy_end.astimezone(USER_TZ).isoformat()}
+        protected = guard.protects(event) if is_movable else ""
+        if protected:
+            # Movable for a request from inside, never for this one.
+            is_movable = False
+            for s in range(max(0, event_start_idx), min(total_slots, event_end_idx)):
+                protected_info[s] = {"subject": event.get("subject", "event"), "reason": protected,
+                                     "start": busy_start.astimezone(USER_TZ).isoformat(),
+                                     "end": busy_end.astimezone(USER_TZ).isoformat()}
 
         for s in range(max(0, event_start_idx), min(total_slots, event_end_idx)):
             if relaxations and "movable_1on1" in relaxations and is_movable:
@@ -1850,6 +2052,7 @@ def _build_candidate_slots(
             day_base = (current - earliest_date).days * 96
             if disposition["effect"] == "blocked":
                 for s in range(96):
+                    others_out.add(day_base + s)
                     hard_blocked.add(day_base + s)
                 infeasible_days[current.isoformat()] = (
                     f"All-day: {disposition['subject']} (blocked)")
@@ -1884,6 +2087,7 @@ def _build_candidate_slots(
 
     for data in internal_data.values():
         for s in data["busy"]:
+            others_out.add(s)
             hard_blocked.add(s)
         for s in data["tentative"]:
             if s not in hard_blocked:
@@ -1905,6 +2109,7 @@ def _build_candidate_slots(
                 continue
             day_base = (day - earliest_date).days * 96
             for s in range(96):
+                others_out.add(day_base + s)
                 hard_blocked.add(day_base + s)
             who = attendee.get("name") or attendee.get("email") or "an attendee"
             infeasible_days.setdefault(day.isoformat(), f"{who} ruled out this day")
@@ -1960,6 +2165,7 @@ def _build_candidate_slots(
                     # External attendee with stated availability but none for
                     # this day: block the entire day
                     for s in range(96):
+                        others_out.add(day_base + s)
                         hard_blocked.add(day_base + s)
                 # Internal attendees: days without stated availability are
                 # constrained only by getSchedule (Step 3), not blocked here
@@ -1968,7 +2174,8 @@ def _build_candidate_slots(
             # For days WITH stated availability, block slots outside the windows
             for s in range(96):
                 idx = day_base + s
-                if idx not in avail_slots and idx not in hard_blocked:
+                if idx not in avail_slots:
+                    others_out.add(idx)
                     hard_blocked.add(idx)
 
     # --- Step 5: Soft constraints from spec ---
@@ -2105,6 +2312,15 @@ def _build_candidate_slots(
         "movable_1on1_info": movable_1on1_info,
         "ignored_events": ignored_events,
         "ignore_not_found": ignore_not_found,
+        # Who asked (RequestGuard.report), the meetings this request may not
+        # take that the relaxation pass offers a request from inside, and the
+        # --ignore-event ids it could not lift.
+        "requester": guard.report(),
+        "protected_info": {s: v for s, v in protected_info.items()
+                           if s in wh_slots and s not in others_out},
+        "held_info": {s: v for s, v in held_info.items()
+                      if s in wh_slots and s not in others_out},
+        "ignore_refused": ignore_refused,
         # Token-preference transparency (see cmd_propose_meeting 'excluded'):
         "token_block_reasons": token_block_reasons,
         "wh_slots": wh_slots,
@@ -2484,6 +2700,10 @@ def cmd_propose_meeting(args):
         "attendees": attendees,
         "soft_constraints": constraints,
         "ignore_events": sorted(_ignore_ids(args)),
+        # Who is asking: decided once from the attendees' addresses, and the
+        # owner's own words when he allowed this request more.
+        "guard": RequestGuard.for_attendees(
+            attendees, owner_allows=getattr(args, "owner_allows", "") or ""),
     }
 
     solve_start = time.monotonic()
@@ -2617,6 +2837,34 @@ def cmd_propose_meeting(args):
     label_options(options, attendees, user_zone=USER_TZ.key)
     label_options(conditional_options, attendees, prefix="c", user_zone=USER_TZ.key)
 
+    # A request from outside: the meetings it may not take that a request
+    # from inside could be offered ("if we move X"), when the solver came up
+    # short, so the lane can say why a time was not offered.
+    requester = dict(slot_info.get("requester") or {})
+    protected = []
+    if len(primary_results) < num_options:
+        seen_p = set()
+        for s in sorted(slot_info.get("protected_info") or {}):
+            info = slot_info["protected_info"][s]
+            key = (info["subject"], info["start"])
+            if key not in seen_p:
+                seen_p.add(key)
+                protected.append(info)
+    requester["not_offered"] = protected[:6]
+    # Slots on hold for an offer still open to someone else (offer_holds):
+    # said, so a request that wants one hears it is held.
+    held, seen_h = [], set()
+    if len(primary_results) < num_options:
+        for s in sorted(slot_info.get("held_info") or {}):
+            info = slot_info["held_info"][s]
+            if (info["subject"], info["start"]) not in seen_h:
+                seen_h.add((info["subject"], info["start"]))
+                held.append(dict(info, note="on hold for an open offer"))
+    requester["on_hold"] = held[:6]
+    requester["ignore_refused"] = slot_info.get("ignore_refused") or []
+    if requester["not_offered"] or requester["ignore_refused"]:
+        requester["requester_note"] = REQUESTER_NOTE
+
     output = {
         "status": "ok" if options else "no_options",
         "options": options,
@@ -2643,6 +2891,10 @@ def cmd_propose_meeting(args):
         # and any id that matched nothing.
         "ignored_events": slot_info.get("ignored_events", []),
         "ignore_not_found": slot_info.get("ignore_not_found", []),
+        # Who asked: "outside" when an attendee is not on an institution
+        # domain. Such a request never takes a p0 or p1 meeting's time or one
+        # the owner set up (not_offered), unless owner_exception holds his words.
+        **requester,
         # GROUND TRUTH: the day/time preference events actually read from the
         # EA-Managed calendar for this horizon. This is the ONLY source of
         # scheduling rules. A token with an empty list has NO events -> that
@@ -2934,7 +3186,8 @@ def cmd_reschedule_brief(args):
 
     validated = []
     for t in (json.loads(args.times) if args.times else []):
-        v = _run_self("validate-draft", "--times", json.dumps([t]), "--duration", str(duration))
+        v = _run_self("validate-draft", "--times", json.dumps([t]), "--duration", str(duration),
+                      "--recipients", sender)
         validated.append({"time": t, "valid": v.get("valid"), "issues": v.get("issues", []),
                           "history_fit": history_fit(t, profile)})
 
@@ -2971,6 +3224,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--duration", type=int, default=30, help="Meeting duration (minutes)")
     p.add_argument("--ignore-event", action="append", default=[], metavar="ID",
                    help="Treat this event of the user's own as free (repeatable)")
+    p.add_argument("--recipients", default="", metavar="ADDRS",
+                   help="Who the draft goes to (comma-separated): each conflict then says "
+                        "whether their request may take that time, and blocked_for_requester "
+                        "lists the times it may not")
+    p.add_argument("--owner-allows", default="", metavar="WORDS", dest="owner_allows",
+                   help=OWNER_ALLOWS_HELP)
     p.set_defaults(func=cmd_validate_draft)
 
     # check-attendees: are THESE people free in THIS window?
@@ -3031,7 +3290,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help='JSON array of soft constraints (optional)')
     p.add_argument("--ignore-event", action="append", default=[], metavar="ID",
                    help="Treat this event of the user's own as free (repeatable): "
-                        "the slot it holds becomes a candidate")
+                        "the slot it holds becomes a candidate. A request from outside "
+                        "the institution cannot lift a p0 or p1 meeting or one the owner "
+                        "set up (ignore_refused)")
+    p.add_argument("--owner-allows", default="", metavar="WORDS", dest="owner_allows",
+                   help=OWNER_ALLOWS_HELP)
     p.set_defaults(func=cmd_propose_meeting)
 
     # reschedule-brief: one call for a "can we move our meeting?" email

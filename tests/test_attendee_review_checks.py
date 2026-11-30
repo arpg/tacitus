@@ -29,12 +29,13 @@ def _fn(name):
 
 
 def _ns(**extra):
-    start = SRC.index("_MONTHS = {m: i for i, m in enumerate(")
-    end = SRC.index("def _proposed_duration_minutes(")
+    # The draft-time reader is preprocessor/offer_check.py; the bot's
+    # wrappers call it as _offer_check.
+    sys.path.insert(0, str(ROOT))
+    from preprocessor import offer_check
     ns = {"re": re, "json": json, "datetime": datetime, "timedelta": timedelta,
-          "SCRIPT_DIR": ROOT, "_USER_EMAIL": "owner@example.edu",
+          "SCRIPT_DIR": ROOT, "_USER_EMAIL": "owner@example.edu", "_offer_check": offer_check,
           "log": types.SimpleNamespace(warning=lambda *a, **k: None), **extra}
-    exec(compile(SRC[start:end], "bot[block]", "exec"), ns)
     for name in ("_proposed_duration_minutes", "_attendee_check_lines", "_event_attendee_warning"):
         exec(compile(_fn(name), f"bot[{name}]", "exec"), ns)
     return ns
@@ -101,7 +102,8 @@ def test_the_create_card_names_busy_invitees(monkeypatch):
     assert ns["_event_attendee_warning"]("2026-11-02T09:00:00", "2026-11-02T10:00:00", "", "") == ""
     card = _fn("_event_card")
     assert "lines = [warning] if warning else []" in card and "fallback.append(warning)" in card
-    assert "_event_attendee_warning(\n                           start, end, attendees" in _fn("_post_event_confirmation")
+    assert "_event_attendee_warning(\n                               start, end, attendees" in _fn("_post_event_confirmation")
+    assert 'taken["line"]' in _fn("_post_event_confirmation"), "the calendar line goes on the card too"
     pre = _fn("_scheduling_preflight")
     assert '"--duration", str(duration)' in pre and "_attendee_check_lines(times, duration, recipients)" in pre
 
