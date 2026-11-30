@@ -60,6 +60,14 @@
       "lines": [
         "keep = p.read_text(errors=\"replace\").splitlines()[-QUEUE_KEEP:]"
       ]
+    },
+    {
+      "file": "preprocessor/people.py",
+      "rule": "py-sqlite",
+      "reason": "The people store's dry run copies the store into a database in memory (mode=memory): no file is opened, so nothing is written.",
+      "lines": [
+        "mem = sqlite3.connect(DRY_RUN_DB, uri=True, isolation_level=None)"
+      ]
     }
   ]
 }
