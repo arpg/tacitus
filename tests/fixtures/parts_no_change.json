@@ -1,0 +1,3751 @@
+{
+ "action_requests": {
+  "case-form-a143997b80": {
+   "text": "Now\n- Next due Wed, Nov 25, in 5 days: Travel approval.\n\nWhat was asked\n- Form: Travel approval.\n- You have not answered yet."
+  },
+  "case-review-a70bab8ecd": {
+   "text": "Now\n- Next due Mon, Nov 30, in 10 days: Report.\n\nWhat was asked\n- Review: Manuscript 1234.\n- They asked you directly.\n- You said yes on Fri, Nov 20."
+  },
+  "lc-737082acb5": {
+   "text": "Now\n- Next due Tue, Dec 1, in 11 days: Example University and Third College.\n\nWhat was asked\n- Recommendation letter for Pat Student.\n- Pat Student asked you directly.\n- You said yes on Fri, Nov 20."
+  }
+ },
+ "candidates": {
+  "L1": {
+   "ask": "",
+   "asked": false,
+   "brief": null,
+   "closes_on": "",
+   "conversation_id": "conv-s1",
+   "due": "",
+   "from": "sam@example.org",
+   "keep_level": "full",
+   "kind": "ledger",
+   "last_action": "",
+   "ledger_id": "response-s1",
+   "letter": null,
+   "message_id": "m-response-s1",
+   "optional": false,
+   "received": "",
+   "scheduling": "none",
+   "state": "",
+   "subject": "",
+   "summary": "",
+   "tags": [],
+   "title": "Needs response: Seminar date",
+   "type": "response_needed",
+   "waiting": false,
+   "who": "Sam",
+   "wrote_since": null
+  },
+  "L2": {
+   "ask": "",
+   "asked": false,
+   "brief": null,
+   "closes_on": "",
+   "conversation_id": "conv-x1",
+   "due": "",
+   "from": "alex@example.org",
+   "keep_level": "full",
+   "kind": "ledger",
+   "last_action": "",
+   "ledger_id": "response-x1",
+   "letter": null,
+   "message_id": "m-response-x1",
+   "optional": false,
+   "received": "",
+   "scheduling": "none",
+   "state": "",
+   "subject": "",
+   "summary": "",
+   "tags": [],
+   "title": "Needs response: Data form",
+   "type": "response_needed",
+   "waiting": false,
+   "who": "Alex",
+   "wrote_since": null
+  },
+  "L3": {
+   "ask": "",
+   "asked": false,
+   "brief": null,
+   "closes_on": "",
+   "conversation_id": "conv-s1",
+   "due": "",
+   "from": "sam@example.org",
+   "keep_level": "full",
+   "kind": "ledger",
+   "last_action": "",
+   "ledger_id": "sched-s1",
+   "letter": null,
+   "message_id": "m-sched-s1",
+   "optional": false,
+   "received": "",
+   "scheduling": "none",
+   "state": "",
+   "subject": "",
+   "summary": "",
+   "tags": [],
+   "title": "Meeting: seminar",
+   "type": "scheduling",
+   "waiting": false,
+   "who": "Sam",
+   "wrote_since": null
+  },
+  "L4": {
+   "ask": "",
+   "asked": false,
+   "brief": null,
+   "closes_on": "",
+   "conversation_id": "conv-d1",
+   "due": "2026-11-24",
+   "from": "office@example.org",
+   "keep_level": "full",
+   "kind": "ledger",
+   "last_action": "",
+   "ledger_id": "deadline-d1",
+   "letter": null,
+   "message_id": "m-deadline-d1",
+   "optional": false,
+   "received": "",
+   "scheduling": "none",
+   "state": "",
+   "subject": "",
+   "summary": "",
+   "tags": [],
+   "title": "Due: travel report",
+   "type": "deadline",
+   "waiting": false,
+   "who": "Office",
+   "wrote_since": null
+  }
+ },
+ "cards": [
+  {
+   "case": "lc-737082acb5",
+   "do_by": "2026-12-01",
+   "keys": [],
+   "parts": [
+    "ld-db6a5e443c",
+    "ld-51641a9443"
+   ],
+   "what": "mark"
+  },
+  {
+   "case": "case-review-a70bab8ecd",
+   "do_by": "2026-11-30",
+   "keys": [],
+   "parts": [
+    "part-review-a52eadd7d1"
+   ],
+   "sig": "40a12f1d372e",
+   "what": "case"
+  },
+  {
+   "case": "case-form-a143997b80",
+   "keys": [],
+   "what": "ask"
+  }
+ ],
+ "case_briefing": {
+  "case-form-a143997b80": {
+   "level": "full",
+   "version": "9b3bd43a20a70f00",
+   "view": {
+    "arrived": [],
+    "asked_by": "service",
+    "asked_on": "",
+    "asks": [
+     "how to send it for 1 form"
+    ],
+    "can_write": true,
+    "decided_on": "",
+    "decision": "",
+    "do_by": "",
+    "drafted": false,
+    "events": [
+     {
+      "actor": "intake",
+      "evidence": {
+       "kind": "form",
+       "subkind": ""
+      },
+      "kind": "open",
+      "part": "",
+      "seq": 8,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "2026-11-25",
+       "ledger_id": "form-11e5a2f940",
+       "method": "unknown",
+       "name": "Travel approval"
+      },
+      "kind": "part",
+      "part": "part-form-a8e74df61c",
+      "seq": 9,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     }
+    ],
+    "id": "case-form-a143997b80",
+    "kind": "form",
+    "label": "Form: Travel approval",
+    "last_inbound": null,
+    "level": "full",
+    "messages": [],
+    "missing": [
+     "the answers",
+     "how to send 1 form"
+    ],
+    "moves": [
+     {
+      "move": "accept"
+     },
+     {
+      "move": "decline"
+     },
+     {
+      "move": "draft",
+      "part": "part-form-a8e74df61c"
+     },
+     {
+      "move": "delivered",
+      "part": "part-form-a8e74df61c"
+     },
+     {
+      "move": "set_due"
+     }
+    ],
+    "new": true,
+    "notes": "",
+    "opened": "2026-11-20T17:00:00Z",
+    "parts": [
+     {
+      "delivered_at": "",
+      "due": "2026-11-25",
+      "id": "part-form-a8e74df61c",
+      "link": "",
+      "method": "unknown",
+      "name": "Travel approval",
+      "own_due": "2026-11-25",
+      "ref": "p1",
+      "state": "asked"
+     }
+    ],
+    "status": "open",
+    "what": "a form",
+    "who": "",
+    "words": "Words(kind='form', prefix='case', noun='Form', plural='Forms', kept='A kept form', subject='a form', subkinds={'survey': 'Survey', 'training': 'Training', 'registration': 'Registration', 'signature': 'Signature', 'disclosure': 'Disclosure form', 'evaluation': 'Evaluation form'}, part='form', parts='forms', part_in_line='', compact=True, delivered='submitted', delivered_word='submitted', deliver_choice='delivered', part_key='part', no_parts='nothing to fill in named yet', no_parts_card='It names nothing to fill in yet.', state_words={'asked': 'not answered yet', 'accepted': 'to fill in', 'drafted': 'filled in, not checked', 'ready': 'ready to submit', 'declined': 'declined', 'submitted': 'submitted'}, method_words={'portal': 'portal link', 'email': 'by email', 'upload': 'you upload it', 'unknown': 'how to send it is not known'}, material_words={'cv': 'a CV', 'statement': 'a statement', 'list': 'a list of places', 'draft': 'a draft', 'transcript': 'a transcript', 'sample': 'a paper', 'paper': 'a paper', 'document': 'a document', 'form': 'a form', 'instructions': 'instructions', 'template': 'a template', 'data': 'data', 'other': 'other files'}, question='Will you fill it in?', choices=(('yes', 'Yes'), ('no', 'No')), ask_title=':memo: *A form to fill in.* Will you fill it in?', home_yes='Yes, I will fill it in', draft='Draft the answers', change='Edit the answers', draft_ask='anything to put in it', delivered_button='Submitted: {name}', delivered_another='Submitted: another one', missing_work='the answers', missing_materials='', link='Open the link for {name}', heading='Forms to fill in', heading_due='Forms due', home_label='Form', home_label_new='Form request', asked_many='Fill in and submit {n}.', asked_none='Fill it in. Nothing to submit is named yet.', next_draft='Tacitus can fill in what your records show.', next_deliver='Tacitus can help you submit it.', join_title=':memo: *Is this the same form?*', join_kept='Two form requests may be the same one.', join_choices=('Same one', 'A different one'), join_said=('Recorded: one form now.', 'Recorded: two forms.'), rule='One form the owner fills in. It is done only when every form is submitted. A reply in its thread is not a submission.', said={'draft': 'I am filling in what I can.'}, decline_turn=False, ladder=(7, 3, 1, 0, -1), loud=frozenset({0, 1, -1}), guide='forms.md', cli='cases.py', place='', places='', work='form', verb='fill in the form', when_q='When will you fill it in')"
+   }
+  },
+  "case-form-d837ab0383": {
+   "level": "full",
+   "version": "b6e5348921a2f456",
+   "view": {
+    "arrived": [],
+    "asked_by": "service",
+    "asked_on": "",
+    "asks": [],
+    "can_write": true,
+    "decided_on": "2026-11-20",
+    "decision": "declined",
+    "do_by": "",
+    "drafted": false,
+    "events": [
+     {
+      "actor": "intake",
+      "evidence": {
+       "kind": "form",
+       "subkind": ""
+      },
+      "kind": "open",
+      "part": "",
+      "seq": 10,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "",
+       "ledger_id": "form-f10af258ce",
+       "method": "unknown",
+       "name": "Old survey"
+      },
+      "kind": "part",
+      "part": "part-form-b9e7edeca9",
+      "seq": 11,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {},
+      "kind": "state",
+      "part": "part-form-b9e7edeca9",
+      "seq": 12,
+      "state": "declined",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {},
+      "kind": "close",
+      "part": "",
+      "seq": 13,
+      "state": "declined",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {
+       "quote": "not doing that one"
+      },
+      "kind": "decline",
+      "part": "",
+      "seq": 14,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     }
+    ],
+    "id": "case-form-d837ab0383",
+    "kind": "form",
+    "label": "Form: Old survey",
+    "last_inbound": null,
+    "level": "full",
+    "messages": [],
+    "missing": [],
+    "moves": [],
+    "new": false,
+    "notes": "",
+    "opened": "2026-11-20T17:00:00Z",
+    "parts": [
+     {
+      "delivered_at": "",
+      "due": "",
+      "id": "part-form-b9e7edeca9",
+      "link": "",
+      "method": "unknown",
+      "name": "Old survey",
+      "own_due": "",
+      "ref": "p1",
+      "state": "declined"
+     }
+    ],
+    "status": "declined",
+    "what": "a form",
+    "who": "",
+    "words": "Words(kind='form', prefix='case', noun='Form', plural='Forms', kept='A kept form', subject='a form', subkinds={'survey': 'Survey', 'training': 'Training', 'registration': 'Registration', 'signature': 'Signature', 'disclosure': 'Disclosure form', 'evaluation': 'Evaluation form'}, part='form', parts='forms', part_in_line='', compact=True, delivered='submitted', delivered_word='submitted', deliver_choice='delivered', part_key='part', no_parts='nothing to fill in named yet', no_parts_card='It names nothing to fill in yet.', state_words={'asked': 'not answered yet', 'accepted': 'to fill in', 'drafted': 'filled in, not checked', 'ready': 'ready to submit', 'declined': 'declined', 'submitted': 'submitted'}, method_words={'portal': 'portal link', 'email': 'by email', 'upload': 'you upload it', 'unknown': 'how to send it is not known'}, material_words={'cv': 'a CV', 'statement': 'a statement', 'list': 'a list of places', 'draft': 'a draft', 'transcript': 'a transcript', 'sample': 'a paper', 'paper': 'a paper', 'document': 'a document', 'form': 'a form', 'instructions': 'instructions', 'template': 'a template', 'data': 'data', 'other': 'other files'}, question='Will you fill it in?', choices=(('yes', 'Yes'), ('no', 'No')), ask_title=':memo: *A form to fill in.* Will you fill it in?', home_yes='Yes, I will fill it in', draft='Draft the answers', change='Edit the answers', draft_ask='anything to put in it', delivered_button='Submitted: {name}', delivered_another='Submitted: another one', missing_work='the answers', missing_materials='', link='Open the link for {name}', heading='Forms to fill in', heading_due='Forms due', home_label='Form', home_label_new='Form request', asked_many='Fill in and submit {n}.', asked_none='Fill it in. Nothing to submit is named yet.', next_draft='Tacitus can fill in what your records show.', next_deliver='Tacitus can help you submit it.', join_title=':memo: *Is this the same form?*', join_kept='Two form requests may be the same one.', join_choices=('Same one', 'A different one'), join_said=('Recorded: one form now.', 'Recorded: two forms.'), rule='One form the owner fills in. It is done only when every form is submitted. A reply in its thread is not a submission.', said={'draft': 'I am filling in what I can.'}, decline_turn=False, ladder=(7, 3, 1, 0, -1), loud=frozenset({0, 1, -1}), guide='forms.md', cli='cases.py', place='', places='', work='form', verb='fill in the form', when_q='When will you fill it in')"
+   }
+  },
+  "case-review-a70bab8ecd": {
+   "level": "full",
+   "version": "330945054ca37777",
+   "view": {
+    "arrived": [],
+    "asked_by": "them",
+    "asked_on": "",
+    "asks": [
+     "how to send it for 1 report"
+    ],
+    "can_write": true,
+    "decided_on": "2026-11-20",
+    "decision": "accepted",
+    "do_by": "2026-11-30",
+    "drafted": false,
+    "events": [
+     {
+      "actor": "intake",
+      "evidence": {
+       "kind": "review",
+       "subkind": ""
+      },
+      "kind": "open",
+      "part": "",
+      "seq": 15,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "2026-11-30",
+       "ledger_id": "review-ed081989d7",
+       "method": "unknown",
+       "name": "Report"
+      },
+      "kind": "part",
+      "part": "part-review-a52eadd7d1",
+      "seq": 16,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {},
+      "kind": "accept",
+      "part": "",
+      "seq": 17,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {
+       "from": "",
+       "to": "2026-11-30",
+       "why": "stated"
+      },
+      "kind": "do_by",
+      "part": "",
+      "seq": 18,
+      "state": "2026-11-30",
+      "ts": "2026-11-20T17:00:00Z"
+     }
+    ],
+    "id": "case-review-a70bab8ecd",
+    "kind": "review",
+    "label": "Review: Manuscript 1234",
+    "last_inbound": null,
+    "level": "full",
+    "messages": [],
+    "missing": [
+     "the report",
+     "how to send 1 report"
+    ],
+    "moves": [
+     {
+      "move": "draft",
+      "part": "part-review-a52eadd7d1"
+     },
+     {
+      "move": "delivered",
+      "part": "part-review-a52eadd7d1"
+     },
+     {
+      "move": "decline"
+     }
+    ],
+    "new": false,
+    "notes": "",
+    "opened": "2026-11-20T17:00:00Z",
+    "parts": [
+     {
+      "delivered_at": "",
+      "due": "2026-11-30",
+      "id": "part-review-a52eadd7d1",
+      "link": "",
+      "method": "unknown",
+      "name": "Report",
+      "own_due": "2026-11-30",
+      "ref": "p1",
+      "state": "accepted"
+     }
+    ],
+    "status": "open",
+    "what": "a review",
+    "who": "",
+    "words": "Words(kind='review', prefix='case', noun='Review', plural='Reviews', kept='A kept review', subject='a review', subkinds={'paper': 'Paper review', 'manuscript': 'Paper review', 'proposal': 'Proposal review', 'contract': 'Contract review', 'draft': 'Draft review', 'thesis': 'Thesis review', 'application': 'Application review'}, part='report', parts='reports', part_in_line='report', compact=True, delivered='returned', delivered_word='returned', deliver_choice='delivered', part_key='part', no_parts='nothing to return named yet', no_parts_card='It names nothing to return yet.', state_words={'asked': 'not answered yet', 'accepted': 'to do', 'drafted': 'drafted', 'ready': 'ready to return', 'declined': 'declined', 'returned': 'returned'}, method_words={'portal': 'portal link', 'email': 'by email', 'upload': 'you upload it', 'unknown': 'how to send it is not known'}, material_words={'cv': 'a CV', 'statement': 'a statement', 'list': 'a list of places', 'draft': 'a draft', 'transcript': 'a transcript', 'sample': 'a paper', 'paper': 'a paper', 'document': 'a document', 'form': 'a form', 'instructions': 'instructions', 'template': 'a template', 'data': 'data', 'other': 'other files'}, question='Will you do this review?', choices=(('yes', 'Yes'), ('no', 'No')), ask_title=':memo: *A review request.* Will you do this review?', home_yes='Yes, I will review it', draft='Draft the report', change='Edit the report', draft_ask='your points for the report', delivered_button='Returned: {name}', delivered_another='Returned: another one', missing_work='the report', missing_materials='the files to review', link='Open the review site for {name}', heading='Reviews you are doing', heading_due='Reviews due', home_label='Review', home_label_new='Review request', asked_many='Review it and return {n}.', asked_none='Review it. Nothing to return is named yet.', next_draft='Tacitus can draft the report from your points.', next_deliver='Tacitus can help you return it.', join_title=':memo: *Is this the same review?*', join_kept='Two review requests may be the same one.', join_choices=('Same one', 'A different one'), join_said=('Recorded: one review now.', 'Recorded: two reviews.'), rule='One review the owner does. It is done only when every report is returned. A reply in its thread is not a return.', said={'draft': 'I am writing a draft of the report from your points.'}, decline_turn=True, ladder=(14, 7, 3, 1, 0, -1), loud=frozenset({0, 1, -1}), guide='reviews.md', cli='cases.py', place='', places='', work='report', verb='do the review', when_q='When will you do the review')"
+   }
+  },
+  "lc-737082acb5": {
+   "level": "full",
+   "version": "ba897b89cfb9620a",
+   "view": {
+    "arrived": [],
+    "asked_by": "them",
+    "asked_on": "",
+    "asks": [
+     "a CV",
+     "a statement",
+     "how to send it for 1 destination"
+    ],
+    "can_write": true,
+    "decided_on": "2026-11-20",
+    "decision": "accepted",
+    "do_by": "2026-12-01",
+    "drafted": false,
+    "events": [
+     {
+      "actor": "intake",
+      "evidence": {
+       "kind": "letter",
+       "subkind": "recommendation"
+      },
+      "kind": "open",
+      "part": "",
+      "seq": 1,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "2026-12-01",
+       "ledger_id": "deadline-lp1",
+       "method": "portal",
+       "name": "Example University"
+      },
+      "kind": "destination",
+      "part": "ld-db6a5e443c",
+      "seq": 2,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "2026-12-10",
+       "ledger_id": "letter-16c5a43215",
+       "method": "unknown",
+       "name": "Sample Institute"
+      },
+      "kind": "destination",
+      "part": "ld-3dc91da919",
+      "seq": 3,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {
+       "due": "2026-12-20",
+       "ledger_id": "letter-5d71996027",
+       "method": "unknown",
+       "name": "Third College"
+      },
+      "kind": "destination",
+      "part": "ld-51641a9443",
+      "seq": 4,
+      "state": "asked",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {
+       "quote": "yes, I will write it"
+      },
+      "kind": "accept",
+      "part": "",
+      "seq": 5,
+      "state": "",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "owner",
+      "evidence": {
+       "from": "",
+       "to": "2026-12-01",
+       "why": "stated"
+      },
+      "kind": "do_by",
+      "part": "",
+      "seq": 6,
+      "state": "2026-12-01",
+      "ts": "2026-11-20T17:00:00Z"
+     },
+     {
+      "actor": "intake",
+      "evidence": {},
+      "kind": "state",
+      "part": "ld-3dc91da919",
+      "seq": 7,
+      "state": "submitted",
+      "ts": "2026-11-20T17:00:00Z"
+     }
+    ],
+    "id": "lc-737082acb5",
+    "kind": "letter",
+    "label": "Recommendation letter for Pat Student",
+    "last_inbound": null,
+    "level": "full",
+    "messages": [],
+    "missing": [
+     "the letter",
+     "a CV",
+     "a statement",
+     "how to send 1 destination"
+    ],
+    "moves": [
+     {
+      "move": "ask_materials"
+     },
+     {
+      "move": "draft",
+      "part": "ld-db6a5e443c"
+     },
+     {
+      "move": "delivered",
+      "part": "ld-db6a5e443c"
+     },
+     {
+      "move": "draft",
+      "part": "ld-51641a9443"
+     },
+     {
+      "move": "delivered",
+      "part": "ld-51641a9443"
+     },
+     {
+      "move": "decline"
+     }
+    ],
+    "new": false,
+    "notes": "",
+    "opened": "2026-11-20T17:00:00Z",
+    "parts": [
+     {
+      "delivered_at": "",
+      "due": "2026-12-01",
+      "id": "ld-db6a5e443c",
+      "link": "",
+      "method": "portal",
+      "name": "Example University",
+      "own_due": "2026-12-01",
+      "ref": "p1",
+      "state": "accepted"
+     },
+     {
+      "delivered_at": "2026-11-20",
+      "due": "2026-12-01",
+      "id": "ld-3dc91da919",
+      "link": "",
+      "method": "unknown",
+      "name": "Sample Institute",
+      "own_due": "2026-12-10",
+      "ref": "p2",
+      "state": "submitted"
+     },
+     {
+      "delivered_at": "",
+      "due": "2026-12-01",
+      "id": "ld-51641a9443",
+      "link": "",
+      "method": "unknown",
+      "name": "Third College",
+      "own_due": "2026-12-20",
+      "ref": "p3",
+      "state": "accepted"
+     }
+    ],
+    "status": "open",
+    "what": "a recommendation letter",
+    "who": "Pat Student",
+    "words": "Words(kind='letter', prefix='letter', noun='Letter', plural='Letters', kept='A kept letter case', subject='a letter case', subkinds={'recommendation': 'Recommendation letter', 'reference': 'Reference letter', 'nomination': 'Nomination letter', 'support': 'Support letter', 'character': 'Character letter', 'evaluation': 'Evaluation letter'}, part='destination', parts='destinations', part_in_line='', compact=False, delivered='submitted', delivered_word='submitted', deliver_choice='submitted', part_key='dest', no_parts='no places named yet', no_parts_card='It names no places to send it yet.', state_words={'asked': 'not answered yet', 'accepted': 'to write', 'drafted': 'drafted', 'ready': 'ready to submit', 'submitted': 'submitted', 'declined': 'declined'}, method_words={'portal': 'portal link', 'email': 'by email', 'upload': 'you upload it', 'unknown': 'how to submit is not known'}, material_words={'cv': 'a CV', 'statement': 'a statement', 'list': 'a list of places', 'draft': 'a draft letter', 'transcript': 'a transcript', 'sample': 'a paper', 'other': 'other files'}, question='Will you write it?', choices=(('yes', 'Yes'), ('yes_ask', 'Yes, ask for materials'), ('no', 'No')), ask_title=':memo: *A letter request.* Will you write it?', home_yes='Yes, I will write it', draft='Draft the letter', change='Edit the letter', draft_ask='what to say in it', delivered_button='Submitted: {name}', delivered_another='Submitted: another one', missing_work='the letter', missing_materials='the materials (CV, statement)', link='Open the portal for {name}', heading='Letters you are writing', heading_due='Letters due', home_label='Letter', home_label_new='Letter request', asked_many='Write and submit it to {n}.', asked_none='Write it. No places to send it are named yet.', next_draft='Tacitus can draft the letter from the materials.', next_deliver='Tacitus can help you submit it to the next destination.', join_title=':memo: *Is this the same person?*', join_kept='Two letter requests may be from the same person.', join_choices=('Same person', 'Someone else'), join_said=('Recorded: one letter case now.', 'Recorded: two people, two letter cases.'), rule='One letter the owner writes. It is done only when every destination is submitted. A reply in its thread is not a submission.', said={}, decline_turn=True, ladder=(7, 3, 1, 0, -1), loud=frozenset({0, 1, -1}), guide='letters.md', cli='letters.py', place='place', places='places', work='letter', verb='write the letter', when_q='When will you write the letter')"
+   }
+  }
+ },
+ "closed_brief": [
+  {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-lp2",
+   "created_at": "2026-11-20T17:00:00Z",
+   "description": "Letter for Pat Student: Sample Institute",
+   "from_email": "apply@sample.example.org",
+   "id": "letter-16c5a43215",
+   "last_action": "Letter submitted: Sample Institute (the portal's confirmation)",
+   "notes": "",
+   "type": "task"
+  },
+  {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-f2",
+   "created_at": "2026-11-20T17:00:00Z",
+   "description": "Form for Old survey: Old survey",
+   "from_email": "hr@forms.example.com",
+   "id": "form-f10af258ce",
+   "last_action": "Form declined: Old survey (not doing that one)",
+   "notes": "",
+   "type": "task"
+  }
+ ],
+ "dashboard": {
+  "desk": [
+   {
+    "channel": null,
+    "deadline": "2026-12-01",
+    "deadline_days": 10,
+    "id": "lab",
+    "items": [
+     {
+      "deadline": "2026-12-01",
+      "description": "Recommendation due: Example University",
+      "email_link": "/open?ledger=deadline-lp1"
+     },
+     {
+      "deadline": null,
+      "description": "Needs response: Letter for my applications",
+      "email_link": "/open?ledger=response-lr1"
+     },
+     {
+      "deadline": null,
+      "description": "Review invitation: manuscript 1234",
+      "email_link": "/open?ledger=task-rv1"
+     }
+    ],
+    "left_off": "Recommendation due: Example University",
+    "links": [],
+    "name": "Lab",
+    "on_you": 3,
+    "open_items": 3,
+    "question": "",
+    "quiet_days": 0,
+    "scheduled": 0,
+    "score": 49,
+    "waiting": 0,
+    "why": "deadline 2026-12-01, in flight"
+   }
+  ],
+  "unfiled": [
+   {
+    "deadline": "2026-12-20",
+    "description": "Letter for Pat Student: Third College",
+    "email_link": "",
+    "from_email": null,
+    "from_name": null,
+    "id": "letter-5d71996027",
+    "type": "task"
+   },
+   {
+    "deadline": "2026-11-25",
+    "description": "Form for Travel approval: Travel approval",
+    "email_link": "/open?ledger=form-11e5a2f940",
+    "from_email": "sign@forms.example.com",
+    "from_name": null,
+    "id": "form-11e5a2f940",
+    "type": "task"
+   },
+   {
+    "deadline": "2026-11-30",
+    "description": "Review for Manuscript 1234: Report",
+    "email_link": "",
+    "from_email": "editor@journal.example.org",
+    "from_name": null,
+    "id": "review-ed081989d7",
+    "type": "task"
+   },
+   {
+    "deadline": null,
+    "description": "Needs response: Seminar date",
+    "email_link": "/open?ledger=response-s1",
+    "from_email": "sam@example.org",
+    "from_name": "Sam",
+    "id": "response-s1",
+    "type": "response_needed"
+   },
+   {
+    "deadline": null,
+    "description": "Meeting: seminar",
+    "email_link": "/open?ledger=sched-s1",
+    "from_email": "sam@example.org",
+    "from_name": "Sam",
+    "id": "sched-s1",
+    "type": "scheduling"
+   },
+   {
+    "deadline": null,
+    "description": "Needs response: Data form",
+    "email_link": "/open?ledger=response-x1",
+    "from_email": "alex@example.org",
+    "from_name": "Alex",
+    "id": "response-x1",
+    "type": "response_needed"
+   },
+   {
+    "deadline": null,
+    "description": "Send the slides",
+    "email_link": "",
+    "from_email": null,
+    "from_name": null,
+    "id": "task-h1",
+    "type": "task"
+   },
+   {
+    "deadline": "2026-11-24",
+    "description": "Due: travel report",
+    "email_link": "/open?ledger=deadline-d1",
+    "from_email": "office@example.org",
+    "from_name": "Office",
+    "id": "deadline-d1",
+    "type": "deadline"
+   }
+  ]
+ },
+ "deeper_versions": {
+  "deadline-d1": "7bfbe657cba313e3",
+  "deadline-lp1": "630e731635b2d8a9",
+  "form-11e5a2f940": "1b8e6ee73c16c3ef",
+  "letter-5d71996027": "108ed8ae1741a562",
+  "response-lr1": "ea5c5576fdbe4dd8",
+  "response-s1": "83035a44fea60df4",
+  "response-x1": "982e8e0867882729",
+  "review-ed081989d7": "44785de816567e23",
+  "sched-s1": "d611c9f9a12b6374",
+  "task-h1": "a73a2138cd1f3cb1",
+  "task-rv1": "1cd6924fb11203e7"
+ },
+ "draft_gate": {
+  "conv-d1": [
+   "",
+   ""
+  ],
+  "conv-f1": [
+   "form",
+   "this row is work to deliver: no scheduled run drafts an email reply to it. The owner decides on the work; a reply goes out only when he asks for one"
+  ],
+  "conv-f2": [
+   "",
+   "this row is work to deliver: no scheduled run drafts an email reply to it. The owner decides on the work; a reply goes out only when he asks for one"
+  ],
+  "conv-lp1": [
+   "letter",
+   "this is a letter request: no scheduled run drafts an email reply to it. The owner decides on the letter; a reply goes out only when he asks for one"
+  ],
+  "conv-lp2": [
+   "letter",
+   "this is a letter request: no scheduled run drafts an email reply to it. The owner decides on the letter; a reply goes out only when he asks for one"
+  ],
+  "conv-lp3": [
+   "letter",
+   "this is a letter request: no scheduled run drafts an email reply to it. The owner decides on the letter; a reply goes out only when he asks for one"
+  ],
+  "conv-lr1": [
+   "letter",
+   "this is a letter request: no scheduled run drafts an email reply to it. The owner decides on the letter; a reply goes out only when he asks for one"
+  ],
+  "conv-rv1": [
+   "review",
+   "this row is work to deliver: no scheduled run drafts an email reply to it. The owner decides on the work; a reply goes out only when he asks for one"
+  ],
+  "conv-s1": [
+   "",
+   ""
+  ],
+  "conv-x1": [
+   "",
+   ""
+  ]
+ },
+ "for_item": {
+  "case:case-form-a143997b80": {
+   "identity": {
+    "case": "case-form-a143997b80",
+    "conversations": [
+     "conv-f1"
+    ],
+    "key": "case:case-form-a143997b80",
+    "lead": "form-11e5a2f940",
+    "next_step": "answer",
+    "rows": [
+     "form-11e5a2f940"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "<sign@forms.example.com>",
+    "people": []
+   },
+   "project": {
+    "projects": []
+   },
+   "row": {
+    "closes_on": "submission",
+    "date_identified": "2026-11-20T17:00:00Z",
+    "deadline": "2026-11-25",
+    "description": "Form for Travel approval: Travel approval",
+    "id": "form-11e5a2f940",
+    "status": "open",
+    "type": "task"
+   },
+   "thread": {}
+  },
+  "case:case-review-a70bab8ecd": {
+   "identity": {
+    "case": "case-review-a70bab8ecd",
+    "conversations": [
+     "conv-rv1"
+    ],
+    "key": "case:case-review-a70bab8ecd",
+    "lead": "task-rv1",
+    "next_step": "do",
+    "rows": [
+     "review-ed081989d7",
+     "task-rv1"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "Editor <editor@journal.example.org>",
+    "people": []
+   },
+   "project": {
+    "projects": [
+     "Lab"
+    ]
+   },
+   "row": {
+    "closes_on": "manual",
+    "date_identified": "2026-11-10T15:00:00Z",
+    "description": "Review invitation: manuscript 1234",
+    "id": "task-rv1",
+    "last_action": "2026-11-20: you said yes.",
+    "status": "open",
+    "type": "task"
+   },
+   "thread": {}
+  },
+  "case:lc-737082acb5": {
+   "identity": {
+    "case": "lc-737082acb5",
+    "conversations": [
+     "conv-lp1",
+     "conv-lp2",
+     "conv-lp3",
+     "conv-lr1"
+    ],
+    "key": "case:lc-737082acb5",
+    "lead": "deadline-lp1",
+    "next_step": "do",
+    "rows": [
+     "deadline-lp1",
+     "letter-16c5a43215",
+     "letter-5d71996027",
+     "response-lr1"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "Admit <admit@grad.example.edu>",
+    "people": []
+   },
+   "project": {
+    "projects": [
+     "Lab"
+    ]
+   },
+   "row": {
+    "closes_on": "submission",
+    "date_identified": "2026-11-10T15:00:00Z",
+    "deadline": "2026-12-01",
+    "description": "Recommendation due: Example University",
+    "id": "deadline-lp1",
+    "status": "open",
+    "type": "deadline"
+   },
+   "thread": {}
+  },
+  "conv:conv-d1": {
+   "identity": {
+    "case": "",
+    "conversations": [
+     "conv-d1"
+    ],
+    "key": "conv:conv-d1",
+    "lead": "deadline-d1",
+    "next_step": "do",
+    "rows": [
+     "deadline-d1"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "Office <office@example.org>",
+    "people": []
+   },
+   "project": {
+    "projects": []
+   },
+   "row": {
+    "date_identified": "2026-11-10T15:00:00Z",
+    "deadline": "2026-11-24",
+    "description": "Due: travel report",
+    "id": "deadline-d1",
+    "status": "open",
+    "type": "deadline"
+   },
+   "thread": {}
+  },
+  "conv:conv-s1": {
+   "identity": {
+    "case": "",
+    "conversations": [
+     "conv-s1"
+    ],
+    "key": "conv:conv-s1",
+    "lead": "response-s1",
+    "next_step": "reply",
+    "rows": [
+     "response-s1",
+     "sched-s1"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "Sam <sam@example.org>",
+    "people": []
+   },
+   "project": {
+    "projects": []
+   },
+   "row": {
+    "date_identified": "2026-11-14T15:00:00Z",
+    "description": "Needs response: Seminar date",
+    "id": "response-s1",
+    "status": "open",
+    "type": "response_needed"
+   },
+   "thread": {}
+  },
+  "conv:conv-x1": {
+   "identity": {
+    "case": "",
+    "conversations": [
+     "conv-x1"
+    ],
+    "key": "conv:conv-x1",
+    "lead": "response-x1",
+    "next_step": "reply",
+    "rows": [
+     "response-x1"
+    ],
+    "state": "needs_you"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "Alex <alex@example.org>",
+    "people": []
+   },
+   "project": {
+    "projects": []
+   },
+   "row": {
+    "date_identified": "2026-11-12T15:00:00Z",
+    "description": "Needs response: Data form",
+    "id": "response-x1",
+    "status": "open",
+    "type": "response_needed"
+   },
+   "thread": {}
+  },
+  "row:task-h1": {
+   "identity": {
+    "case": "",
+    "conversations": [],
+    "key": "row:task-h1",
+    "lead": "task-h1",
+    "next_step": "resume",
+    "rows": [
+     "task-h1"
+    ],
+    "state": "held"
+   },
+   "owner_word": [],
+   "people": {
+    "from": "",
+    "people": []
+   },
+   "project": {
+    "projects": []
+   },
+   "row": {
+    "date_identified": "2026-11-10T15:00:00Z",
+    "description": "Send the slides",
+    "id": "task-h1",
+    "status": "open",
+    "type": "task"
+   },
+   "thread": {}
+  }
+ },
+ "home": {
+  "closed": [
+   "letter-16c5a43215",
+   "form-f10af258ce"
+  ],
+  "done": [
+   {
+    "_conv": "conv-lp2",
+    "_lid": "letter-16c5a43215",
+    "at": 1795194000.0,
+    "by": "tacitus",
+    "id": "closed:letter-16c5a43215",
+    "kind": "closed",
+    "title": "Letter for Pat Student: Sample Institute"
+   },
+   {
+    "_conv": "conv-f2",
+    "_lid": "form-f10af258ce",
+    "at": 1795194000.0,
+    "by": "tacitus",
+    "id": "closed:form-f10af258ce",
+    "kind": "closed",
+    "title": "Form for Old survey: Old survey"
+   }
+  ],
+  "left": [
+   {
+    "_conv": "conv-x1",
+    "_lid": "response-x1",
+    "detail": "From Alex \u00b7 Waiting 18 days",
+    "due": null,
+    "fire": false,
+    "id": "reply:response-x1",
+    "kind": "reply",
+    "label": "Reply owed",
+    "mins": 10,
+    "title": "Needs response: Data form",
+    "urgency": "soon"
+   },
+   {
+    "_conv": "conv-s1",
+    "_lid": "response-s1",
+    "detail": "From Sam \u00b7 Waiting 16 days",
+    "due": null,
+    "fire": false,
+    "id": "reply:response-s1",
+    "kind": "reply",
+    "label": "Reply owed",
+    "mins": 10,
+    "title": "Needs response: Seminar date",
+    "urgency": "soon"
+   },
+   {
+    "_case": "case-form-a143997b80",
+    "ask": "About the form: Travel approval: ",
+    "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer in Action requests.",
+    "due": 1795676399.0,
+    "fire": false,
+    "id": "case:case-form-a143997b80",
+    "kind": "case",
+    "label": "Form request",
+    "mins": 30,
+    "title": "Will you fill it in? Form: Travel approval.",
+    "urgency": "calm"
+   },
+   {
+    "_case": "case-review-a70bab8ecd",
+    "ask": "About the review: Manuscript 1234: ",
+    "detail": "report due Mon Nov 30.",
+    "due": 1796108399.0,
+    "fire": false,
+    "id": "case:case-review-a70bab8ecd",
+    "kind": "case",
+    "label": "Review",
+    "mins": 30,
+    "title": "Review: Manuscript 1234",
+    "urgency": "calm"
+   }
+  ],
+  "on_hold": [
+   {
+    "_conv": "conv-rv1",
+    "_held": "2026-11-19T15:00:00Z",
+    "_lid": "task-rv1",
+    "detail": "",
+    "due": null,
+    "fire": false,
+    "id": "item:task-rv1",
+    "kind": "item",
+    "label": "To do",
+    "mins": 20,
+    "title": "Review invitation: manuscript 1234",
+    "urgency": "calm"
+   },
+   {
+    "_conv": "",
+    "_held": "2026-11-19T15:00:00Z",
+    "_lid": "task-h1",
+    "detail": "",
+    "due": null,
+    "fire": false,
+    "id": "item:task-h1",
+    "kind": "item",
+    "label": "To do",
+    "mins": 20,
+    "title": "Send the slides",
+    "urgency": "calm"
+   }
+  ],
+  "replies": [
+   {
+    "age_days": 18,
+    "ask": "",
+    "conversation_id": "conv-x1",
+    "description": "Needs response: Data form",
+    "from": "alex@example.org",
+    "from_name": "Alex",
+    "has_draft": null,
+    "id": "response-x1",
+    "kept": false,
+    "last_action": "",
+    "message_id": "m-response-x1",
+    "notes": "",
+    "people": [],
+    "queued": {},
+    "rung": "ask",
+    "scheduling": "none",
+    "since": "2026-11-12T15:00:00Z",
+    "state": "",
+    "subject": "",
+    "thread": [],
+    "total": 2,
+    "type": "response_needed"
+   },
+   {
+    "age_days": 16,
+    "ask": "",
+    "conversation_id": "conv-s1",
+    "description": "Needs response: Seminar date",
+    "from": "sam@example.org",
+    "from_name": "Sam",
+    "has_draft": null,
+    "id": "response-s1",
+    "kept": false,
+    "last_action": "",
+    "message_id": "m-response-s1",
+    "notes": "",
+    "people": [],
+    "queued": {},
+    "rung": "ask",
+    "scheduling": "none",
+    "since": "2026-11-14T15:00:00Z",
+    "state": "",
+    "subject": "",
+    "thread": [],
+    "total": 2,
+    "type": "response_needed"
+   }
+  ]
+ },
+ "home_items": {
+  "case:case-form-a143997b80": {
+   "brief": {
+    "asked": "Fill in and submit 1 form.",
+    "due": "Next due Wed Nov 25.",
+    "next": "Tacitus waits for your answer: will you fill it in?",
+    "standing": [
+     "You have not answered yet."
+    ],
+    "what": "Form: Travel approval."
+   },
+   "choices": [
+    {
+     "id": "case:yes",
+     "label": "Yes, by Wed Nov 25",
+     "style": "primary"
+    },
+    {
+     "id": "case:yes_date",
+     "input": "date",
+     "label": "Yes, by another date",
+     "max": "2027-11-21",
+     "min": "2026-11-20",
+     "proposed": "2026-11-25"
+    },
+    {
+     "id": "case:no",
+     "label": "No"
+    },
+    {
+     "id": "start",
+     "label": "Ask"
+    }
+   ],
+   "deeper": {
+    "state": "none",
+    "steps": [],
+    "text": "Now\n- Travel approval was due Wed, Nov 25, 5 days ago.\n\nWhat was asked\n- Form: Travel approval.\n- You have not answered yet.\n\nThe forms\n- Travel approval: was due Wed, Nov 25, not answered yet, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The answers.\n- How to send 1 form."
+   },
+   "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer in Action requests.",
+   "kept": "",
+   "kind": "case",
+   "label": "Form request",
+   "ref": "case:case-form-a143997b80",
+   "row_version": "",
+   "title": "Will you fill it in? Form: Travel approval.",
+   "version": "757ae143f74affaa"
+  },
+  "case:case-review-a70bab8ecd": {
+   "brief": {
+    "asked": "Review it and return 1 report.",
+    "due": "Due Mon Nov 30.",
+    "next": "Tacitus can draft the report from your points.",
+    "standing": [
+     "0 of 1 reports returned."
+    ],
+    "what": "Review: Manuscript 1234."
+   },
+   "choices": [
+    {
+     "id": "case:draft",
+     "input": "text",
+     "label": "Draft the report",
+     "style": "primary"
+    },
+    {
+     "id": "case:date_pick",
+     "input": "date",
+     "label": "Change the date",
+     "max": "2027-11-21",
+     "min": "2026-11-20",
+     "proposed": "2026-11-30"
+    },
+    {
+     "id": "start",
+     "label": "Ask"
+    }
+   ],
+   "deeper": {
+    "state": "none",
+    "steps": [],
+    "text": "Now\n- Next due today: Report.\n\nWhat was asked\n- Review: Manuscript 1234.\n- They asked you directly.\n- You said yes on Fri, Nov 20.\n\nThe reports\n- Report: due Mon, Nov 30, to do, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The report.\n- How to send 1 report."
+   },
+   "detail": "report due Mon Nov 30.",
+   "kept": "",
+   "kind": "case",
+   "label": "Review",
+   "ref": "case:case-review-a70bab8ecd",
+   "row_version": "",
+   "title": "Review: Manuscript 1234",
+   "version": "2d50ca4fbbc0d74c"
+  },
+  "item:task-h1": {
+   "brief": {
+    "asked": "",
+    "due": "",
+    "next": "Nothing on its own. Start it when you are ready.",
+    "standing": [
+     "You set it aside yesterday.",
+     "It stays here until you work on it."
+    ],
+    "what": "A task."
+   },
+   "choices": [
+    {
+     "id": "start",
+     "label": "Ask",
+     "style": "primary"
+    },
+    {
+     "id": "done",
+     "label": "Done"
+    },
+    {
+     "id": "waiting",
+     "label": "Later: waiting on them"
+    },
+    {
+     "id": "later",
+     "input": "later",
+     "label": "Later",
+     "options": [
+      {
+       "arg": "tomorrow",
+       "day": "2026-11-21",
+       "label": "Tomorrow"
+      },
+      {
+       "arg": "monday",
+       "day": "2026-11-23",
+       "label": "Monday"
+      },
+      {
+       "arg": "date",
+       "label": "Pick a date",
+       "max": "2027-11-21",
+       "min": "2026-11-21"
+      }
+     ]
+    }
+   ],
+   "deeper": {
+    "state": "none"
+   },
+   "detail": "",
+   "kept": "",
+   "kind": "item",
+   "label": "To do",
+   "ref": "item:task-h1",
+   "row_version": "a73a2138cd1f3cb1",
+   "title": "Send the slides",
+   "version": "b22d9928fe2c7019"
+  },
+  "item:task-rv1": {
+   "brief": {
+    "asked": "",
+    "due": "",
+    "next": "Nothing on its own. Start it when you are ready.",
+    "standing": [
+     "You set it aside yesterday.",
+     "It comes back when new mail arrives.",
+     "On Nov 20 you said yes to this work.",
+     "Last step today: you said yes."
+    ],
+    "what": "A task, from Editor."
+   },
+   "choices": [
+    {
+     "id": "start",
+     "label": "Ask",
+     "style": "primary"
+    },
+    {
+     "id": "done",
+     "label": "Done"
+    },
+    {
+     "id": "waiting",
+     "label": "Later: waiting on them"
+    },
+    {
+     "id": "later",
+     "input": "later",
+     "label": "Later",
+     "options": [
+      {
+       "arg": "tomorrow",
+       "day": "2026-11-21",
+       "label": "Tomorrow"
+      },
+      {
+       "arg": "monday",
+       "day": "2026-11-23",
+       "label": "Monday"
+      },
+      {
+       "arg": "date",
+       "label": "Pick a date",
+       "max": "2027-11-21",
+       "min": "2026-11-21"
+      }
+     ]
+    }
+   ],
+   "deeper": {
+    "state": "none"
+   },
+   "detail": "",
+   "kept": "",
+   "kind": "item",
+   "label": "To do",
+   "ref": "item:task-rv1",
+   "row_version": "1cd6924fb11203e7",
+   "title": "Review invitation: manuscript 1234",
+   "version": "7699f22a2f14f3fb"
+  },
+  "reply:response-s1": {
+   "brief": {
+    "asked": "",
+    "due": "",
+    "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
+    "standing": [
+     "It has waited 16 days for your reply."
+    ],
+    "what": "A reply you owe Sam."
+   },
+   "choices": [
+    {
+     "id": "draft",
+     "label": "Draft",
+     "style": "primary"
+    },
+    {
+     "id": "say",
+     "input": "text",
+     "label": "Draft with my words"
+    },
+    {
+     "id": "later",
+     "input": "later",
+     "label": "Later",
+     "options": [
+      {
+       "arg": "tomorrow",
+       "day": "2026-11-21",
+       "label": "Tomorrow"
+      },
+      {
+       "arg": "monday",
+       "day": "2026-11-23",
+       "label": "Monday"
+      },
+      {
+       "arg": "date",
+       "label": "Pick a date",
+       "max": "2027-11-21",
+       "min": "2026-11-21"
+      }
+     ]
+    },
+    {
+     "id": "not_needed",
+     "label": "No reply needed"
+    },
+    {
+     "id": "start",
+     "label": "Ask"
+    }
+   ],
+   "deeper": {
+    "state": "none"
+   },
+   "detail": "From Sam \u00b7 Waiting 16 days",
+   "kept": "",
+   "kind": "reply",
+   "label": "Reply owed",
+   "ref": "reply:response-s1",
+   "row_version": "83035a44fea60df4",
+   "title": "Needs response: Seminar date",
+   "version": "053dc1df76819e89"
+  },
+  "reply:response-x1": {
+   "brief": {
+    "asked": "",
+    "due": "",
+    "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
+    "standing": [
+     "It has waited 18 days for your reply."
+    ],
+    "what": "A reply you owe Alex."
+   },
+   "choices": [
+    {
+     "id": "draft",
+     "label": "Draft",
+     "style": "primary"
+    },
+    {
+     "id": "say",
+     "input": "text",
+     "label": "Draft with my words"
+    },
+    {
+     "id": "later",
+     "input": "later",
+     "label": "Later",
+     "options": [
+      {
+       "arg": "tomorrow",
+       "day": "2026-11-21",
+       "label": "Tomorrow"
+      },
+      {
+       "arg": "monday",
+       "day": "2026-11-23",
+       "label": "Monday"
+      },
+      {
+       "arg": "date",
+       "label": "Pick a date",
+       "max": "2027-11-21",
+       "min": "2026-11-21"
+      }
+     ]
+    },
+    {
+     "id": "not_needed",
+     "label": "No reply needed"
+    },
+    {
+     "id": "start",
+     "label": "Ask"
+    }
+   ],
+   "deeper": {
+    "state": "none"
+   },
+   "detail": "From Alex \u00b7 Waiting 18 days",
+   "kept": "",
+   "kind": "reply",
+   "label": "Reply owed",
+   "ref": "reply:response-x1",
+   "row_version": "982e8e0867882729",
+   "title": "Needs response: Data form",
+   "version": "1a9996481bdc6cc1"
+  }
+ },
+ "open": [
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp3",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-12-20",
+   "description": "Letter for Pat Student: Third College",
+   "email_archived": 0,
+   "id": "letter-5d71996027",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-51641a9443",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-f1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-25",
+   "description": "Form for Travel approval: Travel approval",
+   "email_archived": 0,
+   "from_email": "sign@forms.example.com",
+   "id": "form-11e5a2f940",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "form",
+   "source_message_id": "m-f1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-form-a143997b80",
+    "kind": "form",
+    "part": "part-form-a8e74df61c",
+    "role": "part"
+   }
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-30",
+   "description": "Review for Manuscript 1234: Report",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "id": "review-ed081989d7",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "part-review-a52eadd7d1",
+    "role": "part"
+   }
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-14T15:00:00Z",
+   "description": "Needs response: Seminar date",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "response-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-s1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-x1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-12T15:00:00Z",
+   "description": "Needs response: Data form",
+   "email_archived": 0,
+   "from_email": "alex@example.org",
+   "from_name": "Alex",
+   "id": "response-x1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-x1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-lr1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Needs response: Letter for my applications",
+   "email_archived": 0,
+   "from_email": "pat.student@example.edu",
+   "from_name": "Pat.Student",
+   "id": "response-lr1",
+   "last_action": "2026-11-20: you will write it (\"yes, I will write it\").",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "",
+    "role": "case"
+   },
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-response-lr1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-12-01",
+   "description": "Recommendation due: Example University",
+   "email_archived": 0,
+   "from_email": "admit@grad.example.edu",
+   "from_name": "Admit",
+   "id": "deadline-lp1",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-db6a5e443c",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "source_message_id": "m-deadline-lp1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Review invitation: manuscript 1234",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "from_name": "Editor",
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-rv1",
+   "last_action": "2026-11-20: you said yes.",
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-task-rv1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "",
+    "role": "case"
+   }
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Meeting: seminar",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "sched-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-sched-s1",
+   "status": "open",
+   "type": "scheduling",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Send the slides",
+   "email_archived": 0,
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-h1",
+   "last_action": "",
+   "notes": "",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-d1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-11-24",
+   "description": "Due: travel report",
+   "email_archived": 0,
+   "from_email": "office@example.org",
+   "from_name": "Office",
+   "id": "deadline-d1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-deadline-d1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  }
+ ],
+ "open_all": [
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp3",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-12-20",
+   "description": "Letter for Pat Student: Third College",
+   "email_archived": 0,
+   "id": "letter-5d71996027",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-51641a9443",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-f1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-25",
+   "description": "Form for Travel approval: Travel approval",
+   "email_archived": 0,
+   "from_email": "sign@forms.example.com",
+   "id": "form-11e5a2f940",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "form",
+   "source_message_id": "m-f1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-form-a143997b80",
+    "kind": "form",
+    "part": "part-form-a8e74df61c",
+    "role": "part"
+   }
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-30",
+   "description": "Review for Manuscript 1234: Report",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "id": "review-ed081989d7",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "part-review-a52eadd7d1",
+    "role": "part"
+   }
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-14T15:00:00Z",
+   "description": "Needs response: Seminar date",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "response-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-s1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-x1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-12T15:00:00Z",
+   "description": "Needs response: Data form",
+   "email_archived": 0,
+   "from_email": "alex@example.org",
+   "from_name": "Alex",
+   "id": "response-x1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-x1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-lr1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Needs response: Letter for my applications",
+   "email_archived": 0,
+   "from_email": "pat.student@example.edu",
+   "from_name": "Pat.Student",
+   "id": "response-lr1",
+   "last_action": "2026-11-20: you will write it (\"yes, I will write it\").",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "",
+    "role": "case"
+   },
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-response-lr1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-12-01",
+   "description": "Recommendation due: Example University",
+   "email_archived": 0,
+   "from_email": "admit@grad.example.edu",
+   "from_name": "Admit",
+   "id": "deadline-lp1",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-db6a5e443c",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "source_message_id": "m-deadline-lp1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Review invitation: manuscript 1234",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "from_name": "Editor",
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-rv1",
+   "last_action": "2026-11-20: you said yes.",
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-task-rv1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "",
+    "role": "case"
+   }
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Meeting: seminar",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "sched-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-sched-s1",
+   "status": "open",
+   "type": "scheduling",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Send the slides",
+   "email_archived": 0,
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-h1",
+   "last_action": "",
+   "notes": "",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-d1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-11-24",
+   "description": "Due: travel report",
+   "email_archived": 0,
+   "from_email": "office@example.org",
+   "from_name": "Office",
+   "id": "deadline-d1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-deadline-d1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  }
+ ],
+ "recently_closed": [
+  {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-lp2",
+   "description": "Letter for Pat Student: Sample Institute",
+   "id": "letter-16c5a43215",
+   "note": "Letter submitted: Sample Institute (the portal's confirmation)"
+  },
+  {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-f2",
+   "description": "Form for Old survey: Old survey",
+   "id": "form-f10af258ce",
+   "note": "Form declined: Old survey (not doing that one)"
+  }
+ ],
+ "registry": {
+  "case:case-form-a143997b80": [
+   "form-11e5a2f940"
+  ],
+  "case:case-review-a70bab8ecd": [
+   "review-ed081989d7",
+   "task-rv1"
+  ],
+  "case:lc-737082acb5": [
+   "deadline-lp1",
+   "letter-5d71996027",
+   "response-lr1"
+  ],
+  "conv:conv-d1": [
+   "deadline-d1"
+  ],
+  "conv:conv-s1": [
+   "response-s1",
+   "sched-s1"
+  ],
+  "conv:conv-x1": [
+   "response-x1"
+  ],
+  "row:task-h1": [
+   "task-h1"
+  ]
+ },
+ "reply_owed": {
+  "deadline-d1": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "deadline-lp1": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "form-11e5a2f940": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "form-f10af258ce": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "letter-16c5a43215": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "letter-5d71996027": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "response-lr1": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "response-s1": [
+   true,
+   true,
+   false,
+   false
+  ],
+  "response-x1": [
+   true,
+   true,
+   false,
+   false
+  ],
+  "review-ed081989d7": [
+   false,
+   false,
+   false,
+   true
+  ],
+  "sched-s1": [
+   false,
+   true,
+   false,
+   false
+  ],
+  "task-h1": [
+   false,
+   false,
+   false,
+   false
+  ],
+  "task-rv1": [
+   false,
+   false,
+   false,
+   true
+  ]
+ },
+ "reply_queue": "{\"owed\": 2, \"count\": 2, \"entries\": [{\"id\": \"response-x1\", \"description\": \"Needs response: Data form\", \"type\": \"response_needed\", \"conversation_id\": \"conv-x1\", \"message_id\": \"m-response-x1\", \"from\": \"alex@example.org\", \"from_name\": \"Alex\", \"since\": \"2026-11-12T15:00:00Z\", \"age_days\": 18, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}, {\"id\": \"response-s1\", \"description\": \"Needs response: Seminar date\", \"type\": \"response_needed\", \"conversation_id\": \"conv-s1\", \"message_id\": \"m-response-s1\", \"from\": \"sam@example.org\", \"from_name\": \"Sam\", \"since\": \"2026-11-14T15:00:00Z\", \"age_days\": 16, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}]}\n",
+ "review_items": {
+  "deadline-d1": {
+   "line": "deadline-d1",
+   "ref": "deadline-d1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "2026-11-24",
+    "description": "Due: travel report",
+    "from": "Office",
+    "id": "deadline-d1",
+    "status": "open",
+    "type": "deadline"
+   },
+   "section": "needs"
+  },
+  "deadline-lp1": {
+   "line": "deadline-lp1",
+   "ref": "deadline-lp1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "2026-12-01",
+    "description": "Recommendation due: Example University",
+    "from": "Admit",
+    "id": "deadline-lp1",
+    "status": "open",
+    "type": "deadline"
+   },
+   "section": "needs"
+  },
+  "form-11e5a2f940": {
+   "line": "form-11e5a2f940",
+   "ref": "form-11e5a2f940",
+   "row": {
+    "created": "2026-11-20",
+    "deadline": "2026-11-25",
+    "description": "Form for Travel approval: Travel approval",
+    "from": "sign@forms.example.com",
+    "id": "form-11e5a2f940",
+    "status": "open",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "form-f10af258ce": {
+   "history": [
+    {
+     "at": "2026-11-20T17:00",
+     "by": "owner",
+     "note": "Form declined: Old survey (not doing that one)",
+     "signal": "form_declined",
+     "what": "close"
+    }
+   ],
+   "line": "form-f10af258ce",
+   "ref": "form-f10af258ce",
+   "row": {
+    "closed_at": "2026-11-20",
+    "created": "2026-11-20",
+    "deadline": "",
+    "description": "Form for Old survey: Old survey",
+    "from": "hr@forms.example.com",
+    "id": "form-f10af258ce",
+    "last_action": "Form declined: Old survey (not doing that one)",
+    "status": "completed",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "letter-16c5a43215": {
+   "history": [
+    {
+     "at": "2026-11-20T17:00",
+     "by": "intake",
+     "note": "Letter submitted: Sample Institute (the portal's confirmation)",
+     "signal": "letter_submitted",
+     "what": "close"
+    }
+   ],
+   "line": "letter-16c5a43215",
+   "ref": "letter-16c5a43215",
+   "row": {
+    "closed_at": "2026-11-20",
+    "created": "2026-11-20",
+    "deadline": "2026-12-10",
+    "description": "Letter for Pat Student: Sample Institute",
+    "from": "apply@sample.example.org",
+    "id": "letter-16c5a43215",
+    "last_action": "Letter submitted: Sample Institute (the portal's confirmation)",
+    "status": "completed",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "letter-5d71996027": {
+   "line": "letter-5d71996027",
+   "ref": "letter-5d71996027",
+   "row": {
+    "created": "2026-11-20",
+    "deadline": "2026-12-20",
+    "description": "Letter for Pat Student: Third College",
+    "id": "letter-5d71996027",
+    "status": "open",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "response-lr1": {
+   "line": "response-lr1",
+   "ref": "response-lr1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "",
+    "description": "Needs response: Letter for my applications",
+    "from": "Pat.Student",
+    "id": "response-lr1",
+    "last_action": "2026-11-20: you will write it (\"yes, I will write it\").",
+    "status": "open",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "response-s1": {
+   "line": "response-s1",
+   "ref": "response-s1",
+   "row": {
+    "created": "2026-11-14",
+    "deadline": "",
+    "description": "Needs response: Seminar date",
+    "from": "Sam",
+    "id": "response-s1",
+    "status": "open",
+    "type": "response_needed"
+   },
+   "same_thread": [
+    {
+     "description": "Meeting: seminar",
+     "id": "sched-s1",
+     "status": "open",
+     "type": "scheduling"
+    }
+   ],
+   "section": "needs"
+  },
+  "response-x1": {
+   "line": "response-x1",
+   "ref": "response-x1",
+   "row": {
+    "created": "2026-11-12",
+    "deadline": "",
+    "description": "Needs response: Data form",
+    "from": "Alex",
+    "id": "response-x1",
+    "status": "open",
+    "type": "response_needed"
+   },
+   "section": "needs"
+  },
+  "review-ed081989d7": {
+   "line": "review-ed081989d7",
+   "ref": "review-ed081989d7",
+   "row": {
+    "created": "2026-11-20",
+    "deadline": "2026-11-30",
+    "description": "Review for Manuscript 1234: Report",
+    "from": "editor@journal.example.org",
+    "id": "review-ed081989d7",
+    "status": "open",
+    "type": "task"
+   },
+   "same_thread": [
+    {
+     "description": "Review invitation: manuscript 1234",
+     "id": "task-rv1",
+     "last_action": "2026-11-20: you said yes.",
+     "status": "open",
+     "type": "task"
+    }
+   ],
+   "section": "needs"
+  },
+  "sched-s1": {
+   "line": "sched-s1",
+   "ref": "sched-s1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "",
+    "description": "Meeting: seminar",
+    "from": "Sam",
+    "id": "sched-s1",
+    "status": "open",
+    "type": "scheduling"
+   },
+   "same_thread": [
+    {
+     "description": "Needs response: Seminar date",
+     "id": "response-s1",
+     "status": "open",
+     "type": "response_needed"
+    }
+   ],
+   "section": "needs"
+  },
+  "task-h1": {
+   "line": "task-h1",
+   "ref": "task-h1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "",
+    "description": "Send the slides",
+    "id": "task-h1",
+    "status": "open",
+    "type": "task"
+   },
+   "section": "needs"
+  },
+  "task-rv1": {
+   "line": "task-rv1",
+   "ref": "task-rv1",
+   "row": {
+    "created": "2026-11-10",
+    "deadline": "",
+    "description": "Review invitation: manuscript 1234",
+    "from": "Editor",
+    "id": "task-rv1",
+    "last_action": "2026-11-20: you said yes.",
+    "status": "open",
+    "type": "task"
+   },
+   "same_thread": [
+    {
+     "description": "Review for Manuscript 1234: Report",
+     "id": "review-ed081989d7",
+     "status": "open",
+     "type": "task"
+    }
+   ],
+   "section": "needs"
+  }
+ },
+ "review_rows": {
+  "deadline-d1": {
+   "closed_at": null,
+   "conversation_id": "conv-d1",
+   "deadline": "2026-11-24",
+   "description": "Due: travel report",
+   "id": "deadline-d1",
+   "status": "open",
+   "type": "deadline"
+  },
+  "deadline-lp1": {
+   "closed_at": null,
+   "conversation_id": "conv-lp1",
+   "deadline": "2026-12-01",
+   "description": "Recommendation due: Example University",
+   "id": "deadline-lp1",
+   "status": "open",
+   "type": "deadline"
+  },
+  "form-11e5a2f940": {
+   "closed_at": null,
+   "conversation_id": "conv-f1",
+   "deadline": "2026-11-25",
+   "description": "Form for Travel approval: Travel approval",
+   "id": "form-11e5a2f940",
+   "status": "open",
+   "type": "task"
+  },
+  "form-f10af258ce": {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-f2",
+   "deadline": null,
+   "description": "Form for Old survey: Old survey",
+   "id": "form-f10af258ce",
+   "status": "completed",
+   "type": "task"
+  },
+  "letter-16c5a43215": {
+   "closed_at": "2026-11-20T17:00:00Z",
+   "conversation_id": "conv-lp2",
+   "deadline": "2026-12-10",
+   "description": "Letter for Pat Student: Sample Institute",
+   "id": "letter-16c5a43215",
+   "status": "completed",
+   "type": "task"
+  },
+  "letter-5d71996027": {
+   "closed_at": null,
+   "conversation_id": "conv-lp3",
+   "deadline": "2026-12-20",
+   "description": "Letter for Pat Student: Third College",
+   "id": "letter-5d71996027",
+   "status": "open",
+   "type": "task"
+  },
+  "response-lr1": {
+   "closed_at": null,
+   "conversation_id": "conv-lr1",
+   "deadline": null,
+   "description": "Needs response: Letter for my applications",
+   "id": "response-lr1",
+   "status": "open",
+   "type": "task"
+  },
+  "response-s1": {
+   "closed_at": null,
+   "conversation_id": "conv-s1",
+   "deadline": null,
+   "description": "Needs response: Seminar date",
+   "id": "response-s1",
+   "status": "open",
+   "type": "response_needed"
+  },
+  "response-x1": {
+   "closed_at": null,
+   "conversation_id": "conv-x1",
+   "deadline": null,
+   "description": "Needs response: Data form",
+   "id": "response-x1",
+   "status": "open",
+   "type": "response_needed"
+  },
+  "review-ed081989d7": {
+   "closed_at": null,
+   "conversation_id": "conv-rv1",
+   "deadline": "2026-11-30",
+   "description": "Review for Manuscript 1234: Report",
+   "id": "review-ed081989d7",
+   "status": "open",
+   "type": "task"
+  },
+  "sched-s1": {
+   "closed_at": null,
+   "conversation_id": "conv-s1",
+   "deadline": null,
+   "description": "Meeting: seminar",
+   "id": "sched-s1",
+   "status": "open",
+   "type": "scheduling"
+  },
+  "task-h1": {
+   "closed_at": null,
+   "conversation_id": null,
+   "deadline": null,
+   "description": "Send the slides",
+   "id": "task-h1",
+   "status": "open",
+   "type": "task"
+  },
+  "task-rv1": {
+   "closed_at": null,
+   "conversation_id": "conv-rv1",
+   "deadline": null,
+   "description": "Review invitation: manuscript 1234",
+   "id": "task-rv1",
+   "status": "open",
+   "type": "task"
+  }
+ },
+ "stale": [
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-lr1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Needs response: Letter for my applications",
+   "email_archived": 0,
+   "from_email": "pat.student@example.edu",
+   "from_name": "Pat.Student",
+   "id": "response-lr1",
+   "last_action": "2026-11-20: you will write it (\"yes, I will write it\").",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "",
+    "role": "case"
+   },
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-response-lr1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-12-01",
+   "description": "Recommendation due: Example University",
+   "email_archived": 0,
+   "from_email": "admit@grad.example.edu",
+   "from_name": "Admit",
+   "id": "deadline-lp1",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-db6a5e443c",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "source_message_id": "m-deadline-lp1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "manual",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Review invitation: manuscript 1234",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "from_name": "Editor",
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-rv1",
+   "last_action": "2026-11-20: you said yes.",
+   "notes": "",
+   "response_mode": "other",
+   "source_message_id": "m-task-rv1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "",
+    "role": "case"
+   }
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Meeting: seminar",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "sched-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-sched-s1",
+   "status": "open",
+   "type": "scheduling",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "description": "Send the slides",
+   "email_archived": 0,
+   "hold": {
+    "at": "2026-11-19T15:00:00Z",
+    "by": "owner",
+    "day": "2026-11-19",
+    "inbound": ""
+   },
+   "id": "task-h1",
+   "last_action": "",
+   "notes": "",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-d1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-10T15:00:00Z",
+   "deadline": "2026-11-24",
+   "description": "Due: travel report",
+   "email_archived": 0,
+   "from_email": "office@example.org",
+   "from_name": "Office",
+   "id": "deadline-d1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-deadline-d1",
+   "status": "open",
+   "type": "deadline",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-x1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-12T15:00:00Z",
+   "description": "Needs response: Data form",
+   "email_archived": 0,
+   "from_email": "alex@example.org",
+   "from_name": "Alex",
+   "id": "response-x1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-x1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "conversation_id": "conv-s1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-14T15:00:00Z",
+   "description": "Needs response: Seminar date",
+   "email_archived": 0,
+   "from_email": "sam@example.org",
+   "from_name": "Sam",
+   "id": "response-s1",
+   "last_action": "",
+   "notes": "",
+   "source_message_id": "m-response-s1",
+   "status": "open",
+   "type": "response_needed",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-lp3",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-12-20",
+   "description": "Letter for Pat Student: Third College",
+   "email_archived": 0,
+   "id": "letter-5d71996027",
+   "last_action": "",
+   "letter": {
+    "case": "lc-737082acb5",
+    "destination": "ld-51641a9443",
+    "role": "destination"
+   },
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z"
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-f1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-25",
+   "description": "Form for Travel approval: Travel approval",
+   "email_archived": 0,
+   "from_email": "sign@forms.example.com",
+   "id": "form-11e5a2f940",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "form",
+   "source_message_id": "m-f1",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-form-a143997b80",
+    "kind": "form",
+    "part": "part-form-a8e74df61c",
+    "role": "part"
+   }
+  },
+  {
+   "closes_on": "submission",
+   "conversation_id": "conv-rv1",
+   "created_at": "2026-11-20T17:00:00Z",
+   "date_identified": "2026-11-20T17:00:00Z",
+   "deadline": "2026-11-30",
+   "description": "Review for Manuscript 1234: Report",
+   "email_archived": 0,
+   "from_email": "editor@journal.example.org",
+   "id": "review-ed081989d7",
+   "last_action": "",
+   "notes": "",
+   "response_mode": "submission",
+   "status": "open",
+   "type": "task",
+   "updated_at": "2026-11-20T17:00:00Z",
+   "work_case": {
+    "case": "case-review-a70bab8ecd",
+    "kind": "review",
+    "part": "part-review-a52eadd7d1",
+    "role": "part"
+   }
+  }
+ ],
+ "thread_rows": [
+  {
+   "conversation_id": "conv-d1",
+   "deadline": "2026-11-24",
+   "id": "deadline-d1",
+   "last_action": "",
+   "status": "open",
+   "type": "deadline"
+  },
+  {
+   "conversation_id": "conv-lp1",
+   "deadline": "2026-12-01",
+   "id": "deadline-lp1",
+   "last_action": "",
+   "status": "open",
+   "type": "deadline"
+  },
+  {
+   "conversation_id": "conv-f1",
+   "deadline": "2026-11-25",
+   "id": "form-11e5a2f940",
+   "last_action": "",
+   "status": "open",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-f2",
+   "deadline": "",
+   "id": "form-f10af258ce",
+   "last_action": "Form declined: Old survey (not doing that one)",
+   "status": "completed",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-lp2",
+   "deadline": "2026-12-10",
+   "id": "letter-16c5a43215",
+   "last_action": "Letter submitted: Sample Institute (the portal's confirmation)",
+   "status": "completed",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-lp3",
+   "deadline": "2026-12-20",
+   "id": "letter-5d71996027",
+   "last_action": "",
+   "status": "open",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-lr1",
+   "deadline": "",
+   "id": "response-lr1",
+   "last_action": "2026-11-20: you will write it (\"yes, I will write it\").",
+   "status": "open",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-s1",
+   "deadline": "",
+   "id": "response-s1",
+   "last_action": "",
+   "status": "open",
+   "type": "response_needed"
+  },
+  {
+   "conversation_id": "conv-x1",
+   "deadline": "",
+   "id": "response-x1",
+   "last_action": "",
+   "status": "open",
+   "type": "response_needed"
+  },
+  {
+   "conversation_id": "conv-rv1",
+   "deadline": "2026-11-30",
+   "id": "review-ed081989d7",
+   "last_action": "",
+   "status": "open",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-s1",
+   "deadline": "",
+   "id": "sched-s1",
+   "last_action": "",
+   "status": "open",
+   "type": "scheduling"
+  },
+  {
+   "conversation_id": "",
+   "deadline": "",
+   "id": "task-h1",
+   "last_action": "",
+   "status": "open",
+   "type": "task"
+  },
+  {
+   "conversation_id": "conv-rv1",
+   "deadline": "",
+   "id": "task-rv1",
+   "last_action": "2026-11-20: you said yes.",
+   "status": "open",
+   "type": "task"
+  }
+ ],
+ "tiers": {
+  "deadline-d1": {
+   "calendar_match": [
+    "proposal",
+    true
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    true
+   ],
+   "form_delivered": [
+    "proposal",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    true
+   ],
+   "lapsed": [
+    "proposal",
+    true
+   ],
+   "letter_case_done": [
+    "proposal",
+    true
+   ],
+   "letter_submitted": [
+    "proposal",
+    true
+   ],
+   "linked_send": [
+    "decisive",
+    true
+   ],
+   "llm:reconcile": [
+    "proposal",
+    true
+   ],
+   "review_done": [
+    "proposal",
+    true
+   ],
+   "user_archived": [
+    "proposal",
+    true
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    true
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "deadline-lp1": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "decisive",
+    true
+   ],
+   "letter_submitted": [
+    "decisive",
+    true
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "form-11e5a2f940": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "decisive",
+    true
+   ],
+   "form_delivered": [
+    "decisive",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "proposal",
+    false
+   ],
+   "letter_submitted": [
+    "proposal",
+    false
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "form-f10af258ce": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "decisive",
+    true
+   ],
+   "form_delivered": [
+    "decisive",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "proposal",
+    false
+   ],
+   "letter_submitted": [
+    "proposal",
+    false
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "letter-16c5a43215": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "decisive",
+    true
+   ],
+   "letter_submitted": [
+    "decisive",
+    true
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "letter-5d71996027": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "decisive",
+    true
+   ],
+   "letter_submitted": [
+    "decisive",
+    true
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "response-lr1": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "decisive",
+    true
+   ],
+   "letter_submitted": [
+    "decisive",
+    true
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "proposal",
+    false
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "response-s1": {
+   "calendar_match": [
+    "proposal",
+    true
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    true
+   ],
+   "form_delivered": [
+    "proposal",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    true
+   ],
+   "lapsed": [
+    "proposal",
+    true
+   ],
+   "letter_case_done": [
+    "proposal",
+    true
+   ],
+   "letter_submitted": [
+    "proposal",
+    true
+   ],
+   "linked_send": [
+    "decisive",
+    true
+   ],
+   "llm:reconcile": [
+    "proposal",
+    true
+   ],
+   "review_done": [
+    "proposal",
+    true
+   ],
+   "user_archived": [
+    "decisive",
+    true
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "decisive",
+    true
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "response-x1": {
+   "calendar_match": [
+    "proposal",
+    true
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    true
+   ],
+   "form_delivered": [
+    "proposal",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    true
+   ],
+   "lapsed": [
+    "proposal",
+    true
+   ],
+   "letter_case_done": [
+    "proposal",
+    true
+   ],
+   "letter_submitted": [
+    "proposal",
+    true
+   ],
+   "linked_send": [
+    "decisive",
+    true
+   ],
+   "llm:reconcile": [
+    "proposal",
+    true
+   ],
+   "review_done": [
+    "proposal",
+    true
+   ],
+   "user_archived": [
+    "decisive",
+    true
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "decisive",
+    true
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "review-ed081989d7": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "proposal",
+    false
+   ],
+   "letter_submitted": [
+    "proposal",
+    false
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "decisive",
+    true
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "sched-s1": {
+   "calendar_match": [
+    "proposal",
+    true
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    true
+   ],
+   "form_delivered": [
+    "proposal",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    true
+   ],
+   "lapsed": [
+    "proposal",
+    true
+   ],
+   "letter_case_done": [
+    "proposal",
+    true
+   ],
+   "letter_submitted": [
+    "proposal",
+    true
+   ],
+   "linked_send": [
+    "decisive",
+    true
+   ],
+   "llm:reconcile": [
+    "proposal",
+    true
+   ],
+   "review_done": [
+    "proposal",
+    true
+   ],
+   "user_archived": [
+    "decisive",
+    true
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "decisive",
+    true
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "task-h1": {
+   "calendar_match": [
+    "proposal",
+    true
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    true
+   ],
+   "form_delivered": [
+    "proposal",
+    true
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    true
+   ],
+   "lapsed": [
+    "proposal",
+    true
+   ],
+   "letter_case_done": [
+    "proposal",
+    true
+   ],
+   "letter_submitted": [
+    "proposal",
+    true
+   ],
+   "linked_send": [
+    "decisive",
+    true
+   ],
+   "llm:reconcile": [
+    "proposal",
+    true
+   ],
+   "review_done": [
+    "proposal",
+    true
+   ],
+   "user_archived": [
+    "proposal",
+    true
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    true
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  },
+  "task-rv1": {
+   "calendar_match": [
+    "proposal",
+    false
+   ],
+   "duplicate_of": [
+    "decisive",
+    true
+   ],
+   "form_declined": [
+    "proposal",
+    false
+   ],
+   "form_delivered": [
+    "proposal",
+    false
+   ],
+   "inbound_ack:submission-ack": [
+    "proposal",
+    false
+   ],
+   "lapsed": [
+    "proposal",
+    false
+   ],
+   "letter_case_done": [
+    "proposal",
+    false
+   ],
+   "letter_submitted": [
+    "proposal",
+    false
+   ],
+   "linked_send": [
+    "proposal",
+    false
+   ],
+   "llm:reconcile": [
+    "proposal",
+    false
+   ],
+   "review_done": [
+    "decisive",
+    true
+   ],
+   "user_archived": [
+    "proposal",
+    false
+   ],
+   "user_handled": [
+    "decisive",
+    true
+   ],
+   "user_replied_outlook": [
+    "proposal",
+    false
+   ],
+   "user_stated": [
+    "decisive",
+    true
+   ]
+  }
+ },
+ "work_items": {
+  "deadline-d1": {
+   "conv": "conv-d1",
+   "key": "conv:conv-d1",
+   "rows": []
+  },
+  "deadline-lp1": {
+   "conv": "conv-lp1",
+   "key": "conv:conv-lp1",
+   "rows": []
+  },
+  "form-11e5a2f940": {
+   "conv": "conv-f1",
+   "key": "conv:conv-f1",
+   "rows": []
+  },
+  "letter-5d71996027": {
+   "conv": "conv-lp3",
+   "key": "conv:conv-lp3",
+   "rows": []
+  },
+  "response-lr1": {
+   "conv": "conv-lr1",
+   "key": "conv:conv-lr1",
+   "rows": []
+  },
+  "response-s1": {
+   "conv": "conv-s1",
+   "key": "conv:conv-s1",
+   "rows": []
+  },
+  "response-x1": {
+   "conv": "conv-x1",
+   "key": "conv:conv-x1",
+   "rows": []
+  },
+  "review-ed081989d7": {
+   "conv": "conv-rv1",
+   "key": "conv:conv-rv1",
+   "rows": []
+  },
+  "sched-s1": {
+   "conv": "conv-s1",
+   "key": "conv:conv-s1",
+   "rows": []
+  },
+  "task-h1": {
+   "conv": "",
+   "key": "",
+   "rows": []
+  },
+  "task-rv1": {
+   "conv": "conv-rv1",
+   "key": "conv:conv-rv1",
+   "rows": []
+  }
+ },
+ "work_items_cases": {
+  "case-form-a143997b80": {
+   "case": "case-form-a143997b80",
+   "conv": "",
+   "keep": "full",
+   "key": "case:case-form-a143997b80",
+   "rows": [
+    "form-11e5a2f940"
+   ]
+  },
+  "case-review-a70bab8ecd": {
+   "case": "case-review-a70bab8ecd",
+   "conv": "",
+   "keep": "full",
+   "key": "case:case-review-a70bab8ecd",
+   "rows": [
+    "review-ed081989d7",
+    "task-rv1"
+   ]
+  },
+  "lc-737082acb5": {
+   "case": "lc-737082acb5",
+   "conv": "",
+   "keep": "full",
+   "key": "case:lc-737082acb5",
+   "rows": [
+    "deadline-lp1",
+    "letter-5d71996027",
+    "response-lr1"
+   ]
+  }
+ }
+}

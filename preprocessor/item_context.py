@@ -481,7 +481,7 @@ def live_snap(*, conn=None, today: date | None = None) -> _reg.Snap:
         cur.row_factory = sqlite3.Row
         for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed')"):
             d = _led._row_to_dict(r)
-            if _led.is_core_row(d):
+            if _led.is_core_row(d) and not _led.made_item(d):
                 rows[str(d["id"])] = d
         factory, conn.row_factory = conn.row_factory, sqlite3.Row
         try:

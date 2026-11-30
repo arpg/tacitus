@@ -43,6 +43,8 @@ All output is JSON for easy parsing by the LLM.
 """
 
 import argparse
+import contextlib
+import contextvars
 import hashlib
 import importlib
 import json
@@ -331,8 +333,9 @@ CREATE INDEX IF NOT EXISTS idx_ledger_deadline ON ledger(deadline);
 # ── Parts: one level under an item (issue #381) ─────────────────────────
 # A row may be a part of an item: `parent_id` names the item. An item is a
 # row of type `item` (ITEM), which only code writes: it holds the request,
-# and each of its parts one thing owed. One level only. Nothing writes a
-# parent or an item yet: this is the shape and its guards.
+# and each of its parts one thing owed. One level only. Code writes them
+# (case_tree.py mirrors the work cases once the owner's backfill ran);
+# roll-up (below, after patch's notes) keeps an item's state with its parts.
 #
 # The guards are SQLite triggers, so they hold for every writer of the
 # file, a direct `sqlite3` write included: a part's item exists, is
@@ -835,7 +838,7 @@ def plugin_source() -> str:
 
 
 def _source_filter_sql(source: str | None = None,
-                       include_plugins: bool = False) -> tuple[str, list]:
+                       include_plugins: bool = False, made_items: bool = False) -> tuple[str, list]:
     """Build a source-column filter clause for ledger queries.
 
     Returns (sql_fragment, params) where sql_fragment is either empty,
@@ -849,14 +852,18 @@ def _source_filter_sql(source: str | None = None,
 
     The CLI accepts --source NULL as a synonym for the default
     (main-EA-only) so scripts can be explicit; it is normalized here.
+
+    An item code made as a new row (made_item) is left out unless
+    `made_items`: every reader listed rows before such a row existed.
     """
+    made = "" if made_items else f" AND NOT {MADE_ITEM_SQL}"
     if source is not None and source.upper() in ("NULL", "NONE"):
         source = None
     if source is not None:
         return (" AND source = ?", [source])
     if not include_plugins:
-        return (" AND " + CORE_ROW_SQL, [])
-    return ("", [])
+        return (" AND " + CORE_ROW_SQL + made, [])
+    return (made, [])
 
 
 def _get_db() -> sqlite3.Connection:
@@ -982,7 +989,7 @@ def parts_health(db_path: Path | None = None) -> tuple[bool, str]:
     if "locked" in got["error"] or "busy" in got["error"]:
         return True, "the ledger was busy; the parts schema is checked again next time"
     return False, ("the ledger's parts column or its guards could not be added "
-                   f"({got['error']}); the assistant works without them, nothing uses them yet, "
+                   f"({got['error']}); the assistant works without them, "
                    "and every open of the ledger tries again")
 
 
@@ -1035,7 +1042,9 @@ def _field(row, key: str):
 def is_item(row) -> bool:
     """True for an item: a row of type `item` (which only code writes), the
     request its parts are owed for. Pure, over one row (a dict as get
-    reads it, a sqlite3.Row, or None)."""
+    reads it, a sqlite3.Row, or None). A row dict of a request row code
+    made a work case's item reads with the type it had (shown_type), so
+    is_item is False for it there, as every reader saw it in phase A."""
     return canonical_type(_field(row, "type")) == ITEM
 
 
@@ -1087,6 +1096,52 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Phase A of the parts design: a work case's request row that code made
+# the case's item (case_tree.py) holds the type `item` in its column, which
+# the shape's guards need, while every reader keeps reading it as the row
+# it was: its row dict (_row_to_dict) and a reader's own query
+# (SHOWN_TYPE_SQL) give the type it had (`work.type`). Step A5 moves the
+# readers to the item and drops this. A row code made as an item (no type
+# before it) reads as `item`; raw reads (patch, the triggers, parts_state,
+# item_tree) see the column.
+PROMOTED = "request_row"
+
+
+def shown_type_sql(alias: str = "") -> str:
+    """shown_type as SQL over the ledger table (named `alias` in a join)."""
+    a = f"{alias}." if alias else ""
+    was = f"json_extract({a}metadata, '$.work.type')"
+    return (f"(CASE WHEN {a}type = 'item' AND json_valid({a}metadata) THEN (CASE WHEN "
+            f"json_extract({a}metadata, '$.work.made') = 'request_row' AND "
+            f"COALESCE({was}, '') NOT IN ('', 'item') THEN {was} ELSE {a}type END) ELSE {a}type END)")
+
+
+def made_item_sql(alias: str = "") -> str:
+    """made_item as SQL over the ledger table (named `alias` in a join)."""
+    a = f"{alias}." if alias else ""
+    return (f"({a}type = 'item' AND COALESCE(CASE WHEN json_valid({a}metadata) THEN "
+            f"json_extract({a}metadata, '$.work.made') END, '') NOT IN ('', 'request_row'))")
+
+
+SHOWN_TYPE_SQL = shown_type_sql()
+
+
+def shown_type(row) -> str:
+    """The type readers see for a row: its own, or for a request row code
+    made a work case's item, the type it had (SHOWN_TYPE_SQL)."""
+    t = _field(row, "type")
+    if t != ITEM:
+        return t
+    work = _field(row, "work")
+    if not isinstance(work, dict):
+        try:
+            work = json.loads(_field(row, "metadata") or "{}").get("work")
+        except (TypeError, ValueError, AttributeError):
+            work = None
+    was = work.get("type") if isinstance(work, dict) and work.get("made") == PROMOTED else None
+    return str(was) if was and was in TYPES and was != ITEM else t
+
+
 def _row_to_dict(row: sqlite3.Row) -> dict:
     """Convert a database row to a clean dict, merging metadata (never over
     a column)."""
@@ -1102,6 +1157,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     d = {k: v for k, v in d.items() if v is not None}
     if "source" in d and is_core_row(d):
         del d["source"]   # a blank source is a core row's (is_core_row)
+    if d.get("type") == ITEM:
+        d["type"] = shown_type({"type": ITEM, "work": meta.get("work")})
 
     if "date_identified" in d and d.get("status") not in ("completed", "closed"):
         try:
@@ -1762,6 +1819,8 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
                 print(f"NOTE: the people of {entry_id} were not linked: {str(e)[:160]}", file=sys.stderr)
         record_change(db, entry_id, "add", after=_sql_row(db, entry_id), actor=by,
                       surface=surface, verb=verb, extra={"people": linked} if linked else None)
+        if parent_id:
+            roll_up(db, parent_id, cause={"kind": "add", "part": entry_id})
         if own:
             db.commit()
         placed = {} if "placement" in skip else \
@@ -1864,24 +1923,185 @@ class _Drop:
 DROP = _Drop()
 
 
+# ── Roll-up: an item follows its parts (issue #381) ─────────────────────
+# An item (type `item`) takes no evidence of its own. It closes when its
+# last open part closes (parts_done; parts_declined when every part ended
+# in a decline). A part the owner reopens reopens it (part_reopened); a
+# part a new message renews, or a new open part, renews it; an item left
+# with no part when a part is taken out closes (item_emptied). The owner's
+# word on the whole item closes its open parts first, then the item
+# (closure.settle's item branch), and roll-up stands aside for that item
+# meanwhile (holding_roll_up). The closing signals are structural
+# (closure.STRUCTURAL_SIGNALS): decisive, never the owner's word, never a
+# signal the hill climb or the close labels learn from.
+#
+# A work case's item (it carries the case's link: cases.is_case_row)
+# follows its case, not its parts, while the case store is the writer
+# (phase A of the parts design): the case store closes it when the case
+# closes, as it always closed the case's own row, and case_tree.sync keeps
+# the rows in step with the store. Roll-up leaves such an item alone, so
+# the two never both close it and never disagree.
+ROLLUP_ACTOR = "code:roll_up"
+PARTS_DONE = "parts_done"
+PARTS_DECLINED = "parts_declined"
+ITEM_EMPTIED = "item_emptied"
+PART_REOPENED = "part_reopened"
+ROLLUP_SIGNALS = frozenset({PARTS_DONE, PARTS_DECLINED, ITEM_EMPTIED})
+# A part that ended in one of these was declined, not done.
+DECLINE_SIGNALS = frozenset({"user_declined"})
+ITEM_REFUSAL = "an item closes when its parts do; name the part"
+_HELD: contextvars.ContextVar = contextvars.ContextVar("ledger_rollup_held", default=frozenset())
+
+
+@contextlib.contextmanager
+def holding_roll_up(item_id: str):
+    """Roll-up leaves `item_id` alone inside: the item's own close on the
+    owner's word (its open parts close first, then the item) or its own
+    reopen."""
+    token = _HELD.set(_HELD.get() | {str(item_id)})
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def work_of(row) -> dict:
+    """An item's `work` metadata ({kind, case_id, made}), {} for none: a
+    row as get reads it (metadata merged), a sqlite3.Row or a dict with its
+    metadata as text."""
+    if row is None:
+        return {}
+    work = row.get("work") if isinstance(row, dict) else None
+    if not isinstance(work, dict):
+        work = _meta_of(row).get("work") if _field(row, "metadata") is not None else None
+    return work if isinstance(work, dict) else {}
+
+
+def made_item(row) -> bool:
+    """True for an item code made as a new row (for a work case with no
+    request row of its own), not a row it promoted to be the item: a reader
+    that listed rows before items existed leaves such a row out, since it
+    never saw one."""
+    return is_item(row) and str(work_of(row).get("made") or "") not in ("", "request_row")
+
+
+# made_item as SQL, for a reader's own query of the table.
+MADE_ITEM_SQL = made_item_sql()
+
+
+def _closing_signal(row) -> str:
+    by = _meta_of(row).get("closed_by")
+    return str(by.get("signal") or "") if isinstance(by, dict) else ""
+
+
+def rollup_plan(item_status: str, parts: list, cause: str = "close") -> dict:
+    """What roll-up does to an item, pure: `parts` are (status, closing
+    signal) pairs, `cause` what moved (close, reopen, renew, add, move).
+    {"action": "close" | "reopen" | "renew" | "none", "signal"}."""
+    open_parts = [p for p in parts if p[0] in OPEN_STATUSES]
+    if item_status in OPEN_STATUSES:
+        if not parts:
+            return ({"action": "close", "signal": ITEM_EMPTIED} if cause == "move"
+                    else {"action": "none", "signal": ""})
+        if open_parts:
+            return {"action": "none", "signal": ""}
+        declined = all(sig in DECLINE_SIGNALS for _st, sig in parts)
+        return {"action": "close", "signal": PARTS_DECLINED if declined else PARTS_DONE}
+    if open_parts and cause in ("reopen", "renew", "add", "move"):
+        return {"action": "reopen" if cause == "reopen" else "renew",
+                "signal": PART_REOPENED if cause == "reopen" else ""}
+    return {"action": "none", "signal": ""}
+
+
+ROLLUP_NOTES = {PARTS_DONE: "Every part is done", PARTS_DECLINED: "Every part was declined",
+                ITEM_EMPTIED: "No part is left"}
+
+
+def roll_up(db, item_id: str, *, cause: dict) -> dict:
+    """Make the item's stored status agree with its parts, in db's open
+    transaction (rollup_plan): a close goes through closure.settle (its
+    item branch), a reopen or renewal through patch. Idempotent; a close
+    another process made first is skipped (write_close). A work case's
+    item, an item roll-up holds and a row that is no item are left alone.
+    Returns {"action", "why"?, "signal"?}."""
+    item_id = str(item_id or "")
+    if not item_id or item_id in _HELD.get():
+        return {"action": "none", "why": "held"}
+    item = _sql_row(db, item_id)
+    if item is None or not is_item(item):
+        return {"action": "none", "why": "no item"}
+    if _cases.is_case_row(_row_to_dict(item)):
+        return {"action": "none", "why": "a work case's item follows its case"}
+    kind = str(cause.get("kind") or "close")
+    parts = [(r["status"], _closing_signal(r)) for r in _part_rows(db, item_id)]
+    plan = rollup_plan(item["status"], parts, kind)
+    if plan["action"] == "none":
+        return {"action": "none"}
+    factory = db.row_factory
+    try:
+        if plan["action"] == "close":
+            res = _closure_mod().settle(db, item_id, signal=plan["signal"], actor=ROLLUP_ACTOR,
+                                        note=ROLLUP_NOTES[plan["signal"]],
+                                        evidence={"parts": len(parts), "cause": cause}, sweep=False)
+            return {"action": str(res.get("action") or ""), "signal": plan["signal"]}
+        with holding_roll_up(item_id):
+            patch(item_id, {"status": "open"}, actor=ROLLUP_ACTOR, verb="roll_up",
+                  note=f"a part is open again: {cause.get('part') or ''}"[:200],
+                  renew=_now() if plan["action"] == "renew" else "", reopen_signal=plan["signal"],
+                  reopen_actor=ROLLUP_ACTOR,
+                  skip={"demote": "an item a part reopened says nothing of its closing signal"},
+                  conn=db)
+        return {"action": plan["action"], "signal": plan["signal"]}
+    finally:
+        db.row_factory = factory
+
+
+def _part_rows(db, item_id: str) -> list:
+    cur = db.cursor()
+    cur.row_factory = sqlite3.Row
+    try:
+        return cur.execute("SELECT * FROM ledger WHERE parent_id = ? ORDER BY id", (item_id,)).fetchall()
+    except sqlite3.OperationalError:
+        return []   # no parts column yet
+
+
+def _last_kind(db, entry_id: str) -> str:
+    try:
+        r = db.execute("SELECT kind FROM ledger_events WHERE entry_id = ? ORDER BY seq DESC LIMIT 1",
+                       (entry_id,)).fetchone()
+    except sqlite3.OperationalError:
+        return ""
+    return str(r[0]) if r else ""
+
+
 def status_changed(db, entry_id: str, old: str, new: str) -> None:
     """Called once for each write that changes a row's status (patch, and
-    write_close for every close), in the write's transaction. The seam for
-    sub-items: a part (one level under an item, by parent_id) will roll its
-    state up to its item here. No behaviour yet."""
+    write_close for every close), in the write's transaction, after the
+    write's own events. A part's close, reopen or renewal rolls up to its
+    item (roll_up); a move between open states (Later, waiting) does not."""
+    if (old in OPEN_STATUSES) == (new in OPEN_STATUSES):
+        return None
+    row = _sql_row(db, entry_id)
+    pid = row["parent_id"] if row is not None and "parent_id" in row.keys() else None
+    if not pid:
+        return None
+    kind = "close" if old in OPEN_STATUSES else (
+        "renew" if _last_kind(db, entry_id) == "renew" else "reopen")
+    roll_up(db, str(pid), cause={"kind": kind, "part": entry_id})
     return None
 
 
-def _apply(db, entry_id: str, before, sets: dict):
+def _apply(db, entry_id: str, before, sets: dict, *, hook: bool = True):
     """Write `sets` to the row (read as `before` under the write lock) and
-    call status_changed when its status moved. The row after the write."""
+    call status_changed when its status moved, unless `hook` is False (the
+    caller calls it after its own events). The row after the write."""
     if not sets:
         return before
     db.execute(f"UPDATE ledger SET {', '.join(f'{c} = ?' for c in sets)} WHERE id = ?",
                (*sets.values(), entry_id))
     after = _sql_row(db, entry_id)
     old, new = dict(before).get("status"), dict(after).get("status")
-    if new != old:
+    if new != old and hook:
         status_changed(db, entry_id, old, new)
     return after
 
@@ -1954,7 +2174,7 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
           evidence=None, quiet: str = "", skip: dict | None = None, touch: bool = True,
           renew: str = "", reopen_actor: str = "", signal: str = "",
           conn: sqlite3.Connection | None = None, db_path: Path | None = None,
-          parent_id=None, item_type: bool = False) -> dict:
+          parent_id=None, item_type: bool = False, reopen_signal: str = "") -> dict:
     """Change one existing row: `fields` (PATCH_COLUMNS) and `meta`
     (metadata keys merged into the row's; DROP removes one). A value may be
     a function of the current one (None for a key the row lacks; DROP
@@ -1980,7 +2200,9 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
     change is in the update event's `changed`, old and new, whole.
     `item_type` lets the write make the row an item or change an item's
     type (CODE_TYPES), which is refused otherwise; an item that holds parts
-    keeps its type either way.
+    keeps its type either way. A part that moves rolls both items up
+    (roll_up). `reopen_signal` names a reopen's own signal in its event
+    (roll-up's part_reopened), in place of the closing one.
 
     Returns {"found", "id", "changed", "before", "after" (sqlite3.Row),
     "reopened", "event"}; "found" False, with nothing written, when there
@@ -2016,7 +2238,7 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
             db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb, what=what,
             note=note, kind=kind, evidence=evidence, quiet=quiet, skip=skip, touch=touch,
             renew=renew, reopen_actor=reopen_actor, signal=signal, parent_id=parent_id,
-            item_type=item_type), own=own)
+            item_type=item_type, reopen_signal=reopen_signal), own=own)
     finally:
         if own:
             db.close()
@@ -2024,7 +2246,8 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
 
 def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: str, verb: str,
                what: str, note: str, kind: str, evidence, quiet: str, skip: dict, touch: bool,
-               renew: str, reopen_actor: str, signal: str, parent_id, item_type: bool) -> dict:
+               renew: str, reopen_actor: str, signal: str, parent_id, item_type: bool,
+               reopen_signal: str = "") -> dict:
     """patch's read, checks and write, in its transaction."""
     closure = _closure_mod()
     row = _sql_row(db, entry_id)
@@ -2120,7 +2343,8 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         # counts. A reopen after an archive's close says the archive was
         # not the answer, so the mail sync never closes it on one again.
         reopened = closure.note_reopen(db, row, actor=reopen_actor or actor, meta=prior,
-                                       note=note, demote="demote" not in skip)
+                                       note=note, demote="demote" not in skip,
+                                       signal=reopen_signal)
         m["reopened_at"] = reopened["reopened_at"]
         m["close_vetoes"] = reopened.get("close_vetoes", {})
         closing = f"{cur.get('last_action') or ''} {prior.get('closed_note') or ''}"
@@ -2143,6 +2367,11 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         else:
             event = closure.record_event(db, entry_id, kind, signal=signal, actor=actor,
                                          evidence=evidence, note=note)
+    if "parent_id" in sets:
+        # A part moved: the item it left and the one it joined roll up.
+        for pid in (cur.get("parent_id"), sets["parent_id"]):
+            if pid:
+                roll_up(db, str(pid), cause={"kind": "move", "part": entry_id})
     return {"found": True, "id": entry_id, "changed": bool(sets), "before": row, "after": after,
             "reopened": reopening, "event": event}
 
@@ -2193,12 +2422,14 @@ def _write_close_row(db, entry_id: str, *, meta, note: str, at: str, signal: str
     m = meta(_meta_of(row))
     sets = {"status": DONE_STATUS, "closed_at": at, "last_action": note, "updated_at": at,
             "metadata": json.dumps(m, sort_keys=True, default=str)}
-    after = _apply(db, entry_id, row, sets)
+    after = _apply(db, entry_id, row, sets, hook=False)
     closure = _closure_mod()
     if lead:
         closure.record_event(db, entry_id, **lead)
     event = closure.record_event(db, entry_id, "close", tier=tier, signal=signal,
                                  actor=actor, evidence=evidence, note=note, ts=at)
+    # The close's own event first, then its item's roll-up.
+    status_changed(db, entry_id, row["status"], DONE_STATUS)
     return {"found": True, "id": entry_id, "changed": True, "before": row, "after": after,
             "event": event}
 
@@ -2226,6 +2457,36 @@ def _write_policy_meta_row(db, entry_id: str, change) -> dict:
         raise ValueError(problem)
     _apply(db, entry_id, row, {"metadata": json.dumps(new, sort_keys=True, default=str)})
     return {"found": True, "changed": True}
+
+
+def unmake_item(entry_id: str, *, by: str, verb: str = "unmake",
+                conn: sqlite3.Connection | None = None, db_path: Path | None = None) -> dict:
+    """Remove an item code made as a new row (made_item) that holds no
+    part: the way back from making it (item_tree.py unbackfill, and a case
+    whose made item gave way to its request row, case_tree.retire). Its
+    last event is an `update` (what "unmade") with every field it had; its
+    earlier events stay. Refuses any other row (ValueError). Returns
+    {"found", "changed"}."""
+    own = conn is None
+    db = _patch_db(db_path) if own else conn
+
+    def write() -> dict:
+        row = _sql_row(db, entry_id)
+        if row is None:
+            return {"found": False, "changed": False}
+        if not made_item(row):
+            raise ValueError(f"{entry_id} is no item code made: only such an item is removed")
+        if _holds_parts(db, entry_id):
+            raise ValueError(f"{entry_id} still holds parts: take them out first")
+        record_change(db, entry_id, "update", before=row, after=None, actor=by, verb=verb,
+                      what="unmade")
+        db.execute("DELETE FROM ledger WHERE id = ?", (entry_id,))
+        return {"found": True, "changed": True}
+    try:
+        return _one_write(db, write, own=own)
+    finally:
+        if own:
+            db.close()
 
 
 def cmd_add(args) -> int:
@@ -2449,10 +2710,22 @@ def cmd_update(args) -> int:
         what = "later"
     elif raw_status and (implied_type == "waiting" or status == "follow_up"):
         what = "waiting"
+    with_parts: list[str] = []
+    if status in OPEN_STATUSES and row["status"] not in OPEN_STATUSES:
+        with_parts, ask = _item_reopen(db, row)
+        if ask:
+            _output(ask)
+            db.close()
+            return 1
     try:
-        patch(args.id, fields, meta_updates, actor=getattr(args, "actor", "") or "",
-              surface=getattr(args, "surface", "") or "", verb="update", what=what,
-              reopen_actor="cli:" + _lane(), conn=db)
+        with holding_roll_up(args.id):
+            for pid in with_parts:
+                patch(pid, {"status": "open"}, actor=getattr(args, "actor", "") or "",
+                      surface=getattr(args, "surface", "") or "", verb="update",
+                      note=f"reopened with its item {args.id}", reopen_actor="cli:" + _lane(), conn=db)
+            patch(args.id, fields, meta_updates, actor=getattr(args, "actor", "") or "",
+                  surface=getattr(args, "surface", "") or "", verb="update", what=what,
+                  reopen_actor="cli:" + _lane(), conn=db)
     except ValueError as e:
         db.rollback()
         db.close()
@@ -2486,6 +2759,8 @@ def cmd_update(args) -> int:
     if updated["status"] in OPEN_STATUSES and is_core_row(updated):
         _row_written(args.id, created=False)
     out = {"ok": True, "action": "updated", "entry": _row_to_dict(updated)}
+    if with_parts:
+        out["reopened_parts"] = with_parts
     if placed:
         out["project"] = placed
     if settled is not None:
@@ -2810,6 +3085,11 @@ def cmd_close(args) -> int:
         _output({"error": req.error})
         db.close()
         return 1
+    refused = _all_parts_refusal(db, args, row, req)
+    if refused:
+        _output(refused)
+        db.close()
+        return 1
     signal, evidence = req.signal, dict(req.evidence or {})
     note = args.note or "closed"
     actor = "cli:" + (_lane() if not _is_owner() else "owner")
@@ -2882,6 +3162,77 @@ def cmd_close(args) -> int:
     db.close()
     out["entry"] = _row_to_dict(updated)
     return _output(out) or 0
+
+
+# A model lane's close of a whole item (the owner's word on all of it)
+# closes every open part first (closure.settle's item branch). With two or
+# more open parts a vague "done" must not end them all: the lane names
+# --all-parts, or closes the part that is done. Each refusal is an event
+# (`refuse`, signal all_parts) the parts metrics count by lane.
+ALL_PARTS = "all_parts"
+
+
+def _part_title(r) -> str:
+    return brief_title(str(_field(r, "description") or "") or str(_field(r, "id") or ""), 80)
+
+
+def _all_parts_refusal(db, args, row, req: CloseRequest) -> dict | None:
+    """The answer for a model lane's close of an item with two or more open
+    parts that names neither --all-parts nor a part, else None."""
+    if req.how not in ("claim", "settle") or _is_owner() or getattr(args, "all_parts", False):
+        return None
+    if req.how == "settle" and req.signal not in ("user_stated", "user_rule"):
+        return None     # anything else a lane asks is refused on an item by settle
+    entry = _row_to_dict(row)
+    if not is_item(entry) or _cases.is_case_row(entry):
+        return None
+    open_parts = [r for r in _part_rows(db, row["id"]) if r["status"] in OPEN_STATUSES]
+    if len(open_parts) < 2:
+        return None
+    lane = _lane()
+    _closure_mod().record_event(db, row["id"], "refuse", signal=ALL_PARTS, actor=f"cli:{lane}",
+                                evidence={"open_parts": len(open_parts), "lane": lane})
+    db.commit()
+    titles = [_part_title(r) for r in open_parts]
+    return {"ok": False, "action": "refused", "error": (
+        f"This item has {len(open_parts)} open parts: " + "; ".join(titles[:8])
+        + ". Close the part that is done (close --id <part>), or pass --all-parts when the user "
+          "said all of it is done."),
+        "open_parts": [{"id": r["id"], "title": t} for r, t in zip(open_parts, titles)]}
+
+
+def _item_reopen(db, row) -> tuple[list[str], dict | None]:
+    """A reopen of a whole item that is no work case's ("Not done" on it):
+    (the parts to reopen with it, None), or ([], the answer) when its parts
+    were done one by one and the owner must say which is not done. The
+    parts its own close on his word closed (their close names the item:
+    `with_item`) reopen with it."""
+    entry = _row_to_dict(row)
+    if not is_item(entry) or _cases.is_case_row(entry) or row["status"] in OPEN_STATUSES:
+        return [], None
+    last = db.execute("SELECT seq, signal FROM ledger_events WHERE entry_id = ? AND kind = 'close' "
+                      "ORDER BY seq DESC LIMIT 1", (row["id"],)).fetchone()
+    closed = [r for r in _part_rows(db, row["id"]) if r["status"] not in OPEN_STATUSES]
+    if last is None or not closed:
+        return [], None
+    if str(last[1] or "") not in ROLLUP_SIGNALS:
+        batch = []
+        for r in closed:
+            e = db.execute("SELECT evidence FROM ledger_events WHERE entry_id = ? AND kind = 'close' "
+                           "ORDER BY seq DESC LIMIT 1", (r["id"],)).fetchone()
+            try:
+                ev = json.loads(e[0]) if e and e[0] else {}
+            except ValueError:
+                ev = {}
+            if isinstance(ev, dict) and ev.get("with_item") == row["id"]:
+                batch.append(r["id"])
+        return batch, None
+    order = sorted(closed, key=lambda r: str(r["closed_at"] or ""), reverse=True)
+    return [], {"ok": False, "action": "which_part", "error": (
+        "Its parts were done one at a time. Which one is not done? Reopen that part "
+        "(update --id <part> --status open); the item opens with it."),
+        "parts": [{"id": r["id"], "title": _part_title(r), "closed_at": r["closed_at"] or ""}
+                  for r in order]}
 
 
 def _claim_message(action: str, req: CloseRequest) -> str:
@@ -3285,7 +3636,7 @@ def cmd_list(args) -> int:
 
     if args.type:
         types = sorted({canonical_type(t) for t in args.type.split(",") if t.strip()})
-        where.append(f"type IN ({','.join('?' * len(types))})")
+        where.append(f"{SHOWN_TYPE_SQL} IN ({','.join('?' * len(types))})")
         params.extend(types)
 
     if args.stale:
@@ -3418,9 +3769,9 @@ def cmd_stats(args) -> int:
         src_params
     ).fetchall()
     by_type = db.execute(
-        f"SELECT type, COUNT(*) as n FROM ledger "
+        f"SELECT {SHOWN_TYPE_SQL} AS type, COUNT(*) as n FROM ledger "
         f"WHERE status NOT IN ('completed','closed'){src_sql} "
-        f"GROUP BY type ORDER BY n DESC",
+        f"GROUP BY 1 ORDER BY n DESC",
         src_params
     ).fetchall()
     stale_7 = db.execute(f"""
@@ -4272,7 +4623,10 @@ def row_as_of(row: dict, as_of: str) -> dict:
 
 
 def _records_dict_row(cursor, row) -> dict:
-    return {d[0]: row[i] for i, d in enumerate(cursor.description)}
+    out = {d[0]: row[i] for i, d in enumerate(cursor.description)}
+    if out.get("type") == ITEM and "metadata" in out:
+        out["type"] = shown_type(out)   # phase A: the type a promoted row had
+    return out
 
 
 def _records_chunks(seq):
@@ -4891,7 +5245,7 @@ def get_closed_entries_brief(db_path: Path | None = None,
         since_sql = " AND COALESCE(closed_at, updated_at) >= ?"
         params.append(since)
     rows = conn.execute(f"""
-        SELECT id, type, description, substr(COALESCE(notes, ''), 1, 400),
+        SELECT id, {SHOWN_TYPE_SQL}, description, substr(COALESCE(notes, ''), 1, 400),
                COALESCE(last_action, ''), COALESCE(conversation_id, ''),
                COALESCE(created_at, ''), COALESCE(closed_at, updated_at, ''),
                lower(COALESCE(from_email, ''))
@@ -4922,9 +5276,9 @@ def get_recently_closed(days: int = 7,
                last_action, conversation_id
         FROM ledger
         WHERE status IN ('completed', 'closed')
-          AND COALESCE(closed_at, updated_at) >= ?
+          AND COALESCE(closed_at, updated_at) >= ? AND NOT {MADE_ITEM_SQL}
         ORDER BY closed_at DESC
-    """, (cutoff,)).fetchall()
+    """.replace("{MADE_ITEM_SQL}", MADE_ITEM_SQL), (cutoff,)).fetchall()
     conn.close()
     return [{"id": r["id"], "description": brief_title(r["description"], 120),
              "closed_at": r["closed_at"], "note": brief_title(r["last_action"], 120),
@@ -5314,6 +5668,9 @@ def main():
                               "siblings that came later stay open")
     p_close.add_argument("--no-sweep", action="store_true",
                          help="Close this row only, not the detector rows on its thread")
+    p_close.add_argument("--all-parts", action="store_true",
+                         help="The user said the whole item is done: close every open part of it "
+                              "too (needed from a model lane when two or more parts are open)")
     p_close.add_argument("--actor", help=ACTOR_HELP)
     p_close.add_argument("--surface", help=SURFACE_HELP)
 

@@ -291,6 +291,22 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _tree(conn, *case_ids: str) -> None:
+    """The case's ledger rows follow the store (case_tree.mirror: its item
+    and its parts), once the owner's backfill turned that on. Called once
+    at the end of each write that changes a case's shape; it never fails
+    the write."""
+    try:
+        try:
+            import case_tree
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import case_tree
+        case_tree.mirror(conn, *case_ids)
+    except Exception as e:
+        print(f"cases: the case's rows were not mirrored: {type(e).__name__}: {str(e)[:160]}",
+              file=sys.stderr)
+
+
 def _json(text, default):
     try:
         val = json.loads(text) if text else default
@@ -920,6 +936,7 @@ def ensure_case(conn, kind: str, counterpart_name: str = "", counterpart_email: 
             conn.execute("UPDATE cases SET status = 'open', closed_at = NULL, updated_at = ? "
                          "WHERE id = ?", (_now(), r["id"]))
             _event(conn, r["id"], "reopen", actor=actor)
+            _tree(conn, r["id"])
             found = {"case": r["id"]}
     if found.get("case"):
         cid = found["case"]
@@ -995,6 +1012,7 @@ def link_row(conn, ledger_id: str, case_id: str, part_id: str = "", *, role: str
         conn.execute("UPDATE cases SET case_ledger_id = ?, updated_at = ? WHERE id = ?",
                      (ledger_id, _now(), case_id))
     _room_place(conn, case_id, ledger_id, actor=actor)
+    _tree(conn, case_id)
     return True
 
 
@@ -1219,6 +1237,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
         _sync_row_date(conn, existing, actor=actor)
         pull_date(conn, case_id, existing, actor=actor)
         stated_date(conn, case_id, actor=actor)
+        _tree(conn, case_id)
         return existing
     did = _id(k.prefixes[1], case_id, norm_part(name) or sender or link or now, now,
               os.urandom(4).hex())
@@ -1248,6 +1267,7 @@ def add_part(conn, case_id: str, name: str, due: str = "", method: str = "unknow
     _sync_row_date(conn, did, actor=actor)
     pull_date(conn, case_id, did, actor=actor)
     stated_date(conn, case_id, actor=actor)
+    _tree(conn, case_id)
     return did
 
 
@@ -1453,6 +1473,7 @@ def set_state(conn, part_id: str, state: str, evidence: str = "", actor: str = "
     done = _maybe_close_case(conn, d["case_id"], actor=actor)
     out["case_closed"] = done is not None
     out["closed"] += done or []
+    _tree(conn, d["case_id"])
     return out
 
 
@@ -1529,6 +1550,7 @@ def accept(conn, case_id: str, *, actor: str = "", quote: str = "", do_by: str =
     elif stated_date(conn, case_id, actor=actor):
         out["do_by"] = str(_col(conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone(),
                                 "do_by"))
+    _tree(conn, case_id)
     return out
 
 
@@ -1564,6 +1586,7 @@ def decline(conn, case_id: str, *, actor: str = "", quote: str = "") -> dict:
             if res.get("action") == "closed":
                 closed += res.get("ids") or []
     _event(conn, case_id, "decline", actor=actor, evidence={"quote": quote} if quote else "")
+    _tree(conn, case_id)
     return {"case": case_id, "decision": "declined", "closed": closed}
 
 
@@ -1655,6 +1678,7 @@ def merge(conn, from_id: str, into_id: str, *, actor: str = "") -> dict:
                  "updated_at = ? WHERE id = ?", (now, f"merged into {into_id}", now, from_id))
     _event(conn, into_id, "merge", actor=actor, evidence={"from": from_id})
     _event(conn, from_id, "merged", actor=actor, evidence={"into": into_id})
+    _tree(conn, from_id, into_id)   # the merged case lets go of its rows first
     return {"into": into_id, "from": from_id}
 
 
@@ -2327,6 +2351,7 @@ def ingest_record(conn, rec: dict, *, ledger_id: str = "", keep_level: str = "fu
             add_part(conn, cid, d["name"], d.get("due", ""), actor=actor)
         if new_case:
             out["question"] = out.get("question") or ask_decision(conn, cid)
+        _tree(conn, cid)
         return out
     did = add_part(conn, cid, found.get("part") or "", found.get("due", ""),
                    found.get("method", "unknown"), found.get("link", ""), ledger_id,

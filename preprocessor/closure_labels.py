@@ -1099,6 +1099,8 @@ def ledger_records(db: Path, since: float | None, ea_dir: Path) -> list[dict]:
         for e in entries.values():
             if str(e.get("status") or "") not in ("completed", "closed"):
                 continue
+            if _ledger.made_item(e) or _signal_of(e) in _ledger.ROLLUP_SIGNALS:
+                continue    # an item follows its parts: their closes are the labels
             at = e.get("closed_at") or e.get("updated_at")
             if not at or (cutoff and iso(at) < cutoff):
                 continue
@@ -1117,9 +1119,10 @@ def ledger_records(db: Path, since: float | None, ea_dir: Path) -> list[dict]:
         names = {"reopen": ("reopened", "open"), "reject": ("rejected", "open"),
                  "confirm": ("confirmed", "done")}
         for ev in evs:
-            if _closure.is_renewal(ev["kind"], ev["actor"]):
-                # A new message reopened the row (intake): a new ask, not
-                # the owner saying the close was wrong.
+            if _closure.is_renewal(ev["kind"], ev["actor"]) or ev["signal"] == _ledger.PART_REOPENED:
+                # A new message reopened the row (intake), or its part
+                # reopened an item (roll-up): not the owner saying the
+                # close was wrong.
                 continue
             e = entries.get(ev["entry_id"]) or {"id": ev["entry_id"]}
             kind, label = names[ev["kind"]]

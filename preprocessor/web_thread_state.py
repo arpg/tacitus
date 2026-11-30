@@ -210,10 +210,15 @@ def ledger_rows(ledger_ids: list, conversation_ids: list,
     found: dict[str, sqlite3.Row] = {}
     try:
         conn.row_factory = sqlite3.Row
+        # The type a promoted row had (ledger.shown_type), where the table
+        # keeps metadata (a scratch table may not).
+        has_meta = any(r[1] == "metadata" for r in conn.execute("PRAGMA table_info(ledger)"))
+        rtype = _ledger.SHOWN_TYPE_SQL if has_meta else "type"
         for col, values in (("id", ids), ("conversation_id", convs)):
             for i in range(0, len(values), CHUNK):
                 part = values[i:i + CHUNK]
-                for r in conn.execute(f"SELECT id, type, status, conversation_id, deadline, "
+                for r in conn.execute(f"SELECT id, {rtype} AS type, status, "
+                                      f"conversation_id, deadline, "
                                       f"last_action FROM ledger "
                                       f"WHERE {col} IN ({','.join('?' * len(part))})", part):
                     found[r["id"]] = r
