@@ -393,11 +393,29 @@ def test_the_cli_prints_counts_only(world, monkeypatch, capsys):
 
 # ── the shadow ───────────────────────────────────────────────────────
 
+def _old_rows(world):
+    """The open rows as the lanes read them before they moved onto
+    item_context: each with the older read of his word on its conversation
+    (ledger.owner_decisions) where it found one, else its own copy."""
+    rows = W.open_rows(world)
+    found = ledger.owner_decisions({r.get("conversation_id") for r in rows}, world)
+    for r in rows:
+        if found.get(r.get("conversation_id")):
+            r["owner_said"] = found[r["conversation_id"]]
+    return rows
+
+
 def _cands(world):
+    """Plan candidates that carry the word as a pack did before step 2 (the
+    shadow compares any pack with the live read)."""
     import remote_briefing as rb
-    b = {"open_obligations": ledger.with_owner_decisions(W.open_rows(world), world),
-         "owner_decisions": {}, "recently_closed": []}
-    return rb.candidates(b, today=W.TODAY)
+    b = {"open_obligations": _old_rows(world), "owner_decisions": {}, "recently_closed": []}
+    real = rb.item_context.attach_words
+    rb.item_context.attach_words = lambda items, **k: items
+    try:
+        return rb.candidates(b, today=W.TODAY)
+    finally:
+        rb.item_context.attach_words = real
 
 
 WORDS = ("panel", "budget", "tour", "room", "phone", "joining", "robin", "example", "conv-", "response-",
@@ -484,12 +502,14 @@ def test_a_morning_run_with_the_shadow_on_writes_its_log_and_a_failing_shadow_le
 
     def chat(messages, **kw):
         return json.loads(json.dumps(plan)), {"latency_ms": 1}
-    b = {"open_obligations": ledger.with_owner_decisions(W.open_rows(world), world), "recently_closed": []}
+    b = {"open_obligations": _old_rows(world), "recently_closed": []}
     kw = dict(run_id="cron-morning-briefing-1", now=W.NOW, chat=chat, audit=lambda *a, **k: {},
               drafter=lambda *a, **k: {"ok": True}, queue=lambda *a, **k: 0, keep_records=False)
     text, rec = rb.run("morning-briefing", b, **kw)
     log = priv / "item-context" / "shadow.jsonl"
-    assert len(log.read_text().splitlines()) == 3 and "item_context" not in rec
+    # The plan's pack reads his word live now: the shadow finds nothing
+    # to log for it, whatever copies the briefing file carried.
+    assert not log.exists() and "item_context" not in rec
 
     def boom(*a, **k):
         raise RuntimeError("the store is gone")

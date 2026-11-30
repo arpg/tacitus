@@ -185,11 +185,13 @@ def env(monkeypatch, tmp_path):
 
 def test_the_packet_carries_the_records_never_the_mail_and_names_its_days():
     row = make_row()
-    led = {"events": {"response-t1": [{"ts": "2026-11-19T08:00", "kind": "nudge", "note": "Asked."}]},
+    led = {"events": {"response-t1": [{"ts": "2026-11-19T08:00", "kind": "nudge", "note": "Asked."}],
+                      "task-t2": [{"seq": 1, "ts": "2026-04-02T10:00:00Z", "entry_id": "task-t2", "kind": "close",
+                                   "signal": "user_stated", "actor": "cli:chat", "note": "lent, per the owner",
+                                   "evidence": json.dumps({"quote": "Done, lent it."})}]},
            "by_conv": {"conv-1": [row, {"id": "task-t2", "type": "task", "status": "completed",
                                          "description": "Lend the rover last spring", "closed_at": "2026-04-02",
-                                         "metadata": json.dumps({"closed_by": {"signal": "user_stated",
-                                                                              "quote": "Done, lent it."}})}]}}
+                                         "conversation_id": "conv-1"}]}}
     p = D.build_packet("reply:response-t1", ITEM, row, level="full", now=NOW, zone=ZONE, ledger=led,
                        briefing={}, project={"id": "p1", "name": "Field robots", "summary": "The rover fleet.",
                                              "next": ""}, rules="Keep replies short.", allowed=["draft_reply"])
@@ -197,7 +199,7 @@ def test_the_packet_carries_the_records_never_the_mail_and_names_its_days():
     assert QUOTE not in text  # a quote from mail never goes
     assert "Robin Vale asked to borrow the rover" in text  # the record's gist does
     assert p["row"]["deadline"] == "2026-12-04 (Friday, December 4)"
-    assert p["same_thread"][0]["closed_by_owner"]["said"] == "Done, lent it."
+    assert p["same_thread"][0]["closed_by_owner"]["quote"] == "Done, lent it."
     assert p["project"] == {"name": "Field robots", "summary": "The rover fleet."}
     assert p["steps_you_may_choose"] == ["draft_reply"] and p["owner_rules"] == "Keep replies short."
     # nothing tied to the moment: the briefing is stored and read days later

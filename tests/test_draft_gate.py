@@ -174,8 +174,10 @@ def priv(tmp_path, monkeypatch):
     return d
 
 
+# His word as the briefing file carries it (item_context.carried): his own
+# words, read live by the preprocessor.
 SAID = [{"row": "task-pilot", "at": "2026-11-14", "signal": "user_stated",
-         "said": "Not joining. No response.", "no_reply": True}]
+         "said": "Not joining. No response.", "no_reply": True, "provenance": "owner"}]
 
 
 def _brief():

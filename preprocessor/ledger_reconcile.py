@@ -436,7 +436,7 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
                 "who": row.get("from_name") or row.get("from_email") or "",
                 "opened": (row.get("date_identified") or "")[:10],
                 "due": row.get("deadline") or "", "last_action": (row.get("last_action") or "")[:300],
-                "notes": (row.get("notes") or "")[:NOTES_CHARS]}
+                "notes": _ledger._item_context().own_notes(row.get("notes"))[:NOTES_CHARS]}
         if row.get("id") in kept:
             item.update(kept=True, last_action="", notes="")
             conv = (row.get("conversation_id") or "").strip()
@@ -453,7 +453,7 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
         if row.get("owner_said"):
             # His word when he closed a row of this thread: a follow-up
             # that asks the same again is not new work on its own.
-            item["owner_said"] = _ledger.owner_said_line(row["owner_said"])
+            item["owner_said"] = _ledger._item_context().word_line(row["owner_said"])
         conv = (row.get("conversation_id") or "").strip() or _prev_thread(row)
         if conv:
             brief = row.get("thread_brief") if isinstance(row.get("thread_brief"), dict) else None
@@ -495,7 +495,7 @@ For every row, by its ref, answer:
 - verdict: "done" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); "duplicate" when another row in this group (give `of`) carries the same work; "lapsed" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else "open". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.
 - thread: for a row with candidate threads, the T ref that is the row's own thread, or "" when none is. A thread that merely mentions the topic is not the row's thread.
 - A submission, document, or form is completed by delivering the work, never by an acknowledgement or promise in email. A row with closes_on=submission needs submission evidence or the owner's explicit completion statement. Keep it open while it is only drafted or promised.
-- owner_said, when a row has it, is what the user already decided on its thread, in his words. Never write a note that goes against it.
+- owner_said, when a row has it, is what the user already decided on its thread: his words in quotes, else what he did. Never write a note that goes against it.
 - note: one sentence, at most {note_chars} characters, on what the mail shows that the row's last_action does not: a reply arrived, the date moved, the thing was sent, who now owns it. Empty when nothing new happened, when the last_action already says it, or when the thread is kept (counts only); never write "nothing new" or that content is not visible. Plain words, no em-dash, no advice.
 - why: one short sentence for a done, duplicate or lapsed verdict, naming the message (date and who) that shows it.
 

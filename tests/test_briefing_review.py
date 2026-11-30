@@ -197,13 +197,14 @@ def _briefing():
     }
 
 
-# The owner's word on a thread (ledger.owner_decisions), as the siblings
-# carry it on a candidate: the pilot's is also a closed row's quote on the
-# thread; the panel's comes only from his word, carried on its row.
+# The owner's word on a thread (item_context.owner_word, read live by the
+# plan), as the siblings carry it on a candidate: the pilot's is also a
+# closed row's quote on the thread; the panel's comes only from his word,
+# carried on its row. Both are his own words (provenance `owner`).
 OWNER_NO = [{"row": "row-pilot", "at": "2026-10-09", "signal": "user_stated",
-             "said": "Not joining. No reply.", "no_reply": True}]
+             "said": "Not joining. No reply.", "no_reply": True, "provenance": "owner"}]
 PANEL_SAID = [{"row": "row-panel-old", "at": "2026-10-01", "signal": "user_stated",
-               "said": "One panel a term, and only in spring.", "no_reply": False}]
+               "said": "One panel a term, and only in spring.", "no_reply": False, "provenance": "owner"}]
 
 
 def _cand(kind, rid, **kw):

@@ -2261,7 +2261,11 @@ def cmd_reply_queue(args) -> int:
         zone = None   # the system's zone
     first = reply_ladder()["draft"]
     min_age = first if args.min_age is None else args.min_age
-    queue = reply_backlog(with_owner_decisions(get_open_entries()), draft_convs=None, zone=zone,
+    # The owner's word on each row's item, live and in the carried shape
+    # (his own words only): the bot's Replies card, the Draft turn and a
+    # chat turn's scan block read it from here.
+    rows = _item_context().attach_words(get_open_entries(), lane="reply_queue", compact=True)
+    queue = reply_backlog(rows, draft_convs=None, zone=zone,
                           cap=REPLY_BACKLOG_CAP, min_days=min(min_age, first))
     owed = queue[0]["total"] if queue else 0
     entries = [e for e in queue if e["age_days"] >= min_age]
@@ -3650,11 +3654,10 @@ def records(ids, convs, *, conn=None, as_of: str = "", naming: bool = True,
 
 # ── the owner's word on a thread ──────────────────────────────────────
 # A row the owner closed in his own words, or by his click, is his
-# decision on that thread. A later message in the same conversation makes
-# a new row (a second detector, a renewal), and that row must carry the
-# decision: no lane may draft against it. owner_decisions() reads it from
-# the close events, so it reaches every row of the conversation, new or
-# old, whenever it was made.
+# decision on that thread. Every lane reads it through the one definition,
+# item_context.owner_word (attach_words, word_line). owner_decisions()
+# below is the older read, kept only for the copy a new row still gets
+# (carry_owner_decisions) until the copies stop; no lane reads the copy.
 
 # The close signals that carry the owner's own word: what he said in chat,
 # his click (Handled, No reply needed), a standing rule he wrote.
@@ -3791,17 +3794,22 @@ def _conversation_of(entry: dict) -> str:
     return str(entry.get("conversation_id") or brief.get("conversation_id") or "")
 
 
+def _item_context():
+    try:
+        import item_context
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import item_context
+    return item_context
+
+
 def with_owner_decisions(rows: list[dict], db_path: Path | None = None) -> list[dict]:
-    """The rows, each with `owner_said` (owner_decisions of its
-    conversation) where it has one. A row's own close counts: a row that
-    reopened on a new message still carries what he said when it closed.
-    Changes the dicts in place and returns the list."""
-    found = owner_decisions({_conversation_of(r) for r in rows or [] if isinstance(r, dict)},
-                            db_path)
-    for r in rows or []:
-        if isinstance(r, dict) and found.get(_conversation_of(r)):
-            r["owner_said"] = found[_conversation_of(r)]
-    return rows
+    """The rows, each with `owner_said`: the owner's word on its item, read
+    live through the one definition (item_context.attach_words: a reopen
+    ends it, his own words are told from code's and the assistant's). The
+    key goes from a row he has no word on, so its copy is never read.
+    Changes the dicts in place and returns the list. Kept for callers
+    outside the repository; the lanes call item_context themselves."""
+    return _item_context().attach_words(rows, lane="ledger", db_path=db_path)
 
 
 def owner_said_line(decisions) -> str:

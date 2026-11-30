@@ -294,10 +294,9 @@ def read_row(ref: str, *, conn=None) -> dict | None:
         return None
     out = {k: v for k, v in dict(row).items() if k != "metadata" and v is not None}
     out.update(_meta(row))
-    try:
-        _mod("ledger").with_owner_decisions([out])
-    except Exception:
-        pass
+    # The owner's word on the item, live (item_context): the row's copy in
+    # its metadata is never read.
+    _mod("item_context").attach_words([out], lane="deeper")
     return out
 
 
@@ -323,7 +322,7 @@ def candidate(row: dict | None, item: dict | None) -> dict:
     return {"title": brief.get("subject") or row.get("description") or (item or {}).get("title") or "",
             "ask": brief.get("ask") or "", "state": brief.get("state") or "",
             "scheduling": brief.get("scheduling") or "none", "brief": brief or None,
-            "owner_said": row.get("owner_said") or _meta(row).get("owner_said") or [],
+            "owner_said": row.get("owner_said") or [],
             "kind": (item or {}).get("kind") or "", "response_mode": brief.get("response_mode"),
             "keep_level": (item or {}).get("kept") or ""}
 
@@ -486,16 +485,22 @@ def build_packet(ref: str, item: dict, row: dict | None, *, level: str, now: flo
         if row.get(k):
             facts[k] = _with_words(row[k])
     for k, cap in (("last_action", 240), ("notes", 400 if not shed else 200)):
-        if row.get(k):
-            facts[k] = _one(row[k], cap)
+        # The row's own notes: the copy of his word carry_owner_decisions
+        # put first in them is not read (his word is `owner_said`, live).
+        text = _mod("item_context").own_notes(row.get(k)) if k == "notes" else row.get(k)
+        if text:
+            facts[k] = _one(text, cap)
     if row.get("from_name") or row.get("from_email"):
         facts["from"] = _one(row.get("from_name") or row.get("from_email"), 80)
     out["row"] = facts
     brief = _brief(row)
-    said = row.get("owner_said") or _meta(row).get("owner_said")
+    said = row.get("owner_said")
     if said:
         try:
-            line = _mod("ledger").owner_said_line(said)
+            ic = _mod("item_context")
+            # The packet may go to the hosted fallback: the assistant's note
+            # on a decision it described goes only where the level lets it.
+            line = ic.word_line(said, notes=ic.word_notes(said, level, "hosted", "deeper"))
         except Exception:
             line = ""
         if line:
@@ -514,6 +519,7 @@ def build_packet(ref: str, item: dict, row: dict | None, *, level: str, now: flo
         out["thread"] = view
     conv = row.get("conversation_id") or brief.get("conversation_id") or ""
     sibs = [r for r in (led.get("by_conv", {}).get(conv) or []) if r.get("id") != lid] if conv else []
+    words = br.thread_words(led.get("by_conv", {}).get(conv) or [], led.get("events", {})) if sibs else {}
     if sibs:
         view = []
         for r in sorted(sibs, key=lambda r: (str(r.get("status")) in CLOSED, r.get("closed_at") or ""),
@@ -522,10 +528,10 @@ def build_packet(ref: str, item: dict, row: dict | None, *, level: str, now: flo
                  "description": _one(r.get("description"), 160)}
             if r.get("closed_at"):
                 s["closed_at"] = _with_words(r["closed_at"])
-            uc = br.user_close(r, led.get("events", {}).get(r.get("id")) or [])
+            uc = br.owner_close(words.get(r.get("id")), led.get("events", {}).get(r.get("id")) or [],
+                                quote_cap=200, note_cap=200 if br._open(level) else 0)
             if uc:
-                s["closed_by_owner"] = {"at": _with_words(uc["at"][:16]),
-                                        "said": _one(uc["quote"] or uc["note"], 200)}
+                s["closed_by_owner"] = dict(uc, at=_with_words(uc["at"]))
             view.append(s)
         out["same_thread"] = view
     if project:
@@ -1227,8 +1233,8 @@ def write_one(row: dict, *, now: float, level: str | None = None, order: list[st
 def _open_rows() -> list[dict]:
     """The open rows as Home reads them (ledger.get_open_entries, with the
     owner's word on each thread), read-only."""
-    lg = _mod("ledger")
-    return lg.with_owner_decisions(lg.get_open_entries())
+    rows = _mod("ledger").get_open_entries()
+    return _mod("item_context").attach_words(rows, lane="deeper")
 
 
 def stale_rows(rows: list[dict], versions: dict, *, prefer=()) -> list[dict]:
@@ -1870,10 +1876,7 @@ def prepare(ref: str, item: dict, row: dict | None, *, now: float, zone: ZoneInf
     "prompt", "due", "cand"}. The live sources where a part is not given."""
     level = level if level is not None else _level(item, row)
     if row and row.get("owner_said") is None:
-        try:
-            _mod("ledger").with_owner_decisions([row])
-        except Exception:
-            pass
+        _mod("item_context").attach_words([row], lane="deeper")
     allowed = allowed_kinds(item, row, level)
     if ledger is None and row:
         try:
