@@ -1251,12 +1251,14 @@ def candidate(e: dict) -> dict:
     (post_line), its date the case's nearest open due date; it has no row
     and no thread of its own, so nothing marks, drafts or closes through
     it. A letter is kind `letter` (its entry under `letter`); any other
-    kind is kind `case` (its entry under `work`)."""
+    kind is kind `case` (its entry under `work`). The owner's word on it
+    (his decision on the case, his words on its threads) is read live
+    over the case's key by the lane that packs it (item_context)."""
     w = words(e.get("case_kind") or "letter")
     base = {"case": e.get("case") or "", "title": e.get("name") or w.kept, "who": "", "from": "",
             "ledger_id": "", "conversation_id": "", "message_id": "", "summary": e.get("line") or "",
             "due": e.get("next_due") or "", "tags": [], "ask": "", "type": "",
-            "keep_level": e.get("keep_level") or "full", "owner_said": [],
+            "keep_level": e.get("keep_level") or "full",
             "received": "", "subject": ""}
     if w.kind == "letter":
         return {"kind": "letter", "letter": e, **base, "letter_rows": list(e.get("ledger_ids") or [])}

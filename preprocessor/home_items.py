@@ -416,9 +416,29 @@ def _picks(f: Found) -> list[str]:
         return []
 
 
+def _ic():
+    try:
+        from . import item_context as mod
+    except ImportError:
+        import item_context as mod
+    return mod
+
+
 def _owner_said(f: Found) -> dict:
+    """The owner's newest word on the item (read live, item_context): his
+    own words in `said`, or none when he decided by a click or a rule."""
     said = (f.reply or {}).get("owner_said") or (f.row or {}).get("owner_said") or []
-    return next((d for d in said if isinstance(d, dict) and d.get("said")), {})
+    return next((d for d in said if isinstance(d, dict)), {})
+
+
+def _said_line(said: dict) -> str:
+    """His word as the quick briefing says it to him: his own words in
+    quotes, else what he did ("On Nov 14 you marked this as needing no
+    reply.")."""
+    words = _ic().his_words(said)
+    if words:
+        return f'You said earlier: "{_plain(words, SAID_MAX)}"'
+    return f"{_ic().when(said)} you {_ic().describe(said, you=True)}."
 
 
 def _open_row(f: Found) -> bool:
@@ -580,7 +600,7 @@ def _standing(f: Found, src) -> list[str]:
         out.append("You asked them something and wait for their answer.")
     said = _owner_said(f)
     if said:
-        out.append(f'You said earlier: "{_plain(said.get("said"), SAID_MAX)}"')
+        out.append(_said_line(said))
     outcome = queued.get("outcome")
     note = _plain(queued.get("note"), SAID_MAX)
     if outcome == "drafted":

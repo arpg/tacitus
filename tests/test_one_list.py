@@ -988,7 +988,8 @@ def _kept(level: str) -> H.Sources:
     owner's earlier word on it and a question's picks made up."""
     src = one_list(cases=[])
     src.replies[0].update(keep_level=level, since="2026-11-23T15:00:00Z",
-                          owner_said=[{"said": "Tell them March is fine", "at": "2026-11-21T10:00:00Z"}])
+                          owner_said=[{"said": "Tell them March is fine", "at": "2026-11-21T10:00:00Z",
+                                       "provenance": "owner"}])
     return src
 
 

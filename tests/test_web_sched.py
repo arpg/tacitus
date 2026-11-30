@@ -162,7 +162,7 @@ def test_shadow_mode_keeps_the_primary_scheduling_channel(tmp_path):
 
 BOT_FNS = (
     "_sched_seen", "_sched_mark_seen", "_sched_save_seen", "_untrusted_field",
-    "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
+    "_sched_owner_word", "_sched_word_note", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
     "_turn_lane", "_core_room_names", "_core_channel", "_owner_dm_channels",
     "_owner_destination", "_thread_channel", "_web_thread_channel", "_delivery_channel",
     "_staged_route", "_owner_card_channel", "_post_dm_breadcrumb", "_deliver_confirmation",

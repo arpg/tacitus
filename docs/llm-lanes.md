@@ -806,11 +806,14 @@ line; it never falls back to a Claude run.
   local briefings as they are.
 - **The owner's decisions are not the model's** (`preprocessor/draft_gate.py`).
   A close of a row in the owner's words, or by his click (No reply
-  needed on a Send card or a reply), is his decision on that conversation (`ledger.owner_decisions`,
-  read from the close events). Every later row on the conversation
-  carries it as `owner_said`: the ledger's add paths write it into the
-  row's notes, and the briefing, the reply queue, the Replies card, the
-  Draft turn, the inbox scan block and the nightly reconcile read it.
+  needed on a Send card or a reply), is his decision on that conversation (`item_context.owner_word`,
+  read live from the close events; a reopen by hand ends it, a no-reply
+  word has no day limit). Every lane reads it there as `owner_said`, never
+  a row's copy: the briefing, the reply queue, the Replies card, the
+  Draft turn, the inbox scan block, the pre-send review, the deeper
+  briefing, the hand-off, the scheduling lanes and the nightly reconcile.
+  Only his own words are shown as his; a click or a rule reads as what
+  he did.
   No scheduled lane drafts against it. A follow-up on a thread he said
   gets no reply is never a draft or a to-do: it is one quiet question,
   asked once under the item's title ("They asked again. On Nov 14 you
@@ -1025,7 +1028,8 @@ applies what it may change.
   (`ledger_events`: its closes, reopens, proposals and their answers,
   holds and placements, never the field changes every write records),
   the other rows on its conversation, closed ones too,
-  with the owner's own words from their close, the rows whose history
+  with the owner's own words from their close (or what he did, in code's
+  words, when he closed it by a click or a rule), the rows whose history
   names it (a duplicate folded into it), the owner's word on the thread
   (`owner_said`, the draft gate's own record) where no closed row
   already quotes it, the thread brief (the remote model's records, never
@@ -1043,10 +1047,12 @@ applies what it may change.
   first (evidence, bodies, notes, history, gists), then items are cut
   from the end, and the post says how many were not checked.
 - **Code first.** Before any model, and whatever it answers: a reply on
-  a conversation the owner closed in their own words in the last 45
-  days is held (a check of its own, beside the draft gate's
-  `owner_said` rule, which turns such a reply into a decision before it
-  is written: either one stops a draft); an item whose row is closed or snoozed leaves the post
+  a conversation where the owner's word stands is held, by the one
+  definition (`item_context.owner_word`): a no-reply word at any age,
+  any other word on a row still closed until mail comes after it, and a
+  word he reopened never (beside the draft gate's `owner_said` rule,
+  which turns such a reply into a decision before it is written: either
+  one stops a draft); an item whose row is closed or snoozed leaves the post
   (the weekly audit keeps snoozed rows); a row shown twice stays in its
   first section; audit text inside a line ("Evidence: ...; still open?")
   is cut from every line on every render.

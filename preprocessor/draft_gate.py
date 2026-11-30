@@ -6,11 +6,12 @@ the remote briefing's plan and its reply queue, and the Claude morning
 sweep. Whatever a model picked, code holds these rules there:
 
   1. The owner already decided the thread: a close of one of its rows in
-     his words, or by his click (ledger.owner_decisions). When his words
-     say no reply goes out, a follow-up gets no draft and one quiet
-     question under the item's title: "They asked again. On Nov 14 you
-     said no reply. Still no reply?". The Replies card's No reply needed
-     is that answer.
+     his words, by his click or under his rule (item_context.owner_word,
+     read live: a word he reopened is gone, a no-reply word has no day
+     limit). When it says no reply goes out, a follow-up gets no draft
+     and one quiet question under the item's title: "They asked again.
+     On Nov 14 you said no reply. Still no reply?". The Replies card's No
+     reply needed is that answer.
   2. The ask is his own choice: yes or no, join or not, one option or
      another (the thread record's `decide` state, or the ask's words). It
      becomes a decision with answer buttons; the draft comes after his
@@ -76,6 +77,7 @@ CASE_LINE = "This is work to deliver. I do not write a reply to it. The delivery
 CASE_REFUSAL = ("this row is work to deliver: no scheduled run drafts an email reply to it. "
                 "The owner decides on the work; a reply goes out only when he asks for one")
 CRON_PREFIX = "cron-"
+PROACTIVE_PREFIX = "proactive-"
 
 # The ask is his choice. The record writes the ask about him in the third
 # person ("Decide whether to join...", "Reply with a 'Yes' or 'No'...").
@@ -135,6 +137,21 @@ def autonomous_run(run_id: str) -> bool:
     """A scheduled lane's run (run-agent.sh labels it `cron-<agent>-<ts>`):
     no owner asked for its drafts in that turn."""
     return str(run_id or "").startswith(CRON_PREFIX)
+
+
+def proactive_run(run_id: str) -> bool:
+    """A turn of the proactive scheduler (the bot labels it
+    `proactive-<id>`): it runs on its own, on a scheduling request no one
+    typed. Rule 1 holds for it at the last step (cron_refusal); its
+    meeting replies are the scheduling rules' to judge, so the other
+    rules do not."""
+    return str(run_id or "").startswith(PROACTIVE_PREFIX)
+
+
+def gated_run(run_id: str) -> bool:
+    """A run cron_refusal may refuse: a scheduled lane's or the proactive
+    scheduler's (no owner typed its request)."""
+    return autonomous_run(run_id) or proactive_run(run_id)
 
 
 def _meeting(scheduling: str, state: str) -> bool:
@@ -233,6 +250,33 @@ def no_reply_said(owner_said) -> dict | None:
     return next((d for d in owner_said or () if isinstance(d, dict) and d.get("no_reply")), None)
 
 
+def quiet_line(said: dict) -> str:
+    """The one quiet question on a thread the owner said gets no reply:
+    "They asked again. On Nov 14 you said no reply. Still no reply?"."""
+    when = _day((said or {}).get("at") or (said or {}).get("ts"))
+    return f"They asked again. {'On ' + when + ' you' if when else 'Earlier you'} said no reply. Still no reply?"
+
+
+def _ic():
+    try:
+        import item_context
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import item_context
+    return item_context
+
+
+def no_reply_refusal(said: dict) -> str:
+    """The refusal for a reply on a thread the owner said gets none: his
+    words when they are his, else what he did, never code's words as his."""
+    ic = _ic()
+    when = _day(said.get("at") or said.get("ts"))
+    words = ic.his_words(said)
+    if words:
+        return (f"the owner said no reply on this thread{' on ' + when if when else ''} "
+                f"(\"{_clip(words, 100)}\")")
+    return f"the owner {ic.describe(said)}{' on ' + when if when else ''}: no reply goes out"
+
+
 def _clip(text, cap: int) -> str:
     t = " ".join(str(text or "").split()).replace("—", ", ").replace("*", "").replace("`", "")
     if len(t) <= cap:
@@ -268,10 +312,8 @@ def check(item: dict, says: str = "", *, own=()) -> dict | None:
         brief = {"messages": item["thread"]}
     said = no_reply_said(item.get("owner_said"))
     if said:
-        when = _day(said.get("at"))
         return {"rule": "no_reply", "why": "you said no reply earlier", "choices": [],
-                "line": f"They asked again. {'On ' + when + ' you' if when else 'Earlier you'} "
-                        "said no reply. Still no reply?"}
+                "line": quiet_line(said)}
     question = f"They ask: {_clip(ask, 140)}" if ask else f"Your answer on {title}"
     if item.get("keep_level") == "local":
         # Rule 5: no scheduled run drafts on a thread kept on the machine.
@@ -306,8 +348,10 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
     records in the keep check (keep_gate.levels). `local_writer` says the
     body is the local writer's (the remote briefing sets
     keep_gate.LOCAL_WRITER_ENV for its own create-reply; read from the
-    environment when not given). A chat turn's run is never refused here."""
-    if not autonomous_run(run_id):
+    environment when not given). A chat turn's run is never refused here;
+    a proactive scheduler's run (proactive_run) only by rule 1."""
+    proactive = proactive_run(run_id)
+    if not autonomous_run(run_id) and not proactive:
         return ""
     if decisions is None or rows is None:
         try:
@@ -324,12 +368,20 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
                 if row:
                     rows.append(row)
         if decisions is None:
-            convs = {conversation_id} | {_ledger._conversation_of(r) for r in rows}
+            # The owner's word on the thread and on each row's item, live
+            # (item_context): never a row's copy, so a word he reopened
+            # holds nothing.
+            things = [conversation_id] if conversation_id else []
+            things += [r for r in rows if isinstance(r, dict)]
             try:
-                found = _ledger.owner_decisions(convs)
+                found = _ic().words_for(things, lane="draft_gate")
             except Exception:
-                found = {}
-            decisions = [d for c in convs for d in found.get(c) or []]
+                found = [[d for d in r.get("owner_said") or [] if isinstance(d, dict)]
+                         for r in rows if isinstance(r, dict)]
+            decisions = [d for got in found for d in got]
+    said = no_reply_said(decisions)
+    if proactive:
+        return no_reply_refusal(said) if said else ""
     if any(letters.is_letter_request(r) for r in rows or ()):
         return LETTER_REFUSAL
     if any(cases.is_case_request(r) for r in rows or ()):
@@ -339,11 +391,8 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
         return LETTER_REFUSAL if thread == "letter" else CASE_REFUSAL
     if any(mail_completion.non_email_work(r) for r in rows or ()):
         return "this request requires completing and delivering work, not an email reply"
-    said = no_reply_said(list(decisions or []) + [d for r in rows or () for d in r.get("owner_said") or []])
     if said:
-        when = _day(said.get("at"))
-        return (f"the owner said no reply on this thread{' on ' + when if when else ''} "
-                f"(\"{_clip(said.get('said'), 100)}\")")
+        return no_reply_refusal(said)
     # Rule 5 (keep_gate, failing closed): no scheduled lane drafts on a
     # thread kept on the machine; on a `facts` thread only the local
     # writer's body goes, never a hosted model's.

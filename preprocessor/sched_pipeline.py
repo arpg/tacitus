@@ -887,6 +887,14 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
     step("read", messages=len(messages))
     rec["conversation_id"] = conversation_id
     rec["target"] = reply_target(messages, user["email"])
+    # The owner's earlier word on the thread (item_context, read live). A
+    # turn no one typed (the proactive scheduler) drafts nothing against
+    # a no-reply word: the question is his. His own request in this turn
+    # is his newer word.
+    held = owner_word_need(conversation_id, run_id) if live and not as_of else ""
+    if held:
+        rec["owner_word"] = "no_reply"
+        return _need(rec, held, t0, record)
 
     # 2. intent
     try:
@@ -987,6 +995,23 @@ def run(request: str, *, conversation_id: str = "", run_id: str = "", today: dat
         obs, _cmd = _sa.live_write("create-reply", args, job or {"run_id": run_id})
         rec["write"] = obs
     return _finish(rec, t0, record)
+
+
+def owner_word_need(conversation_id: str, run_id: str) -> str:
+    """The quiet question when the owner said no reply goes out on this
+    thread and no one typed this turn's request (draft_gate.gated_run:
+    the proactive scheduler or a scheduled lane), else ''. '' too when his
+    word cannot be read: the draft gate holds it at create-reply."""
+    try:
+        import draft_gate
+        if not conversation_id or not draft_gate.gated_run(run_id):
+            return ""
+        import item_context
+        said = draft_gate.no_reply_said(
+            item_context.words_by_conv([conversation_id], lane="scheduling").get(conversation_id))
+        return draft_gate.quiet_line(said) if said else ""
+    except Exception:
+        return ""
 
 
 def _need(rec: dict, need: str, t0: float, record: bool) -> dict:

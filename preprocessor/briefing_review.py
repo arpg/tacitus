@@ -101,10 +101,6 @@ MOVES = {"morning-briefing": ("top", "flex", "needs"),
 # one map (briefing_sections.py).
 SECTION_NAMES = briefing_sections.words("review")
 SECTION_RANK = briefing_sections.REVIEW_RANK
-# The owner's own act on a row: a close with one of these is their decision.
-USER_CLOSE_SIGNALS = ("user_stated", "user_handled", "user_dashboard", "user_rule")
-# How far back the owner's own close of a thread holds a new draft on it.
-USER_CLOSE_DAYS = 45
 CLOSED = ("completed", "closed")
 
 # Size bounds. The prompt stays under PROMPT_MAX_CHARS (about 4 characters
@@ -473,22 +469,46 @@ def _quote(ev: dict) -> str:
     return str(e.get("quote") or "") if isinstance(e, dict) else ""
 
 
-def user_close(row: dict, events: list[dict]) -> dict | None:
-    """The owner's own close of `row` ({"at", "signal", "quote", "note"}),
-    or None: a close event with a user signal, else a closed row whose
-    record says the owner closed it."""
-    for e in reversed(events or []):
-        if e.get("kind") == "close" and e.get("signal") in USER_CLOSE_SIGNALS:
-            return {"at": e.get("ts") or "", "signal": e.get("signal"), "quote": _quote(e),
-                    "note": e.get("note") or ""}
-    if (row.get("status") or "") in CLOSED:
-        by = _meta(row).get("closed_by")
-        sig = (by.get("signal") if isinstance(by, dict) else by) or ""
-        if sig in USER_CLOSE_SIGNALS:
-            return {"at": row.get("closed_at") or "", "signal": sig,
-                    "quote": (by.get("quote") if isinstance(by, dict) else "") or "",
-                    "note": row.get("last_action") or ""}
-    return None
+def _ic():
+    try:
+        from . import item_context as mod
+    except ImportError:
+        import item_context as mod
+    return mod
+
+
+def thread_words(rows: list[dict], events: dict) -> dict:
+    """{row id: the owner's standing word on that row} over one thread's
+    rows (item_context.standing: the one definition, so a word he
+    reopened is gone)."""
+    try:
+        return _ic().standing(rows, events)
+    except Exception:
+        return {}
+
+
+def owner_close(d: dict | None, events: list[dict], *, quote_cap: int, note_cap: int) -> dict | None:
+    """How a row's close by the owner reads in a packet: {"at", "quote"
+    (his words) or "decision" (what he did, in code's words), and "note",
+    the close's note when it is the assistant's}. Code's words for his
+    click are never given as a note or as his. None without a word."""
+    if not d:
+        return None
+    ic = _ic()
+    out = {"at": str(d.get("ts") or "")[:16]}
+    said = ic.his_words(d)
+    if said:
+        out["quote"] = _one(said, quote_cap)
+    else:
+        out["decision"] = ic.describe(d)
+    e = next((x for x in reversed(events or []) if x.get("kind") == "close"
+              and str(x.get("ts") or "") == str(d.get("ts") or "")), None)
+    note = str((e or {}).get("note") or "") if d.get("signal") not in ic.CLICK_SIGNALS else ""
+    if not note and d.get("provenance") == "assistant":
+        note = str(d.get("text") or "")
+    if note and note_cap and d.get("provenance") != "code":
+        out["note"] = _one(note, note_cap)
+    return out
 
 
 # ── keep levels ───────────────────────────────────────────────────────
@@ -515,7 +535,12 @@ def _event_view(e: dict, cap: dict) -> dict:
     if e.get("note") and cap.get("event_note"):
         out["note"] = _one(e["note"], cap["event_note"])
     q = _quote(e)
-    if q:
+    if q and _ic().TAP_WORDS.match(" ".join(q.split())):
+        # Code's fixed words for his tap (item_context.TAP_WORDS): what he
+        # did, never a quote of his.
+        out["decision"] = _ic().describe({"signal": e.get("signal") or "", "text": q,
+                                          "provenance": "code", "no_reply": False})
+    elif q:
         out["quote"] = _one(q, CAP["quote"])
     return out
 
@@ -547,20 +572,22 @@ def _placement_view(placed: dict | None, names: dict | None = None) -> dict:
     return out
 
 
-def _owner_said_view(it: dict, rec: dict) -> str:
-    """The owner's earlier word on the thread (ledger.owner_said_line), when
-    the record does not already quote it."""
+def _owner_said_view(it: dict, rec: dict, level: str = "full") -> str:
+    """The owner's word on the item (item_context.word_line: his words, or
+    what he did), when the record does not already show it on a row of the
+    thread. The assistant's note on a decision it described goes only where
+    the item's level lets a hosted reader have it."""
     said = it.get("owner_said") or []
     if not said:
         return ""
     try:
-        import ledger as _ledger
-        line = _ledger.owner_said_line(said)
+        ic = _ic()
+        line = ic.word_line(said, notes=ic.word_notes(said, level, "hosted", "review"))
     except Exception:
         return ""
-    shown = json.dumps(rec.get("same_thread") or [], ensure_ascii=False)
-    quotes = [str(d.get("said") or "") for d in said if d.get("said")]
-    if quotes and all(_one(q, CAP["quote"]) in shown for q in quotes):
+    shown = {s.get("id") for s in rec.get("same_thread") or [] if s.get("closed_by_owner")}
+    newest = next((d for d in said if isinstance(d, dict)), {})
+    if newest.get("row") and newest.get("row") in shown:
         return ""
     return _one(line, 300)
 
@@ -596,7 +623,7 @@ def item_record(it: dict, ledger: dict, *, level: str, projects: list[str], draf
             out[key] = it[key]
     if not lid:
         out["row"] = None
-        said = _owner_said_view(it, out)
+        said = _owner_said_view(it, out, level)
         if said:
             out["owner_said"] = said
         if draft:
@@ -611,16 +638,20 @@ def item_record(it: dict, ledger: dict, *, level: str, projects: list[str], draf
     if not _open(level):
         out["row"] = facts
         out["withheld"] = "kept mail: only the line and the row's dates are shown"
-        # His own words, said in chat, are no mail: they go at every level.
-        said = _owner_said_view(it, out)
+        # His own words, said in chat, are no mail, and code's words for
+        # his click carry none: they go at every level.
+        said = _owner_said_view(it, out, level)
         if said:
             out["owner_said"] = said
         return out
     facts["description"] = _one(row.get("description"), cap["description"])
     if row.get("last_action") and cap.get("last_action"):
         facts["last_action"] = _one(row["last_action"], cap["last_action"])
-    if row.get("notes") and cap.get("notes"):
-        facts["notes"] = _one(row["notes"], cap["notes"])
+    # The row's own notes: the copy of his word carry_owner_decisions put
+    # first in them is not read (his word is `owner_said`, live).
+    notes = _ic().own_notes(row.get("notes"))
+    if notes and cap.get("notes"):
+        facts["notes"] = _one(notes, cap["notes"])
     if row.get("from_name") or row.get("from_email"):
         facts["from"] = _one(row.get("from_name") or row.get("from_email"), 60)
     out["row"] = facts
@@ -629,6 +660,7 @@ def item_record(it: dict, ledger: dict, *, level: str, projects: list[str], draf
         out["history"] = [_event_view(e, cap) for e in evs[-n_events:]]
     conv = row.get("conversation_id") or it.get("conversation_id") or ""
     sibs = [r for r in ledger["by_conv"].get(conv) or [] if r.get("id") != lid] if conv else []
+    words = thread_words(ledger["by_conv"].get(conv) or [], ledger["events"]) if sibs and n_sib else {}
     if sibs and n_sib:
         view = []
         for r in sorted(sibs, key=lambda r: (r.get("status") in CLOSED, r.get("closed_at") or ""),
@@ -637,10 +669,10 @@ def item_record(it: dict, ledger: dict, *, level: str, projects: list[str], draf
                  "description": _one(r.get("description"), cap["description"])}
             if r.get("closed_at"):
                 s["closed_at"] = str(r["closed_at"])[:16]
-            uc = user_close(r, ledger["events"].get(r.get("id")) or [])
+            uc = owner_close(words.get(r.get("id")), ledger["events"].get(r.get("id")) or [],
+                             quote_cap=CAP["quote"], note_cap=cap["event_note"] or 120)
             if uc:
-                s["closed_by_owner"] = {"at": uc["at"][:16], "quote": _one(uc["quote"], CAP["quote"]),
-                                        "note": _one(uc["note"], cap["event_note"] or 120)}
+                s["closed_by_owner"] = uc
             elif r.get("last_action"):
                 s["last_action"] = _one(r["last_action"], cap["event_note"] or 120)
             view.append(s)
@@ -662,7 +694,7 @@ def item_record(it: dict, ledger: dict, *, level: str, projects: list[str], draf
         elif d.get("body"):
             d["body"] = _one(d["body"], cap["body"])
         out["draft"] = d
-    said = _owner_said_view(it, out)
+    said = _owner_said_view(it, out, level)
     if said:
         out["owner_said"] = said
     if evidence and cap.get("evidence"):
@@ -716,6 +748,39 @@ def prompt_text(agent: str, packet: dict, *, profile: str, now: datetime, rules:
 
 # ── code's checks ─────────────────────────────────────────────────────
 
+def word_hold(it: dict, rows: list[dict], events: dict) -> str:
+    """Why a staged draft on this thread is held for the owner's word, or
+    '': his standing word (the item's `owner_said`, read live, else his
+    words on the thread's rows) says no reply goes out, at any age; or he
+    closed a row of the thread that is still closed and no mail came on
+    the thread after his word (new mail can make a new ask, which his
+    earlier close does not answer). A word he reopened is no word."""
+    ic = _ic()
+    found = [d for d in (ic.as_decision(x) for x in it.get("owner_said") or []) if d]
+    if not found:
+        found = sorted(thread_words(rows, events).values(), key=lambda d: d["ts"], reverse=True)
+    if not found:
+        return ""
+
+    def why(d: dict) -> str:
+        said = ic.his_words(d)
+        return (f'you closed this thread on {_day(d["ts"])}: "{_one(said, 90)}"' if said
+                else f"on {_day(d['ts'])} you {ic.describe(d, you=True)}")
+    no = next((d for d in found if d["no_reply"]), None)
+    if no:
+        return why(no)
+    status = {str(r.get("id")): str(r.get("status") or "") for r in rows}
+    inbound = ""
+    for r in rows:
+        brief = _meta(r).get("thread_brief") or r.get("thread_brief")
+        if isinstance(brief, dict):
+            inbound = max(inbound, str(brief.get("last_inbound") or brief.get("latest") or ""))
+    for d in found:
+        if status.get(d["row"]) in CLOSED and (not inbound or inbound[:16] <= d["ts"][:16]):
+            return why(d)
+    return ""
+
+
 def hard_checks(items: list[dict], ledger: dict, *, today: date, snapshots: dict | None = None,
                 keep_parked: bool = False, pending: dict | None = None) -> dict:
     """{ref: verdict} from code alone, before any model: a draft on a
@@ -747,14 +812,9 @@ def hard_checks(items: list[dict], ledger: dict, *, today: date, snapshots: dict
                 continue
         if "draft" in (it.get("sections") or [sec]):
             conv = row.get("conversation_id") or it.get("conversation_id") or ""
-            since = (today - timedelta(days=USER_CLOSE_DAYS)).isoformat()
-            for r in ledger["by_conv"].get(conv) or [] if conv else []:
-                uc = user_close(r, ledger["events"].get(r.get("id")) or [])
-                if uc and (r.get("status") or "") in CLOSED and (uc["at"] or "")[:10] >= since:
-                    said = f': "{_one(uc["quote"], 90)}"' if uc["quote"] else ""
-                    out[ref] = {"action": "hold-draft", "by": "code",
-                                "why": f"you closed this thread on {_day(uc['at'])}{said}"}
-                    break
+            held = word_hold(it, ledger["by_conv"].get(conv) or [] if conv else [], ledger["events"])
+            if held:
+                out[ref] = {"action": "hold-draft", "by": "code", "why": held}
             if ref not in out and lid and status in CLOSED:
                 out[ref] = {"action": "hold-draft", "by": "code", "why": "its row is closed"}
             continue
@@ -1566,8 +1626,9 @@ def review_items(items: list[dict], packet: dict, meta: dict, levels: dict) -> l
             level = levels.get(lid, "full") if lid else "full"
             view = ("none" if ref in cut else "fixed line" if ref in withheld
                     else "full" if level == "full" else "summary")
+            parts = [] if ref in cut else _ic().word_manifest(it.get("owner_said"), level, "hosted", "review")
             out.append(item_work.item_of(it, keep=level if lid else "", view=view, ref=ref,
-                                         section=it.get("section") or ""))
+                                         section=it.get("section") or "", parts=parts))
         return out
     except Exception:
         return []

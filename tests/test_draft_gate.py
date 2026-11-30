@@ -174,8 +174,10 @@ def priv(tmp_path, monkeypatch):
     return d
 
 
+# His word as the briefing file carries it (item_context.carried): his own
+# words, read live by the preprocessor.
 SAID = [{"row": "task-pilot", "at": "2026-11-14", "signal": "user_stated",
-         "said": "Not joining. No response.", "no_reply": True}]
+         "said": "Not joining. No response.", "no_reply": True, "provenance": "owner"}]
 
 
 def _brief():
@@ -426,8 +428,9 @@ def _create_reply(monkeypatch, run_id, *, people, args=None, decisions=()):
     monkeypatch.setattr(ga, "_draft_events", types.SimpleNamespace(record=lambda *a, **k: None))
     monkeypatch.setattr(ga, "_draft_capture", types.SimpleNamespace(capture=lambda *a, **k: None))
     monkeypatch.setattr(ga, "_ea_authored_draft_ids", lambda conv: [])
-    monkeypatch.setattr(ledger, "owner_decisions",
-                        lambda convs, db_path=None: {CONV: list(decisions)} if decisions else {})
+    import item_context
+    monkeypatch.setattr(item_context, "words_for",
+                        lambda things, **k: [list(decisions) if t == CONV else [] for t in things])
     monkeypatch.setattr(ga, "graph", types.SimpleNamespace(
         conversation_latest_sender=lambda cid: SENDER,
         get_message_full=lambda mid: {

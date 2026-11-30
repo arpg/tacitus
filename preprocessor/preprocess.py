@@ -492,6 +492,19 @@ def _mark_parked(obligations: list) -> None:
             ob["parked_until"] = until
 
 
+def _owner_words(rows: list) -> None:
+    """Each row's `owner_said` as the briefing file carries it: the owner's
+    word on its item, read live (item_context.attach_words), his own words
+    only; and its notes without the copy of that word carry_owner_decisions
+    put first in them, so no reader of the file takes a copy for his word.
+    The rows in memory only: the ledger is not written."""
+    ic = _ledger_mod._item_context()
+    ic.attach_words(rows, lane="briefing_file", compact=True)
+    for ob in rows or []:
+        if isinstance(ob, dict) and ob.get("notes"):
+            ob["notes"] = ic.own_notes(ob["notes"])
+
+
 def _mark_keep(rows: list) -> None:
     """Stamp each row from mail kept from hosted models with its keep
     level (keep_gate: its labels and the owner's mail records, failing
@@ -2912,9 +2925,10 @@ def run_full_daily(force_full: bool = False) -> dict:
     open_obligations = _deduped_obligations
     _mark_parked(open_obligations)
     _mark_keep(open_obligations)
-    # The owner's earlier word on each row's thread (ledger.owner_decisions):
-    # no lane drafts against it.
-    _ledger_mod.with_owner_decisions(open_obligations)
+    # The owner's word on each row's item (item_context: the one
+    # definition, read live), in the carried shape: his own words only.
+    # No lane drafts against it.
+    _owner_words(open_obligations)
 
     # Count totals for the summary
     delta_item_count = (
@@ -2946,7 +2960,7 @@ def run_full_daily(force_full: bool = False) -> dict:
             open_obligations = _ledger_mod.get_open_entries()
             _mark_parked(open_obligations)
             _mark_keep(open_obligations)
-            _ledger_mod.with_owner_decisions(open_obligations)
+            _owner_words(open_obligations)
     except Exception as e:
         print(f"  Draft-claim reconcile skipped: {e}", file=sys.stderr)
 
@@ -3057,14 +3071,15 @@ def run_full_daily(force_full: bool = False) -> dict:
             open_obligations, datetime.now(_user_zone()).date(), zone=_user_zone(),
             draft_convs=({d.get("conversation_id") for d in staged_drafts}
                          if drafts_read else None)),
-        # The owner's earlier word on the threads of the new mail above
-        # ({conversation id: [decision]}, ledger.owner_decisions): a close
-        # in his words or by his click. A follow-up on such a thread is
-        # never drafted against it (draft_gate).
-        "owner_decisions": _ledger_mod.owner_decisions(
+        # The owner's word on the threads of the new mail above
+        # ({conversation id: [decision]}, item_context.words_by_conv, in
+        # the carried shape): a close in his words, by his click or under
+        # his rule. A follow-up on such a thread is never drafted against
+        # it (draft_gate).
+        "owner_decisions": _ledger_mod._item_context().words_by_conv(
             {i.get("conversation_id") for i in
              list(needs_resp_delta) + list(dropped_delta) + list(pending_rsvps)
-             if isinstance(i, dict)}),
+             if isinstance(i, dict)}, lane="briefing_file", compact=True),
         # Rows closed this run because their date passed and their mail
         # asked nothing (ledger.close_lapsed): one "Quietly handled" line.
         "lapsed": [r for r in lapsed if r["action"] == "closed"][:20],

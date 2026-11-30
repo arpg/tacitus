@@ -145,18 +145,36 @@ def _line(n: int, row: dict) -> str:
     return out + owner_said(row)
 
 
+def _ic():
+    try:
+        from . import item_context as mod
+    except ImportError:
+        import item_context as mod
+    return mod
+
+
 def owner_said(row: dict) -> str:
-    """The owner's earlier word on the row's thread (the queue's
-    `owner_said`, ledger.owner_decisions), as the block shows it: his own
-    words, then whether he said no reply goes out. '' when there is none."""
-    said = [d for d in row.get("owner_said") or [] if isinstance(d, dict) and d.get("said")]
+    """The owner's word on the row's item (the queue's `owner_said`, read
+    live through item_context), as the block shows it: his own words when
+    he wrote them, else what he did in code's words; then whether no reply
+    goes out. '' when there is none."""
+    ic = _ic()
+    said = [d for d in (ic.as_decision(x) for x in row.get("owner_said") or []) if d]
     if not said:
         return ""
     d = said[0]
-    words = untrusted_field(d.get("said"), 120)
-    out = f" The user decided this thread on {str(d.get('at') or '')[:10]}: \"{words}\"."
+    day = str(d.get("at") or "")[:10]
+    words = ic.his_words(d)
+    if words:
+        out = f" The user decided this thread on {day}: \"{untrusted_field(words, 120)}\"."
+        if d.get("no_reply"):
+            out += " He said no reply goes out"
+    else:
+        out = f" The user decided this thread on {day}: he {ic.describe(d)}."
+        if d.get("no_reply"):
+            out += " No reply goes out"
     if d.get("no_reply"):
-        out += " He said no reply goes out: write no draft; ask him in one line whether that still holds."
+        out += ": write no draft; ask him in one line whether that still holds."
     return out
 
 

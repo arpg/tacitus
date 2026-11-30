@@ -390,7 +390,7 @@ def test_the_card_and_the_turn_carry_the_owners_earlier_word():
     his words, a tap with no words writes no draft, and his answer on the
     card is the reply's instruction."""
     said = [{"row": "task-pilot", "at": "2026-11-14", "signal": "user_stated",
-             "said": "Not joining. No response.", "no_reply": True}]
+             "said": "Not joining. No response.", "no_reply": True, "provenance": "owner"}]
     row = _q("pat", 1, owner_said=said, queued={
         "outcome": "decision", "note": "They asked again. On Nov 14 you said no reply. Still no reply?"})
     ns, calls = _bot([row])

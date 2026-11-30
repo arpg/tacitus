@@ -672,6 +672,34 @@ def thread_brief_line(brief: dict, cap: int = 240) -> str:
     return "; ".join(parts)
 
 
+def _ic():
+    """item_context, or None where it cannot be imported."""
+    try:
+        try:
+            from . import item_context as mod
+        except ImportError:
+            import item_context as mod
+        return mod
+    except Exception:
+        return None
+
+
+def _owner_words(rows: list[dict]) -> list[str]:
+    """The owner's word on each row's item as one line (item_context: read
+    live, his words or what he did, never a copy in the row's notes); the
+    word the briefing file carries when the ledger cannot be read. The
+    rows themselves are not changed."""
+    ic = _ic()
+    if ic is None:
+        return ["" for _ in rows]
+    copies = [dict(r) for r in rows]
+    try:
+        ic.attach_words(copies, lane="chat_extract")
+        return [ic.word_line(c.get("owner_said")) for c in copies]
+    except Exception:
+        return ["" for _ in rows]
+
+
 def extract_relevant_briefing(msg: str, briefing: dict,
                                max_items: int = 5) -> str:
     """Extract briefing data relevant to a Slack message.
@@ -697,6 +725,7 @@ def extract_relevant_briefing(msg: str, briefing: dict,
                 scored.append((s, ob))
         scored.sort(key=lambda x: -x[0])
         top = scored[:max_items]
+        words = _owner_words([ob for _s, ob in top])
 
         if top:
             lines = ["=== RELEVANT OBLIGATIONS (from ledger) ==="]
@@ -705,7 +734,7 @@ def extract_relevant_briefing(msg: str, briefing: dict,
                 desc = ob.get("description", "")
                 from_email = ob.get("from_email", "")
                 msg_id = ob.get("source_message_id", "")
-                notes = ob.get("notes", "")
+                notes = _ic().own_notes(ob.get("notes", "")) if _ic() else ob.get("notes", "")
                 status = ob.get("status", "")
                 last_action = ob.get("last_action", "")
 
@@ -733,6 +762,8 @@ def extract_relevant_briefing(msg: str, briefing: dict,
                     lines.append(f"   URLs: {', '.join(all_urls[:3])}")
                 if last_action:
                     lines.append(f"   Last action: {last_action}")
+                if words[i - 1]:
+                    lines.append(f"   The owner's word on it: {words[i - 1]}")
                 if notes:
                     note_preview = notes[:200].replace("\r\n", " ").replace("\n", " ")
                     lines.append(f"   Notes: {note_preview}...")

@@ -164,7 +164,7 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
     draft names (--ledger-id)."""
     gate = _draft_gate()
     run_id = os.environ.get("EA_RUN_ID", "")
-    if not gate.autonomous_run(run_id):
+    if not gate.gated_run(run_id):
         return ""
     orig = getattr(args, "_answered", None) or {}
     people = {a.lower() for a in _addrs(orig.get("from"), orig.get("to"), orig.get("cc"))}

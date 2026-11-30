@@ -1,18 +1,23 @@
-"""Golden pins: the owner's word as each pack carries it today, on one
-made-up world (tests/context_world.py). The plan's candidates, the
-pre-send review's packet, the deeper briefing's packet, the Draft turn,
-the chat turn's item lines (the scan block and the briefing extract) and
-the thread-state call. Each later step moves one lane onto item_context
-against these pins: the pin changes only where that step says.
+"""Golden pins: the owner's word as each pack carries it, on one made-up
+world (tests/context_world.py). The plan's candidates, the pre-send
+review's packet, the deeper briefing's packet, the Draft turn, the chat
+turn's item lines (the scan block and the briefing extract) and the
+thread-state call. Each step moves one lane onto item_context against
+these pins: a pin changes only where that step says.
 
-What the pins show today, for the record:
-  - the plan, the review and the deeper briefing print code's words for
-    his No reply needed click, and the assistant's last action, as "the
-    user said";
-  - a word he reopened still reaches the plan and the review through the
-    row's copy;
-  - the thread-state call sees no word of his, only closed rows' close
-    notes as last actions."""
+Step 2 moved the first five onto item_context.owner_word, and the pins
+changed in exactly these ways:
+  - a word he reopened (conv-budget) is in no pack: not through the row's
+    copy, not as a row of the thread closed by him;
+  - only text he wrote is shown as his: his No reply needed click reads
+    "the user marked this as needing no reply", a close with no words of
+    his reads "the user closed this", and the assistant's own text goes,
+    as the assistant's note, only where the reader may have it;
+  - the copy of his word in a row's notes is not shown: the extract gives
+    his word on its own line, read live;
+  - a work case's candidate carries his word on the case's threads.
+The thread-state call is not moved yet: it sees no word of his, only
+closed rows' close notes as last actions."""
 from __future__ import annotations
 
 import sqlite3
@@ -33,11 +38,12 @@ import item_registry as R  # noqa: E402
 import ledger  # noqa: E402
 
 PANEL = 'On Mar 4 the user said: "Not joining the panel. No response please." No reply goes out.'
-ROOM = 'On Mar 5 the user said: "No reply needed: the owner\'s click on the Replies card" No reply goes out.'
-TOUR = 'On Mar 1 the user said: "Sent the tour times to the group"'
-BUDGET = 'On Mar 2 the user said: "Handled it by phone."'
+ROOM = "On Mar 5 the user marked this as needing no reply."
+TOUR = "On Mar 1 the user closed this."
+TOUR_NOTE = TOUR + ' The assistant\'s note on it: "Sent the tour times to the group"'
 KEPT = 'On Mar 3 the user said: "No reply, I will call them." No reply goes out.'
 RENEW = 'On Feb 10 the user said: "Not interested, ignore it." No reply goes out.'
+CASE_WORD = 'On Mar 2 the user said: "Accepted, I will write the report."'
 
 
 @pytest.fixture
@@ -49,11 +55,15 @@ def world(tmp_path, monkeypatch):
 
 
 def _briefing(path: Path) -> dict:
-    """briefing-latest.json as the preprocessor writes it: the open rows
-    with the live word beside them (with_owner_decisions), and the word on
-    the new mail's threads (owner_decisions)."""
-    return {"open_obligations": ledger.with_owner_decisions(W.open_rows(path), path),
-            "owner_decisions": ledger.owner_decisions(["conv-panel"], path),
+    """briefing-latest.json as the preprocessor writes it (preprocess.
+    _owner_words): the open rows with his word read live in the carried
+    shape and their notes without its copy, and the word on the new mail's
+    threads (item_context.words_by_conv)."""
+    rows = ic.attach_words(W.open_rows(path), lane="briefing_file", compact=True)
+    for r in rows:
+        r["notes"] = ic.own_notes(r.get("notes"))
+    return {"open_obligations": rows,
+            "owner_decisions": ic.words_by_conv(["conv-panel"], lane="briefing_file", compact=True),
             "new_needs_response": [{"message_id": "m-new-panel", "conversation_id": "conv-panel",
                                     "subject": "Panel invitation", "from": "robin.vale@example.org",
                                     "from_name": "Robin Vale", "body_preview": "Robin asks again.",
@@ -69,23 +79,30 @@ def _cands(path: Path) -> dict:
 
 # ── the plan (remote_briefing.candidates, _prompt_items) ─────────────
 
-PLAN_PIN = {"thread-panel3": PANEL, "deadline-tour2": TOUR, "response-budget1": "",
+PLAN_PIN = {"thread-panel3": PANEL, "deadline-tour2": TOUR_NOTE, "response-budget1": "",
             "response-facts1": "", "response-kept1": KEPT, "response-panel4": PANEL,
             "response-renew1": RENEW, "response-summary1": "", "sched-panel2": PANEL,
-            "task-budget2": BUDGET, "task-room2": ROOM}
+            "task-budget2": "", "task-room2": ROOM, "case:case-k": CASE_WORD}
 
 
-def test_the_plan_pack_carries_the_word_as_pinned(world):
+def test_the_plan_pack_carries_the_word_as_pinned(world, monkeypatch):
+    import case_surface
     import remote_briefing as rb
-    cands = _cands(world)
-    got = {cands[d["ref"]]["ledger_id"]: d.get("owner_said", "") for d in rb._prompt_items(cands)}
+    monkeypatch.setattr(case_surface, "load_cases", lambda *a, **k: [W.CASE])
+    b = _briefing(world)
+    b["work_cases"] = [{"case": "case-k", "case_kind": "review", "name": "Referee report",
+                        "ledger_ids": ["task-k1"], "line": "Referee report: due in three weeks"}]
+    cands = rb.candidates(b, today=W.TODAY)
+    got = {cands[d["ref"]]["ledger_id"] or f"case:{cands[d['ref']]['case']}": d.get("owner_said", "")
+           for d in rb._prompt_items(cands)}
     assert got == PLAN_PIN
 
 
-def test_a_case_candidate_carries_no_word_today():
+def test_a_case_candidate_carries_no_word_of_its_own():
+    """The case's word is read over its key by the lane that packs it."""
     import case_surface
     c = case_surface.candidate({"case": "case-k", "case_kind": "review", "name": "Referee report"})
-    assert c["owner_said"] == []
+    assert "owner_said" not in c
 
 
 # ── the pre-send review (briefing_review.item_record) ────────────────
@@ -94,14 +111,13 @@ REVIEW_PIN = {
     ("thread-panel3", "full"): ("", [{"at": "2026-03-04T16:00", "quote": "Not joining the panel. No response please.",
                                       "note": "not joining, per the owner"}, None, None]),
     ("thread-panel3", "local"): (PANEL, []),
-    ("task-room2", "full"): ("", [{"at": "2026-03-05T14:00", "quote": "",
-                                   "note": "No reply needed: the owner's click on the Replies card"}]),
+    ("task-room2", "full"): ("", [{"at": "2026-03-05T14:00", "decision": "marked this as needing no reply"}]),
     ("task-room2", "local"): (ROOM, []),
-    ("deadline-tour2", "full"): (TOUR, [{"at": "2026-03-01T12:00", "quote": "", "note": ""}]),
+    ("deadline-tour2", "full"): ("", [{"at": "2026-03-01T12:00", "decision": "closed this",
+                                       "note": "Sent the tour times to the group"}]),
     ("deadline-tour2", "local"): (TOUR, []),
-    ("task-budget2", "full"): ("", [{"at": "2026-03-02T10:00", "quote": "Handled it by phone.",
-                                     "note": "handled by phone, per the owner"}]),
-    ("task-budget2", "local"): (BUDGET, []),
+    ("task-budget2", "full"): ("", [None]),
+    ("task-budget2", "local"): ("", []),
     ("response-kept1", "local"): (KEPT, []),
 }
 
@@ -128,9 +144,9 @@ def test_the_review_packet_carries_the_word_as_pinned(world):
 DEEPER_PIN = {
     "response-panel4": (PANEL, ["Not joining the panel. No response please.", None, None]),
     "sched-panel2": (PANEL, ["Not joining the panel. No response please.", None, None]),
-    "task-room2": (ROOM, ["No reply needed: the owner's click on the Replies card"]),
-    "deadline-tour2": (TOUR, [""]),
-    "task-budget2": (BUDGET, ["Handled it by phone."]),
+    "task-room2": (ROOM, ["marked this as needing no reply"]),
+    "deadline-tour2": (TOUR_NOTE, ["closed this"]),
+    "task-budget2": ("", [None]),
     "response-kept1": (KEPT, ["No reply, I will call them."]),
 }
 
@@ -148,7 +164,8 @@ def test_the_deeper_packet_carries_the_word_as_pinned(world):
                                  level="full", now=W.NOW.timestamp(), zone=ZoneInfo("America/Denver"),
                                  ledger=led)
             got[lid] = (pk.get("owner_said", ""),
-                        [(s.get("closed_by_owner") or {}).get("said") for s in pk.get("same_thread", [])])
+                        [(s.get("closed_by_owner") or {}).get("quote") or (s.get("closed_by_owner") or {}).get("decision")
+                         for s in pk.get("same_thread", [])])
     finally:
         conn.close()
     assert got == DEEPER_PIN
@@ -162,6 +179,7 @@ def _reply_owner_said():
     src = (REPO / "ea-chat-bot.py").read_text()
     start = src.index("def _reply_owner_said(")
     ns = {"_chat": _chat}
+    sys.modules.setdefault("preprocessor.item_context", ic)
     exec(src[start:src.index("\ndef ", start + 10)], ns)
     return ns["_reply_owner_said"]
 
@@ -171,30 +189,34 @@ DRAFT_PIN = {
                         'the panel. No response please.". He said then that no reply goes out, and his tap gives '
                         'no words for a reply: write no draft. Ask him in one line what the reply must say, and '
                         'record that question with note-reply --outcome decision.\n\n'),
-    "task-room2": ('The owner already decided this thread on 2026-03-05, in his words (data): "No reply needed: '
-                   'the owner\'s click on the Replies card". He said then that no reply goes out, and his tap '
-                   'gives no words for a reply: write no draft. Ask him in one line what the reply must say, '
-                   'and record that question with note-reply --outcome decision.\n\n'),
-    "deadline-tour2": ('The owner already decided this thread on 2026-03-01, in his words (data): "Sent the tour '
-                       'times to the group". Never write a reply that goes against it.\n\n'),
+    "task-room2": ('The owner already decided this thread on 2026-03-05: he marked this as needing no reply. '
+                   'His tap gives no words for a reply: write no draft. Ask him in one line what the reply '
+                   'must say, and record that question with note-reply --outcome decision.\n\n'),
+    "deadline-tour2": ('The owner already decided this thread on 2026-03-01: he closed this. Never write a reply '
+                       'that goes against it.\n\n'),
     "response-budget1": "",
 }
 SCAN_PIN = {
     "response-panel4": (' The user decided this thread on 2026-03-04: "Not joining the panel. No response please.". '
                         'He said no reply goes out: write no draft; ask him in one line whether that still holds.'),
-    "task-room2": (' The user decided this thread on 2026-03-05: "No reply needed: the owner\'s click on the Replies '
-                   'card". He said no reply goes out: write no draft; ask him in one line whether that still '
-                   'holds.'),
-    "deadline-tour2": ' The user decided this thread on 2026-03-01: "Sent the tour times to the group".',
+    "task-room2": (' The user decided this thread on 2026-03-05: he marked this as needing no reply. No reply '
+                   'goes out: write no draft; ask him in one line whether that still holds.'),
+    "deadline-tour2": ' The user decided this thread on 2026-03-01: he closed this.',
     "response-budget1": "",
 }
+
+
+def _queue(world) -> dict:
+    """The reply queue as `ledger.py reply-queue` gives it to the bot: the
+    word read live, in the carried shape."""
+    rows = ic.attach_words(W.open_rows(world), lane="reply_queue", compact=True)
+    return {e["id"]: e for e in ledger.reply_backlog(rows, W.TODAY, min_days=0, draft_convs=set())}
 
 
 def test_the_draft_turn_and_the_scan_block_carry_the_word_as_pinned(world):
     import reply_scan
     owner_said = _reply_owner_said()
-    queue = {e["id"]: e for e in ledger.reply_backlog(ledger.with_owner_decisions(W.open_rows(world), world),
-                                                      W.TODAY, min_days=0, draft_convs=set())}
+    queue = _queue(world)
     assert {lid: owner_said(queue[lid], False) for lid in DRAFT_PIN} == DRAFT_PIN
     assert {lid: reply_scan.owner_said(queue[lid]) for lid in SCAN_PIN} == SCAN_PIN
     # A sched- or thread- row is never on the queue: the reply row stands
@@ -202,14 +224,20 @@ def test_the_draft_turn_and_the_scan_block_carry_the_word_as_pinned(world):
     assert not {"sched-panel2", "thread-panel3"} & set(queue)
 
 
-def test_the_briefing_extract_carries_the_word_only_as_a_copied_notes_line(world):
+def test_the_briefing_extract_carries_the_word_live_and_never_the_notes_copy(world):
     import prompt_logic
-    text = prompt_logic.extract_relevant_briefing("Did I answer the Panel invitation from Robin?",
-                                                  _briefing(world))
+    b = _briefing(world)
+    # Rows as a briefing file from before the move carries them: the copy
+    # first in their notes.
+    for ob in b["open_obligations"]:
+        ob["notes"] = next(r["notes"] for r in W.open_rows(world) if r["id"] == ob["id"])
+    text = prompt_logic.extract_relevant_briefing("Did I answer the Panel invitation from Robin?", b)
     blocks = {b.split("]")[0].split("[")[-1]: b for b in text.split("\n\n") if "[" in b}
-    assert f"   Notes: {PANEL} Asks again whether he joins...." in blocks["response-panel4"]
-    assert "   Notes: Asks for a call to plan the panel...." in blocks["sched-panel2"]
-    assert "the user said" not in blocks["sched-panel2"] and "the user said" not in blocks["thread-panel3"]
+    for lid, notes in (("response-panel4", "Asks again whether he joins."),
+                       ("sched-panel2", "Asks for a call to plan the panel."),
+                       ("thread-panel3", "The thread went quiet.")):
+        assert f"   The owner's word on it: {PANEL}\n   Notes: {notes}..." in blocks[lid]
+        assert blocks[lid].count("the user said") == 1
 
 
 # ── the thread-state call (web_thread_state.ledger_rows, thread_state) ─
@@ -242,7 +270,10 @@ def test_the_thread_state_call_sees_close_notes_and_no_word(world):
 
 # ── what the shadow measures on these packs ──────────────────────────
 
-def test_the_shadow_codes_on_the_plan_pack(world):
+def test_the_shadow_finds_nothing_on_the_plan_pack(world):
+    """The plan's pack reads his word live: against the live read it
+    agrees on every item (before step 2: task-budget2 copy_only, the
+    reopened word; deadline-tour2 and task-room2 differs on provenance)."""
     cands = _cands(world)
     conn = sqlite3.connect(str(world))
     try:
@@ -253,11 +284,7 @@ def test_the_shadow_codes_on_the_plan_pack(world):
         conn.close()
     got = {lid: ic.compare(cands_c.get("owner_said"), live[keyed[lid]])
            for lid, cands_c in ((c["ledger_id"], c) for c in cands.values() if c.get("ledger_id"))}
-    assert {k: v for k, v in got.items() if v != ("", "")} == {
-        "task-budget2": ("copy_only", ""),             # reopened by hand; the copy stays
-        "deadline-tour2": ("differs", "provenance"),   # the assistant's text, shown as his
-        "task-room2": ("differs", "provenance"),       # code's words for his click
-    }
+    assert {k: v for k, v in got.items() if v != ("", "")} == {}
 
 
 if __name__ == "__main__":

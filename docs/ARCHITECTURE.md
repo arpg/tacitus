@@ -972,10 +972,11 @@ its own path today: copied into a new row's notes and metadata by some
 creation paths, read live by others, packed again by the briefing, the
 pre-send review, the deeper briefing, the Draft turn and a chat turn.
 `preprocessor/item_context.py` is the one owner-side module every lane is
-to read instead. It reads and never writes the ledger. No lane reads it
-yet; each moves onto it in its own pull request, against the golden pins
-in `tests/test_context_packs.py`, which record what each pack carries of
-the owner's word today.
+to read instead. It reads and never writes the ledger. Every pack that
+carries the owner's word reads it there (below); the other parts move
+onto it one lane per pull request, against the golden pins in
+`tests/test_context_packs.py`, which record what each pack carries of
+the owner's word.
 
 **Parts.** `for_item(thing, purpose=, reader=)` returns a `Context`:
 the item's key (from `item_registry`; `item_registry.members` says which
@@ -1003,15 +1004,58 @@ set in one) is his word on the item. A newer word on the same row
 replaces the older. A reopen of any row of the item, other than a renewal
 on new mail, ends every earlier word on the item at once; a renewal
 leaves it standing. No word ends with age: a "no reply" stands until the
-item is reopened. `said` holds only text he wrote; `text` and
+item is reopened. A row closed before the event log existed has no close
+event; its metadata stands in: `closed_by` naming one of those signals is
+his word (source `before_log`), timed by its `at` (else the row's
+`closed_at`), in his words only when `closed_by` kept his quote, else
+what he did; whether it meant no reply is read from that quote and the
+closing line it kept. `reopened_at`, or the row open again with no
+`renewed_at`, ends it. A close the log records always wins over the
+metadata, and a close whose metadata names no signal of his (most old
+rows) is no word and blocks nothing: it cannot be told from a close by
+code. `said` holds only text he wrote; `text` and
 `provenance` say what describes the decision and whose words those are,
 so code's words for his click and the assistant's last action are never
 labelled his. A decision has room for a follow-up (`{ask, after}`) and a
 source of `chat`, for the words he says about one item in chat; nothing
-writes those yet. The other three signal sets in the code
+writes those yet. On a work case's key his word also holds the case's own
+decision (`cases.accept` or `decline`, with his quote when he gave one).
+The other three signal sets in the code
 (`closure.USER_SIGNALS`, `closure_labels`, `home_screen.OWNER_SIGNALS`)
 answer whether the owner's act closed a row, not what his word on the
 item is, and stay as they are.
+
+**Where the lanes read it.** `attach_words(items, lane=)` sets each
+row's, candidate's or queue entry's `owner_said` to the live word on its
+item (`words_for`: one registry pass and one ledger read for a batch),
+and drops the key where he has none, so a row's copy (its metadata
+`owner_said`, the line `carry_owner_decisions` puts first in its notes)
+is never read; `own_notes` takes that line out of the notes a pack
+shows. `word_line` is the one way a pack shows it: his own words in
+quotes ("On Mar 4 the user said: ..."), else what he did in code's plain
+words ("On Mar 5 the user marked this as needing no reply."); the
+assistant's text on a decision it described follows, as the assistant's
+note, only where `word_notes` (through `view`) lets the reader have it.
+The plan and the reply queue (`remote_briefing.candidates`,
+`backlog_candidates`), the hand-off (`_escalation`; `check_plan` drops a
+no-reply item from it), the pre-send review (`item_record`, its
+same-thread rows, and its code hold, which reads the one word with no day
+limit: a no-reply word holds a draft at any age, any other closed word
+until mail comes after it), the deeper briefing, the reply queue's CLI
+(the Replies card, the Draft turn, the chat scan block), the chat
+briefing extract, the nightly reconcile, Home's quick briefing and note,
+the briefing file (`preprocess`, in the carried shape: his own words in
+`said`, no note), the draft gate (`cron_refusal`), the scheduling
+pipeline, its backstop and the proactive scheduler all read it so. A
+proactive scheduler's turn runs under `proactive-<id>`
+(`draft_gate.PROACTIVE_PREFIX`): the draft gate holds his earlier word
+against its drafts (and no other rule), and its tick asks the one quiet
+question with no model turn on a thread he said gets no reply. One
+exception reads a copy: a copied decision on a row the item does not
+cover (a conversation id that moved) is read from that row's own close
+events and counted in the shadow log as `copy_fallback`. When the ledger
+cannot be read, a lane keeps the word it carries, never with a copy's
+text as his.
 
 **The keep decision** is `view(part, level, reader, purpose)`, delegating
 to `keep_gate`. His own model (`local`) and code see every part whole. A
@@ -1041,7 +1085,9 @@ five minutes). Each difference goes once a day per lane, code and key to
 `<private dir>/item-context/shadow.jsonl`, codes and hashed keys only:
 `copy_missing` (his word live, none in the pack), `copy_only` (a word in
 the pack, none live), `differs` (`what`: `decisions`, `provenance` or
-`both`). `item_context.py report --days N` counts them by lane and code.
+`both`), and from any lane `copy_fallback` (above). Since the plan reads
+the word live, its lane logs nothing but a fallback.
+`item_context.py report --days N` counts them by lane and code.
 A failure is one line on stderr; neither the run nor the engine waits on
 it or changes.
 
@@ -3570,7 +3616,7 @@ Files that participate in prompt construction and action execution:
 | `scripts/install/setup_questions.py` | Every install question as data (answer key, kind, label, default sources, condition, notes), read by `user_init.py` and `setup_web.py`; the README's "Your responsibility" notice for the profile phase |
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
-| `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`ledger.owner_decisions`; a no-reply thread gets one quiet question), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
+| `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |

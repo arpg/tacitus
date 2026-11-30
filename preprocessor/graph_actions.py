@@ -404,7 +404,7 @@ def cmd_create_draft(args):
     # The rule create-reply holds for a scheduled lane holds for a new
     # message too: the rows it names, its words, how many it goes to.
     run_id = os.environ.get("EA_RUN_ID", "")
-    if _draft_gate().autonomous_run(run_id):
+    if _draft_gate().gated_run(run_id):
         people = {a.lower() for a in to_addrs + (cc_addrs or []) if a} - _user_addresses()
         why = _draft_gate().cron_refusal(run_id=run_id, ledger_ids=getattr(args, "ledger_id", None) or (),
                                          body=args.body or "", recipient_count=len(people))
@@ -546,11 +546,12 @@ def _draft_gate():
 def _scheduled_lane_refusal(args) -> str:
     """'' when this run may make the reply, else why not
     (draft_gate.cron_refusal). Only a scheduled lane's run (EA_RUN_ID
-    `cron-...`) is ever refused: no owner asked for its draft in that turn.
-    --force does not apply."""
+    `cron-...`) or the proactive scheduler's (`proactive-...`, by the
+    owner's earlier word alone) is ever refused: no owner asked for its
+    draft in that turn. --force does not apply."""
     run_id = os.environ.get("EA_RUN_ID", "")   # draft_events.RUN_ID_ENV
     draft_gate = _draft_gate()
-    if not draft_gate.autonomous_run(run_id):
+    if not draft_gate.gated_run(run_id):
         return ""
     try:
         message = graph.get_message_full(args.message_id) or {}

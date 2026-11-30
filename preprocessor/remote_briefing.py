@@ -102,6 +102,7 @@ import institution as _institution  # noqa: E402
 import keep_gate  # noqa: E402
 import ledger as _ledger  # noqa: E402
 import case_surface  # noqa: E402
+import item_context  # noqa: E402
 import item_work  # noqa: E402
 import letter_surface  # noqa: E402,F401  (the letters' own layer; tests reach it here)
 import remote_llm  # noqa: E402
@@ -269,7 +270,7 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
                     # reply-all reaches, and the owner's earlier word on the thread.
                     "state": rec.get("state") or "", "scheduling": rec.get("scheduling") or "none",
                     **{k: it[k] for k in ("to", "cc") if isinstance(it.get(k), list)},
-                    "owner_said": owner_said(b, conv, row),
+                    "owner_said": _carried(b, conv, row),
                     "asked": _asked(row, it.get("received") or ""),
                     # The headers a kept item's line may name (keep_gate.kept_line).
                     "received": it.get("received") or "", "subject": it.get("subject") or "",
@@ -338,14 +339,14 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
                                   if brief and brief.get("user_replied_after_latest") else None),
                   "message_id": o.get("source_message_id") or "",
                   "conversation_id": o.get("conversation_id") or "",
-                  "summary": (o.get("notes") or "")[:400],
+                  "summary": item_context.own_notes(o.get("notes"))[:400],
                   "last_action": _last_action(o),
                   "due": due, "tags": tags, "optional": optional, "waiting": waits,
                   "type": o.get("type") or "",
                   "ask": str((brief or {}).get("ask") or ""),
                   "state": str((brief or {}).get("state") or ""),
                   "scheduling": str((brief or {}).get("scheduling") or "none"),
-                  "owner_said": owner_said(b, conv, o),
+                  "owner_said": _carried(b, conv, o),
                   "asked": _asked(o, str((brief or {}).get("last_inbound") or "")),
                   "received": str(o.get("kept_received") or (brief or {}).get("last_inbound")
                                   or (brief or {}).get("latest") or ""),
@@ -356,6 +357,10 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
     # its parts' rows and mail out of every list above.
     for e in case_surface.briefing_entries(b):
         add("C", case_surface.candidate(e))
+    # The owner's word on each item, read live through the one definition
+    # (item_context): a reopen ends it, a work case's own decision counts,
+    # and the word the briefing file carries is read only for the fallback.
+    item_context.attach_words(list(out.values()), lane="plan")
     return out
 
 
@@ -397,10 +402,11 @@ def on_calendar(title: str, when: date | None, b: dict, today: date) -> str:
     return ""
 
 
-def owner_said(b: dict, conv: str, row: dict) -> list[dict]:
-    """The owner's earlier word on the thread (ledger.owner_decisions):
-    the briefing's `owner_decisions` for the conversation, else the row's
-    own `owner_said`."""
+def _carried(b: dict, conv: str, row: dict) -> list[dict]:
+    """The owner's word the briefing file carries for the thread (its
+    `owner_decisions`, else the row's `owner_said`): candidates() reads it
+    live instead (item_context.attach_words), and this only for the
+    fallback, when the live read cannot be had."""
     found = (b.get("owner_decisions") or {}).get(conv) if conv else None
     found = found or row.get("owner_said")
     return [d for d in found if isinstance(d, dict)] if isinstance(found, list) else []
@@ -460,7 +466,7 @@ He wants an ordered do-list fitted to the gaps in his day, then the flexes, then
 - get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_slack` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time ("before your 9:30", "in the 1-2:30 gap", "first thing"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.
 - flexes: at most 4 more refs, one short line each.
 - drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; a dean or a program officer; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.
-- An item with `owner_said` is a thread he already decided, in his words. Never draft against it and never put it on the do-list; when it says no reply goes out, leave it to code, which asks him once.
+- An item with `owner_said` is a thread he already decided: his words in quotes, else what he did. Never draft against it and never put it on the do-list; when it says no reply goes out or that he marked it as needing no reply, leave it to code, which asks him once.
 - An item of kind `letter` (a letter he writes for a person, with all its destinations) or `case` (a review, a form or a report he owes, with all its parts) is work with dates, never a reply: it goes in get_done_today when its next date is close, else in flexes or nowhere (code lists it on its own line). Never in drafts, needs_you or escalate.
 - needs_you: refs with the decision in one line, and what happens once he decides.
 - escalate: at most 3 refs that need more than a reply or a decision: a document to write, a multi-step task, a reply the summary does not say enough to write. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model, so it goes to needs_you.
@@ -579,7 +585,9 @@ def _prompt_items(cands: dict[str, dict], today: date | None = None) -> list[dic
     for r, c in cands.items():
         d = {"ref": r, **{k: c[k] for k in keep if c.get(k)}}
         if c.get("owner_said"):
-            d["owner_said"] = _ledger.owner_said_line(c["owner_said"])
+            # The plan runs on his own model: the assistant's note on a
+            # decision it described goes too, as the assistant's.
+            d["owner_said"] = item_context.word_line(c["owner_said"], notes=True)
         if today is not None and c.get("due"):
             d["due_in"] = _due_in(c["due"], today)
         if c.get("wrote_since"):
@@ -606,7 +614,8 @@ def ask_plan(agent: str, b: dict, cands: dict[str, dict], *, rules: str, now: da
                                 for r in (b.get("recently_closed") or [])][:20]}
     # The work record (item_work.py): the call is about every candidate,
     # by ref; the local model reads each candidate's whole prompt entry.
-    items = [item_work.item_of(c, ref=r, view="full") for r, c in cands.items()]
+    items = [item_work.item_of(c, ref=r, view="full", parts=_word_parts(c, "plan"))
+             for r, c in cands.items()]
     with item_work.about(task="plan", items=items) as frame:
         obj, _meta = chat([{"role": "system", "content": system},
                            {"role": "user", "content": json.dumps(user, ensure_ascii=False)}],
@@ -616,6 +625,16 @@ def ask_plan(agent: str, b: dict, cands: dict[str, dict], *, rules: str, now: da
     plan = check_plan(obj, cands, morning=morning)
     plan_verdict(obj, plan, cands, calls=frame["calls"])
     return plan
+
+
+def _word_parts(c: dict, purpose: str) -> list[dict]:
+    """The work record's `parts` for a candidate a local call got: the
+    owner's word, when it carries one (item_context.word_manifest)."""
+    try:
+        return item_context.word_manifest(c.get("owner_said"), c.get("keep_level") or "full",
+                                          "local", purpose)
+    except Exception:
+        return []
 
 
 def plan_verdict(obj: dict, plan: dict, cands: dict[str, dict], *, calls=()) -> None:
@@ -692,7 +711,7 @@ def check_plan(obj: dict, cands: dict[str, dict], *, morning: bool) -> dict:
     used = {p["ref"] for p in plan["drafts"]}
     plan["needs_you"] = [p for p in work(owed(picks("needs_you", 8))) if p["ref"] not in used]
     used |= {p["ref"] for p in plan["needs_you"]}
-    esc = [p for p in work(his(picks("escalate", MAX_ESCALATE))) if p["ref"] not in used]
+    esc = [p for p in work(his(owed(picks("escalate", MAX_ESCALATE)))) if p["ref"] not in used]
     # A thread kept from hosted models below Summary is never handed to
     # one (keep_gate), whatever the model picked: it is the owner's, in
     # code's own words, and the plan's words about the mail stay out.
@@ -983,6 +1002,13 @@ def _escalation(cand: dict, pick: dict, now: datetime) -> dict:
             "why": _clean(pick.get("why"), 300), "task": _clean(pick.get("task"), 400),
             "brief": cand.get("brief") if isinstance(cand.get("brief"), dict) else None,
             "keep_level": cand.get("keep_level") or "",
+            # The owner's word on the thread as the hosted turn may have it
+            # (item_context.word_line): his words, or what he did; the
+            # assistant's note only where the item's level lets it go.
+            "owner_said": item_context.word_line(
+                cand.get("owner_said"),
+                notes=item_context.word_notes(cand.get("owner_said"), cand.get("keep_level") or "full",
+                                              "hosted", "handoff")),
             "queued_at": now.isoformat(timespec="seconds")}
 
 
@@ -1014,7 +1040,7 @@ Each item is a mail thread where the other side wrote last and he has not answer
 - draft: a reply he would send that the thread already answers: a yes, a thanks, an answer he gave before, a link or a form, an intro, a meeting he already agreed. `text` is what the reply must say, in one or two sentences. Never answer a question only he can answer, and never repeat their own message back to them.
 - decide: he must choose first: money, a contract or a legal matter; a dean or a program officer; a decline; a question only he can answer; work that must be done before the reply. `text` is the question for him in one line, with the choices when the thread gives them. `choices` is the two or three answers he could give when the question has that few, each one whole in a few words ("Yes, I will review it", "No, not this term"); his pick becomes the reply.
 - leave: the thread needs no reply from him: the notes or the last action show it is settled, or the last message only informs. `text` says why in a few words.
-`owner_said` is what he already decided on the thread, in his words: never draft against it.
+`owner_said` is what he already decided on the thread (his words in quotes, else what he did): never draft against it.
 `choices` is an empty list for a draft, for a leave and for an open question.
 Write short plain sentences. Never write an em-dash. Use only the items given.
 
@@ -1053,6 +1079,8 @@ def backlog_candidates(b: dict) -> dict[str, dict]:
             "total": int(e.get("total") or 0),
             "type": e.get("type") or "", "due": "", "tags": [], "brief": None,
             "owner_said": [d for d in e.get("owner_said") or [] if isinstance(d, dict)]}
+    # Read live, as the plan's are (item_context.attach_words).
+    item_context.attach_words(list(out.values()), lane="reply_queue")
     return out
 
 
@@ -1089,10 +1117,12 @@ def ask_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: dat
     keep = ("who", "ask", "thread", "notes", "last_action")
     items = [{"ref": r, "title": _title(cands[r]), "waiting_days": cands[r]["age_days"],
               **{k: cands[r][k] for k in keep if cands[r].get(k)},
-              **({"owner_said": _ledger.owner_said_line(cands[r]["owner_said"])}
+              **({"owner_said": item_context.word_line(cands[r]["owner_said"], notes=True)}
                  if cands[r].get("owner_said") else {})} for r in refs]
     with item_work.about(task="reply_queue",
-                         items=[item_work.item_of(cands[r], ref=r, view="full") for r in refs]):
+                         items=[item_work.item_of(cands[r], ref=r, view="full",
+                                                  parts=_word_parts(cands[r], "reply_queue"))
+                                for r in refs]):
         obj, _meta = chat([{"role": "system", "content": system},
                            {"role": "user", "content": json.dumps({"items": items}, ensure_ascii=False)}],
                           purpose="briefing-backlog", schema=BACKLOG_SCHEMA,
