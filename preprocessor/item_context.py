@@ -24,7 +24,10 @@ The parts (Part), each with its source, the time its source last changed
   thread      the local model's record of the thread, as the row's copy
               holds it (thread_brief); the record store is not read yet
   project     the projects the item's rows are linked to
-  people      the sender and the people the record names
+  people      the sender and the people the record names; in an owner
+              process, once the people store and the rows' links exist,
+              the item's people by role (people.people_part: an opaque
+              person reference, the name and kind, never an address)
 
 The other parts the design names (mail_text, history, work, outcomes,
 calendar, rules, conversation, digest) are not built yet: a Context lists
@@ -966,7 +969,15 @@ def apply_view(part: Part, v: str):
     if part.name == "thread":
         return {k: d[k] for k in THREAD_FACTS if d.get(k) not in (None, "", [])} if v == "facts" else {}
     if part.name == "people":
-        return {"from": d.get("from")} if v == "facts" and d.get("from") else {}
+        # The rows' links: a role and an opaque person reference at every
+        # level (the fixed line too), the name and kind from facts up; never
+        # an address (people_part holds none) and nothing of anyone's tone.
+        links = d.get("links") or []
+        keys = ("role", "person", "row") if v == "fixed line" else ("role", "person", "row", "name", "kind", "src")
+        out = {"from": d.get("from")} if v == "facts" and d.get("from") else {}
+        if links and v in ("facts", "fixed line"):
+            out["links"] = [{k: x[k] for k in keys if x.get(k)} for x in links]
+        return out
     if part.name == "project":
         return {"projects": list(d.get("projects") or [])}
     return {}
@@ -1064,11 +1075,34 @@ def _parts_of(key: str, names, *, as_of: str, snap, conn, built: dict, mem, rows
                           .split()) if lead_row.get("from_email") else ""
         people = [{"name": p.get("name") or "", "role": p.get("role") or ""}
                   for p in brief.get("people") or [] if isinstance(p, dict)]
-        out["people"] = make_part("people", "ledger", {"from": sender, "people": people},
-                                  as_of=str(lead_row.get("updated_at") or ""), keep="facts",
-                                  provenance="mail",
-                                  gaps=("no role in the item, VIP, keep-list membership or tone line",))
+        links = _people_links(sorted(member), conn)
+        if links is None:
+            out["people"] = make_part("people", "ledger", {"from": sender, "people": people},
+                                      as_of=str(lead_row.get("updated_at") or ""), keep="facts",
+                                      provenance="mail",
+                                      gaps=("no role in the item, VIP, keep-list membership or tone line",))
+        else:
+            out["people"] = make_part("people", "people", {"from": sender, "people": people, "links": links},
+                                      as_of=str(lead_row.get("updated_at") or ""), keep="facts",
+                                      provenance="mail", gaps=("no VIP, keep-list membership or tone line",))
     return out
+
+
+def _people_links(row_ids, conn):
+    """The item's people from the rows' links (people.people_part: each
+    role with an opaque person reference, the name and the kind, never an
+    address), for an owner-side reader; None where the people store or
+    the links cannot be read, and the part keeps its gap."""
+    if not row_ids or not _ot.is_owner_process():
+        return None
+    try:
+        try:
+            from . import people as _people
+        except ImportError:
+            import people as _people
+        return _people.people_part(row_ids, ledger_conn=conn)
+    except Exception:
+        return None
 
 
 def parts(key: str, names=(), *, as_of: str = "", snap=None, conn=None) -> dict[str, Part]:

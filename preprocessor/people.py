@@ -115,7 +115,21 @@ them.
     people.py shadow                    one shadow run now (once a day at most)
     people.py report [--days 7] [--json]   the shadow's counts
     people.py directory-probe [--json]  which directory reads the sign-in allows
-    people.py build [--dry-run] [--json]   build or refresh the store (counts only)
+    people.py build [--dry-run] [--json]   build or refresh the store (counts only);
+                                        it also gives a person to each row's link
+                                        that has none yet (fill_links)
+    people.py link-items [--dry-run | --apply] [--json]
+                                        the backfill of the rows' people
+                                        (item_people), a dry run by default
+
+The rows' people (docs/ARCHITECTURE.md, "People: the links to rows"):
+ledger.lodge's people step (lodge_links) and the owner's backfill
+(link_items) work out who a row involves from structure (row_links), and
+the owner's processes give each link its person (_resolve): code decides
+identity, the local model's record only names a role. ledger.write_people
+writes them. people_of, items_of, people_part (the item context) and
+counterparts (the item tree's R2) read them, owner process only; no
+decision reads them.
 """
 from __future__ import annotations
 
@@ -2047,6 +2061,36 @@ def _propose_c4(conn, pid: str, at: str, n: Counter, actor: str) -> None:
             _propose(conn, pid, hits.pop(), ["C4"], at, n, actor)
 
 
+def _clean_name(name_form) -> str:
+    name = " ".join(str(name_form or "").split())[:NAME_MAX]
+    if not re.search(r"[^\W\d_]", name):
+        raise ValueError("no name to keep")
+    return name
+
+
+def _named(conn, name: str, kind: str, src: str, by: str, at: str, n: Counter) -> str:
+    """The name-only person of `kind` with that full name when one exists
+    (so later items about them join up), else a new one, with a C4
+    question when a person with an address has that name. A one-word name
+    always makes a new record and is never asked about."""
+    key = _pr.name_key(name)
+    if key:
+        row = conn.execute("SELECT p.id FROM persons p JOIN names n ON n.person_id = p.id "
+                           "WHERE p.name_only = 1 AND p.kind = ? AND n.name_key = ? "
+                           "ORDER BY p.created_at, p.id LIMIT 1", (kind, key)).fetchone()
+        if row:
+            return row[0]
+    about = kind != "service"
+    pid = _create_person(conn, kind=kind, kind_src="code", created_src=src, at=at, actor=by,
+                         name_only=True, data={"about": True} if about else {"owed_to": True})
+    conn.execute("INSERT INTO names (person_id, ident, name, name_key, source, src, at) "
+                 "VALUES (?, '', ?, ?, ?, ?, ?)", (pid, name, key, "about" if about else "owed_to", src, at))
+    n["named"] += 1
+    if key:
+        _propose_c4(conn, pid, at, n, by)
+    return pid
+
+
 def ensure_person(*, name_form: str, about: bool = True, src: str = "model", by: str = "code:item",
                   now: datetime | None = None) -> str:
     """The person an item is about, from a name alone (owner decision 2):
@@ -2059,27 +2103,96 @@ def ensure_person(*, name_form: str, about: bool = True, src: str = "model", by:
         raise ValueError("a name alone makes a person only for the person an item is about")
     if src not in STORE_SRCS:
         raise ValueError(f"src is one of {', '.join(STORE_SRCS)}")
-    name = " ".join(str(name_form or "").split())[:NAME_MAX]
-    if not re.search(r"[^\W\d_]", name):
-        raise ValueError("no name to keep")
-    key = _pr.name_key(name)
+    name = _clean_name(name_form)
     at = _ts(now or _now())
     conn = _open_write()
     try:
         with _tx(conn):
-            if key:
-                row = conn.execute("SELECT p.id FROM persons p JOIN names n ON n.person_id = p.id "
-                                   "WHERE p.name_only = 1 AND n.name_key = ? ORDER BY p.created_at, p.id LIMIT 1",
-                                   (key,)).fetchone()
-                if row:
-                    return row[0]
-            pid = _create_person(conn, kind="person", kind_src="code", created_src=src, at=at, actor=by,
-                                 name_only=True, data={"about": True})
-            conn.execute("INSERT INTO names (person_id, ident, name, name_key, source, src, at) "
-                         "VALUES (?, '', ?, ?, 'about', ?, ?)", (pid, name, key, src, at))
-            if key:
-                _propose_c4(conn, pid, at, Counter(), by)
-            return pid
+            return _named(conn, name, "person", src, by, at, Counter())
+    finally:
+        conn.close()
+
+
+def ensure_service(*, name_form: str, src: str = "model", by: str = "code:item",
+                   now: datetime | None = None) -> str:
+    """An office or a system an item is owed to (role owed_to: a portal, a
+    program, a journal's office), from a name alone: a name-only person of
+    kind `service`, the one of that full name when it exists, else a new
+    one, joined to anyone only through a C4 question. Returns its id."""
+    if src not in STORE_SRCS:
+        raise ValueError(f"src is one of {', '.join(STORE_SRCS)}")
+    name = _clean_name(name_form)
+    at = _ts(now or _now())
+    conn = _open_write()
+    try:
+        with _tx(conn):
+            return _named(conn, name, "service", src, by, at, Counter())
+    finally:
+        conn.close()
+
+
+def _open_existing() -> sqlite3.Connection | None:
+    """The store for writing when it exists, None before the first build:
+    nothing but the build creates it. Owner process only."""
+    _require_owner()
+    d = _store_dir(create=False)
+    if d is None or not os.path.lexists(d / STORE_FILE):
+        return None
+    return _open_write()
+
+
+def _ensure_ident(conn, i: str, *, name: str = "", src: str, by: str, at: str, n: Counter) -> str | None:
+    """The person identifier `i` belongs to (merges followed), in conn's
+    transaction: a new person of that one identifier (P1) when the store
+    lacks it, `service` by structure when its local part is role-shaped
+    and no full name comes with it. A better src raises the identifier's,
+    nothing lowers it; a name form given is kept on it."""
+    kind = _split(i)[0]
+    if kind not in KINDS:
+        return None
+    row = conn.execute("SELECT person_id, src FROM identifiers WHERE ident = ?", (i,)).fetchone()
+    if row is not None:
+        own = row[0]
+        if SRC_RANK.get(src, 99) < SRC_RANK.get(row[1], 99):
+            conn.execute("UPDATE identifiers SET src = ?, updated_at = ? WHERE ident = ?", (src, at, i))
+            _event(conn, "src", by, at, person=own, ident=i, data={"from": row[1], "to": src})
+            n["src_raised"] += 1
+    else:
+        role_shaped = kind == "mail" and bool(ROLE_WORDS.match(_local_host(i)[0]))
+        pkind = "service" if role_shaped and not _pr.name_key(name) else "person"
+        own = _create_person(conn, kind=pkind, kind_src="code", created_src=src, at=at, actor=by)
+        conn.execute("INSERT INTO identifiers (ident, kind, person_id, source, first_seen, src, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?)", (i, kind, own, "lodge", at, src, at))
+        _event(conn, "link", by, at, person=own, ident=i, rule="P1", data={"source": "lodge", "src": src})
+        n["persons"] += 1
+        n["identifiers"] += 1
+    clean = " ".join(str(name or "").split())[:NAME_MAX]
+    if clean and re.search(r"[^\W\d_]", clean):
+        cur = conn.execute("INSERT OR IGNORE INTO names (person_id, ident, name, name_key, source, src, at) "
+                           "VALUES (?,?,?,?,?,?,?)", (own, i, clean, _pr.name_key(clean), "lodge", src, at))
+        n["names"] += cur.rowcount
+    return _root(conn, own)
+
+
+def ensure_ident(kind: str, value, *, name_form: str = "", src: str = "header", by: str = "code:lodge",
+                 now: datetime | None = None) -> str | None:
+    """The person of an identifier first seen at lodge: the store's person
+    for it, or a new person of that one identifier (P1, the rule every
+    address follows). `src` is whose word the identifier is (STORE_SRCS:
+    `header` when a message is behind it, `assistant` for an address a
+    lane typed). None when the value is no identifier or there is no store
+    yet (the build makes it; this never does). Owner process only."""
+    i = ident(kind, value)
+    if src not in STORE_SRCS:
+        raise ValueError(f"src is one of {', '.join(STORE_SRCS)}")
+    if not i:
+        return None
+    conn = _open_existing()
+    if conn is None:
+        return None
+    try:
+        with _tx(conn):
+            return _ensure_ident(conn, i, name=name_form, src=src, by=by, at=_ts(now or _now()), n=Counter())
     finally:
         conn.close()
 
@@ -2309,7 +2422,7 @@ def build(*, dry_run: bool = False, now: datetime | None = None, sources: Source
     if dry_run:
         src = sources if sources is not None else read_sources(True)
         g = graph(src.sightings)
-        mem = sqlite3.connect(DRY_RUN_DB, uri=True, isolation_level=None)
+        mem = _memory_db()
         try:
             ro = _open_read()
             had = ro is not None
@@ -2321,10 +2434,11 @@ def build(*, dry_run: bool = False, now: datetime | None = None, sources: Source
             mem.execute("PRAGMA foreign_keys=ON")
             _schema(mem)
             n = _apply(mem, src, g, now, batch=batch, policy=policy)
+            links = _fill_for_build(mem, dry_run=True, now=now)
             after = store_counts(mem)
         finally:
             mem.close()
-        return _build_report(src, n, after, dry_run=True, store="present" if had else "none")
+        return _build_report(src, n, after, dry_run=True, store="present" if had else "none", links=links)
     d = _store_dir(create=True)
     with _build_lock(d):
         had = os.path.lexists(d / STORE_FILE)
@@ -2333,16 +2447,34 @@ def build(*, dry_run: bool = False, now: datetime | None = None, sources: Source
         conn = _open_write()
         try:
             n = _apply(conn, src, g, now, batch=batch, policy=policy)
+            links = _fill_for_build(conn, dry_run=False, now=now)
             after = store_counts(conn)
         finally:
             conn.close()
-    return _build_report(src, n, after, dry_run=False, store="present" if had else "created")
+    return _build_report(src, n, after, dry_run=False, store="present" if had else "created", links=links)
 
 
-def _build_report(src: Sources, n: Counter, after: dict, *, dry_run: bool, store: str) -> dict:
+def _fill_for_build(store, *, dry_run: bool, now: datetime) -> dict:
+    """The build's pass over the rows' links no person is on yet
+    (fill_links); its failure never fails the build."""
+    try:
+        return fill_links(store, dry_run=dry_run, now=now)
+    except Exception as e:
+        print(f"people.py build: the links were not filled: {type(e).__name__}", file=sys.stderr)
+        return {"error": type(e).__name__}
+
+
+def _memory_db() -> sqlite3.Connection:
+    """The dry runs' copy of the store: a database in memory only."""
+    mem = sqlite3.connect(DRY_RUN_DB, uri=True, isolation_level=None)
+    return mem
+
+
+def _build_report(src: Sources, n: Counter, after: dict, *, dry_run: bool, store: str,
+                  links: dict | None = None) -> dict:
     return {"dry_run": dry_run, "store": store, "sources": dict(src.status),
             "sources_skipped": sum(1 for v in src.status.values() if v != "read"),
-            "writes": _writes(n), "after": after}
+            "writes": _writes(n), "after": after, "links": links or {}}
 
 
 def build_lines(rep: dict) -> list[str]:
@@ -2377,6 +2509,13 @@ def build_lines(rep: dict) -> list[str]:
         f"{a['proposals']['rejected']} rejected; {_n(a['vetoes'], 'veto', 'vetoes')}, {a['merged']} merged; "
         f"{_n(a['events'], 'event')}",
     ]
+    lk = rep.get("links") or {}
+    if lk.get("error"):
+        out.append(f"the rows' links were not filled ({lk['error']})")
+    elif lk.get("links"):
+        out.append(f"the rows' links with no person yet: {_n(lk['links'], 'link')} on {_n(lk['rows'], 'row')}; "
+                   f"given a person: {lk['filled']}; left out as the owner himself: {lk['removed']}; "
+                   f"with no person still: {lk['unresolved']}")
     return out
 
 
@@ -2513,6 +2652,804 @@ def mark_asked(proposal_id: int, now: datetime) -> None:
         conn.close()
 
 
+# ── a row's people (item_people; docs/ARCHITECTURE.md, "People: the links to rows") ─
+# Who a row involves comes from structure, never from a model deciding who
+# a person is. The model's record names a role (the letter's person, its
+# destinations, the work's counterpart); code decides identity: a name
+# reaches a person with an address only when the thread's own headers pair
+# that name with exactly one address, and any other name makes a name-only
+# person (ensure_person, ensure_service) that a C4 question may join to
+# someone. ledger.write_people is the one writer; these functions work out
+# what it writes.
+
+# The lodge paths whose sender comes from the mail's own headers, in an
+# owner process (intake, its scheduling rows, the kept-mail rows, a work
+# case's rows). Every other path's links are the assistant's claim.
+HEADER_VERBS = ("intake", "add_entry", "kept", "case")
+# Whose word a link's identifier is in the store (STORE_SRCS), by the
+# link's src (ledger.PEOPLE_SRCS).
+LINK_STORE_SRC = {"owner": "owner", "header": "header", "code": "header", "case": "assistant",
+                  "record": "model", "assistant": "assistant"}
+# The roles a name alone makes a person for: the person an item is about
+# (owner decision 2) and the office or system it is owed to.
+NAMED_ROLES = {"about": "person", "owed_to": "service"}
+# The roles that say who the other side of an item is (the item tree's R2):
+# a `service` counts only through `about`; the owner never does.
+COUNTERPART_ROLES = ("asker", "about", "owed_to", "waiting_on")
+LINKS_BY = "code:link-items"
+FILL_BY = "code:build"
+LETTER_ROLES = ("request", "reminder", "confirmation")
+DESTINATIONS_MAX = 12
+_PID = re.compile(r"p_[0-9a-f]{16}")
+
+
+def name_ident(name) -> str:
+    """`name:<as written>`, spaces folded; '' for no name."""
+    clean = " ".join(str(name or "").split())[:NAME_MAX]
+    return f"name:{clean}" if re.search(r"[^\W\d_]", clean) else ""
+
+
+def ident_of(value) -> str:
+    """What a lane or a case wrote, as an item_people identifier: an
+    address, a Teams id or a person id as itself, anything else as a name;
+    '' for an address that does not parse."""
+    v = str(value or "").strip()
+    if not v:
+        return ""
+    if "@" in v:
+        return _mail(v)
+    if _PID.fullmatch(v):
+        return f"pid:{v}"
+    t = ident("teams", v)
+    return t or name_ident(v)
+
+
+def _meta_of(row: dict) -> dict:
+    m = row.get("metadata")
+    if isinstance(m, str):
+        try:
+            m = json.loads(m or "{}")
+        except ValueError:
+            m = {}
+    return m if isinstance(m, dict) else {}
+
+
+def _record_result(record) -> dict:
+    res = record.get("result") if isinstance(record, dict) else None
+    return res if isinstance(res, dict) else {}
+
+
+def _facts(record) -> dict:
+    f = record.get("keep_facts") if isinstance(record, dict) else None
+    return f if isinstance(f, dict) else {}
+
+
+def header_pairs(row: dict, seen: dict | None = None, record: dict | None = None, thread=()) -> list:
+    """The (identifier, name) pairs the thread's own headers give: the row's
+    sender and name, the caller's (intake's) sender name, and each record's
+    sender and the sender's name on the thread."""
+    seen = seen or {}
+    out = []
+    sender = _mail(row.get("from_email"))
+    for nm in (row.get("from_name"), seen.get("from_name")):
+        if sender and nm:
+            out.append((sender, str(nm)))
+    for r in ([record] if isinstance(record, dict) else []) + [r for r in thread or () if isinstance(r, dict)]:
+        i, nm = _mail(r.get("from")), _facts(r).get("name")
+        if i and nm:
+            out.append((i, str(nm)))
+    return out
+
+
+def paired(name, pairs) -> str:
+    """The one identifier the headers pair this full name with, else '':
+    a one-word name, or a name two addresses carry, pairs with none."""
+    key = _pr.name_key(str(name or ""))
+    if not key:
+        return ""
+    hits = {i for i, nm in pairs if _pr.name_key(nm) == key}
+    return hits.pop() if len(hits) == 1 else ""
+
+
+def _letter(res: dict) -> dict:
+    x = res.get("letter")
+    return x if isinstance(x, dict) and x.get("role") in LETTER_ROLES else {}
+
+
+def _work(res: dict) -> dict:
+    x = res.get("work")
+    return x if isinstance(x, dict) and x.get("role") in LETTER_ROLES and x.get("kind") not in (None, "", "none") \
+        else {}
+
+
+def _waits(row: dict, meta: dict, res: dict) -> bool:
+    """The other side owes the next move, by structure: a waiting row, a
+    record that says the owner awaits a reply, or a thread that ends on the
+    owner's own question (ledger.waiting_on_reply's mark, with no day
+    limit: it says who, not how long)."""
+    if _led.is_waiting(row):
+        return True
+    if res.get("state") == "awaiting-reply":
+        return True
+    brief = meta.get("thread_brief")
+    w = brief.get("waiting_on_reply") if isinstance(brief, dict) else None
+    return isinstance(w, dict) and bool(w.get("since"))
+
+
+def row_links(row: dict, *, base: str, seen: dict | None = None, record: dict | None = None,
+              thread=(), owner: bool = True) -> list[dict]:
+    """The links a row's structure gives (no store read): pure.
+
+    `row` a ledger row (its columns and `metadata`); `base` the src of what
+    the row's own columns say (`header` when its sender came from the mail,
+    `assistant` when a lane typed it); `seen` what the caller saw beyond
+    the columns ({"from_name", "to", "cc", "exclude", "record" (the item's
+    copy of the local model's record), "case" ({name, email, about, part}),
+    "claims" ([role, who] a lane gives)}); `record` and `thread` the
+    owner-side mail records of the row's message and of its thread.
+
+      asker       the sender (base)
+      waiting_on  the sender, when the row waits by structure (code)
+      copied      the To and Cc the caller saw (base) and the record's
+                  participants (header), less the sender and `exclude`
+      about       the record's letter person (record); a case's
+                  counterpart for a kind about a person (case)
+      owed_to     the letter's destinations, and the work's counterpart
+                  unless the headers pair it with the sender (record); a
+                  case's counterpart for any other kind, a letter part's
+                  destination (case)
+      any         a lane's claim (assistant)
+    With `owner` False (a resident process) every link is the assistant's
+    claim. Each is {role, ident, src, name}; one per role and identifier,
+    the best src kept."""
+    seen = seen if isinstance(seen, dict) else {}
+    meta = _meta_of(row)
+    out: dict = {}
+
+    def put(role, i, src, name=""):
+        if not i:
+            return
+        if not owner:
+            src = "assistant"
+        k = (role, i)
+        if k in out and _led.PEOPLE_SRC_RANK[out[k]["src"]] <= _led.PEOPLE_SRC_RANK[src]:
+            return
+        out[k] = {"role": role, "ident": i, "src": src, "name": " ".join(str(name or "").split())[:NAME_MAX]}
+
+    sender = _mail(row.get("from_email"))
+    rec_name = _facts(record).get("name") if record and _mail(record.get("from")) == sender else ""
+    sender_name = row.get("from_name") or seen.get("from_name") or rec_name or ""
+    put("asker", sender, base, sender_name)
+    res = _record_result(record) or (seen.get("record") if isinstance(seen.get("record"), dict) else {})
+    if sender and _waits(row, meta, res):
+        put("waiting_on", sender, "code" if base == "header" else base, sender_name)
+    pairs = header_pairs(row, seen, record, thread)
+    names = {}
+    for i, nm in pairs:
+        names.setdefault(i, nm)
+    skip = {sender} | {_mail(a) for a in seen.get("exclude") or ()}
+    for a in list(seen.get("to") or ()) + list(seen.get("cc") or ()):
+        i = _mail(a)
+        if i and i not in skip:
+            put("copied", i, base, names.get(i, ""))
+    for a in _facts(record).get("participants") or ():
+        i = _mail(a)
+        if i and i not in skip:
+            put("copied", i, "header", names.get(i, ""))
+    letter = _letter(res)
+    if letter.get("person"):
+        put("about", name_ident(letter["person"]), "record", letter["person"])
+    dests = [d.get("name") for d in letter.get("destinations") or () if isinstance(d, dict) and d.get("name")]
+    for d in (dests or [letter.get("destination")])[:DESTINATIONS_MAX]:
+        put("owed_to", name_ident(d), "record", d)
+    work = _work(res)
+    cp = str(work.get("counterpart") or "")
+    if cp and not (sender and paired(cp, pairs) == sender):
+        put("owed_to", name_ident(cp), "record", cp)
+    case = seen.get("case") if isinstance(seen.get("case"), dict) else {}
+    if case:
+        role = "about" if case.get("about") else "owed_to"
+        ci = _mail(case.get("email")) or name_ident(case.get("name"))
+        if ci and not (role == "owed_to" and ci == sender):
+            put(role, ci, "case", case.get("name") or "")
+        if case.get("part"):
+            put("owed_to", name_ident(case["part"]), "case", case["part"])
+    for claim in seen.get("claims") or ():
+        try:
+            role, who = claim
+        except (TypeError, ValueError):
+            continue
+        if role in _led.PEOPLE_ROLES:
+            put(role, ident_of(who), "assistant", "" if "@" in str(who) else who)
+    return sorted(out.values(), key=lambda x: (_led.PEOPLE_ROLES.index(x["role"]), x["ident"]))
+
+
+def _resolve(conn, links: list, pairs, *, at: str, by: str, n: Counter) -> list[dict]:
+    """Each link with its person, in the store's transaction on conn:
+    an address or a Teams id is its identifier's person (one is made when
+    the store lacks it); a person id the store holds is itself; a name for
+    `about` or `owed_to` is the person of the one address the thread's
+    headers pair it with (never for a lane's claim), else a name-only
+    person; any other name stays unresolved. The owner is never waited on
+    or copied: such a link is dropped."""
+    out = []
+    for link in links:
+        i, role, src = link["ident"], link["role"], link["src"]
+        kind, _, value = i.partition(":")
+        pid = None
+        if kind in KINDS:
+            pid = _ensure_ident(conn, i, name=link.get("name") or "", src=LINK_STORE_SRC[src], by=by, at=at, n=n)
+        elif kind == "pid":
+            pid = _root(conn, value)
+        elif kind == "name" and role in NAMED_ROLES:
+            hit = paired(value, pairs) if src != "assistant" else ""
+            if hit:
+                pid = _ensure_ident(conn, hit, src="header", by=by, at=at, n=n)
+                n["name_paired"] += 1
+            else:
+                pid = _named(conn, _clean_name(value), NAMED_ROLES[role], LINK_STORE_SRC[src], by, at, n)
+        if pid and role in ("waiting_on", "copied") and \
+                conn.execute("SELECT kind FROM persons WHERE id = ?", (pid,)).fetchone()[0] == "self":
+            n["self_dropped"] += 1
+            continue
+        out.append({**link, "person_id": pid})
+    return out
+
+
+def _record_index() -> dict:
+    """The owner's mail records by message and by thread
+    (mail_privacy.load_index, cached by the file's change); {} when they
+    cannot be read."""
+    try:
+        import mail_privacy
+        return mail_privacy.load_index() or {}
+    except Exception:
+        return {}
+
+
+def records_of(row: dict, index: dict | None) -> tuple:
+    """(the record of the row's message, the records of its thread)."""
+    idx = index or {}
+    rec = (idx.get("by_id") or {}).get(str(row.get("source_message_id") or "")) or None
+    conv = str(row.get("conversation_id") or (rec or {}).get("conversation_id") or "")
+    return rec, list((idx.get("by_conv") or {}).get(conv) or []) if conv else []
+
+
+def lodge_links(entry_id: str, fields: dict, meta: dict, seen: dict | None = None, *, verb: str = "",
+                now: datetime | None = None, index: dict | None = None) -> list[dict]:
+    """ledger.lodge's people step: a new row's links (row_links) and, in an
+    owner process with a store, each one's person at once (_resolve). In
+    any other process every link is the assistant's claim with no person:
+    the owner's pass fills it (fill_links, from the nightly build, and
+    link_items). The links ledger.write_people takes."""
+    owner = owner_process()
+    base = "header" if owner and verb in HEADER_VERBS else "assistant"
+    row = dict(fields, id=entry_id, metadata=meta)
+    record, thread = records_of(row, index if index is not None else _record_index()) if owner else (None, [])
+    links = row_links(row, base=base, seen=seen, record=record, thread=thread, owner=owner)
+    bare = [{**x, "person_id": None} for x in links]
+    if not links or not owner:
+        return bare
+    try:
+        conn = _open_existing()
+    except Exception as e:
+        print(f"NOTE: the people store was not opened for {entry_id}: {type(e).__name__}", file=sys.stderr)
+        return bare
+    if conn is None:
+        return bare
+    try:
+        with _tx(conn):
+            return _resolve(conn, links, header_pairs(row, seen, record, thread), at=_ts(now or _now()),
+                            by="code:lodge", n=Counter())
+    except Exception as e:
+        print(f"NOTE: the people of {entry_id} were left for the owner's pass: {type(e).__name__}",
+              file=sys.stderr)
+        return bare
+    finally:
+        conn.close()
+
+
+# ── the owner's passes over item_people ──────────────────────────────
+
+def _ledger_write():
+    conn = _led.guarded_connect(_led.DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _ledger_read():
+    conn = _led.guarded_connect(_led.DB_PATH, read_only=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _has_links_table(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_people'").fetchone() \
+        is not None
+
+
+def _links_by_ref(conn) -> dict:
+    out: dict = defaultdict(list)
+    if not _has_links_table(conn):
+        return out
+    for ref, role, i, pid, src in conn.execute("SELECT ref, role, ident, person_id, src FROM item_people "
+                                               "ORDER BY ref, role, ident"):
+        out[ref].append({"role": role, "ident": i, "person_id": pid, "src": src})
+    return out
+
+
+def _apply_links(plan: list, *, actor: str, verb: str, backfill: bool, batch: int) -> Counter:
+    """Write each (ref, add, remove) through ledger.write_people, one
+    transaction per batch of rows."""
+    n: Counter = Counter()
+    for chunk in _chunks(plan, batch):
+        conn = _ledger_write()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for ref, add, remove in chunk:
+                    try:
+                        got = _led.write_people(conn, ref, add=add, remove=remove, actor=actor, verb=verb,
+                                                backfill=backfill)
+                    except ValueError:
+                        n["refused"] += 1
+                        continue
+                    for k in ("added", "raised", "filled", "removed", "skipped"):
+                        n[k] += got[k]
+                    n["rows_changed"] += bool(got["people"])
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+        finally:
+            conn.close()
+    return n
+
+
+def _would(have: list, want: list) -> tuple[list, list, Counter]:
+    """What write_people would do to a row that has `have` given `want`:
+    (add, remove, counts). The owner's pass removes only a waiting or
+    copied link it resolved to the owner himself."""
+    n: Counter = Counter()
+    old = {(x["role"], x["ident"]): x for x in have}
+    add = []
+    for x in want:
+        cur = old.get((x["role"], x["ident"]))
+        if cur is None:
+            add.append(x)
+            n["added"] += 1
+            n[f"role:{x['role']}"] += 1
+            n[f"src:{x['src']}"] += 1
+            continue
+        better = _led.PEOPLE_SRC_RANK[x["src"]] < _led.PEOPLE_SRC_RANK.get(cur["src"], 99)
+        fill = cur["person_id"] is None and x.get("person_id")
+        if better or fill:
+            add.append({**x, "src": x["src"] if better else cur["src"]})
+            n["raised"] += bool(better)
+            n["filled"] += bool(fill)
+    return add, [], n
+
+
+def fill_links(store, *, dry_run: bool = False, index: dict | None = None, now: datetime | None = None,
+               batch: int = BATCH, handled=()) -> dict:
+    """The owner's pass over links no person is on yet (a resident's lodge,
+    or one before the store existed): each gets its person as lodge would
+    give it (_resolve, on `store`, a write connection to the store or its
+    dry-run copy), and a waiting or copied link that is the owner himself
+    is removed. A lane's name never reaches a person with an address here.
+    With `dry_run` the ledger is only read. Counts only."""
+    if not Path(_led.DB_PATH).exists():
+        return {"rows": 0, "links": 0, "filled": 0, "removed": 0, "unresolved": 0}
+    lc = _ledger_read()
+    try:
+        if not _has_links_table(lc):
+            return {"rows": 0, "links": 0, "filled": 0, "removed": 0, "unresolved": 0}
+        todo: dict = defaultdict(list)
+        for ref, role, i, src in lc.execute("SELECT ref, role, ident, src FROM item_people "
+                                            "WHERE person_id IS NULL ORDER BY ref, role, ident"):
+            if (ref, role, i) not in handled:
+                todo[ref].append({"role": role, "ident": i, "src": src, "name": ""})
+        rows = {}
+        for chunk in _chunks(sorted(todo), 500):
+            for r in lc.execute(f"SELECT * FROM ledger WHERE id IN ({_qs(len(chunk))})", chunk):
+                rows[r["id"]] = dict(r)
+    finally:
+        lc.close()
+    at, n = _ts(now or _now()), Counter()
+    needs_index = any(x["ident"].startswith("name:") and x["src"] != "assistant" for v in todo.values() for x in v)
+    idx = (index if index is not None else _record_index()) if needs_index else {}
+    plan = []
+    with _tx(store):
+        for ref in sorted(todo):
+            row = rows.get(ref)
+            if row is None:
+                continue
+            record, thread = records_of(row, idx)
+            got = _resolve(store, todo[ref], header_pairs(row, None, record, thread), at=at, by=FILL_BY, n=n)
+            kept = {(x["role"], x["ident"]) for x in got}
+            add = [x for x in got if x["person_id"]]
+            remove = [(x["role"], x["ident"]) for x in todo[ref] if (x["role"], x["ident"]) not in kept]
+            n["unresolved"] += sum(1 for x in got if not x["person_id"])
+            if add or remove:
+                plan.append((ref, add, remove))
+    out = {"rows": len(todo), "links": sum(len(v) for v in todo.values()),
+           "filled": sum(len(a) for _r, a, _x in plan), "removed": sum(len(x) for _r, _a, x in plan),
+           "unresolved": n["unresolved"]}
+    if not dry_run and plan:
+        _apply_links(plan, actor=FILL_BY, verb="fill", backfill=False, batch=batch)
+    return out
+
+
+def _asker_src(row: dict, record, thread, adds: dict) -> str:
+    """`header` when a message is behind the row's sender (its record, a
+    record of its thread, its thread brief, or the row is intake's: a
+    detector's id or a detector's add event), else `assistant`."""
+    sender = _mail(row.get("from_email"))
+    for r in ([record] if record else []) + list(thread):
+        if _mail(r.get("from")) == sender:
+            return "header"
+    brief = _meta_of(row).get("thread_brief")
+    for m in (brief.get("messages") or []) if isinstance(brief, dict) else []:
+        if isinstance(m, dict) and _mail(m.get("from")) == sender:
+            return "header"
+    rid = str(row.get("id") or "")
+    if _led.is_detector_row(rid) or rid.startswith("kept-") or str(adds.get(rid) or "").startswith("detector:"):
+        return "header"
+    return "assistant"
+
+
+def _case_seen(row: dict, cases: dict) -> dict:
+    """The case a row belongs to, as row_links takes it: the counterpart,
+    whether the kind is about a person, and a letter part's destination."""
+    try:
+        import cases as _cs
+        link = _cs.case_link(row)
+    except Exception:
+        return {}
+    c = cases.get(link.get("case")) if link else None
+    if not c:
+        return {}
+    about = c["counterpart"] == "person"
+    return {"name": c["name"], "email": c["email"], "about": about,
+            "part": link.get("part") if about and link.get("role") == "part" else ""}
+
+
+def _cases_table(conn) -> dict:
+    try:
+        import cases as _cs
+        out = {}
+        for cid, kind, name, email in conn.execute(
+                "SELECT id, kind, counterpart_name, counterpart_email FROM cases"):
+            try:
+                cp = _cs._kind_of(kind).counterpart
+            except Exception:
+                cp = "org"
+            out[cid] = {"name": name or "", "email": email or "", "counterpart": cp}
+        return out
+    except Exception:
+        return {}
+
+
+def _store_for_links(apply: bool):
+    """The store a links pass resolves people in: the store itself with
+    `apply`, else a copy of it in memory (a dry run writes nothing); None
+    when there is no store yet."""
+    if apply:
+        return _open_existing()
+    ro = _open_read()
+    if ro is None:
+        return None
+    mem = _memory_db()
+    try:
+        ro.backup(mem)
+    finally:
+        ro.close()
+    mem.execute("PRAGMA foreign_keys=ON")
+    return mem
+
+
+def link_items(*, apply: bool = False, now: datetime | None = None, batch: int = BATCH,
+               index: dict | None = None) -> dict:
+    """The owner's backfill of item_people for the rows that exist, from
+    the same structure the lodge step reads (row_links): the sender of
+    every row that has one, and, where the mail records still hold them,
+    the thread's participants and the record's roles; a work case's
+    counterpart and a letter part's destination. Each link gets its person
+    as lodge gives it, on the store (on a copy in memory without `apply`,
+    so a dry run writes nothing anywhere). Idempotent: a row's link is
+    added once, a better src raises it, a missing person is filled, a
+    lane's claim is never removed. One transaction per batch of rows, each
+    row's change one event marked as backfill. Then the links still with
+    no person are filled (fill_links). Counts only. Owner process only."""
+    _require_owner()
+    now = now or _now()
+    at, n = _ts(now), Counter()
+    if not Path(_led.DB_PATH).exists():
+        return {"dry_run": not apply, "store": "none", "rows": 0}
+    lc = _ledger_read()
+    try:
+        rows = [dict(r) for r in lc.execute("SELECT * FROM ledger ORDER BY id")]
+        have = _links_by_ref(lc)
+        cases = _cases_table(lc)
+        try:
+            adds = dict(lc.execute("SELECT entry_id, actor FROM ledger_events WHERE kind = 'add'").fetchall())
+        except sqlite3.Error:
+            adds = {}
+    finally:
+        lc.close()
+    idx = index if index is not None else _record_index()
+    store = _store_for_links(apply)
+    plan, handled = [], set()
+    try:
+        for chunk in _chunks(rows, batch):
+            with contextlib.ExitStack() as stack:
+                if store is not None:
+                    stack.enter_context(_tx(store))
+                for row in chunk:
+                    n["rows"] += 1
+                    n["core"] += _led.is_core_row(row)
+                    record, thread = records_of(row, idx)
+                    n["with_record"] += record is not None
+                    base = _asker_src(row, record, thread, adds) if row.get("from_email") else "assistant"
+                    n["with_sender"] += bool(_mail(row.get("from_email")))
+                    links = row_links(row, base=base, seen={"case": _case_seen(row, cases)}, record=record,
+                                      thread=thread)
+                    if store is not None:
+                        links = _resolve(store, links, header_pairs(row, None, record, thread), at=at,
+                                         by=LINKS_BY, n=n)
+                    else:
+                        links = [{**x, "person_id": None} for x in links]
+                    handled |= {(row["id"], x["role"], x["ident"]) for x in links}
+                    add, remove, w = _would(have.get(row["id"], []), links)
+                    n.update(w)
+                    if add or remove:
+                        plan.append((row["id"], add, remove))
+        if apply and plan:
+            n["refused"] += _apply_links(plan, actor=LINKS_BY, verb="link-items", backfill=True,
+                                         batch=batch)["refused"]
+        filled = fill_links(store, dry_run=not apply, index=idx, now=now, batch=batch, handled=handled) \
+            if store is not None else {"filled": 0, "removed": 0, "unresolved": 0}
+        after = store_counts(store) if store is not None else None
+    finally:
+        if store is not None:
+            store.close()
+    changed = len(plan)
+    had = store is not None
+    roles = {r: n[f"role:{r}"] for r in _led.PEOPLE_ROLES}
+    srcs = {s: n[f"src:{s}"] for s in _led.PEOPLE_SRCS}
+    return {"dry_run": not apply, "store": "present" if had else "none", "rows": n["rows"],
+            "core_rows": n["core"], "rows_with_sender": n["with_sender"], "rows_with_record": n["with_record"],
+            "rows_changed": changed, "links_added": n["added"], "by_role": roles, "by_src": srcs,
+            "raised": n["raised"], "filled": n["filled"] + filled["filled"],
+            "self_dropped": n["self_dropped"] + filled["removed"], "unresolved": filled["unresolved"],
+            "names_paired": n["name_paired"], "name_only_made": n["named"], "persons_made": n["persons"],
+            "refused": n["refused"], "store_after": after}
+
+
+def link_lines(rep: dict) -> list[str]:
+    """link_items in plain lines: numbers and fixed words only."""
+    verb = "would add" if rep["dry_run"] else "added"
+    head = "a dry run: nothing was written" if rep["dry_run"] else "the links were written"
+    if rep.get("store") == "none":
+        head += "; there is no people store yet, so no link gets a person (run `people.py build` first)"
+    if not rep.get("rows"):
+        return [head, "no rows to link"]
+    r = rep["by_role"]
+    s = rep["by_src"]
+    return [
+        head,
+        f"rows: {rep['rows']} ({rep['core_rows']} core); with a sender: {rep['rows_with_sender']}; "
+        f"with a mail record: {rep['rows_with_record']}; "
+        f"{'that would change' if rep['dry_run'] else 'changed'}: {rep['rows_changed']}",
+        f"{verb} {_n(rep['links_added'], 'link')}: asker {r['asker']}, waiting_on {r['waiting_on']}, "
+        f"copied {r['copied']}, about {r['about']}, owed_to {r['owed_to']}",
+        "  by source: " + ", ".join(f"{k} {v}" for k, v in s.items()),
+        f"confirmed by a header: {rep['raised']}; given a person: {rep['filled']}; "
+        f"left out as the owner himself: {rep['self_dropped']}; with no person yet: {rep['unresolved']}",
+        f"names paired by the thread's headers: {rep['names_paired']}; name-only records made: "
+        f"{rep['name_only_made']}; {_n(rep['persons_made'], 'new person', 'new people')}",
+    ]
+
+
+# ── the readers (owner process; read-only) ───────────────────────────
+
+def _standing(links: list) -> None:
+    """Mark each link of one row `standing`: a lane's claim never outranks
+    what the headers or code say. A claimed asker other than the one the
+    headers give, and a claimed role for someone whose role the headers or
+    code already give, are kept and marked not standing."""
+    strong = ("owner", "header", "code")
+    for x in links:
+        x["standing"] = True
+    who = lambda x: x["person"] or x["ident"]  # noqa: E731
+    top = [x for x in links if x["role"] == "asker" and x["src"] in strong]
+    for x in links:
+        if x["src"] != "assistant":
+            continue
+        if x["role"] == "asker" and top and all(who(t) != who(x) for t in top):
+            x["standing"] = False
+        elif any(o is not x and o["src"] in strong and who(o) == who(x) and o["role"] != x["role"]
+                 for o in links):
+            x["standing"] = False
+
+
+def _read_links(lc, refs) -> list:
+    refs = sorted({r for r in refs if r})
+    if not refs or not _has_links_table(lc):
+        return []
+    out = []
+    for chunk in _chunks(refs, 500):
+        out += [dict(zip(("ref", "role", "ident", "person_id", "src", "at", "by"), t)) for t in lc.execute(
+            f"SELECT ref, role, ident, person_id, src, at, by FROM item_people WHERE ref IN ({_qs(len(chunk))}) "
+            "ORDER BY ref, role, ident", chunk)]
+    return out
+
+
+def _person_of_link(c, x: dict, cache: dict) -> str | None:
+    pid = x.get("person_id")
+    if pid:
+        if pid not in cache:
+            cache[pid] = _root(c, pid)
+        return cache[pid]
+    kind, _, value = str(x.get("ident") or "").partition(":")
+    if kind in KINDS:
+        row = c.execute("SELECT person_id FROM identifiers WHERE ident = ?", (x["ident"],)).fetchone()
+        return _root(c, row[0]) if row else None
+    if kind == "pid":
+        return _root(c, value)
+    return None
+
+
+def people_of(ref: str, *, parts: bool = True, ledger_conn=None, conn: sqlite3.Connection | None = None
+              ) -> list[dict]:
+    """Who row `ref` involves: its links and, with `parts`, each of its
+    parts' links (ledger.parts_of), and for a part its item's asker and
+    about; each {ref, role, ident, person (the whole person, merges
+    followed; for a link no pass has filled yet, the store's person of
+    its identifier), src, by, at, part, from_item, standing}. A name with
+    no person stays a name. Owner process only; [] when there is no
+    store or no table."""
+    _require_owner()
+    lc = ledger_conn if ledger_conn is not None else _ledger_read()
+    try:
+        refs = {ref}
+        item_refs: set = set()
+        if parts:
+            refs |= {p["id"] for p in _led.parts_of(ref, conn=lc)}
+            row = lc.execute("SELECT parent_id FROM ledger WHERE id = ?", (ref,)).fetchone() \
+                if "parent_id" in {r[1] for r in lc.execute("PRAGMA table_info(ledger)")} else None
+            if row and row[0]:
+                item_refs = {row[0]}
+        links = _read_links(lc, refs | item_refs)
+    finally:
+        if ledger_conn is None:
+            lc.close()
+    links = [x for x in links if x["ref"] in refs or x["role"] in ("asker", "about")]
+    with _reading(conn) as c:
+        cache: dict = {}
+        for x in links:
+            x["person"] = _person_of_link(c, x, cache) if c is not None else None
+            x["part"] = x["ref"] != ref and x["ref"] not in item_refs
+            x["from_item"] = x["ref"] in item_refs
+    by_ref: dict = defaultdict(list)
+    for x in links:
+        by_ref[x["ref"]].append(x)
+    for v in by_ref.values():
+        _standing(v)
+    return sorted(links, key=lambda x: (x["from_item"] is False, x["ref"],
+                                        _led.PEOPLE_ROLES.index(x["role"]) if x["role"] in _led.PEOPLE_ROLES
+                                        else 99, x["ident"]))
+
+
+def items_of(person: str, roles=None, *, ledger_conn=None, conn: sqlite3.Connection | None = None) -> list[dict]:
+    """The rows a person is on: every link to any part of the whole person
+    (merges followed both ways), and the links no pass has filled yet
+    whose identifier is one of the person's; `roles` keeps those roles.
+    Each {ref, role, src}, once per row and role. Owner process only."""
+    _require_owner()
+    roles = tuple(roles) if roles else _led.PEOPLE_ROLES
+    with _reading(conn) as c:
+        if c is None:
+            return []
+        root = _root(c, person)
+        if root is None:
+            return []
+        members, idents = _members(c, root), _group_idents(c, root)
+    lc = ledger_conn if ledger_conn is not None else _ledger_read()
+    try:
+        if not _has_links_table(lc):
+            return []
+        q = (f"SELECT ref, role, src FROM item_people WHERE role IN ({_qs(len(roles))}) AND "
+             f"(person_id IN ({_qs(len(members))})"
+             + (f" OR (person_id IS NULL AND ident IN ({_qs(len(idents))}))" if idents else "") + ")")
+        got = lc.execute(q, (*roles, *members, *idents)).fetchall()
+    finally:
+        if ledger_conn is None:
+            lc.close()
+    best: dict = {}
+    for ref, role, src in got:
+        k = (ref, role)
+        if k not in best or _led.PEOPLE_SRC_RANK.get(src, 99) < _led.PEOPLE_SRC_RANK.get(best[k], 99):
+            best[k] = src
+    return [{"ref": r, "role": role, "src": s} for (r, role), s in sorted(best.items())]
+
+
+def people_part(refs, *, ledger_conn=None) -> list[dict] | None:
+    """The item context's people part, for an owner-side reader: each
+    standing link of the item's rows (and their parts) as {role, person
+    (an opaque, stable reference: the person id), name (the person's first
+    name form, or the name as written), kind, src, row}; never an address.
+    None outside an owner process, with no store, or with no links table:
+    the part then records its gap."""
+    try:
+        if not owner_process():
+            return None
+        conn = _open_read()
+    except Exception:
+        return None
+    if conn is None:
+        return None
+    try:
+        lc = ledger_conn if ledger_conn is not None else _ledger_read()
+        try:
+            if not _has_links_table(lc):
+                return None
+            out, seen_ = [], set()
+            for ref in sorted({r for r in refs if r}):
+                for x in people_of(ref, ledger_conn=lc, conn=conn):
+                    if not x["standing"]:
+                        continue
+                    k = (x["role"], x["person"] or x["ident"])
+                    if k in seen_:
+                        continue
+                    seen_.add(k)
+                    kind, _, value = x["ident"].partition(":")
+                    name = (names_of(x["person"], conn=conn)[:1] or [""])[0] if x["person"] else \
+                        (value if kind == "name" else "")
+                    out.append({"role": x["role"], "person": x["person"] or "", "name": name,
+                                "kind": (kind_of(x["person"], conn=conn) or "") if x["person"] else "",
+                                "src": x["src"], "row": x["ref"]})
+            return out
+        finally:
+            if ledger_conn is None:
+                lc.close()
+    finally:
+        conn.close()
+
+
+def counterparts(ledger_conn) -> dict | None:
+    """{row id: the person ids on its counterpart roles} for the item
+    tree's R2: asker, about, owed_to and waiting_on, merges followed; a
+    `service` only through `about`; never the owner. None outside an owner
+    process, with no store, or with no links table."""
+    try:
+        if not owner_process() or not _has_links_table(ledger_conn):
+            return None
+        conn = _open_read()
+    except Exception:
+        return None
+    if conn is None:
+        return None
+    try:
+        out: dict = defaultdict(set)
+        cache: dict = {}
+        kinds: dict = {}
+        for ref, role, i, pid in ledger_conn.execute(
+                f"SELECT ref, role, ident, person_id FROM item_people WHERE role IN "
+                f"({_qs(len(COUNTERPART_ROLES))})", COUNTERPART_ROLES):
+            p = _person_of_link(conn, {"ident": i, "person_id": pid}, cache)
+            if not p:
+                continue
+            if p not in kinds:
+                kinds[p] = conn.execute("SELECT kind FROM persons WHERE id = ?", (p,)).fetchone()[0]
+            if kinds[p] == "self" or (kinds[p] == "service" and role != "about"):
+                continue
+            out[ref].add(p)
+        return {k: frozenset(v) for k, v in out.items()}
+    finally:
+        conn.close()
+
+
 # ── the owner's command line ─────────────────────────────────────────
 
 def _refuse() -> int:
@@ -2535,6 +3472,12 @@ def main(argv: list[str] | None = None) -> int:
                                      "stored and never applied (counts only)")
     b.add_argument("--dry-run", action="store_true", help="say what a build would write; write nothing")
     b.add_argument("--json", action="store_true")
+    li = sub.add_parser("link-items", help="the backfill of the rows' people (item_people), counts only; "
+                                           "a dry run unless --apply")
+    mode = li.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="say what the backfill would write (the default)")
+    mode.add_argument("--apply", action="store_true", help="write the links")
+    li.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     if not owner_process():
         return _refuse()
@@ -2557,6 +3500,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"people.py build failed: {type(e).__name__}", file=sys.stderr)
             return 1
         print(json.dumps(rep, indent=2, sort_keys=True) if args.json else "\n".join(build_lines(rep)))
+        return 0
+    if args.cmd == "link-items":
+        try:
+            rep = link_items(apply=bool(args.apply))
+        except Exception as e:
+            print(f"people.py link-items failed: {type(e).__name__}", file=sys.stderr)
+            return 1
+        print(json.dumps(rep, indent=2, sort_keys=True) if args.json else "\n".join(link_lines(rep)))
         return 0
     if args.cmd == "census":
         rep = census()

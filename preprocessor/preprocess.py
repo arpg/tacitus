@@ -2303,6 +2303,21 @@ THREAD_ROW_SKIPS = {
 }
 
 
+def _row_people(item: dict) -> dict:
+    """What intake saw of a new row's people, for the lodge's people step
+    (people.row_links): the sender's name, the To and Cc (the owner's own
+    address and the group lists left out) and the local model's record the
+    item carries. The row's columns do not change."""
+    skip = {USER_EMAIL} | _ALL_GROUP_ADDRS
+    out = {"from_name": item.get("from_name") or "", "exclude": sorted(a for a in skip if a)}
+    for k in ("to", "cc"):
+        out[k] = [a for a in item.get(k) or () if isinstance(a, str) and a and a.lower() not in skip]
+    rec = item.get("remote_record")
+    if isinstance(rec, dict):
+        out["record"] = rec
+    return out
+
+
 def update_ledger_from_analysis(
     ledger: list,
     dropped_threads: list,
@@ -2342,7 +2357,7 @@ def update_ledger_from_analysis(
             "source_message_id": item.get("message_id", ""), "conversation_id": conv_id,
             "deadline": kind["deadline"] or None, "last_action": "", "notes": kind["notes"][:500],
             "metadata": {"closes_on": kind["closes_on"]} if kind.get("closes_on") else {},
-        }, by="detector:needs-reply", verb="intake", skip=INTAKE_ROW_SKIPS)
+        }, by="detector:needs-reply", verb="intake", people=_row_people(item), skip=INTAKE_ROW_SKIPS)
 
     # --- Scheduling requests ---
     for item in (scheduling_requests or []):
@@ -2362,7 +2377,7 @@ def update_ledger_from_analysis(
             "from_email": item.get("from", ""), "source_message_id": item.get("message_id", ""),
             "conversation_id": conv_id, "last_action": "",
             "notes": item.get("body_preview", "")[:200],
-        }, by="detector:scheduling", verb="intake", skip=THREAD_ROW_SKIPS)
+        }, by="detector:scheduling", verb="intake", people=_row_people(item), skip=THREAD_ROW_SKIPS)
 
     # --- Dropped threads ---
     for thread in dropped_threads:
@@ -2384,7 +2399,7 @@ def update_ledger_from_analysis(
             "from_email": thread["from"], "source_message_id": thread["message_id"],
             "conversation_id": thread.get("conversation_id", ""), "last_action": "",
             "notes": thread["body_preview"][:200],
-        }, by="detector:dropped-thread", verb="intake", skip=THREAD_ROW_SKIPS)
+        }, by="detector:dropped-thread", verb="intake", people=_row_people(thread), skip=THREAD_ROW_SKIPS)
 
     for finding in travel_findings:
         key = f"travel-{finding['receipt_count']}"

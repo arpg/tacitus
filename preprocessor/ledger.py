@@ -405,6 +405,33 @@ PART_TRIGGERS = tuple(k for k in PART_SCHEMA if k != PART_INDEX)
 PARTS_MIGRATIONS = (PARTS_COLUMN, *(re.sub(r"^CREATE (INDEX|TRIGGER) ", r"CREATE \1 IF NOT EXISTS ", sql)
                                     for sql in PART_SCHEMA.values()))
 
+# ── People on a row (issue #405): item_people ───────────────────────────
+# Who a row involves, one line per row, role and identifier: `ref` the row
+# (a plain row, an item or a part: a link stays on the row it describes,
+# so nothing moves when a row becomes a part), `role` one of PEOPLE_ROLES,
+# `ident` what the source named (`mail:<address>` or `teams:<id>` as
+# people.ident gives it, `name:<as written>`, `pid:<person id>`), never
+# rewritten; `person_id` the people store's person, filled only by an
+# owner process (NULL until then: a resident process cannot open the
+# store); `src` where the link came from (PEOPLE_SRCS, best first; a lane's
+# claim is `assistant` and never outranks a header's); `at`, and `by` the
+# writer's actor. write_people is its one writer. Nothing reads it to make
+# a decision: no keep, privacy or autonomy check reads a row's people
+# (people design 6.1); the readers are people.people_of and items_of, the
+# item context's people part and the item tree's shadow.
+PEOPLE_ROLES = ("asker", "owed_to", "waiting_on", "copied", "about")
+PEOPLE_SRCS = ("owner", "header", "code", "case", "record", "assistant")
+PEOPLE_SRC_RANK = {s: i for i, s in enumerate(PEOPLE_SRCS)}
+PEOPLE_IDENT_KINDS = ("mail", "teams", "name", "pid")
+PEOPLE_IDENT_MAX = 300
+# Copied people on one row, at most (the design's cap on a Cc line).
+PEOPLE_COPIED_MAX = 20
+ITEM_PEOPLE_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS item_people (ref TEXT NOT NULL, role TEXT NOT NULL, ident TEXT NOT NULL, "
+    "person_id TEXT, src TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL, PRIMARY KEY (ref, role, ident))",
+    "CREATE INDEX IF NOT EXISTS idx_item_people_person ON item_people(person_id)",
+)
+
 # Migrations for existing databases (ALTER TABLE is idempotent-safe via try/except)
 MIGRATIONS = [
     "ALTER TABLE ledger ADD COLUMN conversation_id TEXT",
@@ -426,6 +453,8 @@ MIGRATIONS = [
     # transaction (migrate_parts); a caller that runs the list one statement
     # at a time gets the same schema.
     *PARTS_MIGRATIONS,
+    # The people a row involves (item_people, above).
+    *ITEM_PEOPLE_SCHEMA,
 ]
 
 # The id prefixes of the rows preprocess.py's inbox detectors write: one
@@ -1393,6 +1422,134 @@ def _read_row(db, entry_id: str):
 REOPEN_FIELDS = frozenset({"status", "closed_at", "meta.reopened_at", "meta.close_vetoes"})
 
 
+# ── item_people: the one writer ────────────────────────────────────────
+# A link added, raised, filled or removed is a change to its row: one
+# `update` event (the #378 shape) whose evidence names each link by role,
+# the identifier's kind and a hash of it, never the address or the name.
+# lodge folds a new row's links into its `add` event instead (event=False).
+
+def _people_hash(ident: str) -> str:
+    return hashlib.sha256(str(ident).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _people_ev(role: str, ident: str, *rest) -> list:
+    return [role, str(ident).partition(":")[0], _people_hash(ident), *rest]
+
+
+def people_link_problem(link) -> str:
+    """Why `link` ({role, ident, src, person_id?}) cannot be written, or ''."""
+    if not isinstance(link, dict):
+        return "a link is a dict"
+    if link.get("role") not in PEOPLE_ROLES:
+        return f"role is one of {', '.join(PEOPLE_ROLES)}"
+    if link.get("src") not in PEOPLE_SRCS:
+        return f"src is one of {', '.join(PEOPLE_SRCS)}"
+    ident = link.get("ident")
+    kind, _, value = str(ident or "").partition(":")
+    if kind not in PEOPLE_IDENT_KINDS or not value.strip() or len(str(ident)) > PEOPLE_IDENT_MAX:
+        return "ident is mail:, teams:, name: or pid: and a value"
+    pid = link.get("person_id")
+    if pid is not None and not (isinstance(pid, str) and pid.startswith("p_")):
+        return "person_id is a person id or None"
+    return ""
+
+
+def ensure_people_table(db) -> None:
+    """The item_people table and its index, where missing (CREATE IF NOT
+    EXISTS: no write when they exist)."""
+    for sql in ITEM_PEOPLE_SCHEMA:
+        db.execute(sql)
+
+
+def write_people(db, ref: str, *, add=(), remove=(), actor: str, verb: str = "people",
+                 surface: str = "", backfill: bool = False, event: bool = True) -> dict:
+    """The one writer of item_people, in db's open transaction (it commits
+    nothing). `add`: links {role, ident, src, person_id?}; a new (role,
+    ident) on the row is written as given (copied people at most
+    PEOPLE_COPIED_MAX); one the row has keeps its ident and its writer,
+    takes a better src (PEOPLE_SRCS order: a header confirms a lane's
+    claim, nothing lowers one) and a person_id when it had none (an owner
+    pass). `remove`: (role, ident) pairs. With `event`, one `update` event
+    on the row records the change (`backfill` marks the owner's backfill).
+    Returns {"added", "raised", "filled", "removed", "skipped", "people"
+    (the event's evidence, {} when nothing changed)}. ValueError, with
+    nothing written, for a bad link or a row that does not exist."""
+    add = list(add or ())
+    remove = [tuple(x) for x in remove or ()]
+    for link in add:
+        problem = people_link_problem(link)
+        if problem:
+            raise ValueError(f"item_people: {problem}")
+    for x in remove:
+        if len(x) != 2 or x[0] not in PEOPLE_ROLES:
+            raise ValueError("item_people: a removal is (role, ident)")
+    if _sql_row(db, ref) is None:
+        raise ValueError(f"item_people: no row {ref}")
+    ensure_people_table(db)
+    at, by = _now(), _actor(actor)
+    ev: dict = {"added": [], "raised": [], "filled": [], "removed": []}
+    skipped = 0
+    for role, ident in remove:
+        cur = db.execute("DELETE FROM item_people WHERE ref = ? AND role = ? AND ident = ?", (ref, role, ident))
+        if cur.rowcount:
+            ev["removed"].append(_people_ev(role, ident))
+    for link in add:
+        role, ident, src, pid = link["role"], str(link["ident"]), link["src"], link.get("person_id")
+        have = db.execute("SELECT person_id, src FROM item_people WHERE ref = ? AND role = ? AND ident = ?",
+                          (ref, role, ident)).fetchone()
+        if have is None:
+            if role == "copied" and db.execute(
+                    "SELECT COUNT(*) FROM item_people WHERE ref = ? AND role = 'copied'",
+                    (ref,)).fetchone()[0] >= PEOPLE_COPIED_MAX:
+                skipped += 1
+                continue
+            db.execute("INSERT INTO item_people (ref, role, ident, person_id, src, at, by) VALUES (?,?,?,?,?,?,?)",
+                       (ref, role, ident, pid, src, at, by))
+            ev["added"].append(_people_ev(role, ident, src) + (["person"] if pid else []))
+            continue
+        old_pid, old_src = have[0], have[1]
+        if PEOPLE_SRC_RANK.get(src, 99) < PEOPLE_SRC_RANK.get(old_src, 99):
+            db.execute("UPDATE item_people SET src = ? WHERE ref = ? AND role = ? AND ident = ?",
+                       (src, ref, role, ident))
+            ev["raised"].append(_people_ev(role, ident, old_src, src))
+        if old_pid is None and pid:
+            db.execute("UPDATE item_people SET person_id = ? WHERE ref = ? AND role = ? AND ident = ?",
+                       (pid, ref, role, ident))
+            ev["filled"].append(_people_ev(role, ident))
+    ev = {k: v for k, v in ev.items() if v}
+    if ev and event:
+        evidence = {"people": ev, "via": _via(), "verb": verb}
+        if surface:
+            evidence["surface"] = surface
+        if backfill:
+            evidence["backfill"] = True
+        try:
+            import closure
+            closure.record_event(db, ref, "update", actor=by, evidence=evidence)
+        except Exception as e:
+            print(f"NOTE: the people event of {ref} was not recorded: {type(e).__name__}", file=sys.stderr)
+    return {"added": len(ev.get("added", ())), "raised": len(ev.get("raised", ())),
+            "filled": len(ev.get("filled", ())), "removed": len(ev.get("removed", ())),
+            "skipped": skipped, "people": ev}
+
+
+def _lodge_people(entry_id: str, fields: dict, meta: dict, seen: dict | None, *, verb: str) -> list:
+    """The people step's links for a new row (people.lodge_links): built
+    from structure, never from a model deciding identity. Never raises: a
+    failure leaves the row with no links, and the owner's backfill
+    (`people.py link-items`) finds them again."""
+    try:
+        try:
+            from . import people as _people
+        except ImportError:
+            import people as _people
+        return _people.lodge_links(entry_id, fields, meta, seen, verb=verb)
+    except Exception as e:
+        print(f"NOTE: the people of {entry_id} were not linked: {type(e).__name__}: {str(e)[:160]}",
+              file=sys.stderr)
+        return []
+
+
 # ── lodge: the one door a new row comes in by ──────────────────────────
 # Every path that creates a row calls lodge(): the CLI's `add` (the model
 # lanes, the plugin helper), add_entry (intake's scheduling and priority
@@ -1418,6 +1575,10 @@ LODGE_STEPS = {
                  "savepoint, and commits nothing",
     "row_written": "the note that puts an open main-EA row first for its Home briefing "
                    "(ROW_WRITTEN_HOOKS)",
+    "people": "the people the row involves (item_people, people.lodge_links): from structure, "
+              "the sender as asker, the other side as waiting_on, the Cc as copied, the record's "
+              "about and owed_to; an owner process resolves each to a person at once, any other "
+              "leaves person_id for the owner's pass; folded into the add event",
 }
 # The steps intake leaves out: preprocess.py's rows, add_entry, the
 # kept-mail rows.
@@ -1465,7 +1626,7 @@ def _checked_skips(skip, project: str) -> dict:
 def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
           skip: dict | None = None, project: str | None = None,
           conn: sqlite3.Connection | None = None, db_path: Path | None = None,
-          parent_id: str = "", item_type: bool = False) -> dict:
+          parent_id: str = "", item_type: bool = False, people: dict | None = None) -> dict:
     """Create one ledger row from `fields` (LODGE_COLUMNS, an "id", and
     the row's first metadata as a dict under "metadata"). A column given is
     written as given (None is NULL, "" is ""); one not given is NULL, or
@@ -1486,6 +1647,10 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     `changed`), and `item_type` lets the row be an item (type `item`,
     CODE_TYPES), which is refused otherwise. An item keeps its type through
     the end-on-add step.
+
+    `people` is what the caller saw of the row's people beyond its columns
+    (people.lodge_links: the headers' To, Cc and sender's name, the local
+    model's record, a lane's role claims); the people step reads it.
 
     Returns {"added": True, "id", "entry" (the stored row, as get reads
     it), "told" (what row_end_on_add tells the writer), "project" (when
@@ -1563,6 +1728,11 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
             if fields["type"] not in CODE_TYPES:
                 fields["type"] = retyped
 
+        # The people step: links worked out (and, in an owner process,
+        # resolved in the people store) before the insert, so no store is
+        # opened while this write holds the ledger.
+        plinks = [] if "people" in skip else _lodge_people(entry_id, fields, meta, people, verb=verb)
+
         now = _now()
         given = fields.get("date_identified")
         fields["date_identified"] = iso_utc(given) if given is not None else now
@@ -1580,8 +1750,18 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
             if _sql_row(db, entry_id) is not None:   # another writer took the id first
                 return {"added": False, "exists": True, "id": entry_id}
             raise
+        linked = {}
+        if plinks:
+            db.execute("SAVEPOINT lodge_people")
+            try:
+                linked = write_people(db, entry_id, add=plinks, actor=by, verb=verb, event=False)["people"]
+                db.execute("RELEASE lodge_people")
+            except (ValueError, sqlite3.Error) as e:
+                db.execute("ROLLBACK TO lodge_people")
+                db.execute("RELEASE lodge_people")
+                print(f"NOTE: the people of {entry_id} were not linked: {str(e)[:160]}", file=sys.stderr)
         record_change(db, entry_id, "add", after=_sql_row(db, entry_id), actor=by,
-                      surface=surface, verb=verb)
+                      surface=surface, verb=verb, extra={"people": linked} if linked else None)
         if own:
             db.commit()
         placed = {} if "placement" in skip else \
@@ -2081,10 +2261,19 @@ def cmd_add(args) -> int:
     }
     if "source" in core_extra:
         fields["source"] = core_extra["source"]
+    claims = []
+    for pair in getattr(args, "person", None) or ():
+        role, sep, who = str(pair).partition(":")
+        role = role.strip().lower().replace("-", "_")
+        if not sep or role not in PEOPLE_ROLES or not who.strip():
+            _output({"error": f"--person {pair!r}: ROLE:WHO, ROLE one of {', '.join(PEOPLE_ROLES)}"})
+            return 1
+        claims.append([role, who.strip()])
     try:
         out = lodge(fields, by=getattr(args, "actor", None) or "",
                     surface=getattr(args, "surface", None) or "", verb="add",
-                    project=getattr(args, "project", None))
+                    project=getattr(args, "project", None),
+                    people={"claims": claims} if claims else None)
     except ValueError as e:
         _output({"error": str(e)})
         return 1
@@ -5069,6 +5258,11 @@ def main():
     p_add.add_argument("--project",
                        help="The project the row belongs to (an id, or none). In a project "
                             "room a new row goes under the room's project without it.")
+    p_add.add_argument("--person", action="append", metavar="ROLE:WHO",
+                       help="Someone the row involves, as you read it: ROLE is one of "
+                            + ", ".join(PEOPLE_ROLES) + "; WHO an address or a full name "
+                            "(repeat for more). Kept as your claim; the mail's own headers "
+                            "outrank it.")
     p_add.add_argument("--actor", help=ACTOR_HELP)
     p_add.add_argument("--surface", help=SURFACE_HELP)
 
