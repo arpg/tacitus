@@ -688,8 +688,9 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 
 **What each state shows.**
 
-- Normal: the greeting with its thumbs, the ring, the next gap, Left for
-  you, the question of the day, then (beside them from 1200 px) Since
+- Normal: the greeting with its thumbs, the ring, the next gap, on a
+  commute morning the card "For your commute" (The commute, below), Left
+  for you, the question of the day, then (beside them from 1200 px) Since
   you last checked in, So far today, Today's calendar (an event that has
   ended muted) and the briefing,
   each folded where it is long; at the foot of the page, across it,

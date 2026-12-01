@@ -791,6 +791,20 @@ def test_work_done_elsewhere_leaves_its_choice_and_the_others_keep_their_numbers
     assert C.act(answers, "start", now=NOW)["said"] == "That work is done already."
 
 
+def test_a_plan_whose_plan_no_longer_needs_him_leaves_with_its_answers(env):
+    plan = C.Thing(key="row:t1", title="Field trial report", type="task", due="2026-12-14",
+                   last_action_at="2026-11-20", project="p1")
+    ask = C.Thing(key="conv:q1", title="Seminar date", reply=True, offered=("Tue", "Thu"), project="p1")
+    C.tick("on", now=NOW, build=lambda **kw: _snap([plan, ask]))
+    (c,) = C.today_commutes(NOW)
+    assert c["kind"] == "plan" and [i["key"] for i in c["items"]] == ["row:t1", "conv:q1"]
+    store = Store()
+    _ready(store, things=[plan, ask])
+    worked = dataclasses.replace(plan, last_action_at="2026-12-01")      # he worked on it this morning
+    got = _ready(store, now=NOW + 180, things=[worked, ask])
+    assert got["gone"] == [1] and store.files == {} and C.card(NOW)["show"] is False
+
+
 def test_a_tap_with_no_file_ready_makes_it_and_the_card_says_ready(env):
     C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
     store = Store()

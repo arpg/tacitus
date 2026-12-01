@@ -1893,8 +1893,8 @@ def file_name(c: dict) -> str:
 # ── preparing a commute for the share ───────────────────────────────
 
 # One file is built at a time in this process: the tick's (ready) and a
-# tap's (the server call) never build the same work twice at once.
-_PREP = threading.Lock()
+# tap's (the server call) never build or drop the same work at once.
+_PREP = threading.RLock()
 # When ready last checked today's files against their work, by day.
 _CHECKED: dict = {}
 
@@ -2039,25 +2039,31 @@ def ready(now: float | None = None, *, store, channel: str = "", home_mode: str 
         _CHECKED[day] = now
         snap = (build or live_snap)(now=now, record=rec, home_mode=home_mode)
         live = {(x["key"], x["kind"]) for x in candidates(snap, cfg)}
-        for n, c in todo:
-            keep = [i for i in c["items"] if (i["key"], i["kind"]) in live]
-            moved, stale = len(keep) != len(c["items"]), _ready_file(c)
-            if stale and not moved and c.get("versions") == versions(c, snap):
-                continue
-            if stale or moved:
-                _withdraw(c["id"], keep, now)
-                if stale:
-                    _remove(store, stale["id"])
-                tell()
-            if not keep:
-                out["gone"].append(n)
-                continue
-            try:
-                got = prepare(n, now=now, store=store, channel=channel, snap=snap, contexts=contexts,
-                              people=people, reuse=True)
-            except Exception as e:
-                print(f"commute: choice {n}'s file was not made: {str(e)[:200]}", file=sys.stderr)
-                continue
+        for n, was in todo:
+            with _PREP:  # a tap's prepare sees the choice before this or after it, never halfway
+                c = ((load_record().get("commutes") or {}).get(was["id"])) or {}
+                if c.get("state") not in ("offered", "prepared"):
+                    continue
+                keep = [i for i in c["items"] if (i["key"], i["kind"]) in live]
+                if c["kind"] == "plan" and not any(i["kind"] == "plan" for i in keep):
+                    keep = []  # the plan is the choice: its answers do not stand alone
+                moved, stale = len(keep) != len(c["items"]), _ready_file(c)
+                if stale and not moved and c.get("versions") == versions(c, snap):
+                    continue
+                if stale or moved:
+                    _withdraw(c["id"], keep, now)
+                    if stale:
+                        _remove(store, stale["id"])
+                    tell()
+                if not keep:
+                    out["gone"].append(n)
+                    continue
+                try:
+                    got = prepare(n, now=now, store=store, channel=channel, snap=snap, contexts=contexts,
+                                  people=people, reuse=True)
+                except Exception as e:
+                    print(f"commute: choice {n}'s file was not made: {str(e)[:200]}", file=sys.stderr)
+                    continue
             if got.get("ok"):
                 out["built"].append(n)
                 tell()
