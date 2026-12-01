@@ -5822,7 +5822,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         /api/home/act` (a choice) and `POST /api/home/undo` follow the rule
         of Action requests' buttons: never from a device paired on the
         relay's origin below "all". A choice sends no mail and creates no
-        event; it carries no confirmation token."""
+        event; it carries no confirmation token.
+
+        `POST /api/home/here` is the sky tile's "Where am I?" on a trip
+        (docs/webchat.md, The sky): the device's latitude, longitude and time
+        zone, which the owner's own Tacitus keeps for this trip. A chat
+        action like the vote, so a phone away from home can send it."""
         home = self.fe.home
         if home is None:
             raise _HttpError(404, "no Home")
@@ -5882,6 +5887,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(404, {"ok": False, "said": "This is not on your list any more."})
                 return None
             self._json(200, got)
+            return None
+        if method == "POST" and rest == ["here"] and getattr(home, "here", None) is not None:
+            body = self._read_json()
+            lat, lon, tz = body.get("lat"), body.get("lon"), body.get("tz", "")
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)) \
+                    or not isinstance(tz, str) or len(tz) > 64:
+                raise _HttpError(400, "lat and lon are numbers, tz the name of a time zone")
+            try:
+                self._json(200, home.here(lat, lon, tz))
+            except ValueError as e:
+                raise _HttpError(400, str(e)[:300]) from None
             return None
         if method == "POST" and rest == ["vote"]:
             body = self._read_json()

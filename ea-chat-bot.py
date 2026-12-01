@@ -147,6 +147,10 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         from preprocessor import home_screen as _home_screen
         _web.home = _home_screen.Home(_web)
         _web.settings_pages["home"] = _home_screen.HomeSettings(_web)
+        # The sky tile on Home (docs/webchat.md, The sky): its part of
+        # Home's Settings page, in the owner-private sky.json.
+        import sky as _sky  # noqa: PLC0415  (preprocessor/ on sys.path: the module home_screen uses)
+        _web.settings_pages["sky"] = _sky.SkySettings(_web)
 
 
 def _private_state(name: str) -> Path:

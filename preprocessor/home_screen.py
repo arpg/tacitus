@@ -75,9 +75,11 @@ log = logging.getLogger("chat.web.home")
 
 try:
     import briefing_sections as _sections
+    import sky as _sky
     import urgency as _u
 except ModuleNotFoundError:  # imported as preprocessor.home_screen
     from preprocessor import briefing_sections as _sections
+    from preprocessor import sky as _sky
     from preprocessor import urgency as _u
 
 # How the greeting sounds (Settings, Home): breezy and dry use the owner's
@@ -268,6 +270,9 @@ class Sources:
     rows: dict | None = None
     closed: list = field(default_factory=list)
     travel: dict = field(default_factory=dict)
+    # The sky tile's settings, the trip's place and the weather kept on
+    # disk (sky.read); empty: no tile.
+    sky: dict = field(default_factory=dict)
     light: str = ""
     reports: list = field(default_factory=list)
     checkin: dict = field(default_factory=dict)
@@ -1871,6 +1876,8 @@ def build(src: Sources) -> dict:
         "unchecked": next((v["review"]["note"] for v in views(src)
                            if (v.get("review") or {}).get("note")), ""),
         "light": src.light or "ok",
+        # The sky where the owner is, ready to draw (sky.py), or None.
+        "sky": _sky.tile(src, md),
     }
     return out
 
@@ -2147,6 +2154,7 @@ class Home:
             src.recent = [t for t in store.recent(20).get("threads", []) if t.get("channel") not in hidden]
         except Exception:
             src.recent = []
+        src.sky = _sky.read(src, self.changed)
         return src
 
     # the store's own records
@@ -2376,6 +2384,15 @@ class Home:
             self._meta_set("greeting", {})
             self._cache.clear()
         return {"ok": True, "vote": "up" if up else "down"}
+
+    # the sky tile's "Where am I?" (sky.py)
+
+    def here(self, lat, lon, tz: str = "") -> dict:
+        """POST /api/home/here: the place of the device that asks, for this
+        trip (sky.set_trip), and Home read again. ValueError in plain words."""
+        out = _sky.set_trip(lat, lon, tz, now=self.clock())
+        self.changed()
+        return out
 
     # an item opened in place (home_items)
 

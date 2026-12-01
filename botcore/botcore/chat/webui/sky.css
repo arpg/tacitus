@@ -1,0 +1,98 @@
+/* The sky tile's sprites (docs/webchat.md, The sky): the palette and the motion of sky.svg, whose layers the
+   tile on Home stacks (app.css places the tile). A sprite's unset fill takes its layer's colour (--sky-<layer>)
+   and its currentColor the layer's second (--sky-<layer>-2); the window behind them is the sky by day, by night,
+   or gray. The tokens follow the app's light and dark themes. */
+
+:root {
+  --sky-day: #6db2ea, #c4e3fb;
+  --sky-night: #0d1531, #283c6e;
+  --sky-gray: #8394aa, #cdd6e1;
+  --sky-gray-night: #121a2a, #333f57;
+  --sky-sun: #ffd23f;
+  --sky-sun-2: #ff9b1f;
+  --sky-moon: #f6f0d6;
+  --sky-moon-2: #24355f;
+  --sky-star: #fff3b0;
+  --sky-bolt: #ffdc4a;
+  --sky-bolt-2: #f08c00;
+  --sky-cloud: #fff;
+  --sky-cloud-2: #b5cbe3;
+  --sky-back: #c9d6e6;
+  --sky-back-2: #95aac4;
+  --sky-dark: #7f8ca4;
+  --sky-dark-2: #56627b;
+  --sky-fog: #f2f5f9;
+  --sky-fog-2: #bcc8d6;
+  --sky-rain: #1d5fc9;
+  --sky-snow: #fff;
+  --sky-wind: #fff;
+  --sky-wind-2: #6f86a8;
+}
+
+/* Moonlit clouds, rain and snow. */
+.sky-night {
+  --sky-cloud: #a5b2cb;
+  --sky-cloud-2: #6c7a99;
+  --sky-back: #76839f;
+  --sky-back-2: #525e7c;
+  --sky-dark: #55617d;
+  --sky-dark-2: #3b4560;
+  --sky-fog: #8691a8;
+  --sky-fog-2: #5d6880;
+  --sky-rain: #8ab4ff;
+  --sky-snow: #e4ecff;
+  --sky-wind: #c6d1e6;
+  --sky-wind-2: #5d6d8e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --sky-day: #2c639a, #5a8fc2;
+    --sky-night: #080d1f, #1b2850;
+    --sky-gray: #46546a, #6c7b90;
+    --sky-gray-night: #0c111c, #252e41;
+    --sky-cloud: #edf1f7;
+    --sky-cloud-2: #9fb2c9;
+    --sky-back: #bccbdb;
+    --sky-back-2: #8597ae;
+    --sky-rain: #9cc2ff;
+  }
+}
+
+.sky-win { background: linear-gradient(var(--sky-day)); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+.sky-night .sky-win { background: linear-gradient(var(--sky-night)); }
+.h-sky.gray .sky-win { background: linear-gradient(var(--sky-gray)); }
+.sky-night.gray .sky-win { background: linear-gradient(var(--sky-gray-night)); }
+.sky-win svg { shape-rendering: crispEdges; }
+
+.sky-win [href*="#sun"] { fill: var(--sky-sun); color: var(--sky-sun-2); }
+.sky-win [href*="#moon"] { fill: var(--sky-moon); color: var(--sky-moon-2); }
+.sky-win [href*="#star"] { fill: var(--sky-star); }
+.sky-win [href*="#cloud"] { fill: var(--sky-cloud); color: var(--sky-cloud-2); }
+.sky-win [href*="#cloud-back"] { fill: var(--sky-back); color: var(--sky-back-2); }
+.sky-win [href*="#cloud-dark"] { fill: var(--sky-dark); color: var(--sky-dark-2); }
+.sky-win [href*="#fog"] { fill: var(--sky-fog); color: var(--sky-fog-2); }
+.sky-win [href*="#rain"], .sky-win [href*="#drizzle"], .sky-win [href*="#sleet"] { fill: var(--sky-rain); color: var(--sky-snow); }
+.sky-win [href*="#snow"] { fill: var(--sky-snow); }
+.sky-win [href*="#bolt"] { fill: var(--sky-bolt); color: var(--sky-bolt-2); }
+.sky-win [href*="#wind"] { fill: var(--sky-wind); color: var(--sky-wind-2); }
+
+/* A slow drift, twinkling stars, a flickering bolt, and rain and snow that fall a row at a time (what falls
+   repeats every 6 rows, sky_sprites.FALL). Each moves in whole grid cells, so the art stays sharp and the page
+   paints a few times a second at most. Paused off screen (app.js adds `still`), and none with reduced motion. */
+@keyframes sky-fall { to { transform: translateY(6px); } }
+@keyframes sky-drift { 50% { transform: translateX(1px); } }
+@keyframes sky-blink { 50% { opacity: .3; } }
+.sky-win [href*="#cloud"] { animation: sky-drift 9s step-end infinite; }
+.sky-win [href*="#cloud-back"] { animation-duration: 13s; animation-direction: reverse; }
+.sky-win [href$="#stars"] { animation: sky-blink 4.4s step-end infinite; }
+.sky-win [href$="#stars-2"] { animation: sky-blink 2.6s step-end 1.3s infinite; }
+.sky-win [href$="#rain"], .sky-win [href$="#sleet"] { animation: sky-fall .9s steps(6) infinite; }
+.sky-win [href$="#rain-heavy"] { animation: sky-fall .6s steps(6) infinite; }
+.sky-win [href$="#drizzle"] { animation: sky-fall 1.8s steps(6) infinite; }
+.sky-win [href*="#snow"] { animation: sky-fall 3.6s steps(6) infinite; }
+.sky-win [href$="#bolt"] { animation: sky-blink 2.2s step-end 1s infinite; }
+.h-sky.still use { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .sky-win use { animation: none !important; }
+}

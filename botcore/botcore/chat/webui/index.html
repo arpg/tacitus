@@ -14,6 +14,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Tacitus</title>
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="sky.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png" sizes="180x180">
@@ -199,6 +200,21 @@
           <p>After your working hours, on weekends and on days off, a short list shows only what takes a minute or two on your phone, and anything that cannot wait. The rest waits for the morning, one tap away.</p></li>
       </ul>
       <p id="home-note" aria-live="polite"></p>
+      <ul id="sky-rows" hidden>
+        <li><span class="s-name" id="sky-mode">The sky</span>
+          <span class="seg" role="radiogroup" aria-labelledby="sky-mode">
+            <label><input type="radio" name="sky" value="off"> Off</label>
+            <label><input type="radio" name="sky" value="sky"> Sun and moon</label>
+            <label><input type="radio" name="sky" value="weather"> Weather too</label></span>
+          <p>A small window on the sky where you are, beside the date. Sun and moon are worked out on your own computer, and nothing leaves it. With Weather too, your computer asks Open-Meteo (open-meteo.com) for the forecast at most every 30 minutes while you use Home. It sends your place rounded to about 10 km, and nothing else about you. Open-Meteo sees your computer's internet address, as any website does.</p>
+          <span class="seg" role="radiogroup" aria-label="Temperature"><label><input type="radio" name="temp" value="F"> °F</label><label><input type="radio" name="temp" value="C"> °C</label></span>
+          <span class="seg" role="radiogroup" aria-label="Wind"><label><input type="radio" name="wind" value="mph"> mph</label><label><input type="radio" name="wind" value="kmh"> km/h</label></span></li>
+        <li><span class="s-name">Your home place</span>
+          <div id="sky-place"><label>Name <input id="sky-name" maxlength="40" autocomplete="off"></label>
+            <label>Latitude <input id="sky-lat" inputmode="decimal" autocomplete="off"></label><label>Longitude <input id="sky-lon" inputmode="decimal" autocomplete="off"></label>
+            <button type="button" id="sky-here" class="btn small">Use this device's location</button><button type="button" id="sky-save" class="btn small primary">Save place</button></div>
+          <p id="sky-note" aria-live="polite"></p></li>
+      </ul>
     </section>
     <section id="routing-settings" aria-labelledby="settings-title" hidden>
       <div id="settings-default"></div>
