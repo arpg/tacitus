@@ -96,6 +96,7 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
     wait_for(lambda: stub.posts)
     assert stub.posts == [{"channel": W.MAIN, "text": "Make a Claude handoff file for this conversation.",
                            "thread_key": tk, "file": None}]
+    assert stub.post_taps == [True]          # a tap's canned text: never his typed words (owner_words)
     body = "# Field plan: talk-through\n\n## For Claude: how to run this conversation\n"
     stub.files["f9"] = ("field-plan-2026-11-17.claude.md", "text/markdown", body.encode())
     stub.add(W.MAIN, "", kind="file", thread_key=tk, event="message",

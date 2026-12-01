@@ -1259,6 +1259,18 @@ extract, the list digest) and the lanes' view into `state/`. A block's
 Context says what it sent (`sent_parts`), and the turn's work record
 keeps it; docs/remote-llm.md "Chat reads" has the table.
 
+What the owner typed is decided in one place (`owner_words.py`): a tap's
+fixed text (the Claude button, a status action, a Home step) holds no
+typed words, and a pasted return block from the Claude app is his
+instruction whose words are never his; the bot keeps only the words he
+typed (`owner_staged.remember`, the registry's `owner_words`), so no
+privacy rule, tier, rule raise, close on his word or letter decision is
+confirmed on a tap's or a block's words. A turn that carries out a block
+still counts as his for reading. A hand-off for the Claude app reads by
+`handoff_reads`, not `chat_reads`, and the bot attaches its file only as
+code's copy with a header on what it holds (`handoff_file.py`;
+docs/remote-llm.md, "Files for the Claude app").
+
 **The shadow.** With `"item_context": "shadow"` in the private
 `remote-llm.json` (off by default; `remote_llm.py set item_context
 shadow`), two lanes compare the owner's word their packs carry with

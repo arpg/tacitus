@@ -143,6 +143,7 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
     expect(sheet.locator("#status-cleared")).to_contain_text("A setting changed")
     sheet.locator('.cond[data-id="drive"]').get_by_role("button", name="Connect").click()
     wait_for(lambda: [p for p in stub.posts if p.get("text") == "connect Google Drive"])
+    assert stub.post_taps[-1] is True        # a tap's canned text: never his typed words (owner_words)
     expect(sheet).to_be_hidden()
     assert not errors, errors
 

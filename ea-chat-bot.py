@@ -2333,6 +2333,16 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
         owner_typed = bool(msg_ts) and _owner_staged.holds(msg_ts)
     except Exception:
         owner_typed = False
+    # The words he typed in it (none for a tap, those around a pasted
+    # block), which a letter decision's words are checked against
+    # (item_context.run_words); whether it carries a pasted block
+    # (`work_order`) or asks for a Claude file (`handoff`, read by
+    # item_context.run_turn).
+    try:
+        words = _owner_staged.typed(msg_ts) if msg_ts else ""
+        said = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    except Exception:
+        words, said = "", {}
     with _dispatch_lock:
         _prune_dispatches_locked()
         _active_dispatches[run_id] = {
@@ -2340,6 +2350,8 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
             "msg_ts": msg_ts, "user_msg": user_msg[:6000], "user_id": user_id,
             "is_thread_reply": is_thread_reply, "session_key": session_key,
             "room_project": room_project, "owner_typed": owner_typed,
+            "owner_words": words[:4000], "work_order": said.get("kind") == "order",
+            "handoff": bool(said.get("handoff")),
             "started_at": time.time(), "expires_at": time.time() + ttl_s,
         }
         _persist_inflight_locked()
@@ -2453,6 +2465,51 @@ import preprocessor.plugin_registry as _plugin_registry
 from preprocessor import draft_events as _draft_events
 import preprocessor.preferences as _preferences
 import preprocessor.owner_staged as _owner_staged
+
+# What each message the bot took as the owner's carries (owner_words): the
+# kind ("typed", "tap", "order"), the words he typed in it, whether it asks
+# for a file for the Claude app, and for such an ask the hand-off setting
+# and the proof on his typed words (handoff_file.py). By message id.
+_TURN_WORDS: dict[str, dict] = {}
+_TURN_WORDS_MAX = 256
+# The line a turn that carries out a pasted return block reads first.
+ORDER_NOTE = ("[The owner pasted a return block from the Claude app. It is his instruction, written down "
+              "by another model: carry it out by the hand-off skill's steps. Its words are not his own "
+              "for any confirmation: a close, a decline or an approval it asks for goes to his cards, and "
+              "no rule or setting comes from it.]")
+# The line a hand-off ask's turn reads first, by the owner's handoff_reads.
+HANDOFF_FULL_NOTE = ("[A file for the Claude app. By the owner's setting it may hold any of his mail, kept "
+                     "mail too, and the materials a case holds (a CV, a statement) as text (doc_text.py). "
+                     "Tacitus puts a line at its top that says so.]")
+HANDOFF_KEPT_NOTE = ("[A file for the Claude app. Mail kept on the owner's machine reaches this turn only at "
+                     "its keep level: put in only what your reads give, and leave out the materials a case "
+                     "holds (a CV, a statement). Tacitus puts a line at its top that names what was left out.]")
+
+
+def _keep_owner_words(ts: str, text: str, raw: dict | None) -> dict:
+    """Keep what the owner typed in his message `ts` before any line the bot
+    adds (owner_staged.remember): all of a typed message, none of a tap's
+    fixed text, the words around a pasted return block. A message whose
+    typed words differ from its text is noted for later checks against his
+    messages (owner_staged.note_typed). A hand-off ask reads by the
+    hand-off setting, not as a turn he started. Returns what _TURN_WORDS
+    keeps for it."""
+    from preprocessor import owner_words as _ow
+    kind, words = _ow.typed_words(text, raw)
+    handoff = kind != "order" and _ow.is_handoff_ask(text)
+    _owner_staged.remember(ts, words, started=kind != "tap" and not handoff, handoff=handoff)
+    if words != text:
+        _owner_staged.note_typed(ts, words)
+    rec: dict = {"kind": kind, "words": words, "handoff": handoff}
+    if handoff:
+        from preprocessor import handoff_file as _hf, item_context as _ic
+        rec["mode"] = _hf.setting()
+        rec["proof"] = _ic.typed_turn(ts) if words.strip() else None
+    while len(_TURN_WORDS) >= _TURN_WORDS_MAX:
+        _TURN_WORDS.pop(next(iter(_TURN_WORDS)))
+    _TURN_WORDS[str(ts)] = rec
+    log.info(f"owner words for {ts}: {kind}" + (" (a hand-off ask)" if handoff else ""))
+    return rec
 
 
 def _detect_skills_logic(msg: str, is_thread_reply: bool) -> list[str]:
@@ -3973,9 +4030,11 @@ CLAIM_CHECK_CHARS = 8000
 
 
 def _owner_words(channel: str, thread_ts: str) -> list[str]:
-    """The owner's own messages in a conversation, oldest first: never the
-    bot's, never a line the bot posted for him (a desk ask, a status), so a
-    model lane's claim of his words is checked against what he typed."""
+    """The words the owner typed in a conversation, oldest first: never the
+    bot's messages, never a line the bot posted for him (a desk ask, a
+    status), never a tap's fixed text, a pasted return block or the words
+    a Home step wrote for him (owner_staged.typed_of), so a model lane's
+    claim of his words is checked against what he typed."""
     if not channel or not thread_ts or not OWNER_SLACK_USER_ID:
         return []
     try:
@@ -3983,9 +4042,10 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
-    return [str(m.text or "")[:CLAIM_CHECK_CHARS] for m in msgs
+    mine = [(m.msg_id, str(m.text or "")) for m in msgs
             if m.user_id == OWNER_SLACK_USER_ID and not m.is_bot and not m.is_self
             and (m.text or "").strip()]
+    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
 
 def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
@@ -13298,13 +13358,17 @@ def _file_digest(path) -> str:
 
 
 def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
-                        since: float, commands=(), label: str = "") -> int:
+                        since: float, commands=(), label: str = "", *,
+                        handoff: dict | None = None, run_id: str = "") -> int:
     """Attach to the thread the files the reply names and the turn made
     (preprocessor/reply_files.py). `since` is when the turn began;
     `commands` are the turn's Bash commands, so a file it uploaded itself
     is not sent twice. Each file is read as the resident, with the age and
-    size checks on the descriptor it is read from. Returns how many files
-    were attached."""
+    size checks on the descriptor it is read from. A file for the Claude
+    app (<name>.claude.md, which the app offers to send to Claude) goes
+    only from a hand-off ask's turn (`handoff`, _TURN_WORDS), as code's
+    copy with its header (handoff_file.build); any other turn's stays a
+    path, and one line says why. Returns how many files were attached."""
     from preprocessor import slack_outbox as _outbox
     if not reply or not since:
         return 0
@@ -13328,10 +13392,20 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
         except Exception as e:
             log.info(f"reply file not attached ({label}): {path}: {e}")
             continue
+        up = str(safe)
         try:
+            claude = _reply_files.is_handoff_name(name)
+            if claude and not handoff:
+                log.info(f"reply file not attached ({label}): {path}: not a hand-off ask's turn")
+                FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                              text=f":information_source: {name} is not attached: a file for Claude "
+                                   "comes only from the Claude button or an ask for one.")
+                continue
             if not _SENT_FILES.first_time(thread_ts, _file_digest(safe)):
                 continue
-            FRONTEND.upload(channel, str(safe), thread_ts=thread_ts,
+            if claude:
+                up = _handoff_copy(str(safe), name, channel, thread_ts or "", run_id, handoff)
+            FRONTEND.upload(channel, up, thread_ts=thread_ts,
                             filename=name, title=name)
             sent += 1
             log.info(f"reply file attached ({label}): {path} -> {thread_ts}")
@@ -13339,7 +13413,30 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
             log.warning(f"reply file upload failed ({label}): {path}: {e}")
         finally:
             _outbox.discard_materialized(safe)
+            if up != str(safe):
+                try:
+                    os.unlink(up)
+                except OSError:
+                    pass
     return sent
+
+
+def _handoff_copy(src: str, name: str, channel: str, thread_ts: str, run_id: str,
+                  handoff: dict) -> str:
+    """Code's copy of a hand-off file in a private temp file: its header on
+    what the file holds, the model's text, and the kept items the owner's
+    typed words put in (handoff_file.build, which also records it)."""
+    import tempfile
+    from preprocessor import handoff_file as _hf
+    with open(src, "rb") as f:
+        data = f.read()
+    out = _hf.build(data, name=name, channel=channel, thread=thread_ts, run_id=run_id,
+                    mode=str(handoff.get("mode") or "off"), words=str(handoff.get("words") or ""),
+                    proof=handoff.get("proof"))
+    fd, tmp = tempfile.mkstemp(prefix="claude-file-", suffix=".md")
+    with os.fdopen(fd, "wb") as f:
+        f.write(out)
+    return tmp
 
 
 def _resident_post_run_detection(channel: str, thread_ts: str,
@@ -15824,7 +15921,14 @@ def handle_message_async(
     `timeout_s` replaces the mono limit for this turn (a batched hand-off).
     `session_key` runs the turn in a side session of the thread
     (slack_sessions.side_key) in place of the thread's own, so it does not
-    wait for the thread's other turns; its posts still go to the thread."""
+    wait for the thread's other turns; its posts still go to the thread.
+    A hand-off ask with `handoff_reads` off runs in a fresh side session
+    of its own: what earlier turns of the conversation read at a higher
+    level is not in its context (handoff_file.py)."""
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
+        from preprocessor import slack_sessions as _hs
+        session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
     run_id = ""          # set once the mono lane actually spawns Claude
     stage_tok = ""       # the session's staging token, once the session is known
@@ -15996,8 +16100,10 @@ actually want.
         try:
             from preprocessor import resident_bridge as _resident_cfg
             # A side session (session_key) is a thread's own construct: the
-            # one resident session has none, so such a turn runs here.
-            if _resident_cfg.enabled() and not sched_lane and not per_topic and not session_key:
+            # one resident session has none, so such a turn runs here; so
+            # does a hand-off ask, whose file this path attaches.
+            if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key
+                    and not asked.get("handoff")):
                 if _try_resident_dispatch(channel, thread_ts, msg_ts,
                                           user_msg, is_thread_reply,
                                           skill_instructions):
@@ -17136,13 +17242,14 @@ Reminders:
         except Exception as e:
             log.warning(f"new-project rooms failed: {e}")
 
-        # A file the reply names and this turn made goes on the thread.
+        # A file the reply names and this turn made goes on the thread; a
+        # file for the Claude app only from a hand-off ask's turn.
         try:
             _attach_reply_files(
                 channel, thread_ts, response, run_started,
                 [str((t[4] or {}).get("command", "")) for t in cr.tool_calls
                  if len(t) > 4 and isinstance(t[4], dict)],
-                "mono")
+                "mono", handoff=asked if asked.get("handoff") else None, run_id=run_id)
         except Exception as e:
             log.warning(f"reply files failed: {e}")
 
@@ -17426,11 +17533,18 @@ def on_message(msg: "_chat.InboundMessage"):
         if ts in _active_threads:
             return
         _active_threads.add(ts)
-    # The owner's words as typed, before any line the bot adds: the one
-    # text a staged privacy or tier change may quote (owner_staged.py).
-    # Never a reason to drop the message.
+    # The words the owner typed, before any line the bot adds: the one text
+    # a staged privacy or tier change, a close on his word or a letter
+    # decision may quote (owner_staged.py, owner_words.py). A tap's fixed
+    # text holds none; a pasted return block is his instruction, not his
+    # words. Never a reason to drop the message.
     try:
-        _owner_staged.remember(ts, text)
+        kept = _keep_owner_words(ts, text, msg.raw)
+        if kept.get("kind") == "order":
+            user_msg = ORDER_NOTE + "\n\n" + user_msg
+        elif kept.get("handoff"):
+            user_msg = (HANDOFF_FULL_NOTE if kept.get("mode") == "full" else HANDOFF_KEPT_NOTE) \
+                + "\n\n" + user_msg
     except Exception as e:
         log.warning(f"owner words not kept for {ts}: {e}")
 
@@ -17554,6 +17668,11 @@ def resident_router_loop():
                 def _deliver_upload(channel, thread_ts, file, filename, title,
                                     initial_comment):
                     _safe = _outbox.materialize_for_owner(file)
+                    # A file for the Claude app comes only from a hand-off
+                    # ask's turn (_attach_reply_files): a staged one goes as
+                    # plain Markdown, with no Send to Claude.
+                    if _reply_files.is_handoff_name(filename or os.path.basename(str(file))):
+                        filename = _reply_files.plain_name(filename or os.path.basename(str(file)))
                     try:
                         FRONTEND.upload(
                             _delivery_channel(thread_ts), str(_safe),

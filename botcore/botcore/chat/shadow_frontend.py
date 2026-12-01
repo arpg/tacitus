@@ -934,7 +934,8 @@ class ShadowFrontend(ChatFrontend):
             paths = [str(p) for p in raw.get("paths") or [raw.get("path")] if p]
             files = [{"path": path, "name": (msg.files[n].name if n < len(msg.files) else "")
                       or Path(path).name} for n, path in enumerate(paths)]
-            return self._web_message(msg.channel, msg.text or "", msg.thread_key or None, files)
+            return self._web_message(msg.channel, msg.text or "", msg.thread_key or None, files,
+                                     marks={k: raw[k] for k in ("tap", "typed") if k in raw})
         if kind == "message":
             return self._web_message(str(payload.get("channel") or ""),
                                      str(payload.get("text") or ""),
@@ -979,9 +980,11 @@ class ShadowFrontend(ChatFrontend):
         raise ChatError(f"a web file is a path, a dict or a FileRef, not {type(item).__name__}")
 
     def _web_message(self, channel: str, text: str, thread_key: str | None,
-                     files: list) -> MessageRef:
+                     files: list, marks: dict | None = None) -> MessageRef:
         """Post the owner's web message into the primary as the bot, copy it
-        into the shadow under the primary id, then hand it to the core."""
+        into the shadow under the primary id, then hand it to the core.
+        `marks` are the shadow's `tap` and `typed` marks, which the core
+        reads from the message's `raw` (owner_words)."""
         if not channel:
             raise ChatError("a web message names no channel")
         p = self.primary
@@ -1014,7 +1017,7 @@ class ShadowFrontend(ChatFrontend):
             channel=ref.channel, msg_id=ref.id, text=text, user_id=str(p.owner_id),
             posted_at=ref.posted_at or time.time(), thread_key=ref.thread_key,
             is_reply=bool(thread_key), is_dm=self._is_dm(ref.channel),
-            subtype="file_share" if sent else "", files=sent, raw={"source": "web"})
+            subtype="file_share" if sent else "", files=sent, raw={"source": "web", **(marks or {})})
         try:
             self._dispatch_message(msg)
         except Exception:

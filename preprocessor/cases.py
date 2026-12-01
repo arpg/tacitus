@@ -2849,6 +2849,19 @@ def _out(obj) -> int:
     return 0
 
 
+def _work_order_run(quote: str) -> bool:
+    """True when this run carries out a pasted return block (turn_reads.said:
+    the bot's registry of the run's message)."""
+    try:
+        try:
+            import turn_reads
+        except ModuleNotFoundError:
+            from preprocessor import turn_reads
+        return bool(turn_reads.said_here(quote or "").get("work_order"))
+    except Exception:
+        return False
+
+
 def _err(msg: str) -> int:
     print(json.dumps({"ok": False, "error": msg}))
     return 1
@@ -2969,6 +2982,9 @@ def main(argv=None) -> int:
             conn.close()
     if args.cmd == "decline" and not args.quote and not _is_owner():
         return _err("decline needs --quote with the owner's own words")
+    if args.cmd == "decline" and not _is_owner() and _work_order_run(args.quote):
+        return _err("A pasted return block cannot decline a case: the decline waits for the owner's tap "
+                    "on the case's card in Action requests. Tell the owner it is there.")
     if args.cmd == "migrate" and not args.apply:
         # A dry run opens the ledger read-only: it writes nothing at all.
         led = _ledger()

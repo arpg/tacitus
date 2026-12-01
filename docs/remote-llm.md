@@ -280,6 +280,43 @@ record), and per mediated read of kept mail its level and what the turn
 got (a `mail_read` decision with the run id), so an export keeps what a
 hosted model read apart from what only the local model saw.
 
+### Files for the Claude app (`handoff_reads`)
+
+The Claude button, or an ask for a hand-off typed in chat, runs one turn
+that writes a `.claude.md` file the owner shares into the Claude app
+(skills/claude-handoff.md). The file leaves this machine, so its turn
+reads mail by its own setting, never by `chat_reads` and never by whether
+the ask was a tap or typed words:
+
+| `handoff_reads` | The turn that writes the file | The file's first line |
+|---|---|---|
+| `off` (the default) | reads each kept message at its keep level, as a lane on its own; runs in a fresh session, so nothing an earlier turn of the conversation read at a higher level is in its context | "mail kept on this machine is in this file only as its keep level allows", then each kept item of the conversation and of the turn's reads at the level the file has it |
+| `full` | reads any mail at full, kept mail and a letter's materials too, in the conversation's own session | "by the owner's setting, this file may include mail kept on this machine" |
+
+With `off`, a kept item the owner's own typed words in the ask name (its
+sender's name, address or domain) and ask to include ("include", "put",
+"add") goes in: code appends it, read at the level his `chat_reads` gives a
+turn he started, and the first lines say so. A tap names nothing. The bot
+attaches a `.claude.md` file only from such a turn, as code's copy with
+that header (`handoff_file.py`); any other turn's stays a path, and a file
+the resident stages for upload goes as plain Markdown. The work record
+keeps, per file, the setting and each item with its keep level and the
+level the file has it (a `claude_file` decision with the run id), so an
+export can tell what left the machine.
+
+What code does not decide: the file's prose is the model's, and the
+conversation's own messages reach the turn as history, as they reach every
+turn of that conversation, so a reply in it that quoted kept mail (a turn
+the owner typed with `chat_reads` at `full`) can reach the file.
+
+`handoff_reads` lives in the owner-private `remote-llm.json`
+(`remote_llm.py set handoff_reads full`). Set it to `full` only when every
+mailbox the EA reads may go to the Claude app whenever you tap the Claude
+button: do not use it when a mailbox holds restricted or regulated data
+(student records under FERPA, health information, export-controlled or
+classified work, anything your institution's data policy keeps off outside
+services). The doctor names it on the chat-reads line.
+
 The gate applies under `enforce`, `ghost` and `sealed`; under `shadow` the
 levels only label. `mail_privacy.FACT_FIELDS` is the one list a `facts`
 view keeps. The release log counts reads by level and by the model of the

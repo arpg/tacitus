@@ -11,7 +11,9 @@ names, when all of these hold:
     (the reply is the resident's, so its `~` is the resident's);
   * the file's type is one a person opens (ATTACH_EXTENSIONS), so a `.tex`
     source or a JSON state file beside the PDF stays a path; a Markdown
-    handoff for the Claude app (`<name>.claude.md`) is one too;
+    handoff for the Claude app (`<name>.claude.md`) is one too, attached
+    only from a hand-off ask's turn and as code's copy (the bot,
+    handoff_file.py);
   * the turn uploaded no file of that name itself (chat_upload.py or
     slack_upload.py --file) and the same bytes have not already gone to
     that thread;
@@ -65,10 +67,26 @@ _TRAILING = ".,:;!?_*)]}'\""
 _UPLOAD_SCRIPT_RE = re.compile(r"(?:chat|slack)_upload\.py")
 
 
+def is_handoff_name(name: str) -> bool:
+    """True for a file the web app offers to send to Claude (<name>.claude.md,
+    its HANDOFF_FILE): the bot attaches one only from a hand-off ask's turn,
+    as code's copy (handoff_file.py)."""
+    name = PurePosixPath(str(name or "")).name.lower()
+    return name.endswith(HANDOFF_SUFFIXES) and len(name) > len(".claude.md")
+
+
+def plain_name(name: str) -> str:
+    """`name` with a Claude file's ending made plain Markdown (x.claude.md
+    to x.md), so a file staged for upload is never offered to Claude."""
+    name = str(name or "")
+    if is_handoff_name(name):
+        return name[: -len(".claude.md")] + ".md"
+    return name
+
+
 def _attachable(path: str) -> bool:
     name = PurePosixPath(path).name.lower()
-    return (PurePosixPath(name).suffix.lstrip(".") in ATTACH_EXTENSIONS
-            or (name.endswith(HANDOFF_SUFFIXES) and len(name) > len(".claude.md")))
+    return PurePosixPath(name).suffix.lstrip(".") in ATTACH_EXTENSIONS or is_handoff_name(name)
 
 
 def _absolute(raw: str, home: str) -> str | None:

@@ -1859,18 +1859,21 @@ def check_chat_reads():
         cfg = remote_llm.config()
         gate = remote_llm.enforcing("mail", cfg)
         full = cfg.get("chat_reads") == "full"
+        handoff = cfg.get("handoff_reads") == "full"
     except Exception as e:
         warn(name, f"unreadable: {e}")
         return
+    claude = (" A file for the Claude app may hold any of your mail, kept mail too." if handoff else
+              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left out.")
     if not gate:
         ok(name, "the mail gate is off: every lane reads mail as it is")
     elif full:
         ok(name, "a chat message you type lets that turn read any of your mail in full, kept mail too; "
-                 "scheduled runs, plugins and button taps get what each keep level allows")
+                 "scheduled runs, plugins and button taps get what each keep level allows." + claude)
     else:
         ok(name, "a chat message you type lets that turn read kept mail as its keep level allows (a "
                  "summary for mail kept on your machine); scheduled runs, plugins and button taps get "
-                 "one fixed line for it")
+                 "one fixed line for it." + claude)
 
 
 def check_model_routing():
