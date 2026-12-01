@@ -49,7 +49,7 @@ ea-bot has no route to any of these.
 ### Verb classification (validated against a month of production logs — see below)
 **SAFE (mediated for ea-bot)** — the live `mail_mediation.SAFE` sets:
 - graph_actions read: `search-mail`, `list-mail`, `get-message`, `get-event`, `calendar-view`,
-  `resolve-contact`, `get-attachments`, `download-attachment`, `scan-attachments`,
+  `events-with`, `check-tie` (meetings by person, calendar_people.py), `resolve-contact`, `get-attachments`, `download-attachment`, `scan-attachments`,
   `get-gmail-draft` (an owner plugin's verb, such as `get-teams-dms`, is
   classified from the owner's plugin lock instead; docs/plugins.md)
 - graph_actions draft: `create-draft`, `create-reply`, `update-draft`, `delete-draft`,

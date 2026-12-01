@@ -1683,7 +1683,8 @@ def _checked_skips(skip, project: str) -> dict:
 def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
           skip: dict | None = None, project: str | None = None,
           conn: sqlite3.Connection | None = None, db_path: Path | None = None,
-          parent_id: str = "", item_type: bool = False, people: dict | None = None) -> dict:
+          parent_id: str = "", item_type: bool = False, people: dict | None = None,
+          before_event: dict | None = None) -> dict:
     """Create one ledger row from `fields` (LODGE_COLUMNS, an "id", and
     the row's first metadata as a dict under "metadata"). A column given is
     written as given (None is NULL, "" is ""); one not given is NULL, or
@@ -1708,6 +1709,9 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
     `people` is what the caller saw of the row's people beyond its columns
     (people.lodge_links: the headers' To, Cc and sender's name, the local
     model's record, a lane's role claims); the people step reads it.
+
+    `before_event` ties the new row to a meeting, as patch's argument of
+    that name does: its deadline is derived from the tie (tie_due).
 
     Returns {"added": True, "id", "entry" (the stored row, as get reads
     it), "told" (what row_end_on_add tells the writer), "project" (when
@@ -1751,6 +1755,13 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
         if policy:
             raise ValueError(f"--set {policy} is refused: only `close --user-said` and "
                              f"`reject --user-said` write it")
+        if TIE_KEY in meta:
+            raise ValueError(TIE_REFUSED)
+        if before_event is not None:
+            if fields.get("deadline"):
+                raise ValueError(TIE_DEADLINE_REFUSED)
+            meta[TIE_KEY] = _checked_tie(before_event)
+            fields["deadline"] = tie_due(meta[TIE_KEY])
         # A source marks a plugin's row, which every core list leaves out:
         # only the plugin helper's own tag, in a plugin run, sets one.
         if "source" in fields:
@@ -1921,6 +1932,62 @@ class _Drop:
 
 # A metadata value that removes its key.
 DROP = _Drop()
+
+# A row tied to a meeting (calendar_people): {"id", "calendar", "start",
+# "all_day", "lead_days", "why", "checked_at"}, and "gone" once the meeting
+# is. Written only through patch's and lodge's named argument
+# `before_event`, after calendar_people.check_tie read the calendars; the
+# row's deadline is then derived from it (tie_due), never set by hand.
+TIE_KEY = "before_event"
+TIE_KEYS = ("id", "calendar", "start", "lead_days")
+TIE_REFUSED = (f"--set {TIE_KEY} is refused: `--before-event <event id>` ties a row to a meeting, "
+               "once the calendars show it")
+TIE_DEADLINE_REFUSED = ("this row's date follows its meeting: leave out --deadline, or untie it first "
+                        "with --before-event none")
+# Who a meeting of a row is with: its counterparts (people.COUNTERPART_ROLES).
+TIE_ROLES = ("asker", "owed_to", "waiting_on", "about")
+
+
+def tie_due(tie: dict) -> str:
+    """The date a tied row is due (YYYY-MM-DD): the meeting's day on the
+    owner's clock less its lead; the day it was found gone, once it is."""
+    if tie.get("gone"):
+        return _local_date_of(tie["gone"])
+    start = str(tie.get("start") or "")
+    day = date.fromisoformat(start[:10] if tie.get("all_day") else _local_date_of(start))
+    return (day - timedelta(days=int(tie.get("lead_days") or 0))).isoformat()
+
+
+def _checked_tie(tie) -> dict:
+    if tie is DROP:
+        return tie
+    if not isinstance(tie, dict) or not all(tie.get(k) not in (None, "") for k in TIE_KEYS):
+        raise ValueError(f"{TIE_KEY}: a tie names the meeting's {', '.join(TIE_KEYS)}")
+    tie_due(tie)    # a start that is no date raises
+    return dict(tie)
+
+
+def tie_people(db, entry_id: str) -> list[str]:
+    """Who a meeting of row `entry_id` is with, as calendar_people takes
+    them: each counterpart link of the row and of its item (TIE_ROLES) as
+    its person id, else its address or name, and the row's sender."""
+    row = _sql_row(db, entry_id)
+    if row is None:
+        return []
+    row = dict(row)
+    refs = [str(row.get("parent_id") or "")]
+    out: list[str] = []
+    try:
+        marks = ",".join("?" * len(TIE_ROLES))
+        got = db.execute(f"SELECT ident, person_id FROM item_people WHERE ref IN (?, ?) AND role IN ({marks}) "
+                         "ORDER BY ref, role, ident", (entry_id, refs[0], *TIE_ROLES)).fetchall()
+    except sqlite3.Error:
+        got = []
+    for ident, pid in got:
+        kind, _, value = str(ident or "").partition(":")
+        out.append(str(pid) if pid else (value if kind in ("mail", "name", "pid") else ""))
+    out.append(str(row.get("from_email") or ""))
+    return [x for x in dict.fromkeys(out) if x]
 
 
 # ── Roll-up: an item follows its parts (issue #381) ─────────────────────
@@ -2174,7 +2241,8 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
           evidence=None, quiet: str = "", skip: dict | None = None, touch: bool = True,
           renew: str = "", reopen_actor: str = "", signal: str = "",
           conn: sqlite3.Connection | None = None, db_path: Path | None = None,
-          parent_id=None, item_type: bool = False, reopen_signal: str = "") -> dict:
+          parent_id=None, item_type: bool = False, reopen_signal: str = "",
+          before_event=None) -> dict:
     """Change one existing row: `fields` (PATCH_COLUMNS) and `meta`
     (metadata keys merged into the row's; DROP removes one). A value may be
     a function of the current one (None for a key the row lacks; DROP
@@ -2204,6 +2272,13 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
     (roll_up). `reopen_signal` names a reopen's own signal in its event
     (roll-up's part_reopened), in place of the closing one.
 
+    `before_event` ties the row to a meeting (TIE_KEY: the tie
+    calendar_people.check_tie or follow gives) and sets its deadline from
+    it (tie_due); DROP unties it and leaves the date it has. No other
+    write sets the tie, and on a tied row a `deadline` another write gives
+    is left out: the meeting decides the date. A tie to a meeting that is
+    gone also ends the owner's hold.
+
     Returns {"found", "id", "changed", "before", "after" (sqlite3.Row),
     "reopened", "event"}; "found" False, with nothing written, when there
     is no such row. Raises ValueError, with nothing written, for a write a
@@ -2231,6 +2306,10 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
         if policy:
             raise ValueError(f"--set {policy} is refused: only `close --user-said` and "
                              f"`reject --user-said` write it")
+        if TIE_KEY in meta:
+            raise ValueError(TIE_REFUSED)
+    if before_event is not None:
+        before_event = _checked_tie(before_event)
     own = conn is None
     db = _patch_db(db_path) if own else conn
     try:
@@ -2238,7 +2317,7 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
             db, entry_id, fields, meta, actor=actor, surface=surface, verb=verb, what=what,
             note=note, kind=kind, evidence=evidence, quiet=quiet, skip=skip, touch=touch,
             renew=renew, reopen_actor=reopen_actor, signal=signal, parent_id=parent_id,
-            item_type=item_type, reopen_signal=reopen_signal), own=own)
+            item_type=item_type, reopen_signal=reopen_signal, before_event=before_event), own=own)
     finally:
         if own:
             db.close()
@@ -2247,7 +2326,7 @@ def patch(entry_id: str, fields: dict | None = None, meta=None, *, actor: str, s
 def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: str, verb: str,
                what: str, note: str, kind: str, evidence, quiet: str, skip: dict, touch: bool,
                renew: str, reopen_actor: str, signal: str, parent_id, item_type: bool,
-               reopen_signal: str = "") -> dict:
+               reopen_signal: str = "", before_event=None) -> dict:
     """patch's read, checks and write, in its transaction."""
     closure = _closure_mod()
     row = _sql_row(db, entry_id)
@@ -2265,6 +2344,8 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         problem = column_key_problem(k for k in m if k not in prior or m[k] != prior[k])
         if problem:
             raise ValueError(problem)
+        if m.get(TIE_KEY) != prior.get(TIE_KEY):
+            raise ValueError(TIE_REFUSED)
     else:
         m = dict(prior)
         for k, v in (meta or {}).items():
@@ -2273,6 +2354,21 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
                 m.pop(k, None)
             else:
                 m[k] = v
+
+    # A tie to a meeting: the date follows it (tie_due); a tied row's date
+    # is never written by hand.
+    if before_event is DROP:
+        m.pop(TIE_KEY, None)
+    elif before_event is not None:
+        m[TIE_KEY] = before_event
+        new["deadline"] = tie_due(before_event)
+        if before_event.get("gone"):
+            m.pop(HOLD, None)
+    elif "deadline" in new and isinstance(prior.get(TIE_KEY), dict):
+        # The meeting decides a tied row's date: a writer's own date (a
+        # case's due date, a kept record's, a repeat's) is not taken. The
+        # command line refuses one (cmd_update).
+        new.pop("deadline")
 
     # The vocabulary, in the order `update` has always checked it.
     if m.get("closes_on") and m.get("closes_on") != prior.get("closes_on"):
@@ -2489,6 +2585,50 @@ def unmake_item(entry_id: str, *, by: str, verb: str = "unmake",
             db.close()
 
 
+def _event_ref(value: str) -> str:
+    """An event id as given, or the id a run's short handle (id_handles,
+    "e4") stands for, in the resident's own process only."""
+    try:
+        try:
+            import id_handles as _h
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import id_handles as _h
+        if _h.run_id() and _h._is_resident():
+            return _h.resolve(value)
+    except Exception:
+        pass
+    return value
+
+
+def _cli_tie(args, people: list[str], conversation_id: str, prior: dict | None = None):
+    """The tie `--before-event` asks for, checked against the calendars
+    (calendar_people.checked_tie: owner-side), as (tie, None), or (None,
+    the refusal in plain words). `none` unties (DROP). With only
+    --lead-days on a tied row, the same meeting with the new lead."""
+    raw = str(getattr(args, "before_event", None) or "").strip()
+    lead = getattr(args, "lead_days", None)
+    if not raw:
+        if lead is not None and isinstance(prior, dict):
+            if not 0 <= int(lead) <= 60:
+                return None, "--lead-days is 0 to 60"
+            return dict(prior, lead_days=int(lead)), None
+        if lead is not None:
+            return None, "--lead-days goes with --before-event <event id>"
+        return None, None
+    if raw.lower() == "none":
+        return DROP, None
+    try:
+        import calendar_people as _cp
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import calendar_people as _cp
+    got = _cp.checked_tie(_event_ref(raw), people=people, conversation_id=conversation_id,
+                          lead_days=_cp.LEAD_DAYS if lead is None else lead,
+                          owner_named=bool(getattr(args, "owner_named", False)))
+    if not got.get("ok"):
+        return None, str(got.get("error") or "the meeting could not be checked: nothing is tied")
+    return got["tie"], None
+
+
 def cmd_add(args) -> int:
     """Add a new ledger entry (lodge, every step)."""
     if not args.id or not args.type:
@@ -2530,11 +2670,21 @@ def cmd_add(args) -> int:
             _output({"error": f"--person {pair!r}: ROLE:WHO, ROLE one of {', '.join(PEOPLE_ROLES)}"})
             return 1
         claims.append([role, who.strip()])
+    tie = None
+    if getattr(args, "before_event", None) or getattr(args, "lead_days", None) is not None:
+        if fields.get("deadline"):
+            _output({"error": TIE_DEADLINE_REFUSED})
+            return 1
+        who = [w for r, w in claims if r in TIE_ROLES] + [fields.get("from_email") or ""]
+        tie, refused = _cli_tie(args, [w for w in who if w], str(fields.get("conversation_id") or ""))
+        if refused or tie is DROP:
+            _output({"error": refused or "a new row has no tie to take off"})
+            return 1
     try:
         out = lodge(fields, by=getattr(args, "actor", None) or "",
                     surface=getattr(args, "surface", None) or "", verb="add",
                     project=getattr(args, "project", None),
-                    people={"claims": claims} if claims else None)
+                    people={"claims": claims} if claims else None, before_event=tie)
     except ValueError as e:
         _output({"error": str(e)})
         return 1
@@ -2548,8 +2698,15 @@ def cmd_add(args) -> int:
     res = {"ok": True, "action": "added", "entry": out["entry"], **out["told"]}
     if out.get("project"):
         res["project"] = out["project"]
+    if tie:
+        res["tied"] = _tied_line(tie)
     _output(res)
     return 0
+
+
+def _tied_line(tie: dict) -> str:
+    return (f"Tied to the meeting at {tie['start']} (UTC){' (all day)' if tie.get('all_day') else ''}: "
+            f"due {tie_due(tie)}, {tie['lead_days']} day(s) before. The date follows the meeting if it moves.")
 
 
 def row_end_on_add(entry_id: str, fields: dict, metadata: dict) -> dict:
@@ -2676,6 +2833,21 @@ def cmd_update(args) -> int:
     if args.email_archived:
         fields["email_archived"] = 1
     fields.update(core_set)     # a column named by --set wins over its flag, as it always has
+    tie = None
+    prior_tie = _meta_of(row).get(TIE_KEY)
+    untie = str(getattr(args, "before_event", "") or "").strip().lower() == "none"
+    if fields.get("deadline") and (getattr(args, "before_event", None) or isinstance(prior_tie, dict)) \
+            and not untie:
+        _output({"error": TIE_DEADLINE_REFUSED})
+        db.close()
+        return 1
+    if getattr(args, "before_event", None) or getattr(args, "lead_days", None) is not None:
+        tie, refused = _cli_tie(args, tie_people(db, args.id), str(row["conversation_id"] or ""),
+                                prior=prior_tie if isinstance(prior_tie, dict) else None)
+        if refused:
+            _output({"error": refused})
+            db.close()
+            return 1
     if settle_close:
         # The close is settle's, below; it is still a decision on the row,
         # so the owner's hold ends here as it does for any status set.
@@ -2725,7 +2897,7 @@ def cmd_update(args) -> int:
                       note=f"reopened with its item {args.id}", reopen_actor="cli:" + _lane(), conn=db)
             patch(args.id, fields, meta_updates, actor=getattr(args, "actor", "") or "",
                   surface=getattr(args, "surface", "") or "", verb="update", what=what,
-                  reopen_actor="cli:" + _lane(), conn=db)
+                  reopen_actor="cli:" + _lane(), conn=db, before_event=tie)
     except ValueError as e:
         db.rollback()
         db.close()
@@ -2759,6 +2931,10 @@ def cmd_update(args) -> int:
     if updated["status"] in OPEN_STATUSES and is_core_row(updated):
         _row_written(args.id, created=False)
     out = {"ok": True, "action": "updated", "entry": _row_to_dict(updated)}
+    if isinstance(tie, dict):
+        out["tied"] = _tied_line(tie)
+    elif tie is DROP:
+        out["tied"] = "No longer tied to a meeting; its date stays as it was."
     if with_parts:
         out["reopened_parts"] = with_parts
     if placed:
@@ -4204,6 +4380,19 @@ def local_today() -> date:
         return datetime.now().astimezone().date()
 
 
+def _local_date_of(stamp) -> str:
+    """The user's local date (YYYY-MM-DD) of a stored stamp (user_tz.local_day):
+    the day he made a decision on his own clock, never the UTC date."""
+    try:
+        try:
+            import user_tz as _user_tz
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import user_tz as _user_tz
+        return _user_tz.local_day(stamp)
+    except Exception:
+        return str(stamp or "")[:10]
+
+
 def _local_day(at: datetime) -> date:
     """The user's local date (user_tz, else the machine's) of an aware time."""
     try:
@@ -4862,7 +5051,7 @@ def _owner_decisions_on(conn, conversation_ids) -> dict[str, list[dict]]:
                 note = str(r["note"] or "").strip()
                 said = " ".join((quote or note or r["last_action"]).split())
                 standing[r["entry_id"]] = {
-                    "row": r["entry_id"], "at": str(r["ts"] or "")[:10], "signal": r["signal"],
+                    "row": r["entry_id"], "at": _local_date_of(r["ts"]), "signal": r["signal"],
                     "said": brief_title(said, OWNER_SAID_CHARS), "conversation_id": r["conversation_id"],
                     "no_reply": says_no_reply(" ".join((quote, note)))}
             for d in standing.values():
@@ -5661,6 +5850,16 @@ def main():
                             + ", ".join(PEOPLE_ROLES) + "; WHO an address or a full name "
                             "(repeat for more). Kept as your claim; the mail's own headers "
                             "outrank it.")
+    p_add.add_argument("--before-event", metavar="EVENT_ID",
+                       help="Tie the row to a meeting (an event id from graph_actions.py events-with, or "
+                            "its short handle): its date is the meeting's day less --lead-days, and it "
+                            "follows the meeting. Refused when the meeting is not on the calendars or "
+                            "is not with the row's people.")
+    p_add.add_argument("--lead-days", type=int, metavar="N",
+                       help="Days before the meeting the row is due (default 1)")
+    p_add.add_argument("--owner-named", action="store_true",
+                       help="The owner named this meeting himself, in this turn he started: a meeting "
+                            "that is not with the row's people may then be tied")
     p_add.add_argument("--actor", help=ACTOR_HELP)
     p_add.add_argument("--surface", help=SURFACE_HELP)
 
@@ -5682,6 +5881,16 @@ def main():
                        help="What finishes this row (see add --closes-on)")
     p_upd.add_argument("--set", nargs="*", metavar="KEY=VALUE",
                        help="Extra fields (core or metadata)")
+    p_upd.add_argument("--before-event", metavar="EVENT_ID",
+                       help="Tie the row to a meeting (an event id from graph_actions.py events-with, or "
+                            "its short handle): its date is the meeting's day less --lead-days, and it "
+                            "follows the meeting. Refused when the meeting is not on the calendars or "
+                            "is not with the row's people. `none` unties it.")
+    p_upd.add_argument("--lead-days", type=int, metavar="N",
+                       help="Days before the meeting the row is due (default 1)")
+    p_upd.add_argument("--owner-named", action="store_true",
+                       help="The owner named this meeting himself, in this turn he started: a meeting "
+                            "that is not with the row's people may then be tied")
     p_upd.add_argument("--actor", help=ACTOR_HELP)
     p_upd.add_argument("--surface", help=SURFACE_HELP)
 

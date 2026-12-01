@@ -8406,6 +8406,9 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
                   f"Its mail is kept on the owner's own model (keep level {kept}). Read the thread only "
                   "through mail_actions.py: a read gives what its keep level allows, never its text. "
                   "Your answer shows on Home: quote nothing beyond what the read gives."]
+        if lid:
+            # The meetings with its people: times and references at every level.
+            lines += _ic.calendar_block(("row", lid), purpose="home_note", level=kept, turn=turn)
     elif lid:
         lines.append(_item_context(lid, purpose="home_note", turn=turn, parts=parts))
     elif case:

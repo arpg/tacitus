@@ -19,6 +19,8 @@ Usage:
   python graph_actions.py update-event --event-id AAMk... --start "2026-04-10T14:00" --end "2026-04-10T14:30" --confirm-token ...
   python graph_actions.py delete-event --event-id AAMk... --confirm-token ...
   python graph_actions.py get-event --event-id AAMk...
+  python graph_actions.py events-with --person p_0123456789abcdef [--person a@b.org] [--days 90]
+      (the next meetings and the last one with people, every calendar: never a guessed range)
   python graph_actions.py create-todo --list-name "EA Obligations" --title "..." --body "..."
   python graph_actions.py search-mail --query "arctic edge receipts"
   python graph_actions.py list-mail --folder sentitems --top 25
@@ -1229,6 +1231,50 @@ def cmd_calendar_view(args):
                       "times": "start/end are UTC wall-clock with no offset; start_local/end_local are "
                                f"{_local or 'UTC'} with the offset. Quote local times to people.",
                       "events": out}, indent=2))
+
+
+def _calendar_people():
+    try:
+        import calendar_people
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import calendar_people
+    return calendar_people
+
+
+_PERSON_REF = re.compile(r"^(?:p_[0-9a-f]{16}|[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)$")
+
+
+def cmd_events_with(args):
+    """The next meetings, and the last one, with people (a person id from
+    an item's block, or an address) across every calendar: Outlook and
+    each Google account, read once over the whole span. Never guess a date
+    range to find a meeting: ask for the people. `match` is `certain` (the
+    person is on the event) or `possible` (only its title names them and
+    it lists no one); `status` is found, possible, none (every calendar
+    read) or unread (a calendar could not be read: say so, never "none")."""
+    people = [str(x).strip() for x in args.person or [] if str(x).strip()]
+    bad = [x for x in people if not _PERSON_REF.match(x)]
+    if not people or bad:
+        print(json.dumps({"error": "give each person as a person id (p_...) or an address: "
+                                   "a name is no identity"}))
+        sys.exit(2)
+    days = args.days
+    if days is not None and not 1 <= days <= 366:
+        print(json.dumps({"error": "--days is 1 to 366"}))
+        sys.exit(2)
+    print(json.dumps(_calendar_people().events_with(people, days=days), indent=2))
+
+
+def cmd_check_tie(args):
+    """Whether a ledger row may be tied to one meeting (ledger.py
+    --before-event runs this owner-side): the meeting is on a calendar
+    within the horizon, ahead, not cancelled, and with the row's people
+    (or one of the thread's offer holds, or named by the owner in a turn
+    he started). Prints {"ok", "why", "tie"} or {"ok": false, "error"}."""
+    people = [str(x).strip() for x in args.person or [] if str(x).strip()]
+    print(json.dumps(_calendar_people().check_tie(
+        args.event_id, people=people, conversation_id=args.conversation_id or "",
+        lead_days=args.lead_days, owner_named=bool(args.owner_named)), indent=2))
 
 
 def _recurrence_from_args(args, start, end):
@@ -2906,6 +2952,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=14,
                    help="Days ahead if --start/--end omitted")
     p.set_defaults(func=cmd_calendar_view)
+
+    # events-with: the next meetings with people, every calendar, by person
+    p = sub.add_parser("events-with",
+                       help="The next meetings (and the last one) with people across every "
+                            "calendar. Ask by person, never by a guessed date range.",
+                       allow_abbrev=False)
+    p.add_argument("--person", action="append", required=True, metavar="PERSON",
+                   help="A person id (p_...) from an item's block, or an address (repeat for more)")
+    p.add_argument("--days", type=int, default=None,
+                   help="Days ahead (default: the calendar.days_ahead setting, 90)")
+    p.set_defaults(func=cmd_events_with)
+
+    # check-tie: may a ledger row be tied to this meeting (ledger.py runs it)
+    p = sub.add_parser("check-tie",
+                       help="Whether a ledger row may be tied to one meeting (ledger.py "
+                            "--before-event runs it)",
+                       allow_abbrev=False)
+    p.add_argument("--event-id", required=True, help="The meeting's event id")
+    p.add_argument("--person", action="append", default=[], metavar="PERSON",
+                   help="Someone the row is with: a person id, an address or a name (repeat)")
+    p.add_argument("--conversation-id", default="", help="The row's thread (its offer holds count)")
+    p.add_argument("--lead-days", type=int, default=1, help="Days before the meeting the row is due")
+    p.add_argument("--owner-named", action="store_true",
+                   help="The owner named this meeting in a turn he started")
+    p.set_defaults(func=cmd_check_tie)
 
     # create-todo
     p = sub.add_parser("create-todo", allow_abbrev=False)
