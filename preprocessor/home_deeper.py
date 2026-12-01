@@ -27,6 +27,8 @@ The packet (build_packet), read-only:
   project     the project the row is linked to: its name, summary, next
   calendar    the events ahead and the free slots up to the due date (the
               briefing's data), for a step's date alone
+  meetings    the next meetings with the row's people and the last one, or
+              that there is none (item_context's calendar part)
   rules       the owner's rules for briefings and drafting (preferences)
   steps       the step kinds this item allows (allowed_kinds)
 
@@ -239,6 +241,15 @@ def _zone() -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+def _local(stamp: Any) -> str:
+    """A stored stamp on the owner's clock to the minute: an event of his
+    (a close in his words) reads in his own day, never the UTC date."""
+    try:
+        return _mod("user_tz").local_minute(stamp)
+    except Exception:
+        return str(stamp or "")[:16]
+
+
 def kept(level: Any) -> bool:
     return level in ("local", "facts")
 
@@ -441,6 +452,21 @@ def _calendar(briefing: dict, *, now: float, zone: ZoneInfo, until: date | None)
     return {"events": events, "free_slots": free}
 
 
+def _meetings(lid: str, level: str, now: float) -> list[str]:
+    """What the calendars hold with the row's people (item_context's
+    calendar part, as a hosted reader may have it at the row's level):
+    the next meetings, the last one, or that there is none. [] when it
+    cannot be read here."""
+    if not lid:
+        return []
+    try:
+        return _mod("item_context").calendar_block(
+            ("row", lid), purpose="deeper", level=level,
+            now=datetime.fromtimestamp(now, timezone.utc))
+    except Exception:
+        return []
+
+
 def _waited(row: dict, brief: dict, now: float) -> int | None:
     """Days since the other side last wrote (or since the row began)."""
     for v in (brief.get("last_inbound"), row.get("date_identified"), row.get("created_at")):
@@ -509,7 +535,7 @@ def build_packet(ref: str, item: dict, row: dict | None, *, level: str, now: flo
     evs = led.get("events", {}).get(lid) or []
     if evs:
         out["history"] = [dict(br._event_view(e, {"event_note": 160}),
-                               at=_with_words((e.get("ts") or "")[:16])) for e in evs[-n_events:]]
+                               at=_with_words(_local(e.get("ts")))) for e in evs[-n_events:]]
     if brief:
         view = br._brief_view(brief, n_msgs, {"gist": 200})
         for m in view.get("messages") or []:
@@ -541,6 +567,9 @@ def build_packet(ref: str, item: dict, row: dict | None, *, level: str, now: flo
     cal["free_slots"] = cal["free_slots"][:n_free]
     if cal["events"] or cal["free_slots"]:
         out["calendar"] = cal
+    meetings = _meetings(lid, level, now)
+    if meetings:
+        out["meetings_with_its_people"] = meetings
     if rules:
         out["owner_rules"] = rules[:1200 if shed else 2000]
     return out
@@ -555,6 +584,7 @@ def fit_packet(build: Callable[[int], dict]) -> dict:
             return p
     p.pop("calendar", None)
     p.pop("owner_rules", None)
+    p.pop("meetings_with_its_people", None)
     while len(json.dumps(p, ensure_ascii=False)) > PROMPT_MAX_CHARS and (p.get("history") or []):
         p["history"].pop(0)
     return p

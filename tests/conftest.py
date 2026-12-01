@@ -145,6 +145,22 @@ from preprocessor import draft_events as _de_pkg  # noqa: E402
 
 _REAL_EA = (_Path.home() / ".ea").resolve()
 
+# No test reads the owner's calendars: the meetings lookup
+# (calendar_people) reads a calendar set with no events unless a test puts
+# its own made-up calendars in place (monkeypatch.setattr on SOURCE).
+import calendar_people as _calendar_people  # noqa: E402
+
+
+class _NoCalendars:
+    def read(self, start, end):
+        return [], ["test-calendar"], []
+
+    def get(self, calendar, event_id):
+        return None
+
+
+_calendar_people.SOURCE = _NoCalendars()
+
 
 @pytest.fixture(autouse=True)
 def _no_real_draft_journal(tmp_path, monkeypatch):

@@ -1096,13 +1096,74 @@ people by role from `item_people`, through `people.people_part`: a role,
 an opaque and stable person reference, the person's name and kind, the
 row, never an address; a hosted reader gets the role and the reference at
 every level, the name and kind from `facts` up, and nothing of anyone's
-tone). Each part
+tone) and, when a caller asks for it, `calendar` (below). Each part
 lists what it does not yet cover; the parts not built (`mail_text`,
-`history`, `work`, `outcomes`, `calendar`, `rules`, `conversation`,
-`digest`) are listed as missing. Rows come through `ledger.records`, the
+`history`, `work`, `outcomes`, `rules`, `conversation`, `digest`) are
+listed as missing. Rows come through `ledger.records`, the
 ledger's read function (rows by id, every row on the threads named, their
 transitions, the rows whose events name an item, as of a time), which the
 pre-send review's `read_ledger` now calls.
+
+**Meetings with the item's people** (the `calendar` part,
+`preprocessor/calendar_people.py`). A turn never picks a date range to
+find a meeting: the part reads every calendar the owner has (Outlook
+through Graph, each Google account's own calendar) once for a whole call,
+from 90 days back to the `calendar.days_ahead` setting ahead (90 days by
+default), cached five minutes, and matches the item's people (its links
+in the roles asker, owed_to, waiting_on and about, not everyone copied;
+the lead row's sender when no link names the asker) by the event's
+attendees and organizer against every address of the whole person in the
+people store, merges followed. A name in an event's title is no identity:
+an event with no one but the owner on it whose title holds every word of
+one of the person's full names is a `possible` match, never a certain
+one; cancelled events and the EA's own holds are no meetings. The part
+holds the next three meetings and the last one, who of the item's people
+is on each, the events the item's rows name (a meeting a row is tied to,
+the thread's offer holds, a staged event), and what the lookup found:
+`found`, `possible`, `none` (every calendar read), `unread` (a calendar
+could not be read, never "none") or `no_people`. Times, event ids and
+person references go to a hosted reader at every level; a title only
+above Facts; a name from Facts up; an address never (a calendar is named
+`outlook` or `google`). It is built only when asked (`for_items(...,
+calendar=True)`), in an owner process: the chat item block (the Draft
+turn and the desk ask), the Home note's block, the hand-off's block, a
+kept item's Draft turn and Home note (through `calendar_block`, at the
+item's level) and the deeper briefing's packet
+(`meetings_with_its_people`). The plan, the pre-send review, the reply
+queue, the thread states and the scheduling lanes do not read it yet. A block always says what the lookup found
+and carries the fixed rule for it: with none, "ask him which meeting he
+means, or tell him none was found; never guess a date, and never tie a
+follow-up to a meeting". Over its budget a block drops the further
+meetings first, then the last one. The read waits at most eight seconds
+in a prompt; a slower one says the calendars could not be read.
+
+**A row tied to a meeting.** `ledger.py add|update --before-event <event
+id> [--lead-days N] [--owner-named]` ties a row to a meeting: the
+metadata `before_event` ({id, calendar, start, lead_days, why}), written
+only through the named argument of `ledger.patch` and `ledger.lodge`
+(never `--set`), after `calendar_people.check_tie` read the calendars
+owner-side (the mediated `graph_actions.py check-tie` from a resident
+process). It refuses a meeting that is not on a calendar within the
+horizon, is over or cancelled, or is not with the row's people (a certain
+match, or one of the thread's offer holds); a meeting the owner named in a
+turn he started (`run_turn`'s proof) is tied with `--owner-named`. The
+row's deadline is derived (`ledger.tie_due`: the meeting's day on his
+clock less the lead), so Home, the briefing and the hold rule read it as
+any deadline, and a hand-written `--deadline` on a tied row is refused
+until `--before-event none` unties it. The calendar reconciler's tick
+(every half hour) runs `calendar_people.follow`: a moved meeting moves
+the row's date with one `update` event (`the meeting it is tied to
+moved`); a meeting gone makes the row due that day with its hold ended
+and the last action "The meeting it was tied to is gone. Ask the owner
+what to do with it."; a calendar it cannot read changes nothing.
+
+**The owner's local day.** A decision's `at` is the day on his clock
+(`user_tz.local_day`), not the UTC date of its stamp: a tap at 18:35 on
+Nov 30 reads "On Nov 30" in `word_line`, "decided this thread on
+2026-11-30" in the Draft turn, the scan block and the Home note, and so
+in the review, the deeper briefing, the Replies card, Home and the thread
+states. The review's and the deeper briefing's close stamps are on his
+clock to the minute (`user_tz.local_minute`).
 
 **The owner's word** (`owner_word(keys, as_of=)`) is one definition. A
 close of any row the item covers under `WORD_SIGNALS` (what he said in
@@ -3843,6 +3904,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
 | `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; fails open |
+| `preprocessor/calendar_people.py` | Meetings with people, read by person: one read of every calendar (Outlook, each Google account) per five minutes, matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
 | `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |

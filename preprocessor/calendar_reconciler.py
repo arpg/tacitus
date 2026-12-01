@@ -38,6 +38,9 @@ pass keeps those mirrors in sync with reality:
   - A source fetch failure freezes destructive actions for that source's
     mirrors, per account AND per series. An outage must never read as
     "everything was cancelled."
+  - The same tick moves each ledger row tied to a meeting
+    (`ledger.py --before-event`) with its meeting, and makes one whose
+    meeting is gone need the user (calendar_people.follow).
 
 The EA-Managed calendar IS the rule store: every protection is a visible,
 draggable event whose description names the rule that created it. There
@@ -1491,8 +1494,23 @@ def main():
     ap.add_argument("--horizon-days", type=int, default=HORIZON_DAYS)
     args = ap.parse_args()
     report = _live_run(apply=args.apply, horizon_days=args.horizon_days)
+    report["tied_rows"] = follow_tied_rows(apply=args.apply)
     print(json.dumps(report, indent=2, default=str))
     return 1 if report.get("error") else 0
+
+
+def follow_tied_rows(apply: bool) -> dict:
+    """The same tick for the ledger: each open row tied to a meeting
+    (`ledger.py --before-event`) follows it: a moved meeting moves the
+    row's date, a meeting gone makes the row need the owner
+    (calendar_people.follow). Runs whether or not the mirrors could be
+    planned; a calendar it cannot read leaves its rows as they are."""
+    try:
+        import calendar_people
+        return calendar_people.follow(apply=apply)
+    except Exception as e:
+        print(f"WARNING: tied rows not followed: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr)
+        return {"error": type(e).__name__}
 
 
 if __name__ == "__main__":

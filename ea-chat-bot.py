@@ -7408,7 +7408,9 @@ def _reply_keep_level(row: dict) -> str:
 def _reply_kept_context(row: dict, level: str) -> str:
     """The item block of a Draft turn on a thread kept below Summary, in
     place of _item_context: the row's ids, and at Facts only its sender and
-    subject too; never its notes, ask or summary, which a turn the owner
+    subject too; the meetings with its people (item_context.calendar_block:
+    times, event ids and person references, a name from Facts up, never a
+    title); never its notes, ask or summary, which a turn the owner
     started with a tap and no words may not read (keep_gate). The local
     writer reads the thread owner-side and makes the draft itself
     (email_writer, "Where the body goes")."""
@@ -7425,6 +7427,13 @@ def _reply_kept_context(row: dict, level: str) -> str:
         lines.append(f"Message id: {row['message_id']}")
     if row.get("conversation_id"):
         lines.append(f"Conversation id: {row['conversation_id']}")
+    try:
+        # The meetings with its people: times, event ids and person
+        # references at every level, a name from Facts up, never a title.
+        from preprocessor import item_context as _ic
+        lines += _ic.calendar_block(("row", rid), purpose="chat_item", level=level)
+    except Exception as e:
+        log.warning(f"Draft turn: the meetings of {rid} were not read: {e}")
     lines.append("Its text, summary and notes stay there; do not read the thread or the row's "
                  "notes. Write the brief from the owner's words in this prompt (with none, the "
                  "brief says: answer their latest message as the owner would), then run "
@@ -8406,6 +8415,9 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
                   f"Its mail is kept on the owner's own model (keep level {kept}). Read the thread only "
                   "through mail_actions.py: a read gives what its keep level allows, never its text. "
                   "Your answer shows on Home: quote nothing beyond what the read gives."]
+        if lid:
+            # The meetings with its people: times and references at every level.
+            lines += _ic.calendar_block(("row", lid), purpose="home_note", level=kept, turn=turn)
     elif lid:
         lines.append(_item_context(lid, purpose="home_note", turn=turn, parts=parts))
     elif case:

@@ -99,6 +99,11 @@ SAFE = {
         "search-mail", "list-mail", "get-message", "get-conversation",
         "get-event",
         "calendar-view", "resolve-contact",
+        # Reads by person: the next meetings and the last one with the
+        # people named, every calendar (calendar_people.events_with), and
+        # whether a ledger row may be tied to one meeting (check-tie, the
+        # check ledger.py --before-event runs owner-side). No write.
+        "events-with", "check-tie",
         # Read-only: Teams 1:1 and group chats through Graph (Chat.Read).
         "get-teams-chats",
         "get-attachments", "download-attachment", "scan-attachments",

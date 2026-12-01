@@ -111,6 +111,8 @@ PASS = {
 READ_PREFIXES = ("get-", "list-", "search", "calendar-view", "resolve-", "scan-", "download-",
                  "preflight-", "read-", "check-")
 GHOST_READ_VERBS = {
+    # graph_actions.py events-with: a read of the calendars by person.
+    "graph_actions": {"events-with"},
     # scheduling_engine.py: these read the calendars and print options or
     # issues; only log-decision writes (the decisions file).
     "scheduling_engine": {"propose-meeting", "validate-draft", "check-attendees", "reschedule-brief",

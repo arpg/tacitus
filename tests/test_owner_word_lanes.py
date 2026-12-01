@@ -360,7 +360,7 @@ def test_a_close_from_before_the_event_log_is_his_word_in_every_pack(world):
         led = br.gather(list(items.values()), conn=conn)
         rec = br.item_record(items["response-pre2"], led, level="full", projects=[], draft=None, evidence=[],
                              shed={})
-        assert rec["same_thread"][0]["closed_by_owner"] == {"at": "2025-09-01T10:00",
+        assert rec["same_thread"][0]["closed_by_owner"] == {"at": "2025-09-01T04:00",
                                                             "decision": "marked this as needing no reply"}
         local = br.item_record(items["response-pre2"], led, level="local", projects=[], draft=None,
                                evidence=[], shed={})

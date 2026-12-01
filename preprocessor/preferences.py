@@ -524,6 +524,7 @@ KIND_SAYS = {
                "days: \"2 workdays\", \"3 days\", \"2 clock days\" or \"48 hours\"",
     "horizon_or_none": "a horizon as above, or none",
     "days": "whole days, 0 to 60",
+    "days_ahead": "whole days, 1 to 366",
     "count": "a number of items, 1 to 500",
     "minutes": "minutes, 1 to 600",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
@@ -572,6 +573,9 @@ SETTINGS: dict[str, Spec] = {
     "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",
                              "days a hold on a time you offered stays after you send it "
                              "(0: no holds)"),
+    # How far ahead a lookup of meetings with someone reads (calendar_people.py).
+    "calendar.days_ahead": Spec("days_ahead", "calendar_people", "HORIZON_DAYS", "",
+                                "days ahead Tacitus looks for your next meeting with someone"),
 }
 # Words that name a policy wherever they stand in a key, beside the names
 # policy_names() reads from where the policies live.
@@ -668,6 +672,8 @@ def check_value(key: str, value):
         return _horizon(value)
     if kind == "days":
         return _whole(value, 0, 60, "days")
+    if kind == "days_ahead":
+        return _whole(value, 1, 366, "days ahead")
     if kind == "count":
         return _whole(value, 1, 500, "a count")
     if kind == "minutes":
