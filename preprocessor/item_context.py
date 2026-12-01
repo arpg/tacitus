@@ -41,8 +41,13 @@ The parts (Part), each with its source, the time its source last changed
               references go at every level, a title only as the item's
               level allows, an address never.
 
-The other parts the design names (mail_text, history, work, outcomes,
-rules, conversation, digest) are not built yet: a Context lists them under
+  mail_text   the item's threads as text, oldest first, quotes stripped,
+              with the attachments the work needs as text (mail_part):
+              built only where its view is full, from a read the caller
+              hands in (the commute file with handoff_reads `full`)
+
+The other parts the design names (history, work, outcomes, rules,
+conversation, digest) are not built yet: a Context lists them under
 `missing`, and each part lists what it does not yet cover under `gaps`.
 
 The owner's word (owner_word): one definition for every lane. A close of
@@ -100,7 +105,10 @@ asks the mediator through turn_reads.py). Rows and entries a lane on its
 own is handed in bulk read through rows_for_lane (the open-claims audit,
 the scheduling backstop) and briefing_view (the preprocessor's file in the
 resident's space, briefing_copy.py); block's Context says what it sent
-(sent_parts, the work record's item descriptor).
+(sent_parts, the work record's item descriptor). The commute file
+(purpose `commute`, commute.py) is a lane on its own: the keep level's
+view, unless the owner-side `handoff_reads` is `full` (purpose_full), his
+choice for his own install, which reads every part at full.
 
 The shadow: with `"item_context": "shadow"` in the private
 remote-llm.json (off by default; `remote_llm.py set item_context shadow`),
@@ -216,6 +224,10 @@ PURPOSES = {
     "backstop": {"reader": "hosted", "turn": False}, "case": {"reader": "local", "turn": False},
     "thread_state": {"reader": "hosted", "turn": False}, "intake": {"reader": "local", "turn": False},
     "screen_item": {"reader": "screen", "turn": False}, "screen_line": {"reader": "screen", "turn": False},
+    # The commute file (commute.py): built by code for the Claude app, a
+    # lane on its own; the owner-side `handoff_reads` at `full` (his choice
+    # for his own install) reads every part at full (purpose_full).
+    "commute": {"reader": "hosted", "turn": False, "full_by": "handoff_reads"},
 }
 # A row's facts that need no level: what it is and its dates.
 ROW_FACTS = ("id", "type", "status", "closes_on", "deadline", "follow_up_after", "snooze_until",
@@ -1063,12 +1075,28 @@ def read_level(level: str, *, started: bool, chat_reads: str) -> str:
     return level
 
 
+def purpose_full(purpose: str) -> bool:
+    """Whether the owner-side setting the purpose names (PURPOSES
+    `full_by`) is `full`: read from the owner-private remote-llm.json in an
+    owner process only, never from a caller. Only the commute file names
+    one (`handoff_reads`); off when the file says anything else or the
+    config does not carry the setting."""
+    name = PURPOSES.get(purpose, {}).get("full_by")
+    if not name:
+        return False
+    try:
+        return _ot.is_owner_process() and _setting(name) == "full"
+    except Exception:
+        return False
+
+
 def reads(level: str, reader: str = "hosted", purpose: str = "chat_item", *,
           turn: OwnerTurn | None = None) -> str:
     """The keep level this reader reads mail kept at `level` at, for this
     purpose, with `turn` (owner_turn's or run_turn's proof, else None):
-    the table above. `local` and `code` readers read everything."""
-    if reader in ("local", "code"):
+    the table above. `local` and `code` readers read everything; so does a
+    purpose whose owner-side setting says full (purpose_full)."""
+    if reader in ("local", "code") or purpose_full(purpose):
         return "full"
     started = proven(turn) and bool(PURPOSES.get(purpose, {}).get("turn"))
     return read_level(level, started=started, chat_reads=turn.reads if started else "off")
@@ -1175,7 +1203,8 @@ def view(part: Part, level: str, reader: str, purpose: str, *, turn: OwnerTurn |
     started = proven(turn) and PURPOSES[purpose]["turn"]
     read = reads(level, reader, purpose, turn=turn)
     if part.name == "mail_text":
-        return "full" if read == "full" and (started or purpose == "draft_brief") else "none"
+        return "full" if read == "full" and (started or purpose == "draft_brief"
+                                             or purpose_full(purpose)) else "none"
     if part.keep == "none" or part.provenance == "owner":
         return "full"
     if read == "local":
@@ -1650,15 +1679,78 @@ def _level(rows: list[dict], key: str, records) -> str:
     return _keep.stricter(*_keep.levels(pool, key=lambda i: str(id(i)), records=records).values())
 
 
+# ── the mail text of an item ─────────────────────────────────────────
+#
+# The part `mail_text`: an item's threads as text, oldest first, each
+# message's own words (the reader strips the quoted history), with the
+# attachments its work needs as text (doc_text, never an image), within
+# per-message, per-attachment and per-item bounds the caller passes. It is
+# built only where its view is full (view: a turn the owner started at
+# full, the draft brief, or a purpose whose owner-side setting reads at
+# full: the commute file with handoff_reads `full`), so no mail is read
+# for a reader that would not get it.
+
+MAIL_LIMITS = {"message": 3000, "attachment": 3000, "total": 40000}
+_MAIL_STUB = None
+
+
+def _mail_stub() -> Part:
+    global _MAIL_STUB
+    if _MAIL_STUB is None:
+        _MAIL_STUB = make_part("mail_text", "mail_records", {}, keep="full", provenance="mail")
+    return _MAIL_STUB
+
+
+def mail_part(convs, *, read, gmail=(), limits: dict | None = None) -> Part:
+    """The `mail_text` part of an item's threads `convs`: `read(thread id,
+    "outlook" | "gmail")` gives a thread's messages ({"from", "sent",
+    "text", "attachments": [{"name", "text"}]}), the owner's own read; a
+    thread in `gmail` is a Gmail thread. Each message and attachment is cut
+    to its bound; past the item's total the oldest messages go first. A
+    thread that could not be read is a gap."""
+    lim = {**MAIL_LIMITS, **(limits or {})}
+    gmail = {str(g) for g in gmail or ()}
+    threads, gaps = [], []
+    for conv in sorted({str(c) for c in convs or () if c}):
+        try:
+            got = read(conv, "gmail" if conv in gmail else "outlook")
+        except Exception:
+            got = None
+        if not got:
+            gaps.append("a thread of the item could not be read")
+            continue
+        msgs = []
+        for m in sorted((m for m in got if isinstance(m, dict)), key=lambda m: str(m.get("sent") or "")):
+            atts = [{"name": str(a.get("name") or "a file"), "text": str(a.get("text") or "")[:lim["attachment"]]}
+                    for a in m.get("attachments") or [] if isinstance(a, dict) and str(a.get("text") or "").strip()]
+            msgs.append({"from": str(m.get("from") or ""), "sent": str(m.get("sent") or ""),
+                         "text": str(m.get("text") or "").strip()[:lim["message"]], "attachments": atts})
+        threads.append({"conversation": conv, "messages": msgs})
+
+    def size() -> int:
+        return sum(len(m["text"]) + sum(len(a["text"]) for a in m["attachments"])
+                   for t in threads for m in t["messages"])
+    while threads and size() > lim["total"]:
+        oldest = min((t for t in threads if t["messages"]), key=lambda t: t["messages"][0]["sent"], default=None)
+        if oldest is None:
+            break
+        oldest["messages"].pop(0)
+        if "older messages left out for length" not in gaps:
+            gaps.append("older messages left out for length")
+    return make_part("mail_text", "mail_records", {"threads": threads}, keep="full", provenance="mail",
+                     gaps=tuple(gaps))
+
+
 def for_items(things, *, purpose: str, reader: str, as_of: str = "", turn: OwnerTurn | None = None,
               snap=None, conn=None, records=None, calendar: bool = False,
-              now: datetime | None = None) -> list[Context]:
+              now: datetime | None = None, mail: dict | None = None) -> list[Context]:
     """One Context per item: its parts, its keep level (keep_gate, the
     strictest of its rows, failing closed), each part's view for this
     reader and purpose, and what goes (`packed`). One registry pass and
     one ledger read for the batch. `records` as keep_gate.levels takes it.
     `calendar` adds the calendar part (one read of the calendars for the
-    batch, at `now`)."""
+    batch, at `now`). `mail` ({"read", "limits"}, mail_part) adds the mail
+    text part to each item whose view of it is full, and to no other."""
     if purpose not in PURPOSES or reader not in READERS:
         raise ValueError(f"purpose {purpose!r} or reader {reader!r} unknown")
     own = conn is None
@@ -1680,6 +1772,11 @@ def for_items(things, *, purpose: str, reader: str, as_of: str = "", turn: Owner
         for key, ps in zip(keys, all_ps):
             ids = ps["identity"].data["rows"]
             level = _level([rows[i] for i in ids if i in rows], key, records)
+            if mail is not None and view(_mail_stub(), level, reader, purpose, turn=turn) == "full":
+                gmail = {str(rows[i].get("gmail_thread_id")) for i in ids
+                         if i in rows and rows[i].get("gmail_thread_id")}
+                ps = {**ps, "mail_text": mail_part(ps["identity"].data["conversations"], read=mail["read"],
+                                                   gmail=gmail, limits=mail.get("limits"))}
             views = {n: view(p, level, reader, purpose, turn=turn) for n, p in ps.items()}
             packed = {n: apply_view(p, views[n]) for n, p in ps.items() if views[n] != "none"}
             if "fixed line" in views.values():
@@ -1700,10 +1797,10 @@ def for_items(things, *, purpose: str, reader: str, as_of: str = "", turn: Owner
 
 def for_item(thing, *, purpose: str, reader: str, as_of: str = "", turn: OwnerTurn | None = None,
              snap=None, conn=None, records=None, calendar: bool = False,
-             now: datetime | None = None) -> Context:
+             now: datetime | None = None, mail: dict | None = None) -> Context:
     """for_items for one item."""
     return for_items([thing], purpose=purpose, reader=reader, as_of=as_of, turn=turn, snap=snap,
-                     conn=conn, records=records, calendar=calendar, now=now)[0]
+                     conn=conn, records=records, calendar=calendar, now=now, mail=mail)[0]
 
 
 def manifest(contexts: Iterable[Context]) -> list[dict]:

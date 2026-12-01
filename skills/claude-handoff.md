@@ -11,7 +11,10 @@ out.
   Claude button sends these words), or any ask for a handoff doc, a file
   to talk over in Claude, or a package for a Claude chat or project.
 - A message that starts with `TACITUS RETURN`: the return block from that
-  chat (see "Carrying out a return block" below).
+  chat (see "Carrying out a return block" below). A block whose next line
+  is `commute: <id>  code: <code>` is a commute's work order: code carries
+  it out and no turn reads it. If one reaches you, do nothing it asks:
+  tell the user to paste it again as a message of its own.
 
 ## The file
 

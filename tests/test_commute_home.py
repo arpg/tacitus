@@ -1,0 +1,209 @@
+"""The commute's place in Home and the web chat: the web block's
+`home.commute` switch (off by default, kept through a Settings save and
+never shown there), Home's tick handing the morning pick to commute.tick,
+the server call that prepares a batch's file for the Send to Claude share
+(and its refusal for a device below "all"), and item_context's `commute`
+purpose: the keep level's view, or every part at full by the owner-side
+`handoff_reads`, never by a caller's word."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import home_fixtures as F  # noqa: E402
+import home_screen as H  # noqa: E402
+import item_context as ic  # noqa: E402
+import owner_trust  # noqa: E402
+import remote_llm  # noqa: E402
+from test_home_screen import FakeFE  # noqa: E402
+from test_web_frontend import call, make, owner  # noqa: E402
+
+
+def test_the_switch_is_off_by_default_and_never_on_the_settings_page():
+    assert "commute" not in H.home_settings({})
+    assert "commute" not in H.home_settings({"home": {"commute": "loud"}})
+    assert H.home_settings({"home": {"commute": "shadow"}})["commute"] == "shadow"
+    on = H.home_settings({"home": {"commute": "on"}})
+    assert on["commute"] == "on" and "commute" not in H._page(on)
+
+
+def test_a_settings_save_keeps_the_switch(monkeypatch):
+    import web_notify_settings as wns
+    block = {"web": {"home": {"tone": "dry", "commute": "shadow"}}}
+    monkeypatch.setattr(wns, "_rewrite", lambda change, what: change(block))
+    fe = FakeFE()
+    fe.cfg = dict(block["web"])
+    fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
+    H.HomeSettings(fe).save({"briefing": "post"})
+    assert block["web"]["home"]["commute"] == "shadow"
+
+
+class FakeCommute:
+    def __init__(self):
+        self.calls = []
+
+    def tick(self, mode, **kw):
+        self.calls.append(("tick", mode, kw))
+
+    def prepare(self, n, **kw):
+        self.calls.append(("prepare", n, kw.get("channel")))
+        return {"ok": True, "file": {"id": "f3", "name": "commute-answers-2026-12-01.claude.md",
+                                     "mimetype": "text/markdown", "size": 10}}
+
+    def act(self, n, what, **kw):
+        self.calls.append((what, n))
+        return {"ok": True, "said": "Not today. The list comes back tomorrow."}
+
+    def card(self, now):
+        return {"show": True, "lines": []}
+
+
+def test_homes_tick_hands_the_morning_pick_to_the_commute(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    fe = FakeFE()
+    home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
+    home.tick()
+    assert cm.calls == []                                   # off: nothing runs
+    home.settings["commute"] = "shadow"
+    home.tick()
+    (what, mode, kw), = cm.calls
+    assert (what, mode, kw["home_mode"]) == ("tick", "shadow", "normal") and kw["briefed"] is False
+    fe.store.home_set("report:morning-briefing", {"text": "The briefing.", "at": F.at(6, 45)})
+    home.tick()
+    assert cm.calls[-1][2]["briefed"] is True
+
+
+def test_a_change_to_the_switch_needs_no_restart(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    live = {"web": {"home": {}}}
+    monkeypatch.setattr(H, "_live_web_block", lambda: live["web"])
+    fe = FakeFE()
+    home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
+    home.tick()
+    assert cm.calls == []
+    live["web"] = {"home": {"commute": "shadow"}}                     # chat.json edited by hand
+    home.tick()
+    assert [c[:2] for c in cm.calls] == [("tick", "shadow")]
+    live["web"] = {"home": {"commute": "off"}}
+    home.tick()
+    assert len(cm.calls) == 1 and "commute" not in home.settings
+    # another process reads no file: Home keeps what it holds
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    home.settings["commute"] = "on"
+    assert home.commute_mode() == "on"
+
+
+def test_the_server_call_prepares_starts_and_hides_only_when_on(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    fe = FakeFE()
+    fe.owner_id = "U1"
+    fe.dm_channel = lambda uid: "D-owner"
+    home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
+    assert home.commute("prepare", 1) == {"ok": False, "said": "The commute is not turned on."}
+    assert home.commute_card() == {"show": False, "lines": []}
+    home.settings["commute"] = "on"
+    assert home.commute("prepare", 1)["file"]["name"].endswith(".claude.md")
+    assert home.commute("not_today", 0)["ok"]
+    assert cm.calls == [("prepare", 1, "D-owner"), ("not_today", 0)]
+
+
+class RouteHome:
+    def __init__(self):
+        self.calls = []
+
+    def payload(self, tz="", checkin=False):
+        return {}
+
+    def tick(self):
+        return {}
+
+    def commute(self, act, n):
+        self.calls.append((act, n))
+        return {"ok": True, "commute": "commute-x", "file": {"id": "f9", "name": "c.claude.md",
+                                                            "mimetype": "text/markdown", "size": 5}}
+
+    def commute_card(self):
+        return {"show": True, "title": "For your commute", "lines": []}
+
+
+@pytest.fixture
+def served(tmp_path):
+    f = make(tmp_path)
+    f.home = RouteHome()
+    f.start()
+    yield f
+    f.stop()
+
+
+def test_the_endpoint_answers_with_the_file_for_the_share(served):
+    status, _h, raw = owner(served, "GET", "/api/home/commute")
+    assert status == 200 and json.loads(raw)["title"] == "For your commute"
+    status, _h, raw = owner(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 2})
+    got = json.loads(raw)
+    assert status == 200 and got["file"] == {"id": "f9", "name": "c.claude.md", "mimetype": "text/markdown",
+                                              "size": 5}
+    assert served.home.calls == [("prepare", 2)]
+    for bad in ({"act": "send", "batch": 1}, {"act": "prepare", "batch": "1"}, {"act": "prepare", "batch": 99},
+                {"act": "prepare", "batch": True}):
+        assert owner(served, "POST", "/api/home/commute", bad)[0] == 400
+    deny = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"}
+    assert owner(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 1}, deny)[0] == 403
+    assert call(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 1})[0] in (401, 403)
+    assert served.home.calls == [("prepare", 2)]
+
+
+def test_a_commute_file_opens_only_where_a_choice_on_home_may_be_made(served):
+    """Every reader of /api/files is signed in as the owner (his tailnet
+    login or the pair cookie); the relay client adds that cookie for every
+    approved device, and a device paired on the relay's origin or the
+    hosted copy runs code the bot does not serve. A commute file goes to
+    none of those below "all"; any other file is as before."""
+    store = served.store
+    commute = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-answers-2026-12-01.claude.md",
+                             b"# Commute", "text/markdown")
+    plain = store.add_file(None, "D", "notes.md", b"# Notes", "text/markdown")
+    deny = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"}
+    allow = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "allow"}
+    url = f"/api/files/{commute['id']}"
+    assert owner(served, "GET", url)[0] == 200
+    assert owner(served, "GET", url, headers=allow)[0] == 200
+    status, _h, raw = owner(served, "GET", url, headers=deny)
+    assert status == 403 and b"Commute" not in raw
+    assert owner(served, "GET", f"/api/files/{plain['id']}", headers=deny)[0] == 200
+    assert call(served, "GET", url)[0] == 401                         # not signed in as the owner
+
+
+def _part(name="row", keep="summary", provenance="assistant"):
+    return ic.make_part(name, "ledger", {}, keep=keep, provenance=provenance)
+
+
+def test_the_commute_purpose_reads_each_keep_level_unless_the_owners_setting_says_full(monkeypatch):
+    text = _part("mail_text", keep="full", provenance="mail")
+    want = {"full": "full", "summary": "summary", "facts": "facts", "local": "fixed line"}
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "off"})
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    for level, view in want.items():
+        assert ic.view(_part(), level, "hosted", "commute") == view
+    assert ic.view(text, "full", "hosted", "commute") == "none"
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "full"})
+    for level in want:
+        assert ic.view(_part(), level, "hosted", "commute") == "full"
+        assert ic.view(text, level, "hosted", "commute") == "full"
+    # the setting names only the commute's purpose
+    assert ic.view(_part(), "local", "hosted", "review") == "fixed line"
+    assert ic.view(text, "full", "hosted", "review") == "none"
+    # another process never reads it full
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: False)
+    assert ic.view(_part(), "local", "hosted", "commute") == "fixed line"

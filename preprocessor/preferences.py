@@ -529,6 +529,10 @@ KIND_SAYS = {
     "minutes": "minutes, 1 to 600",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
     "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
+    "morning": "a time of day in the morning, 24-hour, at noon or before: \"07:30\" or \"11:00\"",
+    "weekdays": "the days of the week, by their first three letters: \"mon,tue,wed,thu,fri\"",
+    "weight": "a weight from 0.25 to 4, 1 for none: \"1.5\"",
+    "chars": "a number of characters, 200 to 200,000: \"3000\"",
 }
 # What a setting that is none means, said in the listing in place of "null".
 NONE_SAYS = {
@@ -584,6 +588,60 @@ SETTINGS: dict[str, Spec] = {
                             "when your next work day begins on Home (none: when your working hours begin)"),
     "home.evening_minutes": Spec("minutes", "home_screen", "EVENING_MINUTES", "",
                                  "the most minutes an item may take to show on Home after work"),
+    # The commute (commute.py): which work Home offers for a spoken
+    # conversation on the way in, when, and how much of it.
+    "commute.days": Spec("weekdays", "commute", "DAYS", "", "the days Home offers work for your commute"),
+    "commute.from": Spec("morning", "commute", "WINDOW", "from",
+                         "the earliest time Home picks the work for your commute"),
+    "commute.until": Spec("morning", "commute", "WINDOW", "until",
+                          "the time the commute's work stops showing on Home"),
+    "commute.minutes": Spec("minutes", "commute", "BATCH_MINUTES", "",
+                            "rough minutes of talk one commute's work fills"),
+    "commute.batches": Spec("count", "commute", "BATCHES", "", "the most choices of work Home offers a morning"),
+    "commute.minutes.letter_points": Spec("minutes", "commute", "MINUTES", "letter_points",
+                                          "rough minutes your points for one letter take"),
+    "commute.minutes.letter_questions": Spec("minutes", "commute", "MINUTES", "letter_questions",
+                                             "rough minutes the open questions of one letter take"),
+    "commute.minutes.answers": Spec("minutes", "commute", "MINUTES", "answers",
+                                    "rough minutes one answer someone waits for takes"),
+    "commute.minutes.reply_lines": Spec("minutes", "commute", "MINUTES", "reply_lines",
+                                        "rough minutes the line one reply needs takes"),
+    "commute.minutes.plan": Spec("minutes", "commute", "MINUTES", "plan", "rough minutes a plan for one thing takes"),
+    "commute.minutes.put_off": Spec("minutes", "commute", "MINUTES", "put_off",
+                                    "rough minutes deciding one thing you keep moving takes"),
+    "commute.plan_from": Spec("horizon", "commute", "PLAN", "from",
+                              "how far ahead a dated thing is before a commute may plan it"),
+    "commute.plan_until": Spec("horizon", "commute", "PLAN", "until",
+                               "how far ahead a commute looks for dated things to plan"),
+    "commute.plan_stale": Spec("days", "commute", "PLAN_STALE", "",
+                               "days with no decision on a project before a commute offers to plan it"),
+    "commute.quiet_days": Spec("days", "commute", "QUIET_DAYS", "",
+                               "days with no work on a dated thing before a commute offers to plan it"),
+    "commute.put_off_min": Spec("count", "commute", "PUT_OFF_MIN", "",
+                                "how often you moved a thing in a month before a commute offers it"),
+    "commute.shown_min": Spec("count", "commute", "SHOWN_MIN", "",
+                              "how often Home showed a thing you did not touch before a commute offers it"),
+    "commute.rest_after": Spec("count", "commute", "REST", "after",
+                               "how often a thing is offered and passed over before it rests"),
+    "commute.rest_days": Spec("days", "commute", "REST", "days", "days a thing passed over that often rests"),
+    "commute.mail_chars": Spec("chars", "commute", "FILE_LIMITS", "mail",
+                               "the most characters of mail and files one commute file holds, when it "
+                               "holds everything"),
+    "commute.message_chars": Spec("chars", "commute", "FILE_LIMITS", "message",
+                                  "the most characters of one message in a commute file"),
+    "commute.attachment_chars": Spec("chars", "commute", "FILE_LIMITS", "attachment",
+                                     "the most characters of one attached file or material in a commute file"),
+    "commute.weight.letter_points": Spec("weight", "commute", "WEIGHTS", "letter_points",
+                                         "how much your record favours points for letters"),
+    "commute.weight.letter_questions": Spec("weight", "commute", "WEIGHTS", "letter_questions",
+                                            "how much your record favours a letter's open questions"),
+    "commute.weight.answers": Spec("weight", "commute", "WEIGHTS", "answers",
+                                   "how much your record favours answers people wait for"),
+    "commute.weight.reply_lines": Spec("weight", "commute", "WEIGHTS", "reply_lines",
+                                       "how much your record favours the lines replies need"),
+    "commute.weight.plan": Spec("weight", "commute", "WEIGHTS", "plan", "how much your record favours a plan"),
+    "commute.weight.put_off": Spec("weight", "commute", "WEIGHTS", "put_off",
+                                   "how much your record favours things you keep moving"),
     # Holds on the times an offer promised (offer_holds.py).
     "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",
                              "days a hold on a time you offered stays after you send it "
@@ -664,6 +722,9 @@ def _horizon(value) -> dict:
     return {"days": days, "count": count}
 
 
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
 def _whole(value, low: int, high: int, what: str) -> int:
     if isinstance(value, str) and value.strip().isdigit():
         value = int(value.strip())
@@ -710,6 +771,32 @@ def check_value(key: str, value):
         if not out["draft"] <= out["name"] <= out["ask"]:
             raise ValueError("the rungs rise: draft, then name, then ask")
         return out
+    if kind == "morning":
+        m = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)\s*", str(value or ""))
+        if not m:
+            raise ValueError(KIND_SAYS["morning"])
+        out = f"{int(m.group(1)):02d}:{m.group(2)}"
+        if out > "12:00":
+            raise ValueError("the commute's times are in the morning: at noon or before")
+        return out
+    if kind == "weekdays":
+        parts = value if isinstance(value, (list, tuple)) else re.split(r"[\s,]+", str(value or "").strip())
+        got = {str(p).strip().lower()[:3] for p in parts if str(p).strip()}
+        if not got or not got <= set(WEEKDAYS):
+            raise ValueError(KIND_SAYS["weekdays"])
+        return [d for d in WEEKDAYS if d in got]
+    if kind == "chars":
+        if isinstance(value, str):
+            value = value.replace(",", "").strip()
+        return _whole(value, 200, 200_000, "a number of characters")
+    if kind == "weight":
+        try:
+            w = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(KIND_SAYS["weight"]) from None
+        if isinstance(value, bool) or not 0.25 <= w <= 4:
+            raise ValueError(KIND_SAYS["weight"])
+        return round(w, 2)
     raise ValueError(f"unknown kind {kind!r}")
 
 
