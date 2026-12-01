@@ -1149,7 +1149,8 @@ time zone (°F and mph in the US); the home place, a name with a latitude
 and longitude, which "Use this device's location" fills from the browser's
 location on a tap (the boxes only: Save place sends them, to the owner's
 own Tacitus alone). Only the owner's own web chat saves them, as for every
-settings page.
+settings page. Enter in a Settings field never closes Settings (its pages
+are one dialog form); in the home place it saves the place.
 
 **The app's side.** The tile sits in the greeting's first row, beside the
 day, a 48 px window whose size is set before its art loads, so nothing

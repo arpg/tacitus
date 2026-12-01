@@ -213,6 +213,38 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
 
 
+def test_enter_in_a_settings_field_leaves_settings_open(app):
+    """Settings is one dialog form: Enter in any of its fields used to
+    submit it, and so close Settings. Now Enter leaves it open: on the
+    Debug mode switch, on a choice, on any text field, and in the home
+    place, where it saves the place as Save place does."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(home=home_with(None), debug=True)
+    page.click("#open-settings")
+    page.focus("#debug")
+    page.keyboard.press("Enter")
+    expect(page.locator("#settings")).to_be_visible()
+    page.click("#go-home")
+    expect(page.locator("#sky-rows")).to_be_visible()
+    page.focus("#home-rows input[value='dry']")
+    page.keyboard.press("Enter")
+    page.evaluate("() => { const f = document.createElement('input'); f.id = 'any-field'; $('home-settings').append(f); }")
+    page.fill("#any-field", "words")
+    page.press("#any-field", "Enter")  # a text field Settings may hold later
+    page.wait_for_timeout(200)
+    expect(page.locator("#settings")).to_be_visible()
+    assert stub.home_posts == [] and stub.sky_posts == []  # Enter chose nothing and saved nothing
+    page.fill("#sky-name", "Pine Hollow")
+    page.fill("#sky-lat", "40.015")
+    page.fill("#sky-lon", "-105.271")
+    page.press("#sky-lon", "Enter")
+    wait_for(lambda: stub.sky_posts)
+    assert stub.sky_posts == [{"place": {"name": "Pine Hollow", "lat": "40.015", "lon": "-105.271"}}]
+    expect(page.locator("#settings")).to_be_visible()
+    expect(page.locator("#sky-note")).to_have_text("Saved.")
+    assert not errors, errors
+
+
 def test_a_bot_without_the_sky_shows_no_sky_settings(app):
     from playwright.sync_api import expect
     page, stub, errors = app(home=home_with(None), sky=False)

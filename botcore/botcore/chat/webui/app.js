@@ -4041,7 +4041,8 @@ function settingsMenu() {
   $('home-rows').addEventListener('change', saveHomeSettings);
   $('sky-rows').addEventListener('change', (e) => { if (e.target.type === 'radio' && e.target.checked) saveSky({ [e.target.name]: e.target.value }); });
   $('sky-save').addEventListener('click', skyPlace);
-  $('sky-place').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); skyPlace(); } }); // not the dialog's own submit
+  // Enter in a field never submits the dialog's form, which would close Settings; in the home place it saves the place.
+  $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); } });
   $('sky-here').addEventListener('click', () => located((c) => { $('sky-lat').value = c.latitude.toFixed(3); $('sky-lon').value = c.longitude.toFixed(3); }));
   $('settings').addEventListener('cancel', (e) => {
     if ($('settings').dataset.page !== 'menu') { e.preventDefault(); settingsPage('menu'); }
