@@ -55,9 +55,12 @@ def test_a_vanished_stub_lands_on_the_guard_never_on_the_host(tmp_path, monkeypa
     assert not marks.exists(), "a host tool ran"
 
 
-def test_a_toolbox_holds_no_host_directory(tmp_path):
+def test_a_toolbox_holds_no_host_directory(tmp_path, monkeypatch):
     """toolbox: the test's own tools and the guard. With its directory
-    gone, nothing is found and the guard refuses the rest."""
+    gone, nothing is found and the guard refuses the rest. (The static
+    guard, as above: the wall's has an entry only for a tool this host
+    has, and a host with no crontab answers "not found" anyway.)"""
+    monkeypatch.delenv("WALL_TOOL_GUARD", raising=False)
     path = host_tools.toolbox(tmp_path, {"crontab": "#!/bin/sh\nexit 0\n"}, ("sh", "rm", "echo"))
     dirs = path.split(os.pathsep)
     assert dirs[0] == str(tmp_path / "tools") and len(dirs) == 2
