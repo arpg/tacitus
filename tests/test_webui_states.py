@@ -116,12 +116,11 @@ def test_the_filter_chips_narrow_a_channel_and_persist(app):
     expect(page.locator("#thread-list .thread-item")).to_have_count(0)
     expect(page.locator("#thread-list .empty")).to_have_text("Nothing here is waiting.")
     page.click(".filter[data-filter='unread']")  # the conversations with an unread count
-    unread = page.locator("#thread-list .thread-item.unread").count()
-    assert unread > 0
+    unread = wait_for(lambda: page.locator("#thread-list .thread-item.unread").count())  # the first count above none
     expect(page.locator("#thread-list .thread-item")).to_have_count(unread)
     page.click(".filter[data-filter='all']")
     expect(page.locator("#thread-list .thread-item")).to_have_count(total)
-    assert page.locator("#thread-list .thread-item.unread").count() == unread
+    expect(page.locator("#thread-list .thread-item.unread")).to_have_count(unread)
     assert not errors, errors
 
 

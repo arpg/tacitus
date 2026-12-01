@@ -308,10 +308,11 @@ def test_mark_all_as_read_clears_every_count_and_leaves_requests(app):
     btn = page.locator("#read-all")
     expect(btn).to_be_visible()
     expect(page.locator('a.chan[href="#/stream%3A11"] .badge')).to_have_text("1")
+    expect(page.locator('a.chan[href="#/r1"] .badge')).to_have_text("1")  # both messages came before the tap
     btn.click()
     expect(page.locator('#channel-list a.chan:not([href="#/stream%3A7"]) .badge')).to_have_count(0)
     expect(btn).to_be_hidden()
-    assert {W.SCHED, W.ROOM} <= {p["channel"] for p in stub.read_posts if p["thread_key"] == ""}
+    wait_for(lambda: {W.SCHED, W.ROOM} <= {p["channel"] for p in stub.read_posts if p["thread_key"] == ""})
     stub.emit_bot(W.SCHED, "One more thing.")
     expect(btn).to_be_visible()
     assert not errors, errors
