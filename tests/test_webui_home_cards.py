@@ -100,7 +100,7 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     todo = opened(page, ref)
     deeper = todo.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
-    assert order(todo) == ["brief", "deeper", "choices"]  # the briefing, then the item's own choices
+    wait_for(lambda: order(todo), equals=["brief", "deeper", "choices"])  # the briefing, then the item's own choices
     expect(deeper.locator(".text > p").first).to_have_text("Now")  # the moment's lines, added at the tap
     expect(deeper.locator(".text li").first).to_have_text(re.compile(r"^It is due "))
     more = deeper.get_by_role("button", name="Show more")
@@ -115,7 +115,7 @@ def test_a_stored_briefing_opens_complete_above_the_choices_with_each_action_onc
     expect(deeper.locator("[role='group'] button")).to_have_count(0)
     expect(todo.locator(".h-choices button")).to_have_text(["Ask", "Done", "Later: waiting on them", "Later"])
     expect(todo.locator(".h-links button")).to_have_count(0)  # no second Ask
-    assert todo.locator(".req-busy").count() == 0
+    wait_for(lambda: todo.locator(".req-busy").count(), equals=0)
     expect(deeper).not_to_contain_text("Your own model")  # agent and model details are off
     page.evaluate("S.showDetails = true")
     opened(page, "reply:response-r2")
@@ -150,7 +150,7 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(block.locator(".h-deeper [role='status']")).to_have_count(1)
     wait_for(lambda: stub.deeper_posts == [ref])  # asked for on the open, never pressed for
     settled(page)
-    thumb = [choices.nth(i).bounding_box() for i in range(5)]
+    thumb = [choices.nth(i).bounding_box() for i in range(5)]  # the card's choices drawn, no read on its way
     finish(stub, ref)
     deeper = block.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
@@ -163,10 +163,10 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     # under it: test_home_deeper's _public_step).
     expect(steps.first).to_have_text("Draft: Thursday at 2:00 works for me. The room is held.")
     expect(steps.first.locator(".h-detail")).to_have_count(0)
-    assert order(block) == ["brief", "choices", "deeper"]  # it came after the card opened: below everything
+    wait_for(lambda: order(block), equals=["brief", "choices", "deeper"])  # it came after the card opened: below everything
     settled(page)
     # nothing a thumb was about to tap has moved: the deeper briefing comes in below it
-    assert [choices.nth(i).bounding_box() for i in range(5)] == thumb
+    wait_for(lambda: [choices.nth(i).bounding_box() for i in range(5)], equals=thumb)
     # one open at a time; Enter on a head opens it too
     other = page.locator(".h-block[data-ref='request:w42']")
     other.locator(".h-item").focus()
@@ -181,12 +181,12 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     gets = stub.item_gets.count(ref)
     head.click()
     expect(deeper.locator(".text")).to_be_visible()
-    assert block.locator(".req-busy").count() == 0
-    assert order(block) == ["brief", "deeper", "choices"]
+    wait_for(lambda: block.locator(".req-busy").count(), equals=0)
+    wait_for(lambda: order(block), equals=["brief", "deeper", "choices"])
     wait_for(lambda: stub.item_gets.count(ref) == gets + 1)
     settled(page)
-    assert stub.deeper_posts == [ref, "request:w42"]
-    assert page.locator(".h-page").get_by_role("button", name="Send", exact=True).count() == 0  # Home never sends
+    wait_for(lambda: stub.deeper_posts, equals=[ref, "request:w42"])
+    wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)  # Home never sends
     assert not errors, errors
 
 
@@ -209,12 +209,12 @@ def test_a_to_do_and_a_request_lead_to_their_places(app):
     expect(page.locator("#messages .msg").first).to_contain_text("Send the workshop review")
     expect(page.locator("#text")).to_be_visible()  # the composer is the owner's
     assert len([m for m in stub.messages if m["author"] == "owner"]) == owners  # nothing sent as him
-    assert stub.acts == [act(stub, "item:deadline-w1", "start")]
+    wait_for(lambda: stub.acts, equals=[act(stub, "item:deadline-w1", "start")])
     page.click("#home-link")
     req = opened(page, "request:w41")
     req.get_by_role("link", name="Open it in Action requests").click()  # its place, with nothing to ask the bot
     expect(page.locator("#channel-name")).to_have_text("Action requests")
-    assert len(stub.acts) == 1
+    wait_for(lambda: len(stub.acts), equals=1)
     assert not errors, errors
 
 
@@ -238,7 +238,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     expect(q.locator(".h-note")).to_contain_text(WRITING)  # Home stays, with the way to the draft's line
     expect(q.locator(".h-note a")).to_have_text("Open it in Action requests")
     expect(page.locator("#channel-name")).to_have_text("Home")
-    assert stub.acts == [act(stub, ref, "answer:1")]
+    wait_for(lambda: stub.acts, equals=[act(stub, ref, "answer:1")])
     field = q.locator(".answer-ctl input")
     field.fill("Yes, from January.")
     field.press("Enter")
@@ -252,14 +252,14 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     page, stub, errors = home_app(app, **PHONE)
     ref = "item:deadline-w1"
     todo = opened(page, ref)
-    stub.act_delay = 1.0  # Home is read again, without the item, before the bot's answer comes
+    stub.act_gate.clear()  # Home is read again, without the item, before the bot's answer comes
     todo.get_by_role("button", name="Done", exact=True).click()
     expect(todo.locator(".h-note")).to_have_text("Working...")
     expect(page.locator(".h-tally")).to_contain_text("5 things left")
     expect(todo.locator(".h-note")).to_have_text("Working...")  # the card stays where it was
+    stub.act_gate.set()
     expect(todo.locator(".h-said")).to_have_text("Done. It is off your list.")
-    stub.act_delay = 0
-    assert stub.acts == [act(stub, ref, "done")]
+    wait_for(lambda: stub.acts, equals=[act(stub, ref, "done")])
     expect(page.locator(".h-main .h-items > li")).to_have_count(6)  # it keeps its place while Undo lasts
     expect(todo).to_have_class(re.compile(r"\bu-done\b"))
     left = todo.locator(".h-undo .h-quiet")
@@ -276,16 +276,16 @@ def test_done_says_what_it_did_counts_undo_down_and_the_item_leaves_after_it(app
     not_needed = reply.locator(".h-choices").get_by_role("button", name="No reply needed")
     not_needed.scroll_into_view_if_needed()  # in view: no scroll of the browser's own before the tap
     settled(page)
-    top = page.evaluate("$('thread-list').scrollTop")
+    top = page.evaluate("$('thread-list').scrollTop")  # settled: the item scrolled into view, no read on its way
     assert top > 0
     stub.clock_offset = -26
     not_needed.click()
-    assert page.evaluate("$('thread-list').scrollTop") == top
+    wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
     expect(reply.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     expect(reply.locator(".h-undo .h-quiet")).to_have_text(re.compile(r"^[1-4] seconds to undo$"))
     expect(reply).to_have_count(0, timeout=8000)
     expect(page.locator(".h-main .h-items > li")).to_have_count(5)
-    assert page.evaluate("$('thread-list').scrollTop") == top  # the list does not jump
+    wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)  # the list does not jump
     assert not errors, errors
 
 
@@ -335,13 +335,13 @@ def test_tell_tacitus_what_to_say_takes_one_line_and_drafts_from_it(app):
     assert stub.acts == []  # no words, nothing sent
     field.fill("Yes, the form is signed. It goes out Friday.")
     expect(reply.locator(".card-actions:has(.card-ask) .btn.primary")).to_have_text("Draft")  # the line's own
-    assert page.locator(".h-page").get_by_role("button", name="Send", exact=True).count() == 0
+    wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)
     field.press("Enter")
     note = reply.locator(".h-note")
     expect(note).to_contain_text(WRITING)  # Home stays
     expect(field).to_have_count(0)  # the line closed once the bot had it
     expect(page.locator("#channel-name")).to_have_text("Home")
-    assert stub.acts == [act(stub, ref, "say", "Yes, the form is signed. It goes out Friday.")]
+    wait_for(lambda: stub.acts, equals=[act(stub, ref, "say", "Yes, the form is signed. It goes out Friday.")])
     note.get_by_role("link", name="Open it in Action requests").click()  # where the draft comes, with its Send
     expect(page.locator("#channel-name")).to_have_text("Action requests")
     expect(page.locator(".req.open")).to_contain_text("Drafting the reply: Yes, the form is signed. It goes out Friday.")
@@ -361,7 +361,7 @@ def test_a_line_that_says_no_reply_is_needed_is_no_reply_needed_with_its_undo(ap
     field.press("Enter")
     expect(reply.locator(".h-said")).to_have_text("No reply needed. It is off your list.")
     expect(reply.get_by_role("button", name="Undo")).to_be_visible()
-    assert stub.acts == [act(stub, ref, "say", "No email necessary")]
+    wait_for(lambda: stub.acts, equals=[act(stub, ref, "say", "No email necessary")])
     assert not [m for m in stub.messages if "Drafting the reply" in (m.get("text") or "")]  # no draft
     assert not errors, errors
 
@@ -393,9 +393,9 @@ def test_a_home_read_and_the_deeper_briefing_arriving_keep_the_open_card_and_the
         expect(page.locator(".h-tally[data-old]")).to_have_count(0)  # Home was drawn again
     expect(reply.locator(".h-deeper .text")).to_be_visible()
     expect(field).to_have_value("Thursday at 2 works for me.")
-    assert page.evaluate("[document.activeElement.dataset.mine, document.activeElement.selectionStart]") == ["1", 27]
+    wait_for(lambda: page.evaluate("[document.activeElement.dataset.mine, document.activeElement.selectionStart]"), equals=["1", 27])
     expect(reply.locator(".h-item")).to_have_attribute("aria-expanded", "true")
-    assert page.evaluate("$('thread-list').scrollTop") == top
+    wait_for(lambda: page.evaluate("$('thread-list').scrollTop"), equals=top)
     # words typed in a decision stay through a redraw
     q = opened(page, "reply:response-r2")
     q.locator(".answer-ctl input").fill("Yes, from January.")
@@ -428,7 +428,7 @@ def test_the_deeper_briefing_keeps_working_while_the_owner_is_away_and_shows_on_
     page.click("#home-link")
     expect(todo.locator(".h-deeper .text")).to_contain_text("The thread has three messages.")
     expect(todo.locator(".req-busy")).to_have_count(0)
-    assert stub.deeper_posts == [ref]  # one job
+    wait_for(lambda: stub.deeper_posts, equals=[ref])  # one job
     assert not errors, errors
 
 
@@ -447,7 +447,7 @@ def test_a_failed_or_capped_deeper_briefing_says_so_and_leaves_the_rest(app):
     stub.deeper_result = good
     deeper.get_by_role("button", name="Try again").click()
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
-    assert stub.deeper_posts == [ref, ref]
+    wait_for(lambda: stub.deeper_posts, equals=[ref, ref])
     # the day's limit, in the bot's words, and no job asked for
     capped = "reply:response-r2"
     stub.deepers[capped] = {"state": "unavailable", "note": W.D().NOTE_CAP.format(n=40)}
@@ -456,7 +456,7 @@ def test_a_failed_or_capped_deeper_briefing_says_so_and_leaves_the_rest(app):
     expect(reply.locator(".h-choices button")).to_have_count(5)
     wait_for(lambda: stub.item_gets.count(capped) == 1)
     settled(page)
-    assert stub.deeper_posts == [ref, ref]
+    wait_for(lambda: stub.deeper_posts, equals=[ref, ref])
     assert not errors, errors
 
 
@@ -519,7 +519,7 @@ def test_kept_mail_opens_to_its_fixed_line_outlook_done_and_later(app):
         expect(block.locator(".h-choices .btn")).to_have_text(
             ["Open in Outlook"] if ref == "item:row-k1" else ["Open in Outlook", "Done", "Later"])
         expect(block.locator(".h-deeper")).to_have_text(W.D().NOTE_KEPT_NO_LOCAL)
-        assert block.locator(".h-brief *, .h-links *").count() == 0  # no words of its own, no Ask
+        wait_for(lambda: block.locator(".h-brief *, .h-links *").count(), equals=0)  # no words of its own, no Ask
         if ref == "item:row-k1":  # the post's own link
             outlook = block.get_by_role("link", name="Open in Outlook")
             expect(outlook).to_have_attribute("href", "https://outlook.example.com/mail/k1")
@@ -553,15 +553,15 @@ def test_an_open_card_fits_a_phone_and_the_desktop_keeps_two_columns(app, width)
     reply.get_by_role("button", name="Draft with my words").click()
     expect(reply.get_by_role("textbox")).to_be_focused()
     settled(page)
-    assert page.evaluate(SIDEWAYS)[0] == 0
-    assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     if phone:
         page.evaluate("$('thread-list').style.height = 'auto'; $('thread-list').style.overflow = 'visible'")
-        small = page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item, .h-body input"))
-        assert small == [], (width, small)
+        wait_for(lambda: page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item, .h-body input")),
+                 equals=[], msg=width)
     else:
-        main, side = page.locator(".h-main").bounding_box(), page.locator(".h-side").bounding_box()
-        assert side["x"] >= main["x"] + main["width"] and side["y"] == main["y"]  # side by side
+        wait_for(lambda: (main := page.locator(".h-main").bounding_box()) and (side := page.locator(".h-side").bounding_box())
+                 and side["x"] >= main["x"] + main["width"] and side["y"] == main["y"])  # side by side
     assert not errors, errors
 
 
@@ -573,7 +573,7 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     expect(row.locator(".h-row")).to_contain_text("Newsletter sign-up")
     expect(row.locator(".h-brief p")).to_have_text(["Tacitus closed it at 12:02."])
     # a draft that waits for Send is left for you, never also under So far today
-    assert page.locator(".h-block[data-ref='drafted:w41']").count() == 0
+    wait_for(lambda: page.locator(".h-block[data-ref='drafted:w41']").count(), equals=0)
     waiting = opened(page, "request:w41")
     expect(waiting.get_by_role("link", name="Open it in Action requests")).to_have_attribute("href", "#/stream%3A7/tw41/w41")
     expect(row.locator(".h-body")).to_be_hidden()  # one open at a time, across both lists
@@ -584,7 +584,7 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     expect(row.locator(".h-said")).to_have_text("Not done. Tacitus holds it until you want it.")
     expect(row.get_by_role("button", name="Not done")).to_have_count(0)
     # the web chat's reopen, then the hold, recorded and never run
-    assert [r[:2] for r in stub.ledger_runs[:2]] == [("ledger.py", "update"), ("ledger.py", "hold")]
+    wait_for(lambda: [r[:2] for r in stub.ledger_runs[:2]], equals=[("ledger.py", "update"), ("ledger.py", "hold")])
     assert not errors, errors
 
 
@@ -603,12 +603,12 @@ def test_a_stale_briefing_shows_while_a_newer_one_is_written_below_everything(ap
     expect(deeper.locator(".text")).to_contain_text("The thread has three messages.")
     expect(deeper.locator("button:not(.small)")).to_have_count(0)  # no step from the old one
     wait_for(lambda: stub.deeper_posts == [ref])
-    assert order(reply) == ["brief", "choices", "deeper"]
+    wait_for(lambda: order(reply), equals=["brief", "choices", "deeper"])
     finish(stub, ref)
     expect(deeper.locator(".req-busy")).to_have_count(0)
     expect(deeper.get_by_role("button", name=re.compile(r"^Draft"))).to_be_visible()
-    assert order(reply) == ["brief", "choices", "deeper"]
+    wait_for(lambda: order(reply), equals=["brief", "choices", "deeper"])
     opened(page, "reply:response-r2")
     reply = opened(page, ref)
-    assert order(reply) == ["brief", "deeper", "choices"]
+    wait_for(lambda: order(reply), equals=["brief", "deeper", "choices"])
     assert not errors, errors

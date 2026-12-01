@@ -50,9 +50,10 @@ def held_sources(state: dict):
 def held_app(app, state=None, **kw):
     from playwright.sync_api import expect
     kw.setdefault("context", CLOCK)
-    page, stub, errors = app(home_src=held_sources(state if state is not None else {}), one_list=True, **kw)
-    stub.letters = []
-    stub.set_home(stub.real_payload())
+    def setup(stub):  # Home as the page first reads it, so its first draw is the one checked
+        stub.letters = []
+        stub.home = stub.real_payload()
+    page, stub, errors = app(home_src=held_sources(state if state is not None else {}), one_list=True, setup=setup, **kw)
     expect(page.locator(HELD)).to_be_visible()
     settled(page)
     return page, stub, errors
@@ -63,10 +64,10 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(
     page, stub, errors = held_app(app, **PHONE)
     held = page.locator(HELD)
     expect(held.locator("> summary")).to_have_text("Open, not now (2)")
-    assert held.get_attribute("open") is None                                  # folded
-    assert page.evaluate("document.querySelector('.h-page').lastElementChild.matches('details.h-peek')")
+    wait_for(lambda: held.get_attribute("open") is None)                                  # folded
+    wait_for(lambda: page.evaluate("document.querySelector('.h-page').lastElementChild.matches('details.h-peek')"))
     for ref in ("item:task-s2", "reply:response-r1"):
-        assert page.locator(f".h-main .h-block[data-ref='{ref}']").count() == 0   # not left for you
+        wait_for(lambda: page.locator(f".h-main .h-block[data-ref='{ref}']").count(), equals=0)   # not left for you
     held.locator("> summary").click()
     lines = held.locator(".h-block")
     expect(lines).to_have_count(2)
@@ -76,7 +77,7 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(
         line = lines.nth(i)
         expect(line.locator(".h-top")).to_be_hidden()
         expect(line.locator(".h-acts")).to_be_hidden()
-        assert line.bounding_box()["height"] < 64
+        wait_for(lambda: line.bounding_box()["height"] < 64)
     slides = held.locator(".h-block[data-ref='item:task-s2']")
     slides.locator("> button").click()
     expect(slides.locator("> button")).to_have_attribute("aria-expanded", "true")
@@ -85,7 +86,7 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(
     expect(slides.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "Later: waiting on them"])
     expect(slides.locator("[data-part='tell'] textarea")).to_be_visible()
     expect(slides.locator(".h-top .h-label")).to_have_text("To do")            # unfolded, it is a whole item
-    assert stub.item_gets[-1] == "item:task-s2"                               # read from the bot when it opens
+    wait_for(lambda: stub.item_gets[-1], equals="item:task-s2")                               # read from the bot when it opens
     assert not errors, errors
 
 

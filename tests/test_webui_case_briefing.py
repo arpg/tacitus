@@ -101,16 +101,18 @@ def case_app(app, *, stored_briefing=True, steps=None, drafted=False, work=(), *
     first destination drafted where `drafted`) and `work` as case items."""
     from playwright.sync_api import expect
     kw.setdefault("context", CLOCK)
-    page, stub, errors = app(home_src=lambda tz="": F.sources("normal", dm=W.DM, main=W.MAIN), **kw)
     case = a_case()
     if drafted:
         case["destinations"][0]["state"] = "drafted"
-    stub.letters = [case]
-    stub.work = list(work)
-    stub.case_stored = stored(steps) if stored_briefing else None
-    stub.case_answer = dict(SECTIONS, steps=[{"kind": "draft", "part": "", "date": "", "why": ""},
-                                             {"kind": "set_due", "part": "p2", "date": "", "why": ""}])
-    stub.set_home(stub.real_payload())
+
+    def setup(stub):  # Home as the page first reads it, so its first draw is the one checked
+        stub.letters = [case]
+        stub.work = list(work)
+        stub.case_stored = stored(steps) if stored_briefing else None
+        stub.case_answer = dict(SECTIONS, steps=[{"kind": "draft", "part": "", "date": "", "why": ""},
+                                                 {"kind": "set_due", "part": "p2", "date": "", "why": ""}])
+        stub.home = stub.real_payload()
+    page, stub, errors = app(home_src=lambda tz="": F.sources("normal", dm=W.DM, main=W.MAIN), setup=setup, **kw)
     expect(page.locator("#live.on")).to_be_attached()
     expect(page.locator(f".h-block[data-ref='{REF}']")).to_be_visible()
     settled(page)
@@ -139,7 +141,7 @@ def test_a_letter_item_opens_with_its_briefing_above_the_choices(app, size):
     deeper = block.locator(".h-deeper")
     text = deeper.locator(".text")
     expect(text).to_contain_text("What happened")
-    assert order(block) == ["brief", "deeper", "choices"]                # ready as it opened: above the choices
+    wait_for(lambda: order(block), equals=["brief", "deeper", "choices"])                # ready as it opened: above the choices
     expect(text.locator("> p")).to_have_text(["Now", "What was asked", "The destinations", "What came in", "Still missing",
                                               "What happened", "What is at stake", "What Tacitus does not know"])
     expect(text.locator("li").first).to_have_text(re.compile(r"^Next due .*, in 6 days: Harbor Tech PhD\.$"))
@@ -157,13 +159,13 @@ def test_a_letter_item_opens_with_its_briefing_above_the_choices(app, size):
     # a yes with no date of the case's own: Home asks for its one date; no
     # card of its own in Action requests, so no link that would lead nowhere
     expect(block.locator(".h-choices .btn")).to_have_text([f"By {day_words(6)}", "Another date", "Ask"])
-    assert PORTAL not in text.inner_text() and "rowan.vale@example.org" not in block.inner_text()
+    wait_for(lambda: PORTAL not in text.inner_text() and "rowan.vale@example.org" not in block.inner_text())
     settled(page)
     assert stub.deeper_posts == []                                         # nothing to write at the tap
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
-        assert page.evaluate(SIDEWAYS) == [0, 0]
-        assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+        wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     assert not errors, errors
 
 
@@ -175,7 +177,7 @@ def test_a_step_presses_the_case_cards_own_answer(app):
     deeper.get_by_role("button", name="Draft the letter").click()
     wait_for(lambda: stub.letter_presses == [(CID, "draft", "", "")])
     expect(block.locator(".h-note")).to_have_text("Tacitus is on it. Its card is in Action requests.")
-    assert [a["choice"] for a in stub.acts] == ["step:s1"]
+    wait_for(lambda: [a["choice"] for a in stub.acts], equals=["step:s1"])
     # the date step asks for its day first, then sets the case's one date
     block = opened(page) if block.locator(".h-body").is_hidden() else block
     step = block.locator(".h-deeper").get_by_role("button", name="Set the date")
@@ -186,7 +188,7 @@ def test_a_step_presses_the_case_cards_own_answer(app):
     block.locator(".h-deeper .day-use").click()  # Use, with the day in words (tests/test_webui_dates.py)
     wait_for(lambda: len(stub.letter_presses) == 2)
     assert stub.letter_presses[1] == (CID, "date", "", day(12))
-    assert stub.acts[-1]["choice"] == "step:s3" and stub.acts[-1]["arg"] == day(12)
+    wait_for(lambda: stub.acts[-1]["choice"] == "step:s3" and stub.acts[-1]["arg"] == day(12))
     assert not errors, errors
 
 
@@ -204,7 +206,7 @@ def test_a_step_that_asks_first_needs_the_owners_yes(app):
     wait_for(lambda: asked)
     assert asked[0] == "Mark Harbor Tech PhD as submitted? Only do this once it went in."
     settled(page)
-    assert stub.letter_presses == [] and stub.acts == []
+    wait_for(lambda: stub.letter_presses == [] and stub.acts == [])
     page.once("dialog", lambda d: d.accept())
     step.click()
     wait_for(lambda: stub.letter_presses == [(CID, "submitted", "ld-p1", "")])
@@ -218,14 +220,14 @@ def test_with_nothing_stored_the_facts_show_and_the_rest_comes_in_below(app):
     block = opened(page)
     deeper = block.locator(".h-deeper")
     expect(deeper.locator(".text")).to_contain_text("The destinations")
-    thumb = [b.bounding_box() for b in block.locator(".h-choices .btn").all()]
+    thumb = [b.bounding_box() for b in block.locator(".h-choices .btn").all()]  # where the thumb is, the brief and its choices drawn
     wait_for(lambda: stub.deeper_posts == [REF])                           # asked for on the open
     expect(deeper.locator(".text")).to_contain_text("What happened")       # written, then read again
     expect(deeper.locator("[role='group'] button")).to_have_text(["Draft the letter", "Set the date"])
-    assert order(block) == ["brief", "choices", "deeper"]                  # it came later: below everything
+    wait_for(lambda: order(block), equals=["brief", "choices", "deeper"])                  # it came later: below everything
     settled(page)
-    assert [b.bounding_box() for b in block.locator(".h-choices .btn").all()] == thumb
-    assert stub.case_stored["by"] == "local" and [s["kind"] for s in stub.case_stored["steps"]] == ["draft", "set_due"]
+    wait_for(lambda: [b.bounding_box() for b in block.locator(".h-choices .btn").all()], equals=thumb)
+    wait_for(lambda: stub.case_stored["by"] == "local" and [s["kind"] for s in stub.case_stored["steps"]] == ["draft", "set_due"])
     assert not errors, errors
 
 
@@ -284,8 +286,7 @@ def test_action_requests_shows_the_briefing_above_the_case_card(app, size):
     block.locator(".req-head").click()
     brief = block.locator(".req-brief")
     expect(brief.locator(".h-label")).to_have_text("What Tacitus knows")
-    assert block.evaluate("(e) => [...e.querySelector('.req-body').children].map((c) => c.className)")[:2] == \
-        ["req-brief", "card"]                                              # the briefing, then its card
+    wait_for(lambda: block.evaluate("(e) => [...e.querySelector('.req-body').children].map((c) => c.className)")[:2], equals=["req-brief", "card"])                                              # the briefing, then its card
     expect(brief.locator(".text")).to_have_class(re.compile(r"\bh-fold\b"))
     expect(brief.locator(".text")).to_contain_text("A new message from Rowan Vale")
     field = block.locator(".card-ask")
@@ -305,8 +306,8 @@ def test_action_requests_shows_the_briefing_above_the_case_card(app, size):
     wait_for(lambda: stub.clicks)
     assert stub.clicks[0]["action_id"] == "letter_draft" and stub.clicks[0]["text"] == "Keep it to one page"
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 

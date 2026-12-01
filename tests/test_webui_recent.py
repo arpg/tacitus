@@ -63,8 +63,8 @@ def test_recent_heads_the_drawer_and_opens_a_conversation_in_place(app, size):
     sched = _talk(stub)[0]
     page.reload()
     page.wait_for_selector(RECENT, state="attached")  # in the drawer, shut on a phone
-    assert page.evaluate(PARTS) == ["Recent", "Ask Tacitus", "Action requests", "More", "Scheduling",
-                                    "Mail digests", "---", "example-project", "Archived"]
+    wait_for(lambda: page.evaluate(PARTS), equals=["Recent", "Ask Tacitus", "Action requests", "More", "Scheduling",
+                                    "Mail digests", "---", "example-project", "Archived"])
     rows = page.locator(RECENT)
     expect(rows).to_have_count(5)
     expect(rows.first.locator(".r-title")).to_have_text("A quick ask from before.")
@@ -76,8 +76,8 @@ def test_recent_heads_the_drawer_and_opens_a_conversation_in_place(app, size):
     if size == "phone":
         page.click("#menu")
         wait_for(lambda: page.evaluate("document.getElementById('channels').getBoundingClientRect().left >= 0"))
-        assert page.evaluate(SMALL_TARGETS) == []
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     more = page.locator("#recent-more")
     expect(more).to_have_text("Show more")
     more.click()
@@ -90,7 +90,7 @@ def test_recent_heads_the_drawer_and_opens_a_conversation_in_place(app, size):
     expect(page.locator("#messages .msg")).to_have_count(2)
     expect(page.locator("#thread-title")).to_have_text("Find a time with the review panel.")
     if size == "phone":
-        assert page.evaluate("document.body.classList.contains('drawer')") is False
+        wait_for(lambda: page.evaluate("document.body.classList.contains('drawer')") is False)
         expect(page.locator("#thread")).to_be_visible()
     else:
         expect(page.locator("#channel-name")).to_have_text("Scheduling")
@@ -120,20 +120,19 @@ def test_recent_lists_conversations_only_never_a_request(app):
     stub.emit_bot(W.DIGEST, "Your mail digest for Tuesday.")
     caught_up = lambda: page.evaluate("S.recentAsOf") >= stub.eseq  # noqa: E731  (Recent as of the last event)
     wait_for(lambda: stub.recent_gets > gets and caught_up())
-    shown = titles()
-    assert shown[0] == "A quick ask from before." and "Morning briefing" in shown
+    shown = wait_for(lambda: (t := titles()) and t[0] == "A quick ask from before." and "Morning briefing" in t and t)
     for out in ("Send this reply?", "Sent one", "Your mail digest for Tuesday.", notice["text"]):
         assert out not in shown, out
     stub.mark_read(W.DM, waiting["thread_key"])  # read, it stays out
     wait_for(caught_up)
-    assert "Send this reply?" not in titles()
+    wait_for(lambda: "Send this reply?" not in titles())
     # the owner writes in the notice's thread: now it is a conversation
     stub.add(W.MAIN, "Thanks, I will look.", author="owner", thread_key=notice["thread_key"], event="message")
     wait_for(lambda: titles()[:1] == ["The calendar check found no clash."])
     # an answer that lists a card's thread or a thread the bot opened in the DM: the page leaves it out
     page.evaluate("""([card, ch]) => { S.recent = [{ ...card, channel: ch, last_at: Date.now() / 1000 + 60 },
         ...S.recent]; renderChannels(); }""", [stub.row(waiting), W.DM])
-    assert "Send this reply?" not in titles()
+    wait_for(lambda: "Send this reply?" not in titles())
     assert not errors, errors
 
 
@@ -141,6 +140,7 @@ def test_recent_leaves_out_the_health_room_while_debug_mode_hides_it(app):
     """Debug mode off: the health room's conversation stays out of Recent,
     even from an answer that lists it. The switch on brings it in; off, it
     leaves again."""
+    from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(debug=False)
     page.wait_for_selector(".thread-item")
@@ -150,10 +150,11 @@ def test_recent_leaves_out_the_health_room_while_debug_mode_hides_it(app):
     page.wait_for_selector(RECENT)
     shown = lambda: any("Reconcile" in t for t in page.locator(f"{RECENT} .r-title").all_text_contents())  # noqa: E731
     assert any("Reconcile" in r.get("text", "") for r in stub.recent()["threads"])  # the answer lists it
-    assert not shown()
+    wait_for(lambda: not shown())
     page.locator("#open-settings").click()
     page.locator("#debug-row").click()
     wait_for(shown)
+    expect(page.locator("#debug")).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
     page.locator("#debug-row").click()
     wait_for(lambda: not shown())
     assert not errors, errors
@@ -180,13 +181,13 @@ def test_two_devices_show_one_recent_list(browser, stub_factory):
     phone, computer = pages
     titles = lambda p: p.locator(f"{RECENT} .r-title").all_text_contents()  # noqa: E731
     try:
-        assert titles(phone) == titles(computer) and len(titles(phone)) == 5
+        wait_for(lambda: titles(phone) == titles(computer) and len(titles(phone)) == 5)
         room = talk[1]["thread_key"]
         stub.emit_bot(W.ROOM, "The budget table is in.", thread_key=room)
         for p in pages:
             wait_for(lambda p=p: titles(p)[0] == "What is left on the budget table?")
             expect(p.locator(f"{RECENT} >> nth=0 >> .badge")).to_have_text("1")
-        assert titles(phone) == titles(computer)
+        wait_for(lambda: titles(phone) == titles(computer))
         phone.click("#menu")
         phone.locator(RECENT).first.click()
         expect(phone.locator("#messages .msg")).to_have_count(2)
@@ -196,7 +197,7 @@ def test_two_devices_show_one_recent_list(browser, stub_factory):
         stub.emit_bot(W.MAIN, "A newer message.", thread_key=talk[3]["thread_key"])
         wait_for(lambda: titles(phone)[0] == "Book the room for Friday.")
         computer.wait_for_timeout(600)
-        assert titles(computer)[0] == "What is left on the budget table?"
+        wait_for(lambda: titles(computer)[0] == "What is left on the budget table?")
         assert not errors, errors
     finally:
         for p in pages:
@@ -241,18 +242,18 @@ def test_action_requests_takes_taps_only_and_says_so(app, size):
     expect(page.locator("#channel-name")).to_have_text("Action requests")
     note = page.locator("#thread-list .place-note")
     expect(note).to_have_text(DM_NOTE)
-    assert page.evaluate("$('thread-list').firstElementChild.className") == "place-note"
+    wait_for(lambda: page.evaluate("$('thread-list').firstElementChild.className"), equals="place-note")
     expect(page.locator("#new-thread")).to_be_hidden()
     expect(page.locator("#composer")).to_be_hidden()
     off = page.locator("#thread-list .taps-note")  # at the foot of the requests: no box to type in
     expect(off).to_be_visible()
     expect(off).to_have_text("Here you only tap buttons. To ask Tacitus something, use Ask Tacitus.")
-    assert not JARGON.search(off.inner_text())
+    wait_for(lambda: not JARGON.search(off.inner_text()))
     page.locator(".req:has-text('Send this reply?') .req-head").click()
     expect(page.locator(".req .card button:has-text('Send')")).to_be_visible()
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     # its answer: the request leaves the count
     page.locator(".req .card button:has-text('Send')").click()
     wait_for(lambda: stub.clicks)

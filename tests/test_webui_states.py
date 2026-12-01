@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    SIDEWAYS, SMALL_TARGETS, app, browser, open_thread, read, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, frames, open_thread, read, settled, stub_factory, wait_for,
 )
 
 
@@ -42,7 +42,7 @@ def test_each_card_shows_its_state_as_a_sticker_with_the_reason(app):
         expect(card.locator(".sticker")).to_have_attribute("aria-label", f"{word}: {reason}")
     # A thread with no state (`none`) has no sticker and no title.
     expect(_card(page, "Open a room").locator(".sticker")).to_have_count(0)
-    assert _card(page, "Open a room").get_attribute("title") is None
+    wait_for(lambda: _card(page, "Open a room").get_attribute("title") is None)
     # Working pulses, except under reduced motion, which stops every animation.
     css = read("app.css")
     assert "animation: pulse" in css[css.index(".st-working::before"):]
@@ -67,8 +67,8 @@ def test_needs_you_gathers_the_threads_of_every_channel(app):
     items = page.locator("#thread-list .thread-item")
     expect(items).to_have_count(3)
     # Needs you first, newest first, then waiting; each card names its channel.
-    assert [c.split(" · ")[0] for c in items.locator(".t-meta").all_inner_texts()] == [
-        "example-project", "Ask Tacitus", "Scheduling"]
+    wait_for(lambda: [c.split(" · ")[0] for c in items.locator(".t-meta").all_inner_texts()], equals=[
+        "example-project", "Ask Tacitus", "Scheduling"])
     expect(items.nth(2).locator(".sticker")).to_have_text("Waiting")
     expect(page.locator("#thread-list .filters")).to_have_count(0)
     # A card opens its thread in its channel; the list stays beside it.
@@ -106,7 +106,7 @@ def test_the_filter_chips_narrow_a_channel_and_persist(app):
     page.click(".filter[data-filter='needs_you']")
     expect(page.locator("#thread-list .thread-item")).to_have_text([re.compile("Draft a reply")])
     expect(page.locator(".filter[data-filter='needs_you']")).to_have_attribute("aria-pressed", "true")
-    assert page.evaluate("localStorage.getItem('tacitus-thread-filter')") == "needs_you"
+    wait_for(lambda: page.evaluate("localStorage.getItem('tacitus-thread-filter')"), equals="needs_you")
     page.reload()
     expect(page.locator(".filter.on")).to_have_text("Needs you")
     expect(page.locator("#thread-list .thread-item")).to_have_count(1)
@@ -117,6 +117,34 @@ def test_the_filter_chips_narrow_a_channel_and_persist(app):
     expect(page.locator("#thread-list .empty")).to_have_text("Nothing here is waiting.")
     page.click(".filter[data-filter='all']")
     expect(page.locator("#thread-list .thread-item")).to_have_count(total)
+    assert not errors, errors
+
+
+def test_a_late_answer_to_done_never_undoes_a_state_the_bot_sent_since(app):
+    """The owner taps Done; before the slow answer to it comes, a rule
+    moves the thread back to Needs you. The answer, when it comes, is older
+    than that event: the button and the sticker stay as the event left them."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(setup=lambda stub: stub.slow.update({"POST /threads/": 1.0}))
+    tk = stub.messages[0]["thread_key"]
+    btn = page.locator("#thread-state")
+    open_thread(page, "Draft a reply")
+    expect(btn).to_have_text("Done")
+    with page.expect_response(lambda r: r.url.endswith("/state")) as answer:
+        btn.click()
+        wait_for(lambda: stub.state_posts)
+        stub.set_state(W.MAIN, tk, "needs_you", reason="A new message asks for you.")
+        card = _card(page, "Draft a reply")
+        expect(card.locator(".sticker.st-needs_you")).to_be_visible()
+        expect(btn).to_have_text("Done")
+    answer.value.finished()
+    frames(page)
+    expect(btn).to_have_text("Done")  # main's app turned it back to Not done here
+    settled(page)  # the answer to the tap is in and drawn
+    expect(btn).to_have_text("Done")
+    expect(card.locator(".sticker.st-needs_you")).to_be_visible()
+    expect(card).to_have_attribute("title", "A new message asks for you.")
     assert not errors, errors
 
 
@@ -150,7 +178,7 @@ def test_the_override_posts_and_the_sticker_follows_the_event(app):
     expect(btn).to_have_text("Not done")
     btn.click()
     page.wait_for_timeout(400)
-    assert len(stub.state_posts) == 1
+    wait_for(lambda: len(stub.state_posts), equals=1)
     page.wait_for_timeout(1500)
     btn.click()
     wait_for(lambda: len(stub.state_posts) == 2)
@@ -215,13 +243,15 @@ def test_a_long_press_on_a_phone_marks_a_thread(app):
     })"""
     sel = f".thread-item[data-thread={json.dumps(card.get_attribute('data-thread'))}] .t-title"
     # Moved, it is a scroll: nothing changes, and the tap opens the thread.
-    assert page.evaluate(press, [sel, 30]).count("/") == 2
+    page.evaluate(press, [sel, 30])
+    expect(page).to_have_url(re.compile(r"#/[^/]+/[^/]+$"))  # a thread's place
     page.click("#back")
     expect(card).to_be_visible()  # the list is back (the hash's route runs after the click)
     assert not stub.state_posts
     # Held still for 600 ms: the state changes, and the tap that ends the press opens nothing.
-    assert page.evaluate(press, [sel, 0]).count("/") == 1
+    page.evaluate(press, [sel, 0])
     wait_for(lambda: stub.state_posts)
+    expect(page).to_have_url(re.compile(r"#/[^/]+$"))  # still the channel's place
     assert stub.state_posts[0]["state"] == "done" and stub.state_posts[0]["channel"] == W.MAIN
     expect(card.locator(".sticker")).to_have_text("Done")
     css = read("app.css")
@@ -256,10 +286,10 @@ def test_needs_you_keeps_this_week_apart_from_the_older_shelf(app):
     expect(older.first.locator(".sticker")).to_have_attribute("aria-label", "Needs you · 9 days: A question waits for you.")
     # muted: an old sticker takes neither the accent nor the amber
     bg = "(sel) => getComputedStyle(document.querySelector(sel)).backgroundColor"
-    fresh_bg, stale_bg = page.evaluate(bg, ".sticker.st-needs_you:not(.stale)"), page.evaluate(bg, ".sticker.stale")
-    assert stale_bg != fresh_bg and stale_bg != page.evaluate(bg, ".sticker.st-waiting:not(.stale)")
-    assert page.evaluate(SMALL_TARGETS) == []
-    assert page.evaluate(SIDEWAYS)[0] == 0
+    wait_for(lambda: (stale_bg := page.evaluate(bg, ".sticker.stale")) != page.evaluate(bg, ".sticker.st-needs_you:not(.stale)")
+             and stale_bg != page.evaluate(bg, ".sticker.st-waiting:not(.stale)"))
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     # Done (3) asks once, in plain words; No changes nothing
     asked = []
     expect(page.locator("#older-done")).to_have_text("Done (3)")
@@ -356,15 +386,15 @@ def test_needs_you_on_a_phone_is_one_pane_with_back(app):
     page.click("#needs-link")
     expect(page).to_have_url(re.compile("#/needs$"))
     expect(page.locator("body")).not_to_have_class(re.compile("drawer"))
-    assert page.evaluate("document.body.dataset.view") == "threads"
+    wait_for(lambda: page.evaluate("document.body.dataset.view"), equals="threads")
     expect(page.locator("#threads")).to_be_visible()
     expect(page.locator("#thread")).to_be_hidden()
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.locator("#thread-list .thread-item").first.click()
     expect(page.locator("#thread")).to_be_visible()
     expect(page.locator("#threads")).to_be_hidden()
     expect(page.locator("#thread-state")).to_be_visible()
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.click("#back")
     expect(page).to_have_url(re.compile("#/needs$"))
     expect(page.locator("#threads")).to_be_visible()
@@ -373,5 +403,5 @@ def test_needs_you_on_a_phone_is_one_pane_with_back(app):
     expect(page.locator("#thread")).to_be_visible()
     page.go_back()
     expect(page).to_have_url(re.compile("#/needs$"))
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors

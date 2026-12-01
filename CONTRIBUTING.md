@@ -215,20 +215,44 @@ stopped moving:
 - Wait with a web-first assertion (`expect(locator).to_have_text(...)`),
   never with a sleep for something to appear. A fixed wait is only for
   proving that nothing happens, and stays short.
+- A read of the page that an `assert` checks (`all_inner_texts()`,
+  `count()`, `get_attribute(...)`, `evaluate(...)`, a bounding box, ...)
+  is a race: the page may not have drawn it yet. Check it with `expect`,
+  or with `wait_for(lambda: ...)` (`equals=` for a value), which asks
+  again until it holds. `tests/test_webui_waits.py` fails a file that
+  asserts on a one-shot read. A read that is a snapshot on purpose (a
+  scroll position to compare with later, an event's own answer) carries
+  `# settled: <the condition it comes after>` on its line; the lint
+  allows only a few, so a new one is raised by hand, in review.
 - Let the page's own answers land before acting: after a post,
   `echoed(page, stub, text)` (the stub answers 0.3 s later, and its reply
   scrolls the thread, which closes an open strip, and draws the message
   again); before a step that holds a drawer row, `drawer_drawn(page)`
   (Recent's first read draws the drawer again 300 ms after the app
-  starts).
+  starts). `settled(page)` waits until no call the page made is on its
+  way (the app counts them in `<html data-calls>`) and two frames on; it
+  does not wait for an event the stub has yet to send, or a read the page
+  makes 300 ms after one.
+- Set the stub up before the page reads it: `app(setup=lambda stub: ...)`
+  runs before the page opens, so the first draw is the one the test
+  checks. `stub.slow["GET /settings/details"] = [0, 1.0]` holds an answer
+  back (once per request, in order), and `stub.act_gate` holds Home's
+  answers until the test sets it again.
 - A click re-finds its element after a redraw; `scroll_into_view_if_needed`,
   `bounding_box` and element handles do not, so take them once the page
   is still.
 - Check a stub's record (`stub.posts`, `stub.clicks`) with `wait_for`, not
   a bare `assert`: a switch or a button can show its new state before its
   request reaches the stub.
-- Before you call a flaky test fixed, run it 50 times while the machine
-  is busy (several pytest processes at once).
+- Before you call a test stable, run it under stress: the stubs answer
+  each request and send each event after a random wait, and Chromium
+  runs each page's CPU four times slower, so a test that reads too early,
+  or a page that draws a late answer over a new one, fails.
+  `python3 tests/webui_stress.py` runs every browser file 15 times that
+  way, eight at once, and prints each test that ever failed;
+  `--runs 30 tests/test_webui_home.py` narrows it. One run under stress:
+  `WEBUI_STRESS=250:4:7 python3 -m pytest -q tests/test_webui_home.py`
+  (the longest wait in ms, the CPU slowdown, the seed).
 
 The app's text files have a line budget (`test_the_app_stays_small`): the
 sum of the grants in `tests/webui_budget/`. A change that grows the app
@@ -250,7 +274,7 @@ in a commit message (the squash commit, or a commit on the branch a merge
 brings in); the release notes list it. A pull request body is not read
 for owner steps, since it can change after the merge.
 The full tiers (the wall on Linux and macOS, the Docker wall, the install
-smoke) run only when a maintainer adds the `full-ci` label, or with
+smoke, the browser files under stress) run only when a maintainer adds the `full-ci` label, or with
 Actions > CI > Run workflow on a branch. Run the wall locally
 before you ask for it.
 

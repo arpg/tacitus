@@ -17,7 +17,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures)
 VALUE = {"row": "response-r1", "batch": "b1"}
 
 
-def _not_written(stub, why="The thread has no address to answer."):
+def _not_written(stub, why="The thread has no address to answer.", thread_key=None):
     """The card the bot posts when a reply turn could not write the reply:
     its reason, Try again (the answer it repeats), Ask, Later and No
     reply needed; no answer control."""
@@ -26,7 +26,7 @@ def _not_written(stub, why="The thread has no address to answer."):
              "style": "primary", "word": "again", "ask": ""},
             {"id": "reply_discuss", "label": ":speech_balloon: Ask", "value": dict(VALUE, why=why),
              "style": "", "word": "ask", "ask": ""}] + reply_quiet(VALUE)
-    return stub.add(W.DM, "", kind="card", event="card", card={
+    return stub.add(W.DM, "", kind="card", event="card", thread_key=thread_key, card={
         "kind": "replies", "title": f":inbox_tray: *Review request*\nFrom Pat, 2 days ago.\nI could not write it: {why}",
         "fields": [], "lines": [], "body": "", "quoted": "", "actions": acts, "select": None, "block_id": "",
         "footer": "", "fallback_text": "Review", "thread_ts": "", "ea_channel": W.DM, "content_fingerprint": "",
@@ -53,9 +53,8 @@ def test_a_reply_that_was_not_written_says_why_and_offers_try_again_not_an_answe
     expect(card.locator(".answer-ctl, input:not([type='date'])")).to_have_count(0)  # Later's day only
     buttons = card.locator(".card-actions button")
     expect(buttons.first).to_have_text("🔁 Try again")
-    assert [buttons.nth(i).get_attribute("data-action") for i in range(4)] == \
-        ["reply_draft", "reply_discuss", "reply_skip", "reply_not_needed"]
-    assert page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: [buttons.nth(i).get_attribute("data-action") for i in range(4)], equals=["reply_draft", "reply_discuss", "reply_skip", "reply_not_needed"])
+    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     buttons.first.click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks[0]["action_id"] == "reply_draft"
@@ -71,10 +70,10 @@ def test_requests_that_share_a_thread_each_show_only_their_own_lines(app):
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
     parent = stub.add(W.DM, "One by one:", kind="status", card={"kind": "replies", "title": "Two wait"})
-    a = _not_written(stub, "No address for row A.")
-    b = _not_written(stub, "No address for row B.")
-    for m in (a, b):
-        m["thread_key"] = parent["thread_key"]
+    # Each card in the parent's thread from the start, as the bot posts it: a page that reads a card's thread
+    # when its event comes finds it there.
+    a = _not_written(stub, "No address for row A.", thread_key=parent["thread_key"])
+    b = _not_written(stub, "No address for row B.", thread_key=parent["thread_key"])
     stub.tags.update({a["id"]: "reply:a", b["id"]: "reply:b"})
     for text, tag in (("Writing the reply to A.", "reply:a"), ("Writing the reply to B.", "reply:b"),
                       ("Still working... (3m)", None)):

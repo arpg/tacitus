@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_thread, reply_quiet,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_thread, reply_quiet, settled,
     stub_factory, wait_for,
 )
 
@@ -43,7 +43,7 @@ def test_a_letter_card_shows_names_without_internal_unicode_delimiters(app):
     expect(block.locator(".req-who")).to_have_text("From Avery Quinn · Next due Dec 1")
     block.locator(".req-head").click()
     expect(block.locator(".card-fields dd")).to_have_text(["Avery Quinn", subject, "Next due Dec 1"])
-    assert "[U+E000]" not in block.inner_text() and "[U+E001]" not in block.inner_text()
+    wait_for(lambda: "[U+E000]" not in block.inner_text() and "[U+E001]" not in block.inner_text())
     assert not errors, errors
 
 
@@ -88,8 +88,8 @@ def test_a_request_folds_to_what_to_decide_and_opens_in_place_with_its_buttons(a
     page.evaluate("location.hash = '#/stream%3A7'")
     blocks = page.locator(REQS)
     expect(blocks).to_have_count(4)
-    assert [blocks.nth(i).get_attribute("class") for i in range(4)] == [
-        "req u-overdue", "req u-soon", "req u-calm", "req u-calm"]
+    wait_for(lambda: [blocks.nth(i).get_attribute("class") for i in range(4)], equals=[
+        "req u-overdue", "req u-soon", "req u-calm", "req u-calm"])
     first = blocks.first
     expect(first.locator(".req-act")).to_have_text("Send email")
     expect(first.locator(".req-flag")).to_have_text("Overdue")
@@ -107,7 +107,7 @@ def test_a_request_folds_to_what_to_decide_and_opens_in_place_with_its_buttons(a
     # folded, nothing of the card's: no Send anywhere, no body
     expect(page.locator("#thread-list .card")).to_have_count(0)
     expect(page.locator("#thread-list [data-action], #thread-list .card-actions")).to_have_count(0)
-    assert page.locator("#thread-list button").all_inner_texts().count("Send") == 0
+    wait_for(lambda: page.locator("#thread-list button").all_inner_texts().count("Send"), equals=0)
     head = first.locator(".req-head")
     expect(head).to_have_attribute("aria-expanded", "false")
     head.focus()
@@ -118,16 +118,15 @@ def test_a_request_folds_to_what_to_decide_and_opens_in_place_with_its_buttons(a
     expect(card.locator(".card-fields dd")).to_have_text(
         ["pat@example.org, lee@example.org, sam@example.org", "kim@example.org", "Re: Grant report figures"])
     expect(card.locator(".card-body")).to_contain_text("The figures are attached.")
-    assert page.evaluate("getComputedStyle(document.querySelector('.req.open .card-body')).maxHeight") == "none"
+    wait_for(lambda: page.evaluate("getComputedStyle(document.querySelector('.req.open .card-body')).maxHeight"), equals="none")
     expect(card.locator(".card-actions button")).to_have_text([re.compile("Send$"), re.compile("Edit$"), "Cancel"])
-    assert [card.locator(".card-actions button").nth(i).get_attribute("data-action") for i in range(3)] == \
-        ["approve_send", "edit_draft", "cancel_send"]  # the card's own buttons
+    wait_for(lambda: [card.locator(".card-actions button").nth(i).get_attribute("data-action") for i in range(3)], equals=["approve_send", "edit_draft", "cancel_send"])  # the card's own buttons
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
         page.set_viewport_size({"width": 382, "height": 760})  # the narrowest phone in use, folded
         page.wait_for_timeout(200)
-        assert page.evaluate(SIDEWAYS) == [0, 0]
-        assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+        wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     card.locator("button:has-text('Send')").click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks == [{"channel": over["channel"], "id": over["id"], "action_id": "approve_send",
@@ -146,7 +145,7 @@ def test_an_answered_request_is_one_quiet_line_and_opens_to_what_happened(app):
     line = page.locator("#thread-list .reqs.done .req").first
     expect(line.locator(".req-sum")).to_have_text(re.compile(r"^Send email: Re: Room booking · .*Sent to someone@example\.org\.$"))
     expect(line.locator(".req-time")).to_be_visible()
-    assert line.bounding_box()["height"] < 60
+    wait_for(lambda: line.bounding_box()["height"] < 60)
     line.locator(".req-head").click()
     expect(line.locator(".req-body .card.status")).to_contain_text("Sent to someone@example.org.")
     expect(line.locator(".req-body button")).to_have_count(0)  # an answered card keeps no button
@@ -219,17 +218,16 @@ def test_a_decision_asks_its_question_and_drafts_the_reply_from_one_answer(app, 
     expect(card.locator(".answer-more .btn")).to_have_text(["Later", "No reply needed"])  # quiet, below
     expect(card).not_to_contain_text("in this thread")
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
         page.evaluate("document.activeElement.blur()")
         page.set_viewport_size({"width": 390, "height": 420})  # the keyboard takes the lower half
         field.focus()
         # The field scrolls into what the keyboard leaves 250 ms after the focus (app.js), later on a busy machine.
         expect(field).to_be_in_viewport(ratio=1)
-        box = field.bounding_box()
-        assert 0 <= box["y"] and box["y"] + box["height"] <= 420, box
+        wait_for(lambda: (box := field.bounding_box()) and 0 <= box["y"] and box["y"] + box["height"] <= 420)
         page.set_viewport_size({"width": 382, "height": 760})
-        assert page.evaluate(SIDEWAYS) == [0, 0]
-        assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+        wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     field.fill("Yes, if the deadline can move to December 8.")
     stub.reply_hold.clear()  # the reply is written once the test has seen it being written: a slow page cannot miss it
     field.press("Enter")
@@ -243,8 +241,8 @@ def test_a_decision_asks_its_question_and_drafts_the_reply_from_one_answer(app, 
     send = page.locator(".req.open:has(.card button:has-text('Send'))")
     expect(send).to_be_visible(timeout=8000)  # the draft's Send request, opened in its place
     expect(send.locator(".card-body")).to_contain_text("Yes, if the deadline can move to December 8")
-    assert page.locator(f'.req[data-id="{m["id"]}"]').count() == 0 or \
-        page.locator(f'.req.open[data-id="{m["id"]}"]').count() == 0
+    wait_for(lambda: page.locator(f'.req[data-id="{m["id"]}"]').count() == 0 or \
+        page.locator(f'.req.open[data-id="{m["id"]}"]').count() == 0)
     assert not errors, errors
 
 
@@ -264,7 +262,7 @@ def test_a_quick_answer_is_one_tap_on_its_own_button_and_skip_stays_quiet(app):
     other = _decision(stub)
     page.locator(f'.req[data-id="{other["id"]}"] .req-head').click()
     quiet = page.locator(f'.req[data-id="{other["id"]}"] .answer-more .btn')
-    assert all("plain" in (quiet.nth(i).get_attribute("class") or "") for i in range(2))
+    wait_for(lambda: all("plain" in (quiet.nth(i).get_attribute("class") or "") for i in range(2)))
     quiet.nth(1).click()  # No reply needed: one tap, the card's own action
     wait_for(lambda: len(stub.clicks) == 2)
     assert stub.clicks[1]["action_id"] == "reply_not_needed"
@@ -296,7 +294,7 @@ def test_later_asks_its_day_as_homes_later_does_and_no_reply_needed_is_one_tap(a
     expect(field).to_have_value(day.isoformat())
     use = card.locator(".day-pick .btn.primary")
     expect(use).to_have_text(f"Use {day:%a} {day:%b} {day.day}" + (f", {day.year}" if day.year != date.today().year else ""))
-    assert page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     use.click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks == [{"channel": m["channel"], "id": m["id"], "action_id": "reply_skip",
@@ -392,6 +390,36 @@ def test_a_link_to_a_request_opens_its_block_in_place(app):
     assert not errors, errors
 
 
+def test_an_old_request_the_owner_opens_to_read_stays_open_when_the_list_is_read_again(app):
+    """A revised draft's old card, already linking on to its new one, opened
+    to read its line: the next read of the list (a new request came) leaves
+    it open. Only a link that comes while a request is open moves the owner
+    on to the new one."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app()
+    page.wait_for_selector(".thread-item")
+    old = _request(stub, "Send this reply?", fields=[{"label": "Subject", "value": "Re: Budget"}])
+    new = _request(stub, "Send this reply?", fields=[{"label": "Subject", "value": "Re: Budget, shorter"}])
+    stub.change(old, "status", kind="status", text=":pencil2: Revised. Its new Send card: "
+                f"<http://127.0.0.1/chat/#/{W.DM.replace(':', '%3A')}/{new['thread_key']}/{new['id']}|open it>.")
+    page.evaluate("location.hash = '#/stream%3A7'")
+    page.click("#earlier-toggle")
+    line = page.locator(f'.req[data-id="{old["id"]}"]')
+    expect(line).to_contain_text("Revised. Its new Send card: open it")
+    line.locator(".req-head").click()
+    link = line.locator(".card.status a")
+    to_new = re.compile(rf"#/stream%3A7/{new['thread_key']}/{new['id']}$")
+    expect(link).to_have_attribute("href", to_new)
+    other = _request(stub, "Create this event?")
+    expect(page.locator(f'.req[data-id="{other["id"]}"]')).to_be_visible()  # the list was read again
+    expect(link).to_have_attribute("href", to_new)  # main's app shut it in that read
+    settled(page)
+    expect(link).to_have_attribute("href", to_new)
+    expect(page.locator(f'.req.open[data-id="{new["id"]}"]')).to_have_count(0)
+    assert not errors, errors
+
+
 def test_a_revised_draft_s_old_card_links_to_its_new_one_never_below(app):
     """The list shows the newest request first, so a revised draft's old
     Send card does not say its new one is below: its line (the bot's
@@ -409,10 +437,11 @@ def test_a_revised_draft_s_old_card_links_to_its_new_one_never_below(app):
     page.click("#earlier-toggle")
     line = page.locator(f'.req[data-id="{old["id"]}"]')
     expect(line).to_contain_text("Revised. Its new Send card: open it")
-    assert "below" not in line.inner_text()
+    wait_for(lambda: "below" not in line.inner_text())
     line.locator(".req-head").click()
-    href = line.locator(".card.status a").get_attribute("href")
-    assert href.endswith(f"#/{W.DM.replace(':', '%3A')}/{new['thread_key']}/{new['id']}")
+    link = line.locator(".card.status a")
+    expect(link).to_have_attribute("href", re.compile(re.escape(f"#/{W.DM.replace(':', '%3A')}/{new['thread_key']}/{new['id']}") + "$"))
+    href = link.get_attribute("href")
     page.evaluate("(h) => { location.hash = h; }", "#" + href.split("#", 1)[1])  # where the link leads
     opened = page.locator(f'.req.open[data-id="{new["id"]}"]')
     expect(opened.locator(".card button:has-text('Send')")).to_be_visible()
@@ -432,5 +461,5 @@ def test_a_reply_moved_to_later_elsewhere_says_when_it_comes_back(app):
     page.click("#earlier-toggle")
     line = page.locator(f'.req[data-id="{m["id"]}"]')
     expect(line).to_contain_text("Later. It comes back on Friday.")
-    assert "no longer waits" not in page.locator("#thread-list").inner_text()
+    wait_for(lambda: "no longer waits" not in page.locator("#thread-list").inner_text())
     assert not errors, errors

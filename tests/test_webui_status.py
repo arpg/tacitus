@@ -62,16 +62,16 @@ def test_the_light_says_each_level_in_shape_and_words_and_follows_the_bot(app):
     light = page.locator("#light-nav")
     expect(light).to_have_attribute("aria-label", "Status: All good")
     expect(light).to_have_class("icon light-btn lv-ok")
-    assert _shape(page, "#light-nav") == "circle.ring path.ink"
+    wait_for(lambda: _shape(page, "#light-nav"), equals="circle.ring path.ink")
     expect(page.locator("#light")).to_be_hidden()  # one light at a time: the menu's column on a wide screen
     expect(page.locator("#live")).to_be_hidden()  # no green dot beside it: the light says the connection
     stub.set_status(summary(SLOW))
     expect(light).to_have_attribute("aria-label", "Status: Outlook is not answering")
-    assert _shape(page, "#light-nav") == "path.fill path.mark circle.mark"
+    wait_for(lambda: _shape(page, "#light-nav"), equals="path.fill path.mark circle.mark")
     stub.set_status(summary(SIGN_IN, SLOW))
     expect(light).to_have_attribute("aria-label", "Status: 2 things need a look")
     expect(light).to_have_class("icon light-btn lv-problem")
-    assert _shape(page, "#light-nav") == "circle.fill path.mark circle.mark"
+    wait_for(lambda: _shape(page, "#light-nav"), equals="circle.fill path.mark circle.mark")
     assert not errors, errors
     page.evaluate("setLive.grace = 60000; setLive('down')")  # reopening, inside the dot's grace
     expect(light).to_have_class("icon light-btn lv-problem wait")
@@ -143,7 +143,7 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
     expect(sheet.locator("#status-cleared")).to_contain_text("A setting changed")
     sheet.locator('.cond[data-id="drive"]').get_by_role("button", name="Connect").click()
     wait_for(lambda: [p for p in stub.posts if p.get("text") == "connect Google Drive"])
-    assert stub.post_taps[-1] is True        # a tap's canned text: never his typed words (owner_words)
+    wait_for(lambda: stub.post_taps[-1] is True)        # a tap's canned text: never his typed words (owner_words)
     expect(sheet).to_be_hidden()
     assert not errors, errors
 
@@ -181,19 +181,18 @@ def test_a_phones_top_bar_holds_the_light_with_nothing_overlapping_at_382px(app)
       return [els.map((e) => e.id), out]; }"""
     list_bar = "#threads > .bar > :not(form, .light-wrap), #threads > .bar .light-btn"
     expect(page.locator("#light")).to_be_visible()
-    ids, bad = page.evaluate(overlaps, list_bar)
-    assert "light" in ids and "new-thread" in ids and not bad, (ids, bad)
+    wait_for(lambda: "light" in (got := page.evaluate(overlaps, list_bar))[0] and "new-thread" in got[0] and not got[1])
     page.click(".thread-item >> nth=0")
     page.wait_for_selector("#messages .msg")
     expect(page.locator("#light-here")).to_be_hidden()  # green: calm, out of a conversation's bar
     stub.set_status(summary(SIGN_IN))
     expect(page.locator("#light-here")).to_be_visible()
-    ids, bad = page.evaluate(overlaps, "#thread > .bar > *")
-    assert "light-here" in ids and "thread-state" in ids and not bad, (ids, bad)
-    assert page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: "light-here" in (got := page.evaluate(overlaps, "#thread > .bar > *"))[0] and "thread-state" in got[0]
+             and not got[1])
+    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     page.evaluate("location.hash = '#/status'")
     expect(page.locator("#status")).to_be_visible()
-    assert page.evaluate("location.hash") != "#/status"
+    wait_for(lambda: page.evaluate("location.hash") != "#/status")
     assert not errors, errors
 
 
@@ -204,4 +203,4 @@ def test_a_bot_without_the_light_shows_none_and_asks_nothing(app):
     expect(page.locator("#light-nav")).to_be_hidden()
     expect(page.locator("#light")).to_be_hidden()
     expect(page.locator("#live")).to_be_visible()  # the dot stays where there is no light
-    assert stub.status_gets == 0 and not errors, errors
+    wait_for(lambda: stub.status_gets == 0 and not errors, msg=errors)

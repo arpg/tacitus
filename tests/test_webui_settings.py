@@ -20,7 +20,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    SIDEWAYS, SUBS, app, browser, open_devices, stub_factory, wait_for,
+    SIDEWAYS, SUBS, app, browser, frames, open_devices, settled, stub_factory, wait_for,
 )
 from plain_words import JARGON  # noqa: E402
 
@@ -39,11 +39,10 @@ def test_pair_a_phone_offers_the_relay_on_this_machines_own_address(app):
     button = page.locator("#phone-relay")
     expect(button).to_be_visible()
     expect(button).to_have_text("Phone not on your network")
-    assert stub.pairs == [] and not page.input_value("#phone-link")
+    wait_for(lambda: stub.pairs == [] and not page.input_value("#phone-link"))
     button.click()
-    wait_for(lambda: page.input_value("#phone-link"), 5)
-    assert stub.pairs == [{"via": "relay"}]
-    link = page.input_value("#phone-link")
+    link = wait_for(lambda: page.input_value("#phone-link"), 5)
+    wait_for(lambda: stub.pairs, equals=[{"via": "relay"}])
     assert link.startswith("https://relay.example.net/#tr2=")
     import base64
     assert json.loads(base64.urlsafe_b64decode(link.split("#tr2=")[1] + "=="))["b"] == stub.bundle.hash
@@ -51,7 +50,44 @@ def test_pair_a_phone_offers_the_relay_on_this_machines_own_address(app):
         "once you tap Approve below it can read and reply, and press buttons only if you allow it.")
     expect(page.locator("#phone-note")).to_contain_text("Never send this link through chat or mail.")
     expect(button).to_be_hidden()
-    assert page.evaluate("$('phone-qr').width") > 0
+    wait_for(lambda: page.evaluate("$('phone-qr').width") > 0)
+    assert not errors, errors
+
+
+def test_a_slow_list_of_devices_never_shows_an_approved_one_as_waiting(app):
+    """Away from home every call goes through the relay on its own, so two
+    reads of one list can answer out of order: the list read after the
+    first Approve answers after the one read after the second. The list
+    shows both approved, as the newer read says."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(relay_pairing=True)
+    stub.devices[:] = [{"id": n * 16, "name": name, "paired_at": 1793400000, "origin": "relay", "pending": True,
+                        "code": code, "cards_allowed": False, "bundle_verified": False}
+                       for n, name, code in (("1", "phone", "123456"), ("2", "tablet", "654321"))]
+    reads = []  # each read of the list, held until the test lets it go
+    page.route("**/api/relay/devices", lambda route: reads.append(route))
+    pumped = lambda: page.evaluate("true") and reads  # noqa: E731 - a route reaches the test only inside a Playwright call
+    page.wait_for_selector(".thread-item")
+    open_devices(page)
+    wait_for(pumped)
+    reads.pop().continue_()
+    phone, tablet = (page.locator(f"#phone-devices li[data-device='{n * 16}']") for n in "12")
+    expect(tablet).to_contain_text("waits for approval")
+    phone.locator("button", has_text="Approve").click()
+    wait_for(pumped)
+    old = reads.pop()
+    answer = old.fetch()  # the read after the first Approve, answered by the bot now: the tablet waits
+    tablet.locator("button", has_text="Approve").click()
+    wait_for(pumped)
+    reads.pop().continue_()
+    expect(tablet).to_contain_text("not on your network")
+    with page.expect_event("requestfinished", lambda r: r.url.endswith("/relay/devices")):
+        old.fulfill(response=answer)  # and it comes back last
+    frames(page)
+    expect(page.locator("#phone-devices")).not_to_contain_text("waits for approval")  # main's app drew it here
+    settled(page)
+    expect(page.locator("#phone-devices")).not_to_contain_text("waits for approval")
+    expect(page.locator("#phone-devices button", has_text="Approve")).to_have_count(0)
     assert not errors, errors
 
 
@@ -76,8 +112,9 @@ def test_approve_sends_the_card_button_choice(app):
     phone.locator("button", has_text="Approve").click()
     tablet.locator("input[type=checkbox]").check()
     tablet.locator("button", has_text="Approve").click()
-    wait_for(lambda: len(stub.approvals) == 2, 5)
-    assert stub.approvals == [{"device": "1" * 16, "cards": False}, {"device": "2" * 16, "cards": True}]
+    # Two approvals on their way at once reach the bot in either order.
+    wait_for(lambda: sorted(stub.approvals, key=lambda a: a["device"]),
+             equals=[{"device": "1" * 16, "cards": False}, {"device": "2" * 16, "cards": True}])
     expect(tablet).to_contain_text("not on your network, app not checked")
     expect(tablet.locator("input[type=checkbox]")).to_be_checked()
     assert not errors, errors
@@ -100,13 +137,14 @@ def test_each_phone_is_stacked_at_phone_width(app):
             page.click("#menu")
         open_devices(page)
         expect(page.locator("#phone-devices li[data-device]")).to_contain_text("waits for approval")
-        (nl, nt, nw, _), (bl, bt, bw, _), approve, remove = page.evaluate(boxes)
-        if stacked:
-            assert nt < bt < approve[1] == remove[1] and nl == bl == approve[0]
-            assert nw == bw == approve[2] + 8 + remove[2] and approve[2] == remove[2]
-            assert approve[3] >= 44 and remove[3] >= 44
-        else:
-            assert nl < bl < approve[0] < remove[0]
+        def laid_out(got):
+            (nl, nt, nw, _), (bl, bt, bw, _), approve, remove = got
+            if stacked:
+                return (nt < bt < approve[1] == remove[1] and nl == bl == approve[0]
+                        and nw == bw == approve[2] + 8 + remove[2] and approve[2] == remove[2]
+                        and approve[3] >= 44 and remove[3] >= 44)
+            return nl < bl < approve[0] < remove[0]
+        wait_for(lambda: laid_out(page.evaluate(boxes)), msg=width)
         assert not errors, errors
 
 
@@ -206,8 +244,8 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     chat.locator("input[name=hosted-chat][value=claude]").check()
     page.click("#settings-save")
     expect(page.locator("#settings-note")).to_have_text("Saved. Each task uses its model from its next run.")
-    assert stub.settings_posts == [{"tasks": {"drafting": "hosted", "mail": "auto", "review": "hosted",
-                                              "chat": "auto"}, "hosted": {"chat": "claude"}}]
+    wait_for(lambda: stub.settings_posts, equals=[{"tasks": {"drafting": "hosted", "mail": "auto", "review": "hosted",
+                                              "chat": "auto"}, "hosted": {"chat": "claude"}}])
     expect(drafting.locator("input[value=hosted]")).to_be_checked()
     expect(drafting.locator(".s-now")).to_have_text("Now on Claude. Set to Claude.")
     expect(chat.locator("input[name=hosted-chat][value=claude]")).to_be_checked()
@@ -222,14 +260,14 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     page.evaluate("document.getElementById('settings-note').textContent = ''")  # wait for this save's own line
     page.click("#settings-save")
     expect(page.locator("#settings-note")).to_have_text("Saved. Each task uses its model from its next run.")
-    assert stub.settings_posts[1] == {"tasks": {"drafting": "hosted", "mail": "auto", "review": "hosted",
-                                                "chat": "auto"}, "hosted": {"chat": "default"}}
+    wait_for(lambda: stub.settings_posts[1], equals={"tasks": {"drafting": "hosted", "mail": "auto", "review": "hosted",
+                                                "chat": "auto"}, "hosted": {"chat": "default"}})
     expect(chat.locator(".s-own")).to_have_text("Follows your pick at the top.")
     # the pick at the top saves the switch alone, at once: a row that follows it moves with
     # it, a row set apart stays, and Advanced stays open
     switch.locator("input[value=claude]").check()
     expect(page.locator("#simple-note")).to_have_text("Saved. The change starts with each task's next run.")
-    assert stub.settings_posts[2] == {"hosted_default": "claude"}
+    wait_for(lambda: stub.settings_posts[2], equals={"hosted_default": "claude"})
     expect(switch.locator("input[value=claude]")).to_be_checked()
     expect(chat.locator("input[name=hosted-chat][value=claude]")).to_be_checked()
     expect(chat.locator(".s-own")).to_have_text("Follows your pick at the top.")
@@ -243,7 +281,7 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     expect(page.locator("#settings-note")).to_have_text(
         'Not saved: "Checking its own work" always stays on Claude or Codex: these are judgment calls, '
         'so your own model never makes them.')
-    assert stub.routing["rows"][2]["value"] == "hosted"
+    wait_for(lambda: stub.routing["rows"][2]["value"], equals="hosted")
     # a preset: pressed, then sent alone on Save; the rows redraw from the answer
     presets.locator(".ways button", has_text="All Claude").click()
     expect(page.locator("#settings-note")).to_have_text("Save applies All Claude.")
@@ -251,14 +289,14 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     expect(page.locator("#settings-note")).to_have_text(
         "Saved. Each task uses its model from its next run. Reading your mail stays on Auto while you keep "
         "some mail away from hosted models.")
-    assert stub.settings_posts[-1] == {"preset": "claude"}
+    wait_for(lambda: stub.settings_posts[-1], equals={"preset": "claude"})
     expect(presets.locator(".ways button[aria-pressed=true]")).to_have_text("All Claude")
     expect(chat.locator("input[name=hosted-chat][value=claude]")).to_be_checked()
     # Save current as...: a name typed in the browser's own box keeps the table in force
     page.once("dialog", lambda d: d.accept("Travel week"))
     presets.locator("button", has_text="Save current as...").click()
     expect(page.locator("#settings-note")).to_have_text("Saved as Travel week.")
-    assert stub.settings_posts[-1] == {"preset": {"save": "Travel week"}}
+    wait_for(lambda: stub.settings_posts[-1], equals={"preset": {"save": "Travel week"}})
     expect(presets.locator(".ways button")).to_have_text(["Private", "All Claude", "All Codex", "Travel week"])
     page.click("#settings button[type=submit]")
     expect(page.locator("#settings")).not_to_be_visible()
@@ -321,12 +359,11 @@ def test_the_models_page_opens_on_one_pick_for_a_plain_install(app):
     for hidden in ("#settings-presets", "#settings-local", "#settings-rows", "#settings-save"):
         expect(page.locator(hidden)).to_be_hidden()
     expect(page.locator("#settings-advanced > summary")).to_have_text("Advanced")
-    shown = page.locator("#routing-settings").inner_text()
-    assert "own model" not in shown and not JARGON.search(shown), shown
-    assert page.evaluate(SETTINGS_SMALL) == []
+    wait_for(lambda: "own model" not in (shown := page.locator("#routing-settings").inner_text()) and not JARGON.search(shown))
+    wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[])
     pick.locator("label", has_text="Codex").tap()
     expect(page.locator("#simple-note")).to_have_text("Saved. The change starts with each task's next run.")
-    assert stub.settings_posts == [{"hosted_default": "codex"}]
+    wait_for(lambda: stub.settings_posts, equals=[{"hosted_default": "codex"}])
     expect(pick.locator("input[value=codex]")).to_be_checked()
     expect(page.locator("#settings-rows")).to_be_hidden()
     # Advanced: the presets, the local model's state, a row per task with every value, Save
@@ -361,7 +398,7 @@ def test_a_custom_install_keeps_its_settings_and_says_so(app):
     expect(page.locator("#settings-rows")).to_be_hidden()
     pick.locator("label", has_text="Claude").click()
     expect(page.locator("#simple-note")).to_have_text("Saved. The change starts with each task's next run.")
-    assert stub.settings_posts == [{"hosted_default": "claude"}]   # no task value, no override
+    wait_for(lambda: stub.settings_posts, equals=[{"hosted_default": "claude"}])   # no task value, no override
     expect(line).to_be_visible()
     pick.locator("button", has_text="Open Advanced").click()
     for task in ("drafting", "mail"):
@@ -369,13 +406,13 @@ def test_a_custom_install_keeps_its_settings_and_says_so(app):
             "Now on your own model. Auto picked your own model.")
     review = page.locator('#settings-rows li[data-task="review"]')
     expect(review.locator(".s-own")).to_have_text("Set for this task. Use default")
-    assert [r["effective"] for r in stub.routing["rows"]][:2] == ["local", "local"]
+    wait_for(lambda: [r["effective"] for r in stub.routing["rows"]][:2], equals=["local", "local"])
     # a pick the bot refuses: its reason under the pick, and the saved pick checked again
     page.evaluate("document.querySelector('#settings-default input[value=codex]').value = 'gpt'")
     pick.locator("label", has_text="Codex").click()
     expect(page.locator("#simple-note")).to_have_text("Not saved: The hosted model is Claude or Codex.")
     expect(pick.locator("input[value=claude]")).to_be_checked()
-    assert stub.routing["hosted_default"] == "claude"
+    wait_for(lambda: stub.routing["hosted_default"], equals="claude")
     assert errors == ["Failed to load resource: the server responded with a status of 400 (Bad Request)"]
 
 
@@ -398,7 +435,7 @@ def test_with_one_ai_set_up_the_page_names_it_instead_of_a_choice(app):
     expect(pick.locator("input")).to_have_count(0)
     pick.locator("button", has_text="Use Claude").click()
     expect(page.locator("#simple-note")).to_have_text("Saved. The change starts with each task's next run.")
-    assert stub.settings_posts == [{"hosted_default": "claude"}]
+    wait_for(lambda: stub.settings_posts, equals=[{"hosted_default": "claude"}])
     expect(pick.locator("p").first).to_have_text("Claude does the work. Codex is not set up on this computer.")
     expect(pick.locator("button")).to_have_count(0)
     assert not errors, errors
@@ -422,28 +459,28 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     expect(page.locator("#settings-title")).to_have_text("Settings")
     expect(page.locator("#settings-back")).to_be_hidden()
     expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
-    assert page.evaluate("Math.round($('settings').getBoundingClientRect().bottom) === innerHeight")  # docked
-    assert page.evaluate(SETTINGS_SMALL) == []
+    wait_for(lambda: page.evaluate("Math.round($('settings').getBoundingClientRect().bottom) === innerHeight"))  # docked
+    wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[])
     for row, title, shown in (("go-notify", "Notifications", "#notify-kinds"), ("go-routing", "Models", "#settings-default")):
         page.click(f"#{row}")
         expect(page.locator("#settings-title")).to_have_text(title)
         expect(page.locator("#settings-back")).to_be_focused()
         expect(page.locator(shown).first).to_be_visible()
         expect(page.locator("#settings-menu")).to_be_hidden()
-        assert page.evaluate(SETTINGS_SMALL) == [], title
-        assert page.evaluate("$('settings').scrollWidth - $('settings').clientWidth") == 0
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[], msg=title)
+        wait_for(lambda: page.evaluate("$('settings').scrollWidth - $('settings').clientWidth"), equals=0)
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
         if row == "go-routing":   # Advanced opens with a tap; a tap on a "?" opens its note, and the sheet still fits
             expect(page.locator("#settings-rows")).to_be_hidden()
             summary = page.locator("#settings-advanced > summary")
-            assert summary.bounding_box()["height"] >= 44
+            wait_for(lambda: summary.bounding_box()["height"] >= 44)
             summary.tap()
             expect(page.locator("#settings-rows li").first).to_be_visible()
-            assert page.evaluate(SETTINGS_SMALL) == []
+            wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[])
             page.locator("#settings-rows .s-help-btn").first.tap()
             expect(page.locator("#settings-rows .s-help").first).to_be_visible()
-            assert page.evaluate(SETTINGS_SMALL) == []
-            assert page.evaluate("$('settings').scrollWidth - $('settings').clientWidth") == 0
+            wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[])
+            wait_for(lambda: page.evaluate("$('settings').scrollWidth - $('settings').clientWidth"), equals=0)
         if row == "go-notify":
             page.click("#settings-back")
         else:
@@ -497,11 +534,10 @@ def test_notifications_say_where_they_go_and_whether_they_are_on_here(app):
     expect(hint).to_be_hidden()
     rows.nth(1).locator("button").click()
     expect(rows).to_have_count(4)
-    assert stub.revokes == [{"id": "s2"}]
+    wait_for(lambda: stub.revokes, equals=[{"id": "s2"}])
     page.click("#settings-back")
     expect(page.locator("#notify-detail")).to_have_text("On for this browser")
-    for text in page.locator("#settings").all_inner_texts():
-        assert not JARGON.search(text), text
+    wait_for(lambda: [t for t in page.locator("#settings").all_inner_texts() if JARGON.search(t)], equals=[])
     assert not errors, errors
     # Blocked: the reason, on the row and the page; the switch cannot turn them on.
     page, stub, errors = app(push=True, init="Object.defineProperty(Notification, 'permission', { get: () => 'denied' });")
@@ -539,7 +575,7 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     send.check()
     wait_for(lambda: len(stub.notify_posts) == 2)
     assert stub.notify_posts == [{"rooms": False}, {"quiet": "send"}]
-    assert stub.notify == {"briefings": True, "replies": True, "rooms": False, "quiet": "send"}
+    wait_for(lambda: stub.notify, equals={"briefings": True, "replies": True, "rooms": False, "quiet": "send"})
     assert stub.settings_posts == []                     # the routing table is not saved with it
     # a refusal: the bot's words stay, and the choice goes back to what is saved
     page.evaluate("document.querySelector('#notify-rows input[value=queue]').value = 'later'")
@@ -547,8 +583,7 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     expect(page.locator("#notify-note")).to_have_text(
         'Not saved: Quiet hours take "Hold until morning" or "Send anyway".')
     expect(send).to_be_checked()
-    for text in page.locator("#notify-settings").all_inner_texts():
-        assert not JARGON.search(text), text
+    wait_for(lambda: [t for t in page.locator("#notify-settings").all_inner_texts() if JARGON.search(t)], equals=[])
     page.click("#settings button[type=submit]")
     page.click("#open-settings")                          # opened again: what the bot holds
     page.click("#go-notify")
@@ -579,6 +614,32 @@ DETAILS_REPLY = ("Tuesday at 2:00 works for both of you.\n\n---\n*EA · opus: 11
                  "\n\n─────\n:calendar: propose-meeting (duration=30) → 3 options /1.7s")
 
 
+def test_a_read_of_a_switch_that_answers_after_the_owner_flipped_it_never_turns_it_back(app):
+    """Settings reads the switch as it opens; the owner flips it before that
+    read answers. The read, older than the save, leaves the switch and the
+    open conversation as the save left them."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(details=False, setup=lambda stub: stub.slow.update({"GET /settings/details": [0, 1.0]}))
+    ask = stub.add(W.MAIN, "Find a time for the review", author="owner")
+    stub.add(W.MAIN, DETAILS_REPLY, thread_key=ask["thread_key"])
+    page.goto(page.url.split("#")[0] + f"#/{W.MAIN}/{ask['thread_key']}")
+    expect(page.locator("#messages .msg.bot").first).to_contain_text("Tuesday at 2:00 works for both of you.")
+    box = page.locator("#show-details")
+    with page.expect_event("requestfinished", lambda r: r.method == "GET" and r.url.endswith("/settings/details")):
+        page.locator("#open-settings").click()   # its read answers a second from now
+        page.locator("#details-row").click()
+        expect(box).to_be_checked()
+        wait_for(lambda: stub.details_posts == [{"on": True}])
+    frames(page)
+    expect(box).to_be_checked()  # main's app turned it off again here
+    settled(page)
+    expect(box).to_be_checked()
+    page.locator("#settings-close").click()
+    expect(page.locator("#messages")).to_contain_text("EA · opus: 11s")
+    assert not errors, errors
+
+
 def test_agent_and_model_details_stay_out_of_a_reply_until_the_switch_shows_them(app):
     """With the bot's "Show agent and model details" off, a reply shows its
     words without the line that names the model and the time, or the
@@ -601,7 +662,7 @@ def test_agent_and_model_details_stay_out_of_a_reply_until_the_switch_shows_them
     page.locator("#open-settings").click()
     row, box = page.locator("#details-row"), page.locator("#show-details")
     expect(row.locator(".s-label")).to_have_text("Show agent and model details")
-    assert not JARGON.search(row.inner_text()), row.inner_text()
+    wait_for(lambda: not JARGON.search(row.inner_text()), msg=row.inner_text())
     expect(box).not_to_be_checked()
     row.click()
     expect(box).to_be_checked()

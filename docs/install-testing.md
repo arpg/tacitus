@@ -37,7 +37,11 @@ end passes when every job passed or was skipped; branch protection
 requires that one check, and a pull request need not be current with
 `main` to merge, since every push to `main` runs the full tiers. A
 draft runs nothing, and a new push cancels the pull request's run in
-progress. A first pull request from a fork waits for a maintainer to
+progress. A full run also runs the `browser-stress` job: every browser
+file once under stress (`tests/webui_stress.py`: the stub answers late
+and out of order, each page's CPU runs four times slower, a seed per
+run), so a test that reads the page before it is drawn, or a page that
+draws a late answer over a new one, fails before a release. A first pull request from a fork waits for a maintainer to
 approve its workflow run. The label cannot start a run for a fork's
 branch, which is not in this repository: with the label on, the full
 tiers run on the fork's next push or when it is marked ready, or by hand

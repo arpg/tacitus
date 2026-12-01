@@ -25,7 +25,11 @@ once the page has stopped moving it (CONTRIBUTING.md, Browser tests):
   - `drawer_drawn` before a step that holds a drawer row: Recent's first
     read draws the drawer again 300 ms after the app starts;
   - `wait_for` on a stub's record (`stub.posts`, `stub.clicks`, ...): the
-    page can show a click's effect before its request reaches the stub.
+    page can show a click's effect before its request reaches the stub;
+  - `wait_for` or `expect` on any read of the page an assert checks
+    (tests/test_webui_waits.py), and `settled` once no call is on its way.
+Under WEBUI_STRESS (tests/webui_stress.py) every page runs slower and the
+stubs answer late.
 """
 import inspect
 import json
@@ -38,6 +42,7 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
+import webui_stub_server as W  # noqa: E402
 
 
 WEBUI = TESTS.parent / "botcore" / "botcore" / "chat" / "webui"
@@ -60,6 +65,37 @@ def _function(src: str, name: str) -> str:
 WELCOMED = "try { localStorage.setItem('tacitus-welcome-seen', '1'); } catch (e) {}"
 
 
+# The stress mode (WEBUI_STRESS, CONTRIBUTING.md, Browser tests): the stubs
+# answer late and out of order (webui_stub_server.stress_spec) and every page
+# runs its CPU `cpu` times slower. Waits get three times their time, so what
+# fails is a test or a page that reads too early, not a slow machine.
+STRESS = W.stress_spec()
+SLOW = 3 if STRESS else 1
+
+
+def throttled(page):
+    """`page`, its CPU slowed in the stress mode (Chromium's DevTools
+    protocol); the session stays open with the page, or the setting ends."""
+    if STRESS:
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": STRESS["cpu"]})
+        page.__dict__["_stress_cdp"] = cdp
+    return page
+
+
+class _Context:
+    """A browser context whose pages are throttled in the stress mode."""
+
+    def __init__(self, ctx):
+        self._c = ctx
+
+    def new_page(self):
+        return throttled(self._c.new_page())
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+
 class _Browser:
     def __init__(self, b):
         self._b = b
@@ -68,7 +104,10 @@ class _Browser:
         ctx = self._b.new_context(**kw)
         if not welcome:
             ctx.add_init_script(WELCOMED)
-        return ctx
+        return _Context(ctx)
+
+    def new_page(self, **kw):
+        return throttled(self._b.new_page(**kw))
 
     def __getattr__(self, name):
         return getattr(self._b, name)
@@ -77,6 +116,8 @@ class _Browser:
 @pytest.fixture(scope="module")
 def browser():
     sync_api = pytest.importorskip("playwright.sync_api")
+    if STRESS:
+        sync_api.expect.set_options(timeout=5000 * SLOW)
     try:
         pw = sync_api.sync_playwright().start()
     except Exception as e:  # noqa: BLE001 - no driver on this machine
@@ -111,8 +152,10 @@ def app(browser, stub_factory):
     page errors and console errors (a CSP refusal among them)."""
     contexts = []
 
-    def open_app(viewport=None, init=None, context=None, welcome=False, **kw):
+    def open_app(viewport=None, init=None, context=None, welcome=False, setup=None, **kw):
         url, stub = stub_factory(**kw)
+        if setup:  # the stub as the test wants it before the page reads it: the first draw is the one checked
+            setup(stub)
         ctx = browser.new_context(welcome=welcome, viewport=viewport or {"width": 1280, "height": 800}, **(context or {}))
         contexts.append(ctx)
         if init:
@@ -120,7 +163,7 @@ def app(browser, stub_factory):
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.on("console", lambda m: m.type == "error" and errors.append(_said(m)))
         page.goto(url)
         return page, stub, errors
     yield open_app
@@ -128,21 +171,53 @@ def app(browser, stub_factory):
         ctx.close()
 
 
-def wait_for(fn, timeout=5.0):
-    """fn's first true answer, asked every 20 ms for `timeout` seconds. On a
-    stub's record, use it rather than a bare assert: a request the page
-    sends after a click can land after the click's own check in the page."""
+def _said(m) -> str:
+    """A console error's words; the address a failed load asked for goes to
+    the output, which a failing test shows."""
+    url = (m.location or {}).get("url", "")
+    if url and m.text.startswith("Failed to load resource"):
+        print(f"console error: {m.text} {url}", flush=True)
+    return m.text
+
+
+_ANY = object()
+
+
+def wait_for(fn, timeout=5.0, *, equals=_ANY, msg=None):
+    """fn's first true answer (with `equals`, its first answer equal to
+    that), asked every 20 ms for `timeout` seconds; an answer that raises
+    counts as not yet. A read of the page or of a stub's record that an
+    assert checks goes in here (tests/test_webui_waits.py): the page draws
+    after an answer comes, and a request the page sends after a click can
+    land after the click's own check in the page. A timeout names fn, its
+    last answer or error, and `msg`."""
+    timeout *= SLOW
     end = time.time() + timeout
-    while time.time() < end:
-        got = fn()
-        if got:
-            return got
+    got, err = None, None
+    while True:
+        try:
+            got, err = fn(), None
+            if (got == equals) if equals is not _ANY else got:
+                return got
+        except Exception as e:  # noqa: BLE001 - not drawn yet (an empty list, a row not there)
+            err = e
+        if time.time() >= end:
+            break
         time.sleep(0.02)
     try:
         what = inspect.getsource(fn).strip()
     except (OSError, TypeError):
         what = repr(fn)
-    raise AssertionError(f"timed out after {timeout} s waiting for: {what}")
+    last = f"raised {err!r}" if err is not None else f"answered {got!r}" + (
+        f", not {equals!r}" if equals is not _ANY else "")
+    raise AssertionError(f"timed out after {timeout} s waiting for: {what}\n  last {last}"
+                         + (f"\n  {msg}" if msg is not None else "")) from err
+
+
+def key_of(stub, title):
+    """The key of the stub's thread whose first message starts with `title`
+    (its card's title in the list): from the test's own data, not the page."""
+    return next(m["thread_key"] for m in stub.messages if m["text"].startswith(title))
 
 
 def open_thread(page, title):
@@ -151,8 +226,20 @@ def open_thread(page, title):
 
 
 def settled(page):
-    """Two animation frames from now: by then the page has dispatched the
-    scroll events and the resize observations of what it last drew."""
+    """Once no call the page made is on its way (the app counts them in
+    <html data-calls>: 0 once every answer is in and what it brought is
+    drawn), and two animation frames on, by when the page has dispatched
+    the scroll events and resize observations of that draw. It does not
+    wait for what has not started: an event the stub sends next, or a read
+    the page makes 300 ms after an event (homeSoon, recentSoon); wait for
+    what that draws with expect(...)."""
+    from playwright.sync_api import expect
+    expect(page.locator("html")).to_have_attribute("data-calls", "0")
+    frames(page)
+
+
+def frames(page):
+    """Two animation frames from now."""
     page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
@@ -382,8 +469,7 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     expect(tail.locator("#phone-devices")).to_contain_text("No device is set up yet.")
     expect(tail.locator("#phone-self")).to_contain_text("This browser is not set up yet.")
     expect(tail.locator("#way-phone")).to_have_attribute("aria-pressed", "true")
-    wait_for(lambda: tail.input_value("#phone-link"), 10)
-    link = tail.input_value("#phone-link")
+    link = wait_for(lambda: tail.input_value("#phone-link"), 10)
     assert link.startswith(relay_bot["public"] + "/#tr2=")
     # The phone the owner holds has no second screen to scan from: "This
     # computer" ("This phone" on a phone) pairs this very browser from the
@@ -391,17 +477,16 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     expect(tail.locator("#way-here")).to_have_text("This computer")
     tail.click("#way-here")
     expect(tail.locator("#phone-here")).to_be_visible()
-    assert tail.input_value("#phone-link") == link  # the same pairing serves both ways
+    wait_for(lambda: tail.input_value("#phone-link"), equals=link)  # the same pairing serves both ways
     tail.evaluate("() => { window.__paired = []; pairFromLink = (k, t, s) => { window.__paired.push([k, t, s]); }; }")
     tail.click("#phone-here")
-    assert tail.evaluate("window.__paired") == [["tr2", link.split("#tr2=")[1], True]]
-    assert not tail.evaluate("document.getElementById('phone').open")
+    wait_for(lambda: tail.evaluate("window.__paired"), equals=[["tr2", link.split("#tr2=")[1], True]])
+    wait_for(lambda: not tail.evaluate("document.getElementById('phone').open"))
     open_devices(tail)
-    wait_for(lambda: tail.input_value("#phone-link"), 10)
-    link = tail.input_value("#phone-link")
+    link = wait_for(lambda: tail.input_value("#phone-link"), 10)
     expect(tail.locator("#phone-note")).to_contain_text("Never send this link through chat or mail.")
     # The canvas holds the code of exactly that link, module for module.
-    wrong = tail.evaluate("""(link) => {
+    wait_for(lambda: tail.evaluate("""(link) => {
         const grid = QR.encode(link);
         const g = $('phone-qr').getContext('2d');
         let bad = 0;
@@ -410,8 +495,7 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
             if ((px < 128) !== on) bad++;
         }));
         return bad;
-    }""", link)
-    assert wrong == 0
+    }""", link), equals=0)
 
     ctx = _owner_context(browser, fe, contexts, workers)
     page = ctx.new_page()
@@ -421,7 +505,7 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     page.goto(link)
     expect(page.locator("#relay-note")).to_contain_text("waits for approval", timeout=15000)
     assert "tr2=" not in page.url
-    shown = re.search(r"code (\d{3} \d{3})", page.inner_text("#relay-note")).group(1)
+    shown = wait_for(lambda: re.search(r"code (\d{3} \d{3})", page.inner_text("#relay-note")).group(1))
     # The owner's list shows the new phone under the same code, and the DM says so.
     row = tail.locator("#phone-devices li", has_text="waits for approval")
     expect(row).to_contain_text(f"code {shown}", timeout=10000)
@@ -441,8 +525,8 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     # of reach. The next call fails on the network, picks the relay and goes
     # again; the event stream follows.
     ctx.route(re.compile(r".*/chat/api/.*"), lambda route: route.abort())
-    assert page.evaluate("() => call('GET', '/channels').then((rows) => rows.length)") >= 1
-    assert page.evaluate("() => T.relay") is True
+    wait_for(lambda: page.evaluate("() => call('GET', '/channels').then((rows) => rows.length)") >= 1)
+    wait_for(lambda: page.evaluate("() => T.relay") is True)
     expect(page.locator("#live.on")).to_be_attached(timeout=15000)
     page.reload()
     expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)

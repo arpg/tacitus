@@ -51,7 +51,7 @@ def test_verify_bundle_checks_the_signature_the_key_and_the_hash(app):
         await run('extra', copy((d) => { d.manifest.note = 'x'; }));
         await run('float', copy((d) => { d.manifest.built_at += 0.5; }));
         return res;
-    }""", [stub.bundle.doc, stub.bundle.hash])
+    }""", [stub.bundle.doc, stub.bundle.hash])  # settled: the app's code run as a function, nothing drawn
     assert out["plain"] == out["hash"] == out["pinned"] == stub.bundle.hash, out
     for name in ("wrongHash", "otherKey", "changed", "signature", "extra", "float"):
         assert out[name].startswith("refused: "), (name, out[name])
@@ -72,16 +72,16 @@ def test_the_worker_serves_the_signed_app_and_refuses_a_changed_file(app):
     assert trusted["hash"] == stub.bundle.hash and trusted["pin"] is False
     page.reload()
     page.wait_for_selector(".thread-item")
-    assert page.evaluate("Boolean(navigator.serviceWorker.controller)")
+    wait_for(lambda: page.evaluate("Boolean(navigator.serviceWorker.controller)"))
     assert not errors, errors
 
     stub.files_served["app.js"] = (WEBUI / "app.js").read_bytes() + b"\n// changed\n"
     page.reload()
     expect(page.locator("h1")).to_have_text("Tacitus stopped", timeout=15000)
     expect(page.locator("body")).to_contain_text("app.js")
-    assert page.locator("script").count() == 0
-    assert page.evaluate("caches.keys()") == ["tacitus-webchat-v3-bundle"]  # no copy is kept
-    assert _worker_state(page, "refused") == {"file": "app.js"}
+    wait_for(lambda: page.locator("script").count(), equals=0)
+    wait_for(lambda: page.evaluate("caches.keys()"), equals=["tacitus-webchat-v3-bundle"])  # no copy is kept
+    wait_for(lambda: _worker_state(page, "refused"), equals={"file": "app.js"})
     page.reload()  # a refused app stays refused
     expect(page.locator("h1")).to_have_text("Tacitus stopped")
 
@@ -89,7 +89,7 @@ def test_the_worker_serves_the_signed_app_and_refuses_a_changed_file(app):
     page.click("text=Check again")
     page.wait_for_selector(".thread-item", timeout=15000)
     assert wait_for(lambda: _worker_state(page, "trusted"), 15)["hash"] == stub.bundle.hash
-    assert _worker_state(page, "refused") is None
+    wait_for(lambda: _worker_state(page, "refused") is None)
 
 
 @pytest.fixture
@@ -186,12 +186,12 @@ def test_an_open_app_offers_a_release_the_bot_signs_and_takes_it_on_update(brows
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
         expect(page.locator("#app-update")).to_contain_text(line)
         expect(page.locator("#update-note")).to_have_text(line)
-        assert page.evaluate("window.__open") is True  # no reload in the middle of a conversation
-        assert _worker_state(page, "trusted")["hash"] == fe.bundle_hash()
+        wait_for(lambda: page.evaluate("window.__open") is True)  # no reload in the middle of a conversation
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         page.click("#app-update-go")
         page.wait_for_function("window.__open === undefined", timeout=15000)
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
-        assert page.evaluate("fetch('app.css').then((r) => r.text())") == css.decode()
+        wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=css.decode())
         expect(page.locator("#app-update")).to_be_hidden()
         assert not errors, errors
     finally:
@@ -218,7 +218,7 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         first = fe.bundle_hash()
         wait_for(lambda: (_worker_state(page, "trusted") or {}).get("hash") == first, 15)
         old = (webui / "app.css").read_bytes()
-        assert _kept(page, "app.css") == old.decode()
+        wait_for(lambda: _kept(page, "app.css"), equals=old.decode())
         # Off the tailnet: nothing on the bot's own origin answers the page or its worker.
         page.context.route(re.compile(re.escape(bot["public"]) + "/.*"), lambda route: route.abort())
         new = old + b"\n/* the next release */\n"
@@ -234,15 +234,15 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
             expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
             wait_for(lambda: any('"what": "update"' in r.getMessage() and "app.css does not match the manifest"
                                  in r.getMessage() for r in caplog.records), 20)
-        assert _kept(page, "app.css") == old.decode()
-        assert _worker_state(page, "trusted")["hash"] == first
+        wait_for(lambda: _kept(page, "app.css"), equals=old.decode())
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=first)
         expect(page.locator("#update-note")).to_be_hidden()
         # The worker hashes what the page hands it again, and keeps nothing that differs.
         out = page.evaluate("""async () => toWorker({ fromRelay: await call('GET', '/bundle'),
-            files: { 'app.css': { type: 'text/css', bytes: new TextEncoder().encode('body {}').buffer } } })""")
+            files: { 'app.css': { type: 'text/css', bytes: new TextEncoder().encode('body {}').buffer } } })""")  # settled: the worker's own answer to this message
         assert out == {"error": "app.css does not match the manifest"}
-        assert _kept(page, "app.css") == old.decode()
-        assert _worker_state(page, "trusted")["hash"] == first
+        wait_for(lambda: _kept(page, "app.css"), equals=old.decode())
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=first)
 
         # The bot serves the file it signed: the phone keeps it and says so.
         del fe.note_served
@@ -252,26 +252,26 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         page.evaluate("window.__open = true")
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
         expect(page.locator("#update-note")).to_have_text(line)
-        assert page.evaluate("window.__open") is True  # no reload in the middle of a conversation
-        assert _kept(page, "app.css") == new.decode()
-        assert _worker_state(page, "trusted")["hash"] == fe.bundle_hash()
+        wait_for(lambda: page.evaluate("window.__open") is True)  # no reload in the middle of a conversation
+        wait_for(lambda: _kept(page, "app.css"), equals=new.decode())
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         # The next start runs the new release from the worker's copy.
         page.reload()
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
-        assert page.evaluate("fetch('app.css').then((r) => r.text())") == new.decode()
+        wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=new.decode())
         expect(page.locator("#update-note")).to_be_hidden()
 
         # A release that changes only the page's policy: the bot signs it (headers.json),
         # and the worker's copy of the page takes it, through the relay.
         policy = fe.html_csp + "; manifest-src 'self'"
-        assert _kept_headers(page, "index.html")["content-security-policy"] == fe.html_csp
+        wait_for(lambda: _kept_headers(page, "index.html")["content-security-policy"], equals=fe.html_csp)
         fe.html_csp = policy
         _hold_looks(page)
         fe.refresh_bundle()
         page.reload()
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
-        assert _kept_headers(page, "index.html") == {k.lower(): v for k, v in fe.page_headers()["index.html"].items()}
-        assert _worker_state(page, "trusted")["headers"] == json.loads(fe.bundle.written["headers.json"])
+        wait_for(lambda: _kept_headers(page, "index.html"), equals={k.lower(): v for k, v in fe.page_headers()["index.html"].items()})
+        wait_for(lambda: _worker_state(page, "trusted")["headers"], equals=json.loads(fe.bundle.written["headers.json"]))
         assert page.reload().headers["content-security-policy"] == policy  # the next start runs under it
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
         # A bot that signs no headers (an earlier release): a page it brings keeps the kept copy's.
@@ -283,9 +283,9 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         assert "headers.json" not in fe.bundle.files
         page.reload()
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
-        assert _kept(page, "index.html") == html.decode()
-        assert _kept_headers(page, "index.html")["content-security-policy"] == policy
-        assert _worker_state(page, "trusted")["headers"] is None
+        wait_for(lambda: _kept(page, "index.html"), equals=html.decode())
+        wait_for(lambda: _kept_headers(page, "index.html")["content-security-policy"], equals=policy)
+        wait_for(lambda: _worker_state(page, "trusted")["headers"] is None)
         assert not errors, errors
     finally:
         for c in contexts:
@@ -347,10 +347,9 @@ def test_a_relay_origin_phone_checks_its_app_and_presses_cards_when_the_owner_al
         assert d["pending"] is False and d["bundle_verified"] is True and d["cards_allowed"] is False
         expect(row).to_contain_text("not on your network", timeout=10000)
         expect(row).not_to_contain_text("app not checked")
-        trusted = _worker_state(page, "trusted")
-        assert trusted["hash"] == fe.bundle_hash() and trusted["pin"] is True
-        assert page.evaluate("loadPairing().then((r) => r.signKey)") == fe.bundle.public
-        assert page.evaluate("S.me.card_actions") is False
+        wait_for(lambda: [_worker_state(page, "trusted")[k] for k in ("hash", "pin")], equals=[fe.bundle_hash(), True])
+        wait_for(lambda: page.evaluate("loadPairing().then((r) => r.signKey)"), equals=fe.bundle.public)
+        wait_for(lambda: page.evaluate("S.me.card_actions") is False)
         page.evaluate("location.hash = '#/dm'")  # Action requests: the request opens in place
         page.locator(".req:has-text('Send this draft?') .req-head").click()
         expect(page.locator(".card button.primary")).to_be_disabled()
@@ -368,7 +367,7 @@ def test_a_relay_origin_phone_checks_its_app_and_presses_cards_when_the_owner_al
         wait_for(lambda: fe.relay.devices()[0]["cards_allowed"], 10)
         page.reload()
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
-        assert page.evaluate("S.me.card_actions") is True
+        wait_for(lambda: page.evaluate("S.me.card_actions") is True)
         page.evaluate("location.hash = '#/dm'")
         head = page.locator(".req:has-text('Send this draft?') .req-head")
         if head.get_attribute("aria-expanded") == "true":
@@ -393,7 +392,7 @@ def test_a_relay_origin_phone_refuses_a_copy_the_bot_did_not_sign(browser, relay
         page, errors, device = _relay_origin_phone(browser, relay_bot_changed, contexts)
         expect(page.locator("h1")).to_have_text("Tacitus stopped", timeout=20000)
         expect(page.locator("body")).to_contain_text("app.js")
-        assert page.evaluate("caches.keys()") == ["tacitus-webchat-v3-bundle"]
+        wait_for(lambda: page.evaluate("caches.keys()"), equals=["tacitus-webchat-v3-bundle"])
         (row,) = fe.relay.devices()
         assert row["bundle_verified"] is False and row["cards_allowed"] is False
         assert "attested_bundle" not in fe.relay.store.device_by_id(device)
@@ -423,8 +422,8 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
         first = fe.bundle_hash()
         wait_for(lambda: fe.relay.store.device_by_id(device).get("attested_bundle") == first, 15)
-        assert _worker_state(page, "trusted")["hash"] == first
-        assert _kept_headers(page, "index.html")["content-security-policy"] == fe.html_csp  # not the relay's
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=first)
+        wait_for(lambda: _kept_headers(page, "index.html")["content-security-policy"], equals=fe.html_csp)  # not the relay's
         sw = fe.bundle.files["sw.js"]
 
         (webui / "bundle.js").write_bytes((webui / "bundle.js").read_bytes() + NEXT_WORKER)
@@ -437,10 +436,10 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
         new = fe.bundle_hash()
         wait_for(lambda: fe.relay.store.device_by_id(device).get("attested_bundle") == new, 15)
         assert fe.relay.devices()[0]["bundle_verified"] is True
-        assert _worker_state(page, "trusted") | {"files": None, "headers": None} == {
-            "hash": new, "key": fe.bundle.public, "files": None, "headers": None, "pin": True}
-        assert _kept(page, "app.css") == css.decode()
-        assert _kept(page, "bundle.js") == (webui / "bundle.js").read_text()
+        wait_for(lambda: _worker_state(page, "trusted") | {"files": None, "headers": None}, equals={
+            "hash": new, "key": fe.bundle.public, "files": None, "headers": None, "pin": True})
+        wait_for(lambda: _kept(page, "app.css"), equals=css.decode())
+        wait_for(lambda: _kept(page, "bundle.js"), equals=(webui / "bundle.js").read_text())
 
         # The relay still serves its own release; the phone runs the bot's, from its copy.
         import urllib.request
@@ -449,12 +448,12 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
         page.reload()
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
         expect(page.locator("#update-note")).to_be_hidden()
-        assert page.evaluate("fetch('app.css').then((r) => r.text())") == css.decode()
-        assert _worker_state(page, "trusted")["hash"] == new
+        wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=css.decode())
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=new)
         assert fe.relay.devices()[0]["bundle_verified"] is True
         # The worker runs the bundle.js it kept from its next start.
         _restart_worker(page)
-        assert page.evaluate(release) == "next"
+        wait_for(lambda: page.evaluate(release), equals="next")
         # A kept copy that does not hash to the manifest never runs: the loader
         # takes the copy that came with sw.js (the relay's, a release behind).
         page.evaluate("""async () => {
@@ -463,7 +462,7 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
             await c.put('bundle.js', new Response((await hit.text()) + '\\n// changed\\n', { headers: hit.headers }));
         }""")
         _restart_worker(page)
-        assert page.evaluate(release) is None
+        wait_for(lambda: page.evaluate(release) is None)
         assert not errors, errors
     finally:
         for c in contexts:

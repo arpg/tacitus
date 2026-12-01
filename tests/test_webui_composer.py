@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, open_thread, stub_factory,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, key_of, open_thread, stub_factory,
     wait_for,
 )
 from plain_words import JARGON  # noqa: E402
@@ -33,7 +33,7 @@ def test_the_composer_sends_on_enter_and_starts_threads(app):
     page.fill("#text", "a")
     page.press("#text", "Shift+Enter")
     page.type("#text", "b")
-    assert page.input_value("#text") == "a\nb"
+    wait_for(lambda: page.input_value("#text"), equals="a\nb")
     assert not stub.posts
     page.fill("#text", "Hello there")
     page.press("#text", "Enter")
@@ -42,7 +42,7 @@ def test_the_composer_sends_on_enter_and_starts_threads(app):
     expect(page.locator("#messages .msg:has-text('Stub reply to: Hello there')")).to_be_visible()
     own = page.locator("#messages .msg.own:has-text('Hello there')")
     expect(own.locator(".chip")).to_have_attribute("title", ":white_check_mark:")
-    assert page.input_value("#text") == ""
+    wait_for(lambda: page.input_value("#text"), equals="")
 
     page.click("#new-thread")
     page.fill("#text", "Start something")
@@ -89,14 +89,14 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
              " configurable: true });")
     page, stub, errors = app(init=share)
     open_thread(page, "Here is the figure")
-    tk = page.locator(".thread-item.active").get_attribute("data-thread")
+    tk = key_of(stub, "Here is the figure")
     expect(page.locator("#to-claude")).to_be_visible()
     expect(page.locator(".to-claude-file")).to_have_count(0)
     page.click("#to-claude")
     wait_for(lambda: stub.posts)
     assert stub.posts == [{"channel": W.MAIN, "text": "Make a Claude handoff file for this conversation.",
                            "thread_key": tk, "file": None}]
-    assert stub.post_taps == [True]          # a tap's canned text: never his typed words (owner_words)
+    wait_for(lambda: stub.post_taps, equals=[True])          # a tap's canned text: never his typed words (owner_words)
     body = "# Field plan: talk-through\n\n## For Claude: how to run this conversation\n"
     stub.files["f9"] = ("field-plan-2026-11-17.claude.md", "text/markdown", body.encode())
     stub.add(W.MAIN, "", kind="file", thread_key=tk, event="message",
@@ -106,7 +106,7 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
     expect(btn).to_have_text("Send to Claude")
     btn.click()
     wait_for(lambda: page.evaluate("window.__shared.length"))
-    assert page.evaluate("window.__shared") == [[["field-plan-2026-11-17.claude.md", body]]]
+    wait_for(lambda: page.evaluate("window.__shared"), equals=[[["field-plan-2026-11-17.claude.md", body]]])
     page.click("#new-thread")
     expect(page.locator("#to-claude")).to_be_hidden()
     assert not errors, errors
@@ -148,29 +148,28 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     import webui_stub_server as W
     page, stub, errors = app()
     open_thread(page, "Draft a reply")
-    reply_key = page.locator(".thread-item.active").get_attribute("data-thread")
+    reply_key = key_of(stub, "Draft a reply")
     page.fill("#text", "half a reply")
     expect(page.locator(".thread-item.active .t-draft")).to_have_text("Draft")
     go(page, "Here is the figure")
-    figure_key = page.locator(".thread-item.active").get_attribute("data-thread")
-    assert page.input_value("#text") == ""
+    figure_key = key_of(stub, "Here is the figure")
+    wait_for(lambda: page.input_value("#text"), equals="")
     expect(page.locator(".thread-item:has-text('Draft a reply') .t-draft")).to_be_visible()
     page.fill("#text", "about the figure")
     page.click("#new-thread")
     expect(page.locator("#thread-title")).to_have_text("New conversation")
-    assert page.input_value("#text") == ""
+    wait_for(lambda: page.input_value("#text"), equals="")
     page.fill("#text", "a new one")
     page.click(f"a.chan[href='#/{quote(W.SCHED, safe='')}']")
     expect(page.locator(".chan.active .c-name")).to_have_text("Scheduling")
-    assert page.input_value("#text") == ""
+    wait_for(lambda: page.input_value("#text"), equals="")
     page.click(f"a.chan[href='#/{quote(W.MAIN, safe='')}']")
     expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
-    assert page.input_value("#text") == "a new one"  # the place with no conversation open starts a new one
+    wait_for(lambda: page.input_value("#text"), equals="a new one")  # the place with no conversation open starts a new one
     go(page, "Draft a reply")
-    assert page.input_value("#text") == "half a reply"
-    kept = _drafts(page)
-    assert (kept[f"{W.MAIN}\n{reply_key}"]["text"], kept[f"{W.MAIN}\n{figure_key}"]["text"], kept[f"{W.MAIN}\n+"]["text"]) == \
-        ("half a reply", "about the figure", "a new one")
+    wait_for(lambda: page.input_value("#text"), equals="half a reply")
+    wait_for(lambda: ((kept := _drafts(page))[f"{W.MAIN}\n{reply_key}"]["text"], kept[f"{W.MAIN}\n{figure_key}"]["text"],
+                      kept[f"{W.MAIN}\n+"]["text"]), equals=("half a reply", "about the figure", "a new one"))
     # A reload keeps the words, and the mark.
     page.reload()
     page.wait_for_selector(".thread-item")
@@ -185,8 +184,8 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     assert stub.posts[-1]["text"] == "half a reply" and stub.posts[-1]["thread_key"] == reply_key
     expect(page.locator("#text")).to_have_value("")
     expect(page.locator(".thread-item:has-text('Draft a reply') .t-draft")).to_have_count(0)
-    assert f"{W.MAIN}\n{reply_key}" not in _drafts(page)
-    assert _drafts(page)[f"{W.MAIN}\n{figure_key}"]["text"] == "about the figure"
+    wait_for(lambda: f"{W.MAIN}\n{reply_key}" not in _drafts(page))
+    wait_for(lambda: _drafts(page)[f"{W.MAIN}\n{figure_key}"]["text"], equals="about the figure")
     # A new conversation's send clears the new conversation's draft; what it opens has none.
     page.click("#new-thread")
     expect(page.locator("#text")).to_have_value("a new one")
@@ -195,7 +194,7 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     new_key = next(m for m in stub.messages if m["text"] == "a new one")["thread_key"]
     expect(page).to_have_url(re.compile(re.escape(new_key) + "$"))
     expect(page.locator("#text")).to_have_value("")
-    assert f"{W.MAIN}\n+" not in _drafts(page) and f"{W.MAIN}\n{new_key}" not in _drafts(page)
+    wait_for(lambda: f"{W.MAIN}\n+" not in _drafts(page) and f"{W.MAIN}\n{new_key}" not in _drafts(page))
     assert not errors, errors
 
 
@@ -208,7 +207,7 @@ def test_words_typed_before_the_route_runs_go_to_the_conversation_clicked(app):
     import webui_stub_server as W
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
-    key = page.locator(".thread-item:has-text('Draft a reply')").get_attribute("data-thread")
+    key = key_of(stub, "Draft a reply")
     # The click and the typing in one task, ahead of the route.
     type_after_click = """([sel, words]) => {
         document.querySelector(sel).click();
@@ -221,12 +220,12 @@ def test_words_typed_before_the_route_runs_go_to_the_conversation_clicked(app):
     wait_for(lambda: stub.posts)
     assert (stub.posts[-1]["text"], stub.posts[-1]["thread_key"]) == ("typed at once", key)
     expect(page.locator("#text")).to_have_value("")
-    assert _drafts(page) == {}
+    wait_for(lambda: _drafts(page), equals={})
     # Back to the list, typing at once: the words are the channel's new conversation's.
     page.evaluate(type_after_click, ["#back", "a new one"])
     expect(page.locator("body")).to_have_attribute("data-view", "threads")
     expect(page.locator("#text")).to_have_value("a new one")
-    assert {k: d["text"] for k, d in _drafts(page).items()} == {f"{W.MAIN}\n+": "a new one"}
+    wait_for(lambda: {k: d["text"] for k, d in _drafts(page).items()}, equals={f"{W.MAIN}\n+": "a new one"})
     assert not errors, errors
 
 
@@ -237,12 +236,12 @@ def test_a_chosen_file_waits_for_send_and_goes_with_the_words(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     open_thread(page, "Here is the figure")
-    tk = page.locator(".thread-item.active").get_attribute("data-thread")
+    tk = key_of(stub, "Here is the figure")
     page.fill("#text", "Both of these")
     page.set_input_files("#file", [str(WEBUI / "icon-512.png"), str(WEBUI / "favicon.svg"), str(WEBUI / "icon-192.png")])
     expect(page.locator("#pending .pend .file-name")).to_have_text(["icon-512.png", "favicon.svg", "icon-192.png"])
     page.wait_for_timeout(300)
-    assert not stub.uploads and not stub.posts
+    wait_for(lambda: not stub.uploads and not stub.posts)
     page.click("#pending button[aria-label='Remove favicon.svg']")
     expect(page.locator("#pending .pend .file-name")).to_have_text(["icon-512.png", "icon-192.png"])
     expect(page.locator("#pending button[aria-label='Remove icon-192.png']")).to_be_focused()
@@ -252,7 +251,7 @@ def test_a_chosen_file_waits_for_send_and_goes_with_the_words(app):
     expect(page.locator("#pending")).to_be_hidden()
     go(page, "Here is the figure")
     expect(page.locator("#pending .pend .file-name")).to_have_text(["icon-512.png", "icon-192.png"])
-    assert page.input_value("#text") == "Both of these"
+    wait_for(lambda: page.input_value("#text"), equals="Both of these")
     page.click("#send")
     wait_for(lambda: stub.uploads)
     up = stub.uploads[0]
@@ -278,7 +277,7 @@ def test_a_dropped_or_pasted_file_waits_in_the_composer(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     open_thread(page, "Here is the figure")
-    tk = page.locator(".thread-item.active").get_attribute("data-thread")
+    tk = key_of(stub, "Here is the figure")
     drop = """([sel, name, size]) => {
       const dt = new DataTransfer();
       dt.items.add(new File([new Uint8Array(size || 5)], name, { type: 'text/plain' }));
@@ -286,9 +285,9 @@ def test_a_dropped_or_pasted_file_waits_in_the_composer(app):
       document.querySelector(sel).dispatchEvent(ev);
       return ev.defaultPrevented;
     }"""
-    assert page.evaluate(drop, ["#messages", "notes.txt", 0]) is True
+    assert page.evaluate(drop, ["#messages", "notes.txt", 0]) is True  # settled: the drop answers as it is dispatched
     expect(page.locator("#pending .pend .file-name")).to_have_text(["notes.txt"])
-    assert page.evaluate(drop, ["#thread-list", "missed.txt", 0]) is True  # prevented: the page stays
+    assert page.evaluate(drop, ["#thread-list", "missed.txt", 0]) is True  # settled: the drop answers as it is dispatched; prevented, the page stays
     expect(page.locator("#pending .pend")).to_have_count(1)
     page.fill("#text", "words")
     pasted = page.evaluate("""() => {
@@ -297,10 +296,10 @@ def test_a_dropped_or_pasted_file_waits_in_the_composer(app):
       const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
       document.querySelector('#text').dispatchEvent(ev);
       return ev.defaultPrevented;
-    }""")
+    }""")  # settled: the paste answers as it is dispatched
     assert pasted is True
     expect(page.locator("#pending .pend .file-name")).to_have_text(["notes.txt", "image.png"])
-    assert page.input_value("#text") == "words"
+    wait_for(lambda: page.input_value("#text"), equals="words")
     page.fill("#text", "")
     # Away from home a request carries at most 10 MB: the send waits, with a plain note.
     page.evaluate("T = { ...DIRECT, relay: true }")
@@ -327,7 +326,7 @@ def test_an_edit_puts_the_draft_and_its_files_aside(app):
     import webui_stub_server as W
     page, stub, errors = app()
     open_thread(page, "Here is the figure")
-    tk = page.locator(".thread-item.active").get_attribute("data-thread")
+    tk = key_of(stub, "Here is the figure")
     page.fill("#text", "Sent first")
     page.press("#text", "Enter")
     m, msg = echoed(page, stub, "Sent first")  # the stub's reply scrolls the thread, which closes a strip
@@ -344,11 +343,11 @@ def test_an_edit_puts_the_draft_and_its_files_aside(app):
       document.querySelector('#messages').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     }""")
     expect(page.locator("#composer-note")).to_have_text("Finish the edit first, then attach.")
-    assert _drafts(page)[f"{W.MAIN}\n{tk}"] == {"text": "the draft", "files": ["favicon.svg"],
-                                             "at": _drafts(page)[f"{W.MAIN}\n{tk}"]["at"]}
+    wait_for(lambda: (d := _drafts(page)[f"{W.MAIN}\n{tk}"]) and sorted(d) == ["at", "files", "text"]
+             and (d["text"], d["files"]) == ("the draft", ["favicon.svg"]))
     page.click("#edit-cancel")
     expect(page.locator("#pending .pend .file-name")).to_have_text(["favicon.svg"])
-    assert page.input_value("#text") == "the draft"
+    wait_for(lambda: page.input_value("#text"), equals="the draft")
     assert not stub.uploads
     assert not errors, errors
 
@@ -359,8 +358,8 @@ def test_a_phone_keeps_44px_targets_with_files_waiting(app):
     open_thread(page, "Here is the figure")
     page.set_input_files("#file", [str(WEBUI / "icon-512.png"), str(WEBUI / "favicon.svg")])
     expect(page.locator("#pending .pend")).to_have_count(2)
-    assert page.evaluate(SMALL_TARGETS) == []
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -391,7 +390,7 @@ def test_the_phone_layout_shows_one_pane(app):
     page.click("#menu")
     expect(page.locator("#channels")).to_be_in_viewport()
     expect(page.locator("#nav-edge")).to_be_hidden()  # a drawer has no edge to drag
-    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    wait_for(lambda: page.evaluate("document.documentElement.scrollWidth") <= 390)
     assert not errors, errors
 
 
@@ -412,7 +411,7 @@ def test_the_digest_channel_shows_no_composer_and_says_why(app, size):
     note = page.locator("#composer-off")
     expect(note).to_be_visible()
     expect(note).to_have_text("Tacitus posts your mail digests here; it does not read replies.")
-    assert not JARGON.search(note.inner_text())
+    wait_for(lambda: not JARGON.search(note.inner_text()))
     page.evaluate("location.hash = '#/stream%3A9'")
     expect(page.locator("#new-thread")).to_be_visible()
     open_thread(page, "Weekly plan")

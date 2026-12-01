@@ -67,7 +67,7 @@ def test_search_groups_the_hits_and_opens_a_conversation_at_its_hit(app):
     hit = page.locator("#messages .msg.hit")
     expect(hit).to_have_count(1)
     expect(hit.locator("mark").first).to_have_text(re.compile("budget|trip", re.I))
-    assert page.evaluate("$('search').hidden") is False  # the hits stay beside the conversation
+    wait_for(lambda: page.evaluate("$('search').hidden") is False)  # the hits stay beside the conversation
     page.press("#search-q", "Escape")
     expect(page.locator("#search")).to_be_hidden()
     expect(page.locator("#thread-list .thread-item").first).to_be_visible()
@@ -91,7 +91,7 @@ def test_search_on_a_phone_is_one_pane_with_back(app):
     page, stub, errors = app(**PHONE)
     page.wait_for_selector(".thread-item")
     page.click("#menu")
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.click("#search-open")
     expect(page.locator("body")).not_to_have_class(re.compile("drawer"))
     page.fill("#search-q", "budget")
@@ -101,7 +101,7 @@ def test_search_on_a_phone_is_one_pane_with_back(app):
     expect(page.locator("#messages .msg.hit")).to_have_count(1)
     page.click("#back")
     expect(page.locator(".s-group").first).to_be_visible()  # Back returns to the hits
-    assert page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     page.click("#search-close")
     expect(page.locator("#search")).to_be_hidden()
     expect(page.locator(".thread-item").first).to_be_visible()
@@ -134,13 +134,13 @@ def test_reactions_toggle_the_owner_s_own_beside_the_bot_s_marks(app):
     eyes.click()
     expect(eyes).not_to_have_class(re.compile(r"\bmine\b"))
     expect(eyes.locator(".n")).to_have_text("1")
-    assert [a["emoji"] for a in stub.owner_actions if a.get("verb") == "react"] == ["eyes", "eyes"]
+    wait_for(lambda: [a["emoji"] for a in stub.owner_actions if a.get("verb") == "react"], equals=["eyes", "eyes"])
     # A reaction outside the owner's five (the bot's hourglass) is a plain chip.
     bot = next(m for m in stub.messages if m["text"].startswith("Draft created"))
     stub.change(bot, "reaction", reactions=["hourglass_flowing_sand"], updated_at=bot["updated_at"])
     chip = page.locator(f"#messages .msg[data-id='{bot['id']}'] .chip")
     expect(chip).to_have_attribute("title", ":hourglass_flowing_sand:")
-    assert chip.evaluate("(el) => el.tagName") == "SPAN"
+    wait_for(lambda: chip.evaluate("(el) => el.tagName"), equals="SPAN")
     assert not errors, errors
 
 
@@ -150,16 +150,16 @@ def test_a_long_press_on_a_phone_opens_the_strip(app):
     open_thread(page, "Draft a reply")
     bot = next(m for m in stub.messages if m["text"].startswith("Draft created"))
     hash_before = page.evaluate("location.hash")
-    assert page.evaluate(LONG_PRESS, f"#messages .msg[data-id='{bot['id']}'] .text li") == hash_before
+    page.evaluate(LONG_PRESS, f"#messages .msg[data-id='{bot['id']}'] .text li")
+    expect(page).to_have_url(re.compile(re.escape(hash_before) + "$"))  # the press opened nothing
     strip = page.locator("#msg-strip")
     expect(strip).to_be_visible()
     expect(page.locator(".msg-act").first).to_be_hidden()  # a finger has no hover
-    assert page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0]
-    box = strip.bounding_box()
-    assert box["x"] >= 8 and box["x"] + box["width"] <= 390 - 8
+    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
+    wait_for(lambda: (box := strip.bounding_box())["x"] >= 8 and box["x"] + box["width"] <= 390 - 8)
     page.locator("#messages .msg").first.click(position={"x": 5, "y": 5})  # a tap elsewhere closes it
     expect(strip).to_have_count(0)
-    assert page.evaluate("getComputedStyle(document.querySelector('.msg')).userSelect") == "none"
+    wait_for(lambda: page.evaluate("getComputedStyle(document.querySelector('.msg')).userSelect"), equals="none")
     assert not errors, errors
 
 
@@ -177,8 +177,8 @@ def test_the_owner_edits_and_deletes_their_own_message_in_its_first_15_minutes(a
     page.click("#msg-strip button:has-text('Edit')")
     expect(page.locator("#editing")).to_be_visible()
     expect(page.locator("#editing")).to_contain_text("Editing your message")
-    assert page.input_value("#text") == "Plese send the figure"
-    assert page.evaluate("$('attach').disabled") is True
+    wait_for(lambda: page.input_value("#text"), equals="Plese send the figure")
+    wait_for(lambda: page.evaluate("$('attach').disabled") is True)
     expect(msg).to_have_class(re.compile(r"\bediting\b"))
     # A mark the bot puts on the message while the owner edits it draws the message again: the ring stays.
     stub.change(m, "reaction", reactions=["eyes"], updated_at=m["updated_at"])
@@ -192,15 +192,15 @@ def test_the_owner_edits_and_deletes_their_own_message_in_its_first_15_minutes(a
     expect(msg.locator(".text")).to_have_text("Please send the figure")
     expect(msg.locator(".edited")).to_be_visible()
     expect(page.locator("#editing")).to_be_hidden()
-    assert page.input_value("#text") == "half typed"
-    assert len([p for p in stub.posts if p["thread_key"] == m["thread_key"]]) == 1  # an edit posts nothing new
+    wait_for(lambda: page.input_value("#text"), equals="half typed")
+    wait_for(lambda: len([p for p in stub.posts if p["thread_key"] == m["thread_key"]]), equals=1)  # an edit posts nothing new
     # Cancel puts back what was typed; Escape in the field does the same.
     msg.hover()
     msg.locator(".msg-act").click()
     page.click("#msg-strip button:has-text('Edit')")
     page.click("#edit-cancel")
     expect(page.locator("#editing")).to_be_hidden()
-    assert page.input_value("#text") == "half typed"
+    wait_for(lambda: page.input_value("#text"), equals="half typed")
     # The bot refuses an edit past the window, and the composer says why.
     msg.hover()
     msg.locator(".msg-act").click()
@@ -222,7 +222,7 @@ def test_the_owner_edits_and_deletes_their_own_message_in_its_first_15_minutes(a
     expect(msg.locator(".text")).to_have_text("You removed this message")
     assert asked == ["Delete this message? This cannot be undone."]
     expect(msg.locator(".msg-act, .chip")).to_have_count(0)
-    assert [a["verb"] for a in stub.owner_actions if a.get("verb") in ("edit", "remove")] == ["edit", "edit", "remove"]
+    wait_for(lambda: [a["verb"] for a in stub.owner_actions if a.get("verb") in ("edit", "remove")], equals=["edit", "edit", "remove"])
     assert errors == ["Failed to load resource: the server responded with a status of 409 (Conflict)"]  # the late edit
 
 
@@ -240,9 +240,9 @@ def test_a_code_block_carries_its_own_copy_button(app):
     expect(msg.locator(".code-copy")).to_have_text("Copy")
     msg.locator(".code-copy").click()
     expect(page.locator("#toast")).to_have_text("Copied.")
-    assert page.evaluate("() => navigator.clipboard.readText()") == "first line\nsecond line"
+    wait_for(lambda: page.evaluate("() => navigator.clipboard.readText()"), equals="first line\nsecond line")
     msg.hover()
     msg.locator(".msg-act").click()
     page.click("#msg-strip button:has-text('Copy')")
-    assert page.evaluate("() => navigator.clipboard.readText()") == "Run this:\n\nfirst line\nsecond line"
+    wait_for(lambda: page.evaluate("() => navigator.clipboard.readText()"), equals="Run this:\n\nfirst line\nsecond line")
     assert not errors

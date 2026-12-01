@@ -118,8 +118,8 @@ home_screen.Home over those sources on a stand-in front end: Home itself
 /api/home/item (home_items.item, or `items[ref]` where a test set one;
 recorded in `item_gets`, after `item_delay` seconds), POST /api/home/act
 (Acts.act; `act_answers[choice]` where a test set one; each body in
-`acts`; the answer `act_delay` seconds after the work, so a `home` event
-can come first), POST /api/home/undo (`undos`) and POST /api/home/deeper
+`acts`; while a test holds `act_gate` cleared the answer waits after the
+work, so a `home` event comes first), POST /api/home/undo (`undos`) and POST /api/home/deeper
 (`deeper_posts`). The ledger's command lines it would run are recorded in
 `ledger_runs`, never run; a draft posts a status line in Action requests,
 a conversation is the stub's own post. A work case (`letters`, the made-up
@@ -201,13 +201,21 @@ manifest at /chat/manifest.sig.json, and a relay pairing carries its
 hash; `files_served` maps a file's name to the bytes served in its place,
 as a server that changed it would.
 
+`slow` holds answers back on purpose ("GET /settings/details": seconds,
+or a list of them, one per request in order). With WEBUI_STRESS set
+(stress_spec, tests/webui_stress.py) every request, answer and event
+waits a seeded random time, as on a slow phone network.
+
     python3 tests/webui_stub_server.py [--port 8471] [--tick 5] [--pair-token T] [--sign]
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import itertools
 import json
+import os
+import random
 import re
 import threading
 import time
@@ -221,6 +229,29 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 WEBUI = Path(__file__).resolve().parent.parent / "botcore" / "botcore" / "chat" / "webui"
+
+
+def stress_spec(value: str | None = None) -> dict | None:
+    """The browser tests' stress mode (CONTRIBUTING.md, Browser tests), read
+    from WEBUI_STRESS: "<ms>[:<cpu>[:<seed>]]", or "1" for 250, 4 and 1.
+    Each stub waits a seeded random 0 to <ms> milliseconds before it handles
+    a request, before it answers one and before each event it sends, so
+    answers and events land late and out of order as on a slow phone
+    network; tests/webui_browser.py runs each page's CPU <cpu> times slower.
+    None when the mode is off (unset, empty or "0")."""
+    value = os.environ.get("WEBUI_STRESS", "") if value is None else value
+    if value.strip() in ("", "0"):
+        return None
+    parts = (value.strip().split(":") + ["", "", ""])[:3]
+    if value.strip() == "1":
+        parts = ["", "", ""]
+    try:
+        return {"ms": float(parts[0] or 250), "cpu": float(parts[1] or 4), "seed": int(parts[2] or 1)}
+    except ValueError:
+        raise SystemExit(f"WEBUI_STRESS={value!r}: give <ms>[:<cpu>[:<seed>]], for example 250:4:7")
+
+
+_STUBS = itertools.count()  # each stub's own random stream under one seed
 
 
 def details_at(text: str) -> int | None:
@@ -374,6 +405,12 @@ class Stub:
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None):
         self.cond = threading.Condition()
+        self.stress = stress_spec()
+        self.rng = random.Random(f"{self.stress['seed']}:{next(_STUBS)}") if self.stress else None
+        # Answers held back on purpose: "METHOD /api-path-prefix" -> the seconds an answer waits once the
+        # stub has done what the request asked (its record, its event), as a slow network delivers it; a
+        # list holds one wait per request, in order (then none).
+        self.slow: dict[str, float | list] = {}
         self.status = status
         self.home = home
         # One list (WebFrontend.one_list): Action requests and its count
@@ -392,7 +429,8 @@ class Stub:
         self.item_delay = 0.0
         self.acts: list[dict] = []
         self.act_answers: dict[str, dict] = {}
-        self.act_delay = 0.0
+        self.act_gate = threading.Event()  # cleared, an answer to a Home choice waits until a test sets it again
+        self.act_gate.set()
         self.undos: list[dict] = []
         self.ledger_runs: list[tuple] = []
         self.deeper_posts: list[str] = []
@@ -901,7 +939,7 @@ class Stub:
         else:
             out, after = self.real.act(body.get("ref", ""), body.get("choice", ""), body.get("arg", ""),
                                        body.get("version", ""))
-        time.sleep(self.act_delay)
+        self.act_gate.wait(30)
         return out, after
 
     def emit_item(self, ref: str) -> None:
@@ -1107,6 +1145,19 @@ class Stub:
             self.generation += 1
             self.refuse_streams = refuse
             self.cond.notify_all()
+
+    def held(self, method: str, api_path: str) -> float:
+        """How long the answer to this request waits (`slow`)."""
+        with self.cond:
+            for key, wait in self.slow.items():
+                if f"{method} {api_path}".startswith(key):
+                    return (wait.pop(0) if wait else 0) if isinstance(wait, list) else wait
+        return 0
+
+    def lag(self) -> None:
+        """In the stress mode, a random wait of 0 to its milliseconds."""
+        if self.stress:
+            time.sleep(self.rng.uniform(0, self.stress["ms"]) / 1000)
 
     def close(self) -> None:
         for mod, name, was in getattr(self, "_put_back", []):
@@ -1330,7 +1381,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args) -> None:
         pass
 
+    def parse_request(self) -> bool:
+        ok = super().parse_request()
+        self.stub.lag()  # the request on its way, in the stress mode
+        return ok
+
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+        self.stub.lag()  # and the answer on its way back
+        time.sleep(self.stub.held(self.command, urlsplit(self.path).path.removeprefix(BASE + "/api")))
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -1811,6 +1869,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not todo:
                     self.wfile.write(b": ping\n\n")
                 for seq, typ, data in todo:
+                    s.lag()
                     self.wfile.write(f"id: {seq}\nevent: {typ}\ndata: {json.dumps(data)}\n\n".encode())
                     sent = seq
                 self.wfile.flush()
@@ -1818,13 +1877,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        # A page that went before its answer (a test's end, a reload) needs no
+        # traceback: a handler thread still writing one to stderr as the test
+        # process exits stops the interpreter with a fatal error.
+        import sys
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            super().handle_error(request, client_address)
+
+
 def serve(port: int = 0, **kw) -> tuple[ThreadingHTTPServer, Stub]:
     """Start a stub on 127.0.0.1 in a daemon thread; (server, stub). The
     caller stops it with `stop(server, stub)`."""
     stub = Stub(**kw)
     handler = type("StubHandler", (Handler,), {"stub": stub})
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", port), handler)
     # stop() waits for the loop to see its shutdown, which it checks once per
     # poll: 50 ms, not the default half second, at the end of every test.
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()

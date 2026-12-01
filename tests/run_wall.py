@@ -320,10 +320,10 @@ def live_report(findings: list) -> str:
     return "\n".join(lines) + "\n"
 
 
-def check_file(path: Path, env: dict | None = None) -> tuple:
+def check_file(path: Path, env: dict | None = None, keep: bool = True) -> tuple:
     """(ok, label, output) for one test file, run with a temporary
     directory of its own (file_env): removed when the file passes, kept
-    for a look when it fails."""
+    for a look when it fails (unless not `keep`)."""
     # A literal prefix, so _tmp_retention removes a kept one after a day,
     # and never while this wall runs (mark_in_use).
     tmp = tempfile.mkdtemp(prefix="wall-file-")
@@ -337,7 +337,7 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
         what = (f"ran {len(tools)} host tool(s) a test must stub: {first.get('path')}" if tools else
                 f"opened {len(found)} live path(s): {first.get('path')} via {_via(first)}")
         ok, label, out = False, what if ok else f"{label}; {what}", out + live_report(found)
-    if ok:
+    if ok or not keep:
         shutil.rmtree(tmp, ignore_errors=True)
     return ok, label, out
 
