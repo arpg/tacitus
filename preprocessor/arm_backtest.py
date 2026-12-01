@@ -45,11 +45,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claude_cli as _claude_cli  # noqa: E402
+import owner_trust as _owner_trust  # noqa: E402
 import ghost_backtest as _gb  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", "/home/ea-bot"))
+EA_BOT_HOME = _owner_trust.resident_home("ea-bot")
 EA_BOT_TREE = EA_BOT_HOME / "ea-system"
 CLAUDE_BIN = str(EA_BOT_HOME / ".local" / "bin" / "claude")
 SCHED_HEADER = "# Scheduling Assistant"

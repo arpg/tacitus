@@ -79,6 +79,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).parent))
+import owner_trust as _owner_trust  # noqa: E402
 import remote_llm as _rl  # noqa: E402
 import user_tz as _user_tz_mod  # noqa: E402
 
@@ -90,7 +91,7 @@ VOICE_GUIDE = REPO / "docs" / "ea" / "drafting-voice.md"
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 EA_BOT_USER = "ea-bot"
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", f"/home/{EA_BOT_USER}"))
+EA_BOT_HOME = _owner_trust.resident_home(EA_BOT_USER)
 TOOL_DIR = EA_BOT_HOME / "ea-system" / "preprocessor"
 # The user's zone (user_tz.py: the profile, the scheduling preferences,
 # then the system's zone); a profile's own `timezone` wins in _user_tz.

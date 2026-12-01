@@ -284,6 +284,15 @@ def no_connector_env(args) -> dict[str, str]:
     return dict(NO_CONNECTORS_ENV) if "--strict-mcp-config" in list(args or ()) else {}
 
 
+def login_env() -> dict[str, str]:
+    """The Claude login the bot hands each ea-bot run (its passthrough of
+    CLAUDE_CODE_OAUTH_TOKEN), for the sudo env builders that start ea-bot's
+    claude with a clean environment. {} when this process has none: ea-bot
+    then signs in from its own settings, as before."""
+    tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
+    return {"CLAUDE_CODE_OAUTH_TOKEN": tok} if tok else {}
+
+
 def _dist_name(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 

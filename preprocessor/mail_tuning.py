@@ -400,7 +400,8 @@ def run_claude(prompt: str, model: str, timeout: float = CLAUDE_TIMEOUT_S) -> st
             "--strict-mcp-config", "--no-session-persistence", "--tools", ""]
     cmd = (["sudo", "-n", "-u", "ea-bot", "env", f"HOME={home}", f"EA_DIR={mail_privacy.EA_DIR}",
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
-           + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()] + [claude_bin]
+           + [f"{k}={v}" for k, v in {**claude_cli.no_connector_env(args), **claude_cli.login_env()}.items()]
+           + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     t0 = time.monotonic()
     try:

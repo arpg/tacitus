@@ -85,7 +85,7 @@ import claude_cli  # noqa: E402
 import privacy_rules  # noqa: E402
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", "/home/ea-bot"))
+EA_BOT_HOME = _owner_trust.resident_home("ea-bot")
 REPO = Path(__file__).resolve().parent.parent
 
 STATE_FILE = "mail-state.json"
@@ -2564,7 +2564,8 @@ def _run_claude(prompt: str, model: str, tools: str, *,
     # lane permission mode, so a tool outside `tools` is refused.
     cmd = (["sudo", "-n", "-u", "ea-bot", "env", f"HOME={EA_BOT_HOME}", f"EA_DIR={EA_DIR}",
             f"PATH={os.environ.get('PATH', '/usr/bin:/bin')}"]
-           + [f"{k}={v}" for k, v in claude_cli.no_connector_env(args).items()] + [claude_bin]
+           + [f"{k}={v}" for k, v in {**claude_cli.no_connector_env(args), **claude_cli.login_env()}.items()]
+           + [claude_bin]
            + claude_cli.apply(args, claude_bin=claude_bin, as_ea_bot=True))
     started = time.time()
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,

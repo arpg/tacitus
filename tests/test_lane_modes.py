@@ -456,6 +456,23 @@ def test_the_cron_skills_use_absolute_paths():
     for name in ("morning-briefing.md", "afternoon-catchup.md", "weekly-audit.md"):
         assert "`python3 preprocessor/" not in (ROOT / "skills" / name).read_text(), name
 
+def test_the_judge_and_tuning_runs_carry_the_bots_claude_login(monkeypatch):
+    """ea-bot's claude signs in with the token the bot holds, as every chat
+    run gets it; a clean sudo env without it answers "Not logged in"."""
+    import mail_privacy
+    import mail_tuning
+    monkeypatch.setattr(mail_privacy, "_claude_bin", lambda: "/x/claude")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok-test")
+    for module, call in ((mail_privacy, lambda: mail_privacy._run_claude("p", "haiku", "")),
+                         (mail_tuning, lambda: mail_tuning.run_claude("p", "haiku"))):
+        seen = _capture(monkeypatch, module)
+        call()
+        cmd = seen["cmd"]
+        assert "CLAUDE_CODE_OAUTH_TOKEN=tok-test" in cmd[:cmd.index("/x/claude")], module
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    assert claude_cli.login_env() == {}
+
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
