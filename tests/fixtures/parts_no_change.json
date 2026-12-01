@@ -1095,7 +1095,7 @@
    {
     "_conv": "conv-x1",
     "_lid": "response-x1",
-    "detail": "From Alex \u00b7 Waiting 18 days",
+    "detail": "From Alex · Waiting 8 days",
     "due": null,
     "fire": false,
     "id": "reply:response-x1",
@@ -1108,7 +1108,7 @@
    {
     "_conv": "conv-s1",
     "_lid": "response-s1",
-    "detail": "From Sam \u00b7 Waiting 16 days",
+    "detail": "From Sam · Waiting 6 days",
     "due": null,
     "fire": false,
     "id": "reply:response-s1",
@@ -1177,7 +1177,7 @@
   ],
   "replies": [
    {
-    "age_days": 18,
+    "age_days": 8,
     "ask": "",
     "conversation_id": "conv-x1",
     "description": "Needs response: Data form",
@@ -1201,7 +1201,7 @@
     "type": "response_needed"
    },
    {
-    "age_days": 16,
+    "age_days": 6,
     "ask": "",
     "conversation_id": "conv-s1",
     "description": "Needs response: Seminar date",
@@ -1263,7 +1263,7 @@
    "deeper": {
     "state": "none",
     "steps": [],
-    "text": "Now\n- Travel approval was due Wed, Nov 25, 5 days ago.\n\nWhat was asked\n- Form: Travel approval.\n- You have not answered yet.\n\nThe forms\n- Travel approval: was due Wed, Nov 25, not answered yet, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The answers.\n- How to send 1 form."
+    "text": "Now\n- Next due Wed, Nov 25, in 5 days: Travel approval.\n\nWhat was asked\n- Form: Travel approval.\n- You have not answered yet.\n\nThe forms\n- Travel approval: due Wed, Nov 25, not answered yet, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The answers.\n- How to send 1 form."
    },
    "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer in Action requests.",
    "kept": "",
@@ -1307,7 +1307,7 @@
    "deeper": {
     "state": "none",
     "steps": [],
-    "text": "Now\n- Next due today: Report.\n\nWhat was asked\n- Review: Manuscript 1234.\n- They asked you directly.\n- You said yes on Fri, Nov 20.\n\nThe reports\n- Report: due Mon, Nov 30, to do, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The report.\n- How to send 1 report."
+    "text": "Now\n- Next due Mon, Nov 30, in 10 days: Report.\n\nWhat was asked\n- Review: Manuscript 1234.\n- They asked you directly.\n- You said yes on Fri, Nov 20.\n\nThe reports\n- Report: due Mon, Nov 30, to do, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The report.\n- How to send 1 report."
    },
    "detail": "report due Mon Nov 30.",
    "kept": "",
@@ -1448,7 +1448,7 @@
     "due": "",
     "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
     "standing": [
-     "It has waited 16 days for your reply."
+     "It has waited 6 days for your reply."
     ],
     "what": "A reply you owe Sam."
    },
@@ -1498,7 +1498,7 @@
    "deeper": {
     "state": "none"
    },
-   "detail": "From Sam \u00b7 Waiting 16 days",
+   "detail": "From Sam · Waiting 6 days",
    "kept": "",
    "kind": "reply",
    "label": "Reply owed",
@@ -1513,7 +1513,7 @@
     "due": "",
     "next": "Draft a short reply for you to check. Nothing goes out without your Send.",
     "standing": [
-     "It has waited 18 days for your reply."
+     "It has waited 8 days for your reply."
     ],
     "what": "A reply you owe Alex."
    },
@@ -1563,7 +1563,7 @@
    "deeper": {
     "state": "none"
    },
-   "detail": "From Alex \u00b7 Waiting 18 days",
+   "detail": "From Alex · Waiting 8 days",
    "kept": "",
    "kind": "reply",
    "label": "Reply owed",
@@ -2156,7 +2156,7 @@
    true
   ]
  },
- "reply_queue": "{\"owed\": 2, \"count\": 2, \"entries\": [{\"id\": \"response-x1\", \"description\": \"Needs response: Data form\", \"type\": \"response_needed\", \"conversation_id\": \"conv-x1\", \"message_id\": \"m-response-x1\", \"from\": \"alex@example.org\", \"from_name\": \"Alex\", \"since\": \"2026-11-12T15:00:00Z\", \"age_days\": 18, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}, {\"id\": \"response-s1\", \"description\": \"Needs response: Seminar date\", \"type\": \"response_needed\", \"conversation_id\": \"conv-s1\", \"message_id\": \"m-response-s1\", \"from\": \"sam@example.org\", \"from_name\": \"Sam\", \"since\": \"2026-11-14T15:00:00Z\", \"age_days\": 16, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}]}\n",
+ "reply_queue": "{\"owed\": 2, \"count\": 2, \"entries\": [{\"id\": \"response-x1\", \"description\": \"Needs response: Data form\", \"type\": \"response_needed\", \"conversation_id\": \"conv-x1\", \"message_id\": \"m-response-x1\", \"from\": \"alex@example.org\", \"from_name\": \"Alex\", \"since\": \"2026-11-12T15:00:00Z\", \"age_days\": 8, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}, {\"id\": \"response-s1\", \"description\": \"Needs response: Seminar date\", \"type\": \"response_needed\", \"conversation_id\": \"conv-s1\", \"message_id\": \"m-response-s1\", \"from\": \"sam@example.org\", \"from_name\": \"Sam\", \"since\": \"2026-11-14T15:00:00Z\", \"age_days\": 6, \"rung\": \"ask\", \"subject\": \"\", \"ask\": \"\", \"state\": \"\", \"scheduling\": \"none\", \"people\": [], \"thread\": [], \"notes\": \"\", \"last_action\": \"\", \"has_draft\": null, \"queued\": {}, \"kept\": false, \"total\": 2}]}\n",
  "review_items": {
   "deadline-d1": {
    "line": "deadline-d1",

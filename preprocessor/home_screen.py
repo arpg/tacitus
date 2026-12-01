@@ -2662,7 +2662,8 @@ def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
     except ModuleNotFoundError:
         from preprocessor import ledger
     rows = ledger.with_owner_decisions(ledger.get_open_entries())
-    replies = ledger.reply_backlog(rows, draft_convs=None, zone=zone, cap=ledger.REPLY_BACKLOG_CAP,
+    replies = ledger.reply_backlog(rows, datetime.fromtimestamp(now, zone).date(), draft_convs=None, zone=zone,
+                                   cap=ledger.REPLY_BACKLOG_CAP,
                                    min_days=ledger.reply_ladder()["draft"])
     by_id = {r.get("id"): r for r in rows if r.get("id")}
     cutoff = datetime.fromtimestamp(now - 2 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
