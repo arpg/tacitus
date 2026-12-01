@@ -166,12 +166,53 @@ RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-sh
              "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh"}
 
 
-def test_the_scripts_that_set_path_afresh_are_the_reviewed_ones():
+def _resetting(root) -> set:
+    """The repository's scripts at `root` that set PATH afresh: its own
+    files only (tests/repo_files.py), never a copy in another worktree or
+    an ignored folder of a developer's checkout."""
     sys.path.insert(0, str(TESTS / "live_paths"))
     import _tool_guard
-    root = TESTS.parent
-    found = {str(p.relative_to(root)) for p in root.rglob("*.sh")
-             if not set(p.relative_to(root).parts) & {"tests", "node_modules", ".git"}
-             and _tool_guard.resets_path(str(p))}
+    import repo_files
+    return {p.relative_to(root).as_posix() for p in repo_files.files("*.sh", root=root)
+            if not set(p.relative_to(root).parts) & {"tests", "node_modules", ".git"}
+            and _tool_guard.resets_path(str(p))}
+
+
+def test_the_scripts_that_set_path_afresh_are_the_reviewed_ones():
+    found = _resetting(TESTS.parent)
     assert found == RESETTING, ("a script that sets PATH afresh: run it from a test only through "
                                 f"host_tools.no_resident_path, and list it here: {sorted(found ^ RESETTING)}")
+
+
+@pytest.mark.parametrize("with_git", [True, False])
+def test_the_scan_counts_no_script_of_another_worktree_or_an_ignored_folder(tmp_path, with_git):
+    """A developer's checkout holds other worktrees (.claude/worktrees/<name>)
+    and ignored folders (docs/_local) with copies of the scripts: the scan
+    counts the repository's own script alone, with git and without it (the
+    Docker image and a tarball install have no .git)."""
+    fresh = "#!/bin/sh\nexport PATH=/usr/bin:/bin\n"
+    root = tmp_path / "checkout"
+    (root / "deploy").mkdir(parents=True)
+    (root / "deploy" / "own.sh").write_text(fresh)
+    (root / ".gitignore").write_text(".claude/*\ndocs/_local/\n")
+    other = root / ".claude" / "worktrees" / "x"
+    (other / "deploy").mkdir(parents=True)
+    (other / "deploy" / "y.sh").write_text(fresh)
+    (other / ".git").write_text("gitdir: /nowhere/.git/worktrees/x\n")  # a worktree's own .git file
+    (root / "docs" / "_local").mkdir(parents=True)
+    (root / "docs" / "_local" / "z.sh").write_text(fresh)
+    nested = root / "vendor" / "lib"  # a nested repository, not ignored
+    nested.mkdir(parents=True)
+    (nested / "w.sh").write_text(fresh)
+    if with_git and not shutil.which("git"):
+        pytest.skip("no git on this host")
+    if shutil.which("git"):
+        subprocess.run(["git", "-C", str(nested), "init", "-q"], check=True)
+    else:
+        (nested / ".git").mkdir()
+    if with_git:
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.test"]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "add", ".gitignore", "deploy/own.sh"], check=True)
+        subprocess.run([*git, "commit", "-qm", "own"], check=True)
+    assert _resetting(root) == {"deploy/own.sh"}
