@@ -6,6 +6,7 @@ level, with a letter's materials as text and the size bound. Made-up
 data, a pinned clock, every store in a temp dir."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 import sys
@@ -63,6 +64,7 @@ def env(tmp_path, monkeypatch):
     (ea / "letters").mkdir(parents=True)
     monkeypatch.setattr(doc_text, "EA_DIR", ea)
     C._TICKED.clear()
+    C._CHECKED.clear()
     CO._PENDING.clear()
     CO._LOADED.clear()
     CO.set_hooks()
@@ -671,3 +673,203 @@ def test_the_commute_settings_take_mornings_weekdays_and_weights(env):
                      ("commute.weight.plan", 9), ("commute.weight.plan", True)):
         with pytest.raises(ValueError):
             P.check_value(key, bad)
+
+
+# ── the files made ahead, kept current, and swept ───────────────────
+
+class Store:
+    """The web store as the commute uses it: files in, files out."""
+
+    def __init__(self):
+        self.files: dict = {}
+        self.added = 0
+
+    def add_file(self, fid, channel, name, data, mimetype):
+        self.files[fid] = (channel, name, data, mimetype)
+        self.added += 1
+        return {"id": fid, "name": name, "size": len(data)}
+
+    def remove_file(self, fid):
+        return self.files.pop(fid, None) is not None
+
+
+def _at(hour, minute=0, day=1):
+    return datetime(2026, 12, day, hour, minute, tzinfo=ZONE).timestamp()
+
+
+def _ready(store, now=NOW, things=None, **kw):
+    snap = _snap(_things() if things is None else things)
+    return C.ready(now, store=store, channel="D-owner", build=lambda **k: snap, contexts=lambda keys: {}, people={},
+                   **kw)
+
+
+def _nth(kind):
+    return next(i for i, c in enumerate(C.today_commutes(NOW), 1) if c["kind"] == kind)
+
+
+def test_the_morning_files_are_made_ahead_and_the_card_carries_them(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store, told = Store(), []
+    assert [line["file"] for line in C.card(NOW)["lines"]] == [None] * 3          # picked, not made yet
+    got = _ready(store, changed=lambda: told.append(1))
+    assert got == {"built": [1, 2, 3], "gone": [], "removed": []} and len(told) == 3
+    card = C.card(NOW)
+    assert [line["button"] for line in card["lines"]] == ["Send to Claude"] * 3
+    files = [line["file"] for line in card["lines"]]
+    assert set(store.files) == {f["id"] for f in files}
+    assert all(f["id"].startswith("owner-commute-") and f["name"].endswith(".claude.md")
+               and f["mimetype"] == "text/markdown" for f in files)
+    assert all(store.files[f["id"]][0] == "D-owner" for f in files)
+    assert [c["state"] for c in C.today_commutes(NOW)] == ["prepared"] * 3
+    # the work unchanged: a check later makes nothing again
+    assert _ready(store, now=NOW + 600)["built"] == [] and store.added == 3
+
+
+def test_with_ready_before_the_pick_and_its_files_come_before_the_card(env):
+    early = _at(4, 45)
+    build = lambda **kw: _snap(_things())  # noqa: E731
+    assert C.tick("on", now=early, build=build) is None                   # 0 minutes ahead: at the window
+    assert _ready(Store(), now=early)["built"] == []
+    P.update(lambda d: P.set_setting(d, "commute.ready_before", 30, provenance="owner", quote="half an hour before"))
+    C._TICKED.clear()
+    assert C.tick("on", now=early, build=build)["batches"] == 3
+    assert _ready(Store(), now=early)["built"] == [1, 2, 3]
+    assert C.card(early)["show"] is False                                 # the files are ready, the card not yet
+    assert C.card(_at(5, 0))["show"] is True
+
+
+def test_an_items_version_moves_with_its_state_its_answer_and_new_mail(env):
+    t = C.Thing(key="conv:q1", title="Seminar date", reply=True, offered=("Tue", "Thu"))
+    row = {"id": "r1", "status": "open", "updated_at": "2026-12-01T06:00:00+00:00",
+           "thread_brief": {"messages": [{"received": "2026-11-30T15:00:00+00:00"}]}}
+    v = C.version(t, [row])
+    assert v == C.version(dataclasses.replace(t), [dict(row)])
+    newer = dict(row, thread_brief={"messages": [{"received": "2026-12-01T14:10:00+00:00"}]})
+    assert C.version(t, [newer]) != v                                     # new mail on its thread
+    assert C.version(t, [dict(row, status="completed")]) != v             # closed
+    assert C.version(dataclasses.replace(t, state="held"), [row]) != v    # held
+    assert C.version(dataclasses.replace(t, has_draft=True, step="confirm"), [row]) != v   # answered
+
+
+def test_a_ready_file_is_made_again_when_its_work_changes_and_the_stale_one_leaves(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    first = [c["file"]["id"] for c in C.today_commutes(NOW)]
+    things = _things()
+    things[3] = dataclasses.replace(things[3], state="held")              # he held the budget form
+    assert _ready(store, now=NOW + 60, things=things)["built"] == []      # inside the check's two minutes
+    told = []
+    got = _ready(store, now=NOW + 180, things=things, changed=lambda: told.append(C.card(NOW)))
+    n = _nth("put_off")
+    assert got["built"] == [n] and got["gone"] == []
+    # the stale file left the card before the new one was made
+    assert told[0]["lines"][n - 1]["file"] is None and told[-1]["lines"][n - 1]["file"] is not None
+    after = [c["file"]["id"] for c in C.today_commutes(NOW)]
+    assert [a == b for a, b in zip(first, after)] == [i != n for i in (1, 2, 3)]
+    assert first[n - 1] not in store.files and after[n - 1] in store.files and len(store.files) == 3
+
+
+def test_work_done_elsewhere_leaves_its_choice_and_the_others_keep_their_numbers(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    assert C.today_commutes(NOW)[0]["line"].startswith("Your points for 2 letters")
+    things = _things()
+    things[1] = _letter(key="case:c2", name="Lee Park", due="2026-12-18", state="drafted")   # drafted elsewhere
+    things[2] = dataclasses.replace(things[2], step="confirm")             # answered: its draft waits for Send
+    answers = _nth("answers")
+    got = _ready(store, now=NOW + 180, things=things)
+    assert got["gone"] == [answers] and got["built"] == [1]
+    cs = C.today_commutes(NOW)
+    assert cs[0]["line"] == "Your points for 1 letter: Dana Reyes. About 5 minutes." and cs[0]["minutes"] == 5
+    assert [i["label"] for i in cs[0]["items"]] == ["L1"] and cs[answers - 1]["state"] == "gone"
+    assert [line["n"] for line in C.card(NOW)["lines"]] == [i for i in (1, 2, 3) if i != answers]
+    text = store.files[cs[0]["file"]["id"]][2].decode()
+    assert len(store.files) == 2 and "Dana Reyes" in text and "Lee Park" not in text
+    assert C.prepare(answers, now=NOW, store=store, tap=True)["said"] == "That work is done already."
+    assert C.act(answers, "start", now=NOW)["said"] == "That work is done already."
+
+
+def test_a_tap_with_no_file_ready_makes_it_and_the_card_says_ready(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    tap = dict(now=NOW, store=store, channel="D-owner", snap=_snap(_things()), contexts=lambda keys: {}, people={},
+               tap=True)
+    got = C.prepare(2, **tap)
+    assert got["ok"] and got["file"]["id"] in store.files
+    card = C.card(NOW)
+    assert card["wait"] == "Getting it ready. This takes a few seconds."
+    assert [line["button"] for line in card["lines"]] == ["Send to Claude", "Ready: open in Claude", "Send to Claude"]
+    assert [bool(line["file"]) for line in card["lines"]] == [False, True, False]
+    # a second tap on unchanged work gets the same file, made once
+    assert C.prepare(2, **tap)["file"]["id"] == got["file"]["id"] and store.added == 1
+    # the tick keeps the current file and makes the others
+    _ready(store)
+    assert store.added == 3 and C.card(NOW)["lines"][1]["file"]["id"] == got["file"]["id"]
+
+
+def test_after_he_sends_one_the_card_says_where_the_work_order_goes_and_leaves_with_the_window(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    line = C.today_commutes(NOW)[0]["line"]
+    assert C.act(1, "start", now=NOW + 60)["ok"]
+    card = C.card(NOW + 120)
+    assert card["show"] and card["lines"] == [] and card["not_today"] == "" and card["under"] == ""
+    assert card["said"] == [f"On your commute: {line}",
+                            "When you arrive, copy Claude's work order and paste it into Ask Tacitus."]
+    assert _ready(store, now=NOW + 600)["built"] == []                     # nothing is made after a start
+
+    def state(s):
+        def fn(r):
+            r["commutes"][C.today_commutes(NOW)[0]["id"]]["state"] = s
+        C.update_record(fn)
+    state("back")
+    assert C.card(NOW + 900)["said"] == ["Tacitus has your work order. It is working on it."]
+    state("done")
+    assert C.card(NOW + 900)["said"] == ["Tacitus did the work from your commute."]
+    for late in (_at(11, 0), _at(13, 0), _at(21, 0)):                       # never into the afternoon or the evening
+        assert C.card(late)["show"] is False
+
+
+def test_files_he_never_sent_leave_the_web_store_once_the_window_closes(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    sent = C.today_commutes(NOW)[0]["file"]["id"]
+    C.act(1, "start", now=NOW + 60)
+    assert C.sweep(_at(10, 59), store) == [] and len(store.files) == 3
+    gone = C.sweep(_at(11, 0), store)
+    assert len(gone) == 2 and set(store.files) == {sent}
+    assert [bool(c.get("file")) for c in C.today_commutes(NOW)] == [True, False, False]
+    assert C.sweep(_at(11, 1), store) == [] and C.sweep(_at(6, 0, day=2), store) == []   # the sent one stays
+
+
+def test_an_earlier_mornings_unsent_files_leave_the_next_day(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    assert len(store.files) == 3
+    assert len(C.sweep(_at(0, 5, day=2), store)) == 3 and store.files == {}
+    # and ready sweeps first, on its own tick
+    C._TICKED.clear()
+    C.tick("on", now=_at(7, 30, day=2), build=lambda **kw: _snap(_things()))
+    _ready(store, now=_at(7, 30, day=2))
+    assert len(store.files) == 3
+    assert len(_ready(store, now=_at(0, 1, day=3))["removed"]) == 3 and store.files == {}
+
+
+def test_not_today_stops_the_files(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    C.act(0, "not_today", now=NOW)
+    assert _ready(Store())["built"] == [] and C.card(NOW)["show"] is False
+
+
+def test_the_ready_settings_take_minutes_ahead_and_a_check_interval(env):
+    assert P.check_value("commute.ready_before", 0) == 0 and P.check_value("commute.ready_before", "30") == 30
+    assert P.check_value("commute.check_minutes", 5) == 5
+    for key, bad in (("commute.ready_before", 241), ("commute.ready_before", -1), ("commute.check_minutes", 0)):
+        with pytest.raises(ValueError):
+            P.check_value(key, bad)
+    assert C.settings()["ready_before"] == 0 and C.settings()["check"] == 2

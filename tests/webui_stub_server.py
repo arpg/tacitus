@@ -105,7 +105,10 @@ bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
 settings (`sky`, SKY unless a test gives its own; False: a bot without
 them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
 seconds later); POST /api/home/here
-(the tile's "Where am I?") records each body in `heres`.
+(the tile's "Where am I?") records each body in `heres`. POST
+/api/home/commute (the commute card's prepare, start and Not today)
+records each body in `commute_posts` and answers `commute_delay` seconds
+later with `commute_answer(body)` (a test's own; {"ok": true} by default).
 
 Home's items open in place (docs/webchat.md, Home): with `home_src` (a
 function of the device's zone that gives home_screen.Sources, as
@@ -418,6 +421,9 @@ class Stub:
         self.sky_posts: list[dict] = []
         self.sky_delay = 0.0  # seconds before a save of the sky's settings is answered
         self.heres: list[dict] = []
+        self.commute_posts: list[dict] = []
+        self.commute_delay = 0.0
+        self.commute_answer = None
         self.real = self._real_home(home_src) if home_src else None
         self.home_src = home_src
         if self.real is not None and home is None:
@@ -1555,6 +1561,11 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             s.heres.append(body)
             return self._json(200, {"ok": True, "said": "Tacitus uses this place until you are back."})
+        if parts == ["home", "commute"] and s.home is not None:
+            body = json.loads(self._body() or b"{}")
+            s.commute_posts.append(body)
+            time.sleep(s.commute_delay)
+            return self._json(200, s.commute_answer(body) if s.commute_answer else {"ok": True})
         if parts == ["settings", "sky"] and s.sky is not None:
             body = json.loads(self._body() or b"{}")
             s.sky_posts.append(body)

@@ -1346,7 +1346,18 @@ commute"). Three steps, each code's:
    (`store.add_file`) under a random `owner-commute-` id, never in the
    resident's space; `GET /api/files/{id}` serves an `owner-` file only to
    a request that may act on a card. The record keeps its manifest (per
-   item the level, views, material and mail sizes, what was left out).
+   item the level, views, material and mail sizes, what was left out)
+   and each item's `version` (its state, step, words, dates, case and
+   letter, and per row its status, last change and newest inbound mail).
+   `ready`, from Home's tick with the switch `on`, makes each choice's
+   file right after the pick, so a tap shares at once, and checks the
+   files every `commute.check_minutes` until he sends one: a changed
+   version makes the file again, the stale one first out of the web store
+   (`WebStore.remove_file`); an item no longer its choice's work leaves it.
+   A tap with no file ready prepares it then. `sweep` takes the files he
+   never sent out of the web store once the window closes. `card` is the
+   Home card, ready to draw, in Home's payload (`home_screen.commute_card`
+   places it: a normal day, before his work day ended).
 3. The order (`commute_order`): the bot hands a pasted message that holds
    a commute's block (a `TACITUS RETURN` line, then `commute: <id>  code:
    <code>`) to `receive` before any turn; no model reads it. `parse` reads

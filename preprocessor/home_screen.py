@@ -95,11 +95,12 @@ DEFAULT_BRIEFING = "home"
 # nothing. Set in the web block's `home` by hand; Settings keeps it.
 REGISTRY_MODES = ("off", "shadow")
 DEFAULT_REGISTRY = "off"
-# The commute (commute.py): "off" runs nothing; "shadow" picks the work
-# once a morning and logs it hashed; "on" also keeps the day's batches for
-# the commute card. Set in the web block's `home` by hand, read again at
-# each use (Home.commute_mode), so a change needs no restart; Settings
-# keeps it.
+# The commute (commute.py): "off" runs nothing but the once-a-day sweep of
+# a file an earlier morning made and he never sent; "shadow" picks the work
+# once a morning and logs it hashed; "on" also keeps the day's batches,
+# makes their files ahead and draws the commute card. Set in the web
+# block's `home` by hand, read again at each use (Home.commute_mode), so a
+# change needs no restart; Settings keeps it.
 COMMUTE_MODES = ("off", "shadow", "on")
 DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
@@ -280,6 +281,9 @@ class Sources:
     # The sky tile's settings, the trip's place and the weather kept on
     # disk (sky.read); empty: no tile.
     sky: dict = field(default_factory=dict)
+    # The commute card as commute.card draws it (Home.payload, with the
+    # web block's `home.commute` "on"); empty: no card.
+    commute: dict = field(default_factory=dict)
     light: str = ""
     reports: list = field(default_factory=list)
     checkin: dict = field(default_factory=dict)
@@ -1885,8 +1889,23 @@ def build(src: Sources) -> dict:
         "light": src.light or "ok",
         # The sky where the owner is, ready to draw (sky.py), or None.
         "sky": _sky.tile(src, md),
+        # The commute card, ready to draw (commute.card), or None.
+        "commute": commute_card(src, md, wd),
     }
     return out
+
+
+def commute_card(src: Sources, md: dict, wd: dict | None) -> dict | None:
+    """The commute card as commute.card built it, where it shows: on a
+    normal day (travel and a vacation hold the work), and never once
+    today's work day has ended (the evening's shape). Before the work day
+    begins it shows: that is the commute. None where it does not."""
+    c = src.commute or {}
+    if not c.get("show") or md["kind"] != "normal":
+        return None
+    if wd is not None and wd.get("ends") is not None and src.now >= wd["ends"]:
+        return None
+    return c
 
 
 def fold(md: dict, back: str, after: bool, morning: int, away: int, mine: int) -> dict | None:
@@ -2227,6 +2246,7 @@ class Home:
         src.hidden = self._hidden()
         src.evening = bool(src.evening and self.settings.get("evening", True))
         src.full = full
+        src.commute = self.commute_card(src.now)
         p = build(src)
         if not key and not full and self.settings.get("registry") == "shadow":
             self._registry_src = src
@@ -2309,14 +2329,24 @@ class Home:
         return p
 
     def _commute(self, p: dict) -> None:
-        """The commute's morning pick (commute.tick) with the web block's
-        `home.commute` "shadow" or "on": once a morning in its window,
-        after the morning briefing arrived, on a thread of its own when
-        Home runs in the background. "off" (the default) runs nothing."""
+        """The commute's morning work with the web block's `home.commute`
+        "shadow" or "on": once a morning in its window, after the morning
+        briefing arrived, the pick (commute.tick); with "on" its files made
+        ahead and kept current (commute.ready), on a thread of its own when
+        Home runs in the background. Otherwise only, once a day, the files
+        an earlier morning made and he never sent leave the web store
+        (commute.sweep)."""
         mode = self.commute_mode()
+        now = self.clock()
+        today = datetime.fromtimestamp(now, _home_zone()).date()
         if mode not in ("shadow", "on"):
+            if getattr(self, "_swept", None) != today:
+                self._swept = today
+                try:
+                    _commute().sweep(now, self.fe.store)
+                except Exception as e:
+                    log.warning("home: the commute's old files were not swept: %s", e)
             return
-        today = datetime.fromtimestamp(self.clock(), _home_zone()).date()
         briefed = any(r.get("kind") == "morning-briefing"
                       and datetime.fromtimestamp(float(r.get("at") or 0), _home_zone()).date() == today
                       for r in self.reports())
@@ -2324,7 +2354,14 @@ class Home:
 
         def run() -> None:
             try:
-                _commute().tick(mode, now=self.clock(), home_mode=home_mode, briefed=briefed)
+                cm = _commute()
+                cm.tick(mode, now=self.clock(), home_mode=home_mode, briefed=briefed)
+                if mode == "on":
+                    cm.ready(self.clock(), store=self.fe.store, channel=self._dm(), home_mode=home_mode,
+                             changed=self.changed)
+                elif getattr(self, "_swept", None) != today:
+                    self._swept = today
+                    cm.sweep(self.clock(), self.fe.store)
             except Exception as e:
                 log.warning("home: the commute's pick failed: %s", e)
         if not self.background:
@@ -2336,24 +2373,38 @@ class Home:
         self._commute_thread = threading.Thread(target=run, name="webchat-home-commute", daemon=True)
         self._commute_thread.start()
 
+    def _dm(self) -> str:
+        fe = self.fe
+        return (fe.dm_channel(fe.owner_id) if hasattr(fe, "dm_channel") else "") or ""
+
     def commute(self, act: str, n: int) -> dict:
         """POST /api/home/commute: `prepare` today's batch `n` as its file
-        for the Send to Claude share (commute.prepare: the file goes into
-        the web store), `start` it, or `not_today`. Only with the web
-        block's `home.commute` "on"."""
+        for the Send to Claude share at his tap, when none was ready
+        (commute.prepare: the file goes into the web store, and one made
+        meanwhile is the one he gets), `start` it, or `not_today`; Home is
+        read again after it. Only with the web block's `home.commute`
+        "on"."""
         if self.commute_mode() != "on":
             return {"ok": False, "said": "The commute is not turned on."}
         cm = _commute()
         if act == "prepare":
-            dm = self.fe.dm_channel(self.fe.owner_id) if hasattr(self.fe, "dm_channel") else ""
-            return cm.prepare(n, now=self.clock(), store=self.fe.store, channel=dm or "")
-        return cm.act(n, act, now=self.clock())
+            out = cm.prepare(n, now=self.clock(), store=self.fe.store, channel=self._dm(), tap=True)
+        else:
+            out = cm.act(n, act, now=self.clock())
+        self.changed()
+        return out
 
-    def commute_card(self) -> dict:
-        """GET /api/home/commute: what the commute card draws (commute.card)."""
+    def commute_card(self, now: float | None = None) -> dict:
+        """What the commute card draws (commute.card): GET /api/home/commute,
+        and Home's own payload, where build places it; {"show": False,
+        "lines": []} unless the web block's `home.commute` is "on"."""
         if self.commute_mode() != "on":
             return {"show": False, "lines": []}
-        return _commute().card(self.clock())
+        try:
+            return _commute().card(self.clock() if now is None else now)
+        except Exception as e:
+            log.warning("home: the commute card was not read: %s", e)
+            return {"show": False, "lines": []}
 
     def commute_mode(self) -> str:
         """The web block's `home.commute` as the owner-private chat.json

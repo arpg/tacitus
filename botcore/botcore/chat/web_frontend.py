@@ -2493,6 +2493,22 @@ class WebStore:
             if tmp.exists():
                 tmp.unlink()
 
+    def remove_file(self, fid: str) -> bool:
+        """Take a file out: its record and its bytes; True when there was
+        one. Only code that made the file calls it (a commute file the
+        owner never sent, commute.sweep)."""
+        with self._lock:
+            row = self.file(fid)
+            if row is None:
+                return False
+            with self._conn:
+                self._conn.execute("DELETE FROM files WHERE id=?", (fid,))
+            try:
+                Path(row["path"]).unlink()
+            except FileNotFoundError:
+                pass
+        return True
+
     # read marks (docs/webchat.md, Unread)
 
     def _set_floor(self, channel: str, seq: int) -> None:
@@ -5832,19 +5848,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         zone, which the owner's own Tacitus keeps for this trip. A chat
         action like the vote, so a phone away from home can send it.
 
-        The commute (docs/webchat.md, The commute): `GET /api/home/commute`
-        is what its card draws; `POST /api/home/commute` with {"act":
-        "prepare" | "start" | "not_today", "batch": n} prepares today's
-        batch n as its file in the web store for the Send to Claude share
-        (the answer carries the file's id, name, type and size), marks it
-        started, or hides the card for the day; under the rule of a choice."""
+        The commute (docs/webchat.md, The commute): Home's `commute` is its
+        card, as `GET /api/home/commute` answers it; a request that may not
+        open its file (_file) gets neither. `POST /api/home/commute` with
+        {"act": "prepare" | "start" | "not_today", "batch": n} prepares
+        today's batch n as its file in the web store for the Send to Claude
+        share when none was ready (the answer carries the file's id, name,
+        type and size), marks it started, or hides the card for the day;
+        under the rule of a choice."""
         home = self.fe.home
         if home is None:
             raise _HttpError(404, "no Home")
         if method == "GET" and not rest:
             tz = (query.get("tz") or [""])[0][:64]
             checkin = (query.get("checkin") or [""])[0] == "1"
-            self._json(200, home.payload(tz, checkin, (query.get("full") or [""])[0][:20]))
+            got = home.payload(tz, checkin, (query.get("full") or [""])[0][:20])
+            if got.get("commute") and not self._relay_cards_allowed():
+                got = {**got, "commute": None}  # its file opens only where a choice may be made (_file)
+            self._json(200, got)
             return None
         if method == "GET" and rest == ["item"]:
             ref = (query.get("ref") or [""])[0]
@@ -5911,7 +5932,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return None
         if rest == ["commute"] and callable(getattr(home, "commute", None)):
             if method == "GET":
-                self._json(200, home.commute_card())
+                off = {"show": False, "lines": []}
+                self._json(200, home.commute_card() if self._relay_cards_allowed() else off)
                 return None
             if method == "POST":
                 self._refuse_relay_deny("act on a card")
