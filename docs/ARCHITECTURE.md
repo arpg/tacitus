@@ -1351,9 +1351,15 @@ commute"). Three steps, each code's:
    letter, and per row its status, last change and newest inbound mail).
    `ready`, from Home's tick with the switch `on`, makes each choice's
    file right after the pick, so a tap shares at once, and checks the
-   files every `commute.check_minutes` until he sends one: a changed
-   version makes the file again, the stale one first out of the web store
-   (`WebStore.remove_file`); an item no longer its choice's work leaves it.
+   files every `commute.check_minutes` until he sends one: first `stamps`,
+   one read-only read by key of each file's rows, cases and projects (the
+   `targets` its items rest on); only a moved stamp reads the snapshot,
+   where a changed version makes the file again, the stale one first out
+   of the web store (`WebStore.remove_file`), and an item no longer its
+   choice's work leaves it. The stamp kept is the one read before that
+   snapshot. His marks are for one commute: `act` start clears those of
+   the items it sent, and the pick (`settle_marks`) those whose item closed
+   or is no longer commute work.
    A tap with no file ready prepares it then. `sweep` takes the files he
    never sent out of the web store once the window closes. `card` is the
    Home card, ready to draw, in Home's payload (`home_screen.commute_card`

@@ -203,6 +203,55 @@ def test_once_sent_the_card_says_where_the_work_order_goes(app):
     assert not errors, errors
 
 
+# The share sheet held open: the test answers it (window.__answer), or the
+# page goes away first, as when iOS leaves for the Claude app.
+HELD = ("window.__shared = []; window.__tap = false;"
+        "addEventListener('click', () => { window.__tap = true; }, true);"
+        "addEventListener('click', () => { window.__tap = false; });"
+        "Object.defineProperty(navigator, 'canShare', { value: (d) => Boolean(d && d.files), configurable: true });"
+        "Object.defineProperty(navigator, 'share', { value: (d) => new Promise((res, rej) => {"
+        " window.__shared.push({ tap: window.__tap }); window.__answer = { res, rej }; }), configurable: true });")
+HIDE = ("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });"
+        " document.dispatchEvent(new Event('visibilitychange')); }")
+LEAVE = "() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))"
+CANCEL = "() => window.__answer.rej(new DOMException('Share canceled', 'AbortError'))"
+START = {"act": "start", "batch": 1}
+
+
+@pytest.mark.parametrize("how, starts", [
+    ("resolve", 1),        # the share answers: the start, once
+    ("cancel", 0),         # he cancels the sheet, the page still in view: nothing
+    ("hidden", 1),         # the phone leaves for Claude, the share never answers: sent as the page goes
+    ("pagehide", 1),       # the page is put away while the share is open: the same
+    ("both", 2),           # it goes, then the share answers too: sent twice, the bot's second a no-op
+])
+def test_the_start_is_recorded_when_the_share_answers_or_the_page_leaves_for_claude(app, how, starts):
+    from playwright.sync_api import expect
+    page, stub, errors = open_home(app, home(card()), init=HELD)
+    btn = page.locator(".h-commute li").nth(0).get_by_role("button")
+    expect(btn).to_have_text("Send to Claude")
+    btn.click()
+    wait_for(lambda: page.evaluate("window.__shared.length"))
+    assert page.evaluate("window.__shared") == [{"tap": True}]
+    page.wait_for_timeout(200)
+    assert stub.commute_posts == []                         # nothing before the share answers or the page goes
+    if how in ("hidden", "both"):
+        page.evaluate(HIDE)
+    if how == "pagehide":
+        page.evaluate(LEAVE)
+    if how in ("resolve", "both"):
+        page.evaluate("() => window.__answer.res()")
+    if how == "cancel":
+        page.evaluate(CANCEL)
+    if starts:
+        wait_for(lambda: len(stub.commute_posts) == starts)
+    page.wait_for_timeout(300)
+    assert stub.commute_posts == [START] * starts
+    if how == "cancel":
+        expect(page.locator("#toast")).to_be_hidden()       # a cancel is not a failure
+    assert not errors, errors
+
+
 SIZES = """() => [...document.querySelectorAll('.h-commute button')]
   .filter((b) => b.getBoundingClientRect().height < 44).map((b) => b.textContent)"""
 

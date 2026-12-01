@@ -1581,10 +1581,16 @@ an iPhone a share must start inside the tap, so the files are made before
 he looks (`commute.ready`, in the bot, from Home's tick, on a thread of
 its own): right after the morning's pick, each choice's file. Until he
 sends one or says Not today, the tick checks the files against their work
-every `commute.check_minutes`: each item carries a version (its state and
-step, its words and dates, its case and letter, and per row its status,
-its last change and the newest mail on its thread), and a file whose
-items changed (one closed, held or answered, new mail on a thread) is
+every `commute.check_minutes`. The check first reads, by key in one
+read-only pass, a stamp of each file's rows (status, last change and the
+metadata where the newest mail on the thread, his holds and his answers
+live), cases (state, decision, newest event, places and answered
+questions) and projects (next action, newest decision): a few
+milliseconds on a ledger of thousands of rows. Only a file whose stamp
+moved reads the whole picture, where each item carries a version (its
+state and step, its words and dates, its case and letter, and per row its
+status, its last change and the newest mail on its thread), and a file
+whose items changed (one closed, held or answered, new mail on a thread) is
 taken off the card and out of the web store at once and made again; an
 item that is no longer its choice's work (done, answered, now a tap, its
 kind changed) leaves the choice, which keeps its other items, their
@@ -1608,7 +1614,12 @@ may not open its file gets none. Each choice is one line with a control:
 the share sheet within the tap; with no file ready the tap shows "Getting
 it ready. This takes a few seconds." and ends in a second tap on "Ready:
 open in Claude", never a share iOS would refuse after the wait. A share
-that went through records the start (`{"act": "start"}`); `{"act":
+that went through records the start (`{"act": "start"}`). Taking the file,
+the phone leaves for the Claude app and may drop the page before the share
+answers, so a page that goes while the share is open sends the start at
+once (a request kept alive past the page); a share cancelled with the
+page still in view sends nothing, and a start that comes twice changes
+nothing the second time. `{"act":
 "not_today"}` hides the card for the day. Once he sent one the card says
 "On your commute: <the line>" and "When you arrive, copy Claude's work
 order and paste it into Ask Tacitus.", then "Tacitus has your work order.
@@ -1644,7 +1655,9 @@ choices with their titles, `commute.py brief --batch N --out <file>`
 writes choice N's file, `commute.py run-order --file <order>` prints what
 each line of an order would do (`--apply` carries it out; its item turns
 start at the bot's next Home tick while the commute is on), `commute.py mark --key <item key>`
-puts an item on the next commute, and `commute.py report` counts the
+puts an item on the next commute (the mark goes once its item went out in
+a file he sent, or at a morning's pick once the item closed or is no
+longer commute work), and `commute.py report` counts the
 shadow.
 
 ## Unread

@@ -31,7 +31,10 @@ open questions, dates, counts and his own mark; never a word list.
   put_off           an item he moved (Later, Not done) PUT_OFF_MIN times in
                     a month, or one Home showed SHOWN_MIN times with no act
   (his mark)        an item he put on the commute (mark) joins its own
-                    kind's batch first, or put_off when it fits no kind
+                    kind's batch first, or put_off when it fits no kind;
+                    the mark is for one commute: cleared once its item
+                    went out in a file he sent, or at a pick once the
+                    item closed or is no longer commute work
 
 Hard filters first: the item needs him, is held, later or waiting (never
 done, looks done, a card that waits for his tap, or work Tacitus is
@@ -802,6 +805,22 @@ def mark(key: str, *, by: str = "owner", now: float | None = None) -> dict:
     return update_record(fn)
 
 
+def settle_marks(cands: list[dict], snap: Snap) -> list[str]:
+    """A mark is for his next commute: one whose item closed or is no
+    longer commute work (no candidate this morning: done, now a tap, his
+    word says no reply, a project with its next action) is cleared, at the
+    morning's pick. A trip or a vacation offers nothing, so it clears
+    nothing. (A mark whose item went out in a file he sent is cleared at
+    the start, act.) The keys cleared."""
+    if snap.mode != "normal":
+        return []
+    live = {c["key"] for c in cands}
+    gone = [k for k in (snap.record or {}).get("marks") or {} if k not in live]
+    if gone:
+        update_record(lambda r: [(r.get("marks") or {}).pop(k, None) for k in gone])
+    return gone
+
+
 def today_commutes(now: float, record: dict | None = None) -> list[dict]:
     rec = record if record is not None else load_record()
     day = _local(now).date().isoformat()
@@ -962,7 +981,8 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
             _TICKED[mode] = day
             return None
         snap = (build or live_snap)(now=now, record=rec, home_mode=home_mode)
-        batches = pick(candidates(snap, cfg), now, cfg=cfg, record=rec)
+        cands = candidates(snap, cfg)
+        batches = pick(cands, now, cfg=cfg, record=rec)
         _TICKED[mode] = day
         if mode == "shadow":
             write_shadow(batches, now)
@@ -972,6 +992,7 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
             update_record(fn)
         else:
             learn(rec, _local(now).date())
+            settle_marks(cands, snap)
             record_day(batches, now)
         _work_decision(batches, snap, mode)
         return {"day": day, "mode": mode, "batches": len(batches)}
@@ -1241,6 +1262,82 @@ def versions(c: dict, snap: Snap) -> dict:
         else:
             t = things.get(key)
             out[key] = (t.version or version(t, [])) if t is not None else "gone"
+    return out
+
+
+def targets(c: dict, snap: Snap) -> dict:
+    """The keys a stored commute's items rest on, for the cheap check
+    (stamps): their ledger rows, their cases and their projects."""
+    things = {t.key: t for t in snap.things}
+    rows, cases_, projects = set(), set(), {c.get("project") or ""}
+    for it in c.get("items") or []:
+        key = it["key"]
+        head, _, rest = key.partition(":")
+        if head == "project":
+            projects.add(rest)
+            continue
+        if head == "row":
+            rows.add(rest)
+        if head == "case":
+            cases_.add(rest)
+        t = things.get(key)
+        if t is not None:
+            rows |= set(t.rows)
+            cases_.add(str((t.case or {}).get("id") or ""))
+            projects.add(t.project)
+    return {"rows": sorted(rows - {""}), "cases": sorted(cases_ - {""}), "projects": sorted(projects - {""})}
+
+
+STAMP_SQL = {
+    "rows": "SELECT id, status, updated_at, metadata FROM ledger WHERE id IN ({})",
+    "cases": "SELECT c.id, c.status, c.decision, c.updated_at, (SELECT MAX(seq) FROM case_events e WHERE e.case_id = c.id), "
+             "(SELECT group_concat(p.id || p.state || p.due, ',') FROM case_parts p WHERE p.case_id = c.id), "
+             "(SELECT COUNT(*) || MAX(q.answered_at) FROM case_questions q WHERE q.case_id = c.id) "
+             "FROM cases c WHERE c.id IN ({})",
+    "projects": "SELECT p.id, p.status, p.next_actions, (SELECT MAX(ts) FROM project_events e "
+                "WHERE e.project_id = p.id) FROM projects p WHERE p.id IN ({})",
+}
+
+
+def stamps(want: dict) -> dict:
+    """{commute id: one hash of its targets as the stores hold them now},
+    from one read-only read by key: each row's status, last change and
+    metadata (where the newest mail on its thread, his holds and his
+    answers live), each case's state, decision, newest event, parts and
+    answered questions, each project's state, next action and newest
+    decision. "" for a commute with no targets, or when the stores cannot
+    be read (the check then reads everything)."""
+    keys = {k: sorted({x for t in want.values() if isinstance(t, dict) for x in t.get(k) or []})
+            for k in STAMP_SQL}
+    seen: dict = {}
+    try:
+        led = _mod("ledger")
+        conn = led.guarded_connect(led.DB_PATH, read_only=True)
+    except Exception:
+        return {cid: "" for cid in want}
+    try:
+        for kind, sql in STAMP_SQL.items():
+            if not keys[kind]:
+                continue
+            try:
+                got = conn.execute(sql.format(",".join("?" * len(keys[kind]))), keys[kind]).fetchall()
+            except sqlite3.OperationalError as e:
+                if "no such table" not in str(e):
+                    raise
+                got = []  # a store this install does not keep: nothing there, the same each time
+            for r in got:
+                seen[(kind, r[0])] = "|".join(str(x) for x in r[1:])
+    except sqlite3.Error:
+        return {cid: "" for cid in want}
+    finally:
+        conn.close()
+    out = {}
+    for cid, t in want.items():
+        if not isinstance(t, dict) or not any(t.get(k) for k in STAMP_SQL):
+            out[cid] = ""
+            continue
+        parts = [[k, x, seen.get((k, x), "gone")] for k in STAMP_SQL for x in t.get(k) or []]
+        out[cid] = hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
     return out
 
 
@@ -1967,6 +2064,8 @@ def prepare(n: int, *, now: float | None = None, store=None, channel: str = "", 
             x["brief"] = {k: manifest[k] for k in ("chars", "full", "items", "dropped", "sha", "shed")}
             x["file"] = meta
             x["versions"] = {i["key"]: want.get(i["key"], "gone") for i in keep}
+            # the stamp is read before a snapshot, so the next check reads it
+            x["light"] = {"targets": targets(dict(c, items=keep), snap), "stamp": ""}
             x["at_tap"] = bool(tap)
             if x.get("state") == "offered":
                 x["state"] = "prepared"
@@ -2003,6 +2102,17 @@ def _withdraw(cid: str, keep: list[dict], now: float) -> None:
     update_record(fn)
 
 
+def _current(cid: str, now_targets: dict, was_targets, stamp: str) -> None:
+    """The file was found current: keep the stamp read before the
+    snapshot, so the next check needs only the cheap read; with other
+    targets than the stamp covered, none (the next check reads all)."""
+    def fn(r: dict):
+        x = (r.get("commutes") or {}).get(cid)
+        if x is not None:
+            x["light"] = {"targets": now_targets, "stamp": stamp if now_targets == was_targets else ""}
+    update_record(fn)
+
+
 def ready(now: float | None = None, *, store, channel: str = "", home_mode: str = "normal", build=None,
           changed=None, contexts=None, people: dict | None = None) -> dict:
     """Home's tick with the commute on: the morning's files made ahead, so
@@ -2013,8 +2123,11 @@ def ready(now: float | None = None, *, store, channel: str = "", home_mode: str 
     commute left with none leaves the card; a commute with no file, or
     whose items changed since its file was made (version: held, answered,
     new mail on the thread), gets its file again, the stale one first off
-    the card and out of the web store. The files no one sent are swept
-    first (sweep). `changed()` tells Home after each change. {"built",
+    the card and out of the web store. A file whose rows, cases and
+    projects read the same as when it was last found current (stamps, a
+    few milliseconds) needs nothing more; only the others read the
+    snapshot. The files no one sent are swept first (sweep). `changed()`
+    tells Home after each change. {"built",
     "gone": [n], "removed": [file ids]}. Never raises."""
     now = time.time() if now is None else now
     out: dict = {"built": [], "gone": [], "removed": []}
@@ -2037,6 +2150,14 @@ def ready(now: float | None = None, *, store, channel: str = "", home_mode: str 
             return out
         _CHECKED.clear()
         _CHECKED[day] = now
+        # The cheap read first: a choice whose file is there and whose rows,
+        # cases and projects are as they were when it was last found current
+        # needs nothing more. Only the others read the whole snapshot.
+        lit = stamps({c["id"]: (c.get("light") or {}).get("targets") for _n, c in todo})
+        todo = [(n, c) for n, c in todo
+                if not (_ready_file(c) and lit.get(c["id"]) and lit[c["id"]] == (c.get("light") or {}).get("stamp"))]
+        if not todo:
+            return out
         snap = (build or live_snap)(now=now, record=rec, home_mode=home_mode)
         live = {(x["key"], x["kind"]) for x in candidates(snap, cfg)}
         for n, was in todo:
@@ -2049,6 +2170,7 @@ def ready(now: float | None = None, *, store, channel: str = "", home_mode: str 
                     keep = []  # the plan is the choice: its answers do not stand alone
                 moved, stale = len(keep) != len(c["items"]), _ready_file(c)
                 if stale and not moved and c.get("versions") == versions(c, snap):
+                    _current(c["id"], targets(c, snap), (c.get("light") or {}).get("targets"), lit.get(c["id"]))
                     continue
                 if stale or moved:
                     _withdraw(c["id"], keep, now)
@@ -2116,7 +2238,8 @@ def _work_brief(c: dict, text: str, manifest: dict) -> None:
 
 def act(n: int, what: str, *, now: float | None = None) -> dict:
     """The card's acts on today's batch `n`: `start` (he sent it to
-    Claude) or `not_today` (every batch, for today). The record keeps it
+    Claude: his marks on its items are cleared, and a second start is
+    a no-op) or `not_today` (every batch, for today). The record keeps it
     for the rest rule and the learner."""
     now = time.time() if now is None else now
     day = _local(now).date().isoformat()
@@ -2134,9 +2257,13 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
         x = r["commutes"][ids[int(n) - 1]]
         if x.get("state") == "gone":
             return {"ok": False, "said": "That work is done already."}
+        # A second start (the share's own answer after the one sent as the
+        # page left) changes nothing.
         if x.get("state") in ("offered", "prepared"):
             x["state"] = "started"
             x["started_at"] = int(now)
+            for it in x.get("items") or []:  # his mark was for this commute: it went
+                (r.get("marks") or {}).pop(it["key"], None)
         return {"ok": True, "said": "On your commute: " + x["line"], "commute": x["id"]}
     if what not in ("start", "not_today"):
         return {"ok": False, "said": "That choice is not known."}

@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cases  # noqa: E402
 import context_world as W  # noqa: E402
 import commute as C  # noqa: E402
 import commute_order as CO  # noqa: E402
@@ -31,6 +32,7 @@ import item_work  # noqa: E402
 import ledger  # noqa: E402
 import owner_trust  # noqa: E402
 import preferences as P  # noqa: E402
+import project_store  # noqa: E402
 import remote_llm  # noqa: E402
 import resident_io  # noqa: E402
 
@@ -887,3 +889,110 @@ def test_the_ready_settings_take_minutes_ahead_and_a_check_interval(env):
         with pytest.raises(ValueError):
             P.check_value(key, bad)
     assert C.settings()["ready_before"] == 0 and C.settings()["check"] == 2
+
+
+# ── his marks: one commute each ──────────────────────────────────────
+
+def test_a_mark_is_cleared_once_its_item_went_out_in_a_file_he_sent(env):
+    C.mark("row:b", now=NOW)
+    C.mark("conv:q1", now=NOW)
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things(), record=kw["record"]))
+    marked = {i["key"]: n for n, c in enumerate(C.today_commutes(NOW), 1) for i in c["items"]}
+    assert set(C.load_record()["marks"]) == {"row:b", "conv:q1"}          # both still work: both kept
+    assert C.act(marked["row:b"], "start", now=NOW + 60)["ok"]
+    assert set(C.load_record()["marks"]) == {"conv:q1"}                   # sent: cleared; not sent: kept
+    started = C.today_commutes(NOW)[marked["row:b"] - 1]["started_at"]
+    assert C.act(marked["row:b"], "start", now=NOW + 120)["ok"]           # the share's own answer after it
+    assert C.today_commutes(NOW)[marked["row:b"] - 1]["started_at"] == started
+
+
+def test_a_mark_is_cleared_when_its_item_closed(env):
+    C.mark("row:b", now=NOW)
+    closed = [t for t in _things() if t.key != "row:b"]                    # the next morning it is gone
+    C.tick("on", now=NOW, build=lambda **kw: _snap(closed, record=kw["record"]))
+    assert "row:b" not in (C.load_record().get("marks") or {})
+
+
+def test_a_mark_is_cleared_when_its_item_is_no_longer_commute_work(env):
+    C.mark("row:b", now=NOW)
+    C.mark("conv:q1", now=NOW)
+    things = _things()
+    things[2] = dataclasses.replace(things[2], step="confirm")             # its draft waits for Send: a tap
+    things[3] = dataclasses.replace(things[3], no_reply=True)              # his word: no reply
+    C.tick("on", now=NOW, build=lambda **kw: _snap(things, record=kw["record"]))
+    assert (C.load_record().get("marks") or {}) == {}
+
+
+def test_a_trip_clears_no_mark(env):
+    C.mark("row:b", now=NOW)
+    C.tick("on", now=NOW, build=lambda **kw: _snap([], record=kw["record"], mode="travel"))
+    assert "row:b" in C.load_record()["marks"]
+
+
+# ── the cheap check ──────────────────────────────────────────────────
+
+STAMPED = "2026-11-30T15:00:00Z"
+
+
+def _stores(env, monkeypatch):
+    """A made-up ledger with one reply row, one letter case with an open
+    question, and one project, as the stores keep them."""
+    monkeypatch.setattr(ledger, "DB_PATH", env / "stamp-ledger.db")
+    c = cases.connect()
+    project_store.ensure_schema(c)
+    for rid in ("r1", "r2"):
+        c.execute("INSERT INTO ledger (id, type, status, conversation_id, created_at, updated_at, metadata) "
+                  "VALUES (?, 'response_needed', 'open', ?, ?, ?, '{}')", (rid, f"conv-{rid}", STAMPED, STAMPED))
+    c.execute("INSERT INTO cases (id, kind, opened, updated_at) VALUES ('k1', 'letter', ?, ?)", (STAMPED, STAMPED))
+    c.execute("INSERT INTO case_questions (id, kind, case_id, text, asked_at) "
+              "VALUES ('q1', 'decision', 'k1', 'Top five percent?', ?)", (STAMPED,))
+    c.execute("INSERT INTO projects (id, name, domain, kind, status, created_at, updated_at) "
+              "VALUES ('p1', 'Field trial', 'work', 'project', 'active', ?, ?)", (STAMPED, STAMPED))
+    c.commit()
+    return c
+
+
+def test_the_stamp_moves_with_a_row_a_case_or_a_project_and_with_nothing_else(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    want = {"x": {"rows": ["r1"], "cases": ["k1"], "projects": ["p1"]}, "none": {"rows": []}}
+    first = C.stamps(want)
+    assert first["x"] and first["none"] == "" and C.stamps(want) == first
+    c.execute("UPDATE ledger SET metadata = ? WHERE id = 'r2'", ('{"thread_brief": {"last_inbound": "x"}}',))
+    c.commit()
+    assert C.stamps(want) == first                                       # another row: no change
+    seen = [first["x"]]
+    for change in ("UPDATE ledger SET metadata = '{\"thread_brief\": {\"last_inbound\": \"2026-12-01\"}}' "
+                   "WHERE id = 'r1'",                                     # new mail on its thread
+                   "UPDATE ledger SET status = 'completed' WHERE id = 'r1'",   # closed
+                   "UPDATE case_questions SET answer = 'yes', answered_at = '2026-12-01' WHERE id = 'q1'",
+                   "UPDATE projects SET next_actions = 'Book the boat' WHERE id = 'p1'"):
+        c.execute(change)
+        c.commit()
+        now = C.stamps(want)["x"]
+        assert now not in seen, change
+        seen.append(now)
+    c.close()
+
+
+def test_the_check_reads_only_the_stamps_until_a_row_changes(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    things = [C.Thing(key="conv:conv-r1", title="Panel invitation", reply=True, rows=("r1",),
+                      unknown=("Whether he joins in April.",))]
+    built = []
+
+    def build(**kw):
+        built.append(kw["now"])
+        return _snap(things, record=kw["record"])
+    C.tick("on", now=NOW, build=build)
+    store = Store()
+    kw = dict(store=store, build=build, contexts=lambda keys: {}, people={})
+    assert C.ready(NOW, **kw)["built"] == [1]                             # made: its stamp is not read yet
+    C.ready(NOW + 180, **kw)                                              # the first check reads all, keeps the stamp
+    reads = len(built)
+    assert C.ready(NOW + 360, **kw)["built"] == [] and len(built) == reads    # nothing changed: the stamp alone
+    c.execute("UPDATE ledger SET metadata = '{\"thread_brief\": {\"last_inbound\": \"2026-12-01\"}}' "
+              "WHERE id = 'r1'")
+    c.commit()
+    things[0] = dataclasses.replace(things[0], unknown=("Whether he joins in April.", "Who chairs it."))
+    assert C.ready(NOW + 540, **kw)["built"] == [1] and len(built) == reads + 1
+    c.close()
