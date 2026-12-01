@@ -64,22 +64,27 @@ def test_a_slow_list_of_devices_never_shows_an_approved_one_as_waiting(app):
     stub.devices[:] = [{"id": n * 16, "name": name, "paired_at": 1793400000, "origin": "relay", "pending": True,
                         "code": code, "cards_allowed": False, "bundle_verified": False}
                        for n, name, code in (("1", "phone", "123456"), ("2", "tablet", "654321"))]
-    reads = []  # each read of the list, held until the test lets it go
-    page.route("**/api/relay/devices", lambda route: reads.append(route))
-    pumped = lambda: page.evaluate("true") and reads  # noqa: E731 - a route reaches the test only inside a Playwright call
+    reads, held = [], []  # the second read of the list is held until the test lets it go; the rest go at once
+
+    def route(r):
+        reads.append(r.request.url)
+        if len(reads) == 2:
+            held.append(r)
+        else:
+            r.continue_()
+    page.route("**/api/relay/devices", route)
+    pumped = lambda: page.evaluate("true") and held  # noqa: E731 - a route reaches the test only inside a Playwright call
     page.wait_for_selector(".thread-item")
     open_devices(page)
-    wait_for(pumped)
-    reads.pop().continue_()
     phone, tablet = (page.locator(f"#phone-devices li[data-device='{n * 16}']") for n in "12")
     expect(tablet).to_contain_text("waits for approval")
+    page.evaluate("clearInterval(addDevice.timer)")  # its 3-second read would draw the list again under the check
     phone.locator("button", has_text="Approve").click()
     wait_for(pumped)
-    old = reads.pop()
+    old = held[0]
     answer = old.fetch()  # the read after the first Approve, answered by the bot now: the tablet waits
     tablet.locator("button", has_text="Approve").click()
-    wait_for(pumped)
-    reads.pop().continue_()
+    wait_for(lambda: len(stub.approvals) == 2)
     expect(tablet).to_contain_text("not on your network")
     with page.expect_event("requestfinished", lambda r: r.url.endswith("/relay/devices")):
         old.fulfill(response=answer)  # and it comes back last
