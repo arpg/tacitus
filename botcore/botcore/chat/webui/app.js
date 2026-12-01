@@ -4125,16 +4125,17 @@ async function saveHomeSettings(e) {
 }
 
 // The sky's part of Home's page (docs/webchat.md, The sky): a choice saves on change, the place on Save; the location
-// button only fills the boxes.
-function renderSky(d) {
+// button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
+function renderSky(d, boxes = true) {
   $('sky-rows').hidden = false;
   $('sky-rows').querySelectorAll('[type=radio]').forEach((el) => { el.checked = d[el.name] === el.value; });
-  ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
+  if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
   $('sky-note').textContent = d.note || '';
 }
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
 async function saveSky(body) {
-  try { renderSky(await call('POST', '/settings/sky', body)); $('sky-note').textContent = 'Saved.'; S.homeStale = true; } catch (err) {
+  $('sky-note').textContent = ''; // "Saved." is this save's word, never the last one's
+  try { renderSky(await call('POST', '/settings/sky', body), false); $('sky-note').textContent = 'Saved.'; S.homeStale = true; } catch (err) {
     $('sky-note').textContent = `Not saved: ${err.message}`;
   }
 }

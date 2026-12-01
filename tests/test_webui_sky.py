@@ -213,6 +213,29 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
 
 
+def test_a_save_on_its_way_never_erases_what_the_owner_types_next(app):
+    """The answer to a save comes back while the owner already types the
+    next thing: it keeps his words in the boxes, and "Saved." shows only
+    once this save is answered, never left from the one before."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(home=home_with(None))
+    page.click("#open-settings")
+    page.click("#go-home")
+    page.locator("#sky-rows label:has-text('°C')").click()
+    expect(page.locator("#sky-note")).to_have_text("Saved.")
+    stub.sky_delay = 0.6
+    page.fill("#sky-name", "Pine Hollow")
+    page.fill("#sky-lat", "40.015")
+    page.fill("#sky-lon", "-105.271")
+    page.click("#sky-save")
+    wait_for(lambda: len(stub.sky_posts) == 2)
+    expect(page.locator("#sky-note")).to_have_text("")  # the last save's word is gone while this one is on its way
+    page.fill("#sky-lat", "40.1")  # the owner types on before the answer comes
+    expect(page.locator("#sky-note")).to_have_text("Saved.")
+    expect(page.locator("#sky-lat")).to_have_value("40.1")
+    assert not errors, errors
+
+
 def test_enter_in_a_settings_field_leaves_settings_open(app):
     """Settings is one dialog form: Enter in any of its fields used to
     submit it, and so close Settings. Now Enter leaves it open: on the

@@ -103,7 +103,8 @@ Settings page `home` reads `home_settings` and records each change in
 `home_posts`. `set_home` changes Home and sends a `home` event, as the
 bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
 settings (`sky`, SKY unless a test gives its own; False: a bot without
-them) and POST changes them, each body in `sky_posts`; POST /api/home/here
+them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
+seconds later); POST /api/home/here
 (the tile's "Where am I?") records each body in `heres`.
 
 Home's items open in place (docs/webchat.md, Home): with `home_src` (a
@@ -415,6 +416,7 @@ class Stub:
         self.sky = (dict(SKY) if sky is None and (home is not None or home_src is not None)
                     else (dict(sky) if sky else None))
         self.sky_posts: list[dict] = []
+        self.sky_delay = 0.0  # seconds before a save of the sky's settings is answered
         self.heres: list[dict] = []
         self.real = self._real_home(home_src) if home_src else None
         self.home_src = home_src
@@ -1556,6 +1558,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "sky"] and s.sky is not None:
             body = json.loads(self._body() or b"{}")
             s.sky_posts.append(body)
+            time.sleep(s.sky_delay)
             ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh")}
             for k, v in body.items():
                 if k == "place" and isinstance(v, dict):
