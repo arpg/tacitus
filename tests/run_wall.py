@@ -119,16 +119,17 @@ def browser_jobs() -> int:
     return max(1, min(4, round((cpus - load) / 2)))
 
 
-def wall_jobs() -> int:
+def wall_jobs(browser_lane: bool = True) -> int:
     """How many non-browser files run at once: WALL_JOBS, else the CPUs
-    less the browser lane's, at most eight. Not the load average: a wall
-    run just before leaves its own load in it, and the next run then ran
-    two at a time for no one's sake; too many at once only slows a file."""
+    less the browser lane's (all of them with no browser lane), at most
+    eight. Not the load average: a wall run just before leaves its own
+    load in it, and the next run then ran two at a time for no one's sake;
+    too many at once only slows a file."""
     env = os.environ.get("WALL_JOBS", "")
     if env.isdigit() and int(env) > 0:
         return int(env)
     cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
-    return max(1, min(8, cpus - browser_jobs()))
+    return max(1, min(8, cpus - (browser_jobs() if browser_lane else 0)))
 
 
 def failing_tests(out: str) -> list:
@@ -431,7 +432,7 @@ def main(argv: list | None = None) -> int:
         sorted((TESTS.parent / "botcore" / "tests").glob("test_*.py"))
     browser = [] if "--no-browser" in argv else [p for p in files if p.match(BROWSER)]
     rest = [] if "--browser" in argv else [p for p in files if not p.match(BROWSER)]
-    jobs, rest_jobs = browser_jobs(), wall_jobs()
+    jobs, rest_jobs = browser_jobs(), wall_jobs(browser_lane=bool(browser))
     alone = [p for p in rest if p.name in SERIAL]
     rest = [p for p in rest if p.name not in SERIAL]
     print(f"  {len(browser)} browser files, {jobs} at a time, beside {len(rest)} other files "

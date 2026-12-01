@@ -110,3 +110,11 @@ def test_every_file_runs_in_the_suites_zone_whatever_the_shell_says(monkeypatch)
     assert run_wall._test_env()["TZ"] == conftest.SUITE_TZ
     monkeypatch.setenv("WALL_TZ", "Etc/GMT+12")
     assert run_wall._test_env()["TZ"] == "Etc/GMT+12"
+
+
+def test_with_no_browser_lane_the_other_files_take_every_cpu(monkeypatch):
+    monkeypatch.delenv("WALL_JOBS", raising=False)
+    monkeypatch.setattr(run_wall, "browser_jobs", lambda: 2)
+    monkeypatch.setattr(run_wall.os, "sched_getaffinity", lambda _pid: set(range(4)), raising=False)
+    monkeypatch.setattr(run_wall.os, "cpu_count", lambda: 4)
+    assert run_wall.wall_jobs() == 2 and run_wall.wall_jobs(browser_lane=False) == 4
