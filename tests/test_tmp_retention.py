@@ -45,3 +45,35 @@ def test_under_a_moved_clock_nothing_is_pruned(tmp_path, monkeypatch):
 
 def test_the_real_tests_name_the_tripwire_sandbox():
     assert "ea-test-tripwire-" in tr.prefixes()
+
+
+def test_a_sandbox_in_use_survives_any_clock_and_a_dead_ones_goes(tmp_path, monkeypatch):
+    """A sandbox whose maker lives stays, even under a clock 400 days on;
+    one whose maker is gone, or that names a reused pid with another
+    start, goes; an unmarked one goes by age alone, as before."""
+    import json
+    import subprocess
+    import sys
+    monkeypatch.delenv("WALL_CLOCK_SHIFT", raising=False)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_x.py").write_text('SANDBOX = tempfile.mkdtemp(prefix="ea-test-tripwire-")\n')
+    tmp = tmp_path / "tmp"
+    live, dead, reused, bare, young = (tmp / f"ea-test-tripwire-{n}" for n in
+                                       ("live", "dead", "reused", "bare", "young"))
+    for d in (live, dead, reused, bare, young):
+        d.mkdir(parents=True)
+    tr.mark_in_use(live)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    (dead / tr.LOCK).write_text(json.dumps({"pid": gone.pid, "start": "1"}))
+    (reused / tr.LOCK).write_text(json.dumps({"pid": os.getpid(), "start": "not-its-start"}))
+    later = time.time() + 400 * 86400
+    then = time.time() - 30 * 3600
+    for d in (live, dead, reused, bare):
+        os.utime(d, (then, then))
+    assert tr.in_use(live) and not tr.in_use(dead) and not tr.in_use(reused) and not tr.in_use(bare)
+    assert tr.prune(24, tmp=str(tmp), now=later, tests=tests) == 4
+    assert sorted(p.name for p in tmp.iterdir()) == ["ea-test-tripwire-live"]
+    young.mkdir()
+    assert tr.prune(24, tmp=str(tmp), tests=tests) == 0 and young.exists()

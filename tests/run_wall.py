@@ -84,6 +84,14 @@ TOOL_GUARD = LIVE_HOOK / "guard"
 _GUARD_DIR: list = []
 
 
+def _mark(sandbox: str) -> None:
+    """The sandbox is this wall's while it runs: no sweep removes it
+    (tests/_tmp_retention.py)."""
+    sys.path.insert(0, str(TESTS))
+    import _tmp_retention
+    _tmp_retention.mark_in_use(sandbox)
+
+
 def tool_guard_dir() -> str:
     """This run's guard directory, first on every file's PATH: an entry
     for each guarded tool the host has (none for one it lacks, so a test
@@ -98,6 +106,7 @@ def tool_guard_dir() -> str:
     sys.path.insert(0, str(LIVE_HOOK))
     import _tool_guard
     d = tempfile.mkdtemp(prefix="wall-guard-")
+    _mark(d)
     host = os.pathsep.join(p for p in os.environ.get("PATH", os.defpath).split(os.pathsep)
                            if p and os.path.realpath(p) not in (os.path.realpath(TOOL_GUARD), d))
     script = TOOL_GUARD / "_guard.sh"
@@ -315,8 +324,10 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
     """(ok, label, output) for one test file, run with a temporary
     directory of its own (file_env): removed when the file passes, kept
     for a look when it fails."""
-    # A literal prefix, so _tmp_retention removes a kept one after a day.
+    # A literal prefix, so _tmp_retention removes a kept one after a day,
+    # and never while this wall runs (mark_in_use).
     tmp = tempfile.mkdtemp(prefix="wall-file-")
+    _mark(tmp)
     env = file_env(tmp, env)
     ok, label, out = _check_file(path, env)
     found = live_findings(path, live_records(env.get("WALL_LIVE_LOG", "")))
@@ -374,6 +385,7 @@ def _check_file(path: Path, env: dict) -> tuple:
         # As tests/conftest.py does under pytest: no file reads or writes the
         # real owner-private dir, a script-style file (no conftest) included.
         priv = tempfile.mkdtemp(prefix="ea-private-test-")
+        _mark(priv)
         run_env["EA_PRIVATE_DIR"] = priv
     try:
         # No terminal: code that would prompt (a Graph sign-in started from a
