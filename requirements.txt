@@ -26,4 +26,4 @@ playwright>=1.65.2
 # regress to the 2026-08-28 state where every PDF extracted to "".
 pypdf>=7.2.0
 # sent_index ranks the user's sent mail by embedding similarity.
-numpy>=2.5.5
+numpy>=1.26
