@@ -1333,12 +1333,20 @@ commute"). Three steps, each code's:
    the `commute` purpose, which is a hosted reader on its own, and whose
    PURPOSES entry names the owner-side `handoff_reads`
    (`item_context.purpose_full`): at `full` every part reads at full and a
-   case's materials go in as text through doc_text; otherwise each keep
-   level's view. Within 12,000 characters, shedding the project's other
-   titles, the gists, the decisions, the materials, then the last item.
-   `prepare` puts it in the web store (`store.add_file`), never in the
-   resident's space, and keeps its manifest (per item the level, views,
-   material sizes, what was left out).
+   case's materials go in as text through doc_text, and item_context's
+   `mail_text` part (`mail_part`, built only where its view is full)
+   carries each item's thread as text from the owner's own read
+   (`commute.read_thread`: graph_actions get-conversation or the Gmail
+   thread, quotes cut, attached documents downloaded to the owner-private
+   commute folder, read through doc_text and removed); otherwise each keep
+   level's view and no mail is read. The file's own text stays within
+   12,000 characters (shedding the project's other titles, the gists, the
+   decisions, then the last item); the mail and files beside it within
+   the `commute.*` character settings. `prepare` puts it in the web store
+   (`store.add_file`) under a random `owner-commute-` id, never in the
+   resident's space; `GET /api/files/{id}` serves an `owner-` file only to
+   a request that may act on a card. The record keeps its manifest (per
+   item the level, views, material and mail sizes, what was left out).
 3. The order (`commute_order`): the bot hands a pasted message that holds
    a commute's block (a `TACITUS RETURN` line, then `commute: <id>  code:
    <code>`) to `receive` before any turn; no model reads it. `parse` reads

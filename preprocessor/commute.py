@@ -58,13 +58,19 @@ once a morning in the window and logs hashed keys, kinds and scores to
 the day's batches, which the Home card offers and `POST /api/home/commute`
 prepares as a file for the existing Send to Claude share.
 
-The file (brief): one Markdown file per batch, built by code within
-BRIEF_CHARS, each item through item_context's `commute` purpose: the keep
-level's view of a lane on its own, or every part at full when the
-owner-side `handoff_reads` is `full` (handoff_reads()), and then a
-letter's materials go in as text (doc_text). Labels (L1, L2), never ids;
-the rules for a spoken conversation; the work order's exact shape with
-the commute's id and a code only this record holds.
+The file (brief): one Markdown file per batch, built by code, its own
+text within BRIEF_CHARS, each item through item_context's `commute`
+purpose: the keep level's view of a lane on its own, or every part at
+full when the owner-side `handoff_reads` is `full` (handoff_reads()), and
+then each item's mail goes in as text (item_context's `mail_text` part,
+the owner's own read: read_thread, oldest first, quotes cut), with the
+attached documents and a letter's materials as text through doc_text,
+within the `commute.*` bounds of the whole file's mail, one message and
+one file (FILE_LIMITS). Labels (L1, L2), never ids; the rules for a
+spoken conversation; the work order's exact shape with the commute's id
+and a code only this record holds. It goes into the web store under a
+random owner-only id (FILE_PREFIX): served only to a device that may make
+a choice on Home.
 
 The record (`<private dir>/commute/record.json`, owner-private): each
 day's batches, each commute's items, labels, keys, levels, the file's
@@ -148,8 +154,18 @@ DEFAULT_MODE = "off"
 
 # The file.
 BRIEF_CHARS = 12_000
-MATERIAL_CHARS = 3_000
-MATERIAL_MIN = 300
+# With handoff_reads `full`, the file's mail text and files beside its
+# BRIEF_CHARS (settings `commute.mail_chars`, `.message_chars`,
+# `.attachment_chars`): the mail and files of the whole file, one
+# message's own words, one attached file or material as text.
+FILE_LIMITS = {"mail": 40_000, "message": 3_000, "attachment": 3_000}
+# Shedding stops halving a message or a file here.
+EXTRA_MIN = 300
+# The attached files a thread's text takes in (doc_text reads them), and
+# the largest one read.
+DOC_SUFFIXES = (".pdf", ".docx", ".xlsx", ".xlsm", ".txt", ".md", ".csv", ".tsv", ".rtf", ".html",
+                ".htm", ".tex", ".json", ".xml")
+ATTACH_MAX_BYTES = 10 * 1024 * 1024
 GIST_CHARS = 200
 GISTS = 3
 NOTES_CHARS = 400
@@ -159,6 +175,9 @@ ORDER_DAYS = 7
 # The record keeps a day this long.
 RECORD_DAYS = 60
 SUFFIX = ".claude.md"
+# The web store's id prefix for a file only the owner's own devices fetch
+# (botcore's web_frontend.OWNER_FILE_PREFIX, then "commute-").
+FILE_PREFIX = "owner-commute-"
 MIMETYPE = "text/markdown"
 
 DIRNAME = "commute"
@@ -253,7 +272,10 @@ def settings() -> dict:
             "shown_min": int(_setting("commute.shown_min", SHOWN_MIN)),
             "rest_after": int(_setting("commute.rest_after", REST["after"])),
             "rest_days": int(_setting("commute.rest_days", REST["days"])),
-            "weights": {k: float(_setting(f"commute.weight.{k}", WEIGHTS[k])) for k in KINDS}}
+            "weights": {k: float(_setting(f"commute.weight.{k}", WEIGHTS[k])) for k in KINDS},
+            "file": {"mail": int(_setting("commute.mail_chars", FILE_LIMITS["mail"])),
+                     "message": int(_setting("commute.message_chars", FILE_LIMITS["message"])),
+                     "attachment": int(_setting("commute.attachment_chars", FILE_LIMITS["attachment"]))}}
 
 
 def horizon_day(h, today: date) -> date:
@@ -1335,7 +1357,7 @@ def _case_facts(t: Thing, view: str, opts: dict, who: str) -> tuple[list[str], l
         lines.append("Materials on file: " + "; ".join(f"{k} ({len(v)})" for k, v in have.items() if v))
     if opts.get("materials") and view == "full":
         for m in (c.get("materials") or [])[:6]:
-            text = _material_text(str(m.get("ref") or ""), opts["materials"])
+            text = _material_text(str(m.get("ref") or ""), opts["materials"]) if opts["materials"] else ""
             if text:
                 mats.append({"kind": str(m.get("kind") or "other"), "text": text})
     return lines, mats
@@ -1401,7 +1423,36 @@ def _item_view(t: Thing, ctx) -> tuple[str, str]:
         return "local", "fixed line"
 
 
-def _render(c: dict, snap: Snap, ctxs: dict, opts: dict) -> tuple[str, list[dict]]:
+def _mail_lines(ctx, opts: dict) -> tuple[list[str], int]:
+    """(the item's mail as text, the messages in it): only where the
+    Context's view of `mail_text` is full (the owner-side handoff_reads
+    `full`), oldest first, each message cut to opts["message"] and each
+    attached file to opts["attachment"], the newest opts["messages"] per
+    item when shedding set it; names, never addresses."""
+    if ctx is None or ctx.views.get("mail_text") != "full" or not opts.get("mail", True):
+        return [], 0
+    msgs = [m for t in (ctx.packed.get("mail_text") or {}).get("threads") or [] for m in t.get("messages") or []]
+    msgs.sort(key=lambda m: str(m.get("sent") or ""))
+    if opts.get("messages"):
+        msgs = msgs[-opts["messages"]:]
+    if not msgs:
+        return [], 0
+    out = ["The mail, oldest first (each message's own words):"]
+    for m in msgs:
+        d = _date(m.get("sent"))
+        out.append(f"- {day_words(d) if d else 'Undated'}, {_name_only(m.get('from'))}:")
+        text = str(m.get("text") or "").strip()
+        cap = int(opts.get("message") or 0)
+        out += ["~~~", text if len(text) <= cap else text[:cap - 1].rstrip() + "\u2026", "~~~"]
+        for a in m.get("attachments") or [] if opts.get("attachment") else []:
+            body = str(a.get("text") or "")
+            cap = int(opts["attachment"])
+            out += [f"  Attached file {_one(a.get('name'), 80)}, as text:", "~~~",
+                    body if len(body) <= cap else body[:cap - 1].rstrip() + "\u2026", "~~~"]
+    return out, len(msgs)
+
+
+def _render(c: dict, snap: Snap, ctxs: dict, opts: dict) -> tuple[str, list[dict], int]:
     name = owner_name()
     first = name.split(" ")[0] if name != "the owner" else "the owner"
     things = {t.key: t for t in snap.things}
@@ -1411,6 +1462,7 @@ def _render(c: dict, snap: Snap, ctxs: dict, opts: dict) -> tuple[str, list[dict
            "", RULES.format(name=first), "", "## The items", ""]
     manifest = []
     left: list[str] = []
+    extra = 0
     for it in c["items"]:
         t = things.get(it["key"]) or Thing(key=it["key"], title=it.get("title") or "An item",
                                            due=it.get("due") or "", project=it.get("project") or "",
@@ -1448,14 +1500,19 @@ def _render(c: dict, snap: Snap, ctxs: dict, opts: dict) -> tuple[str, list[dict
             words = [w for w in (ic.as_decision(x) for x in ctx.packed.get("owner_word") or []) if w]
         if words:
             lines.append(f"{first}'s earlier word: {_mod('item_context').word_line(words, who=first)}")
+        more: list[str] = []
         for m in mats:
-            lines += [f"Material ({m['kind']}), as text:", "~~~", m["text"], "~~~"]
-        out += lines + [""]
+            more += [f"Material ({m['kind']}), as text:", "~~~", m["text"], "~~~"]
+        mail, n_msgs = _mail_lines(ctx, opts)
+        more += mail
+        extra += sum(len(x) + 1 for x in more)
+        out += lines + more + [""]
         manifest.append({"label": it["label"], "key": it["key"], "kind": it["kind"],
                          "level": level, "view": view,
                          "views": dict(ctx.views) if ctx is not None else {},
                          "materials": [{"kind": m["kind"], "chars": len(m["text"])} for m in mats],
-                         "left_out": not open_, "chars": len("\n".join(lines))})
+                         "mail": {"messages": n_msgs, "chars": sum(len(x) + 1 for x in mail)},
+                         "left_out": not open_, "chars": len("\n".join(lines + more))})
     pid = c.get("project") or ""
     p = snap.projects.get(pid)
     if p is not None:
@@ -1485,7 +1542,7 @@ def _render(c: dict, snap: Snap, ctxs: dict, opts: dict) -> tuple[str, list[dict
         out += ["## How to open", opening, ""]
     items = "".join(ITEM_HELP.format(label=i["label"], name=first) for i in c["items"])
     out.append(ORDER_HELP.format(cid=c["id"], code=c["code"], items=items, name=first))
-    return header(snap.full, left) + "\n".join(out).rstrip() + "\n", manifest
+    return header(snap.full, left) + "\n".join(out).rstrip() + "\n", manifest, extra
 
 
 # The views an item can have in the file, in plain words for its header
@@ -1498,65 +1555,245 @@ def header(full: bool, left: list[str]) -> str:
     """Code's first lines: what the file holds (as a hand-off file's
     header says it)."""
     if full:
-        return ("> From Tacitus: by the owner's setting, this file may include mail kept on this machine, "
-                "and a letter's materials as text.\n\n")
+        return ("> From Tacitus: by the owner's setting, this file holds the owner's mail as text, mail kept "
+                "on this machine too, with the files the work needs.\n\n")
     if not left:
         return "> From Tacitus: no mail kept on this machine is in this file.\n\n"
     return ("> From Tacitus: mail kept on this machine is in this file only as its keep level allows.\n"
             + "".join(f"> - {x}\n" for x in left) + "\n")
 
 
-def brief(c: dict, snap: Snap, *, contexts=None, people: dict | None = None) -> tuple[str, dict]:
+def brief(c: dict, snap: Snap, *, contexts=None, people: dict | None = None,
+          limits: dict | None = None) -> tuple[str, dict]:
     """(the commute file, its manifest) for one stored commute `c`, by
-    code, within BRIEF_CHARS. `contexts(keys) -> {key: Context}` reads
-    the items through item_context's `commute` purpose (the live read
-    when not given). Shed in order when over: the other titles of the
-    project, the thread's gists, the project's decisions, the materials'
-    text (halved down to MATERIAL_MIN, then out), then the last item,
-    which moves to another day. The manifest names what went: per item
-    its level and views, materials' sizes, whether its text was left out,
-    and the items dropped."""
-    keys = [i["key"] for i in c["items"] if not i["key"].startswith("project:")]
-    ctxs = (contexts or _live_contexts)(keys) if keys else {}
+    code. `contexts(keys) -> {key: Context}` reads the items through
+    item_context's `commute` purpose (the live read when not given: with
+    handoff_reads `full` it takes each item's mail as text too). The file's
+    own text stays within BRIEF_CHARS, shedding in order the project's
+    other titles, the thread's gists, the project's decisions, then the
+    last item (it moves to another day). With handoff_reads `full` the
+    mail, its attached files and a letter's materials go in as text beside
+    it, within `limits` (the `commute.*` settings: the whole file's mail,
+    one message, one file), shedding by halving each message and file down
+    to EXTRA_MIN, then the files, then the older messages. The manifest
+    names what went: per item its level and views, the materials' and the
+    mail's sizes, whether its text was left out, and the items dropped."""
     full = snap.full
-    opts = {"not_in": True, "gists": True, "journal": True, "materials": MATERIAL_CHARS if full else 0,
+    lim = {**FILE_LIMITS, **(limits or settings()["file"])}
+    keys = [i["key"] for i in c["items"] if not i["key"].startswith("project:")]
+    read = contexts or (lambda ks: _live_contexts(ks, mail=_mail_option(lim) if full else None))
+    ctxs = read(keys) if keys else {}
+    opts = {"not_in": True, "gists": True, "journal": True, "mail": True, "messages": 0,
+            "materials": lim["attachment"] if full else 0, "message": lim["message"],
+            "attachment": lim["attachment"],
             "people": people if people is not None else (_people_notes() if full else {})}
+    cap = lim["mail"] if full else 0
     c = dict(c, items=list(c["items"]))
     dropped: list[str] = []
+    shed: list[str] = []
     while True:
-        text, manifest = _render(c, snap, ctxs, opts)
-        if len(text) <= BRIEF_CHARS:
+        text, manifest, extra = _render(c, snap, ctxs, opts)
+        base = len(text) - extra
+        if base > BRIEF_CHARS:
+            step = next((k for k in ("not_in", "gists", "journal") if opts[k]), "")
+            if step:
+                opts[step] = False
+                shed.append(step)
+            elif len(c["items"]) > 1:
+                dropped.append(c["items"].pop()["label"])
+            else:
+                text = text[:BRIEF_CHARS + cap - 2].rstrip() + "\n"
+                break
+            continue
+        if extra <= cap:
             break
-        if opts["not_in"]:
-            opts["not_in"] = False
-        elif opts["gists"]:
-            opts["gists"] = False
-        elif opts["journal"]:
-            opts["journal"] = False
-        elif opts["materials"] > MATERIAL_MIN:
-            opts["materials"] = max(MATERIAL_MIN, opts["materials"] // 2)
-        elif opts["materials"]:
-            opts["materials"] = 0
-        elif len(c["items"]) > 1:
-            dropped.append(c["items"].pop()["label"])
+        if max(opts["message"], opts["attachment"], opts["materials"]) > EXTRA_MIN:
+            for k in ("message", "attachment", "materials"):
+                if opts[k] > EXTRA_MIN:
+                    opts[k] = max(EXTRA_MIN, opts[k] // 2)
+            shed.append("halved")
+        elif opts["attachment"] or opts["materials"]:
+            opts["attachment"] = opts["materials"] = 0
+            shed.append("files")
+        elif max((i["mail"]["messages"] for i in manifest), default=0) > 1:
+            opts["messages"] = max(1, max(i["mail"]["messages"] for i in manifest) // 2)
+            shed.append("older messages")
+        elif opts["mail"]:
+            opts["mail"] = False
+            shed.append("mail")
         else:
-            text = text[:BRIEF_CHARS - 2].rstrip() + "\n"
             break
     return text, {"chars": len(text), "full": full, "items": manifest, "dropped": dropped,
-                  "sha": hashlib.sha256(text.encode()).hexdigest()[:16],
-                  "shed": [k for k in ("not_in", "gists", "journal") if not opts[k]]
-                  + (["materials"] if full and opts["materials"] < MATERIAL_CHARS else [])}
+                  "sha": hashlib.sha256(text.encode()).hexdigest()[:16], "shed": list(dict.fromkeys(shed))}
 
 
-def _live_contexts(keys: list[str]) -> dict:
+def _mail_option(lim: dict) -> dict:
+    """item_context's `mail` option for the commute file: the owner's own
+    read (read_thread) and the bounds of one message, one file and one
+    item's mail (the whole file's)."""
+    return {"read": read_thread, "limits": {"message": lim["message"], "attachment": lim["attachment"],
+                                           "total": lim["mail"]}}
+
+
+def _live_contexts(keys: list[str], mail: dict | None = None) -> dict:
     ic = _mod("item_context")
     out = {}
     for k in keys:
         try:
-            out[k] = ic.for_item(k, purpose="commute", reader="hosted")
+            out[k] = ic.for_item(k, purpose="commute", reader="hosted", mail=mail)
         except Exception:
             continue
     return out
+
+
+# ── the owner's own read of a thread (the mail text at full) ─────────
+
+def _graph(*argv) -> dict:
+    """One graph_actions verb as this process (the owner's: the bot or his
+    shell, which hold his mail's sign-in); {} when it printed no JSON."""
+    import subprocess
+    r = subprocess.run([sys.executable, str(HERE / "graph_actions.py"), *argv], capture_output=True,
+                       text=True, timeout=120, cwd=str(HERE.parent))
+    out = r.stdout or ""
+    i = out.find("{")
+    try:
+        got = json.loads(out[i:]) if i >= 0 else {}
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+# The Outlook reader; tests put a fake here.
+GRAPH = _graph
+
+
+def _tmp_dir() -> Path:
+    d = _ensure_dir() / "tmp"
+    d.mkdir(mode=0o700, exist_ok=True)
+    _ot.check_owner_dir(d)
+    return d
+
+
+def _file_text(path: Path, cap: int) -> str:
+    """A downloaded file as text through doc_text (a PDF, a Word file, a
+    sheet or a text file), at most `cap` characters; '' when it has none."""
+    try:
+        text = _mod("doc_text").document_text(Path(path))
+    except Exception:
+        return ""
+    lines = [x.rstrip() for x in text.splitlines() if x.strip()]
+    if lines and lines[0].startswith(f"# {Path(path).name}"):
+        lines = lines[1:]   # doc_text's heading names the private temp file
+    text = "\n".join(lines)
+    return text if len(text) <= cap else text[:cap - 1].rstrip() + "\u2026"
+
+
+def _wanted(name: str, size, inline=False, image=False) -> bool:
+    """An attached file the work may need as text: a document by its name,
+    not a picture, not one the body shows, not over ATTACH_MAX_BYTES."""
+    try:
+        big = int(size or 0) > ATTACH_MAX_BYTES
+    except (TypeError, ValueError):
+        big = True
+    return bool(name) and str(name).lower().endswith(DOC_SUFFIXES) and not (inline or image or big)
+
+
+def _downloaded(fetch, name: str, cap: int) -> str:
+    """fetch(path) writes the file to a private temp path; its text."""
+    path = _tmp_dir() / f"{secrets.token_hex(8)}{Path(str(name)).suffix.lower()}"
+    try:
+        return _file_text(path, cap) if fetch(path) and path.exists() else ""
+    except Exception:
+        return ""
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _outlook_thread(conv: str, cap_msg: int, cap_att: int) -> list[dict]:
+    got = GRAPH("get-conversation", "--conversation-id", conv, "--max-chars", str(cap_msg))
+    out = []
+    for m in got.get("messages") or []:
+        if not isinstance(m, dict) or m.get("is_draft"):
+            continue
+        frm = m.get("from") or {}
+        name = (frm.get("name") or "") if isinstance(frm, dict) else str(frm)
+        atts = []
+        for a in m.get("attachments") or []:
+            if isinstance(a, dict) and _wanted(a.get("name"), a.get("size"), a.get("is_inline"), a.get("is_image")):
+                text = _downloaded(lambda p, a=a, mid=m.get("id"): bool(GRAPH(
+                    "download-attachment", "--message-id", str(mid), "--attachment-id", str(a.get("id")),
+                    "--output", str(p)).get("saved")), a["name"], cap_att)
+                if text:
+                    atts.append({"name": a["name"], "text": text})
+        out.append({"from": name, "sent": str(m.get("sent") or ""), "text": str(m.get("text") or ""),
+                    "attachments": atts})
+    return out
+
+
+def _gmail_accounts() -> list[str]:
+    try:
+        ri = _mod("resident_io")
+        prof = json.loads(ri.read_text(_ot.ea_dir() / "config" / "user-profile.json") or "{}")
+        return [a for a in prof.get("gmail_accounts") or [] if isinstance(a, str) and a]
+    except Exception:
+        return []
+
+
+def _gmail_thread(thread_id: str, cap_msg: int, cap_att: int) -> list[dict]:
+    import email.utils as eu
+    gc = _mod("gmail_client")
+    try:
+        own = _mod("graph_actions")._own_text
+    except Exception:
+        def own(x):
+            return x
+    for account in _gmail_accounts():
+        got = gc.get_thread(account, thread_id)
+        if not isinstance(got, dict) or got.get("error") or not got.get("messages"):
+            continue
+        out = []
+        for m in got["messages"]:
+            if "DRAFT" in (m.get("label_ids") or []):
+                continue
+            try:
+                sent = eu.parsedate_to_datetime(m.get("date") or "").astimezone(timezone.utc).isoformat()
+            except (TypeError, ValueError):
+                sent = ""
+            atts = []
+            for a in m.get("attachments") or []:
+                if isinstance(a, dict) and _wanted(a.get("filename"), a.get("size"), a.get("is_inline"),
+                                                   a.get("is_image")):
+                    text = _downloaded(lambda p, a=a, mid=m.get("id"): not gc.download_attachment(
+                        account, str(mid), str(p), attachment_id=a.get("attachment_id")).get("error"),
+                        a["filename"], cap_att)
+                    if text:
+                        atts.append({"name": a["filename"], "text": text})
+            name = str(m.get("from") or "").split("<")[0].strip(" \"'")
+            out.append({"from": name, "sent": sent, "text": own(str(m.get("body") or ""))[:cap_msg],
+                        "attachments": atts})
+        return out
+    return []
+
+
+def read_thread(conv: str, provider: str = "outlook") -> list[dict]:
+    """One thread of the owner's mail, as this process reads it (his own
+    sign-in: the bot or his shell), oldest first: [{"from" (a name),
+    "sent", "text" (the message's own words, the quoted history cut),
+    "attachments": [{"name", "text"}]}]; [] when it cannot be read. The
+    attached documents are downloaded to the owner-private commute folder,
+    read through doc_text and removed at once. Called only for the file
+    at full (item_context.mail_part)."""
+    lim = settings()["file"]
+    try:
+        if provider == "gmail":
+            return _gmail_thread(conv, lim["message"], lim["attachment"])
+        return _outlook_thread(conv, lim["message"], lim["attachment"])
+    except Exception as e:
+        print(f"commute: a thread was not read: {str(e)[:160]}", file=sys.stderr)
+        return []
 
 
 def _people_notes() -> dict:
@@ -1616,7 +1853,11 @@ def prepare(n: int, *, now: float | None = None, store=None, channel: str = "", 
     data = text.encode("utf-8")
     meta = {"id": "", "name": file_name(c), "mimetype": MIMETYPE, "size": len(data)}
     if store is not None:
-        row = store.add_file(None, channel, meta["name"], data, MIMETYPE) or {}
+        # A random id under the web store's owner-only prefix: the file is
+        # served only where a choice on Home may be made (web_frontend
+        # OWNER_FILE_PREFIX), and no id can be guessed.
+        row = store.add_file(f"{FILE_PREFIX}{secrets.token_urlsafe(18)}", channel, meta["name"], data,
+                             MIMETYPE) or {}
         meta["id"] = str(row.get("id") or "")
     keep = [i for i in c["items"] if i["label"] not in manifest["dropped"]]
 

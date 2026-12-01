@@ -532,6 +532,7 @@ KIND_SAYS = {
     "morning": "a time of day in the morning, 24-hour, at noon or before: \"07:30\" or \"11:00\"",
     "weekdays": "the days of the week, by their first three letters: \"mon,tue,wed,thu,fri\"",
     "weight": "a weight from 0.25 to 4, 1 for none: \"1.5\"",
+    "chars": "a number of characters, 200 to 200,000: \"3000\"",
 }
 # What a setting that is none means, said in the listing in place of "null".
 NONE_SAYS = {
@@ -623,6 +624,13 @@ SETTINGS: dict[str, Spec] = {
     "commute.rest_after": Spec("count", "commute", "REST", "after",
                                "how often a thing is offered and passed over before it rests"),
     "commute.rest_days": Spec("days", "commute", "REST", "days", "days a thing passed over that often rests"),
+    "commute.mail_chars": Spec("chars", "commute", "FILE_LIMITS", "mail",
+                               "the most characters of mail and files one commute file holds, when it "
+                               "holds everything"),
+    "commute.message_chars": Spec("chars", "commute", "FILE_LIMITS", "message",
+                                  "the most characters of one message in a commute file"),
+    "commute.attachment_chars": Spec("chars", "commute", "FILE_LIMITS", "attachment",
+                                     "the most characters of one attached file or material in a commute file"),
     "commute.weight.letter_points": Spec("weight", "commute", "WEIGHTS", "letter_points",
                                          "how much your record favours points for letters"),
     "commute.weight.letter_questions": Spec("weight", "commute", "WEIGHTS", "letter_questions",
@@ -777,6 +785,10 @@ def check_value(key: str, value):
         if not got or not got <= set(WEEKDAYS):
             raise ValueError(KIND_SAYS["weekdays"])
         return [d for d in WEEKDAYS if d in got]
+    if kind == "chars":
+        if isinstance(value, str):
+            value = value.replace(",", "").strip()
+        return _whole(value, 200, 200_000, "a number of characters")
     if kind == "weight":
         try:
             w = float(value)

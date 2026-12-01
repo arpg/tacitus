@@ -475,12 +475,159 @@ def test_the_file_stays_within_its_size_shedding_in_order(env):
         t.case["notes"] = "Long notes. " * 60
         things.append(t)
         items.append({"label": f"L{i + 1}", "key": f"case:c{i}", "kind": "letter_points", "level": "full"})
+    limits = {"mail": 4000, "message": 1000, "attachment": 3000}
     text, m = C.brief(_stored(items, kind="letter_points"), _snap(things, full=True), contexts=lambda keys: {},
-                      people={})
-    assert len(text) <= C.BRIEF_CHARS and m["chars"] == len(text)
-    assert "materials" in m["shed"]
-    assert "ITEM L1" in text and "commute: commute-2026-12-01-1" in text
-    assert all(x["chars"] <= C.MATERIAL_CHARS for i in m["items"] for x in i["materials"])
+                      people={}, limits=limits)
+    assert len(text) <= C.BRIEF_CHARS + limits["mail"] and m["chars"] == len(text)
+    assert "halved" in m["shed"] and m["dropped"] == []
+    assert "ITEM L5" in text and "commute: commute-2026-12-01-1" in text
+    assert all(x["chars"] <= C.EXTRA_MIN * 4 for i in m["items"] for x in i["materials"])
+    # with handoff_reads off the same letters hold no materials and fit the file's own size
+    off, m2 = C.brief(_stored(items, kind="letter_points"), _snap(things), contexts=lambda keys: {}, people={})
+    assert len(off) <= C.BRIEF_CHARS and not any(i["materials"] for i in m2["items"])
+
+
+# ── the mail as text, at full only ───────────────────────────────────
+
+MAIL = {
+    "conv-panel": [
+        {"from": "Robin Vale", "sent": "2026-03-06T08:00:00Z",
+         "text": "Would you join the review panel in April? We meet on the 14th.",
+         "attachments": [{"name": "panel-charge.docx", "text": "The panel reviews six proposals in one day."}]},
+        {"from": "Lee Park", "sent": "2026-03-07T09:30:00Z",
+         "text": "Adding: travel is covered, and the room has a screen.", "attachments": []},
+    ],
+    "conv-kept": [
+        {"from": "An Applicant", "sent": "2026-03-08T09:00:00Z",
+         "text": "My application deadline moved to March 20.", "attachments": []},
+    ],
+}
+
+
+def _reader(calls):
+    def read(conv, provider):
+        calls.append((conv, provider))
+        return [dict(m) for m in MAIL.get(conv, [])]
+    return read
+
+
+def _mail_contexts(path, snap, calls, limits=None):
+    def read(keys):
+        conn = sqlite3.connect(str(path))
+        try:
+            return {k: ic.for_item(k, purpose="commute", reader="hosted", snap=snap, conn=conn, records=False,
+                                   mail={"read": _reader(calls), "limits": limits}) for k in keys}
+        finally:
+            conn.close()
+    return read
+
+
+def test_the_mail_text_part_is_built_only_where_its_view_is_full(env, monkeypatch):
+    path, rsnap = _world(env)
+    calls: list = []
+    off = _mail_contexts(path, rsnap, calls)(["conv:conv-panel", "conv:conv-kept"])
+    assert calls == []                                                # nothing read: no reader gets it
+    assert all("mail_text" not in c.parts and "mail_text" not in c.packed for c in off.values())
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "full"})
+    full = _mail_contexts(path, rsnap, calls)(["conv:conv-panel", "conv:conv-kept"])
+    assert sorted(calls) == [("conv-kept", "outlook"), ("conv-panel", "outlook")]
+    panel = full["conv:conv-panel"]
+    assert panel.views["mail_text"] == "full" and panel.parts["mail_text"].provenance == "mail"
+    msgs = panel.packed["mail_text"]["threads"][0]["messages"]
+    assert [m["from"] for m in msgs] == ["Robin Vale", "Lee Park"]   # oldest first
+    assert full["conv:conv-kept"].views["mail_text"] == "full"
+    # another purpose never builds it, whatever the setting
+    conn = sqlite3.connect(str(path))
+    try:
+        calls.clear()
+        review = ic.for_item("conv:conv-panel", purpose="review", reader="hosted", snap=rsnap, conn=conn,
+                             records=False, mail={"read": _reader(calls)})
+    finally:
+        conn.close()
+    assert calls == [] and "mail_text" not in review.parts
+
+
+def test_the_mail_text_part_keeps_its_bounds_and_drops_the_oldest_first():
+    msgs = [{"from": "A", "sent": f"2026-03-0{i}T09:00:00Z", "text": f"message {i} " + "x" * 300,
+             "attachments": [{"name": "a.pdf", "text": "y" * 500}]} for i in range(1, 6)]
+    part = ic.mail_part(["c1", "c2"], read=lambda conv, prov: msgs if conv == "c1" else [],
+                        limits={"message": 100, "attachment": 50, "total": 450})
+    ms = part.data["threads"][0]["messages"]
+    assert all(len(m["text"]) <= 100 and len(m["attachments"][0]["text"]) <= 50 for m in ms)
+    assert [m["text"][:9] for m in ms] == ["message 3", "message 4", "message 5"]
+    assert "a thread of the item could not be read" in part.gaps
+    assert "older messages left out for length" in part.gaps
+
+
+def test_the_file_holds_each_items_mail_as_text_at_full(env, monkeypatch):
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "full"})
+    path, rsnap = _world(env)
+    calls: list = []
+    things = [C.Thing(key="conv:conv-panel", title="Panel invitation", reply=True, level="full"),
+              C.Thing(key="conv:conv-kept", title="Applicant deadline", reply=True, level="local")]
+    c = _stored([{"label": "L1", "key": "conv:conv-panel", "kind": "reply_lines", "level": "full"},
+                 {"label": "L2", "key": "conv:conv-kept", "kind": "reply_lines", "level": "local"}])
+    text, m = C.brief(c, _snap(things, full=True), contexts=_mail_contexts(path, rsnap, calls), people={})
+    assert text.index("Would you join the review panel in April?") < text.index("travel is covered")
+    assert "- Fri Mar 6, Robin Vale:" in text and "- Sat Mar 7, Lee Park:" in text
+    assert "Attached file panel-charge.docx, as text:" in text
+    assert "The panel reviews six proposals in one day." in text
+    assert "My application deadline moved to March 20." in text      # kept mail too, by his setting
+    assert "@" not in text.split("## For Claude")[1].split("## Work order format")[0]
+    assert [i["mail"]["messages"] for i in m["items"]] == [2, 1]
+    # off: no mail is read and none is in the file; the record's ask and gists stand
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "off"})
+    calls.clear()
+    things[1].level = "local"
+    off, m2 = C.brief(c, _snap(things), contexts=_mail_contexts(path, rsnap, calls), people={})
+    assert calls == [] and "Would you join" not in off and "My application deadline" not in off
+    assert "Join the review panel in April." in off and [i["mail"]["messages"] for i in m2["items"]] == [0, 0]
+
+
+def test_the_mail_text_sheds_files_then_older_messages_to_fit(env, monkeypatch):
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(remote_llm, "config", lambda: {"handoff_reads": "full"})
+    path, rsnap = _world(env)
+    long = [{"from": "Robin Vale", "sent": f"2026-03-0{i}T08:00:00Z", "text": f"Point {i}. " + "z" * 2500,
+             "attachments": [{"name": "notes.pdf", "text": "w" * 2500}]} for i in range(1, 7)]
+    monkeypatch.setitem(MAIL, "conv-panel", long)
+    things = [C.Thing(key="conv:conv-panel", title="Panel invitation", reply=True, level="full")]
+    c = _stored([{"label": "L1", "key": "conv:conv-panel", "kind": "reply_lines", "level": "full"}])
+    limits = {"mail": 1200, "message": 3000, "attachment": 3000}
+    text, m = C.brief(c, _snap(things, full=True), contexts=_mail_contexts(path, rsnap, [], limits), people={},
+                      limits=limits)
+    assert len(text) <= C.BRIEF_CHARS + limits["mail"]
+    assert m["shed"][:2] == ["halved", "files"] and "older messages" in m["shed"]
+    assert "Point 6." in text and "Point 1." not in text               # the newest stay
+
+
+def test_the_owners_read_of_a_thread_takes_its_documents_as_text_and_keeps_no_copy(env, monkeypatch):
+    calls = []
+
+    def graph(*argv):
+        calls.append(argv[0])
+        if argv[0] == "get-conversation":
+            return {"messages": [
+                {"id": "m1", "from": {"name": "Pat Lee", "address": "pat@example.edu"},
+                 "sent": "2026-03-02T10:00:00Z", "text": "Here is my CV.", "is_draft": False,
+                 "attachments": [{"id": "a1", "name": "cv.docx", "size": 2000, "is_inline": False},
+                                 {"id": "a2", "name": "photo.png", "size": 2000, "is_image": True},
+                                 {"id": "a3", "name": "logo.pdf", "size": 900, "is_inline": True}]},
+                {"id": "m2", "from": {"name": "Robin Vale"}, "sent": "2026-03-03T10:00:00Z",
+                 "text": "A draft.", "is_draft": True}]}
+        out = Path(argv[argv.index("--output") + 1])
+        assert out.parent == env / "private" / "commute" / "tmp"
+        _docx(out, "Pat Lee: B.S. in Geology, two field seasons.")
+        return {"saved": str(out)}
+    monkeypatch.setattr(C, "GRAPH", graph)
+    got = C.read_thread("conv-cv")
+    assert got == [{"from": "Pat Lee", "sent": "2026-03-02T10:00:00Z", "text": "Here is my CV.",
+                    "attachments": [{"name": "cv.docx",
+                                     "text": "Pat Lee: B.S. in Geology, two field seasons."}]}]
+    assert calls == ["get-conversation", "download-attachment"]
+    assert list((env / "private" / "commute" / "tmp").iterdir()) == []
 
 
 def test_prepare_puts_the_file_in_the_web_store_and_keeps_its_manifest(env):
@@ -494,9 +641,10 @@ def test_prepare_puts_the_file_in_the_web_store_and_keeps_its_manifest(env):
     got = C.prepare(1, now=NOW, store=Store(), channel="D-owner", snap=_snap(_things()),
                     contexts=lambda keys: {}, people={})
     assert got["ok"] and got["file"]["id"] == "f12" and got["file"]["mimetype"] == "text/markdown"
+    assert added[0][0].startswith("owner-commute-") and len(added[0][0]) > 30   # random, owner-only
     assert got["file"]["name"] == "commute-letter-points-2026-12-01.claude.md"
     fid, channel, name, data, mimetype = added[0]
-    assert fid is None and channel == "D-owner"
+    assert channel == "D-owner"
     assert data.decode().startswith("> From Tacitus: no mail kept on this machine is in this file.\n\n"
                                     "# Commute: Your points for 2 letters")
     c = C.today_commutes(NOW)[0]

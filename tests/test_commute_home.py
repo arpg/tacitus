@@ -68,6 +68,7 @@ class FakeCommute:
 def test_homes_tick_hands_the_morning_pick_to_the_commute(monkeypatch):
     cm = FakeCommute()
     monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
     fe = FakeFE()
     home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
     home.tick()
@@ -81,9 +82,31 @@ def test_homes_tick_hands_the_morning_pick_to_the_commute(monkeypatch):
     assert cm.calls[-1][2]["briefed"] is True
 
 
+def test_a_change_to_the_switch_needs_no_restart(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    live = {"web": {"home": {}}}
+    monkeypatch.setattr(H, "_live_web_block", lambda: live["web"])
+    fe = FakeFE()
+    home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
+    home.tick()
+    assert cm.calls == []
+    live["web"] = {"home": {"commute": "shadow"}}                     # chat.json edited by hand
+    home.tick()
+    assert [c[:2] for c in cm.calls] == [("tick", "shadow")]
+    live["web"] = {"home": {"commute": "off"}}
+    home.tick()
+    assert len(cm.calls) == 1 and "commute" not in home.settings
+    # another process reads no file: Home keeps what it holds
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    home.settings["commute"] = "on"
+    assert home.commute_mode() == "on"
+
+
 def test_the_server_call_prepares_starts_and_hides_only_when_on(monkeypatch):
     cm = FakeCommute()
     monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
     fe = FakeFE()
     fe.owner_id = "U1"
     fe.dm_channel = lambda uid: "D-owner"
@@ -139,6 +162,27 @@ def test_the_endpoint_answers_with_the_file_for_the_share(served):
     assert owner(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 1}, deny)[0] == 403
     assert call(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 1})[0] in (401, 403)
     assert served.home.calls == [("prepare", 2)]
+
+
+def test_a_commute_file_opens_only_where_a_choice_on_home_may_be_made(served):
+    """Every reader of /api/files is signed in as the owner (his tailnet
+    login or the pair cookie); the relay client adds that cookie for every
+    approved device, and a device paired on the relay's origin or the
+    hosted copy runs code the bot does not serve. A commute file goes to
+    none of those below "all"; any other file is as before."""
+    store = served.store
+    commute = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-answers-2026-12-01.claude.md",
+                             b"# Commute", "text/markdown")
+    plain = store.add_file(None, "D", "notes.md", b"# Notes", "text/markdown")
+    deny = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"}
+    allow = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "allow"}
+    url = f"/api/files/{commute['id']}"
+    assert owner(served, "GET", url)[0] == 200
+    assert owner(served, "GET", url, headers=allow)[0] == 200
+    status, _h, raw = owner(served, "GET", url, headers=deny)
+    assert status == 403 and b"Commute" not in raw
+    assert owner(served, "GET", f"/api/files/{plain['id']}", headers=deny)[0] == 200
+    assert call(served, "GET", url)[0] == 401                         # not signed in as the owner
 
 
 def _part(name="row", keep="summary", provenance="assistant"):

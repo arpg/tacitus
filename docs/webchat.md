@@ -276,7 +276,7 @@ subset and escapes everything else; it never injects HTML from text.
 | PATCH | `/api/messages/{ch}/{id}` | `{"text"}` → the message JSON with the new text, the old one kept in `edits`, `updated_at` raised and an `update` event; the owner's own text message only (403 for the bot's, 400 for a card or a file), in its first 15 minutes (409 after, with a plain error), 409 for a removed one |
 | DELETE | `/api/messages/{ch}/{id}` | → the message JSON, `deleted` true, text "" (`edits` and `owner_reactions` dropped), with an `update` event; the same rules as PATCH; a removed message answers as it is |
 | POST | `/api/channels/{ch}/files` | multipart `file` (one part, or up to 10 parts in order), optional `text`, `thread_key`, `nonce` → the stored `file` message of the first file, which carries the text; each other file is a `file` message of its own after it in the same thread (the stream brings them); dispatches one `InboundMessage` with `files=[FileRef, ...]`, every file in order. A `nonce` the browser sent before answers the same row and dispatches nothing, as for a message; 400 for more than 10 files |
-| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment` |
+| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute file) only to a request that may act on a card, 403 to a device below "all" |
 | POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `: ping` comment every 20 s |
 | POST | `/api/pair` | `{"token"}` → sets the cookie |
@@ -1456,8 +1456,9 @@ When and how much are his settings (`preferences.py settings`, the
 05:00, until 11:00, never after noon), the minutes of a commute and of
 each kind, how many choices, the planning window and the rest rule.
 
-The switch is the web block's `home.commute` (in chat.json, set by hand;
-Settings keeps it and never shows it): `off` (the default) runs nothing;
+The switch is the web block's `home.commute` (in chat.json, set by hand
+and read again at each Home tick, so a change needs no restart; Settings
+keeps it and never shows it): `off` (the default) runs nothing;
 `shadow` picks once a morning, after the morning briefing arrived, and
 writes only hashed keys, kinds and scores to
 `<private dir>/commute/shadow.jsonl`, for the owner to judge with
@@ -1471,8 +1472,19 @@ carries the file's id, name (`commute-<kind>-<day>.claude.md`), type and
 size, so the app offers the share on it unchanged. Its first line says
 what it holds. With the owner-side `handoff_reads` at `full` (his choice
 for his own install; remote-llm.json) it holds every item at full, kept
-mail too, and a letter's CV and statement as text; otherwise each item
-at its keep level, a kept one named in fixed words and left out. The
+mail too: each item's thread as text, oldest first, each message's own
+words with the quoted history cut, the documents attached to it and a
+letter's CV and statement as text (doc_text), within the settings
+`commute.mail_chars` (the whole file's mail and files, 40,000),
+`commute.message_chars` (one message, 3,000) and
+`commute.attachment_chars` (one file, 3,000); past them it halves each
+message and file, then drops the files, then the older messages.
+Otherwise each item at its keep level, a kept one named in fixed words
+and left out, and no mail is read. The file's id in the web store is
+random and starts with `owner-`: only a request that may act on a card
+gets it (`GET /api/files/{id}` answers 403 to a device paired on the
+relay's origin or the hosted copy below "all", whose code the bot does
+not serve). The
 file tells Claude how to run a spoken conversation on a commute (short
 turns, one question at a time, nothing that needs the screen, a spoken
 summary near the end) and the exact work order to end with, with the

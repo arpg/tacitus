@@ -95,7 +95,9 @@ REGISTRY_MODES = ("off", "shadow")
 DEFAULT_REGISTRY = "off"
 # The commute (commute.py): "off" runs nothing; "shadow" picks the work
 # once a morning and logs it hashed; "on" also keeps the day's batches for
-# the commute card. Set in the web block's `home` by hand; Settings keeps it.
+# the commute card. Set in the web block's `home` by hand, read again at
+# each use (Home.commute_mode), so a change needs no restart; Settings
+# keeps it.
 COMMUTE_MODES = ("off", "shadow", "on")
 DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
@@ -2303,7 +2305,7 @@ class Home:
         `home.commute` "shadow" or "on": once a morning in its window,
         after the morning briefing arrived, on a thread of its own when
         Home runs in the background. "off" (the default) runs nothing."""
-        mode = self.settings.get("commute", DEFAULT_COMMUTE)
+        mode = self.commute_mode()
         if mode not in ("shadow", "on"):
             return
         today = datetime.fromtimestamp(self.clock(), _home_zone()).date()
@@ -2331,7 +2333,7 @@ class Home:
         for the Send to Claude share (commute.prepare: the file goes into
         the web store), `start` it, or `not_today`. Only with the web
         block's `home.commute` "on"."""
-        if self.settings.get("commute", DEFAULT_COMMUTE) != "on":
+        if self.commute_mode() != "on":
             return {"ok": False, "said": "The commute is not turned on."}
         cm = _commute()
         if act == "prepare":
@@ -2341,9 +2343,23 @@ class Home:
 
     def commute_card(self) -> dict:
         """GET /api/home/commute: what the commute card draws (commute.card)."""
-        if self.settings.get("commute", DEFAULT_COMMUTE) != "on":
+        if self.commute_mode() != "on":
             return {"show": False, "lines": []}
         return _commute().card(self.clock())
+
+    def commute_mode(self) -> str:
+        """The web block's `home.commute` as the owner-private chat.json
+        says it now, read at each use (a Home tick is a minute), so a change
+        by hand needs no restart; the value Home holds when the file cannot
+        be read (any process but the owner's)."""
+        web = _live_web_block()
+        if web is not None:
+            mode = home_settings(web).get("commute", DEFAULT_COMMUTE)
+            if mode == DEFAULT_COMMUTE:
+                self.settings.pop("commute", None)
+            else:
+                self.settings["commute"] = mode
+        return self.settings.get("commute", DEFAULT_COMMUTE)
 
     def _record_shown(self) -> None:
         """Home's own lists in the work record (item_work.py), with the
@@ -2522,6 +2538,24 @@ def _commute():
     else:
         import commute
     return commute
+
+
+def _live_web_block() -> dict | None:
+    """The web block of the owner-private chat.json as it is now
+    (owner_trust.owner_chat_block); None in any other process or when it
+    cannot be read."""
+    try:
+        try:
+            import owner_trust
+        except ModuleNotFoundError:
+            from preprocessor import owner_trust
+        block = owner_trust.owner_chat_block()
+    except Exception:
+        return None
+    if not isinstance(block, dict):
+        return None
+    web = block.get("web")
+    return web if isinstance(web, dict) else {}
 
 
 def _home_zone():
