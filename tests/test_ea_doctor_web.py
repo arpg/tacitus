@@ -380,9 +380,18 @@ def test_the_relay_row_reads_the_bots_state(tmp_path):
 
 def test_the_relay_row_warns_when_the_bot_does_not_answer(tmp_path):
     import socket
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+    # A port the test holds bound and never listens on: nothing answers
+    # there, and no other process can take it while the doctor looks.
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    port = held.getsockname()[1]
+    try:
+        _no_answer_rows(tmp_path, port)
+    finally:
+        held.close()
+
+
+def _no_answer_rows(tmp_path, port):
     ea, priv, key = _relay_install(tmp_path, port)
     relay = _rows(ea, priv)["web chat: relay"]
     assert relay["status"] == "WARN" and "does not answer" in relay["detail"]

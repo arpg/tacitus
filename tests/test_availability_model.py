@@ -337,6 +337,17 @@ def test_validate_draft_is_quiet_when_every_calendar_answered():
                 if i["type"] == "calendar_fetch_error"]
 
 
+def test_availability_carries_the_working_hours_it_read_for_home():
+    """The wh windows the solver read, by day and before any block, ride
+    along for Home's work day (home_screen.workday): a day with no window
+    is absent, and the span says which days were read."""
+    with _calendars():
+        result = _free()
+    assert result["work_hours"] == {"from": FRIDAY.isoformat(), "to": MONDAY.isoformat(),
+                                    "days": {FRIDAY.isoformat(): [["09:00", "11:45"]],
+                                             MONDAY.isoformat(): [["09:00", "17:00"]]}}
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

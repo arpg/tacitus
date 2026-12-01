@@ -95,8 +95,9 @@ class FakeFE:
     def rooms_on(self):
         return True
 
-    def web_message(self, channel, text, thread_key, nonce=None):
+    def web_message(self, channel, text, thread_key, nonce=None, **marks):
         self.sent.append((channel, text, thread_key))
+        self.marks = getattr(self, "marks", []) + [marks]
         row = {"channel": channel, "id": f"w{len(self.sent)}", "thread_key": f"t{len(self.sent)}"}
         return row, lambda: self.dispatched.append(row["id"])
 
@@ -480,6 +481,8 @@ def test_an_answer_to_a_question_with_no_reply_is_the_owners_message(monkeypatch
     assert out["ok"] and after is not None
     assert fe.sent[0][1].splitlines() == ['My answer to "Join the committee this term? Yes or no.": '
                                           'Yes, for one term', "(item `task-q1`)"]
+    # his words alone are his typed words: the item's title is code's (owner_words)
+    assert fe.marks == [{"typed": "Yes, for one term"}]
 
 
 def test_not_done_yet_reopens_a_row_closed_today(monkeypatch):
@@ -802,7 +805,7 @@ class RouteHome:
     def __init__(self):
         self.calls = []
 
-    def payload(self, tz="", checkin=False):
+    def payload(self, tz="", checkin=False, full=""):
         return {}
 
     def tick(self):

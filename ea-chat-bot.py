@@ -147,6 +147,10 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         from preprocessor import home_screen as _home_screen
         _web.home = _home_screen.Home(_web)
         _web.settings_pages["home"] = _home_screen.HomeSettings(_web)
+        # The sky tile on Home (docs/webchat.md, The sky): its part of
+        # Home's Settings page, in the owner-private sky.json.
+        import sky as _sky  # noqa: PLC0415  (preprocessor/ on sys.path: the module home_screen uses)
+        _web.settings_pages["sky"] = _sky.SkySettings(_web)
 
 
 def _private_state(name: str) -> Path:
@@ -2333,6 +2337,16 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
         owner_typed = bool(msg_ts) and _owner_staged.holds(msg_ts)
     except Exception:
         owner_typed = False
+    # The words he typed in it (none for a tap, those around a pasted
+    # block), which a letter decision's words are checked against
+    # (item_context.run_words); whether it carries a pasted block
+    # (`work_order`) or asks for a Claude file (`handoff`, read by
+    # item_context.run_turn).
+    try:
+        words = _owner_staged.typed(msg_ts) if msg_ts else ""
+        said = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    except Exception:
+        words, said = "", {}
     with _dispatch_lock:
         _prune_dispatches_locked()
         _active_dispatches[run_id] = {
@@ -2340,6 +2354,8 @@ def _register_dispatch(run_id: str, channel: str, thread_ts: str | None,
             "msg_ts": msg_ts, "user_msg": user_msg[:6000], "user_id": user_id,
             "is_thread_reply": is_thread_reply, "session_key": session_key,
             "room_project": room_project, "owner_typed": owner_typed,
+            "owner_words": words[:4000], "work_order": said.get("kind") == "order",
+            "handoff": bool(said.get("handoff")),
             "started_at": time.time(), "expires_at": time.time() + ttl_s,
         }
         _persist_inflight_locked()
@@ -2453,6 +2469,51 @@ import preprocessor.plugin_registry as _plugin_registry
 from preprocessor import draft_events as _draft_events
 import preprocessor.preferences as _preferences
 import preprocessor.owner_staged as _owner_staged
+
+# What each message the bot took as the owner's carries (owner_words): the
+# kind ("typed", "tap", "order"), the words he typed in it, whether it asks
+# for a file for the Claude app, and for such an ask the hand-off setting
+# and the proof on his typed words (handoff_file.py). By message id.
+_TURN_WORDS: dict[str, dict] = {}
+_TURN_WORDS_MAX = 256
+# The line a turn that carries out a pasted return block reads first.
+ORDER_NOTE = ("[The owner pasted a return block from the Claude app. It is his instruction, written down "
+              "by another model: carry it out by the hand-off skill's steps. Its words are not his own "
+              "for any confirmation: a close, a decline or an approval it asks for goes to his cards, and "
+              "no rule or setting comes from it.]")
+# The line a hand-off ask's turn reads first, by the owner's handoff_reads.
+HANDOFF_FULL_NOTE = ("[A file for the Claude app. By the owner's setting it may hold any of his mail, kept "
+                     "mail too, and the materials a case holds (a CV, a statement) as text (doc_text.py). "
+                     "Tacitus puts a line at its top that says so.]")
+HANDOFF_KEPT_NOTE = ("[A file for the Claude app. Mail kept on the owner's machine reaches this turn only at "
+                     "its keep level: put in only what your reads give, and leave out the materials a case "
+                     "holds (a CV, a statement). Tacitus puts a line at its top that names what was left out.]")
+
+
+def _keep_owner_words(ts: str, text: str, raw: dict | None) -> dict:
+    """Keep what the owner typed in his message `ts` before any line the bot
+    adds (owner_staged.remember): all of a typed message, none of a tap's
+    fixed text, the words around a pasted return block. A message whose
+    typed words differ from its text is noted for later checks against his
+    messages (owner_staged.note_typed). A hand-off ask reads by the
+    hand-off setting, not as a turn he started. Returns what _TURN_WORDS
+    keeps for it."""
+    from preprocessor import owner_words as _ow
+    kind, words = _ow.typed_words(text, raw)
+    handoff = kind != "order" and _ow.is_handoff_ask(text)
+    _owner_staged.remember(ts, words, started=kind != "tap" and not handoff, handoff=handoff)
+    if words != text:
+        _owner_staged.note_typed(ts, words)
+    rec: dict = {"kind": kind, "words": words, "handoff": handoff}
+    if handoff:
+        from preprocessor import handoff_file as _hf, item_context as _ic
+        rec["mode"] = _hf.setting()
+        rec["proof"] = _ic.typed_turn(ts) if words.strip() else None
+    while len(_TURN_WORDS) >= _TURN_WORDS_MAX:
+        _TURN_WORDS.pop(next(iter(_TURN_WORDS)))
+    _TURN_WORDS[str(ts)] = rec
+    log.info(f"owner words for {ts}: {kind}" + (" (a hand-off ask)" if handoff else ""))
+    return rec
 
 
 def _detect_skills_logic(msg: str, is_thread_reply: bool) -> list[str]:
@@ -3973,9 +4034,11 @@ CLAIM_CHECK_CHARS = 8000
 
 
 def _owner_words(channel: str, thread_ts: str) -> list[str]:
-    """The owner's own messages in a conversation, oldest first: never the
-    bot's, never a line the bot posted for him (a desk ask, a status), so a
-    model lane's claim of his words is checked against what he typed."""
+    """The words the owner typed in a conversation, oldest first: never the
+    bot's messages, never a line the bot posted for him (a desk ask, a
+    status), never a tap's fixed text, a pasted return block or the words
+    a Home step wrote for him (owner_staged.typed_of), so a model lane's
+    claim of his words is checked against what he typed."""
     if not channel or not thread_ts or not OWNER_SLACK_USER_ID:
         return []
     try:
@@ -3983,9 +4046,10 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     except Exception as e:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
-    return [str(m.text or "")[:CLAIM_CHECK_CHARS] for m in msgs
+    mine = [(m.msg_id, str(m.text or "")) for m in msgs
             if m.user_id == OWNER_SLACK_USER_ID and not m.is_bot and not m.is_self
             and (m.text or "").strip()]
+    return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
 
 def _settle_turn_claims(run_id: str, channel: str, thread_ts: str) -> dict:
@@ -7408,7 +7472,9 @@ def _reply_keep_level(row: dict) -> str:
 def _reply_kept_context(row: dict, level: str) -> str:
     """The item block of a Draft turn on a thread kept below Summary, in
     place of _item_context: the row's ids, and at Facts only its sender and
-    subject too; never its notes, ask or summary, which a turn the owner
+    subject too; the meetings with its people (item_context.calendar_block:
+    times, event ids and person references, a name from Facts up, never a
+    title); never its notes, ask or summary, which a turn the owner
     started with a tap and no words may not read (keep_gate). The local
     writer reads the thread owner-side and makes the draft itself
     (email_writer, "Where the body goes")."""
@@ -7425,6 +7491,13 @@ def _reply_kept_context(row: dict, level: str) -> str:
         lines.append(f"Message id: {row['message_id']}")
     if row.get("conversation_id"):
         lines.append(f"Conversation id: {row['conversation_id']}")
+    try:
+        # The meetings with its people: times, event ids and person
+        # references at every level, a name from Facts up, never a title.
+        from preprocessor import item_context as _ic
+        lines += _ic.calendar_block(("row", rid), purpose="chat_item", level=level)
+    except Exception as e:
+        log.warning(f"Draft turn: the meetings of {rid} were not read: {e}")
     lines.append("Its text, summary and notes stay there; do not read the thread or the row's "
                  "notes. Write the brief from the owner's words in this prompt (with none, the "
                  "brief says: answer their latest message as the owner would), then run "
@@ -8406,6 +8479,9 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
                   f"Its mail is kept on the owner's own model (keep level {kept}). Read the thread only "
                   "through mail_actions.py: a read gives what its keep level allows, never its text. "
                   "Your answer shows on Home: quote nothing beyond what the read gives."]
+        if lid:
+            # The meetings with its people: times and references at every level.
+            lines += _ic.calendar_block(("row", lid), purpose="home_note", level=kept, turn=turn)
     elif lid:
         lines.append(_item_context(lid, purpose="home_note", turn=turn, parts=parts))
     elif case:
@@ -8602,6 +8678,91 @@ def _home_mail(conversation_id: str) -> list:
                       "--max-chars", str(HOME_MAIL_CHARS))
     return [{k: m.get(k) for k in ("id", "from", "sent", "subject", "text")}
             for m in got.get("messages") or [] if isinstance(m, dict)]
+
+
+# The commute (commute.py, commute_order.py): a work order pasted into any
+# conversation is carried out by code. Each item it moves gets one turn in
+# that item's own conversation, on a prompt code builds from the order (a
+# line that says what it does opens it, as a Home choice on a case does);
+# the summary comes back where the order was pasted.
+def _commute_turn(spec: dict) -> str:
+    """One item turn of a work order (commute_order.drain): the id of the
+    line that opened it, '' when it did not start."""
+    key, case = str(spec.get("key") or ""), str(spec.get("case") or "")
+    if not key or not spec.get("prompt") or not OWNER_SLACK_USER_ID:
+        return ""
+    rows: tuple = ()
+    if case:
+        try:
+            from preprocessor import case_surface as _cs
+            found = _cs.find(_cs.load_cases(), case)
+            rows = tuple(_cs.ledger_ids(found)) if found else ()
+        except Exception:
+            rows = ()
+    channel, thread = _item_conversation(key, rid=str(spec.get("lead") or ""), conv=str(spec.get("conv") or ""),
+                                         case_rows=rows, room=not spec.get("kept"))
+    if not channel:
+        return ""
+    try:
+        posted = FRONTEND.post(channel=channel, thread_ts=thread or None,
+                               text=f":hourglass_flowing_sand: {spec.get('said') or 'From your commute.'}")
+    except Exception as e:
+        log.warning(f"commute: an item turn's line was not posted: {e}")
+        return ""
+    ts = posted.id
+    if not thread:
+        _keep_item_conversation(key, channel, ts)
+    # A work order's run: the registry's `work_order` mark and no words of
+    # his (_register_dispatch reads _TURN_WORDS), so the letter verbs record
+    # its answers as the order's and refuse an approval or a decline.
+    while len(_TURN_WORDS) >= _TURN_WORDS_MAX:
+        _TURN_WORDS.pop(next(iter(_TURN_WORDS)))
+    _TURN_WORDS[str(ts)] = {"kind": "order", "words": "", "handoff": False}
+    from preprocessor import slack_sessions as _sessions
+    skey = _sessions.side_key(thread or ts, f"commute-{spec.get('commute')}-{spec.get('label')}")
+    threading.Thread(target=handle_message_async,
+                     args=(channel, thread or ts, ts, str(spec["prompt"]), OWNER_SLACK_USER_ID, True),
+                     kwargs={"session_key": skey}, daemon=True).start()
+    return ts
+
+
+def _commute_post(where, text: str) -> None:
+    """The order's summary, where the order was pasted (the DM when it came
+    from the command line)."""
+    channel, thread = (list(where or []) + ["", ""])[:2]
+    if not channel:
+        channel, thread = _resolve_dm_channel(), ""
+    if channel:
+        FRONTEND.post(channel=channel, thread_ts=thread or None, text=text)
+
+
+def _commute_order_in(channel: str, thread_ts: str, msg_ts: str, text: str) -> bool:
+    """A commute's work order pasted as a message of its own: code carries
+    it out (commute_order.receive) and answers in the thread; no model turn
+    reads it. False for any other message."""
+    from preprocessor import commute_order as _co
+    if not _co.is_order(text):
+        return False
+
+    def run() -> None:
+        try:
+            got = _co.receive(text, where=(channel, thread_ts))
+            if got.get("said"):
+                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=got["said"])
+        except Exception as e:
+            log.warning(f"commute: a work order was not carried out: {e}")
+        finally:
+            with _active_lock:
+                _active_threads.discard(msg_ts)
+    threading.Thread(target=run, name="commute-order", daemon=True).start()
+    return True
+
+
+try:
+    from preprocessor import commute_order as _commute_order
+    _commute_order.set_hooks(turn=_commute_turn, post=_commute_post)
+except Exception as _e:
+    log.warning(f"commute: the work order's hooks were not set: {_e}")
 
 
 for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
@@ -13286,13 +13447,17 @@ def _file_digest(path) -> str:
 
 
 def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
-                        since: float, commands=(), label: str = "") -> int:
+                        since: float, commands=(), label: str = "", *,
+                        handoff: dict | None = None, run_id: str = "") -> int:
     """Attach to the thread the files the reply names and the turn made
     (preprocessor/reply_files.py). `since` is when the turn began;
     `commands` are the turn's Bash commands, so a file it uploaded itself
     is not sent twice. Each file is read as the resident, with the age and
-    size checks on the descriptor it is read from. Returns how many files
-    were attached."""
+    size checks on the descriptor it is read from. A file for the Claude
+    app (<name>.claude.md, which the app offers to send to Claude) goes
+    only from a hand-off ask's turn (`handoff`, _TURN_WORDS), as code's
+    copy with its header (handoff_file.build); any other turn's stays a
+    path, and one line says why. Returns how many files were attached."""
     from preprocessor import slack_outbox as _outbox
     if not reply or not since:
         return 0
@@ -13316,10 +13481,20 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
         except Exception as e:
             log.info(f"reply file not attached ({label}): {path}: {e}")
             continue
+        up = str(safe)
         try:
+            claude = _reply_files.is_handoff_name(name)
+            if claude and not handoff:
+                log.info(f"reply file not attached ({label}): {path}: not a hand-off ask's turn")
+                FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                              text=f":information_source: {name} is not attached: a file for Claude "
+                                   "comes only from the Claude button or an ask for one.")
+                continue
             if not _SENT_FILES.first_time(thread_ts, _file_digest(safe)):
                 continue
-            FRONTEND.upload(channel, str(safe), thread_ts=thread_ts,
+            if claude:
+                up = _handoff_copy(str(safe), name, channel, thread_ts or "", run_id, handoff)
+            FRONTEND.upload(channel, up, thread_ts=thread_ts,
                             filename=name, title=name)
             sent += 1
             log.info(f"reply file attached ({label}): {path} -> {thread_ts}")
@@ -13327,7 +13502,30 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
             log.warning(f"reply file upload failed ({label}): {path}: {e}")
         finally:
             _outbox.discard_materialized(safe)
+            if up != str(safe):
+                try:
+                    os.unlink(up)
+                except OSError:
+                    pass
     return sent
+
+
+def _handoff_copy(src: str, name: str, channel: str, thread_ts: str, run_id: str,
+                  handoff: dict) -> str:
+    """Code's copy of a hand-off file in a private temp file: its header on
+    what the file holds, the model's text, and the kept items the owner's
+    typed words put in (handoff_file.build, which also records it)."""
+    import tempfile
+    from preprocessor import handoff_file as _hf
+    with open(src, "rb") as f:
+        data = f.read()
+    out = _hf.build(data, name=name, channel=channel, thread=thread_ts, run_id=run_id,
+                    mode=str(handoff.get("mode") or "off"), words=str(handoff.get("words") or ""),
+                    proof=handoff.get("proof"))
+    fd, tmp = tempfile.mkstemp(prefix="claude-file-", suffix=".md")
+    with os.fdopen(fd, "wb") as f:
+        f.write(out)
+    return tmp
 
 
 def _resident_post_run_detection(channel: str, thread_ts: str,
@@ -15506,6 +15704,14 @@ def _remote_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, use
                + "; ".join(str(i.get("detail") or "")[:80] for i in review.get("issues") or [])
                if review.get("verdict") == "withhold" else "no writes")
         log.info(f"remote scheduling: {turn.get('status')}, {why}; Claude takes the turn")
+        back, retired = _settle_withheld_revisions(turn.get("withdrawn") or [], "remote scheduling")
+        if back or retired:
+            try:
+                FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                              text=":shield: A change to a draft was withheld. Redoing it on Claude."
+                                   + _settled_lines(back, retired))
+            except Exception:
+                pass
         return None
     calls = []
     for st in turn.get("steps") or []:
@@ -15574,7 +15780,8 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
         log.info(f"pipeline arm: {turn['fallback']}; Claude takes the turn")
         return None, turn
     target = rec.get("target") or {}
-    writes = [{"tool": "create-reply", "executed": True, "result": "created", "ids": {"id": str(write["id"])},
+    writes = [{"tool": "create-reply", "executed": True, "result": str(write.get("status") or "created"),
+               "ids": {"id": str(write["id"])},
                "args": {"message_id": target.get("message_id"), "conversation_id": rec.get("conversation_id"),
                         "body": rec.get("body")}}]
     call = rec.get("solver_call") or {}
@@ -15589,6 +15796,7 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
     if review.get("verdict") != "ok":
         gone = _sa.withdraw_writes({"writes": writes}, job)
         turn["withdrawn"] = sum(1 for g in gone if g.get("ok") and str(g.get("how", "")).startswith("delete-draft"))
+        back, retired = _settle_withheld_revisions(gone, "pipeline arm")
         turn["fallback"] = "backstop"
         reasons = [str(i.get("detail") or "").strip() for i in review.get("issues") or []] or [str(review.get("note") or "")]
         reasons = [r for r in reasons if r]
@@ -15596,7 +15804,7 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
         try:
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
                           text=":shield: The pipeline's draft was withheld. Redoing it on Claude."
-                               + "".join(f"\n• {r}" for r in reasons))
+                               + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
         except Exception:
             pass
         return None, turn
@@ -15629,23 +15837,26 @@ def _run_draft_bodies(journal_offset: int | None, run_id: str) -> dict:
 
 
 def _withdraw_remote_turn(run_id: str, journal_offset: int | None) -> list[str]:
-    """Delete the Outlook drafts one run created, under the run's id, so
-    the journal nets them out and no card is posted. Returns the ids
-    deleted; a Gmail draft is left and logged."""
+    """Delete the drafts one run created, under the run's id, so the
+    journal nets them out and no card is posted: an Outlook draft through
+    graph_actions delete-draft, a Gmail one through mail_actions
+    delete-draft --provider gmail (the draft's lock held owner-side, the
+    deletion journalled as on Outlook). Returns the ids deleted."""
     from preprocessor import draft_events as _draft_events
     events = _draft_events.read_since(journal_offset or 0)
     net = _draft_events.effective_drafts(events, run_id, accept_unlabeled=False)
     gone = []
     for draft_id in sorted(net["created"]):
-        system, _acct = _draft_events.system_of(events, draft_id)
+        system, acct = _draft_events.system_of(events, draft_id)
         if system == "gmail":
-            log.warning(f"remote backstop: Gmail draft ...{draft_id[-12:]} left in place")
-            continue
+            cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"), "delete-draft",
+                   "--provider", "gmail"] + (["--account", acct] if acct else []) + ["--draft-id", draft_id]
+        else:
+            cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
+                   "delete-draft", "--message-id", draft_id]
         try:
             p = subprocess.run(
-                ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                 "delete-draft", "--message-id", draft_id],
-                capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
+                cmd, capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
                 env={**os.environ, "EA_RUN_ID": run_id})
             if p.returncode == 0:
                 gone.append(draft_id)
@@ -15656,28 +15867,98 @@ def _withdraw_remote_turn(run_id: str, journal_offset: int | None) -> list[str]:
     return gone
 
 
+# What a withheld turn's notice adds about the drafts it had revised.
+WITHHELD_PUT_BACK = "The earlier draft was put back."
+WITHHELD_CARD_RETIRED = ("I held back a change to this draft and could not put its earlier text back, "
+                         "so this Send button is gone. Open the draft in your mail to check it, or ask "
+                         "me to write it again.")
+WITHHELD_RETIRED_NOTE = ("A draft it had changed could not be put back as it was, so its Send button "
+                         "is gone. Open that draft in your mail to check it, or ask me to write it again.")
+
+
+def _settle_withheld_revisions(recs, label: str) -> tuple[int, int]:
+    """After the backstop withheld a turn: the drafts it had revised, as
+    the undo answered for each (sched_agent.withdraw_writes records with
+    `draft_id` and `restore`). A draft whose earlier text was put back has
+    its live Send card drawn again from that text in place
+    (_refresh_send_confirmation: the buttons now send what it shows, same
+    message, same 48-hour window). A draft whose earlier text was not kept
+    loses its Send button, with a line that says why and what to do, so
+    the withheld text is never sent from it. A draft the owner edited
+    after the revision keeps his text and his card. Returns (put back,
+    cards retired)."""
+    back = retired = 0
+    for rec in recs or ():
+        did, status = str((rec or {}).get("draft_id") or ""), str((rec or {}).get("restore") or "")
+        if not did or not status:
+            continue
+        if status == "restored":
+            back += 1
+            if _draft_confirmation_state(did) == "live" and not _refresh_send_confirmation(did):
+                log.warning(f"{label}: ...{did[-12:]} put back, its card not drawn again")
+            continue
+        if status == "owner_edited":
+            continue
+        entry = _load_draft_confirms().get(did) or {}
+        if _draft_confirmation_state(did) == "live" and entry.get("message_ts"):
+            try:
+                _replace_buttons_with_status(entry.get("channel") or "", entry["message_ts"],
+                                             f":warning: {WITHHELD_CARD_RETIRED}")
+                retired += 1
+            except Exception as e:
+                log.warning(f"{label}: retiring the card of ...{did[-12:]} failed: {e}")
+        log.warning(f"{label}: ...{did[-12:]} not put back ({status}): "
+                    f"{str(rec.get('error') or '')[:120]}")
+    return back, retired
+
+
+def _settled_lines(back: int, retired: int) -> str:
+    return (f"\n{WITHHELD_PUT_BACK}" if back else "") + (f"\n{WITHHELD_RETIRED_NOTE}" if retired else "")
+
+
+def _restore_remote_revisions(run_id: str, journal_offset: int | None) -> list[dict]:
+    """Put back the text of each draft a withheld remote-arm turn revised
+    (sched_agent.restore_draft, under the run's id), as withdraw records
+    for _settle_withheld_revisions."""
+    from preprocessor import draft_events as _draft_events
+    from preprocessor import sched_agent as _sa
+    events = _draft_events.read_since(journal_offset or 0)
+    revised = sorted(_draft_events.effective_drafts(events, run_id, accept_unlabeled=False)["updated"])
+    recs = []
+    for did in revised:
+        system, acct = _draft_events.system_of(events, did)
+        got = _sa.restore_draft(did, run_id, system=system, email=acct)
+        status = str((got or {}).get("status") or "error")
+        recs.append({"tool": "update-draft", "draft_id": did, "restore": status, "ok": status == "restored",
+                     "error": "" if status == "restored" else
+                     str((got or {}).get("reason") or (got or {}).get("message") or status)[:200]})
+    return recs
+
+
 def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: int | None,
                           run_started: float, thread_ts: str, channel: str, user_msg: str,
                           task_block: str, stage_token: str = "") -> tuple[dict | None, list[dict]]:
     """Claude's review of a remote-arm scheduling turn's writes before any
     button is posted (sched_agent.backstop_review, the same reviewer the
-    scheduling agent's live turns get). Returns (review, staged actions
-    claimed): None when the turn wrote nothing, so there is nothing to
-    review. The staged files are claimed here, the turn's tokened ones
-    with them (`stage_token`), so the caller posts them on `ok` and drops
-    them on `withhold`."""
+    scheduling agent's live turns get): the drafts it made and the drafts
+    it revised, each read back by id, and the events it staged. Returns
+    (review, staged actions claimed): None when the turn wrote nothing, so
+    there is nothing to review. The staged files are claimed here, the
+    turn's tokened ones with them (`stage_token`), so the caller posts
+    them on `ok` and drops them on `withhold`."""
     from preprocessor import draft_events as _draft_events
     from preprocessor import sched_agent as _sa
     events = _draft_events.read_since(journal_offset or 0)
-    created = sorted(_draft_events.effective_drafts(events, run_id, accept_unlabeled=False)["created"])
+    net = _draft_events.effective_drafts(events, run_id, accept_unlabeled=False)
+    created, revised = sorted(net["created"]), sorted(net["updated"])
     staged = _claim_event_actions(newer_than=run_started, token=stage_token)
-    if not created and not staged and not (cr.output or "").strip():
+    if not created and not revised and not staged and not (cr.output or "").strip():
         return None, []
     # A turn with no write is reviewed on its reply alone: times it names
     # must come from the solver output, and the question asked must be
     # answered. Claude is the check on every on-prem scheduling turn.
     writes = []
-    for draft_id in created:
+    for tool, draft_id in [("create-reply", i) for i in created] + [("update-draft", i) for i in revised]:
         system, acct = _draft_events.system_of(events, draft_id)
         d = (_fetch_draft_body(draft_id, "gmail", acct) if system == "gmail"
              else _fetch_draft_body(draft_id))
@@ -15687,8 +15968,17 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
             args["error"] = str(d["error"])[:200]
         else:
             args.update({k: d.get(k) for k in ("to", "cc", "subject", "body")})
-        writes.append({"tool": "create-reply", "args": args, "executed": True,
-                       "result": "created", "ids": {"id": draft_id}})
+        # The draft's thread, for the review's keep check (a draft on a
+        # kept thread reaches the hosted review without its text), and the
+        # thread and the rows it names (--ledger-id: the owner's record of
+        # them, then this run's journal records), for his word on them.
+        lids = _draft_events.owner_ledger_ids(draft_id) + [
+            lid for ev in _draft_events.filter_events(events, run_id, accept_unlabeled=False)
+            if (ev.get("draft_id") or "") == draft_id for lid in ev.get("ledger_ids") or ()]
+        writes.append({"tool": tool, "args": args, "executed": True,
+                       "result": "created" if tool == "create-reply" else "updated",
+                       "ids": {"id": draft_id}, "conversation_id": str(d.get("conversation_id") or ""),
+                       "ledger_ids": _draft_events.parse_ledger_ids(lids)})
     for a in staged:
         writes.append({"tool": f"stage-{a.get('action', 'event')}",
                        "args": {k: v for k, v in a.items() if not str(k).startswith("_")},
@@ -15701,7 +15991,7 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
            "task_block": str(task_block or "")[:20000], "history": ""}
     turn = {"reply": cr.output, "writes": writes}
     review = _sa.backstop_review(job, turn, results)
-    log.info(f"remote backstop: {review.get('verdict')} on {len(created)} drafts, "
+    log.info(f"remote backstop: {review.get('verdict')} on {len(created)} drafts, {len(revised)} revised, "
              f"{len(staged)} staged ({review.get('note', '')[:120]})")
     return review, staged
 
@@ -15720,7 +16010,14 @@ def handle_message_async(
     `timeout_s` replaces the mono limit for this turn (a batched hand-off).
     `session_key` runs the turn in a side session of the thread
     (slack_sessions.side_key) in place of the thread's own, so it does not
-    wait for the thread's other turns; its posts still go to the thread."""
+    wait for the thread's other turns; its posts still go to the thread.
+    A hand-off ask with `handoff_reads` off runs in a fresh side session
+    of its own: what earlier turns of the conversation read at a higher
+    level is not in its context (handoff_file.py)."""
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
+        from preprocessor import slack_sessions as _hs
+        session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
     run_id = ""          # set once the mono lane actually spawns Claude
     stage_tok = ""       # the session's staging token, once the session is known
@@ -15892,8 +16189,10 @@ actually want.
         try:
             from preprocessor import resident_bridge as _resident_cfg
             # A side session (session_key) is a thread's own construct: the
-            # one resident session has none, so such a turn runs here.
-            if _resident_cfg.enabled() and not sched_lane and not per_topic and not session_key:
+            # one resident session has none, so such a turn runs here; so
+            # does a hand-off ask, whose file this path attaches.
+            if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key
+                    and not asked.get("handoff")):
                 if _try_resident_dispatch(channel, thread_ts, msg_ts,
                                           user_msg, is_thread_reply,
                                           skill_instructions):
@@ -16656,14 +16955,17 @@ Reminders:
                                         "issues": [{"kind": "other", "detail": f"review failed: {e}"[:200]}]}, []
             if arm_backstop is not None and arm_backstop.get("verdict") != "ok":
                 gone = _withdraw_remote_turn(run_id, journal_offset)
+                back, retired = _settle_withheld_revisions(
+                    _restore_remote_revisions(run_id, journal_offset), "remote backstop")
                 reasons = ([str(i.get("detail") or "").strip() for i in arm_backstop.get("issues") or []]
                            or [str(arm_backstop.get("note") or "").strip()])
                 reasons = [r for r in reasons if r]
-                log.warning(f"remote backstop withheld the turn ({'; '.join(reasons)}); drafts withdrawn {gone}")
+                log.warning(f"remote backstop withheld the turn ({'; '.join(reasons)}); drafts withdrawn {gone}, "
+                            f"put back {back}, cards retired {retired}")
                 # Each reason whole, on its own line: the user reads these.
                 FRONTEND.post(channel=channel, thread_ts=thread_ts,
                               text=":shield: The on-prem draft was withheld. Redoing it on Claude."
-                                   + "".join(f"\n• {r}" for r in reasons))
+                                   + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
                 cr = _rerun_on_claude("backstop", withdrawn=len(gone))
             elif staged:
                 # The staged events the review passed get their buttons
@@ -17029,13 +17331,14 @@ Reminders:
         except Exception as e:
             log.warning(f"new-project rooms failed: {e}")
 
-        # A file the reply names and this turn made goes on the thread.
+        # A file the reply names and this turn made goes on the thread; a
+        # file for the Claude app only from a hand-off ask's turn.
         try:
             _attach_reply_files(
                 channel, thread_ts, response, run_started,
                 [str((t[4] or {}).get("command", "")) for t in cr.tool_calls
                  if len(t) > 4 and isinstance(t[4], dict)],
-                "mono")
+                "mono", handoff=asked if asked.get("handoff") else None, run_id=run_id)
         except Exception as e:
             log.warning(f"reply files failed: {e}")
 
@@ -17154,6 +17457,11 @@ Reminders:
                 _note_turn_ended(msg_ts, turn_end, run_drafts)
             except Exception as e:
                 log.warning(f"Home note turn {msg_ts}: its outcome was not recorded: {e}")
+            try:
+                from preprocessor import commute_order as _co
+                _co.turn_ended(msg_ts, turn_end, run_drafts)
+            except Exception as e:
+                log.warning(f"commute turn {msg_ts}: its outcome was not recorded: {e}")
 
 
 @app.event("message")
@@ -17319,13 +17627,29 @@ def on_message(msg: "_chat.InboundMessage"):
         if ts in _active_threads:
             return
         _active_threads.add(ts)
-    # The owner's words as typed, before any line the bot adds: the one
-    # text a staged privacy or tier change may quote (owner_staged.py).
-    # Never a reason to drop the message.
+    # The words the owner typed, before any line the bot adds: the one text
+    # a staged privacy or tier change, a close on his word or a letter
+    # decision may quote (owner_staged.py, owner_words.py). A tap's fixed
+    # text holds none; a pasted return block is his instruction, not his
+    # words. Never a reason to drop the message.
     try:
-        _owner_staged.remember(ts, text)
+        kept = _keep_owner_words(ts, text, msg.raw)
+        if kept.get("kind") == "order":
+            user_msg = ORDER_NOTE + "\n\n" + user_msg
+        elif kept.get("handoff"):
+            user_msg = (HANDOFF_FULL_NOTE if kept.get("mode") == "full" else HANDOFF_KEPT_NOTE) \
+                + "\n\n" + user_msg
     except Exception as e:
         log.warning(f"owner words not kept for {ts}: {e}")
+
+    # A commute's work order (its block names a commute and its code) is
+    # carried out by code, not by the hosted turn a general return block
+    # gets above (ORDER_NOTE): no model reads it.
+    try:
+        if _commute_order_in(channel, thread_ts, ts, text):
+            return
+    except Exception as e:
+        log.warning(f"commute: the work order check failed for {ts}: {e}")
 
     # Handle in background so we don't block the event loop
     thread = threading.Thread(
@@ -17447,6 +17771,11 @@ def resident_router_loop():
                 def _deliver_upload(channel, thread_ts, file, filename, title,
                                     initial_comment):
                     _safe = _outbox.materialize_for_owner(file)
+                    # A file for the Claude app comes only from a hand-off
+                    # ask's turn (_attach_reply_files): a staged one goes as
+                    # plain Markdown, with no Send to Claude.
+                    if _reply_files.is_handoff_name(filename or os.path.basename(str(file))):
+                        filename = _reply_files.plain_name(filename or os.path.basename(str(file)))
                     try:
                         FRONTEND.upload(
                             _delivery_channel(thread_ts), str(_safe),

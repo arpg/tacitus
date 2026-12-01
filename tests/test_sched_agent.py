@@ -38,6 +38,16 @@ def _cfg(scheduling="shadow", until="2099-12-31"):
                                     "admissions": True}}
 
 
+# The module's clock: the day before the fixtures' Tue Oct 13, so a time
+# they name without a year reads in 2026 whatever the real date.
+NOW = datetime(2026, 10, 12, 9, 0, tzinfo=TZ)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_clock(monkeypatch):
+    monkeypatch.setattr(sa, "_now", lambda: NOW)
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     priv = tmp_path / "private"
@@ -93,7 +103,7 @@ PROPOSE_OUT = {"status": "ok", "options": [
 
 
 def _job(**kw):
-    job = {"run_id": "r1", "ts": datetime.now().astimezone().isoformat(), "thread_ts": "t1",
+    job = {"run_id": "r1", "ts": NOW.isoformat(), "thread_ts": "t1",
            "lane": "sched-channel", "mixed": False, "user_msg": "find time",
            "task_block": "Find 30 minutes with bo@example.edu next week",
            "claude": {"reply": "How does Tue Oct 13 2:00-2:30pm sound?",
@@ -299,6 +309,31 @@ def test_time_parsing_handles_the_common_shapes():
     assert sa.extract_times("Jan 5 at 10am", TODAY, TZ)[0][0]["start"].year == 2027
 
 
+def test_a_month_and_day_take_the_first_year_from_sixty_days_before_the_text():
+    """A date with no year is the first one on or after 60 days before the
+    day the text was written, across a year's turn both ways."""
+    assert sa._resolve_year(12, 30, None, date(2027, 1, 2)) == date(2026, 12, 30)
+    assert sa._resolve_year(1, 5, None, date(2026, 12, 28)) == date(2027, 1, 5)
+    assert sa._resolve_year(11, 4, None, date(2026, 10, 28)) == date(2026, 11, 4)
+    assert sa._resolve_year(10, 13, None, date(2027, 1, 10)) == date(2027, 10, 13)
+    assert sa._resolve_year(2, 29, None, date(2027, 1, 10)) == date(2028, 2, 29)
+    assert sa._resolve_year(3, 1, 25, date(2026, 1, 1)) == date(2025, 3, 1)
+    assert sa._resolve_year(2, 30, None, date(2026, 1, 1)) is None
+
+
+def test_a_turn_is_scored_against_the_day_of_its_request(store):
+    """A turn scored on another day than its request (a report reads them
+    later) reads "Tue Mar 5" as the request's March: the solver's time is
+    not counted invented, whatever today is."""
+    job = _job(ts="2024-03-04T09:00:00-07:00")
+    results = [{"tool": "propose-meeting", "args": {}, "parsed": {"status": "ok", "options": [
+        {"start": "2024-03-05T14:00:00-07:00", "end": "2024-03-05T14:30:00-07:00"}]}}]
+    turn = {"reply": "How does Tue Mar 5 2:00-2:30pm sound?", "writes": [], "steps": []}
+    checks = sa.score_turn(job, turn, results, runner=FakeRunner({}), validate=False)
+    assert checks["shadow"]["invented"] == []
+    assert [t[:10] for t in checks["shadow"]["times"]] == ["2024-03-05"]
+
+
 def test_a_clock_in_another_zone_is_read_in_that_zone():
     # the same window on two clocks is one time (an offer the EA writes)
     two = sa.extract_times("Tue Nov 3, 3:30-4:00 PM MT (1:30-2:00 PM AKT) or Wed Nov 4, 3:15-3:45 PM MT "
@@ -430,7 +465,7 @@ def test_execute_job_records_turn_and_transcript(store):
 
 
 def test_old_job_is_skipped_as_backlog(store):
-    old = (datetime.now().astimezone() - timedelta(hours=2)).isoformat()
+    old = (NOW - timedelta(hours=2)).isoformat()
     chat = FakeChat([])
     turn = sa.execute_job(_job(queued_at=old), chat=chat, runner=FakeRunner())
     assert turn["status"] == "skipped-backlog" and chat.calls == []
@@ -602,7 +637,7 @@ def test_backstop_withholds_defective_writes_and_claude_takes_the_turn(store, mo
     assert "EA_RUN_ID=r1" in del_draft and del_draft[del_draft.index("--message-id") + 1] == "draft-9"
     del_event = next(c for c in runner.cmds if "delete-event" in c)
     assert del_event[del_event.index("--event-id") + 1] == "hold-3" and "--confirm-token" not in del_event
-    assert removed == ["/home/ea-bot/.ea/state/pending-event.json"]
+    assert removed == [str(sa.EA_BOT_HOME / ".ea" / "state" / "pending-event.json")]
     assert [(w["tool"], w["ok"], w["how"]) for w in turn["withdrawn"]] == [
         ("create-reply", True, "delete-draft draft-9"), ("stage-event", True, "removed pending-event.json"),
         ("ea-managed-hold", True, "delete-event hold-3"), ("log-decision", True, "left as is")]
@@ -651,7 +686,9 @@ def test_backstop_prompt_carries_the_reads_the_writes_and_the_rules(store, monke
     assert "RULE: never reply-all on a poll" in p and "Earlier: User: find time" in p
     assert "### propose-meeting" in p and "2026-10-13T14:00:00-06:00" in p
     assert "### create-reply -> reply_draft_created" in p and "Tuesday 2pm works." in p
-    assert "fill-poll" not in p.split("## What the agent wrote")[1].split("## The agent's reply")[0]
+    wrote = p.split("## What the agent wrote")[1].split("## The agent's reply")[0]
+    assert f"### fill-poll -> refused: {sa.BACKSTOP_NOT_MADE}" in wrote       # shown, as not made
+    assert "### create-reply -> reply_draft_created\n" in wrote
     assert seen["schema"] == sa.BACKSTOP_SCHEMA and seen["model"] == "opus"
 
 

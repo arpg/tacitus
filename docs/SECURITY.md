@@ -158,7 +158,13 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   bot, the remote briefing, the scheduling pipeline) takes the same lock
   in the `graph_actions.py` or `gmail_client.py` it starts
   (`mail_mediation.hold_owner_draft_lock`); a child the mediator started
-  leaves it to the mediator. An edit that arrives during a send waits, and after
+  leaves it to the mediator. The bot's `restore-draft` (a withheld
+  revision undone; `graph_actions` and `gmail_client`) holds the draft's
+  lock itself; it is no SAFE verb, it
+  refuses a mediated child and any process but the owner's, and the body
+  it writes is the owner's own record of the draft before the revision
+  (`draft_events.keep_before`), never an argument; the card it redraws
+  gets the fingerprint of the restored text. An edit that arrives during a send waits, and after
   30 seconds is refused with nothing changed; a send that cannot get the
   lock sends nothing. Gmail's `drafts.send` names the draft by id. The
   installed discovery document describes the Draft `message` field only
@@ -572,7 +578,11 @@ The other modules that reach the network log there too
 `list_digest.py`'s redirect walk (each HEAD hop), and `poll_filler.py`'s
 reads and submissions (host, poll id, the fields sent and their sizes). An
 owner process writes the same records to the owner-private
-`outbound-owner.jsonl` instead. `poll_filler.py fill-poll` puts only the
+`outbound-owner.jsonl` instead. The bot's weather read for Home's sky tile
+(`sky.py`, off unless the owner picks "Weather too") is an owner process
+and logs there: one GET to `api.open-meteo.com` with the place rounded to
+0.1 degree, at most every 30 minutes (docs/webchat.md, The sky).
+`poll_filler.py fill-poll` puts only the
 user's configured display name on a poll and refuses any other `--name`.
 `email_to_pdf.py` renders with scripts off, the browser context offline and
 every request the mail's HTML makes aborted, so a receipt PDF fetches no

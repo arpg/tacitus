@@ -4,6 +4,9 @@ lists from the tree it sits in. ea-bot owns the directory above its
 tree under ea-bot's home and names /opt/ea-system instead."""
 import subprocess
 from pathlib import Path
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = (ROOT / "scripts" / "ea-bot-shell.sh").read_text()
@@ -21,7 +24,7 @@ def _run_guard(where: Path, home: Path) -> subprocess.CompletedProcess:
     script = scripts / "guard.sh"
     script.write_text("set -euo pipefail\n" + _guard() + 'echo "code=$CODE_DIR"\n')
     return subprocess.run(["bash", str(script)], capture_output=True, text=True,
-                          env={"PATH": "/usr/bin:/bin", "EA_BOT_HOME": str(home)})
+                          env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "EA_BOT_HOME": str(home)})
 
 
 def test_the_shell_refuses_to_run_from_ea_bots_tree(tmp_path):
@@ -47,7 +50,7 @@ def test_a_link_into_ea_bots_tree_is_resolved_first(tmp_path):
     scripts.mkdir()
     (scripts / "guard.sh").write_text("set -euo pipefail\n" + _guard())
     r = subprocess.run(["bash", str(link / "scripts" / "guard.sh")], capture_output=True,
-                       text=True, env={"PATH": "/usr/bin:/bin", "EA_BOT_HOME": str(home)})
+                       text=True, env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "EA_BOT_HOME": str(home)})
     assert r.returncode == 1
 
 

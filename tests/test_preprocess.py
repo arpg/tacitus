@@ -361,7 +361,7 @@ def main():
             print(f"    note: {f['note']}")
         print()
 
-    sys.exit(1 if all_failures else 0)
+    return 1 if all_failures else 0
 
 
 
@@ -634,7 +634,9 @@ def test_a_closed_threads_row_reopens_on_a_newer_message():
     """A needs-response row is keyed by the conversation; a second ask in a
     thread whose row was closed found the id taken and was dropped. Now a
     message newer than the close reopens the row on the new message, with
-    closure's reopen record; an older one leaves it closed."""
+    closure's renew record (the close stood: no veto on its signal, and
+    evidence from before the new message does not close it again); an
+    older one leaves it closed."""
     import sqlite3
     from preprocessor import ledger as L
     from preprocessor.preprocess import update_ledger_from_analysis
@@ -654,7 +656,15 @@ def test_a_closed_threads_row_reopens_on_a_newer_message():
     assert row["status"] == "open" and row["source_message_id"] == "msg-newer" and not row.get("closed_at")
     assert "reopened" in (row["last_action"] or "")
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else json.loads(row.get("metadata") or "{}")
-    assert row.get("reopened_at") or meta.get("reopened_at"), "closure's reopen record is on the row"
+    from preprocessor import closure
+    assert (row.get("renewed_at") or meta.get("renewed_at")), "closure's renew record is on the row"
+    assert (row.get("close_vetoes") or meta.get("close_vetoes")) == {closure.NEW_ASK: "2026-10-22T22:52:59Z"}
+    assert not (row.get("reopened_at") or meta.get("reopened_at")), "a new ask is no false close"
+    db = L._get_db()
+    kinds = [r[0] for r in db.execute("SELECT kind FROM ledger_events WHERE entry_id = 'response-convreopen12' "
+                                      "ORDER BY seq")]
+    db.close()
+    assert "renew" in kinds and "reopen" not in kinds
     # an older message than the close changes nothing
     db = L._get_db()
     db.execute("UPDATE ledger SET status = 'completed', closed_at = '2026-10-23T00:00:00Z', source_message_id = 'msg-newer' WHERE id = 'response-convreopen12'")
@@ -675,5 +685,15 @@ def test_the_briefing_slice_carries_every_row_today_top_ranks():
 
 
 if __name__ == "__main__":
-    main()
+    # The script's suites, then every test_ function above: the wall runs
+    # this file as a script, so pytest's tests run from here. A run with
+    # options is the script's suites alone.
+    import subprocess
+    rc = main()
+    if rc == 0 and len(sys.argv) == 1:
+        # In a process of its own: this one set EA_DIR and imported the
+        # modules as a script, and a second import would see another tree.
+        sys.stdout.flush()
+        rc = subprocess.call([sys.executable, "-m", "pytest", __file__, "-q"])
+    sys.exit(rc)
 

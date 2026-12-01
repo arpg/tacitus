@@ -36,27 +36,61 @@ os.environ["TMPDIR"] = _tf.tempdir
 # The owner-private dir defaults to ~/.ea-private in the real passwd home
 # (owner_trust.private_dir), which no test may touch. Any test that does
 # not set its own gets a throwaway one for the whole session.
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _tmp_retention as _retention  # noqa: E402  (a sandbox made here is marked in use)
 if not os.environ.get("EA_PRIVATE_DIR"):
     import tempfile as _tempfile
     os.environ["EA_PRIVATE_DIR"] = _tempfile.mkdtemp(prefix="ea-private-test-")
+    _retention.mark_in_use(os.environ["EA_PRIVATE_DIR"])
+# The resident's home (owner_trust.resident_home) defaults to the ea-bot
+# account's, which no test may touch: any test run that names none gets a
+# throwaway one, as tests/run_wall.py gives each file.
+if not os.environ.get("EA_BOT_HOME"):
+    import tempfile as _tempfile
+    os.environ["EA_BOT_HOME"] = _tempfile.mkdtemp(prefix="ea-bot-home-test-")
+    _retention.mark_in_use(os.environ["EA_BOT_HOME"])
+# The host tools no test may run for real (crontab, systemctl, pip, root
+# through sudo, ...) are guarded in a pytest run outside the wall too: the
+# wall's guard first on PATH and its hook in this process
+# (tests/live_paths/_tool_guard.py; the wall sets both for every file).
+if not os.environ.get("WALL_TOOL_GUARD"):
+    import sys as _sys
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sys.path.insert(0, _here)
+    _sys.path.insert(0, os.path.join(_here, "live_paths"))
+    import run_wall as _run_wall
+    _guard = _run_wall.tool_guard_dir()
+    os.environ["PATH"] = os.pathsep.join([_guard] + [d for d in os.environ.get("PATH", os.defpath)
+                                                     .split(os.pathsep) if d and d != _guard])
+    os.environ["WALL_TOOL_GUARD"] = _guard
+    os.environ.setdefault("WALL_LIVE_REPO", os.path.dirname(_here))
+    import _tool_guard
+    _tool_guard.install()
+
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
 
-# The calendar and scheduling tests state their clocks in one zone, the
-# first install's. A host or runner in another zone runs the suite in it:
-# set here for pytest, and by run_wall.py for the script-style files.
 # Constructing MSAL performs remote discovery even when every API verb is mocked.
 import msal
 from unittest.mock import MagicMock
 msal.PublicClientApplication = MagicMock()
 msal.ConfidentialClientApplication = MagicMock()
-os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-session-"))
+if not os.environ.get("EA_DIR"):
+    os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-session-")
+    _retention.mark_in_use(os.environ["EA_DIR"])
 
+# The calendar and scheduling tests state their clocks in one zone, the
+# first install's, and a sandbox with no profile takes the user's zone from
+# the system's (user_tz): every run is in it, whatever zone the host or the
+# shell names (TZ), set here for pytest and by run_wall.py for the
+# script-style files. WALL_TZ runs the suite in another zone on purpose.
 SUITE_TZ = "America/Denver"
-if not os.environ.get("TZ"):
+_SUITE_ZONE = os.environ.get("WALL_TZ") or SUITE_TZ
+if os.environ.get("TZ") != _SUITE_ZONE:
     import time as _time
-    os.environ["TZ"] = SUITE_TZ
+    os.environ["TZ"] = _SUITE_ZONE
     _time.tzset()
 
 
@@ -145,6 +179,22 @@ from preprocessor import draft_events as _de_pkg  # noqa: E402
 
 _REAL_EA = (_Path.home() / ".ea").resolve()
 
+# No test reads the owner's calendars: the meetings lookup
+# (calendar_people) reads a calendar set with no events unless a test puts
+# its own made-up calendars in place (monkeypatch.setattr on SOURCE).
+import calendar_people as _calendar_people  # noqa: E402
+
+
+class _NoCalendars:
+    def read(self, start, end):
+        return [], ["test-calendar"], []
+
+    def get(self, calendar, event_id):
+        return None
+
+
+_calendar_people.SOURCE = _NoCalendars()
+
 
 @pytest.fixture(autouse=True)
 def _no_real_draft_journal(tmp_path, monkeypatch):
@@ -196,12 +246,18 @@ def walks_stop_at_tmp_path(tmp_path, monkeypatch):
     return base
 
 
+def _no_app_server(timeout: int = 30, runner=None) -> dict:
+    return runner() if runner is not None else {"error": "no codex app-server in tests"}
+
+
 @pytest.fixture(autouse=True)
 def _no_resident_codex_dirs(monkeypatch):
     """codex_ghost.ensure_codex_tmp and ensure_lane_cwd make folders in the
-    resident's real state through sudo, and no test may. Every test gets
-    stand-ins that make nothing and name the same folders; a test of the
-    real ones keeps references taken when its file is imported."""
+    resident's real state through sudo, and read_limits starts `codex
+    app-server` as the resident; no test may. Every test gets stand-ins
+    that make nothing and name the same folders, and a quota read that
+    answers only through a runner the test passes; a test of the real ones
+    keeps references taken when its file is imported."""
     for name in ("codex_ghost", "preprocessor.codex_ghost"):
         mod = _sys.modules.get(name)
         if mod is None:
@@ -209,6 +265,8 @@ def _no_resident_codex_dirs(monkeypatch):
         for fn, const in (("ensure_codex_tmp", "CODEX_TMP"), ("ensure_lane_cwd", "LANE_CWD")):
             if hasattr(mod, fn):
                 monkeypatch.setattr(mod, fn, lambda runner=None, _m=mod, _c=const: getattr(_m, _c))
+        if hasattr(mod, "read_limits"):
+            monkeypatch.setattr(mod, "read_limits", _no_app_server)
     yield
 
 
@@ -237,3 +295,18 @@ def _fresh_keep_rules():
     reset()
     yield
     reset()
+
+
+@pytest.fixture(autouse=True)
+def _run_id_stays_with_its_test():
+    """A lane's entry stamps its run id on its own process (remote_briefing
+    .run sets EA_RUN_ID for the drafts it starts). In one pytest process the
+    next test would inherit it, and a draft journal record it writes would
+    carry another run's id, so the run id each test starts with is put back
+    after it."""
+    before = os.environ.get("EA_RUN_ID")
+    yield
+    if before is None:
+        os.environ.pop("EA_RUN_ID", None)
+    else:
+        os.environ["EA_RUN_ID"] = before

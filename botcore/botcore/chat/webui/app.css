@@ -830,16 +830,20 @@ a.file-link .file-name { color: var(--accent); }
 
 #settings section, #notify-kinds { display: grid; gap: 12px; }
 #notify-row { font-weight: 600; }
-#notify-rows, #home-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-#notify-rows li, #home-rows li { display: grid; gap: 4px; justify-items: start; } /* the quiet-hours name above its choice */
-#notify-rows .toggle, #home-rows .s-name { font-weight: 600; }
-#notify-rows p, #home-rows p { margin: 0; font-size: 13px; color: var(--muted); }
-#notify-note:empty, #home-note:empty { display: none; }
+#notify-rows, #home-rows, #sky-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+#notify-rows li, #home-rows li, #sky-rows li { display: grid; gap: 4px; justify-items: start; } /* the quiet-hours name above its choice */
+#notify-rows .toggle, #home-rows .s-name, #sky-rows .s-name { font-weight: 600; }
+#notify-rows p, #home-rows p, #sky-rows p { margin: 0; font-size: 13px; color: var(--muted); }
+#notify-note:empty, #home-note:empty, #sky-note:empty { display: none; }
+#sky-place { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; justify-self: stretch; }
+#sky-place label { display: grid; gap: 2px; min-width: 0; font-size: 13px; color: var(--muted); }
+#sky-place label:first-child { grid-column: 1 / -1; }
+#sky-place input { width: 100%; min-width: 0; }
 body.no-composer #composer, body.no-composer #new-thread { display: none; }
 #composer-off { margin: 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border);
   background: var(--panel); color: var(--muted); font-size: 14px; }
 @media (max-width: 599px) {
-  #notify-rows .seg, #home-rows .seg { justify-self: stretch; } /* the choices fill the row */
+  #notify-rows .seg, #home-rows .seg, #sky-rows .seg { justify-self: stretch; } /* the choices fill the row */
 }
 
 /* Settings: Back, the page's name and Close stay at the top while a page
@@ -888,7 +892,7 @@ body.no-composer #composer, body.no-composer #new-thread { display: none; }
 #room-menu h2, #file-sheet h2 { margin: 0 0 4px; font-size: 17px; overflow-wrap: anywhere; }
 #room-menu p, #file-sheet p { margin: 0; }
 #room-menu label, #file-sheet label { font-weight: 600; }
-#room-menu input, #file-sheet input { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
+#room-menu input, #file-sheet input, #sky-place input { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
 #room-menu .error:empty, #file-sheet .error:empty { display: none; }
 .sheet-item { min-height: 44px; padding: 10px 14px; border: 0; border-radius: var(--r-m); background: var(--bg); text-align: left;
   font-size: 16px; cursor: pointer; transition: background-color .15s; }
@@ -1055,6 +1059,19 @@ button.chip { cursor: pointer; }
 .h-vote-btn { font-size: 18px; filter: grayscale(.6); opacity: .8; }
 .h-vote-btn[aria-pressed="true"] { filter: none; opacity: 1; background: var(--accent-soft); }
 .h-vote-btn:disabled { cursor: default; }
+/* The sky tile (docs/webchat.md, The sky): a window on the sky where the owner is, beside the day. The colours
+   and the motion of its sprites are in sky.css, beside sky.svg. */
+.h-hello { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+.h-hello > * { grid-column: 1 / -1; }
+.h-hello > .h-day { grid-column: 1; grid-row: 1; align-self: end; }
+.h-sky { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 10px; height: 48px; margin: 0; padding: 0;
+  border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; line-height: 1.3; text-align: right; }
+.sky-words { display: grid; max-width: 150px; white-space: nowrap; }
+.sky-words > span { overflow: hidden; text-overflow: ellipsis; }
+.sky-words b { margin-right: 4px; color: var(--text); font-size: 17px; }
+.sky-ask { color: var(--accent); font-weight: 600; }
+.sky-win { flex: none; width: 48px; height: 48px; border-radius: var(--r-m); overflow: hidden; }
+.sky-win svg { display: block; width: 100%; height: 100%; }
 .h-card { margin: 0; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l);
   box-shadow: var(--shadow-sm); min-width: 0; }
 .h-card h2 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }
@@ -1073,7 +1090,9 @@ details.h-card[open] > summary::before { transform: rotate(90deg); }
 .h-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 14px;
   border: 1px solid var(--u-overdue); border-left-width: 6px; border-radius: var(--r-m); background: var(--panel); font-weight: 600; }
 .h-mode { border-left: 6px solid var(--accent); font-weight: 600; }
-.h-unchecked { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
+.h-unchecked, .h-stale { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
+/* After work: the way to the whole list and back, and when the fold's items come back. */
+.h-shape { margin: -4px 0 0; } .h-shape .btn { min-height: 44px; } .h-fold-line { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .h-clear { border-left: 6px solid var(--ok); }
 .h-big { font-size: 18px; font-weight: 700; }
 .h-next .btn { margin-top: 12px; min-height: 44px; }
@@ -1102,10 +1121,16 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-title { overflow-wrap: anywhere; }
 .h-detail { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .h-peek > .h-items { margin-top: 4px; }
+/* The item the owner opened stands out from its neighbours: a tinted ground and an accent edge; its left edge keeps the urgency colour. */
+.h-block.open { background: var(--accent-soft); border-top-color: var(--accent); border-right-color: var(--accent); border-bottom-color: var(--accent); border-radius: var(--r-m); box-shadow: var(--shadow); }
 /* What waits for later (Open, not now; what travel holds) is folded across the foot of the page, one line an item until a tap opens it. */
 .h-page > .h-peek { grid-column: 1 / -1; } .h-peek .h-block:not(.open) :is(.h-top, .h-detail), .h-peek .h-block:not(.open) > .h-acts { display: none; }
 .h-peek .h-block:not(.open) > .h-item { grid-template-columns: minmax(0, 1fr); } .h-peek .h-block:not(.open) .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .h-question .btn { margin-top: 12px; min-height: 44px; }
+/* The commute card: each choice's line with its control under it, then Not today. */
+.h-commute { border-left: 6px solid var(--accent); } .h-commute ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 14px; }
+.h-commute li { display: grid; gap: 6px; justify-items: start; } .h-commute li + li { padding-top: 14px; border-top: 1px solid var(--border); }
+.h-commute .btn { min-height: 44px; font-size: 15px; } .h-commute > .btn.plain { margin: 6px 0 -6px -14px; }
 .h-since ul, .h-done ul, .h-cal ul { list-style: none; margin: 0; padding: 0; }
 .h-since li, .h-done li, .h-cal li { border-top: 1px solid var(--border); }
 .h-since li:first-child, .h-done li:first-child, .h-cal li:first-child { border-top: 0; }
@@ -1119,7 +1144,7 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-by.by-tacitus { background: var(--accent-soft); }
 .h-done .btn { margin-top: 6px; }
 .h-cal li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 8px; padding: 8px 0; }
-.h-cal-none { color: var(--muted); }
+.h-cal-none, .h-cal li.past { color: var(--muted); } /* an event that has ended reads as past */
 .h-report .text { font-size: 14px; }
 .h-report .btn { margin-top: 12px; }
 @media (hover: hover) {

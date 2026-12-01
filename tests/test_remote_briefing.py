@@ -615,8 +615,13 @@ def test_the_live_scheduling_branch_runs_before_claude_and_falls_back():
         from datetime import datetime, timezone
         import time
         import model_routing
+        settled, posts = [], []
         ns = {"ClaudeResult": ClaudeResult, "log": logging.getLogger("t"), "datetime": datetime,
-              "timezone": timezone, "time": time, "_routing": model_routing}
+              "timezone": timezone, "time": time, "_routing": model_routing,
+              "_settle_withheld_revisions": lambda recs, label: settled.append(list(recs)) or (
+                  sum(1 for r in recs if r.get("restore") == "restored"), 0),
+              "_settled_lines": lambda back, retired: "\nThe earlier draft was put back." if back else "",
+              "FRONTEND": types.SimpleNamespace(post=lambda **k: posts.append(k))}
         exec(_fn("_remote_scheduling_live"), ns)
         live = ns["_remote_scheduling_live"]
         kw = dict(run_id="r1", channel="C", thread_ts="t", msg_ts="m", user_msg="find time",
@@ -629,6 +634,14 @@ def test_the_live_scheduling_branch_runs_before_claude_and_falls_back():
         assert calls[-1]["lane"] == "proactive"
         Agent.turn = {"status": "error", "reply": "", "fallback": "claude", "steps": [], "writes": []}
         assert live(**kw) is None
+        assert settled[-1] == [] and posts == []                         # nothing undone, nothing said
+        # a withheld turn that revised a draft: its text put back, and said so
+        Agent.turn = {"status": "ok", "reply": "", "fallback": "claude", "steps": [], "writes": [],
+                      "backstop": {"verdict": "withhold", "issues": []},
+                      "withdrawn": [{"tool": "update-draft", "draft_id": "d1", "restore": "restored", "ok": True}]}
+        assert live(**kw) is None
+        assert settled[-1][0]["draft_id"] == "d1"
+        assert posts[-1]["thread_ts"] == "t" and posts[-1]["text"].endswith("The earlier draft was put back.")
         Agent.on = False
         assert live(**kw) is None
     finally:

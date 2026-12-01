@@ -632,9 +632,18 @@ def _rows(web):
         "SELECT channel, id FROM messages ORDER BY seq")]
 
 
+def _unpaced(fe):
+    """The copy's pause after each read of the primary (BACKFILL_PACE_S)
+    is real time a test only waits through, and on a loaded machine the
+    wait outran a join on the copy's thread: no pause here. The pause
+    itself has its own test."""
+    fe._sleep = lambda _s: None
+    return fe
+
+
 def _setup(tmp_path, **kw):
     primary, web = MemoryFrontend(), _web(tmp_path)
-    fe = ShadowFrontend(primary, web, backfill_days=7, **kw)
+    fe = _unpaced(ShadowFrontend(primary, web, backfill_days=7, **kw))
     now = time.time()
     _history(primary, now)
     fe.mirror_channels()
@@ -739,7 +748,7 @@ def test_a_read_the_primary_fails_ends_that_channels_copy(tmp_path, monkeypatch,
 
 def test_history_authors_and_files(tmp_path):
     primary, web = MemoryFrontend(), _web(tmp_path)
-    fe = ShadowFrontend(primary, web, backfill_days=7)
+    fe = _unpaced(ShadowFrontend(primary, web, backfill_days=7))
     now = time.time()
     # the owner's web message, which the primary holds as the bot's; the web
     # front end recorded its id when the owner typed it
@@ -791,7 +800,7 @@ def test_start_copies_on_a_thread_and_live_writes_wait_for_it(tmp_path, monkeypa
         live = fe.post("C_MAIN", "the bot wakes and answers", thread_ts="h1")
         assert web.store.message("C_MAIN", live.id) is None     # waits for the copy
         gate.set()
-        t.join(5)
+        t.join(120)  # the copy's end; the bound counts only when it never comes
         assert not t.is_alive() and fe.backfill_report["copied"] == 6
         assert [m["id"] for m in web.store.thread("C_MAIN", "h1")] == ["h1", "h2", "h3", live.id]
         events = [(typ, json.loads(p).get("id")) for _, typ, p in web.store.events_since(0)]

@@ -9,9 +9,10 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import log_paths  # noqa: E402
 
 
-def test_owner_log_dir_is_under_the_private_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+def test_owner_log_dir_is_under_the_private_dir(tmp_path, monkeypatch):
+    # owner_trust.private_dir(): the setting, else .ea-private in the passwd home
+    # (tests/test_live_path_resolution.py pins the live layout)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / ".ea-private"))
     d = log_paths.owner_log_dir()
     assert d == tmp_path / ".ea-private" / "logs" and d.is_dir()
     # created 0700 so ea-bot cannot traverse it
@@ -52,5 +53,5 @@ def test_owner_writers_use_the_private_dir():
 
 
 if __name__ == "__main__":
-    test_owner_writers_use_the_private_dir()
-    print("OVERALL: [PASS]")
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

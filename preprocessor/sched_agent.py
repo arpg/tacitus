@@ -148,6 +148,37 @@ LIVE_LANES = ("sched-channel", "proactive")
 STAGED_FILES = {"stage-event": "pending-event.json",
                 "stage-event-update": "pending-event-update.json",
                 "stage-event-delete": "pending-event-delete.json"}
+# The answers of a write verb that mean nothing was written, from every
+# verb a scheduling turn writes through: a failure (error: a non-zero
+# exit, a mediator's refusal, an answer with only an error; failed:
+# clear-hold), code's refusal (refused: a time already taken (offer_check),
+# a poll fill, a hold that is not the EA's; needs_owner: the draft gate
+# (draft_gate); owner_edited: a draft he edited in its card (draft_owner);
+# skipped: he already sent the thread's latest message) and a ghost run's
+# record (recorded). The one list: the backstop's view, the undo, the code
+# reply and the counts all read it (write_made).
+NOT_WRITTEN = ("error", "failed", "refused", "needs_owner", "owner_edited", "skipped", "recorded")
+# A create-reply that found the EA's draft on the thread and revised it in
+# place: a revision of an existing draft, undone by putting its text back.
+REUSED = "reused_existing_draft"
+
+
+def write_made(w: dict) -> bool:
+    """The write ran and wrote something (its answer is not in NOT_WRITTEN)."""
+    return bool(w.get("executed")) and str(w.get("result") or "") not in NOT_WRITTEN
+
+
+def _revision_of(w: dict) -> str:
+    """The id of the existing draft a made write revised, else ''."""
+    if not write_made(w):
+        return ""
+    if w.get("tool") == "update-draft":
+        return str((w.get("args") or {}).get("draft_id") or (w.get("ids") or {}).get("id") or "")
+    if w.get("tool") == "create-reply" and w.get("result") == REUSED:
+        return str((w.get("ids") or {}).get("id") or "")
+    return ""
+
+
 HISTORY_TURNS = 6
 
 
@@ -725,18 +756,24 @@ def _hour24(h: int, ap: str | None, ap_other: str | None) -> int | None:
 
 
 def _resolve_year(month: int, day: int, year: int | None, today: date) -> date | None:
-    try:
-        if year:
-            return date(year if year > 99 else 2000 + year, month, day)
-        d = date(today.year, month, day)
-    except ValueError:
-        return None
-    if d < today - timedelta(days=60):
+    """The date a month and day name: in `year` when the text gives one,
+    else the first one on or after 60 days before `today` (the day the text
+    was written), so "Dec 30" read on Jan 2 is three days ago and "Jan 5"
+    read on Dec 28 is next week."""
+    if year:
         try:
-            d = date(today.year + 1, month, day)
+            return date(year if year > 99 else 2000 + year, month, day)
         except ValueError:
             return None
-    return d
+    floor = today - timedelta(days=60)
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            d = date(y, month, day)
+        except ValueError:
+            continue
+        if d >= floor:
+            return d
+    return None
 
 
 def extract_times(text: str, today: date | None = None,
@@ -1019,11 +1056,21 @@ def _claude_staged_for(job: dict) -> list[dict]:
     return out
 
 
+def _turn_day(job: dict, tz: ZoneInfo) -> date:
+    """The day of a turn's request: its job's clock (ts, else queued_at),
+    else the module's now."""
+    ts = _parse_iso(str(job.get("ts") or job.get("queued_at") or ""), tz)
+    return (ts or _now()).astimezone(tz).date()
+
+
 def score_turn(job: dict, turn: dict, results: list[dict], *, runner=None,
                today: date | None = None, tz: ZoneInfo | None = None,
                validate: bool = True) -> dict:
-    """The checks for both sides of one turn."""
+    """The checks for both sides of one turn. A time named without a
+    year reads against `today`, by default the day of the turn's request
+    (_turn_day), so a turn scored again later reads as it did then."""
     tz = tz or ZoneInfo(DEFAULT_TZ)
+    today = today or _turn_day(job, tz)
     runner = runner or run_resident
     claude = job.get("claude") or {}
     writes = turn.get("writes") or []
@@ -1119,7 +1166,7 @@ def build_prompt(job: dict) -> tuple[list[dict], ZoneInfo]:
         user_rules = preferences.render(["scheduling"])
     except Exception:
         user_rules = ""
-    now = datetime.now(tz)
+    now = _now().astimezone(tz)
     system = "\n\n".join(p for p in (
         _repo_text(SKILL_FILE),
         f"=== USER PROFILE ===\n{profile or '(not found)'}\n=== END USER PROFILE ===",
@@ -1235,7 +1282,8 @@ def run_agent(job: dict, *, chat=None, runner=None, clock=time.monotonic, live: 
                 if live:
                     obs, step["cmd"] = live_write(action, args, job, runner=runner, writer=writer)
                     turn["writes"].append({"tool": action, "args": args, "executed": True,
-                                           "result": str(obs.get("status") or "")[:40],
+                                           "result": str(obs.get("status")
+                                                         or ("error" if obs.get("error") else ""))[:40],
                                            "ids": {k: str(obs[k])[:200] for k in ("id", "draft_id", "event_id")
                                                    if obs.get(k)}})
                 else:
@@ -1304,16 +1352,20 @@ def thread_history(thread_ts: str, n: int = HISTORY_TURNS) -> str:
 
 
 def _wrote_something(turn: dict) -> bool:
-    return any(w.get("executed") and w.get("result") not in ("error", "refused")
-               for w in turn.get("writes") or [])
+    return any(write_made(w) for w in turn.get("writes") or [])
+
+
+def _tried_a_write(turn: dict) -> bool:
+    """The turn ran a write, made or not: the backstop reviews it, and
+    reads a write code refused as not made."""
+    return any(w.get("executed") for w in turn.get("writes") or [])
 
 
 def fallback_reply(turn: dict) -> str:
     """A short reply for a live turn that wrote something and then
     stopped, so the bot posts the buttons it earned and does not run
     Claude over the same request."""
-    done = [w for w in turn.get("writes") or [] if w.get("executed")
-            and w.get("result") not in ("error", "refused")]
+    done = [w for w in turn.get("writes") or [] if write_made(w)]
     parts = []
     if any(w["tool"] in ("create-reply", "create-draft", "update-draft") for w in done):
         parts.append("I drafted the reply.")
@@ -1359,9 +1411,11 @@ Withhold when any of these holds:
 - the reply goes to the wrong people: reply-all on a poll or on a message that asked only the user, a missing or extra attendee on the event, a wrong address;
 - the draft does not answer what the sender asked, invents a fact, or misnames someone;
 - the staged event and the draft disagree, or the event lacks a field the rules require;
-- a draft goes against the owner's earlier word on its thread (below), unless he typed this turn's request and it asks for that reply;
+- a draft or staged event goes against the owner's standing word on its thread or item (below), unless he typed this turn's request and it asks for that write; the detail then says in plain words what he said or did;
 - a scheduling rule below is broken.
 Say ok when the writes would pass a careful assistant's own check. Do not withhold for style.
+A write marked NOT MADE did not happen (its status says why): judge only whether the reply tells the user the truth about it.
+A write marked kept_level shows no text, by the owner's rule: judge it by its structure and by checked_in_code (code's checks of its text), and never withhold it for the text you cannot see.
 When the agent wrote nothing, review its reply the same way: every time it names must appear as free in the solver or calendar output it saw; the question the user or sender asked must be answered; a reply that asks the user for something the agent could have read from its own tool output, or that says it could not find a thread it had in its results, is withheld.
 
 ## Scheduling rules
@@ -1370,7 +1424,7 @@ When the agent wrote nothing, review its reply the same way: every time it names
 ## The request
 {request}
 
-## The owner's earlier word on the threads it wrote to
+## The owner's standing word on the threads and items it wrote to
 {owner_word}
 
 ## What the agent read (its tool calls and their results)
@@ -1436,6 +1490,252 @@ def _lane_view(tool: str, parsed):
         return {"left_out": "the keep check could not run on this read"}
 
 
+# The writes, as the backstop may read them by the same rule as the reads
+# (item_context.reads for a lane on its own; mail_privacy.read_view's
+# switch). A draft on a thread, or to someone, kept below Full never
+# reaches it as text: it reads that a draft was made, where it goes as far
+# as the level lets a lane read headers, and what code checked in the text
+# on the owner's side (_draft_checks). A staged event to someone kept below
+# Full keeps its times and switches, and its attendees and subject as far
+# as the level allows, never its text. Every other write reads as it was.
+BACKSTOP_DRAFT_TOOLS = ("create-reply", "create-draft", "update-draft")
+# A kept staged event keeps these: ids, times and switches, no free text.
+BACKSTOP_EVENT_FACTS = ("action", "event_id", "start", "end", "timezone", "time_zone", "tz", "all_day",
+                        "isAllDay", "online", "hold", "calendar", "show_as", "showAs", "recurrence")
+BACKSTOP_ADDRESS_KEYS = ("to", "cc", "attendees", "optional_attendees")
+BACKSTOP_KEPT_NOTE = ("Kept from hosted models: the text of this write stays on the owner's machine. "
+                      "Judge it by its structure and by checked_in_code, which code ran on the text; "
+                      "a missing text is no reason to withhold.")
+BACKSTOP_NOT_MADE = "NOT MADE, code refused it or it failed; nothing was written and no button shows"
+_ADDR_IN_TEXT = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _addresses(value) -> list[str]:
+    """The addresses a write's recipient field names, in order: a string
+    ("a@x, b@y"), a list of strings, or a list of {address, email,
+    emailAddress} objects."""
+    out: list[str] = []
+    for v in value if isinstance(value, list) else [value]:
+        if isinstance(v, dict):
+            v = v.get("address") or v.get("email") or (v.get("emailAddress") or {}).get("address") or ""
+        for a in _ADDR_IN_TEXT.findall(str(v or "")):
+            if a.lower() not in out:
+                out.append(a.lower())
+    return out
+
+
+def _is_event(tool: str) -> bool:
+    """A staged event write: the agent's stage-event verbs, or a hosted
+    turn's staged action (stage-event_create, stage-event_update, ...)."""
+    return str(tool or "").startswith("stage-event")
+
+
+def _events_of(args: dict) -> list[dict]:
+    """A staged write's events: its `event` (one object or a list), or a
+    hosted turn's staged action itself; an object with its own `events`
+    stands for those."""
+    ev = args.get("event") if "event" in args else args
+    out = []
+    for e in ev if isinstance(ev, list) else [ev]:
+        if isinstance(e, dict):
+            out += [s for s in (e.get("events") or [e]) if isinstance(s, dict)]
+    return out
+
+
+def _draft_where(job: dict, writes: list[dict], i: int) -> dict:
+    """Where draft write `i` goes: its own arguments, or for a revision
+    those of the draft it revises, made earlier in this turn or in an
+    earlier live turn of this thread. A hosted turn's draft, made or
+    revised, was read back by id: its own headers and the thread it was
+    read back with say where it goes. {} when that cannot be told."""
+    a = writes[i].get("args") or {}
+    if writes[i].get("conversation_id"):                              # a hosted turn's draft, read back
+        return a if a.get("conversation_id") else dict(a, conversation_id=writes[i]["conversation_id"])
+    if writes[i].get("tool") != "update-draft":
+        return a
+    did = str(a.get("draft_id") or "")
+    earlier = list(writes[:i])
+    thread = str(job.get("thread_ts") or "")
+    if thread:
+        try:
+            for t in _rl.read(TURNS):
+                if t.get("live") and t.get("thread_ts") == thread:
+                    earlier = list(t.get("writes") or []) + earlier
+        except Exception:
+            pass
+    for w in reversed(earlier):
+        if did and w.get("tool") in ("create-reply", "create-draft") and \
+                did in {str(v) for v in (w.get("ids") or {}).values()}:
+            return w.get("args") or {}
+    return {}
+
+
+def _write_level(where: dict, tool: str, levels) -> str:
+    """The keep level the backstop reads a write at: the strictest of its
+    thread's records, its message's record and each address it goes to.
+    A reply, or a revision, whose thread cannot be told reads `local`."""
+    thread, mid = str(where.get("conversation_id") or ""), str(where.get("message_id") or "")
+    if _is_event(tool):
+        addrs = [a for e in _events_of(where) for k in BACKSTOP_ADDRESS_KEYS for a in _addresses(e.get(k))]
+    else:
+        addrs = [a for k in BACKSTOP_ADDRESS_KEYS for a in _addresses(where.get(k))]
+        if tool != "create-draft" and not (thread or mid):
+            return "local"
+    return levels(thread, mid, addrs)
+
+
+def _keep_levels():
+    """levels(thread, message id, addresses): the level a hosted lane on
+    its own reads that mail at (keep_gate for the thread, the message and
+    the keep list; privacy_rules.decide for each address's own rules; then
+    item_context.reads with no proof). Raises when the owner's records or
+    rules cannot be read."""
+    import item_context
+    import keep_gate
+    import mail_privacy
+    import privacy_rules
+    cfg = _rl.config()
+    ctx = mail_privacy.keep_context(cfg)
+    records = keep_gate._records()
+
+    def levels(thread: str, mid: str, addrs: list[str]) -> str:
+        item = {"conversation_id": thread, "message_id": mid, "to": addrs}
+        level = keep_gate.levels([item], key=lambda _i: "w", records=records, strict=True)["w"]
+        for a in addrs:
+            level = privacy_rules.stricter(level, privacy_rules.decide(
+                {"participants": [a], "listed": _rl.keep_reason(a, cfg)}, own=True, ctx=ctx)["level"])
+        return item_context.reads(level, "hosted", "backstop", turn=None)
+    return levels
+
+
+_SOLVER_VERB = re.compile(r"\b(propose-meeting|booking-propose|reschedule-brief|validate-draft|check-attendees)\b")
+
+
+def _solver_results(results: list[dict]) -> list[dict]:
+    """The solver's results of a turn in the agent's own shape, whatever
+    lane gave them: the pipeline names a call with its arguments after it,
+    a hosted turn's result is its shell command with the output as text."""
+    out = []
+    for r in results:
+        m = _SOLVER_VERB.search(str(r.get("tool") or ""))
+        if not m:
+            continue
+        parsed = r.get("parsed")
+        if isinstance(parsed, str):
+            parsed = _parse_json_out(parsed)
+        out.append({"tool": m.group(1), "args": r.get("args") if isinstance(r.get("args"), dict) else {},
+                    "parsed": parsed})
+    return out
+
+
+def _draft_checks(body: str, *, wins, events: list, level: str, today: date, tz: ZoneInfo) -> dict:
+    """What code checks in a kept draft's text for the backstop, which
+    never reads it: the times it names against this turn's solver options
+    and the event it staged, a weekday that does not match its date, and
+    the lane's writing rules. The times themselves at facts and summary (a
+    header's worth); on the machine, only the counts."""
+    times, mismatches = extract_times(body, today, tz)
+    out: dict = {"words": len(body.split()), "times_named": len(times),
+                 "weekday_date_mismatches": len(mismatches),
+                 "rule_breaks": rule_breaks("", drafts=[body], today=today, tz=tz)}
+    outside = [t for t in times if not _inside(t, wins)] if wins else []
+    if wins:
+        out["times_outside_the_solver_options"] = len(outside)
+    else:
+        out["solver_options_seen"] = False
+    if events:
+        on_event = _starts(_event_times(events))
+        out["times_not_on_the_staged_event"] = sum(1 for t in times if not (_starts([t]) & on_event))
+    if level != "local":
+        out["times"] = [t["start"].isoformat() for t in times]
+        if outside:
+            out["outside"] = [t["start"].isoformat() for t in outside]
+    return out
+
+
+def _kept_view(w: dict, where: dict, level: str, checks: dict | None) -> dict:
+    """One write kept below Full, as the backstop reads it."""
+    import privacy_rules
+    a = w.get("args") or {}
+    headers = level != "local"
+    view: dict = {"kept_level": privacy_rules.plain(level), "note": BACKSTOP_KEPT_NOTE}
+    for k in ("draft_id", "message_id", "conversation_id"):
+        if a.get(k) or (k != "draft_id" and where.get(k)):
+            view[k] = a.get(k) or where.get(k)
+    if w.get("tool") in BACKSTOP_DRAFT_TOOLS:
+        view["draft"] = "revised" if w.get("tool") == "update-draft" else "made"
+        addrs = {k: _addresses(where.get(k)) for k in ("to", "cc") if where.get(k)}
+        if w.get("tool") == "create-reply" and not addrs:
+            view["replies_to"] = "the sender only" if where.get("sender_only") else "everyone on the thread"
+        if headers:
+            view.update(addrs)
+            if where.get("subject"):
+                view["subject"] = where["subject"]
+        elif addrs:
+            view["recipients"] = sum(len(v) for v in addrs.values())
+        view["body"] = "(kept: not shown)"
+        view["checked_in_code"] = checks or {}
+        return view
+    events = []
+    for e in _events_of(a):
+        ev = {k: e[k] for k in BACKSTOP_EVENT_FACTS if k in e}
+        for k in ("attendees", "optional_attendees"):
+            if e.get(k):
+                ev[k] = _addresses(e[k]) if headers else len(_addresses(e[k]))
+        if headers and e.get("subject"):
+            ev["subject"] = e["subject"]
+        ev["left_out"] = sorted(k for k in e if k not in ev and k not in ("thread_ts", "channel"))
+        events.append(ev)
+    view["event"] = events
+    return view
+
+
+def _backstop_writes(job: dict, turn: dict, results: list[dict]) -> list[str]:
+    """Each write the backstop reviews, as text it may read (the rule
+    above). Fails closed: when the keep check cannot run, every draft and
+    staged event reads as kept on the machine."""
+    writes = turn.get("writes") or []
+    try:
+        gate = _rl.mode("mail") in ("enforce", "ghost", "sealed")
+    except Exception:
+        gate = True
+    levels = None
+    if gate:
+        try:
+            levels = _keep_levels()
+        except Exception as e:
+            print(f"sched_agent: the backstop reads the turn's writes as kept, the keep check failed: "
+                  f"{str(e)[:120]}", file=sys.stderr)
+    tz = ZoneInfo(DEFAULT_TZ)        # the owner's zone, as score_turn reads times
+    today = _now().astimezone(tz).date()
+    wins = solver_windows(_solver_results(results))
+    staged = [e for w in writes if write_made(w) and _is_event(w.get("tool"))
+              and "delete" not in str(w.get("tool")) for e in _events_of(w.get("args") or {})]
+    out = []
+    for i, w in enumerate(writes):
+        if not w.get("executed"):
+            continue
+        tool, args = str(w.get("tool") or ""), w.get("args") or {}
+        shown = args
+        if gate and (tool in BACKSTOP_DRAFT_TOOLS or _is_event(tool)):
+            where = _draft_where(job, writes, i) if tool in BACKSTOP_DRAFT_TOOLS else args
+            try:
+                level = _write_level(where, tool, levels) if levels is not None else "local"
+            except Exception as e:
+                print(f"sched_agent: a write reads as kept, its keep check failed: {str(e)[:120]}",
+                      file=sys.stderr)
+                level = "local"
+            if level != "full":
+                checks = (_draft_checks(str(args.get("body") or ""), wins=wins, events=staged, level=level,
+                                        today=today, tz=tz) if tool in BACKSTOP_DRAFT_TOOLS else None)
+                shown = _kept_view(w, where, level, checks)
+        head = f"### {tool} -> {w.get('result')}"
+        if not write_made(w):
+            head += f": {BACKSTOP_NOT_MADE}"
+        out.append(f"{head}\n{json.dumps(shown, indent=1, default=str)[:BACKSTOP_OBS_CHARS]}")
+    return out
+
+
 def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
     reads = []
     for r in results:
@@ -1444,12 +1744,7 @@ def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
                 else "(no JSON output)")
         reads.append(f"### {r.get('tool')} {json.dumps(r.get('args') or {})[:400]}\n"
                      f"{body[:BACKSTOP_OBS_CHARS]}")
-    writes = []
-    for w in turn.get("writes") or []:
-        if not w.get("executed") or w.get("result") in ("error", "refused"):
-            continue
-        writes.append(f"### {w.get('tool')} -> {w.get('result')}\n"
-                      f"{json.dumps(w.get('args') or {}, indent=1, default=str)[:BACKSTOP_OBS_CHARS]}")
+    writes = _backstop_writes(job, turn, results)
     request = "\n\n".join(s for s in (str(job.get("history") or ""), str(job.get("task_block") or ""),
                                       "User: " + str(job.get("user_msg") or "")) if s.strip())
     return {"rules": _repo_text(RULES_FILE)[:20_000],
@@ -1460,21 +1755,68 @@ def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
             "reply": str(turn.get("reply") or "")[:2000]}
 
 
+def _touched(job: dict, turn: dict) -> list[dict]:
+    """The threads and ledger rows the turn's writes touched, in the order
+    the writes name them, once each, as item_context reads a thing
+    ({"conversation_id"} or {"ledger_id"}): a write's own thread, the
+    thread a hosted turn's draft was read back with, the thread of the
+    draft a revision revises (_draft_where), a staged event's thread, and
+    the rows a write names (--ledger-id, in its arguments, on its record
+    or on a staged event)."""
+    import draft_events
+    writes = turn.get("writes") or []
+    convs: list[str] = []
+    rows: list[str] = []
+    things: list[dict] = []
+    for i, w in enumerate(writes):
+        if not w.get("executed"):
+            continue
+        tool = str(w.get("tool") or "")
+        a = w.get("args") if isinstance(w.get("args"), dict) else {}
+        found = [a.get("conversation_id"), w.get("conversation_id")]
+        lids = [a.get("ledger_id"), a.get("ledger_ids"), w.get("ledger_ids")]
+        if tool == "update-draft":
+            where = _draft_where(job, writes, i)
+            found.append(where.get("conversation_id"))
+            lids += [where.get("ledger_id"), where.get("ledger_ids")]
+        if _is_event(tool):
+            for e in _events_of(a):
+                found.append(e.get("conversation_id"))
+                lids += [e.get("ledger_id"), e.get("ledger_ids")]
+        for c in found:
+            c = str(c or "").strip()
+            if c and c not in convs:
+                convs.append(c)
+                things.append({"conversation_id": c})
+        for lid in draft_events.parse_ledger_ids([x for v in lids for x in (v if isinstance(v, list) else [v])
+                                                  if x]):
+            if lid not in rows:
+                rows.append(lid)
+                things.append({"ledger_id": lid})
+    return things
+
+
 def owner_word_lines(job: dict, turn: dict) -> str:
-    """The owner's word on each thread the turn wrote a draft to, read
-    live (item_context: his words, or what he did; never a note, so it
-    goes at every keep level), and whether he typed this turn's request.
-    "(none)" when he has none on them or it cannot be read."""
-    convs = sorted({str((w.get("args") or {}).get("conversation_id") or "")
-                    for w in turn.get("writes") or [] if w.get("executed")} - {""})
+    """The owner's standing word on each thread and item the turn's writes
+    touched (_touched), read live (item_context.words_by_item, owner_word's
+    reader) and said once per item as every pack says it (word_line): his
+    own words in quotes, else what he did in code's words, at every keep
+    level; the assistant's note on a decision it described only where the
+    item's level lets a lane on its own read it (word_notes). Then whether
+    he typed this turn's request. "(none)" when he has no word on them or
+    it cannot be read."""
     lines = []
-    if convs:
-        try:
+    try:
+        things = _touched(job, turn)
+        if things:
             import item_context
-            found = item_context.words_by_conv(convs, lane="backstop")
-            lines = [item_context.word_line(found[c]) for c in convs if found.get(c)]
-        except Exception as e:
-            print(f"sched_agent: the owner's word was not read: {str(e)[:160]}", file=sys.stderr)
+            for found in item_context.words_by_item(things):
+                notes = item_context.word_notes(found["words"], found["level"], "hosted", "backstop")
+                lines.append(item_context.word_line(found["words"], notes=notes))
+    except Exception as e:
+        print(f"sched_agent: the owner's word was not read: {str(e)[:160]}", file=sys.stderr)
+        lines = []
+    lines = [x for x in dict.fromkeys(lines) if x]
     if not lines:
         return "(none)"
     try:
@@ -1524,22 +1866,71 @@ def backstop_review(job: dict, turn: dict, results: list[dict], *, judge=None) -
             "model": used, "cost_usd": (meta or {}).get("cost_usd")}
 
 
-def withdraw_writes(turn: dict, job: dict, *, runner=None, remover=None) -> list[dict]:
+def restore_draft(draft_id: str, run_id: str, *, system: str = "outlook", email: str = "") -> dict:
+    """Put back the body run `run_id`'s revision replaced (graph_actions
+    restore-draft, or gmail_client restore-draft for a Gmail draft of
+    account `email`, run by this owner process under the run's id, so the
+    journal's `restored` record undoes the run's revision): its answer,
+    {"status": "restored" | "unavailable" | "owner_edited" | "refused" |
+    "error", ...}."""
+    if system == "gmail":
+        if not email:
+            return {"status": "unavailable", "reason": "the Gmail account of the draft is not known"}
+        cmd = ["python3", str(Path(__file__).parent / "gmail_client.py"), "restore-draft",
+               "--email", email, "--draft-id", draft_id, "--run-id", run_id]
+    else:
+        cmd = ["python3", str(Path(__file__).parent / "graph_actions.py"), "restore-draft",
+               "--message-id", draft_id, "--run-id", run_id]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "EA_RUN_ID": run_id})
+    except Exception as e:
+        return {"status": "error", "message": str(e)[:200]}
+    out = _parse_json_out(p.stdout)
+    if p.returncode != 0 or not isinstance(out, dict):
+        return {"status": "error", "message": ((p.stderr or p.stdout or "")[-200:]).strip()}
+    if out.get("error") and not out.get("status"):
+        return {"status": "error", "message": str(out["error"])[:200]}
+    return out
+
+
+def withdraw_writes(turn: dict, job: dict, *, runner=None, remover=None, restorer=None) -> list[dict]:
     """Undo a live turn's writes before the user sees them: a created
-    draft is deleted, a staged event file removed, a created hold
-    deleted, each as the resident under the turn's run id (the draft
-    journal records the deletion, so no card is posted). An updated
-    draft, a logged decision and a cleared hold stay as they are and
-    are reported."""
+    draft is deleted, a revised one gets back the text it had before the
+    turn (restore_draft; the bot then draws its Send card again from that
+    text, or retires the card when the text was not kept), a staged event
+    file removed, a created hold deleted, each as the resident under the
+    turn's run id (the draft journal records the deletion, so no card is
+    posted). A write that was not made (NOT_WRITTEN) is left; a logged
+    decision and a cleared hold stay as they are and are reported."""
     runner = runner or run_resident
     remover = remover or resident_unlink
+    restorer = restorer or restore_draft
     run_id = str(job.get("run_id") or "manual")
     done = []
+    # A draft this turn made is deleted, so a revision of it is not undone.
+    made = {str((w.get("ids") or {}).get("id")) for w in turn.get("writes") or []
+            if write_made(w) and w.get("tool") in ("create-reply", "create-draft")
+            and not _revision_of(w) and (w.get("ids") or {}).get("id")}
+    restored: set = set()
     for w in turn.get("writes") or []:
-        if not w.get("executed") or w.get("result") in ("error", "refused"):
+        if not write_made(w):
             continue
         tool, ids = str(w.get("tool") or ""), w.get("ids") or {}
         rec = {"tool": tool, "ok": True, "how": "left as is"}
+        revised = _revision_of(w)
+        if revised:
+            if revised in restored or revised in made:
+                continue
+            restored.add(revised)
+            got = restorer(revised, run_id)
+            status = str((got or {}).get("status") or "error")
+            rec.update(ok=status == "restored", how=f"{'restored' if status == 'restored' else 'not restored'} "
+                                                    f"{revised[:16]}", draft_id=revised, restore=status)
+            if status != "restored":
+                rec["error"] = str((got or {}).get("reason") or (got or {}).get("message") or status)[:200]
+            done.append(rec)
+            continue
         if tool in ("create-reply", "create-draft") and ids.get("id"):
             cmd = _resident_cmd("graph_actions", ["delete-draft", "--message-id", ids["id"]], run_id, live=True)
             rc, _out, err = runner(cmd)
@@ -1576,7 +1967,7 @@ def run_live(job: dict, *, chat=None, runner=None, writer=None, validate: bool =
             turn["fallback"] = "code reply"
         else:
             turn["fallback"] = "claude"
-    if _wrote_something(turn) and backstop_on():
+    if _tried_a_write(turn) and backstop_on():
         try:
             review = backstop_review(job, turn, results, judge=judge)
         except Exception as e:
@@ -1762,8 +2153,7 @@ def report(since: date | None = None) -> dict:
         "by_status": by_status,
         "by_lane": by_lane,
         "live": {"turns": len(live), "by_outcome": live_status,
-                 "writes": sum(1 for t in live for w in t.get("writes") or []
-                               if w.get("executed") and w.get("result") not in ("error", "refused")),
+                 "writes": sum(1 for t in live for w in t.get("writes") or [] if write_made(w)),
                  "invented_times": sum(len(((t.get("checks") or {}).get("shadow") or {}).get("invented") or [])
                                        for t in live),
                  "latency_s": {"p50": _pct(live_lat, 0.5), "p95": _pct(live_lat, 0.95)},

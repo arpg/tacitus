@@ -86,12 +86,13 @@ DM (Action requests) and alerts push whatever the block says. The app's Settings
 (Notifications) changes the block: the bot writes it into the
 owner-private `chat.json` and pushes by it at once (`/api/settings/notify`,
 HTTP API). An optional `home` block,
-`{"tone": "breezy" | "dry" | "facts", "briefing": "home" | "post", "one_list": true | false}`, is
+`{"tone": "breezy" | "dry" | "facts", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
 Home's (Home, below): how its greeting sounds, whether the briefing
-goes to Home (the default) or posts in Ask Tacitus, and where the owner
+goes to Home (the default) or posts in Ask Tacitus, where the owner
 answers (`one_list`, true by default: Home, "One list"; false keeps the
-cards in Action requests); the app's Settings (Home) writes it the same
-way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
+cards in Action requests), and whether Home shows the short list after
+work (`evening`, true by default: Home, "After work"); the app's
+Settings (Home) writes it the same way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
 a Settings save and never shown there) runs the item registry in shadow
 on Home's tick: it logs where Home's lists disagree with the items and
 changes nothing Home shows (docs/ARCHITECTURE.md, One item). An optional `relay` block
@@ -275,7 +276,7 @@ subset and escapes everything else; it never injects HTML from text.
 | PATCH | `/api/messages/{ch}/{id}` | `{"text"}` → the message JSON with the new text, the old one kept in `edits`, `updated_at` raised and an `update` event; the owner's own text message only (403 for the bot's, 400 for a card or a file), in its first 15 minutes (409 after, with a plain error), 409 for a removed one |
 | DELETE | `/api/messages/{ch}/{id}` | → the message JSON, `deleted` true, text "" (`edits` and `owner_reactions` dropped), with an `update` event; the same rules as PATCH; a removed message answers as it is |
 | POST | `/api/channels/{ch}/files` | multipart `file` (one part, or up to 10 parts in order), optional `text`, `thread_key`, `nonce` → the stored `file` message of the first file, which carries the text; each other file is a `file` message of its own after it in the same thread (the stream brings them); dispatches one `InboundMessage` with `files=[FileRef, ...]`, every file in order. A `nonce` the browser sent before answers the same row and dispatches nothing, as for a message; 400 for more than 10 files |
-| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment` |
+| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute file) only to a request that may act on a card, 403 to a device below "all" |
 | POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `: ping` comment every 20 s |
 | POST | `/api/pair` | `{"token"}` → sets the cookie |
@@ -295,7 +296,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "briefing"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>&checkin=1` | Home as the app draws it (Home): `{"as_of", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left"}, "left": [item], "held": [item] (what travel holds, then "Open, not now"), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"line", "minutes", "event", "fits"} \| null, "since": {"at", "lines": [{"text", "href"?}]} \| null, "calendar": [{"title", "start", "end", "all_day"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear", "light"}`; an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}]} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "wait", "not_today", "started"} \| null}` (the commute card, The commute: null where it does not show, and for a device that may not open its file); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked (Status light); 404 for an id the light does not show; 403 "Details show only in Tacitus on your own network." for a relayed request |
@@ -678,17 +679,20 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 | Letters and other work | one item per work case, kind `letter` for a letter and kind `case` (`case:<id>`, choices `case:*`, `Hooks.case`) for a review, a form or a report, with the same rules in their kind's words (`case_surface.home_left`, the one hook in `left`). For a letter: a new case ("Letter request", its decision card in Action requests as its `href`), a case with no date (its date), and a case whose time came (its lead time before its one date, or overdue); its destinations' rows, threads and cards are not listed on their own. A dated case before its lead time is quiet: not on Home. A kept case is named in fixed words. Opened (`home_items`, kind `letter`), its quick briefing and choices come from `letter_surface.home_brief` and `home_choices`: the new case's answers with the date in its yes ("Yes, by Tue Dec 1", "Yes, by another date" with `input: "date"`), a case with no date "By Tue Dec 1" and "Another date", a case whose time came Draft the letter (a line of words) and Change the date (`input: "date"`), a ready letter Submitted per destination (the three nearest) and Submitted: all; then Open it in Action requests; no Done, No reply needed or Later. Its deeper briefing is the briefing on a case (below), for a `case` item as for a letter. A choice runs the bot's `Hooks.letter` (`_home_letter`), as a press on its card does |
 | So far today | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: it is left for the owner (its Send card is a request under Left for you) until he sends it, so the ring counts it once |
 | The ring | `done` against `left`: the two numbers above |
-| The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item |
-| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device |
+| The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item. Its heading says what it is: "Your next gap", "The rest of today" once nothing more is on today's calendar, "Your calendar" late at night |
+| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM") |
 | Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
+| The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
 | The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
 | The briefing | the text the briefing lane handed to Home today (below) |
 
 **What each state shows.**
 
-- Normal: the greeting with its thumbs, the ring, the next gap, Left for
-  you, the question of the day, then (beside them from 1200 px) Since
-  you last checked in, So far today, Today's calendar and the briefing,
+- Normal: the greeting with its thumbs, the ring, the next gap, on a
+  commute morning the card "For your commute" (The commute, below), Left
+  for you, the question of the day, then (beside them from 1200 px) Since
+  you last checked in, So far today, Today's calendar (an event that has
+  ended muted) and the briefing,
   each folded where it is long; at the foot of the page, across it,
   "Open, not now (N)" folded, when the owner holds anything (below).
 - Done (nothing left): "You are clear for today. Nothing waits for you.
@@ -707,8 +711,61 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   Sunday." under it, no gap to fill, and the held
   items folded under "Peek anyway"; only an overdue item, or one due in
   the next day, shows, and then the line says what cannot wait.
+- After work: the greeting, the ring, the short list under "For tonight
+  (N)" ("For now" on a weekend's daytime or before the day begins),
+  smallest first; "Show the whole list" under it; the next work day's
+  first things in place of the gap ("Tomorrow: First on the calendar:
+  Planning call at 9:30. First on your list: Data access form."); then
+  the folds: Since you last checked in and So far today a line each with
+  their count, Today's calendar, the briefing, and the rest under "For
+  the morning (N)" with "These wait for the morning." No question of the
+  day: it comes back with the work day (After work, below).
 - No local model: the greeting is the template's line; nothing else
   changes.
+- An old view: a view the app kept past the moment its words change
+  (`stale_after`: the next part of the day, midnight, an event's start or
+  end, the work day's end or start, counted on the bot's clock from when
+  the app read it) says "Last updated 6:30 PM." under the greeting, and
+  coming back to Home reads it again.
+
+**After work** (`home_screen.workday`, `evening`, `for_now`). Once the
+owner's work day is over (the work day, above: an evening, a weekend, a
+day off, the hours before his day begins), on a normal day or a trip, Home
+changes shape; a vacation keeps its own. The short list keeps what he can
+do in a small moment away from the desk, decided from structure and
+settings, never from words: an item whose next step (in the item
+registry's words, `KIND_STEP`; a request's by its card, `CARD_STEP`) is a
+tap, a look and a tap, or a short answer (`EVENING_STEPS`: a ready Send
+card, a meeting to create, Looks done, Answer needed) and whose minutes
+(`home.minutes.<kind>`) are within the `home.evening_minutes` setting (5);
+and, whatever its size, anything that cannot wait: on fire, overdue, or
+due before the next work day begins. A reply to write from nothing, a
+task, a letter or several drafts wait. Smallest first, the day's order
+within. Everything else is in the one fold at the foot, the fold travel
+and "Open, not now" use, under "For the morning (N)" ("For Monday morning"
+on a Friday, "Until 8:00" before the day begins) with "These wait for the
+morning.", what the owner set aside after it. Nothing is hidden, snoozed
+or changed: the evening only places items, and each opens in place with
+its choices. The greeting says what is there for tonight and when the rest
+comes back; the ring counts what got done today and what is on the short
+list. "Show the whole list" shows the day's list for this evening only:
+the app keeps the evening's key (`evening.key`, when the next work day
+begins) on the device and sends it as `full`; the next evening has
+another. Settings, Home, After work: A short list (the default) or
+Everything.
+
+One clock. Home's words and the owner's day run on the zone he is in:
+the device's, which the app sends, else travel mode's while it is on,
+else home (`home_screen.here`). The part of the day, today and tomorrow,
+the work day (his working hours as local hours there: a 5:30 PM end is
+5:30 PM where he is), tonight, yesterday on the last check-in, the next
+gap's times, So far today's midnight and the moment a view goes out of
+date all read it; the ledger's dates, the briefing's day and travel
+mode's own rules for what shows keep the home clock. On a trip, the
+evening there is his evening ("Evening. Safe travels. 2 things for
+tonight. Tacitus holds the rest."). With no working hours to read and no `home.day_starts` and
+`home.day_ends`, Home keeps its one shape. The work record names the
+sections `evening` and `morning` and each record's mode and shape.
 
 **The greeting.** The owner's own model writes it where one is set up
 (`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
@@ -995,9 +1052,10 @@ or status in Action requests, on a `light` event, when its stream opens
 again and every five minutes while Home shows; a part the owner opened
 stays open through a redraw. Home in view clears the Home push on every
 device, as a thread in view does (`/api/push/seen`, tag `home`).
-Settings has a Home page with the tone, where the briefing goes and
+Settings has a Home page with the tone, where the briefing goes,
 where the owner answers (On Home, the default, or In Action requests:
-One list, below), each saved on change.
+One list, below) and what Home shows after work (A short list, the
+default, or Everything: Home, After work), each saved on change.
 
 **Kept mail.** Home's payload goes to the browser and through the relay,
 and a conversation started from it goes to a hosted model, so an item kept
@@ -1025,6 +1083,89 @@ wrote) as `/api/requests` and the threads do; a relayed device reads it
 the same way, sealed end to end, and may vote. The Settings page changes
 only in the owner's own web chat. The health room and debug-only content
 never reach Home.
+
+### The sky
+
+A small window beside the day on Home shows the sky where the owner is:
+the sun by day, the moon with its real phase at night, the weather now,
+the temperature and one line for the rest of the day or the night ("Rain
+from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the one
+decorative thing on Home, so it stays small and quiet.
+
+**The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`,
+ready to draw (`sky.tile`, one call in `home_screen.build`): `label` (the
+place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `sprites`
+(the ids of `webui/sky.svg`, back to front), `time` (`day` or `night`),
+`gray` (a gray sky), `temp` ("41°" or empty), `line`, `at` (the reading's
+time once it is over an hour old), `read_at` (when the weather was read),
+`say` (the one sentence a screen reader says: "Cloudy, 41 degrees, rain
+from 3 pm, in Pine Hollow.") and `ask` ("Where am I?" or empty); `null`
+when the sky is off or no place can be named. Nothing in it changes as the
+minutes pass, so it sends the `home` event only when what it draws
+changes. No model is asked.
+
+- The sun and the moon are computed in the bot from the time and a
+  latitude and longitude, with no network: sunrise and sunset by the NOAA
+  solar formulas, the moon's phase (one of 8) and how much of it is lit by
+  Meeus' phase terms. South of the equator the moon is drawn lit on the
+  other side.
+- The weather (WMO codes, mapped to the sprites in one table, `sky.WMO`)
+  comes from a provider behind a small interface (`sky.PROVIDERS`;
+  Open-Meteo by default: free, no key, worldwide). Only an owner process
+  asks it (the bot, from Home's live read, `sky.read`), never the resident,
+  the browser or a test.
+- **What leaves the machine**, only with "Weather too" and a place the
+  owner set: one HTTPS GET to `api.open-meteo.com` with the latitude and
+  longitude rounded to one decimal (about 11 km) and the names of the
+  fields asked for; the machine's internet address is seen as by any
+  website. No name, no time zone and no unit leave it (it asks in metric
+  and converts here). At most one request every 30 minutes, a failed one
+  included, at least a minute apart whatever the place, one at a time, and
+  only while a device reads Home or one looked in the last two hours. Each
+  request is in the owner-private outbound log (`outbound-owner.jsonl`).
+  The answer is kept in the owner-private `sky-weather.json`: shown while
+  it is under three hours old (with its time after the first hour), after
+  that the tile shows the sun and the moon alone.
+
+**Where he is**, never guessed from mail (`sky.where`): at home, the home
+place he saved, else the principal city of the home time zone ("near
+Denver", from tzdata's `zone.tab`, no weather). While Home's mode is
+travel or vacation: the place "Where am I?" set on this trip (in the same
+time zone, younger than `home.sky.trip_days` days, 14 by default; it is
+not used once he is home); else today's trip block on the calendar when
+its location has coordinates, or a city tzdata names; else, in another
+time zone (the device's, or travel mode's), that zone's city, labelled
+"near Lisbon", with no weather, and the tile becomes a button: "Where am
+I?" reads this device's location on that tap alone (the browser's own
+permission prompt) and sends it to the owner's own Tacitus (`POST
+/api/home/here`, `Home.here`, a chat action like the vote, so a phone on
+the relay can send it), which keeps it for this trip.
+
+**Settings** (Settings, Home, The sky; `/api/settings/sky`, the
+owner-private `sky.json`; or `python3 preprocessor/sky.py
+mode|place|units|show|tile` as the owner): The sky is Off, Sun and moon
+(the default: nothing leaves the machine) or Weather too; temperature in
+°F or °C and wind in mph or km/h, by default from the country of the home
+time zone (°F and mph in the US); the home place, a name with a latitude
+and longitude, which "Use this device's location" fills from the browser's
+location on a tap (the boxes only: Save place sends them, to the owner's
+own Tacitus alone). Only the owner's own web chat saves them, as for every
+settings page. Enter in a Settings field never closes Settings (its pages
+are one dialog form); in the home place it saves the place.
+
+**The app's side.** The tile sits in the greeting's first row, beside the
+day, a 48 px window whose size is set before its art loads, so nothing
+moves when the sky or the weather arrives; with the sky off there is no
+tile and no room kept for one. Its art is `webui/sky.svg`, one sprite
+sheet of pixel-art layers on a 24 by 24 grid, drawn by
+`scripts/sky_sprites.py` (the sun, the moon in 8 phases, each also small,
+stars, clouds in five places, fog, drizzle, rain, heavy rain, sleet, snow,
+heavy snow, a bolt, wind) and stacked as the bot lists them, so a few
+sprites make every sky. Its palette and motion are `webui/sky.css` (tokens
+for the light and dark themes, moonlit clouds at night): a slow drift,
+twinkling stars, and rain and snow that fall a cell at a time, paused
+while the tile is off screen and none with reduced motion. The page only
+places the sprites and the words; a screen reader hears the one sentence.
 
 ### One list
 
@@ -1371,6 +1512,153 @@ minutes) keeps the open card's block itself, so a choice made, words
 typed and the focus stay, and the card draws again its line and only the
 parts whose data changed; Action requests keeps its open block the same way while
 its request has not changed.
+
+### The commute
+
+The owner has about fifteen minutes on his way in each workday morning in
+which he can talk and not type. The commute uses that time for work: Home
+offers a few pieces of work that a spoken conversation can finish, he
+sends one to the Claude app with the existing Send to Claude, talks it
+through there by voice, and pastes Claude's work order back into
+Tacitus, which then does the work. Nothing is sent, approved, uploaded or
+submitted from a work order: those stay his taps.
+
+What gets offered (`preprocessor/commute.py`, code only, no model): his
+points for letters he said yes to and that have no draft yet, the open
+questions on a letter, answers people wait for (a new request's yes or
+no, a case's question, a reply with offered answers), the line a reply
+needs when Tacitus cannot write it alone, a plan for something dated in
+the next month or for a project with no next action, and things he keeps
+moving or leaving on Home. Each choice is one kind of work, about fifteen
+minutes of it, at most one plan per project, three choices a morning. An
+item passed over three times rests for two weeks. What it learns from
+what he picks and finishes changes how often each kind comes first; a
+weight he sets himself is never moved.
+
+When and how much are his settings (`preferences.py settings`, the
+`commute.*` keys): the days (Monday to Friday), the morning window (from
+05:00, until 11:00, never after noon), the minutes of a commute and of
+each kind, how many choices, the planning window and the rest rule, how
+many minutes before the window the pick and its files run
+(`commute.ready_before`, none by default) and how often a ready file is
+checked against its work (`commute.check_minutes`, 2).
+
+The switch is the web block's `home.commute` (in chat.json, set by hand
+and read again at each Home tick, so a change needs no restart; Settings
+keeps it and never shows it): `off` (the default) runs nothing but, once
+a day, the sweep of files below; `shadow` picks once a morning, after the
+morning briefing arrived, and writes only hashed keys, kinds and scores to
+`<private dir>/commute/shadow.jsonl`, for the owner to judge with
+`commute.py show` before he turns it on; `on` also keeps the day's
+choices, makes their files ahead and shows the card.
+
+The file. Code builds each choice's file (`commute.prepare`), within
+12,000 characters, and puts it in the web store, the store the Send to
+Claude share reads, named `commute-<kind>-<day>.claude.md`, so the app
+offers the share on it unchanged. Its first line says
+what it holds. With the owner-side `handoff_reads` at `full` (his choice
+for his own install; remote-llm.json) it holds every item at full, kept
+mail too: each item's thread as text, oldest first, each message's own
+words with the quoted history cut, the documents attached to it and a
+letter's CV and statement as text (doc_text), within the settings
+`commute.mail_chars` (the whole file's mail and files, 40,000),
+`commute.message_chars` (one message, 3,000) and
+`commute.attachment_chars` (one file, 3,000); past them it halves each
+message and file, then drops the files, then the older messages.
+Otherwise each item at its keep level, a kept one named in fixed words
+and left out, and no mail is read. The file's id in the web store is
+random and starts with `owner-`: only a request that may act on a card
+gets it (`GET /api/files/{id}` answers 403 to a device paired on the
+relay's origin or the hosted copy below "all", whose code the bot does
+not serve). The
+file tells Claude how to run a spoken conversation on a commute (short
+turns, one question at a time, nothing that needs the screen, a spoken
+summary near the end) and the exact work order to end with, with the
+commute's id and a code only Tacitus's record holds.
+
+Made ahead. Reading a thread and its files at full takes seconds, and on
+an iPhone a share must start inside the tap, so the files are made before
+he looks (`commute.ready`, in the bot, from Home's tick, on a thread of
+its own): right after the morning's pick, each choice's file. Until he
+sends one or says Not today, the tick checks the files against their work
+every `commute.check_minutes`. The check first reads, by key in one
+read-only pass, a stamp of each file's rows (status, last change and the
+metadata where the newest mail on the thread, his holds and his answers
+live), cases (state, decision, newest event, places and answered
+questions) and projects (next action, newest decision): a few
+milliseconds on a ledger of thousands of rows. Only a file whose stamp
+moved reads the whole picture, where each item carries a version (its
+state and step, its words and dates, its case and letter, and per row its
+status, its last change and the newest mail on its thread), and a file
+whose items changed (one closed, held or answered, new mail on a thread) is
+taken off the card and out of the web store at once and made again; an
+item that is no longer its choice's work (done, answered, now a tap, its
+kind changed) leaves the choice, which keeps its other items, their
+labels and a line that counts them; a choice left with nothing leaves the
+card, and the others keep their numbers. If his tap finds no file ready,
+the server call makes it then (`POST /api/home/commute` with `{"act":
+"prepare", "batch": n}`; a file made meanwhile for the same work is the
+one he gets), and the answer carries the file's id, name, type and size.
+The files he never sent leave the web store once the window closes (any
+earlier day's at the next tick), since they may hold mail at full; the
+one he sent stays.
+
+The card. Home's payload carries it as `commute`, ready to draw
+(`commute.card`; `GET /api/home/commute` answers the same), placed under
+the greeting, the sky and the next gap and above Left for you. It shows on
+his days inside the window, on a normal day (never on a trip or a
+vacation), not once his work day has ended, and not after Not today; the
+hours before his work day begins are when it is meant for. A device that
+may not open its file gets none. Each choice is one line with a control:
+"Send to Claude" hands the file, its bytes fetched when the card drew, to
+the share sheet within the tap; with no file ready the tap shows "Getting
+it ready. This takes a few seconds." and ends in a second tap on "Ready:
+open in Claude", never a share iOS would refuse after the wait. A share
+that went through records the start (`{"act": "start"}`). Taking the file,
+the phone leaves for the Claude app and may drop the page before the share
+answers, so a page that goes while the share is open sends the start at
+once (a request kept alive past the page); a share cancelled with the
+page still in view sends nothing, and a start that comes twice changes
+nothing the second time. `{"act":
+"not_today"}` hides the card for the day. Once he sent one the card says
+"On your commute: <the line>" and "When you arrive, copy Claude's work
+order and paste it into Ask Tacitus.", then "Tacitus has your work order.
+It is working on it." and "Tacitus did the work from your commute." as
+the order comes back and is done; it leaves with the window. Both acts
+follow the rule of a choice on Home: never from a device paired on the
+relay's origin below "all".
+
+The way back. He pastes the work order into any conversation. Code reads
+it (`preprocessor/commute_order.py`), strictly: the id and code must
+match a commute Tacitus prepared in the last week and did not carry out
+already; anything it cannot place, an unknown item, or a word like send
+or approve is listed back to him and not done. Then:
+
+| The order says | What Tacitus does | When |
+|---|---|---|
+| draft (a letter) | his yes if still needed, the form answers, his points as the letter's notes, the writer, the check and the PDF | at once, one turn in the letter's conversation |
+| draft or answer (a reply) | the reply's draft with its Send card | at once, in the item's conversation |
+| yes, answer (a case) | his yes and the answers recorded | at once |
+| pass to someone | a draft that passes it on, with its Send card | at once |
+| to-dos, next action, a decision | added to his list, set on the project, noted on the project | at once, by code |
+| wait until a date | waiting on them until then | at once, by code |
+| done, no reply | a "looks done" on Home for his tap | waits for his tap |
+| decline | the letter's or case's No on Home | waits for his tap |
+
+One message reports it all in the conversation where he pasted it, once
+the item turns end: "From your commute: 2 letters drafted, 1 answer ready
+to send, 3 to-dos added and 1 waits for your OK.", the lines that wait,
+anything not done, and "Nothing was sent."
+
+From the command line, as the owner: `commute.py show` prints today's
+choices with their titles, `commute.py brief --batch N --out <file>`
+writes choice N's file, `commute.py run-order --file <order>` prints what
+each line of an order would do (`--apply` carries it out; its item turns
+start at the bot's next Home tick while the commute is on), `commute.py mark --key <item key>`
+puts an item on the next commute (the mark goes once its item went out in
+a file he sent, or at a morning's pick once the item closed or is no
+longer commute work), and `commute.py report` counts the
+shadow.
 
 ## Unread
 

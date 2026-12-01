@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import traceback
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,7 +38,10 @@ def _store(td):
     return dc.STORE
 
 
-def _sent_msg(conv, text, when="2026-12-05T20:00:00Z", subject="RE: AI minor"):
+def _sent_msg(conv, text, when="", subject="RE: AI minor"):
+    """A sent message; by default an hour after now, so after any capture
+    the test made (the module stamps a capture with the real clock)."""
+    when = when or (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"conversationId": conv, "sentDateTime": when, "subject": subject,
             "body": {"contentType": "text", "content": text}}
 

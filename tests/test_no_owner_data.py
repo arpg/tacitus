@@ -7,9 +7,16 @@ shows the shapes); the owner's real corpus stays in the private directory.
 
 The terms are not in the tree, not even as hashes: the hash of one word
 falls to a dictionary. They live in an owner-private file, one word per
-line, `#` for a comment (default ~/.ea-private/owner-terms.txt,
-EA_OWNER_TERMS overrides the path). Without that file the term check
-skips and the other checks still run."""
+line, `#` for a comment (default `owner-terms.txt` in the owner's own
+`.ea-private`, EA_OWNER_TERMS overrides the path). Without that file the
+term check skips and the other checks still run.
+
+The term check is the one test in the suite that reads live data on
+purpose, and tests/run_wall.py lists it as the one exception to its rule
+that no test opens a path in the owner's live trees (run_wall.LIVE_EXCEPTION
+names this file and TERMS_FILE). It opens the term list only where the list
+exists, reads nothing else there, and a failure names a file and a line,
+never a word of the list."""
 import base64
 import os
 import re
@@ -20,6 +27,8 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "preprocessor"))
+import owner_trust  # noqa: E402
 import test_no_institution_strings as inst  # noqa: E402
 
 REPO = inst.REPO
@@ -50,12 +59,16 @@ GUID_TEXT = re.compile(rb"[0-9a-f]{6,8}-[0-9a-f]{4}")
 
 TOKEN = re.compile(r"[a-z0-9]+")
 TERM_HIT = "a term from the owner's history"
+# The live file the term check reads on purpose, in the owner-private dir.
+TERMS_FILE = "owner-terms.txt"
 
 
 def terms_path() -> Path:
-    """The owner-private term list: EA_OWNER_TERMS, else ~/.ea-private/owner-terms.txt."""
+    """The owner-private term list: EA_OWNER_TERMS, else TERMS_FILE in the
+    owner's own private dir by his passwd home (owner_trust's default), not
+    EA_PRIVATE_DIR, which a test run points at a scratch dir."""
     return Path(os.environ.get("EA_OWNER_TERMS")
-                or Path.home() / ".ea-private" / "owner-terms.txt")
+                or Path(owner_trust.default_private_dir()) / TERMS_FILE)
 
 
 def read_terms(path: Path | None = None) -> frozenset | None:
@@ -128,9 +141,14 @@ def test_no_tracked_file_carries_owner_data():
 
 
 def test_no_tracked_file_spells_an_owner_term():
-    terms = read_terms()
-    if terms is None:
-        pytest.skip(f"no owner term list at {terms_path()} (EA_OWNER_TERMS names another)")
+    """Reads the owner's term list (the suite's one live read): only where
+    it exists on this machine."""
+    path = terms_path()
+    if not path.is_file():
+        pytest.skip(f"no owner term list at {path} (EA_OWNER_TERMS names another)")
+    terms = read_terms(path)
+    if not terms:
+        pytest.skip(f"the owner term list at {path} names no word")
     hits = [h for h in lint_hits(terms=terms) if h.endswith(TERM_HIT)]
     # The hit names the file and line only, so a failure does not spell the term.
     assert not hits, "owner terms in tracked files:\n" + "\n".join(hits[:60])
@@ -164,11 +182,22 @@ def test_the_term_rule(tmp_path):
     assert read_terms(tmp_path / "absent.txt") is None
 
 
+def test_a_term_hit_names_the_file_and_line_never_the_word(monkeypatch):
+    rel = "docs/made-up-notes.md"
+    monkeypatch.setattr(Path, "read_text", lambda self, **kw: "first line\nthe Quokka survey\n"
+                        if self == REPO / rel else "")
+    hits = lint_hits([rel], terms=frozenset({"quokka"}))
+    assert hits == [f"{rel}:2: {TERM_HIT}"]
+    assert "quokka" not in "\n".join(hits).lower()
+
+
 def test_the_term_list_path_follows_the_env(monkeypatch, tmp_path):
     monkeypatch.setenv("EA_OWNER_TERMS", str(tmp_path / "t.txt"))
     assert terms_path() == tmp_path / "t.txt"
     monkeypatch.delenv("EA_OWNER_TERMS")
-    assert terms_path() == Path.home() / ".ea-private" / "owner-terms.txt"
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "scratch-private"))
+    assert terms_path() == Path(owner_trust.default_private_dir()) / "owner-terms.txt"
+    assert terms_path().name == TERMS_FILE
 
 
 def test_this_file_holds_no_term_list():

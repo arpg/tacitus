@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -33,12 +34,27 @@ sys.path.insert(0, str(ROOT / "botcore"))
 
 from botcore.chat.web_frontend import WebStore  # noqa: E402
 
-TODAY = time.strftime("%Y-%m-%d")
+# The day the script's clock reads: a `date` first on its PATH answers
+# +%F with it (the snapshot's name) and hands every other form to the real
+# one. A day read here instead could be another than the script's: across
+# midnight, or with a clock moved for one process and not the other.
+TODAY = "2026-06-15"
+_DATE = shutil.which("date") or "/bin/date"
+_DATE_STUB = f"""#!/bin/sh
+[ "$1" = +%F ] && {{ echo {TODAY}; exit 0; }}
+exec {_DATE} "$@"
+"""
 
 
 def _run(priv: Path, *args: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["EA_PRIVATE_DIR"] = str(priv)
+    clock = priv.parent / "script-clock"
+    if not clock.is_dir():
+        clock.mkdir()
+        (clock / "date").write_text(_DATE_STUB)
+        (clock / "date").chmod(0o755)
+    env["PATH"] = os.pathsep.join([str(clock), env.get("PATH", "")])
     return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True,
                           env=env, timeout=120)
 

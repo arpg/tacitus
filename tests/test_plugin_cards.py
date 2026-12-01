@@ -12,6 +12,8 @@ import plugin_cards as C  # noqa: E402
 import plugin_manifest as PM  # noqa: E402
 import pytest  # noqa: E402
 import resident_io  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 FIX = HERE / "fixtures" / "plugins"
 LP = namedtuple("LP", ["name", "zone", "dir", "manifest", "entry"])
@@ -206,7 +208,7 @@ def test_the_example_executor_honours_the_token(tmp_path, monkeypatch):
     raw = C.mint_token("example-notes", "publish-note", item, path=tmp_path / "state" / C.TOKEN_FILE)
     env = {"EA_DIR": str(tmp_path), "EA_PLUGIN_NAME": "example-notes",
            "EA_CARD_ID": "publish-note", "EA_CARD_TOKEN": raw,
-           "EA_SYSTEM_DIR": str(HERE.parent), "PATH": "/usr/bin:/bin"}
+           "EA_SYSTEM_DIR": str(HERE.parent), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     run = lambda: subprocess.run([sys.executable, str(FIX / "example-notes" / "card_exec.py"),  # noqa: E731
                                   "approve"], input=json.dumps(item), capture_output=True,
                                  text=True, env=env)

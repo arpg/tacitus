@@ -37,8 +37,8 @@ def test_the_welcome_shows_once_and_again_from_the_drawer(app, size):
     expect(page.locator("#welcome-dots")).to_have_attribute("aria-label", "Card 1 of 3")
     expect(dlg).to_be_focused()  # the dialog itself: no button wears a focus ring on open
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
         # A swipe to the left moves on, one to the right comes back.
         box = page.locator("#welcome-cards").bounding_box()
         y = box["y"] + box["height"] / 2
@@ -95,10 +95,10 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
     expect(page.locator("#messages .empty")).to_have_text("Write your message below. It starts a new conversation.")
     expect(page.locator("#text")).to_be_focused()
     expect(page.locator("#composer")).to_be_in_viewport()
-    assert page.input_value("#text") == "Reply to Sam and say Tuesday works."
+    wait_for(lambda: page.input_value("#text"), equals="Reply to Sam and say Tuesday works.")
     # The name is selected: typing replaces it.
     page.keyboard.type("Alex")
-    assert page.input_value("#text") == "Reply to Alex and say Tuesday works."
+    wait_for(lambda: page.input_value("#text"), equals="Reply to Alex and say Tuesday works.")
     assert not stub.posts
     page.press("#text", "Enter")
     wait_for(lambda: stub.posts)
@@ -131,8 +131,8 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     btn = page.locator("#new-room")
     expect(btn).to_have_text("New room")
     # beside New message, in the row under the menu's header
-    assert page.evaluate("[...$('new-row').children].map((b) => b.id)") == ["new-message", "new-room"]
-    assert page.evaluate("$('new-row').previousElementSibling.tagName") == "HEADER"
+    wait_for(lambda: page.evaluate("[...$('new-row').children].map((b) => b.id)"), equals=["new-message", "new-room"])
+    wait_for(lambda: page.evaluate("$('new-row').previousElementSibling.tagName"), equals="HEADER")
     btn.click()
     dlg, name = page.locator("#room"), page.locator("#room-name")
     expect(dlg).to_be_visible()
@@ -141,7 +141,7 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     expect(page.locator("#room-hint")).to_have_text("A room keeps one ongoing project together: its people, mail "
                                                     "and decisions. Most people never need one on day one.")
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     # An empty name is refused where it is typed.
     page.click("#room-open")
     expect(page.locator("#room-error")).to_have_text("Type the name of the project.")
@@ -156,7 +156,7 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     expect(dlg).to_be_hidden()
     btn.click()
     expect(page.locator("#room-error")).to_be_hidden()
-    assert name.input_value() == ""
+    wait_for(lambda: name.input_value(), equals="")
     page.keyboard.press("Escape")
     expect(dlg).to_be_hidden()
     expect(btn).to_be_visible()
@@ -173,7 +173,7 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     expect(page.locator("#messages .msg.bot")).to_contain_text("Opened #ea-spring-tour")
     expect(page.locator("#channel-list .c-name", has_text=re.compile("^spring-tour$"))).to_have_count(1)
     if size == "phone":
-        assert page.evaluate(SIDEWAYS) == [0, 0]
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -200,13 +200,12 @@ def test_an_empty_list_says_what_the_place_is_for(app, size):
     expect(empty.locator("p")).to_have_text("Ask for something. For example:")
     example = empty.locator(".example")
     expect(example).to_have_text("Find me an hour with Dana next week.")
-    for text in empty.all_inner_texts():
-        assert not JARGON.search(text), text
+    wait_for(lambda: [t for t in empty.all_inner_texts() if JARGON.search(t)], equals=[])
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     example.click()
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9/%2B") + "$"))
     expect(page.locator("#text")).to_be_focused()
-    assert page.input_value("#text") == "Find me an hour with Dana next week."
-    assert page.evaluate("[$('text').selectionStart, $('text').selectionEnd]") == [21, 25]
+    wait_for(lambda: page.input_value("#text"), equals="Find me an hour with Dana next week.")
+    wait_for(lambda: page.evaluate("[$('text').selectionStart, $('text').selectionEnd]"), equals=[21, 25])
     assert not errors, errors

@@ -165,6 +165,17 @@ def test_a_model_refusal_holds_two_weeks():
     assert not closure.vetoed(entry, "llm:weekly-audit", now=at + timedelta(days=15))
 
 
+def test_a_refusal_counts_its_two_weeks_on_the_clock_that_stamped_it(monkeypatch):
+    """The refusal's stamp and its expiry read one clock, closure's _now:
+    a caller (or a test) that sets it sets both."""
+    at = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    entry = {"close_vetoes": {"llm": _ts(at)}}
+    monkeypatch.setattr(closure, "_now", lambda: _ts(at + timedelta(days=13)))
+    assert closure.vetoed(entry, "llm:morning-briefing")
+    monkeypatch.setattr(closure, "_now", lambda: _ts(at + timedelta(days=15)))
+    assert not closure.vetoed(entry, "llm:morning-briefing")
+
+
 def _ts(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 

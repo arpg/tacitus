@@ -99,7 +99,7 @@
 
   // Named by sw.js (start): the copies; the trusted manifest, a refusal, a suspect file.
   let [CACHE, STATE] = ['', ''];
-  const SHELL = ['./', 'app.js', 'qr.js', 'bundle.js', 'app.css', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png'];
+  const SHELL = ['./', 'app.js', 'qr.js', 'bundle.js', 'app.css', 'manifest.webmanifest', 'favicon.svg', 'sky.css', 'sky.svg', 'icon-192.png', 'icon-512.png'];
   const SLOW_MS = 4000;
   // The bot signs the security headers a kept copy carries (the page's policy among them)
   // as a file of the app: {path: {header: value}}.

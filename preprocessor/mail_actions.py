@@ -160,15 +160,18 @@ def _draft_gate():
 def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
     """'' when this run may make the Gmail reply, else why not: the rule
     graph_actions create-reply holds on Outlook (draft_gate.cron_refusal),
-    for a scheduled lane's run only. The thread's rows are the ones the
-    draft names (--ledger-id)."""
+    for a run no one typed (a scheduled lane's, the proactive
+    scheduler's). The owner's word is read on the thread (--thread-id, else
+    the answered message's) and on the rows the draft names (--ledger-id)."""
     gate = _draft_gate()
     run_id = os.environ.get("EA_RUN_ID", "")
     if not gate.gated_run(run_id):
         return ""
     orig = getattr(args, "_answered", None) or {}
     people = {a.lower() for a in _addrs(orig.get("from"), orig.get("to"), orig.get("cc"))}
-    return gate.cron_refusal(run_id=run_id, ledger_ids=getattr(args, "ledger_id", None) or (),
+    thread = str(getattr(args, "thread_id", None) or orig.get("thread_id") or orig.get("conversation_id") or "")
+    return gate.cron_refusal(run_id=run_id, conversation_id=thread,
+                             ledger_ids=getattr(args, "ledger_id", None) or (),
                              body=body,
                              recipient_count=(len(people - {acct.lower()})
                                               if orig and not getattr(args, "sender_only", False)

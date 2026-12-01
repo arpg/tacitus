@@ -79,19 +79,27 @@ def _connect():
     return _cs._connect()
 
 
-def load_cases(conn=None, *, open_only: bool = True) -> list[dict]:
+def load_cases(conn=None, *, open_only: bool = True, errors: list | None = None) -> list[dict]:
     """The cases as letters.cases gives them; [] without the module or on
-    any read failure (logged), so no surface ever fails on it."""
+    any read failure (logged), so no surface ever fails on it. A caller
+    that must know whether they were read passes a list as `errors`: a
+    failure adds its plain line there (case_surface.load_cases). A
+    caller's connection is read with rows by name."""
     mod = _letters()
     if mod is None:
+        if errors is not None:
+            errors.append(_cs.unread_line("the letter cases", "the letters store is not installed"))
         return []
     own = conn is None
     try:
         conn = conn or _connect()
-        got = mod.cases(conn, open_only=open_only)
+        with _cs.by_name(conn):
+            got = mod.cases(conn, open_only=open_only)
         return [c for c in got or [] if isinstance(c, dict)]
     except Exception as e:
         print(f"letter_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
+        if errors is not None:
+            errors.append(_cs.unread_line("the letter cases", e))
         return []
     finally:
         if own and conn is not None:

@@ -727,10 +727,13 @@ def test_home_quick_briefing_and_choices_for_a_case():
 
 
 def _live_review(days: int = 2):
+    """review() due `days` from the day the readers here take as today
+    (the real one): its report and its one date (do_by), which the case's
+    briefing reads, so no date written into the fixture ever passes."""
     sys.path.insert(0, str(ROOT / "tests"))
     import home_fixtures as F
     c = review()
-    c["parts"][0]["due"] = (datetime.now(F.ZONE).date() + timedelta(days=days)).isoformat()
+    c["parts"][0]["due"] = c["do_by"] = (datetime.now(F.ZONE).date() + timedelta(days=days)).isoformat()
     return c
 
 

@@ -91,6 +91,15 @@ and all defaults. That file is the single source of truth for
 scheduling behavior. Read `~/.ea/config/scheduling-preferences.json`
 for per-contact overrides and VIP list.
 
+**Meetings with someone.** Never guess a date range to find a meeting
+with someone: `graph_actions.py events-with --person <person id or
+address>` (repeat for more; `--days N`, default 90) reads every calendar
+and gives the next meetings with them and the last one, each `certain`
+or `possible` (only its title names them). An item's block already says
+what it found; with none, ask the user which meeting he means. To make a
+row due before a meeting: `ledger.py add|update ... --before-event <event
+id> [--lead-days N]` (default 1); its date then follows the meeting.
+
 **Finding an Outlook event id:** `graph_actions.py calendar-view --start
 <ISO> --end <ISO>` (or `--days N`) lists every Outlook event in the range
 with its `id`, subject, times, attendee count, `event_type`

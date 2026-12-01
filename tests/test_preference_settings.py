@@ -350,6 +350,20 @@ def test_the_listing_names_each_setting_with_its_value_and_who_set_it(store):
                                      "kind": "count", "says": "the most items Left for you shows"}
 
 
+def test_the_listing_says_a_setting_that_is_none_in_plain_words(store):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert P.main(["settings"]) == 0
+    text = out.getvalue()
+    assert "home.day_ends = not set: uses your working hours  (code default)" in text
+    assert "null" not in text
+    P.update(lambda d: P.set_setting(d, "urgency.soon", "none", provenance="owner"))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        P.main(["settings"])
+    assert "urgency.soon = not set: each place keeps its own  (" in out.getvalue()
+
+
 def test_a_store_with_settings_keeps_them_through_another_write(store):
     _set("home.held_max", 9)
     P.update(lambda d: P.add_calibration(d, scope="home", note="a vote"))

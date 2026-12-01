@@ -401,7 +401,7 @@ def placements_of(ids, *, conn=None) -> dict[str, dict]:
                         except (TypeError, ValueError):
                             ev = {}
                         at(r["ledger_id"])["placed"] = {
-                            "at": str(r.get("ts") or "")[:10],
+                            "at": _local(r.get("ts"))[:10],
                             "to": str((ev if isinstance(ev, dict) else {}).get("to") or ""),
                             "said": _one(r.get("note"), CAP["quote"])}
                 except Exception:
@@ -477,6 +477,19 @@ def _ic():
     return mod
 
 
+def _local(stamp) -> str:
+    """A stored stamp on the owner's clock to the minute (user_tz.local_minute):
+    a decision of his reads in his own day, never the UTC date."""
+    try:
+        try:
+            from . import user_tz as tz
+        except ImportError:
+            import user_tz as tz
+        return tz.local_minute(stamp)
+    except Exception:
+        return str(stamp or "")[:16]
+
+
 def thread_words(rows: list[dict], events: dict) -> dict:
     """{row id: the owner's standing word on that row} over one thread's
     rows (item_context.standing: the one definition, so a word he
@@ -495,7 +508,7 @@ def owner_close(d: dict | None, events: list[dict], *, quote_cap: int, note_cap:
     if not d:
         return None
     ic = _ic()
-    out = {"at": str(d.get("ts") or "")[:16]}
+    out = {"at": _local(d.get("ts"))}
     said = ic.his_words(d)
     if said:
         out["quote"] = _one(said, quote_cap)

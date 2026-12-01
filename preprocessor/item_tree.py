@@ -1126,10 +1126,13 @@ def _rows_by_id(conn, ids) -> dict:
 def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> dict:
     """The census a backfill of today's tree would produce, read-only and
     counts only: every work case (open and closed), the open core rows,
-    the merges and the repeats."""
+    the merges and the repeats. `unread` holds a plain line for each of
+    the cases and the merges that could not be read: a census without
+    them counts nothing."""
     own = conn is None
     conn = conn or _led.guarded_connect(_led.DB_PATH, read_only=True)
     factory, conn.row_factory = conn.row_factory, sqlite3.Row
+    unread: list = []
     try:
         cur = conn.cursor()
         cur.row_factory = sqlite3.Row
@@ -1139,7 +1142,7 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
             d = _led._row_to_dict(r)
             rows[str(d["id"])] = d
         if cases is None:
-            cases = _cs().load_cases(conn, open_only=False)
+            cases = _cs().load_cases(conn, open_only=False, errors=unread)
         cases = [c for c in cases or [] if isinstance(c, dict) and c.get("id")]
         member_ids: set = set()
         for case in cases:
@@ -1152,7 +1155,7 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
             merges_all = int(conn.execute("SELECT COUNT(*) FROM item_merges").fetchone()[0])
         except sqlite3.Error:
             merges_all = 0
-        merges = _merges_on(conn)
+        merges = _merges_on(conn, unread)
         try:
             folded = int(conn.execute(
                 "SELECT COUNT(DISTINCT id) FROM ledger WHERE id IN (SELECT entry_id FROM ledger_events "
@@ -1188,17 +1191,23 @@ def plan(*, conn=None, cases: list | None = None, today: date | None = None) -> 
             "repeats": {"merges": merges_all, "merges_open_primary": len(tree.merge_pairs),
                         "folded": folded},
             "codes": {c: codes[c] for c in CODES if codes.get(c)},
-            "parts_column": schema}
+            "parts_column": schema, "unread": unread}
 
 
-def _merges_on(conn) -> dict:
+def _merges_on(conn, errors: list | None = None) -> dict:
+    """The open merges (project_store.merged_into) on `conn`, read with
+    rows by name; {} when they cannot be read, with its plain line added
+    to `errors` when the caller passes a list."""
     try:
         try:
             from . import project_store as _ps
         except ImportError:
             import project_store as _ps
-        return {str(k): str(v) for k, v in (_ps.merged_into(conn) or {}).items()}
-    except Exception:
+        with _cs().by_name(conn):
+            return {str(k): str(v) for k, v in (_ps.merged_into(conn) or {}).items()}
+    except Exception as e:
+        if errors is not None:
+            errors.append(_cs().unread_line("the merges", e))
         return {}
 
 
@@ -1218,6 +1227,8 @@ def _print_plan(p: dict) -> None:
     if p["codes"]:
         print("Codes: " + ", ".join(f"{c} {n}" for c, n in p["codes"].items()))
     print(parts_line(p.get("parts_column") or {}))
+    for line in p.get("unread") or []:
+        print(f"Not counted: {line}")
 
 
 def parts_line(c: dict) -> str:
@@ -1264,10 +1275,14 @@ def _cases_mod():
 
 
 def _case_ids(conn) -> list[str]:
+    """Every work case's id; [] before the case store exists. Any other
+    failure to read raises: a pass over no cases would look like success."""
     try:
         return [str(r[0]) for r in conn.execute("SELECT id FROM cases ORDER BY id")]
-    except sqlite3.OperationalError:
-        return []   # no case store yet
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):
+            return []   # no case store yet
+        raise
 
 
 def _thread_items(conn) -> int:
@@ -1383,6 +1398,66 @@ def unbackfill(*, conn=None) -> dict:
             conn.close()
 
 
+class _reading:
+    """A step of verify that reads a source: a failure in it adds the
+    source's plain line to `unread` and lets the other steps run."""
+
+    def __init__(self, unread: list, what: str):
+        self.unread, self.what = unread, what
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb):
+        if e is not None and isinstance(e, Exception):
+            self.unread.append(_cs().unread_line(self.what, e))
+            return True
+        return False
+
+
+def structure(conn) -> dict:
+    """The tree's shape read straight from the tables, with no reader in
+    between (verify's second opinion, never resting on case_tree or a
+    case surface): {check: set of row or case ids}. For every case not
+    merged away, each part whose row is a core row other than the case's
+    own request row is under an item (part_without_item); all of a case's
+    parts are under one item (parts_under_two_items); that item is a row
+    of type item (part_item_not_an_item) with no item above it
+    (part_item_under_an_item); and no row anywhere is under a row that is
+    missing or not an item (parent_not_item). Raises when the tables
+    cannot be read (a store with no cases yet has nothing to check)."""
+    bad: dict = defaultdict(set)
+    try:
+        parts = conn.execute(
+            "SELECT cp.case_id, cp.ledger_id, l.parent_id, i.id, i.type, i.parent_id "
+            "FROM case_parts cp JOIN cases c ON c.id = cp.case_id JOIN ledger l ON l.id = cp.ledger_id "
+            "LEFT JOIN ledger i ON i.id = l.parent_id "
+            "WHERE COALESCE(c.status, '') != 'merged' AND COALESCE(cp.ledger_id, '') != '' "
+            "AND cp.ledger_id != COALESCE(c.case_ledger_id, '') AND " + _led.core_row_sql("l")).fetchall()
+    except sqlite3.OperationalError as e:
+        if "no such table" not in str(e):
+            raise
+        parts = []   # no case store yet
+    above: dict = defaultdict(set)
+    for r in parts:
+        case_id, lid, parent, item, kind, item_parent = (r[0], r[1], r[2], r[3], r[4], r[5])
+        if not parent:
+            bad["part_without_item"].add(str(lid))
+            continue
+        above[str(case_id)].add(str(parent))
+        if item is None or kind != _led.ITEM:
+            bad["part_item_not_an_item"].add(str(lid))
+        elif item_parent:
+            bad["part_item_under_an_item"].add(str(lid))
+    for case_id, items in above.items():
+        if len(items) > 1:
+            bad["parts_under_two_items"].add(case_id)
+    for r in conn.execute("SELECT p.id FROM ledger p LEFT JOIN ledger i ON i.id = p.parent_id "
+                          "WHERE p.parent_id IS NOT NULL AND (i.id IS NULL OR i.type IS NOT 'item')"):
+        bad["parent_not_item"].add(str(r[0]))
+    return bad
+
+
 def verify(*, conn=None) -> dict:
     """Check the backfill read-only: every case's item and parts as the
     store implies them (case_tree.steps has nothing left to do), no part
@@ -1390,89 +1465,111 @@ def verify(*, conn=None) -> dict:
     census of `plan` equal to the database's (parts_state), no new
     split or join against the registry for a case, no case whose own row a
     later request took over (cases.taken_over; `cases.py
-    repair-request-rows` mends it), and the readers' pins:
+    repair-request-rows` mends it), the readers' pins:
     no made item in the open rows the readers list (get_open_entries), in
     the closed rows Home lists or in the recently closed; every promoted
     row read as the type it had; every case item a case row to the close
-    policy, the reply queue and the registry. {"ok", "checks": {name: n
-    failing}, "keys": {name: [hashed]}, "census": {...}}."""
+    policy, the reply queue and the registry; and the shape read straight
+    from the tables (structure). The connection is read with rows by name
+    whatever its own row factory. Every source it reads must be read: one
+    that cannot be (the cases through their surfaces, the merges, any
+    step's table) puts its plain line in `unread`, and verify fails, since
+    a check over what it could not read proves nothing. {"ok", "unread":
+    [lines], "checks": {name: n failing}, "keys": {name: [hashed]},
+    "census": {...}}."""
     ct = _ct()
     own = conn is None
     conn = conn or _led.guarded_connect(_led.DB_PATH, read_only=True)
+    factory, conn.row_factory = conn.row_factory, sqlite3.Row
     bad: dict = defaultdict(set)
+    unread: list = []
+    want_parts, want_items = 0, set()
+    st: dict = {}
+    made: set = set()
+    cases: list = []
+    on = False
     try:
         cur = conn.cursor()
         cur.row_factory = sqlite3.Row
-        want_parts, want_items = 0, set()
-        for cid in _case_ids(conn):
-            w = ct.want(conn, cid)
-            if w is None:
-                continue
-            if w.item:
-                want_items.add(w.item)
-                want_parts += len(w.parts)
-            for o in ct.steps(conn, w):
-                name = {"make": "case_without_item", "promote": "case_without_item",
-                        "attach": "part_not_attached", "take_out": "part_of_no_case",
-                        "retire": "item_of_no_case", "problem": "problem"}.get(o["op"], "out_of_step")
-                if o["op"] in ("make", "promote") and w.status != "open":
-                    name = "closed_case_without_item"
-                bad[name].add(o["row"])
-        st = _led.parts_state(conn, count=True)
-        if st.get("broken"):
-            for r in cur.execute("SELECT p.id FROM ledger p LEFT JOIN ledger i ON i.id = p.parent_id "
-                                 "WHERE p.parent_id IS NOT NULL AND (i.id IS NULL OR i.type IS NOT 'item')"):
-                bad["parent_not_item"].add(r["id"])
-        items = {r["id"]: r for r in cur.execute("SELECT * FROM ledger WHERE type = ?", (_led.ITEM,))}
-        for iid, r in items.items():
-            d = _led._row_to_dict(r)
-            if iid in want_items and not _cases_mod().is_case_row(d):
-                bad["case_item_not_case_row"].add(iid)
-            if _led.work_of(r).get("made") == _led.PROMOTED and d.get("type") == _led.ITEM:
-                bad["promoted_reads_as_item"].add(iid)
-        closure = _led._closure_mod()
-        for iid in want_items & set(items):
-            d = _led._row_to_dict(items[iid])
-            if _led.reply_owed(d) or closure.tier("user_replied_outlook", d) != closure.PROPOSAL:
-                bad["case_item_reads_new"].add(iid)
-        made = {i for i, r in items.items() if _led.made_item(r)}
-        listed = {str(r.get("id")) for r in _led.get_open_entries(include_plugins=True)}
-        bad["made_item_listed"] |= made & listed
-        bad["made_item_closed_listed"] |= made & {str(r["id"]) for r in _led.get_recently_closed(
-            days=3650)}
-        census = plan(conn=conn)
-        if census["parts_column"].get("parts") != want_parts:
-            bad["census_parts"].add(f"{census['parts_column'].get('parts')}!={want_parts}")
-        case_items_planned = census["items"]["request_row"] + census["items"]["case_id"]
-        if case_items_planned != len(want_items):
-            bad["census_items"].add(f"{case_items_planned}!={len(want_items)}")
-        snap_rows = {}
-        for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed') AND "
-                             + _led.CORE_ROW_SQL + " AND NOT " + _led.MADE_ITEM_SQL):
-            snap_rows[str(r["id"])] = _led._row_to_dict(r)
-        cases = _cs().load_cases(conn, open_only=False)
-        snap = _reg.Snap(today=_led.local_today(), rows=snap_rows, cases=cases, merges=_merges_on(conn))
-        tree = derive(snap)
-        for f in compare(tree, _reg.build(snap), snap):
-            if f["code"] in ("split", "join") and (str(f["key"]).startswith("case:") or any(
-                    str(f["key"]).endswith(i) for i in want_items)):
-                bad[f"registry_{f['code']}"].add(str(f["key"]))
-        factory, conn.row_factory = conn.row_factory, sqlite3.Row
-        try:
+        with _reading(unread, "the work cases' rows"):
+            for cid in _case_ids(conn):
+                w = ct.want(conn, cid)
+                if w is None:
+                    continue
+                if w.item:
+                    want_items.add(w.item)
+                    want_parts += len(w.parts)
+                for o in ct.steps(conn, w):
+                    name = {"make": "case_without_item", "promote": "case_without_item",
+                            "attach": "part_not_attached", "take_out": "part_of_no_case",
+                            "retire": "item_of_no_case", "problem": "problem"}.get(o["op"], "out_of_step")
+                    if o["op"] in ("make", "promote") and w.status != "open":
+                        name = "closed_case_without_item"
+                    bad[name].add(o["row"])
+        with _reading(unread, "the parts column"):
+            st = _led.parts_state(conn, count=True)
+        with _reading(unread, "the tree's shape"):
+            for name, ids in structure(conn).items():
+                bad[name] |= ids
+        items: dict = {}
+        with _reading(unread, "the items"):
+            items = {r["id"]: r for r in cur.execute("SELECT * FROM ledger WHERE type = ?", (_led.ITEM,))}
+            for iid, r in items.items():
+                d = _led._row_to_dict(r)
+                if iid in want_items and not _cases_mod().is_case_row(d):
+                    bad["case_item_not_case_row"].add(iid)
+                if _led.work_of(r).get("made") == _led.PROMOTED and d.get("type") == _led.ITEM:
+                    bad["promoted_reads_as_item"].add(iid)
+            closure = _led._closure_mod()
+            for iid in want_items & set(items):
+                d = _led._row_to_dict(items[iid])
+                if _led.reply_owed(d) or closure.tier("user_replied_outlook", d) != closure.PROPOSAL:
+                    bad["case_item_reads_new"].add(iid)
+            made = {i for i, r in items.items() if _led.made_item(r)}
+        with _reading(unread, "the open rows"):
+            listed = {str(r.get("id")) for r in _led.get_open_entries(include_plugins=True)}
+            bad["made_item_listed"] |= made & listed
+        with _reading(unread, "the closed rows"):
+            bad["made_item_closed_listed"] |= made & {str(r["id"]) for r in _led.get_recently_closed(
+                days=3650)}
+        with _reading(unread, "the census"):
+            census = plan(conn=conn)
+            unread += [line for line in census.get("unread") or [] if line not in unread]
+            if census["parts_column"].get("parts") != want_parts:
+                bad["census_parts"].add(f"{census['parts_column'].get('parts')}!={want_parts}")
+            case_items_planned = census["items"]["request_row"] + census["items"]["case_id"]
+            if case_items_planned != len(want_items):
+                bad["census_items"].add(f"{case_items_planned}!={len(want_items)}")
+        with _reading(unread, "the registry"):
+            snap_rows = {}
+            for r in cur.execute("SELECT * FROM ledger WHERE status NOT IN ('completed', 'closed') AND "
+                                 + _led.CORE_ROW_SQL + " AND NOT " + _led.MADE_ITEM_SQL):
+                snap_rows[str(r["id"])] = _led._row_to_dict(r)
+            got: list = []
+            cases = _cs().load_cases(conn, open_only=False, errors=got)
+            merges = _merges_on(conn, got)
+            unread += [line for line in got if line not in unread]
+            snap = _reg.Snap(today=_led.local_today(), rows=snap_rows, cases=cases, merges=merges)
+            tree = derive(snap)
+            for f in compare(tree, _reg.build(snap), snap):
+                if f["code"] in ("split", "join") and (str(f["key"]).startswith("case:") or any(
+                        str(f["key"]).endswith(i) for i in want_items)):
+                    bad[f"registry_{f['code']}"].add(str(f["key"]))
+        with _reading(unread, "the request rows"):
             for f in _cases_mod().taken_over(conn):
                 bad["request_row_taken_over"].add(f["case"])
-        finally:
-            conn.row_factory = factory
-        on = ct.tree_on(conn)
+        with _reading(unread, "the dual-write switch"):
+            on = ct.tree_on(conn)
     finally:
+        conn.row_factory = factory
         if own:
             conn.close()
     checks = {k: len(v) for k, v in sorted(bad.items()) if v}
-    return {"ok": not checks and on, "dual_write": on, "checks": checks,
+    return {"ok": not checks and on and not unread, "dual_write": on, "unread": unread, "checks": checks,
             "keys": {k: sorted(hashed(f"row:{i}") for i in v)[:20] for k, v in sorted(bad.items()) if v},
             "census": {"case_items": len(want_items), "case_parts": want_parts,
                        "items": st.get("items"), "rows_under_an_item": st.get("parts"),
-                       "made_items": len(made)}}
+                       "made_items": len(made), "cases_read": len(cases)}}
 
 
 # ── the metrics: structure writes and corrections, from events ───────
@@ -1537,6 +1634,8 @@ def metrics(days: int, *, conn=None, today: date | None = None) -> dict:
 
 def _print_counts(title: str, got: dict) -> None:
     print(title)
+    for line in got.get("unread") or []:
+        print(f"  {line}")
     for k, v in got.items():
         if isinstance(v, dict):
             print(f"  {k}: " + (", ".join(f"{a} {n}" for a, n in v.items()) if v else "none"))
@@ -1559,7 +1658,9 @@ def _structure_cmd(args) -> int:
         title = "Unbackfill done (dual-write is off):"
     elif args.cmd == "verify":
         got = verify()
-        title = f"Verify: {'all checks pass' if got['ok'] else 'checks failing'}"
+        title = ("Verify: all checks pass" if got["ok"] else
+                 "Verify: failed, it could not read everything it checks" if got.get("unread") else
+                 "Verify: checks failing")
     else:
         got = metrics(args.days)
         title = f"Parts metrics since {got['since']} (counts only):"
@@ -1620,7 +1721,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _print_plan(got)
         print(f"({time.monotonic() - started:.1f} s, nothing written)")
-    return 0
+    return 1 if got.get("unread") else 0
 
 
 if __name__ == "__main__":

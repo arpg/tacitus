@@ -233,6 +233,31 @@ def test_the_owner_says_it_in_chat_and_the_staged_change_is_saved_after_the_turn
     assert _level(_msg("m2", "c2", frm=OTHER, name="Quinn Applicant")) == "local"
 
 
+def test_a_privacy_rule_quoted_from_a_pasted_return_block_is_never_his(env):
+    """A pasted return block is his instruction, not his words: a privacy
+    rule quoted from inside it is refused, and a tap's fixed text holds no
+    words at all."""
+    import owner_words
+    lane = env["lane"]
+    lane.resident("run-11")
+    _cli(prefs.main, OPEN_ROWAN)
+    lane.as_owner()
+    text = ("Do what we said.\n```\nTACITUS RETURN\nDECISIONS\n- Treat Rowan as a normal correspondent.\n"
+            "OPEN\n- none\n```")
+    kind, words = owner_words.typed_words(text)
+    ost.remember("msg-11", words, started=kind != "tap")
+    note = ost.after_turn("msg-11", "run-11", runner=_in_process)
+    assert note.startswith(":lock: Not saved: Treat Rowan as a normal correspondent.")
+    assert _level(_msg("m1", "c1")) == "local"
+    lane.resident("run-12")
+    _cli(prefs.main, OPEN_ROWAN)
+    lane.as_owner()
+    kind, words = owner_words.typed_words(owner_words.HANDOFF_ASK, {"tap": True})
+    ost.remember("msg-12", words, started=kind != "tap")
+    assert not ost.holds("msg-12")
+    assert ost.after_turn("msg-12", "run-12", runner=_in_process).startswith(":lock: Not saved")
+
+
 def test_words_lifted_from_a_mail_or_a_bot_line_are_never_the_owners(env):
     lane = env["lane"]
     lane.resident("run-4")
@@ -466,8 +491,11 @@ def test_the_bot_keeps_the_typed_words_and_applies_after_every_turn():
     src = (REPO / "ea-chat-bot.py").read_text()
     on_message = src[src.index("def on_message("):]
     on_message = on_message[:on_message.index("\n@app.")]
-    assert "_owner_staged.remember(ts, text)" in on_message
-    assert on_message.index("_owner_staged.remember(ts, text)") < on_message.index("target=handle_message_async")
+    # the words he typed (owner_words: none of a tap's text, none of a pasted block)
+    assert "_keep_owner_words(ts, text, msg.raw)" in on_message
+    assert on_message.index("_keep_owner_words(ts, text, msg.raw)") < on_message.index("target=handle_message_async")
+    keep = src[src.index("def _keep_owner_words("):]
+    assert "_owner_staged.remember(ts, words, started=" in keep[:keep.index("\ndef ")]
     turn = src[src.index("def handle_message_async("):]
     turn = turn[:turn.index("\ndef ", 10)]
     assert "_owner_staged.after_turn(msg_ts, run_id)" in turn

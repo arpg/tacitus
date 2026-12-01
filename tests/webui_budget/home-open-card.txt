@@ -1,0 +1,1 @@
++2  The item the owner opened on Home has a tinted ground and an accent edge, so where it ends and the next begins is plain

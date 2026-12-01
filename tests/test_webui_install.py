@@ -48,9 +48,8 @@ def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
     page.click("#install-close")
     expect(line).to_be_hidden()
     # The stub offers no push and no relay: the foot keeps Settings.
-    assert page.evaluate(FOOT) == ["open-settings"]
-    hidden_at = page.evaluate("Number(localStorage.getItem('tacitus-install-hidden'))")
-    assert abs(hidden_at / 1000 - time.time()) < 60
+    wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
+    wait_for(lambda: abs(page.evaluate("Number(localStorage.getItem('tacitus-install-hidden'))") / 1000 - time.time()) < 60)
     page.reload()
     page.wait_for_selector(".thread-item")
     page.click("#menu")  # closed, the drawer shows nothing
@@ -71,7 +70,7 @@ def test_the_installed_app_shows_no_install_line(app):
     page.wait_for_selector(".thread-item")
     page.evaluate(FAKE_PROMPT)
     expect(page.locator("#install")).to_be_hidden()
-    assert page.evaluate(FOOT) == ["open-settings"]
+    wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
     assert not errors, errors
 
 
@@ -81,11 +80,11 @@ def test_chrome_offers_an_install_button(app):
     page.wait_for_selector(".thread-item")
     line, button = page.locator("#install"), page.locator("#install-btn")
     expect(line).to_be_hidden()  # not iOS, and no offer from the browser yet
-    assert page.evaluate(FAKE_PROMPT) is True  # the app's line replaces Chrome's own banner
+    assert page.evaluate(FAKE_PROMPT) is True  # settled: the offer answers as it is dispatched; the app's line replaces Chrome's own banner
     expect(button).to_be_visible()
     expect(page.locator("#install-text")).to_have_text("Install Tacitus as an app.")
     button.click()
-    assert page.evaluate("window.__prompted") == 1
+    wait_for(lambda: page.evaluate("window.__prompted"), equals=1)
     expect(line).to_be_hidden()
     # A later offer shows the line again; hidden, it stays hidden.
     page.evaluate(FAKE_PROMPT)
@@ -94,7 +93,7 @@ def test_chrome_offers_an_install_button(app):
     expect(line).to_be_hidden()
     page.evaluate(FAKE_PROMPT)
     expect(line).to_be_hidden()
-    assert page.evaluate("window.__prompted") == 1
+    wait_for(lambda: page.evaluate("window.__prompted"), equals=1)
     assert not errors, errors
 
 
@@ -108,11 +107,10 @@ def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
         return page.evaluate(
             "(s) => { const d = document.createElement('div'); d.append(markdown(s)); return d.innerHTML; }", text)
 
-    assert md(f"[weekly]({base}#/stream%3A9) and [room](/chat/#/r1)") == (
-        '<p><a href="#/stream%3A9">weekly</a> and <a href="#/r1">room</a></p>')
+    wait_for(lambda: md(f"[weekly]({base}#/stream%3A9) and [room](/chat/#/r1)"), equals='<p><a href="#/stream%3A9">weekly</a> and <a href="#/r1">room</a></p>')
     # Another origin, and this origin's other paths (a stored file), open outside the app's window.
-    out = md(f"[file]({base}api/files/f1) [away](https://e.example/chat/#/x) {base}")
-    assert out.count('target="_blank" rel="noopener noreferrer"') == 3, out
+    wait_for(lambda: md(f"[file]({base}api/files/f1) [away](https://e.example/chat/#/x) {base}")
+             .count('target="_blank" rel="noopener noreferrer"'), equals=3)
     page.evaluate("(s) => $('thread-list').prepend(markdown(s))", f"[weekly]({base}#/stream%3A9)")
     page.click("#thread-list a:has-text('weekly')")
     expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
@@ -143,7 +141,7 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     page.context.on("page", lambda p: opened.append(p))
     link = page.locator("#messages a:has-text('open it')")
     expect(link).to_have_attribute("href", route)
-    assert link.get_attribute("target") is None
+    wait_for(lambda: link.get_attribute("target") is None)
     link.click()
     expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
     expect(page.locator("#messages h3")).to_have_text("Monday")
@@ -154,17 +152,17 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     # The decision itself: the address with its base path, and a #/ route.
     def own(url):
         return page.evaluate("(u) => ownRoute(u)", url)
-    assert own(f"{BOT_URL}/#/stream%3A9") == "#/stream%3A9"
-    assert own("https://HOST.example.test:8444/chat/#/r1") == "#/r1"  # a host is any case
-    assert own(base + "#/r1") == own("/chat/#/r1") == "#/r1"  # this page's own address
+    wait_for(lambda: own(f"{BOT_URL}/#/stream%3A9"), equals="#/stream%3A9")
+    wait_for(lambda: own("https://HOST.example.test:8444/chat/#/r1"), equals="#/r1")  # a host is any case
+    wait_for(lambda: own(base + "#/r1") == own("/chat/#/r1") == "#/r1")  # this page's own address
     for away in ("https://host.example.test/chat/#/r1",  # another port
                  f"{BOT_URL}/api/files/f1#/r1", f"{BOT_URL}/?x=1#/r1", f"{BOT_URL}/#/", f"{BOT_URL}/",
                  "https://user@host.example.test:8444/chat/#/r1", "//host.example.test:8444/chat/#/r1",
                  "https://e.example/chat/#/r1", "javascript:alert(1)//#/r1", "#/r1"):
-        assert own(away) == "", away
+        wait_for(lambda: own(away), equals="", msg=away)
     # The relay's copy of this browser's pairing is the app too.
     page.evaluate("RELAY = { rec: { relay: 'https://relay.example.test/relay' } }")
-    assert own("https://relay.example.test/relay/#/r1") == "#/r1"
+    wait_for(lambda: own("https://relay.example.test/relay/#/r1"), equals="#/r1")
     page.evaluate("RELAY = null")
     # A tapped notification on the bot's own address routes this window too.
     page.evaluate("(u) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: u } }))",
@@ -185,9 +183,9 @@ def test_a_tapped_notification_keeps_its_route_on_another_copy(app):
              f"{BOT_URL}/": "https://copy.example.test/",
              "https://e.example/x#/a#b": "https://copy.example.test/",
              "": "https://copy.example.test/"}
-    got = page.evaluate("(() => { const scopeUrl = () => new URL('https://copy.example.test/');\n"
-                        + src + "\nreturn " + json.dumps(list(cases)) + ".map(appUrl); })()")
-    assert got == list(cases.values())
+    wait_for(lambda: page.evaluate("(() => { const scopeUrl = () => new URL('https://copy.example.test/');\n"
+                                   + src + "\nreturn " + json.dumps(list(cases)) + ".map(appUrl); })()"),
+             equals=list(cases.values()))
 
 
 def test_a_tapped_notification_routes_the_open_window(app):
@@ -222,8 +220,7 @@ def test_the_composer_stays_above_the_keyboard(app):
     page.focus("#text")
     page.evaluate("__vv.height = 470; __vv.dispatchEvent(new Event('resize'))")
     expect(page.locator("body")).to_have_css("height", "470px")
-    box = page.locator("#composer").bounding_box()
-    assert box["y"] >= 0 and box["y"] + box["height"] <= 470
+    wait_for(lambda: (box := page.locator("#composer").bounding_box())["y"] >= 0 and box["y"] + box["height"] <= 470)
     wait_for(lambda: page.evaluate("nearBottom()"))
     # Zoomed in, the app keeps the layout's height.
     page.evaluate("__vv.scale = 2; __vv.dispatchEvent(new Event('resize'))")
@@ -247,14 +244,14 @@ def test_the_service_worker_caches_no_api_response(app):
     page.reload()
     open_thread(page, "Draft a reply")
     open_thread(page, "Here is the figure")
-    cached = page.evaluate("""async () => {
+    cached = lambda: page.evaluate("""async () => {
         const urls = [];
         for (const key of await caches.keys()) {
             const cache = await caches.open(key);
             for (const req of await cache.keys()) urls.push(req.url);
         }
         return urls;
-    }""")
-    assert any(u.endswith("/chat/app.js") for u in cached), cached
-    assert not [u for u in cached if "/api/" in u], cached
+    }""")  # noqa: E731
+    wait_for(lambda: (c := cached()) is not None and any(u.endswith("/chat/app.js") for u in c)
+             and not [u for u in c if "/api/" in u])
     assert not errors, errors

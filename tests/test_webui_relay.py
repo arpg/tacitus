@@ -71,7 +71,7 @@ def test_the_app_crypto_reproduces_the_python_vectors(app):
     v = json.loads(VECTORS.read_text())
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
-    out = _vector_check(page, v)
+    out = _vector_check(page, v)  # settled: the app's code run as a function, nothing drawn
     assert out["hello"] == v["hello"]["frame"]
     assert out["h"] == v["hello"]["h"]
     assert out["session"] == v["session"]
@@ -95,7 +95,7 @@ def test_the_qr_encoder_draws_codes_a_decoder_reads(app):
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
     grids = page.evaluate("(texts) => texts.map((t) => QR.encode(t).map((r) => r.map(Number).join('')))",
-                          [QR_BASE[:n] for n in QR_PINNED])
+                          [QR_BASE[:n] for n in QR_PINNED])  # settled: the app's code run as a function, nothing drawn
     for (n, (sha, decodable)), rows in zip(QR_PINNED.items(), grids):
         assert hashlib.sha256("\n".join(rows).encode()).hexdigest() == sha, n
     try:
@@ -128,11 +128,11 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         tail, page, errors, asked = _pair_and_approve(browser, relay_bot, contexts)
         devices = fe.relay.devices()
         assert [d["origin"] for d in devices] == ["own"]
-        stored = page.evaluate("""async () => { const r = await loadPairing();
+        wait_for(lambda: page.evaluate("""async () => { const r = await loadPairing();
             return { type: r.priv.type, extractable: r.priv.extractable, device: r.device,
-                     local: Object.keys(localStorage) }; }""")
-        assert stored == {"type": "private", "extractable": False, "device": devices[0]["id"],
-                          "local": ["tacitus-welcome-seen"]}  # the test's own mark, nothing of the pairing
+                     local: Object.keys(localStorage) }; }"""), equals={"type": "private", "extractable": False,
+                                                                       "device": devices[0]["id"],
+                                                                       "local": ["tacitus-welcome-seen"]})  # the test's own mark, nothing of the pairing
         expect(page.locator("#relay-note")).to_be_hidden()  # approved: the note went
 
         fe.post("main", "Hello through the relay")
@@ -152,7 +152,7 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         wait_for(lambda: any(getattr(m, "action_id", "") == "approve_send" for m in got), 10)
 
         # The URLs the relay saw carry a one-time ticket, never the key.
-        key = json.loads(page.evaluate("JSON.stringify(RELAY.rec.clientKey)"))
+        key = json.loads(page.evaluate("JSON.stringify(RELAY.rec.clientKey)"))  # settled: the pairing is done and kept
         relayed = [u for u in asked if u.startswith(relay_bot["rbase"] + "/r/")]
         assert relayed and all(re.search(r"/(c|sse)(\?t=[0-9a-f]{32})?$", u) for u in relayed), relayed
         assert any("/sse?t=" in u for u in relayed)
@@ -166,7 +166,7 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         fe.relay.revoke(devices[0]["id"])
         page.reload()
         expect(page.locator("#relay-note")).to_contain_text("did not accept this device", timeout=15000)
-        assert page.evaluate("loadPairing().then((r) => Boolean(r && r.priv))")
+        wait_for(lambda: page.evaluate("loadPairing().then((r) => Boolean(r && r.priv))"))
         assert not errors, errors
     finally:
         for c in contexts:
@@ -188,12 +188,12 @@ def test_a_page_hidden_for_long_lets_its_relayed_stream_go(browser, relay_bot):
         page.evaluate(WATCH_LIVE)
         page.evaluate("closeWhenHidden.ms = 200; __hide(true)")
         wait_for(lambda: fe.relay.status()["streams"] == 0, 10)  # the relay saw it go, and told the bot
-        assert page.evaluate("S.es.asleep") is True
+        wait_for(lambda: page.evaluate("S.es.asleep") is True)
         fe.post("main", "Posted while the page was hidden")
         page.evaluate("__hide(false)")
         expect(page.locator(".thread-item:has-text('Posted while the page was hidden')")).to_be_visible(timeout=15000)
         expect(page.locator("#live.on")).to_be_attached(timeout=10000)
-        assert "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live")
+        wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
         wait_for(lambda: fe.relay.status()["streams"] == 1, 10)
         assert not errors, errors
     finally:
@@ -274,7 +274,7 @@ def test_a_relay_copy_that_cannot_check_its_code_pairs_nothing(browser, stub_fac
         expect(page.locator("h1")).to_have_text("Tacitus stopped", timeout=10000)
         expect(page.locator("body")).to_contain_text("This copy of the app cannot check its code against your Tacitus")
         assert "tr2=" not in page.url
-        assert page.evaluate("loadPairing().then((r) => r === undefined)")
+        wait_for(lambda: page.evaluate("loadPairing().then((r) => r === undefined)"))
         assert not errors, errors
     finally:
         ctx.close()
@@ -312,7 +312,7 @@ def test_a_relayed_file_opens_only_as_a_raster_image(app):
         T = kept;
         URL.createObjectURL = create;
         return out;
-    }""")
+    }""")  # settled: the script's own answer, after its own waits
     assert out == {"svg": {"type": "application/octet-stream", "download": True, "target": False},
                    "png": {"type": "image/png", "download": True, "target": False},
                    "html": {"type": "application/octet-stream", "download": True, "target": False}}
@@ -336,7 +336,7 @@ def test_the_app_crypto_reproduces_the_vectors_in_webkit(stub_factory):
             page.goto(url)
             page.wait_for_selector(".thread-item")
             v = json.loads(VECTORS.read_text())
-            out = _vector_check(page, v)
+            out = _vector_check(page, v)  # settled: the app's code run as a function, nothing drawn
             assert out["hello"] == v["hello"]["frame"] and out["session"] == v["session"]
             assert out["req"] == v["req"]["frame"] and out["sse"] == v["sse"]["event"]
             assert out["code"] == v["hello"]["code"] and out["plain"] == v["plain_hello"]["frame"]
@@ -377,7 +377,7 @@ def test_a_relay_copy_link_without_the_bundle_hash_is_refused(browser, stub_fact
             page.goto(url + f"#{kind}=" + payload)
             expect(page.locator("#toast")).to_contain_text(says)
             assert f"{kind}=" not in page.url
-            assert page.evaluate("loadPairing().then((r) => r === undefined)")
+            wait_for(lambda: page.evaluate("loadPairing().then((r) => r === undefined)"))
         finally:
             ctx.close()
 
@@ -404,7 +404,7 @@ def test_a_bad_pairing_link_is_refused_and_leaves_the_address_bar(browser, stub_
             page.goto(url + "#tr1=" + payload)
             expect(page.locator("#toast")).to_contain_text(says)
             assert "tr1=" not in page.url
-            assert page.evaluate("loadPairing().then((r) => r === undefined)")
+            wait_for(lambda: page.evaluate("loadPairing().then((r) => r === undefined)"))
             expect(page.locator(".thread-item").first).to_be_visible()  # the chat still starts
         finally:
             ctx.close()

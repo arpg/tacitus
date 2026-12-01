@@ -170,9 +170,8 @@ def test_past_follow_up_after_is_eligible():
 def test_today_follow_up_after_is_eligible():
     """Same boundary as ledger.resurrect_due_follow_ups (`<= date('now')`),
     so the row becomes eligible on the day it resurfaces, not the day
-    after."""
-    from datetime import datetime, timezone
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    after. Today is the day of the clock the query reads, SQLite's."""
+    today = sqlite3.connect(":memory:").execute("SELECT date('now')").fetchone()[0]
     with tempfile.TemporaryDirectory() as td:
         db_path = _new_db(Path(td))
         _insert(db_path, "parked-today", "follow_up", None, today)

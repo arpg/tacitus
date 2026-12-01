@@ -81,6 +81,7 @@ switched.
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
+| `handoff_reads` | `off` `full` | `off` | `full`: a file for the Claude app (the Claude button, or an ask for one) may hold any of your mail, mail kept on your machine too, and a letter's materials as text; its first line says so. `off` keeps each kept message at its keep level, as a lane on its own reads it, and the file's first lines name what it left out; an item you type to include goes in (docs/remote-llm.md, "Files for the Claude app"). The file leaves this machine for the Claude app. |
 | `people` | `off` `shadow` | `off` | `shadow`: once a day, the morning or afternoon briefing run reads every place a person's address is kept and works out which addresses belong to one person. It keeps only counts and scrambled ids on this machine (docs/ARCHITECTURE.md, People: the shadow). Nothing you see changes. |
 | `scheduling` | `off` `shadow` `enforce` | `shadow` | The remote scheduling agent runs beside Claude and only records. It stops after `shadow_until` (2026-11-02). `enforce` makes it answer the scheduling channel and the proactive scheduler itself, with Claude as the fallback (section 2.11). |
 | `keep_from_frontier` (old name `keep_from_anthropic`, still read) | domains, addresses, `admissions` | `mil` and the domains the owner lists, plus the domains enabled plugins add; admissions on | Mail kept from every hosted model, Claude and Codex alike. How far is its keep level (local, facts, summary or full) from the user's rules (docs/remote-llm.md, "Keep from frontier models"). It never limits the remote model. |
@@ -1591,12 +1592,56 @@ The review gets the scheduling rules, the request with the thread's
 history, every tool call the agent made with its result, the writes
 with their arguments and the agent's reply, and answers `ok` or
 `withhold` with a list of issues (time, attendee, recipient, content,
-rule, name). On `withhold` the writes are undone as the resident under
-the turn's run id (the draft deleted, so the journal records it and no
-card is posted; the staged file removed; the created hold deleted) and
-Claude takes the turn from the start, as it does when the agent wrote
-nothing. A review that fails withholds too: nothing defective reaches
-a Send button. The model is the `scheduler` entry of `models` in
+rule, name). It also gets the owner's standing word on every thread and
+item the writes touched, on every path (the agent's live turn, the
+pipeline arm, the review of a remote arm's turn): a write's thread, the
+thread a remote draft was read back with, the thread of the draft a
+revision revises, a staged event's thread and the rows a write names
+(`--ledger-id`), read through `item_context.words_by_item` (owner_word)
+and said once per item as `word_line` says it: his words at every
+level, what he did in code's words, the assistant's note only where the
+item's level lets a lane on its own read it. A write that goes against
+that word is withheld with the reason in plain words, unless he typed
+the request and it asks for that write; on a run no one typed, the
+draft gate refuses a draft on a thread he said gets no reply before any
+model sees it. It is a lane on its own, so it reads by the chat-reads rule
+with no proof: a draft on a thread, or to someone, kept below Full
+reaches it without its text, as where it goes (the addresses and the
+subject at Facts and Summary, how many people on the machine) and
+`checked_in_code`, what code checked in the text on the owner's side
+(the times it names against the solver's options and the staged event, a
+weekday that does not match its date, the writing rules); a staged event
+to someone kept keeps its times and switches, never its text. It cannot
+judge a kept draft's wording (an answer to the question, a name) and is
+told not to withhold it for that. A write that code refused or that
+failed (`sched_agent.NOT_WRITTEN`: error, failed, refused, needs_owner,
+owner_edited, skipped, recorded) did not happen: the review reads it
+as NOT MADE with its status and judges only whether the reply tells the
+truth about it; the undo, the code reply and the counts never treat it
+as written, and a turn whose every write was refused is still reviewed.
+On `withhold` the writes are undone under the turn's run id: a draft the
+turn made is deleted as the resident (the journal records it and no
+card is posted), the staged file removed, the created hold deleted.
+A draft that already existed and that the turn revised (update-draft,
+or create-reply reusing the thread's draft; on Gmail also a file attached
+or removed) gets back the text it had before the turn: the mediator's
+child keeps it owner-side before the revision (`draft_events.keep_before`,
+the first revision of each run; on Gmail the draft's whole message), and
+the bot puts it back (`graph_actions restore-draft`, or `gmail_client
+restore-draft`, an owner process that no mediator started; the body
+comes from that record, never an argument) and draws its live Send card
+again from the restored text
+(`_refresh_send_confirmation`: the buttons send what it shows, same
+message, same 48-hour window). The journal's `restored` record takes the
+draft out of the run's revisions, so Claude's redo does not offer the
+withheld text again. When the earlier text was not kept (a resident
+process with no mediator, a message too large to keep), the card loses
+its Send button with a plain line saying why and what to do; a draft he edited
+after the revision keeps his text. The withheld notice says "The earlier
+draft was put back." or that a Send button is gone. Claude then takes
+the turn from the start, as it does when the agent wrote nothing. A
+review that fails withholds too: nothing defective reaches a Send
+button. The model is the `scheduler` entry of `models` in
 ea-config.json, else Opus. `"sched_backstop": false` in remote-llm.json
 turns it off. The turn record carries `backstop` and `withdrawn`; the
 scheduling report counts `backstop {ok, withheld}` beside the live
@@ -1656,10 +1701,15 @@ cards. A remote turn in a scheduling context (the scheduling channel, a
 scheduling ask, or any scheduling tool used) goes through the Claude
 backstop before anything is posted (`_backstop_remote_turn`, the same
 reviewer as §2.14, over the turn's tool calls, each result kept to
-12,000 characters, the drafts it created and the events it staged). On
-`withhold` the drafts are deleted under the run id, the staged events
-dropped, a one-line note posted (`:shield: The on-prem draft was
-withheld (...). Redoing it on Claude.`) and Claude takes the turn. On
+12,000 characters, the drafts it created or revised, each read back by
+id with its thread and the rows it names, and the events it staged). On
+`withhold` the drafts it made are deleted under the run id (a Gmail one
+through `mail_actions delete-draft --provider gmail`, its lock held and
+the deletion journalled as on Outlook, so no card follows), the drafts
+it revised get their earlier text and their Send cards back (§2.14), the
+staged events dropped, a note posted (`:shield: The on-prem draft was
+withheld (...). Redoing it on Claude.`, with the line on any draft put
+back) and Claude takes the turn. On
 `ok` the staged events get their buttons. The scheduling shadow job
 runs beside Claude's turns only.
 
@@ -1911,7 +1961,9 @@ a drawn topic run on the pipeline instead of the on-prem harness: a
 scheduling turn in the scheduling channel runs `sched_pipeline.run`
 live (`_pipeline_scheduling_live` in the bot), Claude's backstop
 reviews the draft against the solver's options before any card, a
-withheld draft is deleted and Claude takes the turn, and a hand-off (a
+withheld draft is deleted (or, when its reply revised the thread's
+existing draft, that draft's earlier text is put back, §2.14) and Claude
+takes the turn, and a hand-off (a
 reschedule, a poll, anything not a proposal) or a failed write is
 Claude's turn too. The scorecard gets the pipeline's own row either way
 (`arm pipeline`, its result, seconds, steps, the backstop's verdict,

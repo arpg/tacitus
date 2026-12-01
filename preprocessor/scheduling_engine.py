@@ -1084,9 +1084,12 @@ def compute_free_slots(
     events and all-day events excluded) and `_all_day_disposition`.
 
     Returns {"slots", "calendar_fetch_errors", "has_wh", "unavailable_days",
-             "all_day_events"}. Each slot keeps the published shape:
-    {start, end, duration_minutes, day} (+ "notes" when a soft token or an
-    all-day event touches it), start/end being ISO UTC.
+             "all_day_events", "work_hours"}. Each slot keeps the published
+    shape: {start, end, duration_minutes, day} (+ "notes" when a soft token
+    or an all-day event touches it), start/end being ISO UTC. `work_hours`
+    is the wh windows as read, before any block: {"from", "to", "days":
+    {"YYYY-MM-DD": [["HH:MM", "HH:MM"], ...]}}, a day in the span with no
+    window absent (Home's work day, home_screen.workday).
     """
     now = datetime.now(timezone.utc)
     if start is None:
@@ -1206,6 +1209,11 @@ def compute_free_slots(
             slots.append(slot)
         day += timedelta(days=1)
 
+    work_days: dict = {}
+    for d, insts in sorted(insts_by_date.items()):
+        wins = sorted({(i["start_min"], min(i["end_min"], 1440)) for i in insts if i["token"] == "wh"})
+        if wins:
+            work_days[d.isoformat()] = [[_hhmm(a), _hhmm(min(b, 1439))] for a, b in wins]
     errors = calendar_fetch_errors()
     if not token_constraints.get("has_wh"):
         # No wh event anywhere in the horizon means the EA-Managed
@@ -1223,6 +1231,7 @@ def compute_free_slots(
         "has_wh": bool(token_constraints.get("has_wh")),
         "unavailable_days": unavailable_days,
         "all_day_events": all_day_events,
+        "work_hours": {"from": first_date.isoformat(), "to": last_date.isoformat(), "days": work_days},
     }
 
 

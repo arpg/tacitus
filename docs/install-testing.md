@@ -20,7 +20,11 @@ tests/secrets_lint.sh` and `python3 tests/validate_config.py --ci`. The
 job points `HOME` at an empty directory and sets `EA_DIR=/nonexistent`
 before the wall runs, so a test that reads a real install fails here
 rather than passing on the owner's machine. The wall needs `pytest` and
-`PyYAML` beyond `requirements.txt`; the job installs both.
+`PyYAML` beyond `requirements.txt`; the job installs both. The
+`wall-shifted` job runs every file but the browser lane with every
+Python process's clock 40 days on (`run_wall.py --no-browser --shift
+40d`, about four minutes beside the legs): a test that passes only
+until a date written into it fails there weeks before that date.
 
 Every push to `main` and every tag runs the full tiers, macOS included
 (standard runners are free on a public repository). A pull request runs
@@ -33,7 +37,11 @@ end passes when every job passed or was skipped; branch protection
 requires that one check, and a pull request need not be current with
 `main` to merge, since every push to `main` runs the full tiers. A
 draft runs nothing, and a new push cancels the pull request's run in
-progress. A first pull request from a fork waits for a maintainer to
+progress. A full run also runs the `browser-stress` job: every browser
+file once under stress (`tests/webui_stress.py`: the stub answers late
+and out of order, each page's CPU runs four times slower, a seed per
+run), so a test that reads the page before it is drawn, or a page that
+draws a late answer over a new one, fails before a release. A first pull request from a fork waits for a maintainer to
 approve its workflow run. The label cannot start a run for a fork's
 branch, which is not in this repository: with the label on, the full
 tiers run on the fork's next push or when it is marked ready, or by hand
@@ -233,7 +241,8 @@ layout) and run in two places that have it: the `wall-docker` job, which
 runs the whole wall inside the product's own image, and any installed
 host. The suite runs in the zone its calendar and scheduling tests
 state their clocks in (`tests/conftest.py SUITE_TZ`, set by conftest and
-by `run_wall.py` when the host sets none), and the wall jobs give the tests an
+by `run_wall.py` whatever zone the host or the shell names; `WALL_TZ`
+names another on purpose), and the wall jobs give the tests an
 empty directory as `EA_DIR` and `HOME`; a path that cannot be made fails
 the tests that build their own install there. Linux legs install
 `poppler-utils` so the PDF fallback test can name a real binary.

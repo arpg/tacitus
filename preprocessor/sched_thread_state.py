@@ -219,16 +219,17 @@ def thread_order(messages: list[dict]) -> list[dict]:
 
 
 def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: ZoneInfo | None = None) -> dict:
-    """The thread's state from its times, oldest message first. With an
-    acceptance, `offer_index` and `inbound_index` name the offer and the
-    reply in thread_order(messages)."""
+    """The thread's state from its times, oldest message first, each
+    message's read against the day it was written. With an acceptance,
+    `offer_index` and `inbound_index` name the offer and the reply in
+    thread_order(messages)."""
     user = {a.lower() for a in (user_addrs or [])}
     msgs = thread_order(messages)
     out = {"state": "none", "offered": [], "offered_at": "", "accepted": None, "counter": [], "inbound_at": ""}
     offer_i = None
     for i, m in enumerate(msgs):
         if _own(m, user):
-            ts = times_in(_text(m), today=today, tz=tz)
+            ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
             if ts:
                 offer_i, out["offered"], out["offered_at"] = i, ts, _when(m)
     if offer_i is None:
@@ -239,7 +240,7 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
             # The user wrote again after the offer without new times: the
             # offer stands. With new times the loop above moved the offer.
             continue
-        kind, picks, others = classify_reply(_text(m), out["offered"], today=today, tz=tz)
+        kind, picks, others = classify_reply(_text(m), out["offered"], today=today or day_of(m, tz), tz=tz)
         out["inbound_at"] = _when(m)
         if kind == "accepted":
             out.update(state="accepted", accepted=picks[0], counter=others,
@@ -263,15 +264,28 @@ def offer_of(m: dict, times: list[dict]) -> dict:
             "to": addrs(m, "to"), "cc": addrs(m, "cc"), "text": _text(m)[:OFFER_TEXT_CHARS]}
 
 
+def day_of(m: dict, tz: ZoneInfo | None = None):
+    """The day a message was written (sent, else received), on the user's
+    clock: the day its "Wed Nov 4" or "tomorrow" means. None without one."""
+    dt = _dt(_when(m))
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(tz or _tz()).date()
+
+
 def offers_from_sent(sent: list[dict], *, today=None, tz: ZoneInfo | None = None) -> dict:
     """The user's latest message with times per conversation, from a
-    Sent-folder fetch with bodies: {conversation_id: offer_of(...)}."""
+    Sent-folder fetch with bodies: {conversation_id: offer_of(...)}. Each
+    message's times read against the day it was written, not the day it
+    is read."""
     out: dict = {}
     for m in sorted((m for m in sent or [] if isinstance(m, dict)), key=_when):
         conv = m.get("conversationId") or m.get("conversation_id") or ""
         if not conv:
             continue
-        ts = times_in(_text(m), today=today, tz=tz)
+        ts = times_in(_text(m), today=today or day_of(m, tz), tz=tz)
         if ts:
             out[conv] = offer_of(m, ts)
     return out

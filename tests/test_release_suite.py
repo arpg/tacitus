@@ -42,6 +42,9 @@ def test_the_codex_harness_owns_briefing_and_drafting_unless_the_remote_writer_i
 
 
 def test_draft_body_on_codex_uses_the_codex_writer_and_names_the_model(monkeypatch):
+    import draft_ab
+    # The style profile is the resident's (sudo -u ea-bot); no case here starts one.
+    monkeypatch.setattr(draft_ab, "_style_profile", lambda addr: json.dumps({"found": False}))
     seen = {}
 
     def fake_codex(prompt, model, timeout):
@@ -169,7 +172,11 @@ def test_drafting_case_judge_failure_is_an_error(monkeypatch):
 
 
 def test_scheduling_case_scores_the_agent_turn(monkeypatch):
-    import sched_agent  # noqa: F401
+    import sched_agent
+    from datetime import datetime
+    # the request's day: the week before the times the turns name, on any date
+    monkeypatch.setattr(sched_agent, "_now", lambda: datetime(2026, 10, 14, 9, 0,
+                                                              tzinfo=sched_agent.ZoneInfo("America/Denver")))
     case = {"id": "scheduling-t", "name": "t", "category": "regression",
             "text": "Priya asked to meet next week; reply yes with times",
             "expect": {"times": True, "no_decline": True, "drafts_reply": True, "sender_only": True},

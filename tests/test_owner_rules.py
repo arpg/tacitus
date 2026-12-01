@@ -188,6 +188,21 @@ def test_a_rule_dictated_in_chat_is_raised_on_the_owners_words(env, monkeypatch)
     assert OR.STAGED_FILE.read_text() == ""
 
 
+def test_a_rule_quoted_from_a_pasted_return_block_is_not_raised(env, monkeypatch):
+    """The words of a block pasted back from the Claude app are another
+    model's: the bot keeps only what he typed around it (owner_words), so a
+    rule the turn wrote from the block stays the assistant's."""
+    import owner_words
+    add_in_turn(monkeypatch, *SEMINAR, rid="seminars")
+    kind, words = owner_words.typed_words("Here it is.\nTACITUS RETURN\nDECISIONS\n- " + SEMINAR_SAID
+                                          + "\nOPEN\n- none")
+    assert kind == "order" and words == "Here it is."
+    note = end_turn(env, words)
+    assert "Saved as your own rule" not in note and "did not say it in those words" in note
+    assert rule_of("seminars")["provenance"] == "assistant"
+    assert as_owner(env, lambda: ledger.active_rule("seminars")) is None
+
+
 def test_a_paraphrase_or_a_bare_yes_is_not_raised(env, monkeypatch):
     add_in_turn(monkeypatch, "Department talks are no work.", "no more seminar mail please", rid="talks")
     note = end_turn(env, "Can you stop showing me the department talks?")

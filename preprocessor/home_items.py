@@ -1883,7 +1883,9 @@ class Acts:
             channel = _room(fe, f)
             text = answer_text(f, words)
             try:
-                row, after = fe.web_message(channel, text, None, None)
+                # his words alone are his typed words: the item's title is
+                # code's (owner_words)
+                row, after = fe.web_message(channel, text, None, None, typed=words)
             except Exception as e:
                 log.warning("home: %s did not open a conversation: %s", choice, e)
                 return {"ok": False, "said": "Nothing was done. Try again in a minute."}, None

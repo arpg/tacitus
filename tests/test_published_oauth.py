@@ -351,8 +351,13 @@ def test_a_browser_sign_in_redeems_the_code_on_the_loopback_redirect(monkeypatch
     monkeypatch.setattr(gc, "_browser_available", lambda: True)
     seen = {}
 
-    def redirect(host, port, timeout=None, **kw):
+    opened = []
+    monkeypatch.setattr(gc.webbrowser, "open", opened.append)
+
+    def redirect(host, port, timeout=None, ready=None, **kw):
         seen.update(host=host, port=port, timeout=timeout, **kw)
+        assert opened == [], "the link waits for the listener's ready"
+        ready(port)
         return {"code": "the-code", "state": "s"}
     monkeypatch.setattr(gc, "_await_redirect", redirect)
     assert gc._published_seed() == "browser-token"
@@ -361,6 +366,7 @@ def test_a_browser_sign_in_redeems_the_code_on_the_loopback_redirect(monkeypatch
     assert published_gc.calls[0][2] == "http://localhost:8400"
     assert seen == {"host": "localhost", "port": 8400, "timeout": gc._PUBLISHED_BROWSER_WAIT,
                     "state": "s", "path": "/"}, "the listener waits for this flow's state"
+    assert len(opened) == 1
 
 
 def test_no_browser_means_a_device_code(monkeypatch, published_gc):
@@ -421,30 +427,60 @@ def test_authenticate_routes_a_first_sign_in_to_the_published_app(monkeypatch, p
     assert gc.authenticate() == "earlier-path"
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def _ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
 
 
-def _listen(port, **kw):
-    """_await_redirect on a thread; ({"r": result} when it returns, thread)."""
-    out: dict = {}
-    t = threading.Thread(target=lambda: out.update(r=gc._await_redirect("localhost", port, **kw)),
-                         daemon=True)
-    t.start()
-    for _ in range(100):
+def _held(port: int) -> dict:
+    """{loopback: True when another socket cannot bind `port` there}, for
+    each loopback this machine has."""
+    out = {}
+    for fam, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        if fam == socket.AF_INET6 and not _ipv6_loopback():
+            continue
+        other = socket.socket(fam)
         try:
-            socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
-            break
+            other.bind((host, port))
+            out[host] = False
         except OSError:
-            time.sleep(0.02)
-    return out, t
+            out[host] = True
+        finally:
+            other.close()
+    return out
+
+
+def _listen(**kw):
+    """_await_redirect on a thread on a port the system picks, returned
+    once the listener holds it on both loopbacks (its `ready`): (port,
+    {"r": result} when it returns, thread). No port is picked, freed and
+    bound again, and no probe connection stands in for the bind."""
+    out: dict = {}
+    bound = threading.Event()
+
+    def ready(port):
+        out["port"] = port
+        bound.set()
+
+    def run():
+        try:
+            out["r"] = gc._await_redirect("localhost", 0, ready=ready, **kw)
+        except BaseException as e:  # noqa: BLE001  (the test reads it)
+            out["raised"] = e
+            bound.set()
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    assert bound.wait(60) and "raised" not in out, out.get("raised")
+    return out.pop("port"), out, t
 
 
 def _get(port, target):
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{target}", timeout=5) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{target}", timeout=30) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
@@ -454,12 +490,11 @@ def test_the_loopback_listener_returns_the_redirect_with_the_flows_state():
     """_await_redirect, shared with the confidential flow: the query of the
     GET to the redirect's path with the flow's state, or {} after the
     timeout."""
-    port = _free_port()
-    out, t = _listen(port, timeout=10, state="s1", path="/")
+    port, out, t = _listen(timeout=60, state="s1", path="/")
     assert _get(port, "/?code=c1&state=s1") == 200
-    t.join(5)
+    t.join(60)
     assert out["r"] == {"code": "c1", "state": "s1"}
-    assert gc._await_redirect("127.0.0.1", _free_port(), timeout=0.2, state="s1") == {}
+    assert gc._await_redirect("127.0.0.1", 0, timeout=0.2, state="s1") == {}
 
 
 def test_a_hostile_request_never_decides_the_sign_in(capfd):
@@ -467,35 +502,36 @@ def test_a_hostile_request_never_decides_the_sign_in(capfd):
     another path, with another state or none answers 400 and is ignored,
     noted once; the redirect with the flow's state still ends it, an
     error from Entra included."""
-    port = _free_port()
-    out, t = _listen(port, timeout=10, state="the-state", path="/callback")
+    port, out, t = _listen(timeout=60, state="the-state", path="/callback")
     for hostile in ("/anything?error=access_denied&code=injected&state=guess",
                     "/callback?code=injected&state=guess", "/callback?code=injected",
                     "/callback?error=access_denied&state=the-stat"):
         assert _get(port, hostile) == 400, hostile
     assert "r" not in out and t.is_alive()
     assert _get(port, "/callback?error=access_denied&error_description=x&state=the-state") == 200
-    t.join(5)
+    t.join(60)
     assert out["r"] == {"error": "access_denied", "error_description": "x", "state": "the-state"}
     assert capfd.readouterr().err.count("ignored a request") == 1
 
 
-def test_an_idle_connection_delays_neither_the_timeout_nor_the_redirect():
-    port = _free_port()
-    out, t = _listen(port, timeout=1.0, state="s")
+def test_an_idle_connection_delays_neither_the_timeout_nor_the_redirect(monkeypatch):
+    """An idle connection keeps its place for _REDIRECT_CONN_TIMEOUT. Set
+    far past every bound here, a listener that waited on one would
+    overrun them by minutes, however slow the machine."""
+    monkeypatch.setattr(gc, "_REDIRECT_CONN_TIMEOUT", 600.0)
+    port, out, t = _listen(timeout=1.0, state="s")
     idle = socket.create_connection(("127.0.0.1", port))
     started = time.monotonic()
-    t.join(4)
+    t.join(120)
     assert not t.is_alive() and out["r"] == {}, "the timeout holds with a connection open"
-    assert time.monotonic() - started < 2.5
+    assert time.monotonic() - started < 120
     idle.close()
-    port = _free_port()
-    out, t = _listen(port, timeout=20, state="s")
+    port, out, t = _listen(timeout=600, state="s")
     idles = [socket.create_connection(("127.0.0.1", port)) for _ in range(3)]
     started = time.monotonic()
     assert _get(port, "/?code=c&state=s") == 200
-    t.join(5)
-    assert out["r"]["code"] == "c" and time.monotonic() - started < 2, "served beside the idle ones"
+    t.join(120)
+    assert out["r"]["code"] == "c" and time.monotonic() - started < 120, "served beside the idle ones"
     for c in idles:
         c.close()
 
@@ -503,26 +539,74 @@ def test_an_idle_connection_delays_neither_the_timeout_nor_the_redirect():
 def test_the_listener_holds_the_ipv6_loopback_too():
     """localhost may resolve to ::1: a family left unbound is a port
     another local process could take and answer the browser on."""
-    try:
-        probe = socket.socket(socket.AF_INET6)
-        probe.bind(("::1", 0))
-        probe.close()
-    except OSError:
+    if not _ipv6_loopback():
         print("  (no IPv6 loopback on this machine)")
         return
-    port = _free_port()
-    out, t = _listen(port, timeout=5, state="s")
-    other = socket.socket(socket.AF_INET6)
-    try:
-        with pytest.raises(OSError):
-            other.bind(("::1", port))
-    finally:
-        other.close()
-    with socket.create_connection(("::1", port), timeout=2) as c:
+    port, out, t = _listen(timeout=60, state="s")
+    assert _held(port) == {"127.0.0.1": True, "::1": True}
+    with socket.create_connection(("::1", port), timeout=30) as c:
         c.sendall(b"GET /?code=v6&state=s HTTP/1.1\r\nHost: localhost\r\n\r\n")
         assert c.recv(64).startswith(b"HTTP/1.1 200")
-    t.join(5)
+    t.join(60)
     assert out["r"]["code"] == "v6"
+
+
+class _LinkApp:
+    def initiate_auth_code_flow(self, scopes, redirect_uri):
+        return {"auth_uri": "https://login.example.test/authorize", "state": "st"}
+
+
+def test_the_sign_in_link_goes_out_only_once_both_loopbacks_are_held(monkeypatch):
+    """A browser sent to the redirect before this process holds its port
+    on both loopbacks can meet another local process there: the link is
+    offered from the listener's ready, after both binds."""
+    events: list = []
+    seen: dict = {}
+    real = gc._loopback_listeners
+
+    def listeners(host, port):
+        socks = real(host, 0)   # a port free in both families, held from here on
+        seen["port"] = socks[0].getsockname()[1]
+        events.append("bound")
+        return socks
+
+    def opened(url, *a, **k):
+        events.append("opened")
+        seen["held"] = _held(seen["port"]) if "port" in seen else {}
+        return True
+    monkeypatch.setattr(gc, "_loopback_listeners", listeners)
+    monkeypatch.setattr(gc.webbrowser, "open", opened)
+    monkeypatch.setattr(gc, "_patch_wsl_browser", lambda: None)
+    result = gc._loopback_sign_in(_LinkApp(), ["x"], "http://localhost:8400", wait=0.05)
+    assert result["error"] == "timeout"
+    assert events == ["bound", "opened"], "the link went out before the port was held"
+    assert seen["held"] and all(seen["held"].values()), seen["held"]
+
+
+def test_a_port_the_listener_cannot_hold_offers_no_link(monkeypatch, published_gc, capsys):
+    """Another process on the redirect's port, in either family: the
+    sign-in fails closed before any browser is sent there, and the
+    published app falls back to a device code."""
+    fam, host = (socket.AF_INET6, "::1") if _ipv6_loopback() else (socket.AF_INET, "127.0.0.1")
+    squatter = socket.socket(fam)
+    squatter.bind((host, 0))
+    squatter.listen(1)
+    port = squatter.getsockname()[1]
+    try:
+        opened: list = []
+        monkeypatch.setattr(gc.webbrowser, "open", lambda url, *a, **k: opened.append(url))
+        with pytest.raises(OSError):
+            gc._loopback_sign_in(_LinkApp(), ["x"], f"http://localhost:{port}", wait=5)
+        assert opened == [] and "Open this URL" not in capsys.readouterr().err
+        monkeypatch.setattr(gc, "_browser_available", lambda: True)
+        monkeypatch.setattr(gc, "GRAPH_REDIRECT_URI", f"http://localhost:{port}/")
+        published_gc.calls.clear()
+        assert gc._published_seed() == "device-token"
+        assert opened == [], "no browser was sent to the taken port"
+        assert [c[0] for c in published_gc.calls] == ["initiate_auth_code_flow", "initiate_device_flow",
+                                                       "acquire_token_by_device_flow"]
+    finally:
+        squatter.close()
 
 
 def test_a_redirect_port_that_is_none_falls_back_to_a_device_code(monkeypatch, published_gc, capsys):

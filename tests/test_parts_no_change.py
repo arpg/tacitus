@@ -83,6 +83,19 @@ def world(tmp_path, monkeypatch):
     for mod in mods:
         monkeypatch.setattr(mod, "_now", lambda: NOW)
     monkeypatch.setattr(ledger, "local_today", lambda: TODAY)
+    # Every reader's day is the pinned one: the reply ages and the cases' "due" words too.
+    backlog = ledger.reply_backlog
+    monkeypatch.setattr(ledger, "reply_backlog", lambda rows, today=None, **kw: backlog(rows, today or TODAY, **kw))
+    import case_surface
+    monkeypatch.setattr(case_surface, "today_local", lambda: TODAY)
+    import home_deeper
+    jobs_for = home_deeper.jobs_for
+
+    def pinned_jobs(fe):
+        j = jobs_for(fe)
+        j.clock = lambda: NOW_TS
+        return j
+    monkeypatch.setattr(home_deeper, "jobs_for", pinned_jobs)
     monkeypatch.setattr(ledger, "_derive_conversation_id", lambda mid: f"conv-of-{mid}")
     monkeypatch.setattr(ledger, "_graph_cli", lambda *a: pytest.fail(f"a mail read: {a}"))
     monkeypatch.setattr(ledger, "_archive_email", lambda mid: {"archived": True})

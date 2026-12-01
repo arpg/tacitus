@@ -79,7 +79,7 @@ SMOKE = [
 READ_VERBS = {
     "mail_actions": ("search", "get-message", "get-draft"),
     "graph_actions": ("get-conversation", "list-mail", "calendar-view",
-                      "get-event", "resolve-contact", "get-attachments", "scan-attachments"),
+                      "get-event", "events-with", "resolve-contact", "get-attachments", "scan-attachments"),
     "scheduling_engine": ("*",),
     "booking_link": ("*",),
     "ledger": ("list", "get", "search", "types"),

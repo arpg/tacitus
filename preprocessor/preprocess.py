@@ -1332,7 +1332,8 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             from_addr = m.get("from", {}).get("emailAddress", {}).get("address", "")
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
-            state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"])
+            state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
+                                                       today=_sts.day_of(m))
             handoff = ""
             if state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
@@ -2142,6 +2143,10 @@ def get_teams_dms(days_back: int = 1) -> list:
 # Calendar read failures from the most recent
 # compute_merged_availability() call.
 LAST_CALENDAR_FETCH_ERRORS: list = []
+# The working hours (the wh windows on the EA-Managed calendar) the last
+# availability read found, by day (scheduling_engine.compute_free_slots's
+# `work_hours`): the briefing carries them for Home's work day.
+LAST_WORK_HOURS: dict = {}
 
 
 def compute_merged_availability(
@@ -2175,8 +2180,9 @@ def compute_merged_availability(
     # times over real meetings). Briefing builders copy this into
     # `calendar_fetch_errors`; skills must warn and treat availability
     # as non-authoritative when non-empty.
-    global LAST_CALENDAR_FETCH_ERRORS
+    global LAST_CALENDAR_FETCH_ERRORS, LAST_WORK_HOURS
     LAST_CALENDAR_FETCH_ERRORS = list(result.get("calendar_fetch_errors", []))
+    LAST_WORK_HOURS = dict(result.get("work_hours") or {})
     for err in LAST_CALENDAR_FETCH_ERRORS:
         print(f"  WARNING calendar fetch failed: {err['account']}: "
               f"{err['error']}", file=sys.stderr)
@@ -3073,6 +3079,8 @@ def run_full_daily(force_full: bool = False) -> dict:
         # Non-empty when a calendar source failed to load: availability
         # above is then INCOMPLETE — skills must warn, not schedule.
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
+        # The wh windows by day, for Home's work day (home_screen.workday).
+        "work_hours": LAST_WORK_HOURS,
         # Ledger is the persistent brain – Claude reads this
         # instead of re-reading old emails
         # The rows today_top ranks come first, so the queue's rows are
@@ -3169,6 +3177,8 @@ def run_scheduling_check() -> dict:
         "scheduling_requests": new_scheduling,
         "availability_merged": availability[:20],
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
+        # The wh windows by day, for Home's work day (home_screen.workday).
+        "work_hours": LAST_WORK_HOURS,
         "working_hours": working_hours,
     }
 
@@ -3400,6 +3410,8 @@ def run_full_weekly() -> dict:
         "travel_reimbursement": travel,
         "availability_merged": availability[:20],
         "calendar_fetch_errors": LAST_CALENDAR_FETCH_ERRORS,
+        # The wh windows by day, for Home's work day (home_screen.workday).
+        "work_hours": LAST_WORK_HOURS,
         "open_obligations": open_obligations,
         "recently_closed": _ledger_mod.get_recently_closed(days=7)[:20],
         "close_proposals": _close_proposals(open_obligations),

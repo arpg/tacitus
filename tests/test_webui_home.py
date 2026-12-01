@@ -48,7 +48,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(page.locator(".h-greet")).to_have_text(p["greeting"]["text"])
     expect(page.locator(".h-day")).to_have_text(p["day"])
     t = p["tally"]
-    assert t == {"done": 5, "left": 6}  # the draft that waits for Send is left, not also done
+    assert (t["done"], t["left"]) == (5, 6)  # the draft that waits for Send is left, not also done
     expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 6 left for you. Open the first one.")
     expect(page.locator(".h-next")).to_contain_text("You have 50 minutes before your 2:00.")
     items = page.locator(".h-main .h-items > li")
@@ -57,7 +57,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(items.nth(0)).to_contain_text("Soon")
     expect(items.nth(1).locator(".h-item")).to_have_attribute("aria-expanded", "false")  # it opens in place
     # Home has no Send of its own: the buttons stay in the request's block
-    assert page.locator(".h-page").get_by_role("button", name="Send", exact=True).count() == 0
+    wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)
     expect(page.locator("#home-link")).to_have_class("chan home-link active")
     expect(page.locator("#thread")).to_be_hidden()  # Home takes the conversation's room on a wide screen
     wait_for(lambda: stub.home_gets)
@@ -121,7 +121,7 @@ def test_the_thumbs_record_a_vote_once_and_a_plain_line_has_none(app):
     up = page.locator(".h-vote-btn[aria-label='More lines like this']")
     up.click()
     wait_for(lambda: stub.votes)
-    assert stub.votes == [{"vote": "up", "text": stub.home["greeting"]["text"]}]
+    wait_for(lambda: stub.votes == [{"vote": "up", "text": stub.home["greeting"]["text"]}])
     expect(up).to_have_attribute("aria-pressed", "true")
     expect(page.locator(".h-vote [role='status']")).to_have_text("Thanks. Noted.")
     expect(page.locator(".h-vote-btn").first).to_be_disabled()
@@ -181,13 +181,13 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
     expect(outlook).to_have_attribute("href", "https://outlook.example.com/mail/k1")
     expect(outlook).to_have_attribute("rel", "noopener noreferrer")
     expect(linked.locator(".h-choices .btn")).to_have_text(["Open in Outlook"])  # no words of its own
-    assert linked.locator(".h-brief *, .h-links *").count() == 0
+    wait_for(lambda: linked.locator(".h-brief *, .h-links *").count(), equals=0)
     expect(page.locator(".h-item", has_text="Seminar date")).to_have_count(0)  # a local reply names no subject
     expect(page.locator(".h-item", has_text="A kept message from Alex Kim on")).to_contain_text("Data access form")
     for block in page.locator(".h-block:has-text('kept')").all():  # So far today's rows too
         block.locator("> button").click()
         expect(block.locator(".h-body")).to_be_visible()
-        assert block.get_by_role("button", name="Ask", exact=True).count() == 0
+        expect(block.get_by_role("button", name="Ask", exact=True)).to_have_count(0)
     expect(page.locator(".h-main")).not_to_contain_text("Seminar date")
     expect(page.locator(".h-main")).not_to_contain_text("Pat Example")
     assert not errors, errors
@@ -247,8 +247,8 @@ def test_a_foldable_open_gives_home_and_action_requests_the_whole_width(app):
             if place == "requests":
                 page.evaluate("location.hash = '#/stream%3A7'")
                 page.wait_for_selector("body.requests")
-            box = page.locator("#threads").bounding_box()
-            assert (box["x"], box["width"]) == (0, width), (place, width, box)
+            wait_for(lambda: ((box := page.locator("#threads").bounding_box())["x"], box["width"]), equals=(0, width),
+                     msg=(place, width))
         assert not errors, errors
 
 
@@ -304,7 +304,8 @@ def test_settings_home_saves_the_tone_and_the_briefings_place(app):
     expect(page.locator("#home-note")).to_have_text("Saved.")
     page.click("#home-rows label:has-text('As a message')")
     wait_for(lambda: len(stub.home_posts) == 2)
-    assert stub.home_posts[1] == {"briefing": "post"} and stub.home_settings == {"tone": "facts", "briefing": "post"}
+    assert stub.home_posts[1] == {"briefing": "post"}
+    wait_for(lambda: stub.home_settings, equals={"tone": "facts", "briefing": "post", "evening": "short"})
     assert not errors, errors
 
 
@@ -316,9 +317,9 @@ def test_a_phone_at_382_and_390_scrolls_up_and_down_only_and_every_control_takes
                                           context={"has_touch": True, "is_mobile": True, **CLOCK})
             expect(page.locator(".h-greet")).to_be_visible()
             page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")
-            assert page.evaluate(SIDEWAYS)[0] == 0
-            assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+            wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+            wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
             page.evaluate("$('thread-list').style.height = 'auto'; $('thread-list').style.overflow = 'visible'")
-            small = page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item"))
-            assert small == [], (width, state, small)
+            wait_for(lambda: page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item")),
+                     equals=[], msg=(width, state))
             assert not errors, errors

@@ -487,8 +487,9 @@ def test_a_settings_save_keeps_the_switch_and_the_page_never_shows_it(monkeypatc
     fe = _FE({"tone": "dry", "registry": "shadow"})
     fe.home = H.Home(fe, sources=lambda tz: T.sources(), background=False)
     page = H.HomeSettings(fe)
-    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home"}
-    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "home", "saved": True}
+    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home", "evening": "short"}
+    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "home", "evening": "short",
+                                               "saved": True}
     assert block["web"]["home"]["registry"] == "shadow" and fe.home.settings["registry"] == "shadow"
 
 

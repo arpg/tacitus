@@ -545,7 +545,8 @@ def test_scheduling_lane_is_one_session_per_thread():
     prompts/CLAUDE-scheduling.md, and a new thread starts from nothing."""
     hm = _fn_body("handle_message_async")
     assert "sched_lane = bool(SCHED_CHANNEL_ID) and channel == SCHED_CHANNEL_ID" in hm
-    assert "if _resident_cfg.enabled() and not sched_lane and not per_topic and not session_key:" in hm
+    assert ("if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key\n"
+            "                    and not asked.get(\"handoff\")):") in hm
     i = hm.index("        with _room_rotate_lock(channel):\n            if not sched_lane and not session_key:\n"
                  "                try:\n"
                  "                    _maybe_rotate_room_session(channel, thread_ts, is_thread_reply)")
@@ -637,7 +638,8 @@ def test_per_topic_sessions_keep_chat_off_the_resident():
     i = BOT_SRC.index("_try_resident_dispatch(channel, thread_ts, msg_ts,")
     gate = BOT_SRC[BOT_SRC.rindex("sched_lane = bool(SCHED_CHANNEL_ID)", 0, i):i]
     assert 'get_chat_sessions() == "per-topic"' in gate
-    assert "if _resident_cfg.enabled() and not sched_lane and not per_topic and not session_key:" in gate
+    assert ("if (_resident_cfg.enabled() and not sched_lane and not per_topic and not session_key\n"
+            "                    and not asked.get(\"handoff\")):") in gate
     # a follow-up in a topic gets the topic's full history when its session is new
     pre = BOT_SRC[:BOT_SRC.rindex("sched_lane = bool(SCHED_CHANNEL_ID)", 0, i)]
     assert "history = fetch_thread_history(channel, thread_ts)" in pre[-4000:]
@@ -1244,7 +1246,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     assert "run_timeout = min(run_timeout, REMOTE_ARM_TIMEOUT_S)" in body
     assert "run_timeout = full_timeout" in body
     bs = _fn_body("_backstop_remote_turn")
-    assert 'if not created and not staged and not (cr.output or "").strip():' in bs
+    assert 'if not created and not revised and not staged and not (cr.output or "").strip():' in bs
     # The turn is noted for the scorecard when the topic has an arm.
     assert "_arms.note_turn(" in body and "if _arms.arm_of(channel, thread_ts):" in body
 

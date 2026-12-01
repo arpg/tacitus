@@ -99,6 +99,11 @@ SAFE = {
         "search-mail", "list-mail", "get-message", "get-conversation",
         "get-event",
         "calendar-view", "resolve-contact",
+        # Reads by person: the next meetings and the last one with the
+        # people named, every calendar (calendar_people.events_with), and
+        # whether a ledger row may be tied to one meeting (check-tie, the
+        # check ledger.py --before-event runs owner-side). No write.
+        "events-with", "check-tie",
         # Read-only: Teams 1:1 and group chats through Graph (Chat.Read).
         "get-teams-chats",
         "get-attachments", "download-attachment", "scan-attachments",
@@ -227,8 +232,10 @@ SAFE = {
     # (item_context.run_turn) and how far it reads each keep level. It
     # reads one owner-private file and the owner's setting, and answers
     # with that alone; the resident's ledger reads ask it before they show
-    # a kept row.
-    "turn_reads": {"check"},
+    # a kept row. `said`: whether words are the owner's typed words in the
+    # asking run's message, and whether it carried a pasted return block,
+    # from the same registry (letters_work.py asks before a decision).
+    "turn_reads": {"check", "said"},
 }
 GATED = {
     "graph_actions": {

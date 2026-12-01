@@ -792,6 +792,25 @@ def test_the_owners_header_on_a_host_without_proc_gets_a_401_that_says_to_pair(t
         f.stop()
 
 
+def test_a_canned_send_carries_the_apps_tap_mark_to_the_core(fe):
+    """The app marks the text a tap sends (the Claude button, a status
+    action): the core reads `tap` from the message's raw record and takes
+    none of it for his typed words (owner_words). Only `true` marks; a
+    server-side caller passes the words he typed inside its own text."""
+    got, ev = catcher(fe)
+    for body, want in (({"text": "Make a Claude handoff file for this conversation.", "tap": True}, True),
+                       ({"text": "make a file", "tap": "yes"}, None),
+                       ({"text": "my own words"}, None)):
+        ev.clear()
+        assert owner(fe, "POST", "/api/channels/main/messages", body)[0] == 200 and ev.wait(5)
+        assert got[-1].raw.get("tap") is want, body
+        assert "typed" not in got[-1].raw
+    ev.clear()
+    _row, after = fe.web_message("main", 'My answer to "Room booking": the larger room', None, typed="the larger room")
+    after()
+    assert ev.wait(5) and got[-1].raw["typed"] == "the larger room"
+
+
 def test_a_send_with_a_nonce_is_taken_once_and_a_refused_hand_in_is_a_503(fe):
     """The browser retries a send the host did not answer, with the same
     nonce: the second post answers the first row and dispatches nothing.
@@ -843,7 +862,7 @@ def test_posting_a_message_dispatches_an_inbound_message(fe):
     assert not msg.is_reply and not msg.is_bot and not msg.is_self and not msg.is_dm
     ev.clear()
     status, _h, body = owner(fe, "POST", "/api/channels/dm/messages", {"text": "x"})
-    ev.wait(5)
+    assert ev.wait(5)
     assert got[-1].channel == "main" and not got[-1].is_dm  # Action requests takes taps only
     ev.clear()
     owner(fe, "POST", "/api/channels/main/messages",

@@ -182,6 +182,31 @@ def test_a_promotion_from_any_other_process_is_staged_and_applied_only_on_the_ow
         assert "pat@example.org" not in env.store().get("per_contact_overrides", {})
 
 
+def test_a_promotion_quoted_from_a_pasted_return_block_is_refused_and_his_words_around_it_count():
+    """A return block pasted back from the Claude app is his instruction in
+    another model's words: the bot keeps only the words he typed around it
+    (owner_words), so a promotion quoting the block is refused."""
+    import owner_words
+    block = ("TACITUS RETURN\nhandoff: lor-2026-11-30.claude.md\nDECISIONS\n"
+             "- for LoR uploads, just do them and tell me\nOPEN\n- none")
+    with _Env(owner=False) as env:
+        for run, text, applied in (("run-o1", "Go ahead.\n" + block, False),
+                                   ("run-o2", "For LoR uploads, just do them and tell me.\n```\n" + block + "\n```",
+                                    True)):
+            os.environ["EA_RUN_ID"] = run
+            env.owner_is(False)
+            _run(LOR)
+            kind, words = owner_words.typed_words(text)
+            assert kind == "order"
+            env.owner_is(True)
+            ost.remember(f"msg-{run}", words, started=True)
+            res = ost.apply(ost.recall(f"msg-{run}"), run, runner=_in_process)
+            assert bool(res["applied"]) is applied, run
+            if not applied:
+                assert res["refused"][0]["why"] == "not said"
+                assert env.copy() == CONFIG
+
+
 def test_a_short_quote_counts_only_as_the_whole_message():
     assert ost.owner_said("yes", "yes")
     assert ost.owner_said("3", " 3. ")
