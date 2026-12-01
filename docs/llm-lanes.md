@@ -1591,7 +1591,17 @@ The review gets the scheduling rules, the request with the thread's
 history, every tool call the agent made with its result, the writes
 with their arguments and the agent's reply, and answers `ok` or
 `withhold` with a list of issues (time, attendee, recipient, content,
-rule, name). On `withhold` the writes are undone as the resident under
+rule, name). It is a lane on its own, so it reads by the chat-reads rule
+with no proof: a draft on a thread, or to someone, kept below Full
+reaches it without its text, as where it goes (the addresses and the
+subject at Facts and Summary, how many people on the machine) and
+`checked_in_code`, what code checked in the text on the owner's side
+(the times it names against the solver's options and the staged event, a
+weekday that does not match its date, the writing rules); a staged event
+to someone kept keeps its times and switches, never its text. It cannot
+judge a kept draft's wording (an answer to the question, a name, the
+owner's earlier word) and is told not to withhold it for that. On
+`withhold` the writes are undone as the resident under
 the turn's run id (the draft deleted, so the journal records it and no
 card is posted; the staged file removed; the created hold deleted) and
 Claude takes the turn from the start, as it does when the agent wrote

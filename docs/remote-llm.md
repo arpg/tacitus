@@ -252,7 +252,9 @@ briefing lane, Home, the bot's briefing extract, the list digest), and to
 `state/` the view a lane on its own may read (a kept entry as its fixed
 line, or its facts; every other entry as before). The open-claims audit's
 hosted verdict and the scheduling agent's hosted backstop read the rows
-and mail they are handed the same way. A modal window of the app (the
+and mail they are handed the same way; the backstop reads a draft on a
+kept thread, or to a kept address, as where it goes and code's checks of
+its times, never its text. A modal window of the app (the
 Ask window, a draft's Edit window, a project note) is acted on only when
 the owner submitted it; a question he types in the Ask window is a turn
 he started.

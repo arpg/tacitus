@@ -237,3 +237,18 @@ def _fresh_keep_rules():
     reset()
     yield
     reset()
+
+
+@pytest.fixture(autouse=True)
+def _run_id_stays_with_its_test():
+    """A lane's entry stamps its run id on its own process (remote_briefing
+    .run sets EA_RUN_ID for the drafts it starts). In one pytest process the
+    next test would inherit it, and a draft journal record it writes would
+    carry another run's id, so the run id each test starts with is put back
+    after it."""
+    before = os.environ.get("EA_RUN_ID")
+    yield
+    if before is None:
+        os.environ.pop("EA_RUN_ID", None)
+    else:
+        os.environ["EA_RUN_ID"] = before

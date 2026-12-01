@@ -1027,7 +1027,10 @@ a case with no request row gets an item whose id is the case's, and each
 part's row goes under it with `part` naming the case part. Every attach is
 an event with the old and the new item; `--dry-run` prints counts and
 hashed ids only; `verify` checks the rows against the store and the
-readers; `unbackfill` turns it all back from the events; `metrics` counts
+readers, and the tree's shape straight from the tables (every part of a
+case under one top-level item), and fails when any source it checks
+could not be read (`case_surface.load_cases(errors=...)` says so to a
+caller that asks); `unbackfill` turns it all back from the events; `metrics` counts
 structure writes, roll-up closes and refusals by lane. From the backfill
 on, each case write in `cases.py` ends with one `case_tree.mirror` call
 (dual-write), which never fails the case's write. A case's item follows

@@ -52,5 +52,5 @@ def test_owner_writers_use_the_private_dir():
 
 
 if __name__ == "__main__":
-    test_owner_writers_use_the_private_dir()
-    print("OVERALL: [PASS]")
+    import pytest
+    sys.exit(pytest.main([__file__, "-q"]))

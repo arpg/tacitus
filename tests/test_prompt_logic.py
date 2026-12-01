@@ -475,7 +475,7 @@ def main():
         results.print_scorecard(verbose=args.verbose)
 
     # Exit code
-    sys.exit(1 if results.failures else 0)
+    return 1 if results.failures else 0
 
 
 
@@ -624,5 +624,14 @@ def test_a_claude_handoff_loads_its_skill_and_not_the_export_flow():
     assert (PROJECT_ROOT / "skills" / "claude-handoff.md").exists()
 
 if __name__ == "__main__":
-    main()
-
+    # The cases, then every test_ function above: the wall runs this file
+    # as a script, so pytest's tests run from here. A filtered run (any
+    # option) is the cases alone.
+    import subprocess
+    rc = main()
+    if rc == 0 and len(sys.argv) == 1:
+        # In a process of its own, as the wall runs a pytest file: this
+        # one imported the modules as a script.
+        sys.stdout.flush()
+        rc = subprocess.call([sys.executable, "-m", "pytest", __file__, "-q"])
+    sys.exit(rc)

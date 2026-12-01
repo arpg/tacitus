@@ -1,8 +1,10 @@
 """botcore works with nothing from ea-system on the path."""
+import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+BOTCORE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BOTCORE))
 
 from botcore import chat  # noqa: E402
 from botcore.chat.memory_frontend import MemoryFrontend  # noqa: E402
@@ -16,9 +18,16 @@ def _card():
         block_id="b1", fallback_text="Send the draft?")
 
 
-def test_no_application_modules_are_imported():
-    leaked = {"ea_config", "owner_trust", "resident_io", "preprocessor"} & set(sys.modules)
-    assert not leaked, leaked
+def test_no_application_modules_are_imported(tmp_path):
+    """In an interpreter of its own, with botcore alone on the path: a test
+    process that also ran the application's tests holds their modules."""
+    probe = ("import sys; sys.path.insert(0, sys.argv[1]); "
+             "from botcore import chat; from botcore.chat.memory_frontend import MemoryFrontend; "
+             "print(sorted({'ea_config', 'owner_trust', 'resident_io', 'preprocessor'} & set(sys.modules)))")
+    r = subprocess.run([sys.executable, "-I", "-c", probe, str(BOTCORE)], capture_output=True, text=True,
+                       cwd=str(tmp_path), timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[]", r.stdout
 
 
 def test_a_card_posts_on_the_memory_frontend():

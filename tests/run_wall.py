@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Discovery-based test wall: run EVERY tests/test_*.py, however styled.
+"""Discovery-based test wall: run EVERY tests/test_*.py (and botcore's
+botcore/tests/test_*.py), however styled.
 
-Discovery finds every test file, and the structural dead-zone check
-finds tests defined below a file's __main__ guard, which never run.
+Discovery finds every test file, and the structural dead-zone checks
+find tests that never run: defined below a file's __main__ guard, or
+above it in a file whose runner never calls them.
 
 Per file:
   - has `if __name__` -> run `python3 <file>`; else -> pytest -q.
-  - FAIL on: nonzero exit, "N failed" with N>0, pytest failures, or any
-    top-level `def test_` BELOW the __main__ guard (dead zone).
+  - FAIL on: nonzero exit, "N failed" with N>0, pytest failures, any
+    top-level `def test_` BELOW the __main__ guard (dead zone), or one
+    above it that the runner neither names nor reaches (it hands the
+    file to pytest or walks its globals for test_ names).
 Exit 0 only when every file passes. The post-commit hook calls this
 once instead of maintaining a per-file block list.
 
@@ -119,6 +123,27 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
     return result
 
 
+def unrun_tests(src: str) -> list:
+    """The top-level tests a script-style file defines that its runner
+    never runs: the runner (the __main__ block, and `main` when the block
+    calls it) neither hands the file to pytest, nor walks the globals for
+    test_ names, nor names the test."""
+    import ast
+    lines = src.splitlines()
+    main_i = next((i for i, l in enumerate(lines) if l.startswith("if __name__")), None)
+    if main_i is None:
+        return []
+    tree = ast.parse(src)
+    tests = [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")]
+    runner = "\n".join(lines[main_i:])
+    if re.search(r"\bmain\(", runner):
+        runner += "".join("\n" + (ast.get_source_segment(src, n) or "") for n in tree.body
+                          if isinstance(n, ast.FunctionDef) and n.name == "main")
+    if re.search(r"\bpytest\b|\bglobals\(\)", runner):
+        return []
+    return [t for t in tests if not re.search(rf"\b{t}\b", runner)]
+
+
 def _check_file(path: Path, env: dict) -> tuple:
     src = path.read_text()
     lines = src.splitlines()
@@ -129,6 +154,9 @@ def _check_file(path: Path, env: dict) -> tuple:
                 if i > main_i and re.match(r"^def test_", l)]
         if dead:
             return False, f"{len(dead)} test(s) DEFINED BELOW the runner", ""
+        unrun = unrun_tests(src)
+        if unrun:
+            return False, f"{len(unrun)} test(s) the runner never runs: {', '.join(unrun[:3])}", ""
         cmd = [sys.executable, str(path)]
     else:
         cmd = [sys.executable, "-m", "pytest", str(path), "-q"]
@@ -201,7 +229,8 @@ def main(argv: list | None = None) -> int:
         except OSError:
             pass
     env = _test_env()
-    files = sorted(p for p in TESTS.glob("test_*.py"))
+    files = sorted(p for p in TESTS.glob("test_*.py")) + \
+        sorted((TESTS.parent / "botcore" / "tests").glob("test_*.py"))
     browser = [p for p in files if p.match(BROWSER)]
     rest = [] if "--browser" in argv else [p for p in files if p not in browser]
     jobs, rest_jobs = browser_jobs(), wall_jobs()
