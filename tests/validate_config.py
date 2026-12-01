@@ -4,7 +4,7 @@ Validate EA configuration files.
 Checks that required fields exist and aren't placeholders.
 
 Usage:
-    python3 tests/validate_config.py           # check ~/.ea/config/
+    python3 tests/validate_config.py           # check $EA_DIR/config/ (default ~/.ea)
     python3 tests/validate_config.py --ci      # check config/ templates (CI mode)
 """
 import json
@@ -14,7 +14,9 @@ from pathlib import Path
 
 # --ci or CI=1: both mean "templates only, never read live ~/.ea".
 CI_MODE = "--ci" in sys.argv or os.environ.get("CI") == "1"
-CONFIG_DIR = Path("config") if CI_MODE else Path.home() / ".ea" / "config"
+# The EA tree to check: EA_DIR (ea-doctor.py names the one it checks), else ~/.ea.
+EA_DIR = Path(os.environ.get("EA_DIR") or Path.home() / ".ea")
+CONFIG_DIR = Path("config") if CI_MODE else EA_DIR / "config"
 
 PASS = 0
 FAIL = 0
@@ -143,7 +145,7 @@ def _chat_frontend() -> str:
 # ---- .env (only in local mode) ----
 if not CI_MODE:
     print("\nEnvironment file:")
-    env_path = Path.home() / ".ea" / ".env"
+    env_path = EA_DIR / ".env"
     if env_path.exists():
         green(f".env exists")
         # The Slack tokens live in .env.secrets beside it.

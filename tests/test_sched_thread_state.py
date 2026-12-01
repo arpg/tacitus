@@ -124,6 +124,8 @@ def test_the_cli_reads_a_thread_file(tmp_path):
     f.write_text(json.dumps({"messages": _conv((ME, "2026-10-21T22:32:00Z", OFFER), (THEM, "2026-10-22T22:53:00Z", ACCEPT))}))
     r = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "sched_thread_state.py"), "analyze",
                         "--thread-file", str(f), "--user", ME, "--tz", "America/Denver"],
-                       capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home())})
+                       capture_output=True, text=True,
+                       # an EA tree of its own: without one the CLI reads the live ~/.ea
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "EA_DIR": str(tmp_path / "ea")})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["state"] == "accepted"
