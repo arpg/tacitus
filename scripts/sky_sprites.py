@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Draws the sky scene's sprite sheet, botcore/botcore/chat/webui/sky.svg
-(docs/webchat.md, The sky).
+"""Draws the sky scene's sprite sheets (docs/webchat.md, The sky):
+botcore/botcore/chat/webui/sky.svg (the bodies, the sky, the weather over
+any land) and scenery/<id>.svg, one file for each scenery's land, which
+the app loads only while it is the one shown.
 
 The scene behind the top of Home is pixel art in four kinds of layer, each
 one symbol of whole cells (2 CSS px a cell):
@@ -10,14 +12,15 @@ one symbol of whole cells (2 CSS px a cell):
   the first star, birds, clouds in three covers, rain, drizzle, sleet,
   snow, a bolt;
 - the land (LW by LH cells, its top row just under the greeting): for each
-  scenery (mountain, city, desert, coast) its layers back to front, fog,
-  and the low clouds that drift over any land;
+  scenery (mountain, city, desert, coast) its layers back to front, in a
+  file of its own named for it, with its name as the file's title; and in
+  sky.svg, fog and the low clouds that drift over any land;
 - what falls low (LW by LH + FALL cells, a period above the land too): it
   repeats every FALL rows, so the app moves it down a period and wraps.
 
 A layer has two colours: `#` is its fill, `+` its second colour
-(currentColor), painted after the fill; sky.css gives both by the layer's role (the end of its id:
-far, cap, sea, mid, tree-far, near, tree, house, door, window, smoke) and
+(currentColor), painted after the fill; sky.css gives both by the layer's role (a scenery's symbol
+ids: far, cap, sea, mid, tree-far, near, tree, house, door, window, smoke) and
 by the hour and the weather. `s` is a faint shade over the fill (the
 moon's seas). preprocessor/sky.py names the layers a sky draws; the app
 only stacks them.
@@ -29,8 +32,8 @@ stands on the land (a house, a crane, a lighthouse) stays right of column
 300, which is right of the vote buttons on a phone (the canvas's middle
 column is under the middle of the page).
 
-    python3 scripts/sky_sprites.py           write sky.svg
-    python3 scripts/sky_sprites.py --check   exit 1 when sky.svg is not what this draws
+    python3 scripts/sky_sprites.py           write sky.svg and scenery/
+    python3 scripts/sky_sprites.py --check   exit 1 when they are not what this draws
 """
 from __future__ import annotations
 
@@ -44,6 +47,7 @@ LW, LH = 640, 40        # the land
 FALL = 16               # what falls low repeats every FALL rows
 SCENERIES = ("mountain", "city", "desert", "coast")
 OUT = Path(__file__).resolve().parents[1] / "botcore" / "botcore" / "chat" / "webui" / "sky.svg"
+SCENERY_DIR = OUT.with_name("scenery")
 TONES = {"#": "", "+": ' fill="currentColor"', "s": ' fill="#000" fill-opacity=".08"'}
 
 Cells = dict  # (x, y) -> tone
@@ -573,8 +577,11 @@ LAYERS = {"mountain": ("far", "cap", "mid", "tree-far", "near", "tree", "house",
           "coast": ("far", "sea", "mid", "house", "door", "window", "near", "tree")}
 
 
+NAMES = {"mountain": "Mountains", "city": "City", "desert": "Desert", "coast": "Coast"}
+
+
 def sheet() -> dict[str, tuple[Cells, str]]:
-    """Every symbol: (cells, viewBox)."""
+    """Every symbol of sky.svg: (cells, viewBox)."""
     s: dict[str, tuple[Cells, str]] = {"sun": (sun(), f"0 0 {BW} {BW}")}
     for p in range(8):
         s[f"moon-{p}"] = (moon(8, 8, 5.2, p), f"0 0 {BW} {BW}")
@@ -582,15 +589,16 @@ def sheet() -> dict[str, tuple[Cells, str]]:
         s[name] = (cells, f"0 0 {SW} {SH}")
     for name, cells in low_layers().items():
         s[name] = (cells, f"0 -{FALL} {LW} {LH + FALL}" if name.endswith("-low") else f"0 0 {LW} {LH}")
-    for scenery, fn in SCENE.items():
-        layers = fn()
-        for role in LAYERS[scenery]:
-            s[f"{scenery}-{role}"] = (layers[role], f"0 0 {LW} {LH}")
     return s
 
 
-ORDER = ["sun"] + [f"moon-{p}" for p in range(8)] + list(sky_layers()) + list(low_layers()) + \
-    [f"{scenery}-{role}" for scenery in SCENERIES for role in LAYERS[scenery]]
+def land_sheet(scenery: str) -> dict[str, tuple[Cells, str]]:
+    """Every symbol of a scenery's file, its layers back to front."""
+    layers = SCENE[scenery]()
+    return {role: (layers[role], f"0 0 {LW} {LH}") for role in LAYERS[scenery]}
+
+
+ORDER = ["sun"] + [f"moon-{p}" for p in range(8)] + list(sky_layers()) + list(low_layers())
 
 
 def rects(cells) -> list[tuple[int, int, int, int]]:
@@ -624,14 +632,10 @@ def path(cells) -> str:
     return "".join(f"M{x} {y}h{w}v{h}h-{w}z" for x, y, w, h in rects(cells))
 
 
-def svg() -> str:
-    s = sheet()
-    lines = ['<svg xmlns="http://www.w3.org/2000/svg">',
-             "<!-- The sky scene's sprites, drawn by scripts/sky_sprites.py (edit the drawings there). Each symbol "
-             "is one layer of whole cells: an unset fill takes the layer's colour, currentColor its second "
-             "(sky.css). -->"]
-    for name in ORDER:
-        cells, box = s[name]
+def symbols(sheet_: dict[str, tuple[Cells, str]], order) -> list[str]:
+    out = []
+    for name in order:
+        cells, box = sheet_[name]
         # the second colour and the shade lie over the fill: the fill takes every cell (fewer, longer runs)
         # or only its own (fewer cells), whichever writes shorter
         under = [c for c, t in cells.items() if t == "#"]
@@ -640,20 +644,47 @@ def svg() -> str:
             path(under + over["s"])
         drawn = [f'<path d="{fill}"/>'] if fill else []
         drawn += [f'<path{TONES[t]} d="{path(over[t])}"/>' for t in "+s" if over[t]]
-        lines.append(f'<symbol id="{name}" viewBox="{box}" shape-rendering="crispEdges">' + "".join(drawn) + "</symbol>")
+        out.append(f'<symbol id="{name}" viewBox="{box}" shape-rendering="crispEdges">' + "".join(drawn) + "</symbol>")
+    return out
+
+
+def svg() -> str:
+    """sky.svg: the bodies, the sky and the weather over any land."""
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg">',
+             "<!-- The sky scene's sprites, drawn by scripts/sky_sprites.py (edit the drawings there). Each symbol "
+             "is one layer of whole cells: an unset fill takes the layer's colour, currentColor its second "
+             "(sky.css). Each scenery's land is a file of its own in scenery/. -->"]
+    lines += symbols(sheet(), ORDER)
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
 
+def scenery_svg(scenery: str) -> str:
+    """scenery/<id>.svg: one scenery's land, its name as its title (the
+    Settings page shows it), its layers back to front by role."""
+    lines = ['<svg xmlns="http://www.w3.org/2000/svg">', f"<title>{NAMES[scenery]}</title>",
+             f"<!-- The {NAMES[scenery].lower()} scenery's land, drawn by scripts/sky_sprites.py. The app loads "
+             "this file only while it is the scenery shown. -->"]
+    lines += symbols(land_sheet(scenery), LAYERS[scenery])
+    lines.append("</svg>")
+    return "\n".join(lines) + "\n"
+
+
+def files() -> dict[Path, str]:
+    return {OUT: svg(), **{SCENERY_DIR / f"{s}.svg": scenery_svg(s) for s in SCENERIES}}
+
+
 def main(argv: list[str]) -> int:
-    text = svg()
+    drawn = files()
     if "--check" in argv:
-        same = OUT.is_file() and OUT.read_text(encoding="utf-8") == text
-        print("sky.svg is what scripts/sky_sprites.py draws" if same else
-              "sky.svg differs: run python3 scripts/sky_sprites.py")
+        same = all(p.is_file() and p.read_text(encoding="utf-8") == t for p, t in drawn.items())
+        print("sky.svg and scenery/ are what scripts/sky_sprites.py draws" if same else
+              "sky.svg or scenery/ differs: run python3 scripts/sky_sprites.py")
         return 0 if same else 1
-    OUT.write_text(text, encoding="utf-8")
-    print(f"wrote {OUT} ({len(text)} bytes, {len(ORDER)} sprites)")
+    SCENERY_DIR.mkdir(exist_ok=True)
+    for p, t in drawn.items():
+        p.write_text(t, encoding="utf-8")
+        print(f"wrote {p} ({len(t)} bytes)")
     return 0
 
 

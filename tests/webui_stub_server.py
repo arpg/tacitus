@@ -289,7 +289,9 @@ ROOM_COLORS = (
 BASE = "/chat"
 # The sky's settings as a bot with Home and no place saved answers them (sky.page).
 SKY = {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
-       "matched": "Matched to your place: city.", "place": None,
+       "matched": "Matched to your place: City.", "place": None,
+       "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
+                     {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}],
        "note": "Until you save your place, the sky is the one near Denver, with no weather."}
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -1670,7 +1672,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif (v is True or v is False) == (k == "still") and v in ok.get(k, ()):
                     s.sky[k] = v
                     if k == "scenery":  # the matched land shows only with Match my place
-                        s.sky["matched"] = "Matched to your place: city." if v == "match" else ""
+                        s.sky["matched"] = "Matched to your place: City." if v == "match" else ""
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
@@ -1867,7 +1869,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, name: str) -> None:
         path = (WEBUI / name).resolve()
-        if path.parent != WEBUI or not path.is_file():
+        if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
             return self._json(404, {"error": "not found"})
         data = self.stub.files_served.get(path.name, None)
         self._send(200, path.read_bytes() if data is None else data,

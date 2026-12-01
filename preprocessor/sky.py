@@ -19,8 +19,9 @@ this CLI; only an owner process writes it):
   temp    "F" or "C", and wind "mph" or "kmh": by default from the country
           of the home time zone (tzdata's zone.tab), F and mph in the US
   scenery "match" (the default: the land that matches where he is, from a
-          table shipped with Tacitus, scenery_for), or the one he picks,
-          "mountain", "city", "desert" or "coast", wherever he is
+          table shipped with Tacitus, scenery_for), or the one he picks
+          (a file in webui/scenery/: "mountain", "city", "desert",
+          "coast"), wherever he is
   still   true stops the scene's slow drift of clouds and snow
   place   the home place: {"name", "lat", "lon", "tz"}
   trip    the place "Where am I?" beside the day set on a trip: {"lat", "lon",
@@ -65,7 +66,7 @@ CLI (run as the owner; nothing here reaches the network):
     sky.py place --name NAME --lat LAT --lon LON [--tz ZONE]
     sky.py place --clear
     sky.py units [--temp F|C] [--wind mph|kmh]
-    sky.py scenery match|mountain|city|desert|coast
+    sky.py scenery match|<a scenery's id>
     sky.py still on|off
     sky.py tile                         the scene Home draws now, as JSON
 """
@@ -100,11 +101,12 @@ log = logging.getLogger("chat.web.sky")
 
 MODES = ("off", "sky", "weather")
 DEFAULT_MODE = "sky"
-SCENERIES = ("mountain", "city", "desert", "coast")
+# The sceneries are the files in webui/scenery/ (scripts/sky_sprites.py): each one's land, its name
+# its file's title, its layers its symbols back to front. The app loads a file only while it is the
+# scenery shown, so a scenery added costs room on disk and nothing on Home.
+SCENERY_DIR = Path(__file__).resolve().parents[1] / "botcore" / "botcore" / "chat" / "webui" / "scenery"
+GENERIC = ("mountain", "city", "desert", "coast")  # listed first, in this order; any other file after them
 DEFAULT_SCENERY = "mountain"  # the land when nothing else is known
-# The Scenery setting: "match" (the default) takes the land from where he is (scenery_for), or one he picks.
-CHOICES = ("match",) + SCENERIES
-SCENERY_WORDS = {"mountain": "mountains", "city": "city", "desert": "desert", "coast": "coast"}
 # Match my place (scenery_for), from preprocessor/sky_places.bin (scripts/sky_places.py): a place within
 # home.sky.city_km of the centre of a city of a million people is a city (the distance grows with the
 # city, 0.7 to 1.6 times as far; the table holds the cities of at least 250,000 people); else within
@@ -113,11 +115,6 @@ PLACES_FILE = Path(__file__).with_name("sky_places.bin")
 CITY_KM = 25
 COAST_KM = 15
 LAND_STEP, DRY_STEP = 0.25, 0.5
-# Each scenery's land layers in webui/sky.svg, back to front (scripts/sky_sprites.py, LAYERS).
-LAND = {"mountain": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
-        "city": ("far", "cap", "mid", "window", "house", "door", "near", "tree"),
-        "desert": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
-        "coast": ("far", "sea", "mid", "house", "door", "window", "near", "tree")}
 # The sky's bands around sunrise and sunset, in minutes: dawn from DAWN_BEFORE
 # before sunrise to DAWN_AFTER after it; golden light GOLDEN before sunset;
 # dusk until DUSK after it. Night is the rest of the dark, day the rest of the light.
@@ -556,7 +553,7 @@ def settings(raw: dict | None, home_zone: str = "") -> dict:
     out = {"sky": raw.get("sky") if raw.get("sky") in MODES else DEFAULT_MODE,
            "temp": raw.get("temp") if raw.get("temp") in TEMPS else units["temp"],
            "wind": raw.get("wind") if raw.get("wind") in WINDS else units["wind"],
-           "scenery": raw.get("scenery") if raw.get("scenery") in CHOICES else "match",
+           "scenery": raw.get("scenery") if raw.get("scenery") in choices() else "match",
            "still": raw.get("still") is True,
            "place": None, "trip": None}
     for key in ("place", "trip"):
@@ -613,7 +610,7 @@ def save(body: Any) -> dict:
             changes[k] = v
         elif k == "wind" and v in WINDS:
             changes[k] = v
-        elif k == "scenery" and v in CHOICES:
+        elif k == "scenery" and v in choices():
             changes[k] = v
         elif k == "still" and isinstance(v, bool):
             changes[k] = v
@@ -626,7 +623,7 @@ def save(body: Any) -> dict:
         elif k in ("sky", "temp", "wind", "scenery", "still"):
             raise ValueError({"sky": "The sky is Off, Sun and moon, or Weather too.",
                               "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h.",
-                              "scenery": "The scenery is Match my place, Mountains, City, Desert or Coast.",
+                              "scenery": "Choose Match my place or one of the sceneries listed.",
                               "still": "Still scenery is on or off."}[k])
         else:
             raise ValueError(f"The sky has no setting named {str(k)[:40]!r}.")
@@ -779,6 +776,34 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     return {**got, "tz": here_zone(src, home)} if got else None
 
 
+# ── the sceneries present ────────────────────────────────────────────
+
+@functools.lru_cache(maxsize=1)
+def sceneries() -> dict[str, dict]:
+    """{id: {"name", "roles"}} for each scenery file present: GENERIC
+    first, then the rest by id. A file without a title or a layer is no
+    scenery."""
+    found = {}
+    for f in sorted(SCENERY_DIR.glob("*.svg")):
+        if not re.fullmatch(r"[a-z0-9-]{1,40}", f.stem):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        name = re.search(r"<title>([^<]{1,40})</title>", text)
+        roles = re.findall(r'<symbol id="([a-z][a-z-]{0,20})"', text)
+        if name and roles:
+            found[f.stem] = {"name": name.group(1), "roles": tuple(roles)}
+    return {k: found[k] for k in sorted(found, key=lambda k: (GENERIC.index(k) if k in GENERIC else len(GENERIC), k))}
+
+
+def choices() -> tuple[str, ...]:
+    """The Scenery setting's values: "match" (the default: the land that
+    matches where he is, scenery_for) and each scenery present."""
+    return ("match",) + tuple(sceneries())
+
+
 # ── the scenery that matches a place ─────────────────────────────────
 
 @functools.lru_cache(maxsize=1)
@@ -896,10 +921,11 @@ def body(now: float, lat: float, lon: float, zone: ZoneInfo, mo: dict, shape: in
 
 
 def scene(scenery: str, hour: str, cover: str, fall: str, sprite: str, morning_birds: bool) -> dict:
-    """The layers of sky.svg one sky draws, back to front, by where they sit:
-    `sky` from the top of the header, `land` under the greeting, `drift`
-    (the low clouds, which drift) and `low` (what falls over the land,
-    which falls slowly when it is snow)."""
+    """The layers one sky draws, back to front, as the app's hrefs (sky.svg's
+    and the scenery file's), by where they sit: `sky` from the top of the
+    header, `land` under the greeting, `drift` (the low clouds, which drift)
+    and `low` (what falls over the land, which falls slowly when it is
+    snow); `body` the sun's or the moon's."""
     clear = cover in ("sky", "clear", "few", "part")  # "sky": no weather, the clear sky
     sky: list[str] = []
     if hour == "night" and clear:
@@ -911,14 +937,15 @@ def scene(scenery: str, hour: str, cover: str, fall: str, sprite: str, morning_b
     sky += {"few": ["clouds-few"], "part": ["clouds-few", "clouds-part"]}.get(cover, [] if clear else ["clouds-deck"])
     sky += {"drizzle": ["drizzle"], "rain": ["rain"], "rain-heavy": ["rain"], "sleet": ["sleet"], "snow": ["snow"],
             "snow-heavy": ["snow"], "storm": ["rain", "bolt"]}.get(fall, [])
-    land = [f"{scenery}-{r}" for r in LAND[scenery]
+    roles = (sceneries().get(scenery) or sceneries().get(DEFAULT_SCENERY) or {"roles": ()})["roles"]
+    land = [f"scenery/{scenery}.svg#{r}" for r in roles
             if r != "smoke" or hour in ("dusk", "night") or fall in ("snow", "snow-heavy", "sleet")]
     if cover == "fog":
-        land.insert(2, "fog")
+        land.insert(2, "sky.svg#fog")
     low = {"drizzle": "drizzle-low", "rain": "rain-low", "rain-heavy": "rain-low", "storm": "rain-low",
            "sleet": "sleet-low", "snow": "snow-low", "snow-heavy": "snow-low"}.get(fall)
-    return {"body": sprite if clear else "", "sky": sky, "land": land,
-            "drift": [] if clear or cover == "fog" else ["low-clouds"], "low": [low] if low else []}
+    return {"body": f"sky.svg#{sprite}" if clear and sprite else "", "sky": [f"sky.svg#{i}" for i in sky], "land": land,
+            "drift": [] if clear or cover == "fog" else ["sky.svg#low-clouds"], "low": [f"sky.svg#{low}"] if low else []}
 
 
 def _weather(st: dict, pl: dict, now: float) -> dict | None:
@@ -1014,7 +1041,8 @@ def tile(src, md: dict | None) -> dict | None:
     # birds on two mornings in three, the same all morning
     birds = datetime.fromtimestamp(src.now, zone).timetuple().tm_yday % 3 != 0
     # his choice, else the land that matches where he is now (a trip's place has its own)
-    scenery = st.get("scenery") if st.get("scenery") in SCENERIES else scenery_for(pl["lat"], pl["lon"])
+    scenery = st.get("scenery") if st.get("scenery") in sceneries() else scenery_for(pl["lat"], pl["lon"])
+    scenery = scenery if scenery in sceneries() else DEFAULT_SCENERY
     drawn = scene(scenery, hour, cover, fall, sprite, birds)
     return {"label": pl["label"], "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None,
             "say": say, "ask": ask, "scenery": scenery, "band": hour, "cover": cover, "fall": fall,
@@ -1067,10 +1095,10 @@ def page(st: dict) -> dict:
         f"Until you save your place, the sky is the one near {city(home)}, with no weather." if home in zones()
         else "Save your place to see the sky.")
     spot = st.get("place") or ({"lat": zones()[home][0], "lon": zones()[home][1]} if home in zones() else None)
-    matched = f"Matched to your place: {SCENERY_WORDS[scenery_for(spot['lat'], spot['lon'])]}." \
-        if st["scenery"] == "match" and spot else ""
+    got = sceneries().get(scenery_for(spot["lat"], spot["lon"])) if st["scenery"] == "match" and spot else None
+    matched = f"Matched to your place: {got['name']}." if got else ""
     return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"], "scenery": st["scenery"], "still": st["still"],
-            "matched": matched,
+            "matched": matched, "sceneries": [{"id": k, "name": v["name"]} for k, v in sceneries().items()],
             "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
 
 
@@ -1125,7 +1153,7 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--temp", choices=TEMPS)
     u.add_argument("--wind", choices=WINDS)
     sc = sub.add_parser("scenery", help="the land under the sky")
-    sc.add_argument("value", choices=CHOICES)
+    sc.add_argument("value", choices=choices())
     sl = sub.add_parser("still", help="on stops the slow drift of clouds and snow")
     sl.add_argument("value", choices=("on", "off"))
     sub.add_parser("tile", help="the scene Home draws now (no network)")

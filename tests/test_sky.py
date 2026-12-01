@@ -233,43 +233,45 @@ def test_at_night_the_moon_shows_while_it_is_up_and_not_after_it_sets():
 
 
 def test_every_weather_code_hour_and_scenery_draws_layers_the_sheet_has():
-    have = set(S.ORDER)
+    have = {f"sky.svg#{i}" for i in S.ORDER} | {f"scenery/{k}.svg#{r}" for k, v in S.LAYERS.items() for r in v}
     for code, (cover, fall, word) in K.WMO.items():
         plain(word)
         for hour in ("dawn", "day", "golden", "dusk", "night"):
-            for scenery in K.SCENERIES:
+            for scenery in K.sceneries():
                 got = K.scene(scenery, hour, cover, fall, "moon-3", True)
                 ids = got["sky"] + got["land"] + got["drift"] + got["low"] + ([got["body"]] if got["body"] else [])
                 assert set(ids) <= have, (code, hour, scenery, set(ids) - have)
-                assert ("bolt" in got["sky"]) == (fall == "storm"), code
+                assert ("sky.svg#bolt" in got["sky"]) == (fall == "storm"), code
                 assert bool(got["low"]) == bool(fall), code  # what falls falls over the land too
                 if cover in ("clear", "few", "part"):
-                    assert got["body"] == "moon-3" and not got["drift"], code
+                    assert got["body"] == "sky.svg#moon-3" and not got["drift"], code
                 else:
-                    assert got["body"] == "" and "clouds-deck" in got["sky"], code  # a gray sky hides the body
-                assert got["land"][0] == f"{scenery}-far"
+                    assert got["body"] == "" and "sky.svg#clouds-deck" in got["sky"], code  # a gray sky hides the body
+                assert got["land"][0] == f"scenery/{scenery}.svg#far"
 
 
 def test_a_few_skies_compose_as_drawn():
+    roles = {k: v["roles"] for k, v in K.sceneries().items()}
+    sky = lambda *ids: [f"sky.svg#{i}" for i in ids]  # noqa: E731
     clear_night = K.scene("mountain", "night", "clear", "", "moon-3", True)
-    assert clear_night == {"body": "moon-3", "sky": ["stars"], "drift": [], "low": [],
-                           "land": [f"mountain-{r}" for r in K.LAND["mountain"]]}  # the chimney smokes at night
+    assert clear_night == {"body": "sky.svg#moon-3", "sky": sky("stars"), "drift": [], "low": [],
+                           "land": [f"scenery/mountain.svg#{r}" for r in roles["mountain"]]}  # the chimney smokes at night
     assert K.scene("mountain", "day", "sky", "", "sun", True)["sky"] == []  # sun and moon only: a clear sky
-    assert K.scene("mountain", "day", "sky", "", "sun", True)["land"][-1] == "mountain-window"  # no smoke by day
-    assert K.scene("city", "dusk", "few", "", "", True)["sky"] == ["star-first", "clouds-few"]
-    assert K.scene("desert", "dawn", "clear", "", "sun", True)["sky"] == ["birds"]
+    assert K.scene("mountain", "day", "sky", "", "sun", True)["land"][-1] == "scenery/mountain.svg#window"  # no smoke by day
+    assert K.scene("city", "dusk", "few", "", "", True)["sky"] == sky("star-first", "clouds-few")
+    assert K.scene("desert", "dawn", "clear", "", "sun", True)["sky"] == sky("birds")
     assert K.scene("desert", "dawn", "clear", "", "sun", False)["sky"] == []  # not every morning
-    assert K.scene("coast", "day", "part", "", "sun", True)["sky"] == ["clouds-few", "clouds-part"]
+    assert K.scene("coast", "day", "part", "", "sun", True)["sky"] == sky("clouds-few", "clouds-part")
     fog = K.scene("mountain", "dawn", "fog", "", "sun", True)
-    assert fog["land"][2] == "fog" and fog["body"] == "" and fog["drift"] == []
+    assert fog["land"][2] == "sky.svg#fog" and fog["body"] == "" and fog["drift"] == []
     rain_night = K.scene("coast", "night", "wet", "rain", "moon-3", True)
-    assert rain_night == {"body": "", "sky": ["clouds-deck", "rain"], "drift": ["low-clouds"], "low": ["rain-low"],
-                          "land": [f"coast-{r}" for r in K.LAND["coast"]]}
+    assert rain_night == {"body": "", "sky": sky("clouds-deck", "rain"), "drift": sky("low-clouds"), "low": sky("rain-low"),
+                          "land": [f"scenery/coast.svg#{r}" for r in roles["coast"]]}
     snow = K.scene("city", "day", "dark", "snow-heavy", "sun", True)
-    assert snow["sky"] == ["clouds-deck", "snow"] and snow["low"] == ["snow-low"]
-    assert K.scene("desert", "day", "wet", "snow", "", True)["land"][-1] == "desert-smoke"  # a fire on a snowy day
-    assert K.scene("mountain", "day", "dark", "storm", "", True)["sky"] == ["clouds-deck", "rain", "bolt"]
-    assert K.scene("mountain", "night", "wet", "sleet", "", True)["low"] == ["sleet-low"]
+    assert snow["sky"] == sky("clouds-deck", "snow") and snow["low"] == sky("snow-low")
+    assert K.scene("desert", "day", "wet", "snow", "", True)["land"][-1] == "scenery/desert.svg#smoke"  # a fire on a snowy day
+    assert K.scene("mountain", "day", "dark", "storm", "", True)["sky"] == sky("clouds-deck", "rain", "bolt")
+    assert K.scene("mountain", "night", "wet", "sleet", "", True)["low"] == sky("sleet-low")
 
 
 # ── Match my place: the scenery from where he is, offline ────────────
@@ -344,7 +346,7 @@ def test_match_my_place_follows_where_he_is_and_his_choice_wins(table_defaults):
     trip = {"lat": 23.0, "lon": 12.0, "tz": "Africa/Tripoli", "at": NOON - 3600}
     md = {"kind": "travel", "until": "", "why": "time zone"}
     away = tile(NOON, state("sky", trip=trip), md, device_zone="Africa/Tripoli")
-    assert away["scenery"] == "desert" and away["land"][0] == "desert-far"  # a trip's place has its own
+    assert away["scenery"] == "desert" and away["land"][0] == "scenery/desert.svg#far"  # a trip's place has its own
     chosen = state("sky", place=city)
     chosen.update(scenery="coast")
     assert tile(NOON, chosen)["scenery"] == "coast"  # his choice is never changed by code
@@ -362,24 +364,24 @@ def test_the_scene_names_the_scenery_and_the_still_setting():
     st = state("sky")
     st.update(scenery="coast", still=True)
     got = tile(winter(12), st)
-    assert (got["scenery"], got["still"], got["band"], got["cover"], got["body"]) == ("coast", True, "day", "sky", "sun")
-    assert got["land"] == [f"coast-{r}" for r in K.LAND["coast"]]
+    assert (got["scenery"], got["still"], got["band"], got["cover"], got["body"]) == ("coast", True, "day", "sky", "sky.svg#sun")
+    assert got["land"] == [f"scenery/coast.svg#{r}" for r in K.sceneries()["coast"]["roles"]]
     st.update(scenery="volcano")  # a value from an older or a hand-made file: the default
     assert tile(winter(12), st)["scenery"] == "mountain"
     rain_night = tile(winter(21), state(w=weather(winter(21), 63, 6.0, rows=[(63, 6)] * 8)))
     assert (rain_night["band"], rain_night["cover"], rain_night["fall"], rain_night["body"]) == ("night", "wet", "rain", "")
     assert (rain_night["x"], rain_night["h"]) == (0.0, 0.0)
     snow_dawn = tile(winter(7, 30), state(w=weather(winter(7, 30), 73, -4.0, rows=[(73, -4)] * 6)))
-    assert snow_dawn["band"] == "dawn" and snow_dawn["low"] == ["snow-low"] and snow_dawn["still"] is False
+    assert snow_dawn["band"] == "dawn" and snow_dawn["low"] == ["sky.svg#snow-low"] and snow_dawn["still"] is False
 
 
 def test_south_of_the_equator_the_moon_is_lit_on_the_other_side():
     south = {"name": "Far South", "lat": -33.9, "lon": 151.2, "tz": "Australia/Sydney"}
     north = tile(EVENING, state("sky"))
-    assert north["body"] == "moon-1"  # growing: lit on the right, as the northern sky shows it
+    assert north["body"] == "sky.svg#moon-1"  # growing: lit on the right, as the northern sky shows it
     at_night_south = utc("2024-01-15T11:00")  # 10 pm in the south, the same moon
     got = K.tile(src_at(at_night_south, state("sky", place=south)), {"kind": "normal"})
-    assert got["body"] == "moon-7" and got["band"] == "night"  # the same moon, lit on the left
+    assert got["body"] == "sky.svg#moon-7" and got["band"] == "night"  # the same moon, lit on the left
 
 
 # ── what leaves the machine ──────────────────────────────────────────
@@ -480,14 +482,14 @@ def test_the_weather_shows_while_fresh_with_its_time_once_old_and_then_only_the_
     old = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=K.SHOW_AGE_S + 60)))
     assert old["temp"] == "54°" and old["at"] == "12:09 pm" and "at 12:09 pm" in old["say"]
     gone = tile(NOON, state(w=weather(NOON, 0, 12.0, rows=rows, age=K.STALE_S + 60)))
-    assert gone["temp"] == "" and gone["read_at"] is None and gone["cover"] == "sky" and gone["body"] == "sun"
+    assert gone["temp"] == "" and gone["read_at"] is None and gone["cover"] == "sky" and gone["body"] == "sky.svg#sun"
     assert gone["line"].startswith("Sunset at ")
 
 
 def test_weather_kept_for_another_place_is_not_shown_there():
     elsewhere = {"name": "Elsewhere", "lat": 38.7, "lon": -9.1, "tz": "Europe/Lisbon"}
     got = tile(NOON, state(w=weather(NOON, 63, 7.0, place=elsewhere)))
-    assert got["temp"] == "" and got["fall"] == "" and "rain" not in got["sky"]
+    assert got["temp"] == "" and got["fall"] == "" and "sky.svg#rain" not in got["sky"]
 
 
 # ── no request from a resident process ───────────────────────────────
@@ -540,7 +542,7 @@ def test_the_tick_reads_the_sky_and_the_new_weather_tells_the_apps(monkeypatch, 
     assert st["weather"] == {}  # this read had none yet; the next read has it
     src.sky = K.read(src)
     drawn = H.build(src)["sky"]
-    assert (drawn["cover"], drawn["fall"], drawn["sky"], drawn["low"]) == ("wet", "rain", ["clouds-deck", "rain"], ["rain-low"])
+    assert (drawn["cover"], drawn["fall"], drawn["sky"], drawn["low"]) == ("wet", "rain", ["sky.svg#clouds-deck", "sky.svg#rain"], ["sky.svg#rain-low"])
 
 
 # ── where he is ──────────────────────────────────────────────────────
@@ -557,7 +559,7 @@ def test_in_another_time_zone_the_sky_is_near_its_city_with_no_weather_and_a_whe
     md = {"kind": "travel", "until": "", "why": "time zone"}
     got = tile(NOON, state(w=weather(NOON, 63, 7.0)), md, device_zone="Europe/Lisbon")
     assert got["label"] == "near Lisbon" and got["ask"] == "Where am I?" and got["temp"] == ""
-    assert got["band"] == "dusk" and got["body"] == "moon-2"  # evening there: the sun has set, a half moon is up
+    assert got["band"] == "dusk" and got["body"] == "sky.svg#moon-2"  # evening there: the sun has set, a half moon is up
     assert "Where am I?" in got["say"]
     by_mode = tile(NOON, state("sky"), {"kind": "travel", "until": "", "why": "travel mode"},
                    travel={"enabled": True, "timezone": "Asia/Tokyo", "until": "2026-03-30"})
@@ -656,7 +658,7 @@ def test_one_short_line_for_the_rest_of_the_day_or_the_night(now, code, t, rows,
 def test_the_sentence_names_the_sky_the_moon_the_temperature_and_the_place():
     night = tile(EVENING, state(w=weather(EVENING, 0, -3.0, rows=[(0, -4)])))
     assert night["say"] == "Clear, growing crescent moon, 27 degrees, clear tonight, 25°, in Pine Hollow."
-    assert (night["body"], night["band"], night["sky"]) == ("moon-1", "night", ["stars"])
+    assert (night["body"], night["band"], night["sky"]) == ("sky.svg#moon-1", "night", ["sky.svg#stars"])
     rain = tile(NOON, state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)])))
     assert rain["say"] == "Rain, 45 degrees, rain until 3 pm, in Pine Hollow." and rain["body"] == ""
     sky_only = tile(EVENING, state("sky"))
@@ -714,13 +716,14 @@ def test_the_settings_page_checks_and_saves_sky_json(private):
     fe = FakeFE()
     page = K.SkySettings(fe)
     assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "place": None,
-                          "matched": "Matched to your place: city.",  # the home zone's city, until he saves a place
+                          "matched": "Matched to your place: City.",  # the home zone's city, until he saves a place
+                          "sceneries": [{"id": k, "name": v["name"]} for k, v in K.sceneries().items()],
                           "note": "Until you save your place, the sky is the one near Denver, with no weather."}
     out = page.save({"sky": "weather", "temp": "C"})
     assert out["sky"] == "weather" and out["temp"] == "C" and out["saved"] and fe.home.changes == 1
     out = page.save({"place": {"name": " Pine\nHollow <b> ", "lat": "40.01494", "lon": -105.27049}})
     assert out["place"] == {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27} and out["note"] == ""
-    assert out["matched"] == "Matched to your place: mountains."
+    assert out["matched"] == "Matched to your place: Mountains."
     raw = json.loads((private / K.STATE_FILE).read_text())
     assert raw == {"sky": "weather", "temp": "C", "place": {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27,
                                                             "tz": "America/Denver"}}  # no scenery: Mountains, the default
@@ -837,7 +840,7 @@ def test_the_cli_sets_the_mode_the_place_the_units_and_the_scenery_and_shows_the
     capsys.readouterr()
     assert K.main(["tile"]) == 0
     got = json.loads(capsys.readouterr().out)
-    assert got["scenery"] == "desert" and got["still"] is True and got["land"][0] == "desert-far"
+    assert got["scenery"] == "desert" and got["still"] is True and got["land"][0] == "scenery/desert.svg#far"
     assert K.main(["place", "--lat", "100", "--lon", "1"]) == 1
     assert "Latitude runs" in capsys.readouterr().err
     with pytest.raises(SystemExit):
@@ -849,29 +852,61 @@ def test_the_cli_sets_the_mode_the_place_the_units_and_the_scenery_and_shows_the
 SVG = REPO / "botcore" / "botcore" / "chat" / "webui" / "sky.svg"
 
 
-def test_sky_svg_is_what_the_script_draws():
-    assert SVG.read_text(encoding="utf-8") == S.svg(), "run python3 scripts/sky_sprites.py"
+def test_sky_svg_and_the_scenery_files_are_what_the_script_draws():
+    for path, text in S.files().items():
+        assert path.read_text(encoding="utf-8") == text, f"run python3 scripts/sky_sprites.py ({path.name})"
+    assert sorted(p.name for p in S.SCENERY_DIR.glob("*.svg")) == sorted(f"{k}.svg" for k in S.SCENERIES)
 
 
 def test_each_sprite_is_whole_cells_inside_its_box_and_named_once():
-    text = SVG.read_text(encoding="utf-8")
-    found = re.findall(r'<symbol id="([a-z0-9-]+)" viewBox="(-?\d+) (-?\d+) (\d+) (\d+)" shape-rendering="crispEdges">(.*?)</symbol>',
-                       text)
-    assert [f[0] for f in found] == S.ORDER and len(set(S.ORDER)) == len(S.ORDER)
+    for path, order in [(SVG, S.ORDER)] + [(S.SCENERY_DIR / f"{k}.svg", list(v)) for k, v in S.LAYERS.items()]:
+        text = path.read_text(encoding="utf-8")
+        found = re.findall(r'<symbol id="([a-z0-9-]+)" viewBox="(-?\d+) (-?\d+) (\d+) (\d+)" shape-rendering="crispEdges">(.*?)</symbol>',
+                           text)
+        assert [f[0] for f in found] == order and len(set(order)) == len(order), path.name
+        for name, x0, y0, w, h, body in found:
+            for d in re.findall(r' d="([^"]+)"', body):
+                assert re.fullmatch(r"(M\d+ -?\d+h\d+v\d+h-\d+z)+", d), (name, d[:80])
+                for x, y, rw, rh in re.findall(r"M(\d+) (-?\d+)h(\d+)v(\d+)h-\d+z", d):
+                    assert int(x0) <= int(x) and int(x) + int(rw) <= int(x0) + int(w), (name, x, rw)
+                    assert int(y0) <= int(y) and int(y) + int(rh) <= int(y0) + int(h), (name, y, rh)
+        assert "<script" not in text and "href" not in text and "style" not in text  # shapes only
     assert len([i for i in S.ORDER if re.fullmatch(r"moon-\d", i)]) == 8
-    for name, x0, y0, w, h, body in found:
-        for d in re.findall(r' d="([^"]+)"', body):
-            assert re.fullmatch(r"(M\d+ -?\d+h\d+v\d+h-\d+z)+", d), (name, d[:80])
-            for x, y, rw, rh in re.findall(r"M(\d+) (-?\d+)h(\d+)v(\d+)h-\d+z", d):
-                assert int(x0) <= int(x) and int(x) + int(rw) <= int(x0) + int(w), (name, x, rw)
-                assert int(y0) <= int(y) and int(y) + int(rh) <= int(y0) + int(h), (name, y, rh)
-    assert "<script" not in text and "href" not in text and "style" not in text  # shapes only
-    assert len(text) < 90_000  # the whole sheet, every scenery: the app fetches it once and keeps it
+    assert len(SVG.read_text(encoding="utf-8")) < 40_000  # every page reads it: the bodies, the sky, the weather
+    for k in S.LAYERS:
+        assert (S.SCENERY_DIR / f"{k}.svg").stat().st_size < 20_000  # one scenery's land, read only while it shows
 
 
 def test_the_server_names_each_scenerys_layers_as_the_sheet_draws_them():
-    assert K.SCENERIES == S.SCENERIES and {k: tuple(v) for k, v in K.LAND.items()} == S.LAYERS
-    assert K.DEFAULT_SCENERY == "mountain"
+    got = K.sceneries()
+    assert list(got) == ["mountain", "city", "desert", "coast"] and K.DEFAULT_SCENERY == "mountain"
+    assert {k: v["roles"] for k, v in got.items()} == S.LAYERS
+    assert {k: v["name"] for k, v in got.items()} == S.NAMES
+    assert K.choices() == ("match", "mountain", "city", "desert", "coast")
+
+
+def test_a_scenery_is_a_file_present_and_one_taken_away_falls_back(tmp_path, monkeypatch):
+    """The sceneries are the files present: one added is a choice with its
+    title as its name; one gone is no choice, and a setting naming it
+    matches the place again."""
+    import shutil
+    for k in ("mountain", "coast"):
+        shutil.copy(S.SCENERY_DIR / f"{k}.svg", tmp_path / f"{k}.svg")
+    (tmp_path / "harbour-town.svg").write_text('<svg><title>Harbour Town</title><symbol id="far"/><symbol id="near"/></svg>')
+    (tmp_path / "Bad Name.svg").write_text('<svg><title>No</title><symbol id="far"/></svg>')
+    (tmp_path / "untitled.svg").write_text('<svg><symbol id="far"/></svg>')
+    monkeypatch.setattr(K, "SCENERY_DIR", tmp_path)
+    K.sceneries.cache_clear()
+    try:
+        assert list(K.sceneries()) == ["mountain", "coast", "harbour-town"]
+        assert K.sceneries()["harbour-town"] == {"name": "Harbour Town", "roles": ("far", "near")}
+        assert K.settings({"scenery": "harbour-town"})["scenery"] == "harbour-town"
+        assert K.settings({"scenery": "desert"})["scenery"] == "match"  # its file is gone
+        st = state("sky")
+        st.update(scenery="harbour-town")
+        assert tile(NOON, st)["land"] == ["scenery/harbour-town.svg#far", "scenery/harbour-town.svg#near"]
+    finally:
+        K.sceneries.cache_clear()
 
 
 def test_the_land_stays_under_the_bodies_and_what_stands_on_it_right_of_the_vote_buttons():
@@ -879,10 +914,10 @@ def test_the_land_stays_under_the_bodies_and_what_stands_on_it_right_of_the_vote
     0 to 15 of the land); a house, a water tower, a boat or a lighthouse
     stands right of column 300, which is right of the vote buttons on a
     phone (the city's windows are on every block)."""
-    sheet = S.sheet()
     for scenery in S.SCENERIES:
+        sheet = S.land_sheet(scenery)
         for role in S.LAYERS[scenery]:
-            cells, _box = sheet[f"{scenery}-{role}"]
+            cells, _box = sheet[role]
             top = min(y for _x, y in cells)
             if role in ("far", "mid", "near", "sea", "tree-far", "tree"):
                 assert top >= 8, (scenery, role, top)

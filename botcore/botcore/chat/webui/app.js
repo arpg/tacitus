@@ -1395,7 +1395,7 @@ const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift:
 function skyScene(head, s) {
   head.classList.add('scene', `sc-${s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
   ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
-  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); [s[k]].flat().forEach((id) => art.append(svgEl('use', { href: `sky.svg#${id}` }))); return h('div', { class: `sc-${k}` }, art); };
+  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); [s[k]].flat().forEach((href) => art.append(svgEl('use', { href }))); return h('div', { class: `sc-${k}` }, art); };
   head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer)));
   head.append(h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: 'h-sky', role: s.ask ? null : 'img', 'aria-label': s.say,
     onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
@@ -4184,6 +4184,7 @@ async function saveHomeSettings(e) {
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
 function renderSky(d, boxes = true) {
   $('sky-rows').hidden = false;
+  if (d.sceneries) $('sky-sceneries').replaceChildren(...['match', ...d.sceneries].map((c) => h('label', {}, h('input', { type: 'radio', name: 'scenery', value: c.id || c }), ` ${c.name || 'Match my place'}`)));
   $('sky-rows').querySelectorAll('[name]').forEach((el) => { el.checked = el.type === 'checkbox' ? d[el.name] === true : d[el.name] === el.value; });
   if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
   $('sky-note').textContent = d.note || '';

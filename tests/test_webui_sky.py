@@ -84,7 +84,7 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
         land = page.locator(".sc-land use")
         expect(land).to_have_count(len(s["land"]))
         for i, layer in enumerate(s["land"]):
-            expect(land.nth(i)).to_have_attribute("href", f"sky.svg#{layer}")
+            expect(land.nth(i)).to_have_attribute("href", layer)
         expect(page.locator(".sc-body use")).to_have_count(1 if s["body"] else 0)
         expect(page.locator(".sc-sky use")).to_have_count(len(s["sky"]))
         expect(page.locator(".sky-words b")).to_have_text(s["temp"])
@@ -93,6 +93,30 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
         wait_for(lambda: (lambda g: g["land"] >= g["greet"] - .5 and (g["body"] is None or g["body"] >= g["greet"] - 1)
                           and g["side"])(page.evaluate(GEOMETRY)))
         wait_for(lambda: page.evaluate(SIDEWAYS)[0] == 0)
+    assert not errors, errors
+
+
+def test_only_the_scenery_shown_is_fetched(app):
+    """Each scenery's land is a file of its own, read only while it is the
+    one shown: Home fetches sky.svg and that one file, and a new scenery
+    fetches its own file then."""
+    from playwright.sync_api import expect
+    got: list[str] = []
+    page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844}, context=PHONE_CTX,
+                             init="")
+    page.on("request", lambda r: got.append(r.url.split("/chat/", 1)[-1]) if ".svg" in r.url else None)
+    s = scene(12, "desert", 0)
+    stub.set_home(home_with(s))
+    shown(page, s)
+    expect(page.locator(".sc-land use").first).to_have_attribute("href", "scenery/desert.svg#far")
+    wait_for(lambda: "scenery/desert.svg" in got)
+    page.wait_for_timeout(300)
+    assert [u for u in got if u.startswith("scenery/")] == ["scenery/desert.svg"]  # no other scenery's land
+    coast = scene(13, "coast", 0)
+    stub.set_home(home_with(coast))
+    shown(page, coast)
+    wait_for(lambda: "scenery/coast.svg" in got)
+    assert sorted({u for u in got if u.startswith("scenery/")}) == ["scenery/coast.svg", "scenery/desert.svg"]
     assert not errors, errors
 
 
@@ -291,7 +315,9 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     note = "Until you save your place, the sky is the one near Denver, with no weather."
     page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
                              sky={"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
-                                  "matched": "Matched to your place: city.", "place": None, "note": note},
+                                  "matched": "Matched to your place: City.", "place": None, "note": note,
+                                  "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
+                                                {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}]},
                              context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE})
     page.click("#menu")  # the drawer, on a phone
     page.click("#open-settings")
@@ -310,7 +336,7 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     wait_for(lambda: len(stub.sky_posts) == 2)
     assert stub.sky_posts[1] == {"temp": "C"}
     expect(rows.locator("input[value='match']")).to_be_checked()  # Match my place, the default
-    expect(page.locator("#sky-matched")).to_have_text("Matched to your place: city.")
+    expect(page.locator("#sky-matched")).to_have_text("Matched to your place: City.")
     expect(rows).to_contain_text("Match my place picks it on your own computer, from your place and a map that comes "
                                  "with Tacitus, and nothing is sent anywhere for it")
     rows.locator("label:has-text('Coast')").click()

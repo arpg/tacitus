@@ -1,7 +1,7 @@
 /* The sky scene (docs/webchat.md, The sky): where sky.svg's layers sit behind the top of Home, their colours and their
    motion. app.js stacks the layers the bot lists and puts the scenery, the hour's band, the cover and what falls on the
    header as classes (sc-*, b-*, c-*, f-*), and the body's place as --x and --h.
-   A layer's fill takes its role's colour (the end of its id) and its currentColor the role's second. Each role's colour
+   A layer's fill takes its role's colour (a scenery file's symbol ids) and its currentColor the role's second. Each role's colour
    is the scenery's own (--*0) mixed toward the hour's tint, and the far land more, as air does. The light theme
    follows the hour; the dark theme is always evening: its day is a dusk-toned sky with the sun low and dim. */
 
@@ -32,17 +32,17 @@
   text-shadow: 0 0 1px var(--halo), 0 0 3px var(--halo), 0 0 6px var(--halo), 0 0 12px var(--halo); }
 
 /* -- each layer's colours by its role ----------------------------------------------------------------------------- */
-.h-scene use[href$="-far"] { fill: var(--far); color: var(--far-2); }
-.h-scene use[href$="-tree-far"] { fill: var(--tree-far); color: var(--trunk); }
-.h-scene use[href$="-cap"] { fill: var(--cap); }
-.h-scene use[href$="-sea"] { fill: var(--sea); color: var(--sea-2); }
-.h-scene use[href$="-mid"] { fill: var(--mid); color: var(--mid-top); }
-.h-scene use[href$="-near"] { fill: var(--near); color: var(--near-top); }
-.h-scene use[href$="-tree"] { fill: var(--tree); color: var(--trunk); }
-.h-scene use[href$="-house"] { fill: var(--wall); color: var(--roof); }
-.h-scene use[href$="-door"] { fill: var(--door); }
-.h-scene use[href$="-window"] { fill: var(--window); color: var(--pane); }
-.h-scene use[href$="-smoke"] { fill: var(--smoke); }
+.h-scene use[href$="#far"] { fill: var(--far); color: var(--far-2); }
+.h-scene use[href$="#tree-far"] { fill: var(--tree-far); color: var(--trunk); }
+.h-scene use[href$="#cap"] { fill: var(--cap); }
+.h-scene use[href$="#sea"] { fill: var(--sea); color: var(--sea-2); }
+.h-scene use[href$="#mid"] { fill: var(--mid); color: var(--mid-top); }
+.h-scene use[href$="#near"] { fill: var(--near); color: var(--near-top); }
+.h-scene use[href$="#tree"] { fill: var(--tree); color: var(--trunk); }
+.h-scene use[href$="#house"] { fill: var(--wall); color: var(--roof); }
+.h-scene use[href$="#door"] { fill: var(--door); }
+.h-scene use[href$="#window"] { fill: var(--window); color: var(--pane); }
+.h-scene use[href$="#smoke"] { fill: var(--smoke); }
 .h-scene use[href$="#sun"] { fill: var(--sun); color: var(--sun-2); }
 .h-scene use[href*="#moon"] { fill: var(--moon); color: var(--moon-2); }
 .h-scene use[href*="#star"] { fill: var(--star); color: var(--star-2); }
