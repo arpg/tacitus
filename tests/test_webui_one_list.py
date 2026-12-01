@@ -109,6 +109,20 @@ def test_home_holds_a_decision_a_close_proposal_and_a_letter_each_answered_in_pl
     assert not errors, errors
 
 
+def test_the_opened_item_stands_out_from_its_neighbours(app):
+    page, stub, errors, _state = one_list_app(app, **PHONE)
+    look = "el => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopColor, c.borderLeftColor] }"
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        shut = page.locator(".h-main .h-block:not(.open)").first.evaluate(look)
+        block = opened(page, "proposal:task-s2")
+        ground, edge, left = block.evaluate(look)
+        assert ground != shut[0] and edge != shut[1], (scheme, ground, edge, shut)   # a tinted ground, an accent edge
+        block.locator("> button").click()                                            # shut again: as its neighbours
+        assert block.evaluate(look)[:2] == shut[:2] and block.evaluate(look)[2] == left, scheme   # its urgency edge kept
+    assert not errors, errors
+
+
 def test_done_on_a_close_proposal_waits_for_its_undo(app):
     from playwright.sync_api import expect
     page, stub, errors, _state = one_list_app(app)
