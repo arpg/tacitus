@@ -242,12 +242,23 @@ def test_one_summary_when_the_item_turns_end(world):
 def test_a_turn_that_never_ends_is_counted_as_not_finished(world, monkeypatch):
     monkeypatch.setattr(CO.time, "time", lambda: NOW)                 # a turn starts on the pinned clock too
     CO.run(ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
-    # the turns start on the run's clock, which the sweep's limit counts from
-    assert {t["started"] for t in _record()["order"]["turns"].values()} == {NOW}
     CO.turn_ended("ts-2", "done", drafts=["d"])
     CO.sweep(now=NOW + CO.TURN_LIMIT_S + 60)
     text = world["posts"][0][1]
     assert "Did not finish: Dana Reyes. Ask again on its item." in text
+
+
+def test_a_runs_item_turns_start_on_the_runs_clock(world):
+    """The sweep counts a turn's limit from its start, so the turns start
+    on the clock the run was given, never the real one beside it."""
+    then = NOW - 30 * 86400
+    CO.run(ORDER, apply=True, now=then, where=("C-ask", "t-1"))
+    turns = _record()["order"]["turns"].values()
+    assert turns and {t["started"] for t in turns} == {then}
+    CO.sweep(now=then + CO.TURN_LIMIT_S - 60)
+    assert not any(t.get("ended") for t in _record()["order"]["turns"].values())
+    CO.sweep(now=then + CO.TURN_LIMIT_S + 60)
+    assert all(t.get("outcome") == "failed" for t in _record()["order"]["turns"].values())
 
 
 def test_a_command_line_apply_queues_the_turns_for_the_bot(world):
