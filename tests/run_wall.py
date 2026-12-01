@@ -78,6 +78,38 @@ LOG_KEEP_S = 86400
 SERIAL: dict = {}
 # The audit hook's folder (its sitecustomize.py), first on every file's PYTHONPATH.
 LIVE_HOOK = TESTS / "live_paths"
+# The guard for the host tools no test may run (crontab, systemctl, pip,
+# sudo but the resident child's, ...): tests/live_paths/guard/_guard.sh.
+TOOL_GUARD = LIVE_HOOK / "guard"
+_GUARD_DIR: list = []
+
+
+def tool_guard_dir() -> str:
+    """This run's guard directory, first on every file's PATH: an entry
+    for each guarded tool the host has (none for one it lacks, so a test
+    sees the host's set of tools), each refusing a change to the host,
+    logged as a live path, and answering a read as a clean host would. A
+    test's stub goes before it; a stub that goes missing lands here, never
+    on the host's tool (tests/live_paths/_tool_guard.py). Made once per
+    process, removed when it exits."""
+    if _GUARD_DIR and os.path.isdir(_GUARD_DIR[0]):
+        return _GUARD_DIR[0]
+    import atexit
+    sys.path.insert(0, str(LIVE_HOOK))
+    import _tool_guard
+    d = tempfile.mkdtemp(prefix="wall-guard-")
+    host = os.pathsep.join(p for p in os.environ.get("PATH", os.defpath).split(os.pathsep)
+                           if p and os.path.realpath(p) not in (os.path.realpath(TOOL_GUARD), d))
+    script = TOOL_GUARD / "_guard.sh"
+    for name in _tool_guard.TOOLS:
+        if shutil.which(name, path=host):
+            entry = os.path.join(d, name)
+            with open(entry, "w") as f:
+                f.write(f'#!/bin/sh\nWALL_GUARD_READS=1 exec /bin/sh "{script}" "$0" "$@"\n')
+            os.chmod(entry, 0o755)
+    atexit.register(shutil.rmtree, d, True)
+    _GUARD_DIR[:] = [d]
+    return d
 # The one test file that reads live data on purpose, and the one file it
 # reads (its TERMS_FILE), in the real owner-private dir: the owner's own term
 # list, which lives only on his machine, read to check that no tracked file
@@ -215,11 +247,13 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     if live_check_on(env):
         env.update(WALL_LIVE_ROOTS=os.pathsep.join(live_roots(env)), WALL_LIVE_ALLOW=os.pathsep.join(code_dirs()),
                    WALL_LIVE_LOG=os.path.join(tmp, "live-paths"), WALL_LIVE_REPO=str(TESTS.parent))
-    if live_check_on(env) or (env.get("WALL_CLOCK_SHIFT") or "").strip():
-        # the moved clock rides the same hook (--shift)
-        paths.insert(0, str(LIVE_HOOK))
-    if paths:
-        env["PYTHONPATH"] = os.pathsep.join(paths)
+    # the tool guard, the moved clock (--shift) and the live check ride one hook
+    paths.insert(0, str(LIVE_HOOK))
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    guard = tool_guard_dir()
+    rest = [p for p in (env.get("PATH") or os.defpath).split(os.pathsep) if p and p != guard]
+    env.update(PATH=os.pathsep.join([guard] + rest), WALL_TOOL_GUARD=guard)
+    env.setdefault("WALL_LIVE_LOG", os.path.join(tmp, "live-paths"))
     env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
                EA_CLAUDE_PROBE="off")
     return env
@@ -287,8 +321,10 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
     ok, label, out = _check_file(path, env)
     found = live_findings(path, live_records(env.get("WALL_LIVE_LOG", "")))
     if found:
-        first = found[0]
-        what = f"opened {len(found)} live path(s): {first.get('path')} via {_via(first)}"
+        tools = [r for r in found if r.get("event") == "tool"]
+        first = (tools or found)[0]
+        what = (f"ran {len(tools)} host tool(s) a test must stub: {first.get('path')}" if tools else
+                f"opened {len(found)} live path(s): {first.get('path')} via {_via(first)}")
         ok, label, out = False, what if ok else f"{label}; {what}", out + live_report(found)
     if ok:
         shutil.rmtree(tmp, ignore_errors=True)

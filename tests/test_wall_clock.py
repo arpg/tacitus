@@ -92,7 +92,7 @@ def test_the_shift_reads_its_units():
 def test_the_wall_puts_the_hook_on_a_files_path_for_the_shift(tmp_path):
     base = {k: v for k, v in run_wall._test_env().items() if not k.startswith("WALL_")}
     off = run_wall.file_env(str(tmp_path / "off"), dict(base, WALL_LIVE_CHECK="off"))
-    assert str(run_wall.LIVE_HOOK) not in off.get("PYTHONPATH", "")
+    assert "WALL_CLOCK_SHIFT" not in off
     shifted = run_wall.file_env(str(tmp_path / "on"), dict(base, WALL_LIVE_CHECK="off", WALL_CLOCK_SHIFT="7d"))
     assert shifted["PYTHONPATH"].split(os.pathsep)[0] == str(run_wall.LIVE_HOOK)
     assert shifted["WALL_CLOCK_SHIFT"] == "7d"

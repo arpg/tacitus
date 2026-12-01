@@ -45,6 +45,24 @@ if not os.environ.get("EA_PRIVATE_DIR"):
 if not os.environ.get("EA_BOT_HOME"):
     import tempfile as _tempfile
     os.environ["EA_BOT_HOME"] = _tempfile.mkdtemp(prefix="ea-bot-home-test-")
+# The host tools no test may run for real (crontab, systemctl, pip, root
+# through sudo, ...) are guarded in a pytest run outside the wall too: the
+# wall's guard first on PATH and its hook in this process
+# (tests/live_paths/_tool_guard.py; the wall sets both for every file).
+if not os.environ.get("WALL_TOOL_GUARD"):
+    import sys as _sys
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sys.path.insert(0, _here)
+    _sys.path.insert(0, os.path.join(_here, "live_paths"))
+    import run_wall as _run_wall
+    _guard = _run_wall.tool_guard_dir()
+    os.environ["PATH"] = os.pathsep.join([_guard] + [d for d in os.environ.get("PATH", os.defpath)
+                                                     .split(os.pathsep) if d and d != _guard])
+    os.environ["WALL_TOOL_GUARD"] = _guard
+    os.environ.setdefault("WALL_LIVE_REPO", os.path.dirname(_here))
+    import _tool_guard
+    _tool_guard.install()
+
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")

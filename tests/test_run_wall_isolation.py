@@ -162,8 +162,9 @@ def test_the_check_records_nothing_under_code_and_can_be_turned_off(tmp_path):
     assert recs[0]["mode"] == "r"
     unshifted = {k: v for k, v in run_wall._test_env().items() if k != "WALL_CLOCK_SHIFT"}
     off = run_wall.file_env(str(tmp_path / "off"), dict(unshifted, WALL_LIVE_CHECK="off"))
-    assert not [k for k in off if k.startswith("WALL_LIVE") and k != "WALL_LIVE_CHECK"]
-    assert str(run_wall.LIVE_HOOK) not in off.get("PYTHONPATH", "")
+    # off, no path is watched; the tool guard stays (it has no switch) and logs where the wall reads
+    assert not [k for k in off if k.startswith("WALL_LIVE") and k not in ("WALL_LIVE_CHECK", "WALL_LIVE_LOG")]
+    assert off["PATH"].split(os.pathsep)[0] == run_wall.tool_guard_dir() == off["WALL_TOOL_GUARD"]
 
 
 def test_the_one_exception_is_the_term_list_read_by_its_own_file(tmp_path, monkeypatch):

@@ -173,6 +173,21 @@ ready call, a poll with a bound far past the work), never a sleep, and a
 port a test needs comes from a socket it keeps (bind port 0 where the
 server listens, `tests/test_ports_stay_held.py`).
 
+No test runs the host's crontab, systemctl, launchctl, loginctl, pip,
+docker or root sudo. The wall puts a guard first on every file's PATH
+(`tests/live_paths/guard/`, made per run with an entry for each such tool
+the host has): a change to the host is refused and fails the file, named;
+a read (`crontab -l`, `systemctl show`) is answered as a clean host would.
+Its hook refuses a child that runs the host's copy by path, `python3 -m
+pip install`, and a child a test starts with a PATH that reaches one of
+those tools before the guard. A test that stubs a tool builds its child's
+PATH with `tests/host_tools.py`: `toolbox()` (the test's own tools and the
+guard, no host directory) for a script that installs or sets up, else
+`stub_path()` (the stubs, the guard, the host). A stub that goes missing
+then lands on the guard, never on the host's tool; `tests/test_tool_guard.py`
+proves it. The one host form let through is the resident child's `sudo -u
+ea-bot ...`.
+
 ### Browser tests
 
 The web app's browser tests drive Chromium against the stub server
