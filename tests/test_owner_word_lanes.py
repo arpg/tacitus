@@ -692,13 +692,28 @@ def test_the_local_agents_revision_of_an_earlier_draft_is_found(live):
     assert _word_block(seen[0]) == "(none)"
 
 
+def _one_copy(monkeypatch):
+    """The bot's `from preprocessor import X` gets the module this file
+    imported: one copy of each runs, and none is left behind for the files
+    that run after this one in the same process."""
+    import preprocessor
+    import draft_events
+    import sched_agent
+    import sched_pipeline
+    for name, mod in (("draft_events", draft_events), ("sched_agent", sched_agent),
+                      ("sched_pipeline", sched_pipeline)):
+        monkeypatch.setitem(sys.modules, f"preprocessor.{name}", mod)
+        monkeypatch.setattr(preprocessor, name, mod, raising=False)
+
+
 def _pipeline_review(monkeypatch, rec: dict, run_id: str = PROACTIVE) -> list:
     """The bot's pipeline arm on one scripted pipeline record; the
     backstop's prompts."""
     import datetime as dt
     import time as _time
-    from preprocessor import sched_agent as psa
-    from preprocessor import sched_pipeline as psp
+    _one_copy(monkeypatch)
+    import sched_agent as psa
+    import sched_pipeline as psp
     seen: list = []
     monkeypatch.setattr(psp, "run", lambda *a, **k: rec)
     monkeypatch.setattr(psa, "_hosted_json", _judge(seen))
@@ -730,8 +745,9 @@ def _hosted_review(monkeypatch, drafts=(), staged=(), *, run_id: str = PROACTIVE
     """The bot's review of a hosted turn (_backstop_remote_turn): `drafts`
     are (journal action, draft id, the draft as it reads back, the rows
     its journal record names). The backstop's prompts."""
-    from preprocessor import draft_events as pde
-    from preprocessor import sched_agent as psa
+    _one_copy(monkeypatch)
+    import draft_events as pde
+    import sched_agent as psa
     seen: list = []
     events = [{"action": a, "draft_id": did, "run_id": run_id, "verb": "create-reply",
                **({"ledger_ids": lids} if lids else {})} for a, did, _d, lids in drafts]

@@ -842,7 +842,17 @@ turn's run id; staged events written to the resident's state with the
 thread's routing keys; a poll fill refused), and the handler's own
 post-run steps surface the Send and Create buttons as for Claude. A turn
 that wrote nothing and has no reply hands the turn to Claude; one that
-wrote something and stopped gets a code-written reply. Full design,
+wrote something and stopped gets a code-written reply. Every turn that
+ran a write passes the Claude backstop first (`sched_agent.backstop_review`):
+it reads the owner's standing word on every thread and item the writes
+touched, and a write code refused or that failed (`NOT_WRITTEN`) as not
+made. On a withhold the drafts the turn made are deleted, and a draft it
+revised gets back its text from before the turn (kept owner-side before
+the revision, `draft_events.keep_before`; put back by
+`graph_actions restore-draft`) with its Send card drawn again from that
+text, or, when that text was not kept, its card retired with a plain
+line (`_settle_withheld_revisions`, on the agent's, the pipeline's and
+the on-prem arm's turns alike). Full design,
 measures and pass levels: `docs/remote-llm.md`; the state of play and
 worked examples: `docs/llm-lanes.md`.
 
@@ -3847,7 +3857,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
 | `deploy/macos/tacitus-native/` | The macOS helper: `main.swift` (EventKit, Contacts, the permission checks, `call` and `serve`), `mail.js` (JXA for Mail), the Info.plist linked into the binary, `build.sh`, the owner's launch agent |
 | `preprocessor/model_arms.py` | The model A/B: one arm per chat topic (`claude`, or `remote` = the same Claude Code harness on the on-prem model through the tool gateway), drawn by share inside a window and sticky; turns, draft sends and cancels (edit ratio) and calendar buttons scored per lane and arm; `which model` / `use claude` pins; a remote scheduling turn passes the Claude backstop before any button; the arm runs bare (`REMOTE_ARM_ARGS`: three tools, no CLAUDE.md or memory discovery) and Claude's redo runs on the lane prompt |
-| `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the writes, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
+| `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the drafts it made or revised, each read back by id with its thread and the rows it names, the events it staged and the owner's standing word on them, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn (its drafts deleted, the drafts it revised put back with their cards, `_restore_remote_revisions`) and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
 | `preprocessor/model_routing.py` | The routing table: `local`, `hosted` or `auto` per task, read in owner processes from `<private_dir>/routing.json` (`ea_config.get_routing`); each lane's decision point asks it (`remote_llm.mode`, `remote_llm.local_for`, `model_tiers.resolve`); the stakes floor (`review` hosted only) and the keep floor (`mail`, `tagging`, `digests` never hosted while the keep list keeps anything, the admissions rule included); the web chat's Settings screen (`WebSettings`), the doctor's `model routing` row and the `routing` chat command |
 | `preprocessor/model_tiers.py` | Who the user is talking to: `local` (the on-prem arm), `opus` (the default), `fable` and `codex` (the Codex arm), picked by a message tag (`@fable`, `ask fable:`, stripped before the prompt), a topic pin (`use fable`, `escalate`, `hand back`; `tier` on the session row), the topic's name (`[fable] ...`) or the lane's default (`tiers.lanes`), in that order; a high-stakes message never runs on `local` unless tagged; a daily Fable budget; the footer label ("EA · local, checked by Claude"); `which model`; turns recorded per tier for the 17:30 report (`tier-turns.jsonl`) |
 | `preprocessor/codex_cli.py` | The one builder for a non-interactive Codex run (`codex exec`): the prompt on stdin, the sandbox (`read-only`, `workspace-write` with `--add-dir` and a `tmp_dir` that stands in for /tmp and `$TMPDIR`), the JSONL events parsed to messages, commands, files and usage, a `prefix` that runs it as the resident, a probe that starts in `~/.ea-codex-probe` (0700, no other user able to write a folder above it), and threads (`thread_id` back from a run; `resume=` continues one, but a resumed run loses the writable roots, so codex_turn never resumes) |

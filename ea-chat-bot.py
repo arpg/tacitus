@@ -15506,6 +15506,14 @@ def _remote_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, use
                + "; ".join(str(i.get("detail") or "")[:80] for i in review.get("issues") or [])
                if review.get("verdict") == "withhold" else "no writes")
         log.info(f"remote scheduling: {turn.get('status')}, {why}; Claude takes the turn")
+        back, retired = _settle_withheld_revisions(turn.get("withdrawn") or [], "remote scheduling")
+        if back or retired:
+            try:
+                FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                              text=":shield: A change to a draft was withheld. Redoing it on Claude."
+                                   + _settled_lines(back, retired))
+            except Exception:
+                pass
         return None
     calls = []
     for st in turn.get("steps") or []:
@@ -15574,7 +15582,8 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
         log.info(f"pipeline arm: {turn['fallback']}; Claude takes the turn")
         return None, turn
     target = rec.get("target") or {}
-    writes = [{"tool": "create-reply", "executed": True, "result": "created", "ids": {"id": str(write["id"])},
+    writes = [{"tool": "create-reply", "executed": True, "result": str(write.get("status") or "created"),
+               "ids": {"id": str(write["id"])},
                "args": {"message_id": target.get("message_id"), "conversation_id": rec.get("conversation_id"),
                         "body": rec.get("body")}}]
     call = rec.get("solver_call") or {}
@@ -15589,6 +15598,7 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
     if review.get("verdict") != "ok":
         gone = _sa.withdraw_writes({"writes": writes}, job)
         turn["withdrawn"] = sum(1 for g in gone if g.get("ok") and str(g.get("how", "")).startswith("delete-draft"))
+        back, retired = _settle_withheld_revisions(gone, "pipeline arm")
         turn["fallback"] = "backstop"
         reasons = [str(i.get("detail") or "").strip() for i in review.get("issues") or []] or [str(review.get("note") or "")]
         reasons = [r for r in reasons if r]
@@ -15596,7 +15606,7 @@ def _pipeline_scheduling_live(*, run_id, channel, thread_ts, msg_ts, user_msg, u
         try:
             FRONTEND.post(channel=channel, thread_ts=thread_ts,
                           text=":shield: The pipeline's draft was withheld. Redoing it on Claude."
-                               + "".join(f"\n• {r}" for r in reasons))
+                               + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
         except Exception:
             pass
         return None, turn
@@ -15654,6 +15664,73 @@ def _withdraw_remote_turn(run_id: str, journal_offset: int | None) -> list[str]:
         except Exception as e:
             log.warning(f"remote backstop: delete-draft raised: {e}")
     return gone
+
+
+# What a withheld turn's notice adds about the drafts it had revised.
+WITHHELD_PUT_BACK = "The earlier draft was put back."
+WITHHELD_CARD_RETIRED = ("I held back a change to this draft and could not put its earlier text back, "
+                         "so this Send button is gone. Open the draft in your mail to check it, or ask "
+                         "me to write it again.")
+WITHHELD_RETIRED_NOTE = ("A draft it had changed could not be put back as it was, so its Send button "
+                         "is gone. Open that draft in your mail to check it, or ask me to write it again.")
+
+
+def _settle_withheld_revisions(recs, label: str) -> tuple[int, int]:
+    """After the backstop withheld a turn: the drafts it had revised, as
+    the undo answered for each (sched_agent.withdraw_writes records with
+    `draft_id` and `restore`). A draft whose earlier text was put back has
+    its live Send card drawn again from that text in place
+    (_refresh_send_confirmation: the buttons now send what it shows, same
+    message, same 48-hour window). A draft whose earlier text was not kept
+    loses its Send button, with a line that says why and what to do, so
+    the withheld text is never sent from it. A draft the owner edited
+    after the revision keeps his text and his card. Returns (put back,
+    cards retired)."""
+    back = retired = 0
+    for rec in recs or ():
+        did, status = str((rec or {}).get("draft_id") or ""), str((rec or {}).get("restore") or "")
+        if not did or not status:
+            continue
+        if status == "restored":
+            back += 1
+            if _draft_confirmation_state(did) == "live" and not _refresh_send_confirmation(did):
+                log.warning(f"{label}: ...{did[-12:]} put back, its card not drawn again")
+            continue
+        if status == "owner_edited":
+            continue
+        entry = _load_draft_confirms().get(did) or {}
+        if _draft_confirmation_state(did) == "live" and entry.get("message_ts"):
+            try:
+                _replace_buttons_with_status(entry.get("channel") or "", entry["message_ts"],
+                                             f":warning: {WITHHELD_CARD_RETIRED}")
+                retired += 1
+            except Exception as e:
+                log.warning(f"{label}: retiring the card of ...{did[-12:]} failed: {e}")
+        log.warning(f"{label}: ...{did[-12:]} not put back ({status}): "
+                    f"{str(rec.get('error') or '')[:120]}")
+    return back, retired
+
+
+def _settled_lines(back: int, retired: int) -> str:
+    return (f"\n{WITHHELD_PUT_BACK}" if back else "") + (f"\n{WITHHELD_RETIRED_NOTE}" if retired else "")
+
+
+def _restore_remote_revisions(run_id: str, journal_offset: int | None) -> list[dict]:
+    """Put back the text of each draft a withheld remote-arm turn revised
+    (sched_agent.restore_draft, under the run's id), as withdraw records
+    for _settle_withheld_revisions."""
+    from preprocessor import draft_events as _draft_events
+    from preprocessor import sched_agent as _sa
+    events = _draft_events.read_since(journal_offset or 0)
+    revised = sorted(_draft_events.effective_drafts(events, run_id, accept_unlabeled=False)["updated"])
+    recs = []
+    for did in revised:
+        got = _sa.restore_draft(did, run_id)
+        status = str((got or {}).get("status") or "error")
+        recs.append({"tool": "update-draft", "draft_id": did, "restore": status, "ok": status == "restored",
+                     "error": "" if status == "restored" else
+                     str((got or {}).get("reason") or (got or {}).get("message") or status)[:200]})
+    return recs
 
 
 def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: int | None,
@@ -16667,14 +16744,17 @@ Reminders:
                                         "issues": [{"kind": "other", "detail": f"review failed: {e}"[:200]}]}, []
             if arm_backstop is not None and arm_backstop.get("verdict") != "ok":
                 gone = _withdraw_remote_turn(run_id, journal_offset)
+                back, retired = _settle_withheld_revisions(
+                    _restore_remote_revisions(run_id, journal_offset), "remote backstop")
                 reasons = ([str(i.get("detail") or "").strip() for i in arm_backstop.get("issues") or []]
                            or [str(arm_backstop.get("note") or "").strip()])
                 reasons = [r for r in reasons if r]
-                log.warning(f"remote backstop withheld the turn ({'; '.join(reasons)}); drafts withdrawn {gone}")
+                log.warning(f"remote backstop withheld the turn ({'; '.join(reasons)}); drafts withdrawn {gone}, "
+                            f"put back {back}, cards retired {retired}")
                 # Each reason whole, on its own line: the user reads these.
                 FRONTEND.post(channel=channel, thread_ts=thread_ts,
                               text=":shield: The on-prem draft was withheld. Redoing it on Claude."
-                                   + "".join(f"\n• {r}" for r in reasons))
+                                   + "".join(f"\n• {r}" for r in reasons) + _settled_lines(back, retired))
                 cr = _rerun_on_claude("backstop", withdrawn=len(gone))
             elif staged:
                 # The staged events the review passed get their buttons

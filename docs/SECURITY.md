@@ -158,7 +158,12 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   bot, the remote briefing, the scheduling pipeline) takes the same lock
   in the `graph_actions.py` or `gmail_client.py` it starts
   (`mail_mediation.hold_owner_draft_lock`); a child the mediator started
-  leaves it to the mediator. An edit that arrives during a send waits, and after
+  leaves it to the mediator. The bot's `restore-draft` (a withheld
+  revision undone) holds the draft's lock itself; it is no SAFE verb, it
+  refuses a mediated child and any process but the owner's, and the body
+  it writes is the owner's own record of the draft before the revision
+  (`draft_events.keep_before`), never an argument; the card it redraws
+  gets the fingerprint of the restored text. An edit that arrives during a send waits, and after
   30 seconds is refused with nothing changed; a send that cannot get the
   lock sends nothing. Gmail's `drafts.send` names the draft by id. The
   installed discovery document describes the Draft `message` field only

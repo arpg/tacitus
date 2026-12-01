@@ -1612,13 +1612,33 @@ subject at Facts and Summary, how many people on the machine) and
 weekday that does not match its date, the writing rules); a staged event
 to someone kept keeps its times and switches, never its text. It cannot
 judge a kept draft's wording (an answer to the question, a name) and is
-told not to withhold it for that. On
-`withhold` the writes are undone as the resident under
-the turn's run id (the draft deleted, so the journal records it and no
-card is posted; the staged file removed; the created hold deleted) and
-Claude takes the turn from the start, as it does when the agent wrote
-nothing. A review that fails withholds too: nothing defective reaches
-a Send button. The model is the `scheduler` entry of `models` in
+told not to withhold it for that. A write that code refused or that
+failed (`sched_agent.NOT_WRITTEN`: error, failed, refused, needs_owner,
+owner_edited, skipped, recorded) did not happen: the review reads it
+as NOT MADE with its status and judges only whether the reply tells the
+truth about it; the undo, the code reply and the counts never treat it
+as written, and a turn whose every write was refused is still reviewed.
+On `withhold` the writes are undone under the turn's run id: a draft the
+turn made is deleted as the resident (the journal records it and no
+card is posted), the staged file removed, the created hold deleted.
+A draft that already existed and that the turn revised (update-draft,
+or create-reply reusing the thread's draft) gets back the text it had
+before the turn: the mediator's child keeps that text owner-side before
+the revision (`draft_events.keep_before`, the first revision of each
+run), and the bot puts it back (`graph_actions restore-draft`, an owner
+process that no mediator started; the body comes from that record, never
+an argument) and draws its live Send card again from the restored text
+(`_refresh_send_confirmation`: the buttons send what it shows, same
+message, same 48-hour window). The journal's `restored` record takes the
+draft out of the run's revisions, so Claude's redo does not offer the
+withheld text again. When the earlier text was not kept (a resident
+process with no mediator, a Gmail draft), the card loses its Send
+button with a plain line saying why and what to do; a draft he edited
+after the revision keeps his text. The withheld notice says "The earlier
+draft was put back." or that a Send button is gone. Claude then takes
+the turn from the start, as it does when the agent wrote nothing. A
+review that fails withholds too: nothing defective reaches a Send
+button. The model is the `scheduler` entry of `models` in
 ea-config.json, else Opus. `"sched_backstop": false` in remote-llm.json
 turns it off. The turn record carries `backstop` and `withdrawn`; the
 scheduling report counts `backstop {ok, withheld}` beside the live
@@ -1680,9 +1700,11 @@ backstop before anything is posted (`_backstop_remote_turn`, the same
 reviewer as §2.14, over the turn's tool calls, each result kept to
 12,000 characters, the drafts it created or revised, each read back by
 id with its thread and the rows it names, and the events it staged). On
-`withhold` the drafts are deleted under the run id, the staged events
-dropped, a one-line note posted (`:shield: The on-prem draft was
-withheld (...). Redoing it on Claude.`) and Claude takes the turn. On
+`withhold` the drafts it made are deleted under the run id, the drafts
+it revised get their earlier text and their Send cards back (§2.14), the
+staged events dropped, a note posted (`:shield: The on-prem draft was
+withheld (...). Redoing it on Claude.`, with the line on any draft put
+back) and Claude takes the turn. On
 `ok` the staged events get their buttons. The scheduling shadow job
 runs beside Claude's turns only.
 
@@ -1934,7 +1956,9 @@ a drawn topic run on the pipeline instead of the on-prem harness: a
 scheduling turn in the scheduling channel runs `sched_pipeline.run`
 live (`_pipeline_scheduling_live` in the bot), Claude's backstop
 reviews the draft against the solver's options before any card, a
-withheld draft is deleted and Claude takes the turn, and a hand-off (a
+withheld draft is deleted (or, when its reply revised the thread's
+existing draft, that draft's earlier text is put back, §2.14) and Claude
+takes the turn, and a hand-off (a
 reschedule, a poll, anything not a proposal) or a failed write is
 Claude's turn too. The scorecard gets the pipeline's own row either way
 (`arm pipeline`, its result, seconds, steps, the backstop's verdict,

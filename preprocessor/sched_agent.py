@@ -148,6 +148,37 @@ LIVE_LANES = ("sched-channel", "proactive")
 STAGED_FILES = {"stage-event": "pending-event.json",
                 "stage-event-update": "pending-event-update.json",
                 "stage-event-delete": "pending-event-delete.json"}
+# The answers of a write verb that mean nothing was written, from every
+# verb a scheduling turn writes through: a failure (error: a non-zero
+# exit, a mediator's refusal, an answer with only an error; failed:
+# clear-hold), code's refusal (refused: a time already taken (offer_check),
+# a poll fill, a hold that is not the EA's; needs_owner: the draft gate
+# (draft_gate); owner_edited: a draft he edited in its card (draft_owner);
+# skipped: he already sent the thread's latest message) and a ghost run's
+# record (recorded). The one list: the backstop's view, the undo, the code
+# reply and the counts all read it (write_made).
+NOT_WRITTEN = ("error", "failed", "refused", "needs_owner", "owner_edited", "skipped", "recorded")
+# A create-reply that found the EA's draft on the thread and revised it in
+# place: a revision of an existing draft, undone by putting its text back.
+REUSED = "reused_existing_draft"
+
+
+def write_made(w: dict) -> bool:
+    """The write ran and wrote something (its answer is not in NOT_WRITTEN)."""
+    return bool(w.get("executed")) and str(w.get("result") or "") not in NOT_WRITTEN
+
+
+def _revision_of(w: dict) -> str:
+    """The id of the existing draft a made write revised, else ''."""
+    if not write_made(w):
+        return ""
+    if w.get("tool") == "update-draft":
+        return str((w.get("args") or {}).get("draft_id") or (w.get("ids") or {}).get("id") or "")
+    if w.get("tool") == "create-reply" and w.get("result") == REUSED:
+        return str((w.get("ids") or {}).get("id") or "")
+    return ""
+
+
 HISTORY_TURNS = 6
 
 
@@ -1235,7 +1266,8 @@ def run_agent(job: dict, *, chat=None, runner=None, clock=time.monotonic, live: 
                 if live:
                     obs, step["cmd"] = live_write(action, args, job, runner=runner, writer=writer)
                     turn["writes"].append({"tool": action, "args": args, "executed": True,
-                                           "result": str(obs.get("status") or "")[:40],
+                                           "result": str(obs.get("status")
+                                                         or ("error" if obs.get("error") else ""))[:40],
                                            "ids": {k: str(obs[k])[:200] for k in ("id", "draft_id", "event_id")
                                                    if obs.get(k)}})
                 else:
@@ -1304,16 +1336,20 @@ def thread_history(thread_ts: str, n: int = HISTORY_TURNS) -> str:
 
 
 def _wrote_something(turn: dict) -> bool:
-    return any(w.get("executed") and w.get("result") not in ("error", "refused")
-               for w in turn.get("writes") or [])
+    return any(write_made(w) for w in turn.get("writes") or [])
+
+
+def _tried_a_write(turn: dict) -> bool:
+    """The turn ran a write, made or not: the backstop reviews it, and
+    reads a write code refused as not made."""
+    return any(w.get("executed") for w in turn.get("writes") or [])
 
 
 def fallback_reply(turn: dict) -> str:
     """A short reply for a live turn that wrote something and then
     stopped, so the bot posts the buttons it earned and does not run
     Claude over the same request."""
-    done = [w for w in turn.get("writes") or [] if w.get("executed")
-            and w.get("result") not in ("error", "refused")]
+    done = [w for w in turn.get("writes") or [] if write_made(w)]
     parts = []
     if any(w["tool"] in ("create-reply", "create-draft", "update-draft") for w in done):
         parts.append("I drafted the reply.")
@@ -1362,6 +1398,7 @@ Withhold when any of these holds:
 - a draft or staged event goes against the owner's standing word on its thread or item (below), unless he typed this turn's request and it asks for that write; the detail then says in plain words what he said or did;
 - a scheduling rule below is broken.
 Say ok when the writes would pass a careful assistant's own check. Do not withhold for style.
+A write marked NOT MADE did not happen (its status says why): judge only whether the reply tells the user the truth about it.
 A write marked kept_level shows no text, by the owner's rule: judge it by its structure and by checked_in_code (code's checks of its text), and never withhold it for the text you cannot see.
 When the agent wrote nothing, review its reply the same way: every time it names must appear as free in the solver or calendar output it saw; the question the user or sender asked must be answered; a reply that asks the user for something the agent could have read from its own tool output, or that says it could not find a thread it had in its results, is withheld.
 
@@ -1453,6 +1490,7 @@ BACKSTOP_ADDRESS_KEYS = ("to", "cc", "attendees", "optional_attendees")
 BACKSTOP_KEPT_NOTE = ("Kept from hosted models: the text of this write stays on the owner's machine. "
                       "Judge it by its structure and by checked_in_code, which code ran on the text; "
                       "a missing text is no reason to withhold.")
+BACKSTOP_NOT_MADE = "NOT MADE, code refused it or it failed; nothing was written and no button shows"
 _ADDR_IN_TEXT = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 
 
@@ -1655,11 +1693,11 @@ def _backstop_writes(job: dict, turn: dict, results: list[dict]) -> list[str]:
     tz = ZoneInfo(DEFAULT_TZ)        # the owner's zone, as score_turn reads times
     today = _now().astimezone(tz).date()
     wins = solver_windows(_solver_results(results))
-    staged = [e for w in writes if w.get("executed") and _is_event(w.get("tool"))
+    staged = [e for w in writes if write_made(w) and _is_event(w.get("tool"))
               and "delete" not in str(w.get("tool")) for e in _events_of(w.get("args") or {})]
     out = []
     for i, w in enumerate(writes):
-        if not w.get("executed") or w.get("result") in ("error", "refused"):
+        if not w.get("executed"):
             continue
         tool, args = str(w.get("tool") or ""), w.get("args") or {}
         shown = args
@@ -1675,8 +1713,10 @@ def _backstop_writes(job: dict, turn: dict, results: list[dict]) -> list[str]:
                 checks = (_draft_checks(str(args.get("body") or ""), wins=wins, events=staged, level=level,
                                         today=today, tz=tz) if tool in BACKSTOP_DRAFT_TOOLS else None)
                 shown = _kept_view(w, where, level, checks)
-        out.append(f"### {tool} -> {w.get('result')}\n"
-                   f"{json.dumps(shown, indent=1, default=str)[:BACKSTOP_OBS_CHARS]}")
+        head = f"### {tool} -> {w.get('result')}"
+        if not write_made(w):
+            head += f": {BACKSTOP_NOT_MADE}"
+        out.append(f"{head}\n{json.dumps(shown, indent=1, default=str)[:BACKSTOP_OBS_CHARS]}")
     return out
 
 
@@ -1810,22 +1850,62 @@ def backstop_review(job: dict, turn: dict, results: list[dict], *, judge=None) -
             "model": used, "cost_usd": (meta or {}).get("cost_usd")}
 
 
-def withdraw_writes(turn: dict, job: dict, *, runner=None, remover=None) -> list[dict]:
+def restore_draft(draft_id: str, run_id: str) -> dict:
+    """Put back the body run `run_id`'s revision replaced (graph_actions
+    restore-draft, run by this owner process under the run's id, so the
+    journal's `restored` record undoes the run's revision): its answer,
+    {"status": "restored" | "unavailable" | "owner_edited" | "refused" |
+    "error", ...}."""
+    cmd = ["python3", str(Path(__file__).parent / "graph_actions.py"), "restore-draft",
+           "--message-id", draft_id, "--run-id", run_id]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "EA_RUN_ID": run_id})
+    except Exception as e:
+        return {"status": "error", "message": str(e)[:200]}
+    out = _parse_json_out(p.stdout)
+    if p.returncode != 0 or not isinstance(out, dict):
+        return {"status": "error", "message": ((p.stderr or p.stdout or "")[-200:]).strip()}
+    return out
+
+
+def withdraw_writes(turn: dict, job: dict, *, runner=None, remover=None, restorer=None) -> list[dict]:
     """Undo a live turn's writes before the user sees them: a created
-    draft is deleted, a staged event file removed, a created hold
-    deleted, each as the resident under the turn's run id (the draft
-    journal records the deletion, so no card is posted). An updated
-    draft, a logged decision and a cleared hold stay as they are and
-    are reported."""
+    draft is deleted, a revised one gets back the text it had before the
+    turn (restore_draft; the bot then draws its Send card again from that
+    text, or retires the card when the text was not kept), a staged event
+    file removed, a created hold deleted, each as the resident under the
+    turn's run id (the draft journal records the deletion, so no card is
+    posted). A write that was not made (NOT_WRITTEN) is left; a logged
+    decision and a cleared hold stay as they are and are reported."""
     runner = runner or run_resident
     remover = remover or resident_unlink
+    restorer = restorer or restore_draft
     run_id = str(job.get("run_id") or "manual")
     done = []
+    # A draft this turn made is deleted, so a revision of it is not undone.
+    made = {str((w.get("ids") or {}).get("id")) for w in turn.get("writes") or []
+            if write_made(w) and w.get("tool") in ("create-reply", "create-draft")
+            and not _revision_of(w) and (w.get("ids") or {}).get("id")}
+    restored: set = set()
     for w in turn.get("writes") or []:
-        if not w.get("executed") or w.get("result") in ("error", "refused"):
+        if not write_made(w):
             continue
         tool, ids = str(w.get("tool") or ""), w.get("ids") or {}
         rec = {"tool": tool, "ok": True, "how": "left as is"}
+        revised = _revision_of(w)
+        if revised:
+            if revised in restored or revised in made:
+                continue
+            restored.add(revised)
+            got = restorer(revised, run_id)
+            status = str((got or {}).get("status") or "error")
+            rec.update(ok=status == "restored", how=f"{'restored' if status == 'restored' else 'not restored'} "
+                                                    f"{revised[:16]}", draft_id=revised, restore=status)
+            if status != "restored":
+                rec["error"] = str((got or {}).get("reason") or (got or {}).get("message") or status)[:200]
+            done.append(rec)
+            continue
         if tool in ("create-reply", "create-draft") and ids.get("id"):
             cmd = _resident_cmd("graph_actions", ["delete-draft", "--message-id", ids["id"]], run_id, live=True)
             rc, _out, err = runner(cmd)
@@ -1862,7 +1942,7 @@ def run_live(job: dict, *, chat=None, runner=None, writer=None, validate: bool =
             turn["fallback"] = "code reply"
         else:
             turn["fallback"] = "claude"
-    if _wrote_something(turn) and backstop_on():
+    if _tried_a_write(turn) and backstop_on():
         try:
             review = backstop_review(job, turn, results, judge=judge)
         except Exception as e:
@@ -2048,8 +2128,7 @@ def report(since: date | None = None) -> dict:
         "by_status": by_status,
         "by_lane": by_lane,
         "live": {"turns": len(live), "by_outcome": live_status,
-                 "writes": sum(1 for t in live for w in t.get("writes") or []
-                               if w.get("executed") and w.get("result") not in ("error", "refused")),
+                 "writes": sum(1 for t in live for w in t.get("writes") or [] if write_made(w)),
                  "invented_times": sum(len(((t.get("checks") or {}).get("shadow") or {}).get("invented") or [])
                                        for t in live),
                  "latency_s": {"p50": _pct(live_lat, 0.5), "p95": _pct(live_lat, 0.95)},

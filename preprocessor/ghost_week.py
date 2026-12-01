@@ -856,8 +856,7 @@ def measure_sched(frm: date, until: date, *, live: bool = False) -> dict:
            "outcomes": sched_agent._outcome_match(turns, remote_llm.read(SCHED_OUTCOMES))}
     if live:
         out["fallbacks"] = _count(turns, lambda t: t.get("fallback"))
-        out["writes"] = sum(1 for t in turns for w in t.get("writes") or []
-                            if w.get("executed") and w.get("result") not in ("error", "refused"))
+        out["writes"] = sum(1 for t in turns for w in t.get("writes") or [] if sched_agent.write_made(w))
     out["error_share"] = _pct(out["errors"], len(turns))
     ids = {t.get("run_id") for t in turns}
     grades = [g for g in remote_llm.read(SCHED_GRADES) if g.get("run_id") in ids and g.get("shadow_grade")]

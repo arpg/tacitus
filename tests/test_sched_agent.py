@@ -651,7 +651,9 @@ def test_backstop_prompt_carries_the_reads_the_writes_and_the_rules(store, monke
     assert "RULE: never reply-all on a poll" in p and "Earlier: User: find time" in p
     assert "### propose-meeting" in p and "2026-10-13T14:00:00-06:00" in p
     assert "### create-reply -> reply_draft_created" in p and "Tuesday 2pm works." in p
-    assert "fill-poll" not in p.split("## What the agent wrote")[1].split("## The agent's reply")[0]
+    wrote = p.split("## What the agent wrote")[1].split("## The agent's reply")[0]
+    assert f"### fill-poll -> refused: {sa.BACKSTOP_NOT_MADE}" in wrote       # shown, as not made
+    assert "### create-reply -> reply_draft_created\n" in wrote
     assert seen["schema"] == sa.BACKSTOP_SCHEMA and seen["model"] == "opus"
 
 
