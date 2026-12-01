@@ -288,7 +288,10 @@ ROOM_COLORS = (
     "#FFFFFF", "#D6D5D5", "#929292", "#5E5E5E", "#000000")
 BASE = "/chat"
 # The sky's settings as a bot with Home and no place saved answers them (sky.page).
-SKY = {"sky": "sky", "temp": "F", "wind": "mph", "place": None,
+SKY = {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
+       "matched": "Matched to your place: City.", "place": None,
+       "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
+                     {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}],
        "note": "Until you save your place, the sky is the one near Denver, with no weather."}
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -1669,7 +1672,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             s.sky_posts.append(body)
             time.sleep(s.sky_delay)
-            ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh")}
+            ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh"),
+                  "scenery": ("match", "mountain", "city", "desert", "coast"), "still": (True, False)}
             for k, v in body.items():
                 if k == "place" and isinstance(v, dict):
                     try:
@@ -1677,8 +1681,10 @@ class Handler(BaseHTTPRequestHandler):
                         s.sky["note"] = ""
                     except (KeyError, TypeError, ValueError):
                         return self._json(400, {"error": "Latitude and longitude are numbers, like 40.01 and -105.27."})
-                elif v in ok.get(k, ()):
+                elif (v is True or v is False) == (k == "still") and v in ok.get(k, ()):
                     s.sky[k] = v
+                    if k == "scenery":  # the matched land shows only with Match my place
+                        s.sky["matched"] = "Matched to your place: City." if v == "match" else ""
                 else:
                     return self._json(400, {"error": f"The sky has no setting named {k!r}."})
             return self._json(200, {**s.sky, "saved": True})
@@ -1880,7 +1886,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, name: str) -> None:
         path = (WEBUI / name).resolve()
-        if path.parent != WEBUI or not path.is_file():
+        if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
             return self._json(404, {"error": "not found"})
         data = self.stub.files_served.get(path.name, None)
         self._send(200, path.read_bytes() if data is None else data,

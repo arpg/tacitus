@@ -1,14 +1,19 @@
-"""The sky tile on Home in the web app, as a person sees it (docs/webchat.md,
-The sky): a clear day, a clear night with its moon, rain and snow beside the
-day at a folded and an open phone's width in both themes, its box held while
-the weather comes, no tile when it is off, its motion only on screen and
-never with reduced motion, "Where am I?" sending this device's place on a
-tap alone, and its part of Home's Settings page. The tiles are the bot's own
+"""The sky scene on Home in the web app, as a person sees it (docs/webchat.md,
+The sky): the scene behind the top of Home for each scenery, at a folded and
+an open phone's widths in both themes, the dark theme always evening; the
+land and the sun or the moon kept under the greeting; the words over it at
+WCAG AA; no scene when the sky is off and a clear sky with sun and moon
+only; the scene ending above a plain line that comes first under the
+header; the drift only on screen and never with Still scenery or reduced
+motion; "Where am I?" sending this device's place on a tap alone; and its
+part of Home's Settings page. The scenes are the bot's own
 (preprocessor/sky.py over made-up places, tests/test_sky.py)."""
 from __future__ import annotations
 
+import base64
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -16,123 +21,258 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from test_sky import EVENING, NOON, state, tile, weather  # noqa: E402
+from test_sky import DENVER, NOON, state, tile, weather  # noqa: E402
 from webui_browser import SIDEWAYS, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
 PHONE_CTX = {**CLOCK, "has_touch": True, "is_mobile": True}
 HERE = {"latitude": 40.0149, "longitude": -105.2712}
+DAY = datetime(2026, 12, 19, tzinfo=DENVER)  # sunrise 7:18, sunset 4:38; a growing moon, high at 9 pm
 
 
-def skies() -> dict:
-    """The four skies the owner asked to see, as the bot builds them."""
-    return {
-        "day": tile(NOON, state(w=weather(NOON, 0, 12.0, rows=[(0, 13), (1, 14)]))),
-        "night": tile(EVENING, state(w=weather(EVENING, 0, -3.0, rows=[(0, -4), (1, -6)]))),
-        "rain": tile(NOON, state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (61, 7), (3, 6)]))),
-        "snow": tile(EVENING, state(w=weather(EVENING, 73, -4.0, rows=[(73, -4)] * 14))),
-    }
+def at(hh: int, mm: int = 0) -> float:
+    return DAY.replace(hour=hh, minute=mm).timestamp()
 
 
-def home_with(sky) -> dict:
+def scene(hh: int, scenery: str = "mountain", code: int | None = None, t: float = 2.0, still: bool = False,
+          mode: str = "weather") -> dict:
+    """The bot's sky at hh:00 on DAY: weather `code` now and all evening, or none (mode "sky")."""
+    now = at(hh)
+    st = state(mode, weather(now, code, t, rows=[(code, t)] * 10) if code is not None else None)
+    st.update(scenery=scenery, still=still)
+    return tile(now, st)
+
+
+def home_with(sky, **greeting) -> dict:
     import webui_stub_server as W
     p = F.payload("normal", dm=W.DM, main=W.MAIN)
     p["sky"] = sky
+    p["greeting"].update(greeting)
     return p
 
 
-def box(page, sel: str) -> dict:
-    return page.locator(sel).first.bounding_box()
+def shown(page, s: dict, scheme: str | None = None) -> None:
+    """Once the page draws the scene `s`."""
+    from playwright.sync_api import expect
+    expect(page.locator(f".h-hello.scene.sc-{s['scenery']}.b-{s['band']}.c-{s['cover']}.f-{s['fall'] or 'none'}")) \
+        .to_have_count(1)
+    expect(page.locator(".h-sky")).to_have_attribute("aria-label", s["say"])
 
 
-USE = "getComputedStyle(document.querySelector('.h-sky use[href$=\"#rain\"]'))"
+# The scene's boxes against the words': where the greeting ends, where the land, the sun or the moon start, where the
+# scene ends and what comes first under the header begins.
+GEOMETRY = """() => { const r = (s) => { const el = document.querySelector(s); return el && el.getBoundingClientRect(); };
+  const next = document.querySelector('.h-hello').nextElementSibling.getBoundingClientRect();
+  const [g, land, body, sc, day, sky] = ['.h-greet', '.sc-land', '.sc-body svg', '.h-scene', '.h-day', '.h-sky'].map(r);
+  return { greet: g.bottom, land: land ? land.top : null, body: body ? body.top : null, end: sc.bottom, next: next.top,
+           side: day.right <= sky.left + 1 && sky.right <= innerWidth }; }"""
+VAR = "(k) => { const el = document.querySelector('.h-hello'); return el && getComputedStyle(el).getPropertyValue(k).trim(); }"
+ANIM = "(s) => { const el = document.querySelector(s); return el ? [getComputedStyle(el).animationName, getComputedStyle(el).animationPlayState] : null; }"
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-@pytest.mark.parametrize("width", [390, 669])
-def test_the_tile_draws_day_night_rain_and_snow_beside_the_day(app, width, scheme):
+@pytest.mark.parametrize("width", [382, 390, 669, 951])
+def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greeting(app, width, scheme):
     from playwright.sync_api import expect
-    page, stub, errors = app(home=home_with(None), viewport={"width": width, "height": 800},
+    page, stub, errors = app(home=home_with(None), viewport={"width": width, "height": 844},
                              context={**PHONE_CTX, "color_scheme": scheme})
     expect(page.locator(".h-greet")).to_be_visible()
-    for name, s in skies().items():
+    for s in (scene(12, "mountain", 0), scene(21, "city", 0), scene(16, "desert", 2), scene(21, "coast", 63, 6.0)):
         stub.set_home(home_with(s))
-        sky = page.locator(".h-sky")
-        expect(sky).to_have_attribute("aria-label", s["say"])
-        expect(sky).to_have_attribute("role", "img")
-        expect(sky).to_have_class(re.compile(rf"\bsky-{s['time']}\b"))
-        wait_for(lambda: "gray" in sky.get_attribute("class").split(), equals=s["gray"], msg=name)
-        wait_for(lambda: [u.get_attribute("href") for u in sky.locator("use").all()], equals=[f"sky.svg#{i}" for i in s["sprites"]])
-        expect(sky.locator("b")).to_have_text(s["temp"])
-        expect(sky).to_contain_text(s["line"])
-        expect(sky).to_contain_text(s["label"])
-        def placed():
-            win, tb, day = box(page, ".sky-win"), sky.bounding_box(), box(page, ".h-day")
-            return ((round(win["width"]), round(win["height"])) == (48, 48) and tb["x"] >= 0
-                    and tb["x"] + tb["width"] <= width
-                    and day["x"] + day["width"] <= tb["x"] + 1)  # the day and the tile side by side
-        wait_for(placed, msg=name)
-        wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0, msg=name)
-        # each layer takes its colour from the sheet's palette, never the default black
-        wait_for(lambda: (fills := page.evaluate("[...document.querySelectorAll('.h-sky use')].map((u) => getComputedStyle(u).fill)"))
-                 and "rgb(0, 0, 0)" not in fills, msg=name)
+        shown(page, s)
+        expect(page.locator(".h-scene")).to_have_attribute("aria-hidden", "true")
+        land = page.locator(".sc-land use")
+        expect(land).to_have_count(len(s["land"]))
+        for i, layer in enumerate(s["land"]):
+            expect(land.nth(i)).to_have_attribute("href", layer)
+        expect(page.locator(".sc-body use")).to_have_count(1 if s["body"] else 0)
+        expect(page.locator(".sc-sky use")).to_have_count(len(s["sky"]))
+        expect(page.locator(".sky-words b")).to_have_text(s["temp"])
+        expect(page.locator(".h-sky")).to_contain_text(s["line"])
+        # the land, the sun and the moon start under the greeting; the words sit beside the day
+        wait_for(lambda: (lambda g: g["land"] >= g["greet"] - .5 and (g["body"] is None or g["body"] >= g["greet"] - 1)
+                          and g["side"])(page.evaluate(GEOMETRY)))
+        wait_for(lambda: page.evaluate(SIDEWAYS)[0] == 0)
     assert not errors, errors
 
 
-def test_the_tile_holds_its_box_and_nothing_moves_when_the_weather_comes(app):
-    """The sky comes with Home; the weather after it lands in the same box:
-    the greeting, the day's split and the tile's height stay where they
-    were. The window holds its size before its art has loaded."""
+def test_only_the_scenery_shown_is_fetched(app):
+    """Each scenery's land is a file of its own, read only while it is the
+    one shown: Home fetches sky.svg and that one file, and a new scenery
+    fetches its own file then."""
     from playwright.sync_api import expect
-    page, stub, errors = app(home=home_with(tile(NOON, state("sky"))), viewport={"width": 390, "height": 800},
-                             context=PHONE_CTX)
-    stub.files_served["sky.svg"] = b'<svg xmlns="http://www.w3.org/2000/svg"/>'  # the art not in yet
-    expect(page.locator(".h-sky")).to_have_attribute("aria-label", re.compile(r"^Sun up, sunset at "))
-    settled(page)
-    before = {k: box(page, k) for k in (".h-greet", ".h-tally", ".h-sky", ".sky-win")}  # settled: the tile drawn, no read on its way
-    assert (round(before[".sky-win"]["width"]), round(before[".sky-win"]["height"])) == (48, 48)
-    stub.files_served.pop("sky.svg")
-    stub.set_home(home_with(skies()["rain"]))
-    expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    settled(page)
-    wait_for(lambda: {k: box(page, k) for k in (".h-greet", ".h-tally", ".sky-win")},
-             equals={k: before[k] for k in (".h-greet", ".h-tally", ".sky-win")})
-    wait_for(lambda: [box(page, ".h-sky")[k] for k in ("y", "height")], equals=[before[".h-sky"][k] for k in ("y", "height")])
+    got: list[str] = []
+    page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844}, context=PHONE_CTX,
+                             init="")
+    page.on("request", lambda r: got.append(r.url.split("/chat/", 1)[-1]) if ".svg" in r.url else None)
+    s = scene(12, "desert", 0)
+    stub.set_home(home_with(s))
+    shown(page, s)
+    expect(page.locator(".sc-land use").first).to_have_attribute("href", "scenery/desert.svg#far")
+    wait_for(lambda: "scenery/desert.svg" in got)
+    page.wait_for_timeout(300)
+    assert [u for u in got if u.startswith("scenery/")] == ["scenery/desert.svg"]  # no other scenery's land
+    coast = scene(13, "coast", 0)
+    stub.set_home(home_with(coast))
+    shown(page, coast)
+    wait_for(lambda: "scenery/coast.svg" in got)
+    assert sorted({u for u in got if u.startswith("scenery/")}) == ["scenery/coast.svg", "scenery/desert.svg"]
+    assert not errors, errors
+
+
+def test_the_light_theme_follows_the_hour_and_the_dark_theme_is_always_evening(app):
+    page, stub, errors = app(home=home_with(scene(12)), viewport={"width": 390, "height": 844},
+                             context={**PHONE_CTX, "color_scheme": "light"})
+    wait_for(lambda: page.evaluate(VAR, "--s1") == "#bcdcf4")  # a blue day
+    stub.set_home(home_with(scene(21)))
+    wait_for(lambda: page.evaluate(VAR, "--s1") == "#abb4d9")  # a pale night
+    page.emulate_media(color_scheme="dark")
+    wait_for(lambda: page.evaluate(VAR, "--s1") == "#090d1c")  # night
+    for hh, s1 in ((8, "#171a33"), (16, "#171b35"), (12, "#151a33")):  # dawn, golden light and day: an evening sky
+        stub.set_home(home_with(scene(hh)))
+        wait_for(lambda: page.evaluate(VAR, "--s1") == s1)
+    wait_for(lambda: page.evaluate(VAR, "--sun") == "#e0a04a")  # by day the sun low and dim
+    assert not errors, errors
+
+
+def test_sun_and_moon_only_is_a_clear_sky_with_the_body_and_no_weather(app):
+    from playwright.sync_api import expect
+    s = scene(10, mode="sky")
+    page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
+    shown(page, s)
+    expect(page.locator(".h-hello")).to_have_class(re.compile(r"\bc-sky\b"))
+    expect(page.locator(".sc-body use")).to_have_attribute("href", "sky.svg#sun")
+    expect(page.locator(".sc-sky, .sc-drift, .sc-low")).to_have_count(0)
+    expect(page.locator(".sky-words b")).to_have_count(0)
+    expect(page.locator(".h-sky")).to_contain_text("Sunset at 4:38 pm")
     assert not errors, errors
 
 
 @pytest.mark.parametrize("width", [390, 669])
-def test_with_the_sky_off_there_is_no_tile_and_the_day_sits_on_the_greeting(app, width):
+def test_with_the_sky_off_there_is_no_scene_and_the_day_sits_on_the_greeting(app, width):
     from playwright.sync_api import expect
     page, stub, errors = app(home=home_with(None), viewport={"width": width, "height": 800}, context=PHONE_CTX)
     expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator(".h-scene")).to_have_count(0)
     expect(page.locator(".h-sky")).to_have_count(0)
-    wait_for(lambda: 0 <= box(page, ".h-greet")["y"] - (box(page, ".h-day")["y"] + box(page, ".h-day")["height"]) <= 8)  # no room kept for a tile that is not there
+    expect(page.locator(".h-hello")).not_to_have_class(re.compile(r"\bscene\b"))
+    gap = """() => $('thread-list').querySelector('.h-greet').getBoundingClientRect().top
+      - $('thread-list').querySelector('.h-day').getBoundingClientRect().bottom"""
+    wait_for(lambda: 0 <= page.evaluate(gap) <= 8)  # no room kept for a sky that is not there
     assert not errors, errors
 
 
-def test_the_sky_moves_only_on_screen(app):
+def test_a_greeting_without_vote_buttons_keeps_the_strip_the_land_stands_in(app):
     from playwright.sync_api import expect
-    page, stub, errors = app(home=home_with(skies()["rain"]), viewport={"width": 390, "height": 560},
-                             context=PHONE_CTX)
-    expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    wait_for(lambda: page.evaluate(f"{USE}.animationName"), equals="sky-fall")
-    wait_for(lambda: page.evaluate(f"{USE}.animationPlayState"), equals="running")
+    s = scene(21, "desert", 0)
+    page, stub, errors = app(home=home_with(s, plain=True), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
+    shown(page, s)
+    expect(page.locator(".h-vote")).to_have_count(0)
+    wait_for(lambda: (lambda g: g["land"] >= g["greet"] - .5 and g["body"] >= g["greet"] - 1)(page.evaluate(GEOMETRY)))
+    assert not errors, errors
+
+
+def test_a_plain_line_first_under_the_header_sits_on_the_page_not_on_the_scene(app):
+    """Home puts "Last updated ..." first under the header when its view is
+    old: the scene ends above it, so the line keeps its colour on the
+    page's own ground; read again, the first card comes first and the land
+    runs under it."""
+    from playwright.sync_api import expect
+    s = scene(13, "coast", 63, 8.0)
+    page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 844}, context=PHONE_CTX)
+    shown(page, s)
+    wait_for(lambda: (lambda g: g["end"] > g["next"] + 20)(page.evaluate(GEOMETRY)))
+    page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
+    expect(page.locator(".h-hello + .h-stale")).to_be_visible()
+    wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
+    page.evaluate("enterHome()")
+    expect(page.locator(".h-stale")).to_have_count(0)
+    wait_for(lambda: (lambda g: g["end"] > g["next"] + 20)(page.evaluate(GEOMETRY)))
+    assert not errors, errors
+
+
+def test_clouds_and_snow_drift_on_screen_only_and_never_when_still(app):
+    from playwright.sync_api import expect
+    snow = scene(21, "city", 73, -4.0)
+    page, stub, errors = app(home=home_with(snow), viewport={"width": 390, "height": 560}, context=PHONE_CTX)
+    shown(page, snow)
+    wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg") == ["sky-drift", "running"])
+    wait_for(lambda: page.evaluate(ANIM, ".sc-low svg") == ["sky-sink", "running"])
+    wait_for(lambda: page.evaluate(ANIM, ".sc-land svg") == ["none", "running"])  # the land stands still
     page.evaluate("$('thread-list').scrollTop = 100000")
-    expect(page.locator(".h-sky")).to_have_class(re.compile(r"\bstill\b"))
-    wait_for(lambda: page.evaluate(f"{USE}.animationPlayState"), equals="paused")
+    expect(page.locator(".h-hello")).to_have_class(re.compile(r"\bhid\b"))
+    wait_for(lambda: page.evaluate(ANIM, ".sc-low svg") == ["sky-sink", "paused"])
     page.evaluate("$('thread-list').scrollTop = 0")
-    expect(page.locator(".h-sky")).not_to_have_class(re.compile(r"\bstill\b"))
+    expect(page.locator(".h-hello")).not_to_have_class(re.compile(r"\bhid\b"))
+    wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg") == ["sky-drift", "running"])
+    still = scene(21, "city", 73, -4.0, still=True)
+    stub.set_home(home_with(still))
+    expect(page.locator(".h-hello")).to_have_class(re.compile(r"\bstill\b"))
+    wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg")[0] == "none" and page.evaluate(ANIM, ".sc-low svg")[0] == "none")
     assert not errors, errors
 
 
-def test_with_reduced_motion_the_sky_stands_still(app):
-    from playwright.sync_api import expect
-    page, stub, errors = app(home=home_with(skies()["rain"]), viewport={"width": 390, "height": 800},
+def test_with_reduced_motion_nothing_moves(app):
+    s = scene(21, "mountain", 73, -4.0)
+    page, stub, errors = app(home=home_with(s), viewport={"width": 390, "height": 800},
                              context={**PHONE_CTX, "reduced_motion": "reduce"})
-    expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    wait_for(lambda: page.evaluate(f"{USE}.animationName"), equals="none")
-    wait_for(lambda: page.evaluate("getComputedStyle(document.querySelector('.h-sky use[href$=\"#cloud-up\"]')).animationName"), equals="none")
+    shown(page, s)
+    wait_for(lambda: page.evaluate(ANIM, ".sc-drift svg")[0] == "none" and page.evaluate(ANIM, ".sc-low svg")[0] == "none")
+    assert not errors, errors
+
+
+# The worst contrast between a line's colour and what lies under its glyphs: one screenshot with the words in magenta
+# (their glyphs' own pixels) and one with them clear (the colour under each, the halo kept), compared in the page.
+WORST = r"""async ([a, b, colour]) => {
+  const load = (s) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = `data:image/png;base64,${s}`; });
+  const px = (i) => { const c = document.createElement('canvas'); [c.width, c.height] = [i.width, i.height];
+    const g = c.getContext('2d'); g.drawImage(i, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; };
+  const [m, k] = (await Promise.all([load(a), load(b)])).map(px);
+  const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const lum = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const t = colour.match(/\d+/g).map(Number), lt = lum(t[0], t[1], t[2]);
+  let worst = 99, n = 0;
+  for (let i = 0; i < m.length; i += 4) {
+    if (255 - m[i] + m[i + 1] + 255 - m[i + 2] >= 60) continue;
+    n += 1;
+    const lb = lum(k[i], k[i + 1], k[i + 2]);
+    worst = Math.min(worst, (Math.max(lt, lb) + 0.05) / (Math.min(lt, lb) + 0.05));
+  }
+  return n > 20 ? worst : 0; }"""
+
+
+PAINT = """async ([sel, paint]) => {
+  const el = document.querySelector(sel);
+  [el, ...el.querySelectorAll('*')].forEach((e) => (paint ? e.style.setProperty('color', paint, 'important') : e.style.removeProperty('color')));
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }"""
+
+
+def worst(page, sel: str) -> float:
+    box = page.locator(sel).first.bounding_box()
+    clip = {"x": max(0, box["x"] - 2), "y": max(0, box["y"] - 2), "width": box["width"] + 4, "height": box["height"] + 4}
+    colour = page.evaluate(f"getComputedStyle(document.querySelector({sel!r})).color")
+    shots = []
+    for paint in ("#ff00ff", "transparent", ""):  # the page's own rules refuse a style tag: the colour through the CSSOM
+        page.evaluate(PAINT, [sel, paint])
+        if paint:
+            shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+    return page.evaluate(WORST, [shots[0], shots[1], colour])
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_words_over_the_scene_meet_wcag_aa_in_its_hardest_skies(app, scheme):
+    """The day, the place and the line (small words: 4.5 to 1) and the
+    greeting (large words: 3 to 1), measured where their glyphs lie, over
+    the skies that came out hardest in each theme: the pale night, snow at
+    night and golden light."""
+    page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
+                             context={**PHONE_CTX, "color_scheme": scheme, "device_scale_factor": 2})
+    for s in (scene(21, "mountain", 0, -3.0), scene(21, "city", 73, -4.0), scene(16, "desert", 0, 5.0)):
+        stub.set_home(home_with(s))
+        shown(page, s)
+        for sel, need in ((".h-day", 4.5), (".h-greet", 3.0), (".sky-words > span:first-child", 4.5),
+                          (".sky-words > span:last-child", 4.5)):
+            wait_for(lambda: worst(page, sel) >= need, timeout=10)
     assert not errors, errors
 
 
@@ -174,7 +314,10 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     from playwright.sync_api import expect
     note = "Until you save your place, the sky is the one near Denver, with no weather."
     page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
-                             sky={"sky": "sky", "temp": "F", "wind": "mph", "place": None, "note": note},
+                             sky={"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
+                                  "matched": "Matched to your place: City.", "place": None, "note": note,
+                                  "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
+                                                {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}]},
                              context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE})
     page.click("#menu")  # the drawer, on a phone
     page.click("#open-settings")
@@ -192,23 +335,41 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     rows.locator("label:has-text('°C')").click()
     wait_for(lambda: len(stub.sky_posts) == 2)
     assert stub.sky_posts[1] == {"temp": "C"}
+    expect(rows.locator("input[value='match']")).to_be_checked()  # Match my place, the default
+    expect(page.locator("#sky-matched")).to_have_text("Matched to your place: City.")
+    expect(rows).to_contain_text("Match my place picks it on your own computer, from your place and a map that comes "
+                                 "with Tacitus, and nothing is sent anywhere for it")
+    rows.locator("label:has-text('Coast')").click()
+    wait_for(lambda: len(stub.sky_posts) == 3)
+    assert stub.sky_posts[2] == {"scenery": "coast"}
+    expect(rows.locator("input[value='coast']")).to_be_checked()
+    expect(page.locator("#sky-matched")).to_be_hidden()  # his own choice: nothing matched
+    still = rows.get_by_role("switch", name="Still scenery")
+    expect(still).not_to_be_checked()
+    still.click()
+    wait_for(lambda: len(stub.sky_posts) == 4)
+    assert stub.sky_posts[3] == {"still": True}
+    expect(still).to_be_checked()
+    expect(page.locator("#sky-note")).to_have_text("Saved.")
     page.click("#sky-here")
     expect(page.locator("#sky-lat")).to_have_value("40.015")
     expect(page.locator("#sky-lon")).to_have_value("-105.271")
-    wait_for(lambda: len(stub.sky_posts), equals=2)  # the button only fills the boxes
+    settled(page)
+    assert stub.sky_posts[4:] == []  # the button only fills the boxes
     page.fill("#sky-name", "Pine Hollow")
     page.press("#sky-name", "Enter")  # saves the place, and leaves Settings open
-    wait_for(lambda: len(stub.sky_posts) == 3)
-    assert stub.sky_posts[2] == {"place": {"name": "Pine Hollow", "lat": "40.015", "lon": "-105.271"}}
+    wait_for(lambda: len(stub.sky_posts) == 5)
+    assert stub.sky_posts[4] == {"place": {"name": "Pine Hollow", "lat": "40.015", "lon": "-105.271"}}
     expect(page.locator("#settings")).to_be_visible()
     expect(page.locator("#sky-note")).to_have_text("Saved.")
     page.fill("#sky-lat", "north")
     page.click("#sky-save")
-    wait_for(lambda: len(stub.sky_posts) == 4)
+    wait_for(lambda: len(stub.sky_posts) == 6)
     expect(page.locator("#sky-note")).to_have_text("Not saved: Latitude and longitude are numbers, like 40.01 and -105.27.")
     wait_for(lambda: page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
       .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
-    wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"), equals=[0, 0])
+    wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"),
+             equals=[0, 0])
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
 
 
@@ -255,7 +416,8 @@ def test_enter_in_a_settings_field_leaves_settings_open(app):
     page.press("#any-field", "Enter")  # a text field Settings may hold later
     page.wait_for_timeout(200)
     expect(page.locator("#settings")).to_be_visible()
-    wait_for(lambda: stub.home_posts == [] and stub.sky_posts == [])  # Enter chose nothing and saved nothing
+    assert stub.home_posts == []  # Enter chose nothing
+    assert stub.sky_posts == []  # and saved nothing
     page.fill("#sky-name", "Pine Hollow")
     page.fill("#sky-lat", "40.015")
     page.fill("#sky-lon", "-105.271")

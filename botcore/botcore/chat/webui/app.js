@@ -1402,18 +1402,20 @@ async function vote(how, text) {
 const DONE_KINDS = new Set(['closed', 'answered']);
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-// The sky where the owner is (docs/webchat.md, The sky): the bot sends sky.svg's layers in order, the words and the place,
-// and the page only places them. Its drift, stars and rain stop while it is off screen.
-const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('still', !e.isIntersecting))) : null;
-function skyTile(s) {
-  const art = svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  s.sprites.forEach((id) => art.append(svgEl('use', { href: `sky.svg#${id}` })));
-  const el = h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: `h-sky sky-${s.time}${s.gray ? ' gray' : ''}`,
-    role: s.ask ? null : 'img', 'aria-label': s.say, onclick: s.ask ? skyHere : null },
-  h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null, s.at ? `at ${s.at}` : s.label),
-    h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line)), h('span', { class: 'sky-win' }, art));
-  if (skySeen) { skySeen.disconnect(); skySeen.observe(el); }
-  return el;
+// The sky where the owner is (docs/webchat.md, The sky): a scene behind the top of Home. The bot sends sky.svg's layers
+// back to front for each place they sit, the hour, the weather and where the sun or the moon stands; the page only stacks
+// them, and the words sit at the right of the day. The drift of clouds and snow stops while Home is off screen.
+const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
+const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
+function skyScene(head, s) {
+  head.classList.add('scene', `sc-${s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
+  ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
+  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); [s[k]].flat().forEach((href) => art.append(svgEl('use', { href }))); return h('div', { class: `sc-${k}` }, art); };
+  head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer)));
+  head.append(h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: 'h-sky', role: s.ask ? null : 'img', 'aria-label': s.say,
+    onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
+    s.at ? `at ${s.at}` : s.label), h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line))));
+  if (skySeen) { skySeen.disconnect(); skySeen.observe(head); }
 }
 // This device's location, read only on a tap, and sent to the owner's own Tacitus alone.
 const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => then(p.coords),
@@ -1444,7 +1446,7 @@ function renderHome(box) {
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
   const main = [h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text))];
-  if (x.sky) main[0].append(skyTile(x.sky));
+  if (x.sky) skyScene(main[0], x.sky);
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
@@ -4109,7 +4111,7 @@ function settingsMenu() {
   $('go-routing').addEventListener('click', () => settingsPage('routing'));
   $('go-home').addEventListener('click', () => settingsPage('home'));
   $('home-rows').addEventListener('change', saveHomeSettings);
-  $('sky-rows').addEventListener('change', (e) => { if (e.target.type === 'radio' && e.target.checked) saveSky({ [e.target.name]: e.target.value }); });
+  $('sky-rows').addEventListener('change', ({ target: t }) => { if (t.type === 'checkbox' || t.checked) saveSky({ [t.name]: t.type === 'checkbox' ? t.checked : t.value }); });
   $('sky-save').addEventListener('click', skyPlace);
   // Enter in a field never submits the dialog's form, which would close Settings; in the home place it saves the place.
   $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); } });
@@ -4198,9 +4200,11 @@ async function saveHomeSettings(e) {
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
 function renderSky(d, boxes = true) {
   $('sky-rows').hidden = false;
-  $('sky-rows').querySelectorAll('[type=radio]').forEach((el) => { el.checked = d[el.name] === el.value; });
+  if (d.sceneries) $('sky-sceneries').replaceChildren(...['match', ...d.sceneries].map((c) => h('label', {}, h('input', { type: 'radio', name: 'scenery', value: c.id || c }), ` ${c.name || 'Match my place'}`)));
+  $('sky-rows').querySelectorAll('[name]').forEach((el) => { el.checked = el.type === 'checkbox' ? d[el.name] === true : d[el.name] === el.value; });
   if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
   $('sky-note').textContent = d.note || '';
+  $('sky-matched').textContent = d.matched || '';
 }
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
 async function saveSky(body) {

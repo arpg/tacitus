@@ -1,98 +1,153 @@
-/* The sky tile's sprites (docs/webchat.md, The sky): the palette and the motion of sky.svg, whose layers the
-   tile on Home stacks (app.css places the tile). A sprite's unset fill takes its layer's colour (--sky-<layer>)
-   and its currentColor the layer's second (--sky-<layer>-2); the window behind them is the sky by day, by night,
-   or gray. The tokens follow the app's light and dark themes. */
+/* The sky scene (docs/webchat.md, The sky): where sky.svg's layers sit behind the top of Home, their colours and their
+   motion. app.js stacks the layers the bot lists and puts the scenery, the hour's band, the cover and what falls on the
+   header as classes (sc-*, b-*, c-*, f-*), and the body's place as --x and --h.
+   A layer's fill takes its role's colour (a scenery file's symbol ids) and its currentColor the role's second. Each role's colour
+   is the scenery's own (--*0) mixed toward the hour's tint, and the far land more, as air does. The light theme
+   follows the hour; the dark theme is always evening: its day is a dusk-toned sky with the sun low and dim. */
 
-:root {
-  --sky-day: #6db2ea, #c4e3fb;
-  --sky-night: #0d1531, #283c6e;
-  --sky-gray: #8394aa, #cdd6e1;
-  --sky-gray-night: #121a2a, #333f57;
-  --sky-sun: #ffd23f;
-  --sky-sun-2: #ff9b1f;
-  --sky-moon: #f6f0d6;
-  --sky-moon-2: #24355f;
-  --sky-star: #fff3b0;
-  --sky-bolt: #ffdc4a;
-  --sky-bolt-2: #f08c00;
-  --sky-cloud: #fff;
-  --sky-cloud-2: #b5cbe3;
-  --sky-back: #c9d6e6;
-  --sky-back-2: #95aac4;
-  --sky-dark: #7f8ca4;
-  --sky-dark-2: #56627b;
-  --sky-fog: #f2f5f9;
-  --sky-fog-2: #bcc8d6;
-  --sky-rain: #1d5fc9;
-  --sky-snow: #fff;
-  --sky-wind: #fff;
-  --sky-wind-2: #6f86a8;
-}
+/* -- where the layers sit ----------------------------------------------------------------------------------------- */
+/* The land's top row is just under the greeting and it ends --under below the header, just under the first card; the
+   sky's row 27 is the top of the header; the sun or the moon stands between the land's rows 7 and 15, right of the
+   vote buttons. Nothing takes room but the strip the land stands in, which the vote buttons take on other days. */
+#thread-list { isolation: isolate; }
+.h-hello.scene { --under: 36px; --fade: 40px; }
+.h-hello.scene:not(:has(.h-vote)) { padding-bottom: 46px; }
+.h-hello.scene:not(:has(+ .h-card)) { --under: 0px; --fade: 20px; } /* a plain line comes next: the scene ends above it */
+.h-scene { position: absolute; z-index: -1; overflow: hidden; pointer-events: none;
+  top: calc(-1 * (var(--bar-h) + 8px)); bottom: calc(-1 * var(--under)); left: calc(50% - 50cqw); width: 100cqw;
+  background: linear-gradient(var(--s1) 18%, var(--s2) 52%, var(--s3) 80%);
+  -webkit-mask-image: linear-gradient(#000 calc(100% - var(--fade)), transparent);
+  mask-image: linear-gradient(#000 calc(100% - var(--fade)), transparent); }
+.h-scene > div { position: absolute; left: 50%; width: 1280px; margin-left: -640px; }
+.h-scene svg { display: block; width: 100%; height: 100%; }
+.h-scene .sc-sky { top: calc(var(--bar-h) - 46px); height: 144px; }
+.h-scene .sc-land, .h-scene .sc-drift, .h-scene .sc-low { bottom: calc(var(--under) - 36px); height: 80px; overflow: hidden; }
+.h-scene .sc-low svg { height: 112px; margin-top: -32px; }
+.h-scene .sc-body { width: 32px; height: 32px; margin: 0; left: calc(120px + var(--x) * (100% - 150px));
+  bottom: calc(var(--under) + 14px + var(--h) * 16px); transform: translate(-50%, 50%); }
 
-/* Moonlit clouds, rain and snow. */
-.sky-night {
-  --sky-cloud: #a5b2cb;
-  --sky-cloud-2: #6c7a99;
-  --sky-back: #76839f;
-  --sky-back-2: #525e7c;
-  --sky-dark: #55617d;
-  --sky-dark-2: #3b4560;
-  --sky-fog: #8691a8;
-  --sky-fog-2: #5d6880;
-  --sky-rain: #8ab4ff;
-  --sky-snow: #e4ecff;
-  --sky-wind: #c6d1e6;
-  --sky-wind-2: #5d6d8e;
-}
+/* -- the words over it: a darker gray than Home's, and a halo in the sky's own colour ----------------------------- */
+.h-hello.scene .h-day, .h-hello.scene .h-sky { color: var(--ink-2); }
+.h-hello.scene .h-day, .h-hello.scene .h-greet, .h-hello.scene .sky-words {
+  text-shadow: 0 0 1px var(--halo), 0 0 3px var(--halo), 0 0 6px var(--halo), 0 0 12px var(--halo); }
 
+/* -- each layer's colours by its role ----------------------------------------------------------------------------- */
+.h-scene use[href$="#far"] { fill: var(--far); color: var(--far-2); }
+.h-scene use[href$="#tree-far"] { fill: var(--tree-far); color: var(--trunk); }
+.h-scene use[href$="#cap"] { fill: var(--cap); }
+.h-scene use[href$="#sea"] { fill: var(--sea); color: var(--sea-2); }
+.h-scene use[href$="#mid"] { fill: var(--mid); color: var(--mid-top); }
+.h-scene use[href$="#near"] { fill: var(--near); color: var(--near-top); }
+.h-scene use[href$="#tree"] { fill: var(--tree); color: var(--trunk); }
+.h-scene use[href$="#house"] { fill: var(--wall); color: var(--roof); }
+.h-scene use[href$="#door"] { fill: var(--door); }
+.h-scene use[href$="#window"] { fill: var(--window); color: var(--pane); }
+.h-scene use[href$="#smoke"] { fill: var(--smoke); }
+.h-scene use[href$="#sun"] { fill: var(--sun); color: var(--sun-2); }
+.h-scene use[href*="#moon"] { fill: var(--moon); color: var(--moon-2); }
+.h-scene use[href*="#star"] { fill: var(--star); color: var(--star-2); }
+.h-scene use[href$="#birds"] { fill: var(--bird); }
+.h-scene use[href*="clouds"] { fill: var(--cloud); color: var(--cloud-2); }
+.h-scene use[href$="#fog"] { fill: var(--fog); color: var(--fog-2); }
+.h-scene use[href*="#rain"], .h-scene use[href*="#drizzle"], .h-scene use[href*="#sleet"] { fill: var(--rain); color: var(--flake); }
+.h-scene use[href*="#snow"] { fill: var(--flake); }
+.h-scene use[href$="#bolt"] { fill: var(--bolt); }
+
+/* -- each scenery's own colours, by day -------------------------------------------------------------------------- */
+.sc-mountain { --far0: #a9c0d8; --far20: #93abc9; --cap0: #eef4fa; --mid0: #9cbf9a; --midtop0: #b3d0a6; --treefar0: #6d9a74;
+  --near0: #86ae86; --neartop0: #9cc092; --tree0: #4f7d5c; --trunk0: #6b5a52; --wall0: #d1a47e; --roof0: #a2564b;
+  --door0: #7a5a4a; --pane0: #6f8399; }
+.sc-city { --far0: #b6c4d4; --far20: #a3b3c6; --cap0: #8e9cae; --mid0: #8e9db0; --midtop0: #a8b6c7; --near0: #8aa48f;
+  --neartop0: #a1b9a2; --tree0: #5d826a; --trunk0: #6b5a52; --wall0: #c4a888; --roof0: #8a6a52; --door0: #6d6258;
+  --pane0: #6c7a8c; }
+.sc-desert { --far0: #d8b18d; --far20: #c49a75; --cap0: #e8cba9; --mid0: #e0c299; --midtop0: #ead1ab; --treefar0: #8fae7f;
+  --near0: #d4ae86; --neartop0: #e0c097; --tree0: #6a9563; --trunk0: #557a50; --wall0: #d9a57b; --roof0: #b8875e;
+  --door0: #87593f; --pane0: #7d6a5e; }
+.sc-coast { --far0: #a9bccf; --far20: #96abc2; --sea0: #8cb5cf; --sea20: #c4dceb; --mid0: #a0a596; --midtop0: #9dbb86;
+  --near0: #e2d1ad; --neartop0: #ecdcbb; --tree0: #8aa77a; --trunk0: #b39d79; --wall0: #f3f1ea; --roof0: #c4524a;
+  --door0: #5d5a66; --pane0: #8b97a6; }
+/* lying snow, and snow on the far land */
+.f-snow, .f-snow-heavy, .f-sleet { --midtop0: #f4f7fb; --neartop0: #f4f7fb; --cap0: #fbfcfe; }
+.sc-mountain:is(.f-snow, .f-snow-heavy) { --far0: #cfd8e6; --far20: #bcc7d8; --mid0: #dde4ee; --near0: #e4e9f1; }
+
+/* -- the mix: the scenery's colours toward the hour --------------------------------------------------------------- */
+.h-hello.scene {
+  --far: color-mix(in oklab, var(--far0), var(--tint) var(--k-far));
+  --far-2: color-mix(in oklab, var(--far20), var(--tint) var(--k-far));
+  --cap: color-mix(in oklab, var(--cap0), var(--tint) var(--k-far));
+  --sea: color-mix(in oklab, var(--sea0, #000), var(--tint) var(--k));
+  --sea-2: color-mix(in oklab, var(--sea20, #000), var(--tint) var(--k));
+  --mid: color-mix(in oklab, var(--mid0), var(--tint) var(--k));
+  --mid-top: color-mix(in oklab, var(--midtop0), var(--tint) var(--k));
+  --tree-far: color-mix(in oklab, var(--treefar0, #000), var(--tint) var(--k));
+  --near: color-mix(in oklab, var(--near0), var(--tint) var(--k));
+  --near-top: color-mix(in oklab, var(--neartop0), var(--tint) var(--k));
+  --tree: color-mix(in oklab, var(--tree0), var(--tint) var(--k));
+  --trunk: color-mix(in oklab, var(--trunk0), var(--tint) var(--k));
+  --wall: color-mix(in oklab, var(--wall0), var(--tint) var(--k));
+  --roof: color-mix(in oklab, var(--roof0), var(--tint) var(--k));
+  --door: color-mix(in oklab, var(--door0), var(--tint) var(--k));
+  --pane: color-mix(in oklab, var(--pane0), var(--tint) var(--k));
+  --window: var(--pane); }
+/* fog: bands of the sky's own colour, a little lighter (light) or darker (dark), lying over the far land */
+.h-hello.scene { --fog: color-mix(in oklab, var(--s3), var(--fog-to) 35%); --fog-2: var(--s2); --fog-to: #fff; }
+/* lit windows and the lighthouse's lamp after dark, and in a storm */
+.h-hello.scene:is(.b-dusk, .b-night, .c-dark) { --window: var(--lit); }
+
+/* -- the light theme: the hour, high-key ------------------------------------------------------------------------- */
+:root { --ink-2: #39404b; }
+.h-hello.scene { --tint: #fff; --k: 0%; --k-far: 14%; --lit: #ffd36b;
+  --s1: #bcdcf4; --s2: #d2e8f8; --s3: #e6f2fb; --halo: #c6e1f6;
+  --sun: #ffd75e; --sun-2: #ffa94a; --moon: #fbf6e2; --moon-2: #9aa2c8; --star: #fffbe6; --star-2: #fff;
+  --bird: #4b5568; --cloud: #fff; --cloud-2: #d3dde9; --rain: #9db4d2; --flake: #fff;
+  --bolt: #ffcf33; --smoke: #e9ecf4; }
+.h-hello.b-dawn { --tint: #d8c3dc; --k: 22%; --k-far: 34%; --s1: #c9d1ea; --s2: #e9d4de; --s3: #f8dcc6; --halo: #d4d6ea;
+  --sun: #ffd26a; --sun-2: #ff9a5a; }
+.h-hello.b-golden { --tint: #f2c48f; --k: 24%; --k-far: 34%; --s1: #cad3ea; --s2: #f2dcc4; --s3: #fbd09c; --halo: #d6d9ea;
+  --sun: #ffc24a; --sun-2: #ff8a3a; }
+.h-hello.b-dusk { --tint: #9094c3; --k: 38%; --k-far: 46%; --s1: #aeb4d8; --s2: #c9c0dd; --s3: #eec6c6; --halo: #b8bddd;
+  --star-2: #fff4c2; }
+.h-hello.b-night { --tint: #7d87b8; --k: 52%; --k-far: 58%; --s1: #abb4d9; --s2: #bbc2e1; --s3: #cdd3ea; --halo: #b3bbdc;
+  --smoke: #d2d7ec; }
+.h-hello.scene:is(.c-over, .c-fog, .c-wet, .c-dark) { --tint: #b9c0c8; --k: 30%; --k-far: 40%;
+  --s1: #c6ccd4; --s2: #d4d9e0; --s3: #e2e6eb; --halo: #ccd2d9; --cloud: #eef1f5; --cloud-2: #c2cad4; }
+.h-hello.scene.c-wet { --cloud: #e3e7ec; --cloud-2: #b4bdc8; }
+.h-hello.scene.c-dark { --s1: #b2b9c4; --s2: #c1c7d0; --s3: #d1d6dd; --halo: #b8bfc9; --cloud: #d3d8df; --cloud-2: #a3acb8; }
+.h-hello.scene:is(.b-dusk, .b-night):is(.c-over, .c-fog, .c-wet, .c-dark) { --tint: #8a91ad; --k: 52%; --k-far: 56%;
+  --s1: #adb4cc; --s2: #bcc2d6; --s3: #ccd1e0; --halo: #b3bad0; --cloud: #d7dbe6; --cloud-2: #b3bacb; }
+
+/* -- the dark theme: always evening ------------------------------------------------------------------------------ */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --sky-day: #2c639a, #5a8fc2;
-    --sky-night: #080d1f, #1b2850;
-    --sky-gray: #46546a, #6c7b90;
-    --sky-gray-night: #0c111c, #252e41;
-    --sky-cloud: #edf1f7;
-    --sky-cloud-2: #9fb2c9;
-    --sky-back: #bccbdb;
-    --sky-back-2: #8597ae;
-    --sky-rain: #9cc2ff;
-  }
+  :root { --ink-2: #c6ccd5; }
+  .h-hello.scene { --fog-to: #000; }
+  .h-hello.scene { --tint: #29264a; --k: 60%; --k-far: 66%; --lit: #f2c25c;
+    --s1: #151a33; --s2: #262444; --s3: #4a3046; --halo: #151a33;
+    --sun: #e0a04a; --sun-2: #b0652c; --moon: #e6dfc2; --moon-2: #26304f; --star: #e9e1b4; --star-2: #fff6cf;
+    --bird: #9ea8bb; --cloud: #3b4452; --cloud-2: #2c333e; --rain: #7f9dca;
+    --flake: #b9c3d9; --bolt: #f5c542; --smoke: #3a4258; }
+  .h-hello.b-dawn { --tint: #33284a; --k: 60%; --k-far: 66%; --s1: #171a33; --s2: #2c2443; --s3: #553146; --halo: #171a33;
+    --sun: #e09a56; --sun-2: #b05a3a; }
+  .h-hello.b-golden { --tint: #3b2b38; --k: 58%; --k-far: 64%; --s1: #171b35; --s2: #33284a; --s3: #6a3f36; --halo: #171b35;
+    --sun: #e8963e; --sun-2: #b45a22; }
+  .h-hello.b-dusk { --tint: #1e2038; --k: 70%; --k-far: 74%; --s1: #0f1328; --s2: #1d1d3a; --s3: #3c2a48; --halo: #0f1328; }
+  .h-hello.b-night { --tint: #0e1328; --k: 78%; --k-far: 82%; --s1: #090d1c; --s2: #0f1630; --s3: #18213f; --halo: #090d1c;
+    --smoke: #262d45; }
+  .h-hello.scene:is(.c-over, .c-fog, .c-wet, .c-dark) { --tint: #262a33; --k: 64%; --k-far: 70%;
+    --s1: #1a1d26; --s2: #23262f; --s3: #2f3139; --halo: #1a1d26; --cloud: #3a404c; --cloud-2: #2b303a; }
+  .h-hello.scene.c-wet { --cloud: #363c48; --cloud-2: #282d36; }
+  .h-hello.scene.c-dark { --s1: #14171d; --s2: #1b1f26; --s3: #252a32; --halo: #14171d; --cloud: #2c313a; --cloud-2: #1f232a; }
+  .h-hello.scene:is(.b-dusk, .b-night):is(.c-over, .c-fog, .c-wet, .c-dark) { --tint: #12161f; --k: 82%; --k-far: 84%;
+    --s1: #0e121c; --s2: #151a26; --s3: #1e2433; --halo: #0e121c; --cloud: #262c3a; --cloud-2: #1b202b; }
 }
 
-.sky-win { background: linear-gradient(var(--sky-day)); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
-.sky-night .sky-win { background: linear-gradient(var(--sky-night)); }
-.h-sky.gray .sky-win { background: linear-gradient(var(--sky-gray)); }
-.sky-night.gray .sky-win { background: linear-gradient(var(--sky-gray-night)); }
-.sky-win svg { shape-rendering: crispEdges; }
-
-.sky-win [href*="#sun"] { fill: var(--sky-sun); color: var(--sky-sun-2); }
-.sky-win [href*="#moon"] { fill: var(--sky-moon); color: var(--sky-moon-2); }
-.sky-win [href*="#star"] { fill: var(--sky-star); }
-.sky-win [href*="#cloud"] { fill: var(--sky-cloud); color: var(--sky-cloud-2); }
-.sky-win [href*="#cloud-back"] { fill: var(--sky-back); color: var(--sky-back-2); }
-.sky-win [href*="#cloud-dark"] { fill: var(--sky-dark); color: var(--sky-dark-2); }
-.sky-win [href*="#fog"] { fill: var(--sky-fog); color: var(--sky-fog-2); }
-.sky-win [href*="#rain"], .sky-win [href*="#drizzle"], .sky-win [href*="#sleet"] { fill: var(--sky-rain); color: var(--sky-snow); }
-.sky-win [href*="#snow"] { fill: var(--sky-snow); }
-.sky-win [href*="#bolt"] { fill: var(--sky-bolt); color: var(--sky-bolt-2); }
-.sky-win [href*="#wind"] { fill: var(--sky-wind); color: var(--sky-wind-2); }
-
-/* A slow drift, twinkling stars, a flickering bolt, and rain and snow that fall a row at a time (what falls
-   repeats every 6 rows, sky_sprites.FALL). Each moves in whole grid cells, so the art stays sharp and the page
-   paints a few times a second at most. Paused off screen (app.js adds `still`), and none with reduced motion. */
-@keyframes sky-fall { to { transform: translateY(6px); } }
-@keyframes sky-drift { 50% { transform: translateX(1px); } }
-@keyframes sky-blink { 50% { opacity: .3; } }
-.sky-win [href*="#cloud"] { animation: sky-drift 9s step-end infinite; }
-.sky-win [href*="#cloud-back"] { animation-duration: 13s; animation-direction: reverse; }
-.sky-win [href$="#stars"] { animation: sky-blink 4.4s step-end infinite; }
-.sky-win [href$="#stars-2"] { animation: sky-blink 2.6s step-end 1.3s infinite; }
-.sky-win [href$="#rain"], .sky-win [href$="#sleet"] { animation: sky-fall .9s steps(6) infinite; }
-.sky-win [href$="#rain-heavy"] { animation: sky-fall .6s steps(6) infinite; }
-.sky-win [href$="#drizzle"] { animation: sky-fall 1.8s steps(6) infinite; }
-.sky-win [href*="#snow"] { animation: sky-fall 3.6s steps(6) infinite; }
-.sky-win [href$="#bolt"] { animation: sky-blink 2.2s step-end 1s infinite; }
-.h-sky.still use { animation-play-state: paused; }
+/* -- motion: low clouds drift and snow sinks, a cell at a time, slowly; only over the land, away from the words.
+   Paused while Home is off screen (app.js adds `hid`); none with Still scenery or with reduced motion. ------------- */
+@keyframes sky-drift { from { transform: translateX(-24px); } to { transform: translateX(24px); } }
+@keyframes sky-sink { to { transform: translateY(32px); } }
+.h-scene .sc-drift svg { animation: sky-drift 150s steps(24) infinite alternate; }
+.h-hello:is(.f-snow, .f-snow-heavy) .sc-low svg { animation: sky-sink 24s steps(16) infinite; }
+.h-hello.hid .h-scene svg { animation-play-state: paused; }
+.h-hello.still .h-scene svg { animation: none; }
 @media (prefers-reduced-motion: reduce) {
-  .sky-win use { animation: none !important; }
+  .h-scene svg { animation: none !important; }
 }

@@ -1086,30 +1086,44 @@ never reach Home.
 
 ### The sky
 
-A small window beside the day on Home shows the sky where the owner is:
-the sun by day, the moon with its real phase at night, the weather now,
-the temperature and one line for the rest of the day or the night ("Rain
-from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the one
-decorative thing on Home, so it stays small and quiet.
+Behind the top of Home, a pixel-art scene shows the sky where the owner
+is: the sky's colours by the hour, the sun or the moon (with its real
+phase) where it stands, the weather now, and a land under it that he
+chooses (mountains, a city, a desert or a coast). Beside the day sit the
+place, the temperature and one line for the rest of the day or the night
+("Rain from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the
+one decorative thing on Home, so it stays quiet: calm sky behind the
+words, the land and its small things below them.
 
 **The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`,
 ready to draw (`sky.tile`, one call in `home_screen.build`): `label` (the
-place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `sprites`
-(the ids of `webui/sky.svg`, back to front), `time` (`day` or `night`),
-`gray` (a gray sky), `temp` ("41°" or empty), `line`, `at` (the reading's
-time once it is over an hour old), `read_at` (when the weather was read),
-`say` (the one sentence a screen reader says: "Cloudy, 41 degrees, rain
-from 3 pm, in Pine Hollow.") and `ask` ("Where am I?" or empty); `null`
-when the sky is off or no place can be named. Nothing in it changes as the
-minutes pass, so it sends the `home` event only when what it draws
-changes. No model is asked.
+place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `temp`
+("41°" or empty), `line`, `at` (the reading's time once it is over an
+hour old), `read_at` (when the weather was read), `say` (the one sentence
+a screen reader says: "Cloudy, 41 degrees, rain from 3 pm, in Pine
+Hollow.") and `ask` ("Where am I?" or empty); and the scene: `scenery`,
+`band` (the hour: `dawn` from 40 minutes before sunrise to 50 after,
+`golden` the 70 minutes before sunset, `dusk` the 45 after it, `night`
+and `day` the rest), `cover` (`clear`, `few`, `part`, `over`, `fog`,
+`wet`, `dark`, or `sky` with no weather), `fall` (what falls, or empty),
+`body` (`sun`, `moon-0` to `moon-7`, or empty while neither is up or
+clouds hide it), `x` and `h` (its place: 0 to 1 from where it rises to
+where it sets, and its height), `sky`, `land`, `drift` and `low` (the
+layers to draw, back to front, for each place they sit, each a link to
+its art: `sky.svg#rain`, `scenery/coast.svg#sea`) and `still`; `null` when the sky is off or no place can be named. The sun
+and the moon take a step every 20 minutes, so the sky changes a few times
+an hour and the `home` event goes out only then, or when the weather or
+the hour changes. No model is asked.
 
 - The sun and the moon are computed in the bot from the time and a
   latitude and longitude, with no network: sunrise and sunset by the NOAA
   solar formulas, the moon's phase (one of 8) and how much of it is lit by
   Meeus' phase terms. South of the equator the moon is drawn lit on the
-  other side.
-- The weather (WMO codes, mapped to the sprites in one table, `sky.WMO`)
+  other side. The sun stands between sunrise and sunset; the moon shows
+  while it is up, from its hour angle (the sun's, less the moon's
+  elongation), so a growing moon shows in the evening and a waning one
+  only late at night.
+- The weather (WMO codes, mapped to a cover and what falls in one table, `sky.WMO`)
   comes from a provider behind a small interface (`sky.PROVIDERS`;
   Open-Meteo by default: free, no key, worldwide). Only an owner process
   asks it (the bot, from Home's live read, `sky.read`), never the resident,
@@ -1125,7 +1139,7 @@ changes. No model is asked.
   request is in the owner-private outbound log (`outbound-owner.jsonl`).
   The answer is kept in the owner-private `sky-weather.json`: shown while
   it is under three hours old (with its time after the first hour), after
-  that the tile shows the sun and the moon alone.
+  that the scene shows the sun and the moon alone.
 
 **Where he is**, never guessed from mail (`sky.where`): at home, the home
 place he saved, else the principal city of the home time zone ("near
@@ -1135,7 +1149,7 @@ time zone, younger than `home.sky.trip_days` days, 14 by default; it is
 not used once he is home); else today's trip block on the calendar when
 its location has coordinates, or a city tzdata names; else, in another
 time zone (the device's, or travel mode's), that zone's city, labelled
-"near Lisbon", with no weather, and the tile becomes a button: "Where am
+"near Lisbon", with no weather, and the words beside the day become a button: "Where am
 I?" reads this device's location on that tap alone (the browser's own
 permission prompt) and sends it to the owner's own Tacitus (`POST
 /api/home/here`, `Home.here`, a chat action like the vote, so a phone on
@@ -1143,29 +1157,80 @@ the relay can send it), which keeps it for this trip.
 
 **Settings** (Settings, Home, The sky; `/api/settings/sky`, the
 owner-private `sky.json`; or `python3 preprocessor/sky.py
-mode|place|units|show|tile` as the owner): The sky is Off, Sun and moon
-(the default: nothing leaves the machine) or Weather too; temperature in
-°F or °C and wind in mph or km/h, by default from the country of the home
-time zone (°F and mph in the US); the home place, a name with a latitude
-and longitude, which "Use this device's location" fills from the browser's
-location on a tap (the boxes only: Save place sends them, to the owner's
-own Tacitus alone). Only the owner's own web chat saves them, as for every
-settings page. Enter in a Settings field never closes Settings (its pages
-are one dialog form); in the home place it saves the place.
+mode|place|units|scenery|still|show|tile` as the owner): The sky is Off,
+Sun and moon (the default: nothing leaves the machine) or Weather too;
+temperature in °F or °C and wind in mph or km/h, by default from the
+country of the home time zone (°F and mph in the US); Scenery, Match my
+place (the default) or Mountains, City, Desert or Coast, the land under
+the sky (his own choice wins wherever he is, and code never changes it);
+Still scenery, off by default, which stops the drift; the home place, a name with a latitude and longitude, which "Use
+this device's location" fills from the browser's location on a tap (the
+boxes only: Save place sends them, to the owner's own Tacitus alone). Only
+the owner's own web chat saves them, as for every settings page. Enter in
+a Settings field never closes Settings (its pages are one dialog form); in
+the home place it saves the place.
 
-**The app's side.** The tile sits in the greeting's first row, beside the
-day, a 48 px window whose size is set before its art loads, so nothing
-moves when the sky or the weather arrives; with the sky off there is no
-tile and no room kept for one. Its art is `webui/sky.svg`, one sprite
-sheet of pixel-art layers on a 24 by 24 grid, drawn by
-`scripts/sky_sprites.py` (the sun, the moon in 8 phases, each also small,
-stars, clouds in five places, fog, drizzle, rain, heavy rain, sleet, snow,
-heavy snow, a bolt, wind) and stacked as the bot lists them, so a few
-sprites make every sky. Its palette and motion are `webui/sky.css` (tokens
-for the light and dark themes, moonlit clouds at night): a slow drift,
-twinkling stars, and rain and snow that fall a cell at a time, paused
-while the tile is off screen and none with reduced motion. The page only
-places the sprites and the words; a screen reader hears the one sentence.
+**Match my place** (`sky.scenery_for`) picks the land on the owner's own
+machine from the place the sky is for: the home place (or the home zone's
+city until he saves one), and on a trip the trip's place, so the scene
+changes when he travels. Settings says what it matched ("Matched to your
+place: mountains."). The place is taken rounded to 0.1 degree, as the
+weather takes it. Within `home.sky.city_km` (25 km by default) of the
+centre of a city of a million people it is a city, the reach growing
+with the city's size (0.7 to 1.6 times; the table holds the cities of
+250,000 people and more); else with the sea within `home.sky.coast_km`
+(15 km) a coast; else in a desert climate (Köppen-Geiger BWh or BWk) a
+desert; else mountains. Both distances are typed settings. The table is
+`preprocessor/sky_places.bin` (25 KB), built once by
+`scripts/sky_places.py` from Natural Earth's populated places and land at
+1:50m (public domain) and Beck et al. (2018)'s 0.5 degree Köppen-Geiger
+map (CC BY 4.0; credited in the README): the cities' positions and sizes
+with no names, a 0.25 degree land mask and a 0.5 degree desert and steppe
+grid. **Nothing is sent anywhere for it**: no lookup, no service. The
+only thing the sky sends is the weather's request with Weather too: the
+place rounded to about 11 km, to Open-Meteo, as above.
+
+**The app's side.** The scene is the first child of Home's header and
+takes no room of its own: it reaches up under the bar (which blurs it),
+out to the pane's edges and just under the first card, and fades into the
+page there. The land's top row is just under the greeting, so the land
+stands in the strip the vote buttons sit in (on a day whose greeting has
+no vote buttons the header keeps that strip for it), and the sun or the
+moon stands there too, right of the vote buttons and never behind the
+words. When a plain line comes first under the header ("Last updated
+...", a status alert) the scene ends above it, so the line sits on the
+page's own ground. With the sky off there is no scene and no room kept
+for one, and Home looks as it did before the sky. The words beside the
+day and the greeting get a darker gray than Home's and a soft halo in the
+sky's own colour; every state, scenery, theme and width meets WCAG AA
+(tests/test_webui_sky.py measures the hardest skies where the glyphs lie).
+
+Its art is drawn by `scripts/sky_sprites.py`: pixel art of whole cells,
+one path per colour, two colours a layer (its fill and currentColor).
+`webui/sky.svg`, read by every page, holds the bodies (the sun, the moon
+in 8 phases), the sky (stars, the first star at dusk, birds on two
+mornings in three, clouds in three covers, rain, drizzle, sleet, snow, a
+bolt), and fog, low clouds and what falls over any land. Each scenery's
+land is a file of its own, `webui/scenery/<id>.svg`, whose title is its
+name and whose symbols are its layers (mountains: snowy peaks, hills with
+pines, a cabin whose chimney smokes at night; city: pale towers, a crane,
+nearer blocks with windows that light at night, a water tower; desert:
+mesas in bands of rock, cactuses, an adobe house; coast: the sea to the
+horizon, an island, a headland with a lighthouse whose lamp lights at
+night, a small boat). Home fetches a scenery's file only while that
+scenery is shown. The sceneries are the files present (`sky.sceneries`):
+the setting takes "match" or any of them, Settings lists them by their
+titles, and `app.js` holds no list of them, so a scenery is added as a
+file. `webui/sky.css` colours
+each layer by its role (far, cap, sea, mid, near, tree, house, door,
+window, smoke): the scenery's own colours mixed toward the hour's tint,
+gray under a gray sky, lying snow when it snows. The light theme follows
+the hour; the dark theme is always evening, its day a dusk-toned sky with
+the sun low and dim, its night the night. The low clouds drift and snow
+sinks over the land, a cell at a time and slowly, never near the words;
+nothing moves while Home is off screen, with Still scenery, or with
+reduced motion. The page only stacks the layers and places the words; a
+screen reader hears the one sentence.
 
 ### One list
 
