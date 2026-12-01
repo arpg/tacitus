@@ -1622,18 +1622,20 @@ On `withhold` the writes are undone under the turn's run id: a draft the
 turn made is deleted as the resident (the journal records it and no
 card is posted), the staged file removed, the created hold deleted.
 A draft that already existed and that the turn revised (update-draft,
-or create-reply reusing the thread's draft) gets back the text it had
-before the turn: the mediator's child keeps that text owner-side before
-the revision (`draft_events.keep_before`, the first revision of each
-run), and the bot puts it back (`graph_actions restore-draft`, an owner
-process that no mediator started; the body comes from that record, never
-an argument) and draws its live Send card again from the restored text
+or create-reply reusing the thread's draft; on Gmail also a file attached
+or removed) gets back the text it had before the turn: the mediator's
+child keeps it owner-side before the revision (`draft_events.keep_before`,
+the first revision of each run; on Gmail the draft's whole message), and
+the bot puts it back (`graph_actions restore-draft`, or `gmail_client
+restore-draft`, an owner process that no mediator started; the body
+comes from that record, never an argument) and draws its live Send card
+again from the restored text
 (`_refresh_send_confirmation`: the buttons send what it shows, same
 message, same 48-hour window). The journal's `restored` record takes the
 draft out of the run's revisions, so Claude's redo does not offer the
 withheld text again. When the earlier text was not kept (a resident
-process with no mediator, a Gmail draft), the card loses its Send
-button with a plain line saying why and what to do; a draft he edited
+process with no mediator, a message too large to keep), the card loses
+its Send button with a plain line saying why and what to do; a draft he edited
 after the revision keeps his text. The withheld notice says "The earlier
 draft was put back." or that a Send button is gone. Claude then takes
 the turn from the start, as it does when the agent wrote nothing. A
@@ -1700,7 +1702,9 @@ backstop before anything is posted (`_backstop_remote_turn`, the same
 reviewer as §2.14, over the turn's tool calls, each result kept to
 12,000 characters, the drafts it created or revised, each read back by
 id with its thread and the rows it names, and the events it staged). On
-`withhold` the drafts it made are deleted under the run id, the drafts
+`withhold` the drafts it made are deleted under the run id (a Gmail one
+through `mail_actions delete-draft --provider gmail`, its lock held and
+the deletion journalled as on Outlook, so no card follows), the drafts
 it revised get their earlier text and their Send cards back (§2.14), the
 staged events dropped, a note posted (`:shield: The on-prem draft was
 withheld (...). Redoing it on Claude.`, with the line on any draft put

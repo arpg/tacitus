@@ -2138,7 +2138,10 @@ def cmd_restore_draft(args):
     `restored`, `unavailable` (nothing kept: the revision stays and the bot
     retires its Send card), `owner_edited` (he edited the draft after the
     revision: his text stays) or `refused`."""
-    if not _owner_trust.is_owner_process() or os.environ.get("EA_MEDIATED_VERB"):
+    # A mediated child: the mediator's mark, or, once check_child_parse took
+    # it, the flag the entry point keeps (`_mediated`, set under __main__).
+    if (os.environ.get("EA_MEDIATED_VERB") or globals().get("_mediated")
+            or not _owner_trust.is_owner_process()):
         print(json.dumps({"status": "refused", "reason": "only the bot puts a draft back"}))
         return
     before = _draft_events.body_before(args.message_id, args.run_id)

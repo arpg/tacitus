@@ -38,13 +38,15 @@ The body a revision replaced
 ----------------------------
 When a run revises a draft in an owner process (the mediator's child that
 runs the lane's update-draft, or create-reply's reuse of a draft on the
-thread), the body that stood before is kept owner-side (keep_before,
-BEFORE_FILE), the first revision of each run only. If the scheduling
-backstop withholds that run, the bot puts it back (graph_actions
-restore-draft, body_before) and records `restored`, which takes the
-draft out of the run's `updated` set (effective_drafts). A revision made
-where nothing is kept (a resident process, Gmail) cannot be undone; the
-bot then retires its Send card instead.
+thread; on Gmail the draft's whole message before update-draft,
+attach-file or remove-attachment), the body that stood before is kept
+owner-side (keep_before, BEFORE_FILE), the first revision of each run
+only. If the scheduling backstop withholds that run, the bot puts it back
+(graph_actions or gmail_client restore-draft, body_before) and records
+`restored`, which takes the draft out of the run's `updated` set
+(effective_drafts). A revision made where nothing is kept (a resident
+process with no mediator, a message past BEFORE_MAX_CHARS) cannot be
+undone; the bot then retires its Send card instead.
 
 The journal is append-only and self-pruning (rewritten when it exceeds
 MAX_BYTES, keeping the newest half). Concurrent appends are safe at the
@@ -246,9 +248,11 @@ def keep_before(draft_id: str, content: str, content_type: str = "Text", *,
                 conversation_id: str = "") -> bool:
     """Keep the draft's body as it stands before this run revises it, in
     the owner-private BEFORE_FILE: the first revision of a run wins, so a
-    run that revises twice is undone to before its first. Nothing outside
-    keeps_before(), for an empty body, or past BEFORE_MAX_CHARS. Never
-    raises; True when kept."""
+    run that revises twice is undone to before its first. `content_type`
+    is HTML or Text for an Outlook body, `raw` for a Gmail draft's whole
+    message (RFC 822, base64url: its text, headers and files). Nothing
+    outside keeps_before(), for an empty body, or past BEFORE_MAX_CHARS.
+    Never raises; True when kept."""
     run_id = current_run_id()
     if not draft_id or not content or len(content) > BEFORE_MAX_CHARS or not keeps_before():
         return False
@@ -267,7 +271,8 @@ def keep_before(draft_id: str, content: str, content_type: str = "Text", *,
         if key in data:
             return None
         data[key] = {"draft_id": draft_id, "run_id": run_id, "at": at, "content": content,
-                     "content_type": "HTML" if str(content_type or "").lower().startswith("html") else "Text",
+                     "content_type": ("raw" if content_type == "raw" else
+                                      "HTML" if str(content_type or "").lower().startswith("html") else "Text"),
                      "conversation_id": conversation_id or ""}
         kept = sorted(data.items(), key=lambda kv: str(kv[1].get("at") or ""))[-BEFORE_MAX:]
         return json.dumps(dict(kept))

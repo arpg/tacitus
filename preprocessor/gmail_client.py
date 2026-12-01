@@ -633,6 +633,88 @@ def _journal(action: str, result: dict, verb: str, email: str,
         pass
 
 
+def _draft_events_mod():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import draft_events
+    return draft_events
+
+
+def _keep_before(email: str, draft_id: str) -> None:
+    """Keep the draft's whole message (raw RFC 822: its text, headers and
+    files) as it stands before this run revises it (draft_events.keep_before),
+    so a revision the scheduling backstop withholds can be put back
+    (restore-draft). An owner process in a run only (the mediator's child
+    running a lane's verb); never the owner's own edit or the bot's
+    rewrite. Never raises."""
+    try:
+        owner = _draft_owner_mod()
+        if os.environ.get(owner.OWNER_EDIT_ENV) == "1" or os.environ.get(owner.BOT_REWRITE_ENV) == "1":
+            return
+        events = _draft_events_mod()
+        if not events.keeps_before():
+            return
+        service = _get_service(email)
+        if not service:
+            return
+        d = service.users().drafts().get(userId="me", id=draft_id, format="raw").execute()
+        msg = (d or {}).get("message") or {}
+        events.keep_before(draft_id, str(msg.get("raw") or ""), "raw",
+                           conversation_id=str(msg.get("threadId") or ""))
+    except Exception as e:
+        print(f"Warning: the draft before this revision was not kept: {e}", file=sys.stderr)
+
+
+def restore_draft(email: str, draft_id: str, run_id: str, *, mediated: bool = False) -> dict:
+    """Put back the whole message a run's revision replaced: the bot, when
+    the scheduling backstop withholds the turn that revised the draft. The
+    message is the owner's own record of the draft before that run's first
+    revision (draft_events.body_before), never an argument, and only the
+    bot runs this: an owner process that no mediator started (`mediated`:
+    main's check_child_parse found the mediator's mark). Answers
+    `restored`, `unavailable` (nothing kept: the bot retires its Send
+    card), `owner_edited` (he edited it after the revision: his text
+    stays), `refused` or an error."""
+    try:
+        import owner_trust
+    except ModuleNotFoundError:
+        from preprocessor import owner_trust
+    try:
+        import mail_mediation
+    except ModuleNotFoundError:
+        from preprocessor import mail_mediation
+    if mediated or os.environ.get(mail_mediation.MEDIATED_VERB_ENV) or not owner_trust.is_owner_process():
+        return {"status": "refused", "reason": "only the bot puts a draft back"}
+    events = _draft_events_mod()
+    before = events.body_before(draft_id, run_id)
+    if not before or before.get("content_type") != "raw":
+        return {"status": "unavailable", "draft_id": draft_id,
+                "reason": "the draft from before this revision was not kept"}
+    owner = _draft_owner_mod()
+    mark = owner.mark(draft_id) or {}
+    if (mark.get("edited_at") or "") >= str(before.get("at") or "~"):
+        return {"status": owner.STATUS, "draft_id": draft_id,
+                "reason": "the owner edited this draft after the revision; his text stays"}
+    service = _get_service(email)
+    if not service:
+        return {"error": f"No Gmail credentials for {email}"}
+    message = {"raw": before["content"]}
+    if before.get("conversation_id"):
+        message["threadId"] = before["conversation_id"]
+    try:
+        import draft_lock
+    except ModuleNotFoundError:
+        from preprocessor import draft_lock
+    try:
+        with draft_lock.hold([draft_id]):
+            service.users().drafts().update(userId="me", id=draft_id, body={"message": message}).execute()
+    except draft_lock.Busy:
+        return {"status": "error", "draft_id": draft_id, "message": "the draft is being sent; nothing was changed"}
+    except HttpError as e:
+        return {"error": f"Gmail API error: {e}"}
+    events.forget_before(draft_id, run_id)
+    return {"status": "restored", "draft_id": draft_id}
+
+
 def delete_draft(email: str, draft_id: str) -> dict:
     """Delete a Gmail draft. Used for cleanup when a draft was created
     in the wrong account (e.g. before the operator specified which
@@ -1638,6 +1720,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Gmail account whose draft to delete")
     ddraft.add_argument("--draft-id", required=True)
 
+    rdraft = sub.add_parser("restore-draft", allow_abbrev=False,
+                            help="The bot: put back a draft a withheld revision changed")
+    rdraft.add_argument("--email", required=True, help="Gmail account of the draft")
+    rdraft.add_argument("--draft-id", required=True)
+    rdraft.add_argument("--run-id", required=True, dest="run_id", help="The run whose revision is undone")
+
     gmsg = sub.add_parser("get-message",
                           help="Fetch a full message body by ID",
                           allow_abbrev=False)
@@ -1874,6 +1962,12 @@ def main():
             _journal("deleted", {"draft_id": args.draft_id}, "delete-draft", args.email)
         print(json.dumps(result, indent=2))
 
+    elif args.command == "restore-draft":
+        result = restore_draft(args.email, args.draft_id, args.run_id, mediated=_mediated)
+        if result.get("status") == "restored":
+            _journal("restored", {"draft_id": args.draft_id}, "restore-draft", args.email)
+        print(json.dumps(result, indent=2))
+
     elif args.command == "get-message":
         result = get_message(args.email, args.message_id)
         print(json.dumps(result, indent=2))
@@ -1901,6 +1995,7 @@ def main():
             sys.exit(1)
 
     elif args.command == "attach-file":
+        _keep_before(args.email, args.draft_id)
         result = attach_files(args.email, args.draft_id, args.file, names=args.name,
                               max_image_px=args.max_image_px)
         _journal("updated", result, "attach-file", args.email)
@@ -1908,6 +2003,7 @@ def main():
         if "error" in result:
             sys.exit(1)
     elif args.command == "remove-attachment":
+        _keep_before(args.email, args.draft_id)
         result = remove_attachment(args.email, args.draft_id, args.name)
         _journal("updated", result, "remove-attachment", args.email)
         print(json.dumps(result, indent=2))
@@ -1925,6 +2021,7 @@ def main():
         to = [a.strip() for a in args.to.split(",") if a.strip()]
         cc = [a.strip() for a in args.cc.split(",") if a.strip()] if args.cc else None
         bcc = [a.strip() for a in args.bcc.split(",") if a.strip()] if args.bcc else None
+        _keep_before(args.email, args.draft_id)
         result = update_draft(args.email, args.draft_id, to, args.subject, body,
                               cc=cc, bcc=bcc,
                               reply_to_message_id=args.reply_to_message_id,

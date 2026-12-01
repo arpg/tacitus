@@ -15639,23 +15639,26 @@ def _run_draft_bodies(journal_offset: int | None, run_id: str) -> dict:
 
 
 def _withdraw_remote_turn(run_id: str, journal_offset: int | None) -> list[str]:
-    """Delete the Outlook drafts one run created, under the run's id, so
-    the journal nets them out and no card is posted. Returns the ids
-    deleted; a Gmail draft is left and logged."""
+    """Delete the drafts one run created, under the run's id, so the
+    journal nets them out and no card is posted: an Outlook draft through
+    graph_actions delete-draft, a Gmail one through mail_actions
+    delete-draft --provider gmail (the draft's lock held owner-side, the
+    deletion journalled as on Outlook). Returns the ids deleted."""
     from preprocessor import draft_events as _draft_events
     events = _draft_events.read_since(journal_offset or 0)
     net = _draft_events.effective_drafts(events, run_id, accept_unlabeled=False)
     gone = []
     for draft_id in sorted(net["created"]):
-        system, _acct = _draft_events.system_of(events, draft_id)
+        system, acct = _draft_events.system_of(events, draft_id)
         if system == "gmail":
-            log.warning(f"remote backstop: Gmail draft ...{draft_id[-12:]} left in place")
-            continue
+            cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "mail_actions.py"), "delete-draft",
+                   "--provider", "gmail"] + (["--account", acct] if acct else []) + ["--draft-id", draft_id]
+        else:
+            cmd = ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
+                   "delete-draft", "--message-id", draft_id]
         try:
             p = subprocess.run(
-                ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
-                 "delete-draft", "--message-id", draft_id],
-                capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
+                cmd, capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR),
                 env={**os.environ, "EA_RUN_ID": run_id})
             if p.returncode == 0:
                 gone.append(draft_id)
@@ -15725,7 +15728,8 @@ def _restore_remote_revisions(run_id: str, journal_offset: int | None) -> list[d
     revised = sorted(_draft_events.effective_drafts(events, run_id, accept_unlabeled=False)["updated"])
     recs = []
     for did in revised:
-        got = _sa.restore_draft(did, run_id)
+        system, acct = _draft_events.system_of(events, did)
+        got = _sa.restore_draft(did, run_id, system=system, email=acct)
         status = str((got or {}).get("status") or "error")
         recs.append({"tool": "update-draft", "draft_id": did, "restore": status, "ok": status == "restored",
                      "error": "" if status == "restored" else

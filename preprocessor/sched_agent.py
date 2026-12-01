@@ -1850,14 +1850,21 @@ def backstop_review(job: dict, turn: dict, results: list[dict], *, judge=None) -
             "model": used, "cost_usd": (meta or {}).get("cost_usd")}
 
 
-def restore_draft(draft_id: str, run_id: str) -> dict:
+def restore_draft(draft_id: str, run_id: str, *, system: str = "outlook", email: str = "") -> dict:
     """Put back the body run `run_id`'s revision replaced (graph_actions
-    restore-draft, run by this owner process under the run's id, so the
+    restore-draft, or gmail_client restore-draft for a Gmail draft of
+    account `email`, run by this owner process under the run's id, so the
     journal's `restored` record undoes the run's revision): its answer,
     {"status": "restored" | "unavailable" | "owner_edited" | "refused" |
     "error", ...}."""
-    cmd = ["python3", str(Path(__file__).parent / "graph_actions.py"), "restore-draft",
-           "--message-id", draft_id, "--run-id", run_id]
+    if system == "gmail":
+        if not email:
+            return {"status": "unavailable", "reason": "the Gmail account of the draft is not known"}
+        cmd = ["python3", str(Path(__file__).parent / "gmail_client.py"), "restore-draft",
+               "--email", email, "--draft-id", draft_id, "--run-id", run_id]
+    else:
+        cmd = ["python3", str(Path(__file__).parent / "graph_actions.py"), "restore-draft",
+               "--message-id", draft_id, "--run-id", run_id]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=60,
                            env={**os.environ, "EA_RUN_ID": run_id})
@@ -1866,6 +1873,8 @@ def restore_draft(draft_id: str, run_id: str) -> dict:
     out = _parse_json_out(p.stdout)
     if p.returncode != 0 or not isinstance(out, dict):
         return {"status": "error", "message": ((p.stderr or p.stdout or "")[-200:]).strip()}
+    if out.get("error") and not out.get("status"):
+        return {"status": "error", "message": str(out["error"])[:200]}
     return out
 
 

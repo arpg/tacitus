@@ -319,6 +319,9 @@ def test_restore_puts_back_the_whole_body_and_undoes_the_runs_revision(box):
 def test_restore_is_the_bots_alone(box):
     _update(box, LANE)
     assert _restore(box, env={mm.MEDIATED_VERB_ENV: "restore-draft"})["status"] == "refused"
+    box.mp.setattr(ga, "_mediated", True, raising=False)           # the entry point's flag
+    assert _restore(box)["status"] == "refused"
+    box.mp.delattr(ga, "_mediated")
     box.mp.setattr(owner_trust, "is_owner_process", lambda: False)
     assert _restore(box)["status"] == "refused"
     assert box.g.body() == LANE
@@ -471,15 +474,17 @@ def test_the_remote_arms_revisions_are_put_back_under_the_runs_id(monkeypatch):
         monkeypatch.setattr(preprocessor, name, mod, raising=False)
     events = [{"action": "created", "draft_id": "AAMkNew==", "run_id": RUN},
               {"action": "updated", "draft_id": DRAFT_ID, "run_id": RUN},
+              {"action": "updated", "draft_id": GDRAFT, "run_id": RUN, "system": "gmail", "email": GMAIL},
               {"action": "updated", "draft_id": "AAMkElse==", "run_id": OTHER_RUN}]
     monkeypatch.setattr(de, "read_since", lambda offset: list(events))
     asked = []
-    monkeypatch.setattr(sa, "restore_draft", lambda did, run: asked.append((did, run)) or {"status": "restored"})
+    monkeypatch.setattr(sa, "restore_draft", lambda did, run, system="outlook", email="": asked.append(
+        (did, run, system, email)) or {"status": "restored"})
     ns = {}
     exec(compile(_fn_src(BOT_SRC, "_restore_remote_revisions"), "bot", "exec"), ns)
     recs = ns["_restore_remote_revisions"](RUN, 0)
-    assert asked == [(DRAFT_ID, RUN)]
-    assert recs == [{"tool": "update-draft", "draft_id": DRAFT_ID, "restore": "restored", "ok": True, "error": ""}]
+    assert asked == [(DRAFT_ID, RUN, "outlook", ""), (GDRAFT, RUN, "gmail", GMAIL)]
+    assert recs[0] == {"tool": "update-draft", "draft_id": DRAFT_ID, "restore": "restored", "ok": True, "error": ""}
 
 
 def test_restore_draft_runs_the_verb_as_this_process_under_the_runs_id(monkeypatch):
@@ -496,6 +501,160 @@ def test_restore_draft_runs_the_verb_as_this_process_under_the_runs_id(monkeypat
     monkeypatch.setattr(sa.subprocess, "run", lambda cmd, **kw: types.SimpleNamespace(
         returncode=1, stdout="", stderr="boom"))
     assert sa.restore_draft(DRAFT_ID, RUN) == {"status": "error", "message": "boom"}
+    # a Gmail draft goes to gmail_client, with its account
+    monkeypatch.setattr(sa.subprocess, "run", run)
+    assert sa.restore_draft(GDRAFT, RUN, system="gmail", email=GMAIL)["status"] == "restored"
+    assert ran["cmd"][1].endswith("gmail_client.py") and ran["cmd"][2:] == [
+        "restore-draft", "--email", GMAIL, "--draft-id", GDRAFT, "--run-id", RUN]
+    assert sa.restore_draft(GDRAFT, RUN, system="gmail")["status"] == "unavailable"
+
+
+# ── Gmail ─────────────────────────────────────────────────────────────
+
+GMAIL = "kit.owner@example.com"
+GDRAFT = "r1234567890123"
+THREAD = "thr-field-trip"
+RAW_BEFORE = "RnJvbTogS2l0CgpUaGUgcGxhbiBsb29rcyBnb29kIHRvIG1lLg"      # made-up base64url
+
+
+class FakeGmail:
+    """The Gmail API's drafts() chain for one account."""
+
+    def __init__(self):
+        self.raw, self.updates, self.deleted, self._call = RAW_BEFORE, [], [], None
+
+    def users(self):
+        return self
+
+    def drafts(self):
+        return self
+
+    def get(self, userId, id, format="full"):
+        self._call = ("get", id, format)
+        return self
+
+    def update(self, userId, id, body):
+        self._call = ("update", id, body)
+        return self
+
+    def delete(self, userId, id):
+        self._call = ("delete", id)
+        return self
+
+    def execute(self):
+        kind, did = self._call[0], self._call[1]
+        if kind == "get":
+            return {"id": did, "message": {"id": "gm-1", "threadId": THREAD, "raw": self.raw}}
+        if kind == "update":
+            self.updates.append((did, self._call[2]))
+            self.raw = self._call[2]["message"]["raw"]
+            return {"id": did, "message": {"id": "gm-2", "threadId": THREAD}}
+        self.deleted.append(did)
+        return {}
+
+
+@pytest.fixture
+def gbox(tmp_path, monkeypatch):
+    import gmail_client as gc
+    ea = tmp_path / "ea"
+    (ea / "state").mkdir(parents=True)
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_DIR", str(ea))
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    for name in ("EA_RUN_ID", mm.MEDIATED_VERB_ENV, do.OWNER_EDIT_ENV, do.BOT_REWRITE_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(resident_io, "_owner_check", lambda: False)
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    monkeypatch.setattr(de, "_is_owner", lambda: True)
+    monkeypatch.setattr(do, "_is_owner", lambda: True)
+    monkeypatch.setattr(de, "JOURNAL", ea / "state" / "draft-events.jsonl")
+    # the owner-side lock a CLI run holds to its exit is draft_lock's own tests'
+    monkeypatch.setattr(mm, "hold_owner_draft_lock", lambda *a, **k: None)
+    svc = FakeGmail()
+    monkeypatch.setattr(gc, "_get_service", lambda email, interactive=False: svc)
+
+    def update_draft(email, draft_id, to, subject, body, **kw):
+        svc.raw = "bmV3IHRleHQ"
+        return {"draft_id": draft_id, "message_id": "gm-2", "thread_id": THREAD}
+    monkeypatch.setattr(gc, "update_draft", update_draft)
+    return types.SimpleNamespace(gc=gc, svc=svc, tmp=tmp_path, mp=monkeypatch)
+
+
+def _gmail(gbox, argv, env=None) -> dict:
+    for k, v in (env or {}).items():
+        gbox.mp.setenv(k, v)
+    gbox.mp.setattr(sys, "argv", ["gmail_client.py", *argv])
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            gbox.gc.main()
+    finally:
+        for k in env or {}:
+            gbox.mp.delenv(k, raising=False)
+    return json.loads(out.getvalue() or "{}")
+
+
+def test_a_withheld_turns_gmail_draft_is_deleted_and_gets_no_card(gbox, monkeypatch):
+    import preprocessor
+    monkeypatch.setitem(sys.modules, "preprocessor.draft_events", de)
+    monkeypatch.setattr(preprocessor, "draft_events", de, raising=False)
+    made = [{"action": "created", "draft_id": "AAMkNew==", "run_id": RUN},
+            {"action": "created", "draft_id": GDRAFT, "run_id": RUN, "system": "gmail", "email": GMAIL}]
+    monkeypatch.setattr(de, "read_since", lambda offset: list(made))
+    ran = []
+
+    def run(cmd, **kw):
+        ran.append((cmd, kw))
+        return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+    ns = {"subprocess": types.SimpleNamespace(run=run), "SCRIPT_DIR": ROOT, "os": __import__("os"),
+          "log": types.SimpleNamespace(warning=lambda *a: None, info=lambda *a: None)}
+    exec(compile(_fn_src(BOT_SRC, "_withdraw_remote_turn"), "bot", "exec"), ns)
+    assert ns["_withdraw_remote_turn"](RUN, 0) == ["AAMkNew==", GDRAFT]
+    (out_cmd, out_kw), (g_cmd, g_kw) = ran
+    assert out_cmd[1].endswith("graph_actions.py") and out_cmd[2:] == ["delete-draft", "--message-id", "AAMkNew=="]
+    assert g_cmd[1].endswith("mail_actions.py") and g_cmd[2:] == [
+        "delete-draft", "--provider", "gmail", "--account", GMAIL, "--draft-id", GDRAFT]
+    assert g_kw["env"]["EA_RUN_ID"] == RUN and g_kw["cwd"] == str(ROOT)
+    # the lock mail_actions holds owner-side for it, as graph_actions does on Outlook
+    assert mm.draft_lock_scope("mail_actions", "delete-draft",
+                               ["delete-draft", "--provider", "gmail", "--draft-id", GDRAFT]) == ([GDRAFT], False)
+    # the delete itself, journalled under the run's id, so the redo's claim offers no card
+    got = _gmail(gbox, ["delete-draft", "--email", GMAIL, "--draft-id", GDRAFT], {"EA_RUN_ID": RUN})
+    assert got["status"] == "deleted" and gbox.svc.deleted == [GDRAFT]
+    (rec,) = [ev for ev in _journal() if ev.get("draft_id") == GDRAFT]
+    assert (rec["action"], rec["run_id"], rec["system"], rec["email"]) == ("deleted", RUN, "gmail", GMAIL)
+    assert GDRAFT not in de.effective_drafts(made + _journal(), RUN, accept_unlabeled=False)["created"]
+
+
+def test_a_withheld_gmail_revision_gets_its_whole_message_back(gbox):
+    """Restored, not retired: the Gmail API reads a draft's whole message
+    (format raw) and takes it back in drafts().update, text, headers and
+    files at once."""
+    f = gbox.tmp / "body.txt"
+    f.write_text(LANE, encoding="utf-8")
+    got = _gmail(gbox, ["update-draft", "--email", GMAIL, "--draft-id", GDRAFT, "--body-file", str(f)],
+                 {"EA_RUN_ID": RUN})
+    assert got["draft_id"] == GDRAFT and gbox.svc.raw != RAW_BEFORE
+    kept = de.body_before(GDRAFT, RUN)
+    assert (kept["content"], kept["content_type"], kept["conversation_id"]) == (RAW_BEFORE, "raw", THREAD)
+    # only the bot puts it back
+    assert _gmail(gbox, ["restore-draft", "--email", GMAIL, "--draft-id", GDRAFT, "--run-id", RUN],
+                  {"EA_RUN_ID": RUN, mm.MEDIATED_VERB_ENV: "restore-draft"})["status"] == "refused"
+    got = _gmail(gbox, ["restore-draft", "--email", GMAIL, "--draft-id", GDRAFT, "--run-id", RUN],
+                 {"EA_RUN_ID": RUN})
+    assert got == {"status": "restored", "draft_id": GDRAFT}
+    assert gbox.svc.updates[-1] == (GDRAFT, {"message": {"raw": RAW_BEFORE, "threadId": THREAD}})
+    acts = [(ev["action"], ev["run_id"], ev.get("system")) for ev in _journal() if ev.get("draft_id") == GDRAFT]
+    assert acts == [("updated", RUN, "gmail"), ("restored", RUN, "gmail")]
+    assert GDRAFT not in de.effective_drafts(_journal(), RUN, accept_unlabeled=False)["updated"]
+    assert _gmail(gbox, ["restore-draft", "--email", GMAIL, "--draft-id", GDRAFT, "--run-id", RUN],
+                  {"EA_RUN_ID": RUN})["status"] == "unavailable"           # used once
+    # attaching or removing a file is a revision too: the message before it is kept
+    src = (ROOT / "preprocessor" / "gmail_client.py").read_text()
+    for verb, call in (("attach-file", "attach_files("), ("remove-attachment", "remove_attachment(")):
+        branch = src[src.index(f'elif args.command == "{verb}":'):]
+        assert branch.index("_keep_before(args.email, args.draft_id)") < branch.index(call), verb
 
 
 if __name__ == "__main__":
