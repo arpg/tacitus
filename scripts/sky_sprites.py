@@ -671,7 +671,12 @@ def scenery_svg(scenery: str) -> str:
 
 
 def files() -> dict[Path, str]:
-    return {OUT: svg(), **{SCENERY_DIR / f"{s}.svg": scenery_svg(s) for s in SCENERIES}}
+    """Every file this draws: sky.svg, the four sceneries' files and the
+    city pack's (scripts/sky_cities.py)."""
+    import sky_cities
+    out = {OUT: svg(), **{SCENERY_DIR / f"{s}.svg": scenery_svg(s) for s in SCENERIES}}
+    out.update({SCENERY_DIR / f"{c}.svg": sky_cities.city_svg(c) for c in sky_cities.CITIES})
+    return out
 
 
 def main(argv: list[str]) -> int:

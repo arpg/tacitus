@@ -40,7 +40,7 @@
 .h-scene use[href$="#near"] { fill: var(--near); color: var(--near-top); }
 .h-scene use[href$="#tree"] { fill: var(--tree); color: var(--trunk); }
 .h-scene use[href$="#house"] { fill: var(--wall); color: var(--roof); }
-.h-scene use[href$="#door"] { fill: var(--door); }
+.h-scene use[href$="#door"] { fill: var(--door); color: var(--mid-top); } /* its second tone: cables, spokes, braces */
 .h-scene use[href$="#window"] { fill: var(--window); color: var(--pane); }
 .h-scene use[href$="#smoke"] { fill: var(--smoke); }
 .h-scene use[href$="#sun"] { fill: var(--sun); color: var(--sun-2); }
@@ -57,9 +57,10 @@
 .sc-mountain { --far0: #a9c0d8; --far20: #93abc9; --cap0: #eef4fa; --mid0: #9cbf9a; --midtop0: #b3d0a6; --treefar0: #6d9a74;
   --near0: #86ae86; --neartop0: #9cc092; --tree0: #4f7d5c; --trunk0: #6b5a52; --wall0: #d1a47e; --roof0: #a2564b;
   --door0: #7a5a4a; --pane0: #6f8399; }
-.sc-city { --far0: #b6c4d4; --far20: #a3b3c6; --cap0: #8e9cae; --mid0: #8e9db0; --midtop0: #a8b6c7; --near0: #8aa48f;
-  --neartop0: #a1b9a2; --tree0: #5d826a; --trunk0: #6b5a52; --wall0: #c4a888; --roof0: #8a6a52; --door0: #6d6258;
-  --pane0: #6c7a8c; }
+/* the city: the generic one and every named one of the city pack (its files' data-look) */
+.sc-city { --far0: #b6c4d4; --far20: #a3b3c6; --cap0: #eef3f8; --sea0: #8cb5cf; --sea20: #c4dceb; --mid0: #9aa8ba;
+  --midtop0: #b4c0cf; --near0: #8aa48f; --neartop0: #a1b9a2; --tree0: #5d826a; --trunk0: #6b5a52; --wall0: #ece6da;
+  --roof0: #c0573f; --door0: #4f5563; --pane0: #6c7a8c; }
 .sc-desert { --far0: #d8b18d; --far20: #c49a75; --cap0: #e8cba9; --mid0: #e0c299; --midtop0: #ead1ab; --treefar0: #8fae7f;
   --near0: #d4ae86; --neartop0: #e0c097; --tree0: #6a9563; --trunk0: #557a50; --wall0: #d9a57b; --roof0: #b8875e;
   --door0: #87593f; --pane0: #7d6a5e; }

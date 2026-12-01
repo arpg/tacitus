@@ -1089,7 +1089,8 @@ never reach Home.
 Behind the top of Home, a pixel-art scene shows the sky where the owner
 is: the sky's colours by the hour, the sun or the moon (with its real
 phase) where it stands, the weather now, and a land under it that he
-chooses (mountains, a city, a desert or a coast). Beside the day sit the
+chooses (mountains, a city, a desert, a coast, or one of sixteen named
+cities). Beside the day sit the
 place, the temperature and one line for the rest of the day or the night
 ("Rain from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the
 one decorative thing on Home, so it stays quiet: calm sky behind the
@@ -1102,7 +1103,8 @@ place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `temp`
 hour old), `read_at` (when the weather was read), `say` (the one sentence
 a screen reader says: "Cloudy, 41 degrees, rain from 3 pm, in Pine
 Hollow.") and `ask` ("Where am I?" or empty); and the scene: `scenery`,
-`band` (the hour: `dawn` from 40 minutes before sunrise to 50 after,
+`look` (the colours `sky.css` gives it: the scenery's own, or `city` for
+a named city), `band` (the hour: `dawn` from 40 minutes before sunrise to 50 after,
 `golden` the 70 minutes before sunset, `dusk` the 45 after it, `night`
 and `day` the rest), `cover` (`clear`, `few`, `part`, `over`, `fog`,
 `wet`, `dark`, or `sky` with no weather), `fall` (what falls, or empty),
@@ -1209,8 +1211,8 @@ mode|place|units|scenery|still|show|tile` as the owner): The sky is Off,
 Sun and moon (the default: nothing leaves the machine) or Weather too;
 temperature in °F or °C and wind in mph or km/h, by default from the
 country of the home time zone (°F and mph in the US); Scenery, Match my
-place (the default) or Mountains, City, Desert or Coast, the land under
-the sky (his own choice wins wherever he is, and code never changes it);
+place (the default), Mountains, City, Desert, Coast, or one of the named
+cities listed under Cities, the land under the sky (his own choice wins wherever he is, and code never changes it);
 Still scenery, off by default, which stops the drift; Follow where I am
 (above), on by default, with its line saying where it follows and the
 "Follow this device" tap; the home place, a name with a latitude and longitude, which "Use
@@ -1225,7 +1227,10 @@ machine from the place the sky is for: the home place (or the home zone's
 city until he saves one), and on a trip the trip's place, so the scene
 changes when he travels. Settings says what it matched ("Matched to your
 place: mountains."). The place is taken rounded to 0.1 degree, as the
-weather takes it. Within `home.sky.city_km` (25 km by default) of the
+weather takes it. Within a named city's own reach (its file's
+`data-km`, from 12 km for Zurich to 70 km for Los Angeles and San
+Francisco, whose reach takes in the Bay Area) it is that city, the
+nearest when two reach. Else within `home.sky.city_km` (25 km by default) of the
 centre of a city of a million people it is a city, the reach growing
 with the city's size (0.7 to 1.6 times; the table holds the cities of
 250,000 people and more); else with the sea within `home.sky.coast_km`
@@ -1271,7 +1276,36 @@ night, a small boat). Home fetches a scenery's file only while that
 scenery is shown. The sceneries are the files present (`sky.sceneries`):
 the setting takes "match" or any of them, Settings lists them by their
 titles, and `app.js` holds no list of them, so a scenery is added as a
-file. `webui/sky.css` colours
+file.
+
+**The city pack** (`scripts/sky_cities.py`, drawn with the rest by
+`sky_sprites.py`): sixteen named cities, each a skyline in the same
+pixel art with two or three of its landmarks where a phone shows them
+(right of the vote buttons on a 390 px screen), with no logos, text or
+signs. San Francisco (the bridge, the pyramid tower), Seattle (the
+needle, the volcano behind), Washington DC (the obelisk, the domed
+building), New York (the stepped tower, the crowned tower, the tall
+tapered one), Los Angeles (palms, the hills and the observatory, the
+round tower), Paris (the lattice tower, the hill church), London (the
+clock tower, the wheel, the glass spike), Rome (the arena, the great
+dome, umbrella pines), Zurich (the lake, the twin-towered church, the
+Alps), Tokyo (the red lattice tower, the volcano, the tall thin tower),
+Sydney (the shells, the arch bridge), Brisbane (the steel truss bridge
+on the river), Chicago (the black stepped tower, the braced tower),
+Boston (the cable bridge, brick rows, the clock tower), Denver (the
+mountains behind, the gold dome) and Singapore (the three towers with
+the deck across them, the wheel, the tree towers). Each file's root says
+what the server needs: `data-look="city"` (coloured as a city),
+`data-group="Cities"` (Settings lists it under Cities, by name),
+`data-at` and `data-km` (where Match my place picks it), and
+`data-snow`. Each is 4 to 18 KB (1 to 4 KB gzipped), fetched only while
+it is shown.
+
+**Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
+Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
+or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
+step in `sky.tile`). The words stay the service's: "Snow all night" is
+still said. `webui/sky.css` colours
 each layer by its role (far, cap, sea, mid, near, tree, house, door,
 window, smoke): the scenery's own colours mixed toward the hour's tint,
 gray under a gray sky, lying snow when it snows. The light theme follows

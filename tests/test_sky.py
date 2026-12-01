@@ -233,7 +233,7 @@ def test_at_night_the_moon_shows_while_it_is_up_and_not_after_it_sets():
 
 
 def test_every_weather_code_hour_and_scenery_draws_layers_the_sheet_has():
-    have = {f"sky.svg#{i}" for i in S.ORDER} | {f"scenery/{k}.svg#{r}" for k, v in S.LAYERS.items() for r in v}
+    have = {f"sky.svg#{i}" for i in S.ORDER} | {f"scenery/{k}.svg#{r}" for k, v in K.sceneries().items() for r in v["roles"]}
     for code, (cover, fall, word) in K.WMO.items():
         plain(word)
         for hour in ("dawn", "day", "golden", "dusk", "night"):
@@ -247,7 +247,7 @@ def test_every_weather_code_hour_and_scenery_draws_layers_the_sheet_has():
                     assert got["body"] == "sky.svg#moon-3" and not got["drift"], code
                 else:
                     assert got["body"] == "" and "sky.svg#clouds-deck" in got["sky"], code  # a gray sky hides the body
-                assert got["land"][0] == f"scenery/{scenery}.svg#far"
+                assert got["land"][0].startswith(f"scenery/{scenery}.svg#")
 
 
 def test_a_few_skies_compose_as_drawn():
@@ -287,7 +287,8 @@ def table_defaults(monkeypatch):
 
 
 @pytest.mark.parametrize("lat, lon, want", [
-    (40.71, -74.01, "city"),        # a large city on a sea coast: the city wins
+    (32.72, -117.16, "city"),       # a large city on a sea coast: the city wins
+    (40.71, -74.01, "new-york"),    # a city with a scenery of its own
     (33.45, -112.07, "city"),       # a large city in a desert climate
     (44.9, -66.99, "coast"),        # a small town on a sea coast, far from large cities
     (0.0, -140.0, "coast"),         # the middle of an ocean
@@ -334,13 +335,13 @@ def test_the_table_is_small_reads_with_the_standard_library_and_without_it_the_l
     monkeypatch.setattr(K, "PLACES_FILE", tmp_path / "none.bin")
     K._places.cache_clear()
     try:
-        assert K.scenery_for(40.71, -74.01) == "mountain"  # no table, no guess: the default land
+        assert K.scenery_for(33.45, -112.07) == "mountain"  # no table, no guess: the default land
     finally:
         K._places.cache_clear()
 
 
 def test_match_my_place_follows_where_he_is_and_his_choice_wins(table_defaults):
-    city = {"name": "Big Harbour", "lat": 40.71, "lon": -74.01, "tz": "America/New_York"}
+    city = {"name": "Sun Flats", "lat": 33.45, "lon": -112.07, "tz": "America/Phoenix"}
     assert tile(NOON, state("sky", place=city))["scenery"] == "city"
     assert tile(NOON, state("sky"))["scenery"] == "mountain"  # the tests' home
     trip = {"lat": 23.0, "lon": 12.0, "tz": "Africa/Tripoli", "at": NOON - 3600}
@@ -675,7 +676,7 @@ def test_home_carries_the_sky_ready_to_draw_and_none_when_off():
     src.now = NOON
     src.sky = state(w=weather(NOON, 63, 7.0, rows=[(63, 7), (3, 6)]))
     got = H.build(src)["sky"]
-    assert set(got) == {"label", "temp", "line", "at", "read_at", "say", "ask", "scenery", "band", "cover", "fall",
+    assert set(got) == {"label", "temp", "line", "at", "read_at", "say", "ask", "scenery", "look", "band", "cover", "fall",
                         "body", "x", "h", "sky", "land", "drift", "low", "still"}
     assert (got["cover"], got["fall"], got["body"], got["temp"]) == ("wet", "rain", "", "45°")
     src.sky = state("off")
@@ -716,8 +717,9 @@ def test_the_settings_page_checks_and_saves_sky_json(private):
     fe = FakeFE()
     page = K.SkySettings(fe)
     assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "place": None,
-                          "matched": "Matched to your place: City.",  # the home zone's city, until he saves a place
-                          "sceneries": [{"id": k, "name": v["name"]} for k, v in K.sceneries().items()],
+                          "matched": "Matched to your place: Denver.",  # the home zone's city, until he saves a place
+                          "sceneries": [{"id": k, "name": v["name"], **({"group": v["group"]} if v["group"] else {})}
+                                        for k, v in K.sceneries().items()],
                           "follow": True, "following": "",
                           "note": "Until you save your place, the sky is the one near Denver, with no weather."}
     out = page.save({"sky": "weather", "temp": "C"})
@@ -856,7 +858,7 @@ SVG = REPO / "botcore" / "botcore" / "chat" / "webui" / "sky.svg"
 def test_sky_svg_and_the_scenery_files_are_what_the_script_draws():
     for path, text in S.files().items():
         assert path.read_text(encoding="utf-8") == text, f"run python3 scripts/sky_sprites.py ({path.name})"
-    assert sorted(p.name for p in S.SCENERY_DIR.glob("*.svg")) == sorted(f"{k}.svg" for k in S.SCENERIES)
+    assert sorted(p.name for p in S.SCENERY_DIR.glob("*.svg")) == sorted(p.name for p in S.files() if p != S.OUT)
 
 
 def test_each_sprite_is_whole_cells_inside_its_box_and_named_once():
@@ -880,10 +882,11 @@ def test_each_sprite_is_whole_cells_inside_its_box_and_named_once():
 
 def test_the_server_names_each_scenerys_layers_as_the_sheet_draws_them():
     got = K.sceneries()
-    assert list(got) == ["mountain", "city", "desert", "coast"] and K.DEFAULT_SCENERY == "mountain"
-    assert {k: v["roles"] for k, v in got.items()} == S.LAYERS
-    assert {k: v["name"] for k, v in got.items()} == S.NAMES
-    assert K.choices() == ("match", "mountain", "city", "desert", "coast")
+    assert list(got)[:4] == ["mountain", "city", "desert", "coast"] and K.DEFAULT_SCENERY == "mountain"
+    assert {k: got[k]["roles"] for k in S.LAYERS} == S.LAYERS
+    assert {k: got[k]["name"] for k in S.NAMES} == S.NAMES
+    assert all(got[k]["look"] == k and got[k]["group"] == "" and got[k]["snow"] for k in S.NAMES)
+    assert K.choices()[:5] == ("match", "mountain", "city", "desert", "coast") and len(K.choices()) == 1 + len(got)
 
 
 def test_a_scenery_is_a_file_present_and_one_taken_away_falls_back(tmp_path, monkeypatch):
@@ -900,7 +903,8 @@ def test_a_scenery_is_a_file_present_and_one_taken_away_falls_back(tmp_path, mon
     K.sceneries.cache_clear()
     try:
         assert list(K.sceneries()) == ["mountain", "coast", "harbour-town"]
-        assert K.sceneries()["harbour-town"] == {"name": "Harbour Town", "roles": ("far", "near")}
+        assert K.sceneries()["harbour-town"] == {"name": "Harbour Town", "roles": ("far", "near"), "look": "harbour-town",
+                                                 "group": "", "snow": True}
         assert K.settings({"scenery": "harbour-town"})["scenery"] == "harbour-town"
         assert K.settings({"scenery": "desert"})["scenery"] == "match"  # its file is gone
         st = state("sky")
@@ -925,6 +929,65 @@ def test_the_land_stays_under_the_bodies_and_what_stands_on_it_right_of_the_vote
             if role in ("house", "door", "window", "smoke") and (scenery, role) != ("city", "window"):
                 assert min(x for x, _y in cells) >= 300, (scenery, role)
                 assert top >= 1, (scenery, role)  # never up against the greeting
+
+
+# ── the city pack ────────────────────────────────────────────────────
+
+import sky_cities as C  # noqa: E402
+
+NO_SNOW = ("san-francisco", "los-angeles", "rome", "sydney", "brisbane", "singapore")
+
+
+def test_each_city_is_a_file_that_says_where_it_is_and_whether_it_snows():
+    got = K.sceneries()
+    cities = [k for k, v in got.items() if v["group"] == "Cities"]
+    assert sorted(cities) == sorted(C.CITIES) and len(cities) == 16
+    assert [got[k]["name"] for k in cities] == sorted(got[k]["name"] for k in cities)  # listed by name
+    for k in cities:
+        name, _draw, lat, lon, km, snow = C.CITIES[k]
+        assert got[k]["name"] == name and got[k]["look"] == "city" and got[k]["at"] == (lat, lon) and got[k]["km"] == km
+        assert got[k]["snow"] is snow and (k in NO_SNOW) is (not snow)
+    page = K.page(K.settings({}))
+    assert {"id": "paris", "name": "Paris", "group": "Cities"} in page["sceneries"]
+    assert {"id": "mountain", "name": "Mountains"} in page["sceneries"]
+
+
+@pytest.mark.parametrize("lat, lon, want", [
+    (37.77, -122.42, "san-francisco"), (37.34, -121.89, "san-francisco"),  # the city, and the far end of its bay
+    (47.37, 8.54, "zurich"), (47.5, 8.7, "city"),  # a small city matches close in only; farther, a city all the same
+    (48.86, 2.35, "paris"), (-33.87, 151.21, "sydney"), (1.3, 103.8, "singapore"),
+    (40.0149, -105.2705, "mountain"),  # the tests' home: beyond its big city's reach
+])
+def test_match_my_place_finds_a_named_city_within_its_reach(table_defaults, lat, lon, want):
+    assert K.scenery_for(lat, lon) == want
+
+
+@pytest.mark.parametrize("city", NO_SNOW)
+def test_where_it_never_snows_snow_is_drawn_as_rain_and_the_words_stay(city):
+    _name, _draw, lat, lon, _km, _snow = C.CITIES[city]
+    place = {"name": "Somewhere", "lat": lat, "lon": lon, "tz": "UTC"}
+    for code, drawn, low in ((73, "rain", "rain-low"), (75, "rain-heavy", "rain-low"), (66, "rain", "rain-low")):
+        st = state(w=weather(NOON, code, -1.0, rows=[(code, -1)] * 4, place=place), place=place)
+        st.update(scenery=city)
+        got = tile(NOON, st)
+        assert got["scenery"] == city and got["look"] == "city" and got["fall"] == drawn, code
+        assert "sky.svg#rain" in got["sky"] and got["low"] == [f"sky.svg#{low}"] and "sky.svg#snow" not in got["sky"]
+        assert got["say"].split(",")[0] == K.WMO[code][2]  # the words are the report's: snow, freezing rain
+    st = state(w=weather(NOON, 73, -1.0, rows=[(73, -1)] * 4))
+    st.update(scenery="paris")
+    assert tile(NOON, st)["fall"] == "snow"  # a city where it snows draws snow
+
+
+def test_each_city_stands_inside_the_land_and_its_landmarks_where_a_phone_shows_them():
+    for cid in C.CITIES:
+        drawn, roles = C.layers(cid)
+        for role in roles:
+            cells = drawn[role]
+            assert all(0 <= x < S.LW and 1 <= y < S.LH for x, y in cells), (cid, role)
+        marks = [x for r in ("house", "door") for x, y in drawn[r] if y < 18]  # taller than a row of houses
+        shown = [x for x in marks if 280 <= x <= 415]  # right of the vote buttons on a 390 px phone
+        assert len(shown) > 40 and len(shown) > len(marks) / 2, (cid, len(shown), len(marks))
+        assert (S.SCENERY_DIR / f"{cid}.svg").stat().st_size < 20_000, cid
 
 
 def test_what_falls_low_repeats_every_few_rows_so_it_can_wrap():

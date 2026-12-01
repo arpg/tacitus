@@ -1673,7 +1673,7 @@ class Handler(BaseHTTPRequestHandler):
             s.sky_posts.append(body)
             time.sleep(s.sky_delay)
             ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh"),
-                  "scenery": ("match", "mountain", "city", "desert", "coast"), "still": (True, False),
+                  "scenery": ("match", *(c["id"] for c in s.sky.get("sceneries", []))), "still": (True, False),
                   "follow": (True, False)}
             for k, v in body.items():
                 if k == "place" and isinstance(v, dict):

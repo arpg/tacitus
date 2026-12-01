@@ -1409,7 +1409,7 @@ const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric',
 const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
 const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
 function skyScene(head, s) {
-  head.classList.add('scene', `sc-${s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
+  head.classList.add('scene', `sc-${s.look || s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
   ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
   const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); [s[k]].flat().forEach((href) => art.append(svgEl('use', { href }))); return h('div', { class: `sc-${k}` }, art); };
   head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer)));
@@ -4213,7 +4213,9 @@ async function saveHomeSettings(e) {
 // button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
 function renderSky(d, boxes = true) {
   $('sky-rows').hidden = false;
-  if (d.sceneries) $('sky-sceneries').replaceChildren(...['match', ...d.sceneries].map((c) => h('label', {}, h('input', { type: 'radio', name: 'scenery', value: c.id || c }), ` ${c.name || 'Match my place'}`)));
+  const pick = (c) => h('label', {}, h('input', { type: 'radio', name: 'scenery', value: c.id }), ` ${c.name}`), groups = (d.sceneries || []).filter((c) => c.group);
+  if (d.sceneries) { $('sky-sceneries').replaceChildren(...[{ id: 'match', name: 'Match my place' }, ...d.sceneries.filter((c) => !c.group)].map(pick)); $('sky-cities').replaceChildren(...groups.map(pick)); }
+  $('sky-group').textContent = (groups[0] || {}).group || ''; $('sky-group').hidden = $('sky-cities').hidden = !groups.length;
   $('sky-rows').querySelectorAll('[name]').forEach((el) => { el.checked = el.type === 'checkbox' ? d[el.name] === true : d[el.name] === el.value; });
   if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
   $('sky-note').textContent = d.note || '';
