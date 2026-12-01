@@ -5676,6 +5676,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return after
             if n == 3 and segs[0] == "channels" and segs[2] == "files":
                 return self._upload(segs[1])
+            if n == 3 and segs[0] == "channels" and segs[2] == "read":
+                # Mark all as read: every message of the channel is read
+                # (WebStore.mark_read), and the `read` event carries the
+                # cleared counts to every open app. A chat action.
+                self._need_channel(segs[1])
+                self._json(200, store.mark_read(segs[1]))
+                return None
             if n == 5 and segs[0] == "channels" and segs[2] == "threads" and segs[4] == "read":
                 # The owner looks at a thread on some device: its read mark
                 # moves (never back, never past `upto`, the newest message the

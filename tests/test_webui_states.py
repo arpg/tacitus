@@ -100,7 +100,7 @@ def test_the_filter_chips_narrow_a_channel_and_persist(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     chips = page.locator("#thread-list .filters .filter")
-    expect(chips).to_have_text(["All", "Needs you", "Waiting", "Done"])
+    expect(chips).to_have_text(["All", "Unread", "Needs you", "Waiting", "Done"])
     expect(page.locator(".filter.on")).to_have_text("All")
     total = page.locator("#thread-list .thread-item").count()
     page.click(".filter[data-filter='needs_you']")
@@ -115,8 +115,12 @@ def test_the_filter_chips_narrow_a_channel_and_persist(app):
     page.click(".filter[data-filter='waiting']")
     expect(page.locator("#thread-list .thread-item")).to_have_count(0)
     expect(page.locator("#thread-list .empty")).to_have_text("Nothing here is waiting.")
+    page.click(".filter[data-filter='unread']")  # the conversations with an unread count
+    unread = wait_for(lambda: page.locator("#thread-list .thread-item.unread").count())  # the first count above none
+    expect(page.locator("#thread-list .thread-item")).to_have_count(unread)
     page.click(".filter[data-filter='all']")
     expect(page.locator("#thread-list .thread-item")).to_have_count(total)
+    expect(page.locator("#thread-list .thread-item.unread")).to_have_count(unread)
     assert not errors, errors
 
 
