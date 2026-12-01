@@ -4,7 +4,7 @@ and the config writers. Nothing reaches the network or the real private
 directory."""
 import json
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -86,6 +86,8 @@ def test_a_pin_fixes_the_arm_and_counts_as_an_escalation(store):
 
 def test_turns_drafts_and_events_join_into_the_scorecard(store, monkeypatch):
     today = date(2026, 10, 13)
+    # the records' clock is the test's day, so a report from a later day is empty on any date
+    monkeypatch.setattr(ma, "_now", lambda: datetime(2026, 10, 13, 18, 0, tzinfo=timezone.utc))
     ma.arm_for("C", "t1", "sched-channel", rng=Rng([0.2]), today=today)      # remote
     ma.arm_for("C", "t2", "sched-channel", rng=Rng([0.8]), today=today)      # claude
     ma.note_turn(run_id="r1", channel="C", thread_ts="t1", lane="sched-channel", arm="remote", model="m-1",

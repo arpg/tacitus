@@ -15,7 +15,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -31,6 +30,13 @@ BSD = """#!/bin/sh
 [ "$1" = -f ] && [ "$2" = %m ] && { echo "$FAKE_MTIME"; exit 0; }
 echo "stat: unexpected $*" >&2; exit 2
 """
+# The shell's clock, pinned as the file's time is: the age is the
+# script's arithmetic alone, whatever the clock of the process running it.
+DATE = """#!/bin/sh
+[ "$1" = +%s ] && { echo "$FAKE_NOW"; exit 0; }
+echo "date: unexpected $*" >&2; exit 2
+"""
+NOW = 1796140800  # a fixed instant
 
 
 def _age_lines() -> str:
@@ -48,12 +54,13 @@ def _age_lines() -> str:
 def test_the_warning_carries_the_age(kind, fake, tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "stat").write_text(fake)
-    (bin_dir / "stat").chmod(0o755)
+    for name, text in (("stat", fake), ("date", DATE)):
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
     briefing = tmp_path / "briefing-latest.json"
     briefing.write_text("{}")
     env = {"PATH": f"{bin_dir}:/usr/bin:/bin",
-           "FAKE_MTIME": str(int(time.time()) - 90 * 60),
+           "FAKE_NOW": str(NOW), "FAKE_MTIME": str(NOW - 90 * 60),
            "BRIEFING_FILE": str(briefing)}
     r = subprocess.run(
         ["bash", "-c", "set -euo pipefail\n" + _age_lines()
@@ -62,7 +69,7 @@ def test_the_warning_carries_the_age(kind, fake, tmp_path):
     assert r.returncode == 0, f"{kind}: {r.stderr}"
     m = re.search(r"STALE \((\d+) minutes old\)", r.stdout)
     assert m, f"{kind}: no age in the warning: {r.stdout[:200]!r} {r.stderr}"
-    assert 89 <= int(m.group(1)) <= 91
+    assert int(m.group(1)) == 90
 
 
 if __name__ == "__main__":
