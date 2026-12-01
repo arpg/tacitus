@@ -21,7 +21,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
-from test_sky import DENVER, NOON, state, tile, weather  # noqa: E402
+from test_sky import DENVER, NOON, K, state, tile, weather  # noqa: E402
 from webui_browser import SIDEWAYS, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
@@ -54,7 +54,7 @@ def home_with(sky, **greeting) -> dict:
 def shown(page, s: dict, scheme: str | None = None) -> None:
     """Once the page draws the scene `s`."""
     from playwright.sync_api import expect
-    expect(page.locator(f".h-hello.scene.sc-{s['scenery']}.b-{s['band']}.c-{s['cover']}.f-{s['fall'] or 'none'}")) \
+    expect(page.locator(f".h-hello.scene.sc-{s['look']}.b-{s['band']}.c-{s['cover']}.f-{s['fall'] or 'none'}")) \
         .to_have_count(1)
     expect(page.locator(".h-sky")).to_have_attribute("aria-label", s["say"])
 
@@ -77,7 +77,8 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
     page, stub, errors = app(home=home_with(None), viewport={"width": width, "height": 844},
                              context={**PHONE_CTX, "color_scheme": scheme})
     expect(page.locator(".h-greet")).to_be_visible()
-    for s in (scene(12, "mountain", 0), scene(21, "city", 0), scene(16, "desert", 2), scene(21, "coast", 63, 6.0)):
+    for s in (scene(12, "mountain", 0), scene(21, "city", 0), scene(16, "desert", 2), scene(21, "coast", 63, 6.0),
+              scene(16, "paris", 0)):
         stub.set_home(home_with(s))
         shown(page, s)
         expect(page.locator(".h-scene")).to_have_attribute("aria-hidden", "true")
@@ -117,6 +118,64 @@ def test_only_the_scenery_shown_is_fetched(app):
     shown(page, coast)
     wait_for(lambda: "scenery/coast.svg" in got)
     assert sorted({u for u in got if u.startswith("scenery/")}) == ["scenery/coast.svg", "scenery/desert.svg"]
+    assert not errors, errors
+
+
+def test_a_named_city_draws_from_its_own_file_and_where_it_never_snows_snow_is_drawn_as_rain(app):
+    """A city of the pack is a file of its own like any scenery, drawn in the
+    city's colours; in a city where it never snows, the service's snow falls
+    as rain and the words still say snow."""
+    from playwright.sync_api import expect
+    got: list[str] = []
+    page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844}, context=PHONE_CTX,
+                             init="")
+    page.on("request", lambda r: got.append(r.url.split("/chat/", 1)[-1]) if ".svg" in r.url else None)
+    s = scene(21, "singapore", 73)  # snow, as a service may report it anywhere
+    assert (s["look"], s["fall"], s["line"]) == ("city", "rain", "Snow all night")
+    stub.set_home(home_with(s))
+    shown(page, s)
+    expect(page.locator(".h-hello.sc-city.f-rain")).to_have_count(1)
+    expect(page.locator(".h-sky")).to_contain_text("Snow all night")
+    expect(page.locator(".sc-land use").first).to_have_attribute("href", s["land"][0])
+    wait_for(lambda: "scenery/singapore.svg" in got)
+    page.wait_for_timeout(300)
+    assert [u for u in got if u.startswith("scenery/")] == ["scenery/singapore.svg"]  # no other city's skyline
+    paris = scene(21, "paris", 73)
+    stub.set_home(home_with(paris))
+    shown(page, paris)
+    expect(page.locator(".h-hello.sc-city.f-snow")).to_have_count(1)  # it snows in Paris
+    wait_for(lambda: "scenery/paris.svg" in got)
+    assert sorted({u for u in got if u.startswith("scenery/")}) == ["scenery/paris.svg", "scenery/singapore.svg"]
+    assert not errors, errors
+
+
+def test_settings_lists_the_cities_as_a_group_of_their_own(app):
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    sceneries = [{"id": k, "name": v["name"], **({"group": v["group"]} if v["group"] else {})}
+                 for k, v in K.sceneries().items()]
+    page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
+                             sky={**W.SKY, "sceneries": sceneries}, context=PHONE_CTX)
+    page.click("#menu")
+    page.click("#open-settings")
+    page.click("#go-home")
+    rows = page.locator("#sky-rows")
+    expect(rows).to_be_visible()
+    expect(page.locator("#sky-sceneries label")).to_have_count(5)  # Match my place and the four lands
+    expect(page.locator("#sky-group")).to_have_text("Cities")
+    cities = page.locator("#sky-cities label")
+    expect(cities).to_have_count(16)
+    expect(cities.first).to_have_text("Boston")  # by name
+    expect(rows.locator("input[value='match']")).to_be_checked()
+    page.locator("#sky-cities label:has-text('Paris')").click()
+    wait_for(lambda: stub.sky_posts)
+    assert stub.sky_posts == [{"scenery": "paris"}]
+    expect(rows.locator("input[value='paris']")).to_be_checked()
+    expect(rows.locator("input[value='match']")).not_to_be_checked()  # one choice across both groups
+    wait_for(lambda: page.evaluate("""() => [...document.querySelectorAll('#sky-rows .seg label')]
+      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
+    wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"),
+             equals=[0, 0])
     assert not errors, errors
 
 

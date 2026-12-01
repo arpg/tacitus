@@ -943,9 +943,11 @@ def where(src, md: dict | None, st: dict) -> dict | None:
 
 @functools.lru_cache(maxsize=1)
 def sceneries() -> dict[str, dict]:
-    """{id: {"name", "roles"}} for each scenery file present: GENERIC
-    first, then the rest by id. A file without a title or a layer is no
-    scenery."""
+    """{id: {"name", "roles", "look" (the palette family sky.css colours it
+    with), "group" (its Settings group, "" for none), "snow" (False where it
+    practically never snows), and for a named place "at" and "km"}} for each
+    scenery file present: GENERIC first, then the rest by name. A file
+    without a title or a layer is no scenery."""
     found = {}
     for f in sorted(SCENERY_DIR.glob("*.svg")):
         if not re.fullmatch(r"[a-z0-9-]{1,40}", f.stem):
@@ -956,9 +958,20 @@ def sceneries() -> dict[str, dict]:
             continue
         name = re.search(r"<title>([^<]{1,40})</title>", text)
         roles = re.findall(r'<symbol id="([a-z][a-z-]{0,20})"', text)
-        if name and roles:
-            found[f.stem] = {"name": name.group(1), "roles": tuple(roles)}
-    return {k: found[k] for k in sorted(found, key=lambda k: (GENERIC.index(k) if k in GENERIC else len(GENERIC), k))}
+        if not (name and roles):
+            continue
+        root = text[:text.find(">") + 1]
+        attr = dict(re.findall(r'data-([a-z]+)="([^"]{0,60})"', root))
+        rec = {"name": name.group(1), "roles": tuple(roles), "look": attr.get("look") or f.stem,
+               "group": attr.get("group", ""), "snow": attr.get("snow") != "no"}
+        try:  # a named place: where Match my place matches it, and how far
+            lat, lon = (float(v) for v in attr["at"].split(","))
+            rec.update(at=(lat, lon), km=float(attr["km"]))
+        except (KeyError, ValueError):
+            pass
+        found[f.stem] = rec
+    return {k: found[k] for k in sorted(found, key=lambda k: (GENERIC.index(k) if k in GENERIC else len(GENERIC),
+                                                           found[k]["name"]))}
 
 
 def choices() -> tuple[str, ...]:
@@ -1015,6 +1028,9 @@ def _ahead(lat: float, lon: float, km: float, bearing: float) -> tuple[float, fl
 
 @functools.lru_cache(maxsize=256)
 def _match(lat: float, lon: float, city_km: int, coast_km: int) -> str:
+    near = sorted((d, k) for k, v in sceneries().items() if "at" in v for d in [_km(lat, lon, *v["at"])] if d <= v["km"])
+    if near:
+        return near[0][1]  # a named city: its own scenery, the nearest when two reach
     t = _places()
     if t is None:
         return DEFAULT_SCENERY
@@ -1030,9 +1046,10 @@ def _match(lat: float, lon: float, city_km: int, coast_km: int) -> str:
 
 
 def scenery_for(lat: float, lon: float) -> str:
-    """The scenery that matches a place: "city", "coast", "desert" or
-    "mountain" (the rule above PLACES_FILE), from the table shipped with
-    Tacitus; nothing leaves the machine. The place is taken rounded as the
+    """The scenery that matches a place: a named city's id when the place is
+    within its file's `data-km` of its `data-at`, else "city", "coast",
+    "desert" or "mountain" (the rule above PLACES_FILE), from the table
+    shipped with Tacitus; nothing leaves the machine. The place is taken rounded as the
     weather takes it (rounded()), so this never needs it more precisely."""
     lat, lon = rounded(max(-90.0, min(90.0, float(lat))), (float(lon) + 180) % 360 - 180)
     return _match(lat, lon, int(_setting("home.sky.city_km", CITY_KM)), int(_setting("home.sky.coast_km", COAST_KM)))
@@ -1111,6 +1128,15 @@ def scene(scenery: str, hour: str, cover: str, fall: str, sprite: str, morning_b
            "sleet": "sleet-low", "snow": "snow-low", "snow-heavy": "snow-low"}.get(fall)
     return {"body": f"sky.svg#{sprite}" if clear and sprite else "", "sky": [f"sky.svg#{i}" for i in sky], "land": land,
             "drift": [] if clear or cover == "fog" else ["sky.svg#low-clouds"], "low": [f"sky.svg#{low}"] if low else []}
+
+
+def drawn_fall(fall: str, snows: bool) -> str:
+    """What falls as the scene draws it: in a place where it practically never
+    snows (a scenery's `data-snow="no"`), snow and sleet are drawn as rain
+    and heavy snow as heavy rain; the words stay the report's."""
+    if snows:
+        return fall
+    return {"snow": "rain", "sleet": "rain", "snow-heavy": "rain-heavy"}.get(fall, fall)
 
 
 def _weather(st: dict, pl: dict, now: float) -> dict | None:
@@ -1208,9 +1234,11 @@ def tile(src, md: dict | None) -> dict | None:
     # his choice, else the land that matches where he is now (a trip's place has its own)
     scenery = st.get("scenery") if st.get("scenery") in sceneries() else scenery_for(pl["lat"], pl["lon"])
     scenery = scenery if scenery in sceneries() else DEFAULT_SCENERY
+    fall = drawn_fall(fall, sceneries()[scenery]["snow"])
     drawn = scene(scenery, hour, cover, fall, sprite, birds)
     return {"label": pl["label"], "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None,
-            "say": say, "ask": ask, "scenery": scenery, "band": hour, "cover": cover, "fall": fall,
+            "say": say, "ask": ask, "scenery": scenery, "look": sceneries()[scenery]["look"], "band": hour,
+            "cover": cover, "fall": fall,
             "x": x if drawn["body"] else 0.0, "h": h if drawn["body"] else 0.0, "still": st.get("still") is True,
             **drawn}
 
@@ -1279,7 +1307,9 @@ def page(st: dict) -> dict:
     got = sceneries().get(scenery_for(spot["lat"], spot["lon"])) if st["scenery"] == "match" and spot else None
     matched = f"Matched to your place: {got['name']}." if got else ""
     return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"], "scenery": st["scenery"], "still": st["still"],
-            "matched": matched, "sceneries": [{"id": k, "name": v["name"]} for k, v in sceneries().items()],
+            "matched": matched,
+            "sceneries": [{"id": k, "name": v["name"], **({"group": v["group"]} if v["group"] else {})}
+                          for k, v in sceneries().items()],
             "follow": st["follow"], "following": following(st, time.time(), home),
             "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
 
