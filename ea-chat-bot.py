@@ -15661,23 +15661,25 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
                           task_block: str, stage_token: str = "") -> tuple[dict | None, list[dict]]:
     """Claude's review of a remote-arm scheduling turn's writes before any
     button is posted (sched_agent.backstop_review, the same reviewer the
-    scheduling agent's live turns get). Returns (review, staged actions
-    claimed): None when the turn wrote nothing, so there is nothing to
-    review. The staged files are claimed here, the turn's tokened ones
-    with them (`stage_token`), so the caller posts them on `ok` and drops
-    them on `withhold`."""
+    scheduling agent's live turns get): the drafts it made and the drafts
+    it revised, each read back by id, and the events it staged. Returns
+    (review, staged actions claimed): None when the turn wrote nothing, so
+    there is nothing to review. The staged files are claimed here, the
+    turn's tokened ones with them (`stage_token`), so the caller posts
+    them on `ok` and drops them on `withhold`."""
     from preprocessor import draft_events as _draft_events
     from preprocessor import sched_agent as _sa
     events = _draft_events.read_since(journal_offset or 0)
-    created = sorted(_draft_events.effective_drafts(events, run_id, accept_unlabeled=False)["created"])
+    net = _draft_events.effective_drafts(events, run_id, accept_unlabeled=False)
+    created, revised = sorted(net["created"]), sorted(net["updated"])
     staged = _claim_event_actions(newer_than=run_started, token=stage_token)
-    if not created and not staged and not (cr.output or "").strip():
+    if not created and not revised and not staged and not (cr.output or "").strip():
         return None, []
     # A turn with no write is reviewed on its reply alone: times it names
     # must come from the solver output, and the question asked must be
     # answered. Claude is the check on every on-prem scheduling turn.
     writes = []
-    for draft_id in created:
+    for tool, draft_id in [("create-reply", i) for i in created] + [("update-draft", i) for i in revised]:
         system, acct = _draft_events.system_of(events, draft_id)
         d = (_fetch_draft_body(draft_id, "gmail", acct) if system == "gmail"
              else _fetch_draft_body(draft_id))
@@ -15688,10 +15690,16 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
         else:
             args.update({k: d.get(k) for k in ("to", "cc", "subject", "body")})
         # The draft's thread, for the review's keep check (a draft on a
-        # kept thread reaches the hosted review without its text).
-        writes.append({"tool": "create-reply", "args": args, "executed": True,
-                       "result": "created", "ids": {"id": draft_id},
-                       "conversation_id": str(d.get("conversation_id") or "")})
+        # kept thread reaches the hosted review without its text), and the
+        # thread and the rows it names (--ledger-id: the owner's record of
+        # them, then this run's journal records), for his word on them.
+        lids = _draft_events.owner_ledger_ids(draft_id) + [
+            lid for ev in _draft_events.filter_events(events, run_id, accept_unlabeled=False)
+            if (ev.get("draft_id") or "") == draft_id for lid in ev.get("ledger_ids") or ()]
+        writes.append({"tool": tool, "args": args, "executed": True,
+                       "result": "created" if tool == "create-reply" else "updated",
+                       "ids": {"id": draft_id}, "conversation_id": str(d.get("conversation_id") or ""),
+                       "ledger_ids": _draft_events.parse_ledger_ids(lids)})
     for a in staged:
         writes.append({"tool": f"stage-{a.get('action', 'event')}",
                        "args": {k: v for k, v in a.items() if not str(k).startswith("_")},
@@ -15704,7 +15712,7 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
            "task_block": str(task_block or "")[:20000], "history": ""}
     turn = {"reply": cr.output, "writes": writes}
     review = _sa.backstop_review(job, turn, results)
-    log.info(f"remote backstop: {review.get('verdict')} on {len(created)} drafts, "
+    log.info(f"remote backstop: {review.get('verdict')} on {len(created)} drafts, {len(revised)} revised, "
              f"{len(staged)} staged ({review.get('note', '')[:120]})")
     return review, staged
 

@@ -1359,7 +1359,7 @@ Withhold when any of these holds:
 - the reply goes to the wrong people: reply-all on a poll or on a message that asked only the user, a missing or extra attendee on the event, a wrong address;
 - the draft does not answer what the sender asked, invents a fact, or misnames someone;
 - the staged event and the draft disagree, or the event lacks a field the rules require;
-- a draft goes against the owner's earlier word on its thread (below), unless he typed this turn's request and it asks for that reply;
+- a draft or staged event goes against the owner's standing word on its thread or item (below), unless he typed this turn's request and it asks for that write; the detail then says in plain words what he said or did;
 - a scheduling rule below is broken.
 Say ok when the writes would pass a careful assistant's own check. Do not withhold for style.
 A write marked kept_level shows no text, by the owner's rule: judge it by its structure and by checked_in_code (code's checks of its text), and never withhold it for the text you cannot see.
@@ -1371,7 +1371,7 @@ When the agent wrote nothing, review its reply the same way: every time it names
 ## The request
 {request}
 
-## The owner's earlier word on the threads it wrote to
+## The owner's standing word on the threads and items it wrote to
 {owner_word}
 
 ## What the agent read (its tool calls and their results)
@@ -1489,13 +1489,14 @@ def _events_of(args: dict) -> list[dict]:
 
 
 def _draft_where(job: dict, writes: list[dict], i: int) -> dict:
-    """Where draft write `i` goes: its own arguments (and the thread a
-    hosted turn's draft was read back with), or for a revision those of
-    the draft it revises, made earlier in this turn or in an earlier live
-    turn of this thread. {} when that cannot be told."""
+    """Where draft write `i` goes: its own arguments, or for a revision
+    those of the draft it revises, made earlier in this turn or in an
+    earlier live turn of this thread. A hosted turn's draft, made or
+    revised, was read back by id: its own headers and the thread it was
+    read back with say where it goes. {} when that cannot be told."""
     a = writes[i].get("args") or {}
-    if writes[i].get("conversation_id") and not a.get("conversation_id"):
-        a = dict(a, conversation_id=writes[i]["conversation_id"])     # a hosted turn's draft, read back
+    if writes[i].get("conversation_id"):                              # a hosted turn's draft, read back
+        return a if a.get("conversation_id") else dict(a, conversation_id=writes[i]["conversation_id"])
     if writes[i].get("tool") != "update-draft":
         return a
     did = str(a.get("draft_id") or "")
@@ -1698,21 +1699,68 @@ def _backstop_material(job: dict, turn: dict, results: list[dict]) -> dict:
             "reply": str(turn.get("reply") or "")[:2000]}
 
 
+def _touched(job: dict, turn: dict) -> list[dict]:
+    """The threads and ledger rows the turn's writes touched, in the order
+    the writes name them, once each, as item_context reads a thing
+    ({"conversation_id"} or {"ledger_id"}): a write's own thread, the
+    thread a hosted turn's draft was read back with, the thread of the
+    draft a revision revises (_draft_where), a staged event's thread, and
+    the rows a write names (--ledger-id, in its arguments, on its record
+    or on a staged event)."""
+    import draft_events
+    writes = turn.get("writes") or []
+    convs: list[str] = []
+    rows: list[str] = []
+    things: list[dict] = []
+    for i, w in enumerate(writes):
+        if not w.get("executed"):
+            continue
+        tool = str(w.get("tool") or "")
+        a = w.get("args") if isinstance(w.get("args"), dict) else {}
+        found = [a.get("conversation_id"), w.get("conversation_id")]
+        lids = [a.get("ledger_id"), a.get("ledger_ids"), w.get("ledger_ids")]
+        if tool == "update-draft":
+            where = _draft_where(job, writes, i)
+            found.append(where.get("conversation_id"))
+            lids += [where.get("ledger_id"), where.get("ledger_ids")]
+        if _is_event(tool):
+            for e in _events_of(a):
+                found.append(e.get("conversation_id"))
+                lids += [e.get("ledger_id"), e.get("ledger_ids")]
+        for c in found:
+            c = str(c or "").strip()
+            if c and c not in convs:
+                convs.append(c)
+                things.append({"conversation_id": c})
+        for lid in draft_events.parse_ledger_ids([x for v in lids for x in (v if isinstance(v, list) else [v])
+                                                  if x]):
+            if lid not in rows:
+                rows.append(lid)
+                things.append({"ledger_id": lid})
+    return things
+
+
 def owner_word_lines(job: dict, turn: dict) -> str:
-    """The owner's word on each thread the turn wrote a draft to, read
-    live (item_context: his words, or what he did; never a note, so it
-    goes at every keep level), and whether he typed this turn's request.
-    "(none)" when he has none on them or it cannot be read."""
-    convs = sorted({str((w.get("args") or {}).get("conversation_id") or "")
-                    for w in turn.get("writes") or [] if w.get("executed")} - {""})
+    """The owner's standing word on each thread and item the turn's writes
+    touched (_touched), read live (item_context.words_by_item, owner_word's
+    reader) and said once per item as every pack says it (word_line): his
+    own words in quotes, else what he did in code's words, at every keep
+    level; the assistant's note on a decision it described only where the
+    item's level lets a lane on its own read it (word_notes). Then whether
+    he typed this turn's request. "(none)" when he has no word on them or
+    it cannot be read."""
     lines = []
-    if convs:
-        try:
+    try:
+        things = _touched(job, turn)
+        if things:
             import item_context
-            found = item_context.words_by_conv(convs, lane="backstop")
-            lines = [item_context.word_line(found[c]) for c in convs if found.get(c)]
-        except Exception as e:
-            print(f"sched_agent: the owner's word was not read: {str(e)[:160]}", file=sys.stderr)
+            for found in item_context.words_by_item(things):
+                notes = item_context.word_notes(found["words"], found["level"], "hosted", "backstop")
+                lines.append(item_context.word_line(found["words"], notes=notes))
+    except Exception as e:
+        print(f"sched_agent: the owner's word was not read: {str(e)[:160]}", file=sys.stderr)
+        lines = []
+    lines = [x for x in dict.fromkeys(lines) if x]
     if not lines:
         return "(none)"
     try:

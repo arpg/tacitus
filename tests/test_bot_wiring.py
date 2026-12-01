@@ -1244,7 +1244,7 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     assert "run_timeout = min(run_timeout, REMOTE_ARM_TIMEOUT_S)" in body
     assert "run_timeout = full_timeout" in body
     bs = _fn_body("_backstop_remote_turn")
-    assert 'if not created and not staged and not (cr.output or "").strip():' in bs
+    assert 'if not created and not revised and not staged and not (cr.output or "").strip():' in bs
     # The turn is noted for the scorecard when the topic has an arm.
     assert "_arms.note_turn(" in body and "if _arms.arm_of(channel, thread_ts):" in body
 

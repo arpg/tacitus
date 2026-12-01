@@ -540,8 +540,9 @@ def owner_word(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[
 
 
 def _owner_words(keys, *, as_of: str | None = None, snap=None, conn=None) -> dict[str, tuple]:
-    """{key: ([Decision, newest first], the row ids the item covers)}:
-    owner_word with the rows it read, for the copy fallback."""
+    """{key: ([Decision, newest first], the row ids the item covers, those
+    rows by id)}: owner_word with the rows it read, for the copy fallback
+    and the item's keep level."""
     keys = [str(k) for k in dict.fromkeys(keys or ()) if k]
     if not keys:
         return {}
@@ -562,7 +563,7 @@ def _owner_words(keys, *, as_of: str | None = None, snap=None, conn=None) -> dic
         words = _words(_item_events(member, events, as_of or ""), member)
         if key.startswith("case:") and key[5:] in cases:
             words = sorted(words + [cases[key[5:]]], key=lambda d: (d["ts"], d["row"]), reverse=True)
-        out[key] = (words, set(member))
+        out[key] = (words, set(member), member)
     return out
 
 
@@ -852,6 +853,32 @@ def attach_words(items, *, lane: str, conn=None, snap=None, db_path: Path | None
         else:
             i.pop("owner_said", None)
     return items
+
+
+def words_by_item(things, *, conn=None, snap=None, records=None) -> list[dict]:
+    """The owner's word on each item the things name (a bare conversation
+    id, or a dict with ledger_id and conversation_id, as words_for reads
+    them), once per item, in the order the things first name it, the
+    items he has no word on left out: {"key", "words" (owner_word's,
+    newest first, COPY_MAX at most), "level" (the item's keep level, the
+    strictest of its rows', keep_gate, failing closed; `records` as
+    keep_gate.levels takes it)}. For a lane that reads his word on all a
+    turn touched and says it once per item. Raises when the ledger cannot
+    be read."""
+    things = list(things or ())
+    own = conn is None
+    conn = conn or _open_read()
+    try:
+        snap = snap if snap is not None else live_snap(conn=conn)
+        keys = [k for k in dict.fromkeys(_keys_of(things, snap)) if k]
+        got = _owner_words(keys, snap=snap, conn=conn)
+    finally:
+        if own:
+            conn.close()
+    found = [(k, got[k]) for k in keys if k in got and got[k][0]]
+    recs = _keep_records(records) if found else None
+    return [{"key": k, "words": list(words)[:COPY_MAX], "level": _level(list(member.values()), k, recs)}
+            for k, (words, _ids, member) in found]
 
 
 def words_by_conv(convs, *, lane: str, conn=None, snap=None, compact: bool = False) -> dict[str, list]:

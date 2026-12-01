@@ -582,8 +582,305 @@ def test_the_backstop_sees_his_word_on_the_threads_the_turn_wrote_to(world):
     assert sa.owner_word_lines({"run_id": "1a2b"}, turn).endswith("The user typed this turn's request.")
     assert sa.owner_word_lines({"run_id": "1a2b"}, {"writes": []}) == "(none)"
     prompt = sa.BACKSTOP_PROMPT.format(**sa._backstop_material({"run_id": "proactive-1-abc"}, turn, []))
-    assert "## The owner's earlier word on the threads it wrote to\nOn Mar 4 the user said" in prompt
+    assert "## The owner's standing word on the threads and items it wrote to\nOn Mar 4 the user said" in prompt
 
+
+
+# ── the backstop's material on every path ────────────────────────────
+#
+# The scheduling backstop reads the owner's standing word on every thread
+# and item a turn's writes touched, whichever path produced the turn: the
+# local agent's live turn (sched_agent.run_live), the pipeline arm and the
+# bot's review of a hosted turn (ea-chat-bot.py _pipeline_scheduling_live,
+# _backstop_remote_turn). One line per item, as every pack says it.
+
+HEAD = "## The owner's standing word on the threads and items it wrote to\n"
+PROACTIVE = "proactive-1a2b-abc"
+NO_ONE = "No one typed this turn's request: the proactive scheduler started it."
+
+
+def _expected(conv: str) -> str:
+    """His word on the thread as word_line says it for every pack."""
+    (words,) = ic.words_for([conv], lane="test")
+    return ic.word_line(words)
+
+
+def _word_block(prompt: str) -> str:
+    return prompt[prompt.index(HEAD) + len(HEAD):prompt.index("\n\n## What the agent read")]
+
+
+def _judge(seen: list, verdict: str = "ok"):
+    def judge(prompt, schema, model):
+        seen.append(prompt)
+        return {"verdict": verdict, "issues": [] if verdict == "ok" else [
+            {"kind": "rule", "detail": "On Mar 4 the user said no reply goes out on this thread."}],
+            "note": "n"}, {"cost_usd": 0.0}
+    return judge
+
+
+def _keep_thread(path: Path, conv: str, level: str) -> None:
+    """Label every row of the thread with a keep level."""
+    conn = sqlite3.connect(str(path))
+    for rid, meta in conn.execute("SELECT id, metadata FROM ledger WHERE conversation_id = ?", (conv,)).fetchall():
+        conn.execute("UPDATE ledger SET metadata = ? WHERE id = ?",
+                     (json.dumps(dict(json.loads(meta or "{}"), kept_level=level)), rid))
+    conn.commit()
+    conn.close()
+
+
+def _w(tool: str, args: dict, **rec) -> dict:
+    return dict({"tool": tool, "args": args, "executed": True, "result": "ok"}, **rec)
+
+
+@pytest.fixture
+def live(world, tmp_path, monkeypatch):
+    """The local agent's live mode with its stores in a temp dir; the
+    model and the resident are fakes."""
+    import remote_llm as rl
+    import sched_agent as sa
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(rl, "_owner", lambda: True)
+    monkeypatch.setattr(rl, "config", lambda: {"endpoint": "https://example.invalid/v1", "model": "m",
+                                               "mail": "off", "scheduling": "enforce"})
+    monkeypatch.setattr(sa, "build_prompt", lambda job: ([{"role": "system", "content": "rules"},
+                                                          {"role": "user", "content": "t"}], ZoneInfo("America/Denver")))
+    monkeypatch.setattr(sa, "backstop_model", lambda: "opus")
+    return sa
+
+
+def _agent_turn(sa, steps: list, *, run_id: str = PROACTIVE, thread: str = "t1", outputs=None):
+    """One live turn of the local agent; the backstop's prompts."""
+    script = [{"action": a, "args_json": json.dumps(x), "note": "n"} for a, x in steps]
+    out = {"create-reply": {"status": "reply_draft_created", "id": "draft-1"},
+           "update-draft": {"status": "updated", "id": "draft-8"}, **(outputs or {})}
+
+    def runner(cmd, timeout=0):
+        verb = cmd[cmd.index("python3") + 2]
+        return 0, json.dumps(out.get(verb, {"status": "ok"})), ""
+    seen: list = []
+    turn = sa.run_live({"run_id": run_id, "thread_ts": thread, "channel": "C1", "lane": "proactive",
+                        "user_msg": "find a time", "task_block": "t"},
+                       chat=lambda messages, **kw: (script.pop(0), {"latency_ms": 5}), runner=runner,
+                       writer=lambda path, text, timeout=0: (0, "", ""), judge=_judge(seen), validate=False)
+    return turn, seen
+
+
+def test_the_local_agents_draft_on_a_no_reply_thread_gives_the_backstop_his_word(live):
+    turn, seen = _agent_turn(live, [
+        ("create-reply", {"message_id": "m1", "conversation_id": "conv-panel", "body": "Tuesday at 2 works."}),
+        ("reply", {"text": "Drafted."})])
+    assert turn["backstop"]["verdict"] == "ok"
+    (prompt,) = seen
+    assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+    assert _expected("conv-panel") == ('On Mar 4 the user said: "Not joining the panel. No response please." '
+                                       "No reply goes out.")
+
+
+def test_the_local_agents_revision_of_an_earlier_draft_is_found(live):
+    import remote_llm as rl
+    rl.append(live.TURNS, {"live": True, "thread_ts": "t8", "writes": [
+        _w("create-reply", {"message_id": "m1", "conversation_id": "conv-panel", "body": "first"},
+           ids={"id": "draft-8"})]})
+    _turn, seen = _agent_turn(live, [("update-draft", {"draft_id": "draft-8", "body": "Tuesday then."}),
+                                     ("reply", {"text": "Revised."})], thread="t8")
+    assert _word_block(seen[0]) == _expected("conv-panel") + "\n" + NO_ONE
+    # a revision of a draft no turn made reaches no thread, so no word
+    _turn, seen = _agent_turn(live, [("update-draft", {"draft_id": "draft-99", "body": "Tuesday then."}),
+                                     ("reply", {"text": "Revised."})], thread="t8")
+    assert _word_block(seen[0]) == "(none)"
+
+
+def _pipeline_review(monkeypatch, rec: dict, run_id: str = PROACTIVE) -> list:
+    """The bot's pipeline arm on one scripted pipeline record; the
+    backstop's prompts."""
+    import datetime as dt
+    import time as _time
+    from preprocessor import sched_agent as psa
+    from preprocessor import sched_pipeline as psp
+    seen: list = []
+    monkeypatch.setattr(psp, "run", lambda *a, **k: rec)
+    monkeypatch.setattr(psa, "_hosted_json", _judge(seen))
+    monkeypatch.setattr(psa, "backstop_model", lambda: "opus")
+    ns = {"datetime": dt.datetime, "timezone": dt.timezone, "time": _time, "json": json,
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None),
+          "ClaudeResult": lambda **kw: types.SimpleNamespace(**kw), "_turn_lane": lambda c, u: "proactive",
+          "FRONTEND": types.SimpleNamespace(post=lambda **kw: None)}
+    cr, turn = _fn("_pipeline_scheduling_live", ns)(
+        run_id=run_id, channel="C1", thread_ts="t1", msg_ts="1.0", user_msg="find a time",
+        user_id="proactive-scheduler", task_block="t")
+    assert cr is not None and turn["backstop"]["verdict"] == "ok"
+    return seen
+
+
+def test_the_pipeline_arms_draft_on_a_no_reply_thread_gives_the_backstop_his_word(world, monkeypatch):
+    rec = {"status": "ok", "kind": "propose", "conversation_id": "conv-panel", "target": {"message_id": "m1"},
+           "body": "Tuesday at 2 works.", "reply": "Drafted.", "write": {"status": "ok", "id": "draft-2"},
+           "solver_call": {"tool": "propose-meeting", "args": {"duration": 30}}, "options": [], "steps": []}
+    (prompt,) = _pipeline_review(monkeypatch, rec)
+    assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+    # a thread he reopened: no word
+    (prompt,) = _pipeline_review(monkeypatch, dict(rec, conversation_id="conv-budget"))
+    assert _word_block(prompt) == "(none)"
+
+
+def _hosted_review(monkeypatch, drafts=(), staged=(), *, run_id: str = PROACTIVE, owner_rows=None,
+                   output: str = "Drafted.") -> list:
+    """The bot's review of a hosted turn (_backstop_remote_turn): `drafts`
+    are (journal action, draft id, the draft as it reads back, the rows
+    its journal record names). The backstop's prompts."""
+    from preprocessor import draft_events as pde
+    from preprocessor import sched_agent as psa
+    seen: list = []
+    events = [{"action": a, "draft_id": did, "run_id": run_id, "verb": "create-reply",
+               **({"ledger_ids": lids} if lids else {})} for a, did, _d, lids in drafts]
+    back = {did: d for _a, did, d, _l in drafts}
+    monkeypatch.setattr(pde, "read_since", lambda offset: list(events))
+    monkeypatch.setattr(pde, "owner_ledger_ids", lambda did: list((owner_rows or {}).get(did) or []))
+    monkeypatch.setattr(psa, "_hosted_json", _judge(seen))
+    monkeypatch.setattr(psa, "backstop_model", lambda: "opus")
+    ns = {"_claim_event_actions": lambda **kw: [dict(a) for a in staged],
+          "_fetch_draft_body": lambda did, *a: dict(back[did]),
+          "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)}
+    review, _staged = _fn("_backstop_remote_turn", ns)(
+        types.SimpleNamespace(output=output, tool_calls=[]), run_id=run_id, journal_offset=0, run_started=0.0,
+        thread_ts="t1", channel="C1", user_msg="find a time", task_block="t")
+    assert review["verdict"] == "ok"
+    return seen
+
+
+DRAFT = {"to": "robin.vale@example.org", "cc": "", "subject": "Re: Panel invitation",
+         "body": "Tuesday at 2 works."}
+
+
+def test_a_hosted_turns_draft_on_a_no_reply_thread_gives_the_backstop_his_word(world, monkeypatch):
+    """The hosted draft's thread is on its read-back record, never in its
+    arguments: it is found there."""
+    (prompt,) = _hosted_review(monkeypatch, [("created", "d1", dict(DRAFT, conversation_id="conv-panel"), [])])
+    assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+    assert '"conversation_id"' not in prompt[prompt.index("## What the agent wrote"):]   # not in its args
+    # a reopened word gives none; so does a turn that wrote nothing
+    (prompt,) = _hosted_review(monkeypatch, [("created", "d1", dict(DRAFT, conversation_id="conv-budget"), [])])
+    assert _word_block(prompt) == "(none)"
+    (prompt,) = _hosted_review(monkeypatch, [], output="Tuesday at 2 is free.")
+    assert _word_block(prompt) == "(none)"
+
+
+def test_a_hosted_turns_revision_and_the_rows_its_drafts_name_are_found(world, monkeypatch):
+    # a draft made in an earlier turn, revised in this one: read back with its thread
+    (prompt,) = _hosted_review(monkeypatch, [("updated", "d8", dict(DRAFT, conversation_id="conv-panel"), [])])
+    assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+    wrote = prompt[prompt.index("## What the agent wrote"):]
+    assert "### update-draft -> updated" in wrote and "Tuesday at 2 works." in wrote
+    # a draft on a new thread that names a row (--ledger-id): the owner's record, or the journal's
+    for owner_rows, journal in (({"d2": ["sched-panel2"]}, []), ({}, ["sched-panel2"])):
+        (prompt,) = _hosted_review(monkeypatch, [("created", "d2", dict(DRAFT, conversation_id="conv-new"), journal)],
+                                   owner_rows=owner_rows)
+        assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+    # a staged event's thread
+    event = {"action": "event_create", "subject": "Panel call", "start": "2026-03-12T14:00:00",
+             "end": "2026-03-12T14:30:00", "attendees": "robin.vale@example.org", "conversation_id": "conv-panel"}
+    (prompt,) = _hosted_review(monkeypatch, staged=[event], output="Staged.")
+    assert _word_block(prompt) == _expected("conv-panel") + "\n" + NO_ONE
+
+
+def test_the_word_is_said_once_per_item_whatever_names_it(world):
+    import sched_agent as sa
+    writes = [_w("create-reply", {"conversation_id": "conv-panel", "ledger_id": "sched-panel2"}),
+              _w("create-reply", {"draft_id": "d"}, conversation_id="conv-panel", ledger_ids=["response-panel4"]),
+              _w("stage-event", {"event": [{"conversation_id": "conv-panel", "ledger_ids": "thread-panel3"}]})]
+    assert sa.owner_word_lines({"run_id": "1a2b"}, {"writes": writes}) == \
+        _expected("conv-panel") + "\nThe user typed this turn's request."
+    # a write that never ran touches nothing
+    assert sa.owner_word_lines({"run_id": PROACTIVE}, {"writes": [
+        dict(_w("create-reply", {"conversation_id": "conv-panel"}), executed=False)]}) == "(none)"
+
+
+def test_the_backstops_word_keeps_the_keep_rule_on_kept_and_open_threads(world):
+    """His own words go at every level; a decision in code's words carries
+    no mail text; the assistant's note follows the item's level (the
+    backstop is a lane on its own)."""
+    import sched_agent as sa
+
+    def lines(conv):
+        got = sa.owner_word_lines({"run_id": "1a2b"}, {"writes": [_w("create-reply", {"conversation_id": conv})]})
+        return got.rsplit("\n", 1)[0]
+    # his words: on an open thread and on one kept on the machine alike
+    assert lines("conv-panel") == _expected("conv-panel")
+    assert lines("conv-kept") == 'On Mar 3 the user said: "No reply, I will call them." No reply goes out.'
+    # the assistant's note: at full it goes, kept below summary it does not
+    assert lines("conv-tour") == 'On Mar 1 the user closed this. The assistant\'s note on it: "Sent the tour times to the group"'
+    _keep_thread(world, "conv-tour", "Facts only")
+    assert lines("conv-tour") == "On Mar 1 the user closed this."
+    _keep_thread(world, "conv-tour", "Summary")
+    assert "The assistant's note on it" in lines("conv-tour")
+    # his click, in code's words, at every level and with no mail text
+    _keep_thread(world, "conv-room", "Kept on your machine")
+    assert lines("conv-room") == "On Mar 5 the user marked this as needing no reply."
+    assert W.REPLY_CARD_NOTE not in lines("conv-room")
+
+
+def test_the_backstops_word_reads_closes_from_before_the_event_log(world):
+    import sched_agent as sa
+    _pre_log(world)
+
+    def word(conv):
+        return sa.owner_word_lines({"run_id": PROACTIVE}, {"writes": [_w("create-reply", {"conversation_id": conv})]})
+    assert word("conv-pre") == "On Sep 1 the user marked this as needing no reply.\n" + NO_ONE
+    assert word("conv-preq") == 'On Sep 2 the user said: "Not this year. No reply." No reply goes out.\n' + NO_ONE
+    assert word("conv-reop") == "(none)"                                  # reopened by hand
+
+
+def test_the_backstop_prompt_says_what_to_do_with_his_word():
+    import sched_agent as sa
+    prompt = sa.BACKSTOP_PROMPT
+    assert prompt.count("standing word") == 2 and prompt.count("earlier word") == 0
+    assert ("- a draft or staged event goes against the owner's standing word on its thread or item (below), "
+            "unless he typed this turn's request and it asks for that write; the detail then says in plain "
+            "words what he said or did;") in prompt
+
+
+def test_a_hosted_turns_draft_on_a_no_reply_thread_is_refused_in_code(world, monkeypatch):
+    """Whatever the models say, code refuses the draft: a hosted turn on a
+    request no one typed runs under the proactive run id, which the
+    sandbox and the mediator's child carry as EA_RUN_ID, and the draft
+    verbs refuse it on a thread he said gets no reply, on Outlook and on
+    Gmail."""
+    import graph_actions as ga
+    import mail_actions as ma
+    hm = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
+    hm = hm[:hm.index("\ndef ", 10)]
+    assert 'run_id = _new_run_id(proactive=user_id == "proactive-scheduler")' in hm
+    assert "_backstop_remote_turn(\n                    cr, run_id=run_id," in hm
+    assert 'env_vars.append(f"EA_RUN_ID={run_id}")' in BOT_SRC
+    assert 'env["EA_RUN_ID"] = run_id' in (REPO / "preprocessor" / "mail_mediator.py").read_text()
+    rid = _fn("_new_run_id", {"time": __import__("time"), "uuid": __import__("uuid")})(proactive=True)
+    monkeypatch.setenv("EA_RUN_ID", rid)
+    # Outlook: graph_actions create-reply, with the live gate
+    monkeypatch.setattr(ga, "graph", types.SimpleNamespace(
+        get_message_full=lambda mid: {"conversationId": "conv-panel"}))
+    args = types.SimpleNamespace(message_id="m1", conversation_id=None, ledger_id=None, body="Tuesday at 2.",
+                                 sender_only=True, to=None)
+    want = 'the owner said no reply on this thread on Mar 4 ("Not joining the panel. No response please.")'
+    assert ga._scheduled_lane_refusal(args) == want
+    # Gmail: the thread is read too, not only the rows the draft names
+    answered = {"thread_id": "conv-panel", "from": "robin.vale@example.org", "to": "owner@example.com"}
+    gargs = types.SimpleNamespace(thread_id=None, _answered=answered, ledger_id=None, sender_only=False)
+    assert ma._gmail_scheduled_refusal(gargs, "owner@example.com", "Tuesday at 2.") == want
+    assert ma._gmail_scheduled_refusal(types.SimpleNamespace(**{**vars(gargs), "thread_id": "conv-panel",
+                                                                "_answered": {}}),
+                                       "owner@example.com", "x") == want
+    assert ma._gmail_scheduled_refusal(dict_ns(gargs, _answered=dict(answered, thread_id="conv-budget")),
+                                       "owner@example.com", "x") == ""     # reopened
+    # a turn he typed is never refused here
+    monkeypatch.setenv("EA_RUN_ID", _fn("_new_run_id", {"time": __import__("time"), "uuid": __import__("uuid")})())
+    assert ga._scheduled_lane_refusal(args) == ""
+    assert ma._gmail_scheduled_refusal(gargs, "owner@example.com", "x") == ""
+
+
+def dict_ns(ns, **kw):
+    return types.SimpleNamespace(**{**vars(ns), **kw})
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

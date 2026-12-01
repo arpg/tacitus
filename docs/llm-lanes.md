@@ -1591,7 +1591,19 @@ The review gets the scheduling rules, the request with the thread's
 history, every tool call the agent made with its result, the writes
 with their arguments and the agent's reply, and answers `ok` or
 `withhold` with a list of issues (time, attendee, recipient, content,
-rule, name). It is a lane on its own, so it reads by the chat-reads rule
+rule, name). It also gets the owner's standing word on every thread and
+item the writes touched, on every path (the agent's live turn, the
+pipeline arm, the review of a remote arm's turn): a write's thread, the
+thread a remote draft was read back with, the thread of the draft a
+revision revises, a staged event's thread and the rows a write names
+(`--ledger-id`), read through `item_context.words_by_item` (owner_word)
+and said once per item as `word_line` says it: his words at every
+level, what he did in code's words, the assistant's note only where the
+item's level lets a lane on its own read it. A write that goes against
+that word is withheld with the reason in plain words, unless he typed
+the request and it asks for that write; on a run no one typed, the
+draft gate refuses a draft on a thread he said gets no reply before any
+model sees it. It is a lane on its own, so it reads by the chat-reads rule
 with no proof: a draft on a thread, or to someone, kept below Full
 reaches it without its text, as where it goes (the addresses and the
 subject at Facts and Summary, how many people on the machine) and
@@ -1599,8 +1611,8 @@ subject at Facts and Summary, how many people on the machine) and
 (the times it names against the solver's options and the staged event, a
 weekday that does not match its date, the writing rules); a staged event
 to someone kept keeps its times and switches, never its text. It cannot
-judge a kept draft's wording (an answer to the question, a name, the
-owner's earlier word) and is told not to withhold it for that. On
+judge a kept draft's wording (an answer to the question, a name) and is
+told not to withhold it for that. On
 `withhold` the writes are undone as the resident under
 the turn's run id (the draft deleted, so the journal records it and no
 card is posted; the staged file removed; the created hold deleted) and
@@ -1666,7 +1678,8 @@ cards. A remote turn in a scheduling context (the scheduling channel, a
 scheduling ask, or any scheduling tool used) goes through the Claude
 backstop before anything is posted (`_backstop_remote_turn`, the same
 reviewer as §2.14, over the turn's tool calls, each result kept to
-12,000 characters, the drafts it created and the events it staged). On
+12,000 characters, the drafts it created or revised, each read back by
+id with its thread and the rows it names, and the events it staged). On
 `withhold` the drafts are deleted under the run id, the staged events
 dropped, a one-line note posted (`:shield: The on-prem draft was
 withheld (...). Redoing it on Claude.`) and Claude takes the turn. On
