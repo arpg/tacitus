@@ -34,6 +34,20 @@ in the wrong Slack thread. Two mechanisms prevent that, in this order:
     after it was written and advances a shared cursor, so it reaches
     exactly one thread instead of every overlapping dispatch.
 
+The body a revision replaced
+----------------------------
+When a run revises a draft in an owner process (the mediator's child that
+runs the lane's update-draft, or create-reply's reuse of a draft on the
+thread; on Gmail the draft's whole message before update-draft,
+attach-file or remove-attachment), the body that stood before is kept
+owner-side (keep_before, BEFORE_FILE), the first revision of each run
+only. If the scheduling backstop withholds that run, the bot puts it back
+(graph_actions or gmail_client restore-draft, body_before) and records
+`restored`, which takes the draft out of the run's `updated` set
+(effective_drafts). A revision made where nothing is kept (a resident
+process with no mediator, a message past BEFORE_MAX_CHARS) cannot be
+undone; the bot then retires its Send card instead.
+
 The journal is append-only and self-pruning (rewritten when it exceeds
 MAX_BYTES, keeping the newest half). Concurrent appends are safe at the
 OS level (single short line, O_APPEND).
@@ -205,6 +219,104 @@ def owner_ledger_ids(draft_id: str) -> list[str]:
         return []
     entry = _read_links().get(draft_id)
     return parse_ledger_ids(entry.get("ledger_ids") or ()) if isinstance(entry, dict) else []
+
+
+# The body a run's revision replaced (the module's doc): owner-private,
+# one entry per draft and run, the first revision's before text, kept long
+# enough for the turn's backstop to decide; restore-draft puts it back.
+BEFORE_FILE = "draft-bodies-before.json"
+BEFORE_KEEP_HOURS = 12
+BEFORE_MAX = 40
+BEFORE_MAX_CHARS = 2_000_000
+
+
+def _before_key(draft_id: str, run_id: str) -> str:
+    return f"{run_id}|{draft_id}"
+
+
+def keeps_before() -> bool:
+    """Whether this process keeps the body a revision replaces: an owner
+    process (the mail mediator's child running a lane's draft verb, or
+    the bot) in a run with an id."""
+    try:
+        return bool(current_run_id()) and bool(_is_owner())
+    except Exception:
+        return False
+
+
+def keep_before(draft_id: str, content: str, content_type: str = "Text", *,
+                conversation_id: str = "") -> bool:
+    """Keep the draft's body as it stands before this run revises it, in
+    the owner-private BEFORE_FILE: the first revision of a run wins, so a
+    run that revises twice is undone to before its first. `content_type`
+    is HTML or Text for an Outlook body, `raw` for a Gmail draft's whole
+    message (RFC 822, base64url: its text, headers and files). Nothing
+    outside keeps_before(), for an empty body, or past BEFORE_MAX_CHARS.
+    Never raises; True when kept."""
+    run_id = current_run_id()
+    if not draft_id or not content or len(content) > BEFORE_MAX_CHARS or not keeps_before():
+        return False
+    now = datetime.now(timezone.utc)
+    at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (now - timedelta(hours=BEFORE_KEEP_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def change(old: str):
+        try:
+            data = json.loads(old or "{}")
+        except ValueError:
+            data = {}
+        data = {k: v for k, v in (data if isinstance(data, dict) else {}).items()
+                if isinstance(v, dict) and str(v.get("at") or "") >= cutoff}
+        key = _before_key(draft_id, run_id)
+        if key in data:
+            return None
+        data[key] = {"draft_id": draft_id, "run_id": run_id, "at": at, "content": content,
+                     "content_type": ("raw" if content_type == "raw" else
+                                      "HTML" if str(content_type or "").lower().startswith("html") else "Text"),
+                     "conversation_id": conversation_id or ""}
+        kept = sorted(data.items(), key=lambda kv: str(kv[1].get("at") or ""))[-BEFORE_MAX:]
+        return json.dumps(dict(kept))
+    try:
+        return bool(_owner_trust.update_owner_file(_owner_trust.private_dir() / BEFORE_FILE, change))
+    except Exception:
+        return False
+
+
+def body_before(draft_id: str, run_id: str) -> dict | None:
+    """{"content", "content_type", "at", "conversation_id"}: the body the
+    run's first revision of the draft replaced, or None (not kept, too
+    old, not an owner process, or the store fails its checks)."""
+    if not draft_id or not run_id:
+        return None
+    try:
+        if not _is_owner():
+            return None
+        data = json.loads(_owner_trust.read_owner_file(_owner_trust.private_dir() / BEFORE_FILE)
+                          .decode("utf-8") or "{}")
+    except Exception:
+        return None
+    entry = data.get(_before_key(draft_id, run_id)) if isinstance(data, dict) else None
+    if not isinstance(entry, dict) or entry.get("draft_id") != draft_id or not entry.get("content"):
+        return None
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=BEFORE_KEEP_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dict(entry) if str(entry.get("at") or "") >= cutoff else None
+
+
+def forget_before(draft_id: str, run_id: str) -> None:
+    """Drop the kept body of one draft and run. Never raises."""
+    def change(old: str):
+        try:
+            data = json.loads(old or "{}")
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or data.pop(_before_key(draft_id, run_id), None) is None:
+            return None
+        return json.dumps(data)
+    try:
+        if _is_owner():
+            _owner_trust.update_owner_file(_owner_trust.private_dir() / BEFORE_FILE, change)
+    except Exception:
+        pass
 
 
 def _newest_half(text: str) -> str:
@@ -521,7 +633,8 @@ def effective_drafts(events: list[dict], run_id: str | None = None,
              :lock: Send confirmations)
     updated: ids updated but not created/deleted this run (the bot checks
              whether that draft still has a live confirmation block and
-             reposts one if the buttons are gone)
+             reposts one if the buttons are gone); a `restored` record (the
+             run's revision undone, restore-draft) takes the id out again
     deleted: ids deleted this run
 
     `run_id` filters to one dispatch's records; see filter_events.
@@ -542,6 +655,8 @@ def effective_drafts(events: list[dict], run_id: str | None = None,
             created.discard(did)
         elif action == "updated":
             updated.add(did)
+        elif action == "restored":
+            updated.discard(did)
     return {
         "created": created,
         "updated": updated - created - deleted,

@@ -2594,6 +2594,17 @@ def update_draft(message_id: str, body: str, content_type: str = "Text") -> dict
     })
 
 
+def set_draft_body(message_id: str, content: str, content_type: str = "HTML") -> dict:
+    """Put back a draft's whole body exactly as it was kept (PATCH): no
+    reply portion is rebuilt and no quoted thread inserted. For
+    graph_actions restore-draft only, whose body comes from the owner's
+    own record of the draft before a revision."""
+    return graph_patch(f"/me/messages/{_id(message_id)}", {
+        "body": {"contentType": "HTML" if str(content_type).lower().startswith("html") else "Text",
+                 "content": content},
+    })
+
+
 def delete_draft(message_id: str) -> None:
     """Delete a draft message."""
     resp = requests.delete(
