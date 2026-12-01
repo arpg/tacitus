@@ -562,7 +562,7 @@ def run_scheduling_case(case: dict, *, agent=None, pipeline=None) -> dict:
         return run_pipeline_case(case, pipeline=pipeline)
     import sched_agent
     t0 = time.monotonic()
-    job = {"run_id": f"release-{case['id']}-{int(time.time())}", "ts": dt.datetime.now().isoformat(),
+    job = {"run_id": f"release-{case['id']}-{int(time.time())}", "ts": sched_agent._now().isoformat(),
            "lane": "release-test", "thread_ts": "", "user_msg": case["text"],
            "task_block": f"The user posted this NEW message:\n\n> {case['text']}", "claude": {}}
     res = {"lane": "scheduling", "id": case["id"], "name": case["name"],
@@ -588,7 +588,8 @@ def run_scheduling_case(case: dict, *, agent=None, pipeline=None) -> dict:
                    + (f": {str(turn.get('error'))[:120]}" if turn.get("error") else ""),
                    pass_=False, score=0.0, checks=[], duration_s=round(time.monotonic() - t0, 1))
         return _finish(res)
-    checks = scheduling_checks(reply, drafts, writes, case, sched_agent)
+    checks = scheduling_checks(reply, drafts, writes, case, sched_agent,
+                               today=sched_agent._turn_day(job, sched_agent.ZoneInfo(sched_agent.DEFAULT_TZ)))
     passed = sum(1 for c in checks if c["pass"])
     res.update(checks=checks, score=round(passed / len(checks), 3) if checks else 0.0,
                pass_=all(c["pass"] for c in checks), error="",
@@ -597,12 +598,14 @@ def run_scheduling_case(case: dict, *, agent=None, pipeline=None) -> dict:
 
 
 def scheduling_checks(reply: str, drafts: list[str], writes: list[dict], case: dict,
-                      sched_agent) -> list[dict]:
+                      sched_agent, today=None) -> list[dict]:
+    """The case's checks of a turn; a time named without a year reads
+    against `today`, the day of the turn's request."""
     expect = case.get("expect") or {}
-    breaks = set(sched_agent.rule_breaks(reply, drafts=drafts))
+    breaks = set(sched_agent.rule_breaks(reply, drafts=drafts, today=today))
     checks = [{"name": "replied", "pass": bool(reply.strip()), "reason": ""}]
     if expect.get("times", True):
-        times, _mm = sched_agent.extract_times("\n".join([reply] + drafts))
+        times, _mm = sched_agent.extract_times("\n".join([reply] + drafts), today)
         need = int(case.get("min_times") or 2)
         checks.append({"name": f"proposes_times>={need}", "pass": len(times) >= need,
                        "reason": f"{len(times)} concrete time(s) found"})

@@ -27,6 +27,7 @@ SCRIPTS: dict[str, dict[str, str]] = {
                       "update-draft": "revising the draft", "preflight-check": "checking the draft",
                       "attach-file": "attaching a file", "remove-attachment": "changing an attachment",
                       "get-event": "reading the calendar", "calendar-view": "reading the calendar",
+                      "events-with": "reading the calendar", "check-tie": "reading the calendar",
                       "archive-message": "archiving mail", "archive-conversation": "archiving mail",
                       "scan-attachments": "reading the attachments", "get-attachments": "reading the attachments",
                       "snooze-message": "snoozing the thread", "set-categories": "tagging mail",

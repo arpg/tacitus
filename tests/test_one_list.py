@@ -891,7 +891,7 @@ class _NoteWeb(_Web):
         self.home = types.SimpleNamespace(changed=lambda: calls["told"].append("home"))
         self.store = types.SimpleNamespace(home_item_emit=lambda ref: calls["told"].append(ref))
 
-    def web_message(self, channel, text, thread_key, nonce=None):
+    def web_message(self, channel, text, thread_key, nonce=None, **marks):
         self.calls["owner"].append((channel, text, thread_key))
         row = {"id": f"n{len(self.calls['owner'])}", "channel": channel, "thread_key": thread_key}
         return row, lambda: setattr(self, "dispatched", self.dispatched + 1)

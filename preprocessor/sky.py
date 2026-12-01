@@ -1,0 +1,995 @@
+#!/usr/bin/env python3
+"""The sky where the owner is: Home's sky tile (docs/webchat.md, The sky).
+
+A small window beside the day on Home: the sun or the moon (with its real
+phase at night), the weather now, the temperature and one line for the rest
+of the day or the night ("Rain from 3 pm", "Clear tonight, low 28°"). Home's
+payload carries it ready to draw (`sky`, tile()): the sprite ids of
+webui/sky.svg in drawing order, the words and the place's label. The app
+only places them. No model is asked anywhere here.
+
+The settings, in the owner-private `sky.json` (Settings, Home, The sky, or
+this CLI; only an owner process writes it):
+
+  sky     "off"; "sky", the sun and the moon, worked out here with no
+          network (the default); or "weather", with the forecast
+  temp    "F" or "C", and wind "mph" or "kmh": by default from the country
+          of the home time zone (tzdata's zone.tab), F and mph in the US
+  place   the home place: {"name", "lat", "lon", "tz"}
+  trip    the place "Where am I?" on the tile set on a trip: {"lat", "lon",
+          "tz", "name", "at"}
+
+Where he is (where()), never guessed from mail:
+  away (Home's mode is travel or vacation): the trip's place while its
+  time zone is the one he is in and it is younger than the
+  `home.sky.trip_days` setting; else the place of today's trip block on the
+  calendar when the event's location has coordinates, or a city tzdata
+  names; else, in another time zone (the device's, or travel mode's), a
+  representative point of that zone, labelled "near <its city>", with no
+  weather and a "Where am I?" that sets the trip's place in one tap;
+  at home: the home place, else the home zone's point ("near Denver").
+  The zone he is in (here_zone) is the clock Home's words read
+  (home_screen.here: the device's, else travel mode's while it is on, else
+  home); every time the tile says is on it.
+
+Sun and moon are computed here from the time and a latitude and longitude:
+the NOAA solar formulas (sunrise and sunset at a zenith of 90.833 degrees)
+and Meeus' phase-angle terms for the moon (Astronomical Algorithms, ch. 48).
+
+The weather: a provider (PROVIDERS; Open-Meteo, open-meteo.com, by default:
+free, no key, worldwide, WMO weather codes) is asked by an owner process
+only (the bot, through read()), never by the resident, the browser or a
+test, and only in "weather" mode for a place he set (home or trip, or a
+calendar place). What leaves the machine, in one HTTPS GET to
+api.open-meteo.com: the latitude and longitude rounded to one decimal
+(about 11 km), the names of the fields asked for, and the machine's own
+internet address. No name, no time zone, no unit. At most one request every
+REFRESH_S, a failed one included (no retry storm), at least MIN_GAP_S
+apart whatever the place, and only while a device reads Home or one looked
+in the last LOOK_S. The answer is kept in the owner-private
+`sky-weather.json`; it is shown while it is younger than STALE_S (with its
+time once it is older than SHOW_AGE_S), and after that the tile shows the
+sun and the moon alone. Each request is logged in the owner-private
+outbound log (outbound_log.note_owner).
+
+CLI (run as the owner; nothing here reaches the network):
+    sky.py show                         the settings, the place and the weather kept
+    sky.py mode off|sky|weather
+    sky.py place --name NAME --lat LAT --lon LON [--tz ZONE]
+    sky.py place --clear
+    sky.py units [--temp F|C] [--wind mph|kmh]
+    sky.py tile                         the tile Home draws now, as JSON
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import json
+import logging
+import math
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import zoneinfo
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+try:
+    import owner_trust as _ot
+except ModuleNotFoundError:  # imported as preprocessor.sky
+    from preprocessor import owner_trust as _ot
+
+log = logging.getLogger("chat.web.sky")
+
+MODES = ("off", "sky", "weather")
+DEFAULT_MODE = "sky"
+TEMPS = ("F", "C")
+WINDS = ("mph", "kmh")
+# Where Fahrenheit and miles per hour are the everyday units (by zone.tab's country).
+FAHRENHEIT = frozenset({"US", "PR", "GU", "VI", "AS", "MP", "UM", "BS", "KY", "LR", "PW", "FM", "MH"})
+MPH = frozenset({"US", "PR", "GU", "VI", "AS", "MP", "UM", "GB", "IM", "JE", "GG", "LR"})
+
+STATE_FILE = "sky.json"
+CACHE_FILE = "sky-weather.json"
+ROUND = 1                   # decimals of a coordinate that leave the machine (0.1 degree, about 11 km)
+REFRESH_S = 30 * 60         # one request per place at most this often, a failed one included
+MIN_GAP_S = 60              # between any two requests, a new place included
+STALE_S = 3 * 3600          # weather older than this is not shown
+SHOW_AGE_S = 60 * 60        # weather older than this shows its time
+LOOK_S = 2 * 3600           # the bot asks only while a device looked at Home this recently
+TIMEOUT_S = 6
+MAX_BYTES = 512 * 1024
+TRIP_DAYS = 14              # home.sky.trip_days: how long a trip's place holds
+NAME_MAX = 40
+LABEL_MAX = 18
+# Beaufort force 6 ("strong breeze") and up: the tile says it is windy.
+WINDY_KMH = 39.0
+NEAR_KM = 100.0             # a trip's place this close to a zone's city is "near" it
+
+MOON_NAMES = ("new moon", "growing crescent moon", "growing half moon", "nearly full moon", "full moon",
+              "moon just past full", "shrinking half moon", "shrinking crescent moon")
+
+# WMO weather code (Open-Meteo's weather_code) -> (cover, what falls, the word).
+# cover: clear, few (mostly clear), part (partly cloudy), over (overcast),
+# fog, wet (a cloud with something falling), dark (heavy, a storm). The
+# tile's layers come from these (_layers).
+WMO = {
+    0: ("clear", "", "Clear"), 1: ("few", "", "Mostly clear"), 2: ("part", "", "Partly cloudy"),
+    3: ("over", "", "Cloudy"), 45: ("fog", "", "Fog"), 48: ("fog", "", "Fog"),
+    51: ("wet", "drizzle", "Drizzle"), 53: ("wet", "drizzle", "Drizzle"), 55: ("wet", "drizzle", "Drizzle"),
+    56: ("wet", "sleet", "Freezing drizzle"), 57: ("wet", "sleet", "Freezing drizzle"),
+    61: ("wet", "rain", "Light rain"), 63: ("wet", "rain", "Rain"), 65: ("dark", "rain-heavy", "Heavy rain"),
+    66: ("wet", "sleet", "Freezing rain"), 67: ("dark", "sleet", "Freezing rain"),
+    71: ("wet", "snow", "Light snow"), 73: ("wet", "snow", "Snow"), 75: ("dark", "snow-heavy", "Heavy snow"),
+    77: ("wet", "snow", "Snow"),
+    80: ("wet", "rain", "Showers"), 81: ("wet", "rain", "Showers"), 82: ("dark", "rain-heavy", "Heavy showers"),
+    85: ("wet", "snow", "Snow showers"), 86: ("dark", "snow-heavy", "Heavy snow showers"),
+    95: ("dark", "storm", "Thunderstorm"), 96: ("dark", "storm", "Thunderstorm with hail"),
+    99: ("dark", "storm", "Thunderstorm with hail"),
+}
+# What falls, as the line names it.
+FALL_WORD = {"drizzle": "Drizzle", "rain": "Rain", "rain-heavy": "Heavy rain", "sleet": "Sleet",
+             "snow": "Snow", "snow-heavy": "Heavy snow", "storm": "Storms"}
+TONIGHT = {"clear": "Clear tonight", "few": "Clear tonight", "part": "Partly cloudy", "over": "Cloudy tonight",
+           "fog": "Foggy tonight"}
+
+ASK = "Where am I?"
+
+
+# ── the clock and the zone table ─────────────────────────────────────
+
+def clock(ts: float, zone: ZoneInfo) -> str:
+    """"3 pm", "7:05 am": the time as people say it."""
+    dt = datetime.fromtimestamp(ts, zone)
+    mins = f":{dt.minute:02d}" if dt.minute else ""
+    return f"{(dt.hour % 12) or 12}{mins} {'am' if dt.hour < 12 else 'pm'}"
+
+
+_COORD = re.compile(r"^([+-])(\d{2})(\d{2})(\d{2})?([+-])(\d{3})(\d{2})(\d{2})?$")
+
+
+def _coord(text: str) -> tuple[float, float] | None:
+    m = _COORD.match(text)
+    if not m:
+        return None
+    lat = int(m[2]) + int(m[3]) / 60 + int(m[4] or 0) / 3600
+    lon = int(m[6]) + int(m[7]) / 60 + int(m[8] or 0) / 3600
+    return (-lat if m[1] == "-" else lat, -lon if m[5] == "-" else lon)
+
+
+def _tab_dirs() -> list[Path]:
+    dirs = [Path(p) for p in zoneinfo.TZPATH]
+    try:
+        import importlib.resources
+        dirs.append(Path(str(importlib.resources.files("tzdata") / "zoneinfo")))
+    except Exception:
+        pass
+    return dirs
+
+
+@functools.lru_cache(maxsize=1)
+def zones() -> dict[str, tuple[float, float, str]]:
+    """{zone: (lat, lon, country)}: each zone's principal place, from
+    tzdata's zone1970.tab and zone.tab (zone.tab's one country per zone
+    wins). Empty when the system has neither."""
+    out: dict[str, tuple[float, float, str]] = {}
+    for base in _tab_dirs():
+        for name in ("zone1970.tab", "zone.tab"):
+            try:
+                lines = (base / name).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for line in lines:
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) < 3:
+                    continue
+                at = _coord(parts[1])
+                if at:
+                    out[parts[2]] = (at[0], at[1], parts[0].split(",")[0])
+        if out:
+            break
+    return out
+
+
+def city(zone: str) -> str:
+    """"America/Denver" -> "Denver", "America/Port_of_Spain" -> "Port of Spain"."""
+    return zone.rsplit("/", 1)[-1].replace("_", " ")
+
+
+def _km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def nearest(lat: float, lon: float) -> tuple[str, float]:
+    """The zone whose principal place is nearest, and how far it is in km."""
+    best, far = "", float("inf")
+    for name, (zlat, zlon, _cc) in zones().items():
+        d = _km(lat, lon, zlat, zlon)
+        if d < far:
+            best, far = name, d
+    return best, far
+
+
+def default_units(zone_name: str) -> dict:
+    cc = (zones().get(zone_name) or (0, 0, ""))[2]
+    return {"temp": "F" if cc in FAHRENHEIT else "C", "wind": "mph" if cc in MPH else "kmh"}
+
+
+# ── the sun ──────────────────────────────────────────────────────────
+
+def _jc(ts: float) -> float:
+    """Julian centuries since J2000.0."""
+    return (ts / 86400.0 + 2440587.5 - 2451545.0) / 36525.0
+
+
+def _solar(ts: float) -> tuple[float, float]:
+    """(the sun's declination in degrees, the equation of time in minutes)
+    at `ts` (NOAA's solar calculator formulas)."""
+    t = _jc(ts)
+    l0 = (280.46646 + t * (36000.76983 + t * 0.0003032)) % 360
+    m = 357.52911 + t * (35999.05029 - 0.0001537 * t)
+    e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+    mr = math.radians(m)
+    c = (math.sin(mr) * (1.914602 - t * (0.004817 + 0.000014 * t)) + math.sin(2 * mr) * (0.019993 - 0.000101 * t)
+         + math.sin(3 * mr) * 0.000289)
+    omega = math.radians(125.04 - 1934.136 * t)
+    lam = math.radians(l0 + c - 0.00569 - 0.00478 * math.sin(omega))
+    eps0 = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60
+    eps = math.radians(eps0 + 0.00256 * math.cos(omega))
+    decl = math.degrees(math.asin(math.sin(eps) * math.sin(lam)))
+    y = math.tan(eps / 2) ** 2
+    l0r = math.radians(l0)
+    eq = 4 * math.degrees(y * math.sin(2 * l0r) - 2 * e * math.sin(mr) + 4 * e * y * math.sin(mr) * math.cos(2 * l0r)
+                          - 0.5 * y * y * math.sin(4 * l0r) - 1.25 * e * e * math.sin(2 * mr))
+    return decl, eq
+
+
+def solar_noon(day: date, lon: float) -> float:
+    """The time of the sun's highest point on `day` at longitude `lon`."""
+    base = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+    noon = base + (720 - 4 * lon) * 60
+    for _ in range(2):
+        noon = base + (720 - 4 * lon - _solar(noon)[1]) * 60
+    return noon
+
+
+def sun_times(day: date, lat: float, lon: float) -> tuple[float | None, float | None, str]:
+    """(sunrise, sunset, polar) on the local solar `day`: polar is "day"
+    when the sun never sets, "night" when it never rises (both times
+    None), else ""."""
+    noon = solar_noon(day, lon)
+    out = []
+    for sign in (-1, 1):
+        at = noon
+        for _ in range(3):
+            decl = math.radians(_solar(at)[0])
+            la = math.radians(lat)
+            cos_h = (math.cos(math.radians(90.833)) / (math.cos(la) * math.cos(decl))
+                     - math.tan(la) * math.tan(decl))
+            if cos_h < -1:
+                return None, None, "day"
+            if cos_h > 1:
+                return None, None, "night"
+            ha = math.degrees(math.acos(cos_h))
+            base = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+            at = base + (720 - 4 * (lon - sign * ha) - _solar(at)[1]) * 60
+        out.append(at)
+    return out[0], out[1], ""
+
+
+def sun_now(ts: float, lat: float, lon: float, zone: ZoneInfo) -> dict:
+    """{"up": the sun is up, "next": the next sunset (up) or sunrise (down),
+    None in a polar day or night, "polar": "day", "night" or ""}."""
+    day = datetime.fromtimestamp(ts, zone).date()
+    rise, set_, polar = sun_times(day, lat, lon)
+    if polar:
+        return {"up": polar == "day", "next": None, "polar": polar}
+    if ts < rise:
+        return {"up": False, "next": rise, "polar": ""}
+    if ts < set_:
+        return {"up": True, "next": set_, "polar": ""}
+    rise2, _s, polar2 = sun_times(day + timedelta(days=1), lat, lon)
+    return {"up": False, "next": rise2, "polar": "" if rise2 else polar2}
+
+
+# ── the moon ─────────────────────────────────────────────────────────
+
+def moon(ts: float) -> dict:
+    """The moon's phase at `ts`: {"age": the elongation from the sun in
+    degrees, 0 new, 90 first quarter, 180 full, 270 last quarter; "lit":
+    the lit fraction of its disk, 0 to 1; "phase": one of 8, 0 new to 4
+    full (MOON_NAMES)}. Meeus' phase angle, good to about a degree."""
+    t = _jc(ts)
+    d = 297.8501921 + t * (445267.1114034 + t * (-0.0018819 + t * (1 / 545868 - t / 113065000)))
+    m = 357.5291092 + t * (35999.0502909 + t * (-0.0001536 + t / 24490000))
+    mp = 134.9633964 + t * (477198.8675055 + t * (0.0087414 + t * (1 / 69699 - t / 14712000)))
+    r = math.radians
+    i = (180 - d - 6.289 * math.sin(r(mp)) + 2.100 * math.sin(r(m)) - 1.274 * math.sin(r(2 * d - mp))
+         - 0.658 * math.sin(r(2 * d)) - 0.214 * math.sin(r(2 * mp)) - 0.110 * math.sin(r(d)))
+    age = (180 - i) % 360
+    lit = (1 - math.cos(math.radians(age))) / 2
+    return {"age": age, "lit": lit, "phase": int(((age + 22.5) % 360) // 45)}
+
+
+# ── the weather ──────────────────────────────────────────────────────
+
+def rounded(lat: float, lon: float) -> tuple[float, float]:
+    """The coordinates as they leave the machine: ROUND decimals."""
+    return round(float(lat), ROUND), round(float(lon), ROUND)
+
+
+def place_key(lat: float, lon: float) -> str:
+    a, b = rounded(lat, lon)
+    return f"{a:.{ROUND}f},{b:.{ROUND}f}"
+
+
+def _num(v) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return float(v)
+
+
+class OpenMeteo:
+    """Open-Meteo's forecast API (open-meteo.com): free, no key, metric
+    units and times in seconds since 1970, so neither a unit nor a time
+    zone leaves the machine."""
+    name = "open-meteo"
+    url = "https://api.open-meteo.com/v1/forecast"
+    fields = {"current": "temperature_2m,weather_code,wind_speed_10m",
+              "hourly": "temperature_2m,weather_code", "forecast_days": "2", "timeformat": "unixtime"}
+
+    def address(self, lat: float, lon: float) -> str:
+        a, b = rounded(lat, lon)
+        return f"{self.url}?{urllib.parse.urlencode({'latitude': a, 'longitude': b, **self.fields})}"
+
+    def get(self, lat: float, lon: float) -> dict:
+        url = self.address(lat, lon)
+        req = urllib.request.Request(url, headers={"User-Agent": "Tacitus", "Accept": "application/json"})
+        status = 0
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT_S) as res:  # noqa: S310 (a fixed https host)
+                status = res.status
+                raw = res.read(MAX_BYTES + 1)
+        finally:
+            _outbound(url, status)
+        if status != 200 or len(raw) > MAX_BYTES:
+            raise ValueError(f"the weather service answered {status or 'nothing'}")
+        return self.parse(json.loads(raw))
+
+    @staticmethod
+    def parse(data: Any) -> dict:
+        """{"now": {"t", "code", "wind", "time"}, "hours": [[time, code,
+        t], ...]}: metric, checked; ValueError on a shape it does not know."""
+        if not isinstance(data, dict):
+            raise ValueError("not a forecast")
+        cur, hrs = data.get("current") or {}, data.get("hourly") or {}
+        now = {"t": _num(cur.get("temperature_2m")), "code": cur.get("weather_code"),
+               "wind": _num(cur.get("wind_speed_10m")), "time": _num(cur.get("time"))}
+        if now["t"] is None or now["code"] not in WMO or now["time"] is None:
+            raise ValueError("the forecast has no reading for now")
+        hours = []
+        for ts, code, t in zip(hrs.get("time") or [], hrs.get("weather_code") or [],
+                               hrs.get("temperature_2m") or []):
+            if _num(ts) is not None and code in WMO and _num(t) is not None:
+                hours.append([float(ts), int(code), float(t)])
+        return {"now": now, "hours": hours[:72]}
+
+
+PROVIDERS: dict[str, Any] = {"open-meteo": OpenMeteo()}
+PROVIDER = "open-meteo"
+
+
+def _outbound(url: str, status: int) -> None:
+    try:
+        try:
+            import outbound_log
+        except ModuleNotFoundError:
+            from preprocessor import outbound_log
+        outbound_log.note_owner("fetch", "sky", url=url, method="GET", status=status)
+    except Exception:
+        pass
+
+
+def _path(name: str) -> Path:
+    return _ot.private_dir() / name
+
+
+def _read_json(name: str) -> dict:
+    try:
+        data = json.loads(_ot.read_owner_file(_path(name)))
+    except (OSError, ValueError, _ot.OwnerTrustError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json(name: str, data: dict) -> None:
+    _ot.write_owner_file(_path(name), json.dumps(data, sort_keys=True) + "\n", mode=0o600)
+
+
+def due(cache: dict, key: str, now: float) -> bool:
+    """Whether the weather for `key` may be asked for now: no request in
+    the last MIN_GAP_S, none for this place in the last REFRESH_S (a
+    failed one counts), and no answer for it younger than REFRESH_S."""
+    tried = _num(cache.get("tried")) or 0
+    if now - tried < MIN_GAP_S:
+        return False
+    if cache.get("tried_key") == key and now - tried < REFRESH_S:
+        return False
+    return not (cache.get("key") == key and now - (_num(cache.get("at")) or 0) < REFRESH_S)
+
+
+_LOCK = threading.Lock()
+_BUSY: set = set()
+
+
+def refresh(lat: float, lon: float, *, now: float, on_new: Callable[[], None] | None = None,
+            provider: Any = None, wall: Callable[[], float] = time.time, background: bool = True) -> bool:
+    """Ask the provider for the weather at (lat, lon), rounded, when it is
+    due (due()), from an owner process only, one request at a time. The
+    attempt is written before the request, so a failure or a restart never
+    asks again inside REFRESH_S. `on_new` runs when a new answer is kept.
+    True when a request started."""
+    if not _ot.is_owner_process():
+        return False
+    key = place_key(lat, lon)
+    with _LOCK:
+        if _BUSY:
+            return False
+        cache = _read_json(CACHE_FILE)
+        if not due(cache, key, now):
+            return False
+        try:
+            _write_json(CACHE_FILE, {**cache, "tried": now, "tried_key": key})
+        except (OSError, _ot.OwnerTrustError) as e:
+            log.warning("sky: the weather was not asked for: %s is not writable: %s", CACHE_FILE, e)
+            return False
+        _BUSY.add(key)
+
+    def run() -> None:
+        try:
+            got = (provider or PROVIDERS[PROVIDER]).get(*rounded(lat, lon))
+            _write_json(CACHE_FILE, {"key": key, "at": wall(), "tried": now, "tried_key": key, **got})
+            if on_new is not None:
+                on_new()
+        except Exception as e:
+            log.warning("sky: no weather this time (the next try is in %d minutes): %s",
+                        REFRESH_S // 60, str(e)[:200])
+        finally:
+            with _LOCK:
+                _BUSY.discard(key)
+    if background:
+        threading.Thread(target=run, name="webchat-home-sky", daemon=True).start()
+    else:
+        run()
+    return True
+
+
+# ── the settings ─────────────────────────────────────────────────────
+
+def _plain_name(value: Any) -> str:
+    text = " ".join(re.sub(r"[\x00-\x1f\x7f<>]", " ", str(value or "")).split())
+    return text[:NAME_MAX]
+
+
+def _lat_lon(lat: Any, lon: Any) -> tuple[float, float]:
+    try:
+        a, b = float(str(lat).strip()), float(str(lon).strip())
+    except (TypeError, ValueError):
+        raise ValueError("Latitude and longitude are numbers, like 40.01 and -105.27.") from None
+    if not (math.isfinite(a) and math.isfinite(b) and -90 <= a <= 90 and -180 <= b <= 180):
+        raise ValueError("Latitude runs from -90 to 90 and longitude from -180 to 180.")
+    return round(a, 3), round(b, 3)
+
+
+def _zone(name: Any) -> str:
+    if not isinstance(name, str) or not name.strip() or len(name) > 64:
+        return ""
+    try:
+        ZoneInfo(name.strip())
+    except Exception:
+        return ""
+    return name.strip()
+
+
+def _home_zone() -> str:
+    try:
+        try:
+            import user_tz
+        except ModuleNotFoundError:
+            from preprocessor import user_tz
+        return user_tz.zone().key
+    except Exception:
+        return "UTC"
+
+
+def settings(raw: dict | None, home_zone: str = "") -> dict:
+    """The settings in force: `raw` (sky.json) checked, with the defaults."""
+    raw = raw if isinstance(raw, dict) else {}
+    units = default_units(home_zone or _home_zone())
+    out = {"sky": raw.get("sky") if raw.get("sky") in MODES else DEFAULT_MODE,
+           "temp": raw.get("temp") if raw.get("temp") in TEMPS else units["temp"],
+           "wind": raw.get("wind") if raw.get("wind") in WINDS else units["wind"],
+           "place": None, "trip": None}
+    for key in ("place", "trip"):
+        p = raw.get(key)
+        if isinstance(p, dict):
+            try:
+                lat, lon = _lat_lon(p.get("lat"), p.get("lon"))
+            except ValueError:
+                continue
+            out[key] = {"name": _plain_name(p.get("name")), "lat": lat, "lon": lon, "tz": _zone(p.get("tz")),
+                        **({"at": _num(p.get("at")) or 0} if key == "trip" else {})}
+    return out
+
+
+def load() -> dict:
+    return settings(_read_json(STATE_FILE))
+
+
+def _save(change: Callable[[dict], None]) -> dict:
+    """Read sky.json, let `change` edit it, write it back (owner processes
+    only, under its lock); the settings now in force."""
+    if not _ot.is_owner_process():
+        raise ValueError("Tacitus could not save: only the part of Tacitus that runs as you may change this.")
+    out: dict = {}
+
+    def edit(text: str) -> str:
+        try:
+            data = json.loads(text) if text.strip() else {}
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        change(data)
+        out.update(settings(data))
+        return json.dumps(data, sort_keys=True, indent=2) + "\n"
+    try:
+        _ot.update_owner_file(_path(STATE_FILE), edit)
+    except (OSError, _ot.OwnerTrustError) as e:
+        log.warning("sky: %s was not written: %s", STATE_FILE, e)
+        raise ValueError("Tacitus could not write its settings file.") from None
+    return out
+
+
+def save(body: Any) -> dict:
+    """Settings, Home, The sky: `sky`, `temp`, `wind`, and `place` ({name,
+    lat, lon} and a `tz`, else the home time zone; null clears it).
+    ValueError in plain words."""
+    if not isinstance(body, dict) or not body:
+        raise ValueError("Choose a setting to change.")
+    changes: dict = {}
+    for k, v in body.items():
+        if k == "sky" and v in MODES:
+            changes[k] = v
+        elif k == "temp" and v in TEMPS:
+            changes[k] = v
+        elif k == "wind" and v in WINDS:
+            changes[k] = v
+        elif k == "place" and v is None:
+            changes[k] = None
+        elif k == "place" and isinstance(v, dict):
+            lat, lon = _lat_lon(v.get("lat"), v.get("lon"))
+            changes[k] = {"name": _plain_name(v.get("name")), "lat": lat, "lon": lon,
+                          "tz": _zone(v.get("tz")) or _home_zone()}
+        elif k in ("sky", "temp", "wind"):
+            raise ValueError({"sky": "The sky is Off, Sun and moon, or Weather too.",
+                              "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h."}[k])
+        else:
+            raise ValueError(f"The sky has no setting named {str(k)[:40]!r}.")
+
+    def change(data: dict) -> None:
+        for k, v in changes.items():
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+    return _save(change)
+
+
+def set_trip(lat: Any, lon: Any, tz: Any = "", *, now: float) -> dict:
+    """The place "Where am I?" sends from a device on a trip: kept until
+    Home says he is back (where())."""
+    a, b = _lat_lon(lat, lon)
+    zone = _zone(tz) or nearest(a, b)[0] or _home_zone()
+
+    def change(data: dict) -> None:
+        data["trip"] = {"lat": a, "lon": b, "tz": zone, "at": now}
+    _save(change)
+    return {"ok": True, "said": "Tacitus uses this place until you are back."}
+
+
+def _home_screen():
+    """home_screen as this process loaded it (by either name), so its mode
+    and its words are the ones Home uses."""
+    for name in ("home_screen", "preprocessor.home_screen"):
+        if name in sys.modules:
+            return sys.modules[name]
+    try:
+        import home_screen
+    except ModuleNotFoundError:
+        from preprocessor import home_screen
+    return home_screen
+
+
+def _setting(key: str, default):
+    try:
+        try:
+            import preferences
+        except ModuleNotFoundError:
+            from preprocessor import preferences
+        return preferences.setting(key, default).value
+    except Exception:
+        return default
+
+
+# ── where he is ──────────────────────────────────────────────────────
+
+def _offset(zone: str, now: float) -> float | None:
+    try:
+        return datetime.fromtimestamp(now, ZoneInfo(zone)).utcoffset().total_seconds()
+    except Exception:
+        return None
+
+
+def here_zone(src, home: str) -> str:
+    """The zone the owner is in: the clock Home's words read
+    (home_screen.here: the device's, else travel mode's while it is on,
+    else home). The tile's times are on it, so the sky and Home's words
+    agree."""
+    try:
+        return _home_screen().here(src).key
+    except Exception:
+        return home
+
+
+def away_zone(src, home: str) -> str:
+    """The zone he is in when it is not home's, else ""."""
+    zone = here_zone(src, home)
+    return zone if zone != home else ""
+
+
+def _label(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= LABEL_MAX else text[:LABEL_MAX - 1].rstrip() + "…"
+
+
+def _zone_place(zone: str, ask: bool) -> dict | None:
+    z = zones().get(zone)
+    if not z:
+        return None
+    return {"lat": z[0], "lon": z[1], "tz": zone, "label": _label(f"near {city(zone)}"), "exact": False,
+            "ask": ask}
+
+
+def _travel_block(e: dict) -> bool:
+    words = str(e.get("subject") or "").lower()
+    return any(re.search(rf"\b{re.escape(w)}\b", words) for w in _home_screen().TRAVEL_WORDS)
+
+
+def calendar_place(src) -> dict | None:
+    """The place of today's trip block on the calendar (an all-day event
+    whose title says travel, as Home's mode reads it): its location's
+    coordinates, or its city when tzdata names a zone after it. None
+    otherwise; nothing is looked up anywhere."""
+    today = datetime.fromtimestamp(src.now, src.zone).date().isoformat()
+    for e in (src.briefing or {}).get("todays_events") or []:
+        if not isinstance(e, dict) or not e.get("isAllDay") or e.get("isCancelled") or not _travel_block(e):
+            continue
+        first = str((e.get("start") or {}).get("dateTime") or "")[:10]
+        end = str((e.get("end") or {}).get("dateTime") or "")[:10]
+        if not (first <= today < (end or first + "~")):
+            continue
+        loc = e.get("location") if isinstance(e.get("location"), dict) else {}
+        addr = loc.get("address") if isinstance(loc.get("address"), dict) else {}
+        town = _plain_name(addr.get("city"))
+        co = loc.get("coordinates") if isinstance(loc.get("coordinates"), dict) else {}
+        lat, lon = _num(co.get("latitude")), _num(co.get("longitude"))
+        if lat is not None and lon is not None and (lat or lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
+            name = town or _plain_name(loc.get("displayName")).split(",")[0]
+            return {"lat": lat, "lon": lon, "tz": here_zone(src, src.zone.key), "label": _label(name or "Your trip"),
+                    "exact": True, "ask": False}
+        if town:
+            hit = next((z for z in zones() if city(z).lower() == town.lower()), "")
+            if hit:
+                z = zones()[hit]
+                return {"lat": z[0], "lon": z[1], "tz": here_zone(src, src.zone.key), "label": _label(town),
+                        "exact": True, "ask": False}
+    return None
+
+
+def where(src, md: dict | None, st: dict) -> dict | None:
+    """Where the tile is for: {"lat", "lon", "tz", "label", "exact" (a
+    place he or his calendar gave), "ask" (offer "Where am I?")}, or None
+    when no place can be named."""
+    home = src.zone.key
+    kind = (md or {}).get("kind") or "normal"
+    if kind != "normal":
+        here = away_zone(src, home)
+        trip = st.get("trip")
+        days = st.get("trip_days", TRIP_DAYS)
+        if trip and trip.get("tz") == (here or home) and 0 <= src.now - (trip.get("at") or 0) <= days * 86400:
+            zone, far = nearest(trip["lat"], trip["lon"])
+            name = f"near {city(zone)}" if zone and far <= NEAR_KM else "Here"
+            return {"lat": trip["lat"], "lon": trip["lon"], "tz": trip["tz"], "label": _label(name),
+                    "exact": True, "ask": False}
+        cal = calendar_place(src)
+        if cal:
+            return cal
+        if here or kind == "travel":
+            return _zone_place(here or home, ask=True)
+    place = st.get("place")
+    if place:
+        return {"lat": place["lat"], "lon": place["lon"], "tz": here_zone(src, home),
+                "label": _label(place["name"] or "Home"), "exact": True, "ask": False}
+    got = _zone_place(home, ask=False)
+    return {**got, "tz": here_zone(src, home)} if got else None
+
+
+# ── the tile ─────────────────────────────────────────────────────────
+
+def _temp(c: float, unit: str) -> int:
+    return round(c * 9 / 5 + 32) if unit == "F" else round(c)
+
+
+def _layers(cover: str, fall: str, night: bool, phase: int, windy: bool) -> list[str]:
+    """The sprite ids of sky.svg, back to front, for one sky."""
+    body = f"moon-{phase}" if night else "sun"
+    out: list[str] = []
+    if night and cover in ("clear", "few", "sky"):
+        out += ["stars", "stars-2"]
+    if cover in ("clear", "sky"):
+        out.append(body)
+    elif cover == "few":
+        out += [body, "cloud-wisp"]
+    elif cover == "part":
+        out += [f"{body}-sm", "cloud"]
+    elif cover == "over":
+        out += ["cloud-back", "cloud"]
+    elif cover == "fog":
+        out += ["cloud-back", "fog"]
+    elif cover == "wet":
+        out += [fall, "cloud-up"]
+    elif cover == "dark":
+        out += ["cloud-back-up", "rain" if fall == "storm" else fall] + (["bolt"] if fall == "storm" else []) + \
+               ["cloud-dark-up"]
+    if windy and not fall:
+        out.append("wind")
+    return out
+
+
+def _weather(st: dict, pl: dict, now: float) -> dict | None:
+    w = st.get("weather") or {}
+    if not pl["exact"] or w.get("key") != place_key(pl["lat"], pl["lon"]):
+        return None
+    at = _num(w.get("at"))
+    if at is None or not 0 <= now - at <= STALE_S or not isinstance(w.get("now"), dict):
+        return None
+    return w
+
+
+def _line(w: dict, now: float, sun: dict, zone: ZoneInfo, unit: str, wind_unit: str) -> str:
+    """One line for the rest of the day (until midnight) or the night
+    (until sunrise), from the hourly forecast. Before sunrise in the
+    morning the line is the day's ahead."""
+    cur = w["now"]
+    night = not sun["up"] and not 3 <= datetime.fromtimestamp(now, zone).hour < 12
+    end_of_day = datetime.combine(datetime.fromtimestamp(now, zone).date() + timedelta(days=1),
+                                  datetime.min.time(), zone).timestamp()
+    end = (sun["next"] or now + 12 * 3600) if night else end_of_day
+    end = min(end, now + 18 * 3600)
+    hours = [h for h in w.get("hours") or [] if now - 3600 < h[0] < end]
+    ahead = [h for h in hours if h[0] > now]
+    wet_now = WMO[cur["code"]][1]
+    if wet_now:
+        dry = next((h for h in ahead if not WMO[h[1]][1]), None)
+        word = FALL_WORD[wet_now]
+        if dry:
+            return f"{word} until {clock(dry[0], zone)}"
+        return f"{word} all night" if night else f"{word} all day"
+    wet = next((h for h in ahead if WMO[h[1]][1]), None)
+    if wet:
+        return f"{FALL_WORD[WMO[wet[1]][1]]} from {clock(wet[0], zone)}"
+    if (cur.get("wind") or 0) >= WINDY_KMH:
+        speed = cur["wind"] / 1.609344 if wind_unit == "mph" else cur["wind"]
+        return f"Windy, {round(speed)} {'mph' if wind_unit == 'mph' else 'km/h'}"
+    temps = [cur["t"]] + [h[2] for h in ahead]
+    if night:
+        covers = Counter(WMO[h[1]][0] for h in ahead) or Counter([WMO[cur["code"]][0]])
+        return f"{TONIGHT.get(covers.most_common(1)[0][0], 'Cloudy tonight')}, {_temp(min(temps), unit)}°"
+    return f"Dry today, high {_temp(max(temps), unit)}°"
+
+
+def tile(src, md: dict | None) -> dict | None:
+    """Home's `sky`: {"label", "sprites" (sky.svg's ids, back to front),
+    "time" ("day" or "night"), "gray" (a gray sky), "temp" ("41°" or ""),
+    "line", "at" (the reading's time once it is older than SHOW_AGE_S),
+    "read_at" (when the weather was read, or None), "say" (the one sentence
+    a screen reader says), "ask" ("Where am I?" or "")}; None when the sky
+    is off or no place can be named. From `src` alone (Sources.sky, which
+    read() fills); nothing here reaches the network."""
+    st = getattr(src, "sky", None) or {}
+    if not st or st.get("sky") not in ("sky", "weather"):
+        return None
+    pl = where(src, md, st)
+    if pl is None:
+        return None
+    zone = ZoneInfo(_zone(pl["tz"]) or src.zone.key)
+    sun = sun_now(src.now, pl["lat"], pl["lon"], zone)
+    mo = moon(src.now)
+    # Seen from the south the lit side is on the left: the shape of the
+    # northern sky's mirror phase.
+    shape = mo["phase"] if pl["lat"] >= 0 else (8 - mo["phase"]) % 8
+    night = not sun["up"]
+    w = _weather(st, pl, src.now) if st["sky"] == "weather" else None
+    where_words = pl["label"] if pl["label"].startswith("near ") else \
+        "where you are" if pl["label"] == "Here" else f"in {pl['label']}"
+    moon_words = MOON_NAMES[mo["phase"]]
+    if w is None:
+        line = (f"Sunset at {clock(sun['next'], zone)}" if sun["next"] else "Sun up all day") if sun["up"] \
+            else (f"Sunrise at {clock(sun['next'], zone)}" if sun["next"] else "No sunrise today")
+        sprites = _layers("sky", "", night, shape, False)
+        temp, at, gray = "", "", False
+        say = f"{'Sun up' if sun['up'] else moon_words.capitalize()}, {line.lower()}, {where_words}."
+    else:
+        cur = w["now"]
+        cover, fall, word = WMO[cur["code"]]
+        windy = (cur.get("wind") or 0) >= WINDY_KMH
+        sprites = _layers(cover, fall, night, shape, windy)
+        line = _line(w, src.now, sun, zone, st["temp"], st["wind"])
+        temp = f"{_temp(cur['t'], st['temp'])}°"
+        at = clock(w["at"], zone) if src.now - w["at"] > SHOW_AGE_S else ""
+        gray = cover in ("over", "fog", "wet", "dark")
+        sees = f", {moon_words}" if night and cover in ("clear", "few", "part") else ""
+        said = line[0].lower() + line[1:]
+        say = f"{word}{sees}, {temp[:-1]} degrees{f' at {at}' if at else ''}, {said}, {where_words}."
+    ask = ASK if pl["ask"] else ""
+    if ask:
+        say += " Where am I? Tap to use this device's location for this trip."
+    return {"label": pl["label"], "sprites": sprites, "time": "night" if night else "day", "gray": gray,
+            "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None, "say": say, "ask": ask}
+
+
+# ── the live side ────────────────────────────────────────────────────
+
+def _looking(src) -> bool:
+    """A device reads Home now, or one looked in the last LOOK_S."""
+    if getattr(src, "device_zone", ""):
+        return True
+    last = _num((getattr(src, "checkin", None) or {}).get("last")) or 0
+    return 0 <= src.now - last <= LOOK_S
+
+
+def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
+    """The sky's part of Home's sources (Sources.sky), in an owner process
+    only: the settings, the trip, the weather kept on disk and the trip
+    days setting. In "weather" mode, with a place he set and a device that
+    reads Home or looked lately, it starts one request in the background
+    when one is due (refresh); `on_new` runs when the answer is kept.
+    Never raises: {} (no tile) on any failure."""
+    try:
+        if not _ot.is_owner_process():
+            return {}
+        st = load()
+        st["trip_days"] = _setting("home.sky.trip_days", TRIP_DAYS)
+        if st["sky"] == "off":
+            return st
+        st["weather"] = _read_json(CACHE_FILE) if st["sky"] == "weather" else {}
+        if st["sky"] == "weather" and src is not None and _looking(src):
+            H = _home_screen()
+            pl = where(src, H.mode(src, H.events(src)), st)
+            if pl and pl["exact"]:
+                refresh(pl["lat"], pl["lon"], now=src.now, on_new=on_new)
+        return st
+    except Exception as e:
+        log.warning("sky: not read: %s", e)
+        return {}
+
+
+def page(st: dict) -> dict:
+    """The Settings page's data: the settings, the home place, and a note
+    while no place is saved."""
+    home = _home_zone()
+    note = "" if st.get("place") else (
+        f"Until you save your place, the sky is the one near {city(home)}, with no weather." if home in zones()
+        else "Save your place to see the sky.")
+    return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"],
+            "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
+
+
+class SkySettings:
+    """The sky's part of Settings, Home (/api/settings/sky): GET is the
+    settings in force, POST the ones to change (save()). The front end
+    refuses a relayed save, as for every settings page."""
+
+    def __init__(self, fe) -> None:
+        self.fe = fe
+
+    def get(self) -> dict:
+        return page(load())
+
+    def save(self, body: Any, who: dict | None = None) -> dict:
+        st = save(body)
+        log.info("web chat: sky settings saved (%s): %s", str((who or {}).get("credential") or "unknown")[:20],
+                 ", ".join(sorted(body)))
+        home = getattr(self.fe, "home", None)
+        if home is not None:
+            try:
+                home.changed()
+            except Exception:
+                pass
+        return {**page(st), "saved": True}
+
+
+# ── CLI ──────────────────────────────────────────────────────────────
+
+def _cli_src():
+    H = _home_screen()
+    try:
+        import user_tz
+    except ModuleNotFoundError:
+        from preprocessor import user_tz
+    return H.Sources(now=time.time(), zone=user_tz.zone())
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="The sky tile on Home (docs/webchat.md, The sky)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("show", help="the settings, the place and the weather kept")
+    m = sub.add_parser("mode", help="off, sky (sun and moon) or weather")
+    m.add_argument("value", choices=MODES)
+    p = sub.add_parser("place", help="the home place")
+    p.add_argument("--name", default="")
+    p.add_argument("--lat")
+    p.add_argument("--lon")
+    p.add_argument("--tz", default="")
+    p.add_argument("--clear", action="store_true")
+    u = sub.add_parser("units", help="temperature and wind units")
+    u.add_argument("--temp", choices=TEMPS)
+    u.add_argument("--wind", choices=WINDS)
+    sub.add_parser("tile", help="the tile Home draws now (no network)")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "show":
+            st = load()
+            w = _read_json(CACHE_FILE)
+            out = {**{k: st[k] for k in ("sky", "temp", "wind", "place", "trip")},
+                   "weather": {"place": w.get("key"), "read_at": w.get("at"), "tried_at": w.get("tried")} if w else None}
+        elif args.cmd == "mode":
+            out = save({"sky": args.value})
+        elif args.cmd == "place":
+            if args.clear:
+                out = save({"place": None})
+            else:
+                if args.lat is None or args.lon is None:
+                    ap.error("place needs --lat and --lon (or --clear)")
+                if args.tz and not _zone(args.tz):
+                    ap.error(f"{args.tz!r} is not a time zone name")
+                out = save({"place": {"name": args.name, "lat": args.lat, "lon": args.lon, "tz": args.tz}})
+        elif args.cmd == "units":
+            body = {k: v for k, v in (("temp", args.temp), ("wind", args.wind)) if v}
+            out = save(body) if body else load()
+        else:
+            src = _cli_src()
+            src.sky = {**load(), "trip_days": _setting("home.sky.trip_days", TRIP_DAYS),
+                       "weather": _read_json(CACHE_FILE)}
+            H = _home_screen()
+            out = tile(src, H.mode(src, H.events(src)))
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(json.dumps(out, indent=2, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

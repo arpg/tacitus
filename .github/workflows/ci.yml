@@ -6,10 +6,16 @@
 #                       with Chromium installed, on every pull request: the
 #                       wall legs have no browser and skip them, so without
 #                       this a browser failure showed first on main
+#   browser-stress      the same files once under stress (tests/webui_stress.py:
+#                       late, out-of-order answers and a slowed CPU), on a full
+#                       run: a test that reads the page too early, or a page
+#                       that draws a late answer over a new one, fails here
 #   wall                tier 1: the unit wall with no accounts, on
 #                       ubuntu-22.04 (Python 3.10, the floor), ubuntu-latest
 #                       and macos-latest (a macOS minute costs ten Linux
 #                       minutes on a private repo)
+#   wall-shifted        the wall's files with every clock 40 days on
+#                       (run_wall.py --shift), on ubuntu-latest
 #   wall-docker         the wall in the image, with the two-user layout
 #   bootstrap-linux     install.sh as a new user runs it
 #   install-smoke-linux tier 2: the install end to end on a fresh runner
@@ -127,6 +133,35 @@ jobs:
           WALL_VERBOSE: "1"
         run: python3 tests/run_wall.py --browser
 
+  browser-stress:
+    # One seeded pass of every browser file under stress, each run's seed
+    # its own (the run number), four at a time.
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and Chromium
+        run: |
+          python3 -m pip install -r requirements.txt pytest pyyaml
+          python3 -m playwright install --with-deps chromium
+
+      - name: Point HOME and EA_DIR at empty directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" "$RUNNER_TEMP/ea"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "EA_DIR=$RUNNER_TEMP/ea" >> "$GITHUB_ENV"
+
+      - name: Browser tests under stress
+        env:
+          WALL_VERBOSE: "1"
+        run: python3 tests/webui_stress.py --runs 1 --jobs 4 --ms 150 --seed ${{ github.run_number }}
+
   wall:
     name: wall (${{ matrix.os }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -189,6 +224,38 @@ jobs:
       - name: Validate config templates
         if: env.LEG_TESTS == 'true'
         run: python3 tests/validate_config.py --ci
+
+  wall-shifted:
+    # The wall's files (not the browser lane) with every clock 40 days on
+    # (run_wall.py --shift): a test that passes only until a date written
+    # into it, or a product read of the real clock where a caller gave one,
+    # fails here weeks before the date comes. A job of its own beside the
+    # legs, so it adds no time to the run.
+    if: contains(github.event.pull_request.labels.*.name, 'full-ci') || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python3 -m pip install -r requirements.txt pytest pyyaml
+
+      - name: poppler (pdftotext)
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y poppler-utils
+
+      - name: Point HOME and EA_DIR at empty directories
+        run: |
+          mkdir -p "$RUNNER_TEMP/home" "$RUNNER_TEMP/ea"
+          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
+          echo "EA_DIR=$RUNNER_TEMP/ea" >> "$GITHUB_ENV"
+
+      - name: Test wall, 40 days on
+        env:
+          WALL_VERBOSE: "1"
+        run: python3 tests/run_wall.py --no-browser --shift 40d
 
   wall-docker:
     # The whole wall on Linux with the two-user layout: the image holds the
@@ -272,7 +339,7 @@ jobs:
     # The one check branch protection requires. always() keeps it running
     # when a job it needs was skipped; the step reads each result.
     if: always()
-    needs: [lint-and-validate, browser, wall, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos]
+    needs: [lint-and-validate, browser, browser-stress, wall, wall-shifted, wall-docker, bootstrap-linux, bootstrap-macos, install-smoke-linux, install-smoke-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

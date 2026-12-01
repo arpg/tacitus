@@ -82,11 +82,16 @@ def _import_bot():
     """
     import slack_bolt
     import slack_bolt.adapter.socket_mode as _sm
+    from preprocessor import claude_cli
 
     real_app_cls = slack_bolt.App
     real_handler_cls = _sm.SocketModeHandler
+    real_venv_missing = claude_cli.resident_venv_missing
     slack_bolt.App = MagicMock(name="StubApp")
     _sm.SocketModeHandler = MagicMock(name="StubSocketModeHandler")
+    # The bot lists ea-bot's venv at import (its tool PATH note), in the
+    # deployed tree; no test lists that tree, so the import sees no venv.
+    claude_cli.resident_venv_missing = lambda venv, requirements: None
     try:
         spec = importlib.util.spec_from_file_location(
             "ea_chat_bot", str(PROJECT_ROOT / "ea-chat-bot.py")
@@ -99,6 +104,7 @@ def _import_bot():
         # Restore so other tests in the same process see the real classes.
         slack_bolt.App = real_app_cls
         _sm.SocketModeHandler = real_handler_cls
+        claude_cli.resident_venv_missing = real_venv_missing
 
 
 @pytest.fixture(scope="module", autouse=True)

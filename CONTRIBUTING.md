@@ -129,6 +129,7 @@ construction and approval gates; its File Index lists every module.
 ```bash
 python3 tests/run_wall.py                 # every test file, the way CI runs them
 python3 tests/run_wall.py --browser       # the web app's browser files alone
+python3 tests/run_wall.py --no-browser --shift 40d  # every other file, every clock 40 days on
 python3 -m pytest -q tests/test_<name>.py # one file
 python3 tests/evals/run_evals.py --verbose  # prompt evals: real prompt assembly, judged against fixtures
 ./tests/smoke_test.sh                     # health of a full install
@@ -141,13 +142,57 @@ time (half the CPUs the load leaves free, at most four, or
 `WALL_BROWSER_JOBS`) and, beside them, every other file several at a time
 (the CPUs less the browser lane's, at most eight, or `WALL_JOBS`; `WALL_JOBS=1` runs them one
 at a time). Each file gets a temporary directory of its own, removed when
-it passes. A file that shares what a directory cannot separate, such as a
+it passes, with its own EA tree, owner-private dir and resident home in
+it. No test may touch the owner's live data: the wall fails a file that
+opens, lists or writes a path in the real `~/.ea`, the real
+`~/.ea-private` or the resident's home (an audit hook in every Python
+process the file starts, `tests/live_paths/`), and names the path and the
+function that opened it. Code takes those paths from `EA_DIR`,
+`owner_trust.private_dir()` and `owner_trust.resident_home()`, never
+written in. The one exception is the owner-term check in
+`tests/test_no_owner_data.py` (`LIVE_EXCEPTION` in `tests/run_wall.py`).
+`WALL_LIVE_CHECK=off` runs the wall without the check. A file that shares what a directory cannot separate, such as a
 fixed port, goes in `SERIAL` in `tests/run_wall.py` with its reason and
 runs alone after the rest. Each file's
 line gives its time. A failing file's line is followed by the ids of its
 failing tests and the path of its whole output (under the temp
 directory, `tacitus-wall-<uid>/`). A file over 90 seconds is named at the
 end: split it by area well before it reaches the 240-second limit.
+
+A test pins its clock: it gives the code the time it means, or builds its
+dates from the clock the code reads. A date written into a test with the
+real clock beside it passes until that date comes. `--shift 7d` (or
+`WALL_CLOCK_SHIFT`) runs every file with every Python process's wall
+clock that much later, file times included (`tests/live_paths/_wall_clock.py`);
+CI runs the wall 40 days on (`wall-shifted`). Every file runs in
+the suite's zone (`SUITE_TZ` in `tests/conftest.py`), whatever `TZ` the
+shell sets; `WALL_TZ=<zone>` runs it in another on purpose, where a file
+that states its clocks in the suite's zone fails by design. A test that
+waits for a thread or a server waits on the state itself (an event, a
+ready call, a poll with a bound far past the work), never a sleep, and a
+port a test needs comes from a socket it keeps (bind port 0 where the
+server listens, `tests/test_ports_stay_held.py`).
+
+No test runs the host's crontab, systemctl, launchctl, loginctl, pip,
+docker or root sudo. The wall puts a guard first on every file's PATH
+(`tests/live_paths/guard/`, made per run with an entry for each such tool
+the host has): a change to the host is refused and fails the file, named;
+a read (`crontab -l`, `systemctl show`) is answered as a clean host would.
+Its hook refuses a child that runs the host's copy by path, `python3 -m
+pip install`, and a child a test starts with a PATH that reaches one of
+those tools before the guard. A test that stubs a tool builds its child's
+PATH with `tests/host_tools.py`: `toolbox()` (the test's own tools and the
+guard, no host directory) for a script that installs or sets up, else
+`stub_path()` (the stubs, the guard, the host). A stub that goes missing
+then lands on the guard, never on the host's tool; `tests/test_tool_guard.py`
+proves it. The one host form let through is the resident child's `sudo -u
+ea-bot ...`. A repository script that sets PATH afresh for what it runs as
+another user (`sudo -u ea-bot env PATH=...`: run-plugin.sh and the ones
+listed in `tests/test_tool_guard.py`) runs from a test only with
+`host_tools.no_resident_path()`, whose sudo runs nothing; the wall refuses
+any other run of it. The wall and conftest mark each sandbox they make in
+use (`tests/_tmp_retention.py`), and the sweep of old sandboxes never
+removes one whose maker still runs.
 
 ### Browser tests
 
@@ -170,20 +215,44 @@ stopped moving:
 - Wait with a web-first assertion (`expect(locator).to_have_text(...)`),
   never with a sleep for something to appear. A fixed wait is only for
   proving that nothing happens, and stays short.
+- A read of the page that an `assert` checks (`all_inner_texts()`,
+  `count()`, `get_attribute(...)`, `evaluate(...)`, a bounding box, ...)
+  is a race: the page may not have drawn it yet. Check it with `expect`,
+  or with `wait_for(lambda: ...)` (`equals=` for a value), which asks
+  again until it holds. `tests/test_webui_waits.py` fails a file that
+  asserts on a one-shot read. A read that is a snapshot on purpose (a
+  scroll position to compare with later, an event's own answer) carries
+  `# settled: <the condition it comes after>` on its line; the lint
+  allows only a few, so a new one is raised by hand, in review.
 - Let the page's own answers land before acting: after a post,
   `echoed(page, stub, text)` (the stub answers 0.3 s later, and its reply
   scrolls the thread, which closes an open strip, and draws the message
   again); before a step that holds a drawer row, `drawer_drawn(page)`
   (Recent's first read draws the drawer again 300 ms after the app
-  starts).
+  starts). `settled(page)` waits until no call the page made is on its
+  way (the app counts them in `<html data-calls>`) and two frames on; it
+  does not wait for an event the stub has yet to send, or a read the page
+  makes 300 ms after one.
+- Set the stub up before the page reads it: `app(setup=lambda stub: ...)`
+  runs before the page opens, so the first draw is the one the test
+  checks. `stub.slow["GET /settings/details"] = [0, 1.0]` holds an answer
+  back (once per request, in order), and `stub.act_gate` holds Home's
+  answers until the test sets it again.
 - A click re-finds its element after a redraw; `scroll_into_view_if_needed`,
   `bounding_box` and element handles do not, so take them once the page
   is still.
 - Check a stub's record (`stub.posts`, `stub.clicks`) with `wait_for`, not
   a bare `assert`: a switch or a button can show its new state before its
   request reaches the stub.
-- Before you call a flaky test fixed, run it 50 times while the machine
-  is busy (several pytest processes at once).
+- Before you call a test stable, run it under stress: the stubs answer
+  each request and send each event after a random wait, and Chromium
+  runs each page's CPU four times slower, so a test that reads too early,
+  or a page that draws a late answer over a new one, fails.
+  `python3 tests/webui_stress.py` runs every browser file 15 times that
+  way, eight at once, and prints each test that ever failed;
+  `--runs 30 tests/test_webui_home.py` narrows it. One run under stress:
+  `WEBUI_STRESS=250:4:7 python3 -m pytest -q tests/test_webui_home.py`
+  (the longest wait in ms, the CPU slowdown, the seed).
 
 The app's text files have a line budget (`test_the_app_stays_small`): the
 sum of the grants in `tests/webui_budget/`. A change that grows the app
@@ -205,7 +274,7 @@ in a commit message (the squash commit, or a commit on the branch a merge
 brings in); the release notes list it. A pull request body is not read
 for owner steps, since it can change after the merge.
 The full tiers (the wall on Linux and macOS, the Docker wall, the install
-smoke) run only when a maintainer adds the `full-ci` label, or with
+smoke, the browser files under stress) run only when a maintainer adds the `full-ci` label, or with
 Actions > CI > Run workflow on a branch. Run the wall locally
 before you ask for it.
 

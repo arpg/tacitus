@@ -90,9 +90,10 @@ def test_the_connector_switch_follows_strict_mcp_config():
 
 # ── the chat bot ──────────────────────────────────────────────────────
 
-def _sudo_builder(tree="/home/ea-bot/ea-system"):
+def _sudo_builder(tree="/nonexistent/ea-bot/ea-system"):
     """The bot's _sudo_claude_cmd, run with stand-ins for its globals.
-    `tree` is ea-bot's copy of the code, where its venv is."""
+    `tree` is ea-bot's copy of the code, where its venv is: by default a
+    path with no venv, never the deployed tree's (no test lists it)."""
     ns = {"os": os, "Path": Path, "SCRIPT_DIR": ROOT,
           "EA_BOT_HOME": "/home/ea-bot", "EA_DIR": "/home/ea-bot/.ea",
           "EA_BOT_SCRIPT_DIR": Path(tree),

@@ -8,8 +8,11 @@ the checkout otherwise, and takes a plugin manifest's fields (ea-bot space)
 into a cron line only when each has its plain shape.
 
 Each test runs the real scripts/install/setup.sh from a scratch copy of the checkout with
-stub pip, crontab and systemctl on PATH and a scratch HOME, so no host
-state is read or written. The installed crontab is judged by the daily
+stub crontab, systemctl and python3 -m pip and a scratch HOME, on a PATH
+of the test's own tools and the wall's guard (tests/host_tools.toolbox):
+no host directory is on it, so a stub that goes missing is a refusal or
+"not found", never the host's crontab, and no host state is read or
+written. The installed crontab is judged by the daily
 audit's own cron parser (scripts/boundary-audit.py) and by boundary_lint.
 """
 from __future__ import annotations
@@ -29,6 +32,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import boundary_lint as bl  # noqa: E402
 
+sys.path.insert(0, str(ROOT / "tests"))
+import host_tools  # noqa: E402
+
 _spec = importlib.util.spec_from_file_location("boundary_audit_for_setup",
                                                ROOT / "scripts" / "boundary-audit.py")
 audit = importlib.util.module_from_spec(_spec)
@@ -47,6 +53,11 @@ STUBS = {
                 'fi\n'
                 'exit 2\n'),
 }
+# The host's tools setup.sh runs, linked into the test's own tool dir.
+NEEDED = ("bash", "sh", "cat", "mkdir", "rm", "mv", "cp", "chmod", "touch", "sed", "grep", "awk",
+          "tail", "head", "sort", "uniq", "tr", "cut", "date", "uname", "id", "dirname", "basename",
+          "readlink", "realpath", "env", "stat", "ls", "wc", "mktemp", "printf", "test", "true",
+          "false", "find", "xargs", "tee", "git")
 EARLIER = ("0 1 * * * /usr/bin/true  # the owner's own job\n"
            "0 * * * 1-5 /old/run-agent.sh morning-briefing >> /old/.ea/logs/morning.log 2>&1\n")
 
@@ -95,13 +106,9 @@ def _run_setup(base: Path, live: Path, answer: str = "y", profile: str = "assist
     repo = base / "repo" if (base / "repo").exists() else _checkout(base)
     home = base / "home"
     home.mkdir(exist_ok=True)
-    bindir = base / "bin"
-    bindir.mkdir(exist_ok=True)
-    for name, body in STUBS.items():
-        (bindir / name).write_text(body)
-        (bindir / name).chmod(0o755)
+    stubs = dict(STUBS, python3=host_tools.python_stub(host_tools.host_tool("python3")))
     env = {
-        "PATH": f"{bindir}:{os.path.dirname(shutil.which('python3'))}:/usr/bin:/bin",
+        "PATH": host_tools.toolbox(base, stubs, NEEDED),
         "HOME": str(home),
         "EA_DIR": str(home / ".ea"),
         "EA_LIVE_DIR": str(live),

@@ -746,6 +746,7 @@ NOT_DRAFT_CHANGING = {
     "graph_actions": {
         "search-mail": "read", "list-mail": "read", "get-message": "read",
         "get-conversation": "read", "get-event": "read", "calendar-view": "read",
+        "events-with": "read", "check-tie": "read",
         "resolve-contact": "read", "get-attachments": "read",
         "get-teams-chats": "read; Teams chats, never mail",
         "download-attachment": "read; writes a local file",

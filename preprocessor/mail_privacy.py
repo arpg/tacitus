@@ -84,18 +84,8 @@ import remote_llm  # noqa: E402
 import claude_cli  # noqa: E402
 import privacy_rules  # noqa: E402
 
-def _account_home(user: str) -> str:
-    """The account's home from the user database (/Users/<user> on macOS),
-    /home/<user> when the account is unknown here."""
-    import pwd
-    try:
-        return pwd.getpwnam(user).pw_dir
-    except KeyError:
-        return f"/home/{user}"
-
-
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME") or _account_home("ea-bot"))
+EA_BOT_HOME = _owner_trust.resident_home("ea-bot")
 REPO = Path(__file__).resolve().parent.parent
 
 STATE_FILE = "mail-state.json"

@@ -19,6 +19,8 @@ Usage:
   python graph_actions.py update-event --event-id AAMk... --start "2026-04-10T14:00" --end "2026-04-10T14:30" --confirm-token ...
   python graph_actions.py delete-event --event-id AAMk... --confirm-token ...
   python graph_actions.py get-event --event-id AAMk...
+  python graph_actions.py events-with --person p_0123456789abcdef [--person a@b.org] [--days 90]
+      (the next meetings and the last one with people, every calendar: never a guessed range)
   python graph_actions.py create-todo --list-name "EA Obligations" --title "..." --body "..."
   python graph_actions.py search-mail --query "arctic edge receipts"
   python graph_actions.py list-mail --folder sentitems --top 25
@@ -716,6 +718,26 @@ def _capture_unless_owner_edited(draft_id: str, body: str, verb: str, conversati
     _draft_capture.capture(draft_id, body, verb=verb, conversation_id=conversation_id, msg=msg)
 
 
+def _keep_before(draft_id: str) -> None:
+    """Keep the draft's body as it stands before this run revises it
+    (draft_events.keep_before), so a revision the scheduling backstop
+    withholds can be put back (restore-draft). An owner process in a run
+    only (the mediator's child running a lane's verb); never the owner's
+    own edit or the bot's rewrite. Never raises."""
+    try:
+        if _draft_capture.owner_edit() or os.environ.get(_draft_owner.BOT_REWRITE_ENV) == "1":
+            return
+        if not _draft_events.keeps_before():
+            return
+        msg = graph.get_message_full(draft_id) or {}
+        body = msg.get("body") or {}
+        _draft_events.keep_before(draft_id, str(body.get("content") or ""),
+                                  str(body.get("contentType") or "Text"),
+                                  conversation_id=str(msg.get("conversationId") or ""))
+    except Exception as e:
+        print(f"Warning: the draft's text before this revision was not kept: {e}", file=sys.stderr)
+
+
 def cmd_create_reply(args):
     # A scheduled lane (the morning sweep, the remote briefing) drafts no
     # reply the owner must decide: a thread he said gets no reply, a choice
@@ -787,6 +809,7 @@ def cmd_create_reply(args):
             if refusal:
                 print(json.dumps(refusal, indent=2))
                 return
+            _keep_before(eid)
             updated = graph.update_draft(eid, args.body,
                                          getattr(args, "content_type", "Text"))
             _draft_events.record("updated", eid, verb="update-draft",
@@ -1208,6 +1231,50 @@ def cmd_calendar_view(args):
                       "times": "start/end are UTC wall-clock with no offset; start_local/end_local are "
                                f"{_local or 'UTC'} with the offset. Quote local times to people.",
                       "events": out}, indent=2))
+
+
+def _calendar_people():
+    try:
+        import calendar_people
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import calendar_people
+    return calendar_people
+
+
+_PERSON_REF = re.compile(r"^(?:p_[0-9a-f]{16}|[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)$")
+
+
+def cmd_events_with(args):
+    """The next meetings, and the last one, with people (a person id from
+    an item's block, or an address) across every calendar: Outlook and
+    each Google account, read once over the whole span. Never guess a date
+    range to find a meeting: ask for the people. `match` is `certain` (the
+    person is on the event) or `possible` (only its title names them and
+    it lists no one); `status` is found, possible, none (every calendar
+    read) or unread (a calendar could not be read: say so, never "none")."""
+    people = [str(x).strip() for x in args.person or [] if str(x).strip()]
+    bad = [x for x in people if not _PERSON_REF.match(x)]
+    if not people or bad:
+        print(json.dumps({"error": "give each person as a person id (p_...) or an address: "
+                                   "a name is no identity"}))
+        sys.exit(2)
+    days = args.days
+    if days is not None and not 1 <= days <= 366:
+        print(json.dumps({"error": "--days is 1 to 366"}))
+        sys.exit(2)
+    print(json.dumps(_calendar_people().events_with(people, days=days), indent=2))
+
+
+def cmd_check_tie(args):
+    """Whether a ledger row may be tied to one meeting (ledger.py
+    --before-event runs this owner-side): the meeting is on a calendar
+    within the horizon, ahead, not cancelled, and with the row's people
+    (or one of the thread's offer holds, or named by the owner in a turn
+    he started). Prints {"ok", "why", "tie"} or {"ok": false, "error"}."""
+    people = [str(x).strip() for x in args.person or [] if str(x).strip()]
+    print(json.dumps(_calendar_people().check_tie(
+        args.event_id, people=people, conversation_id=args.conversation_id or "",
+        lead_days=args.lead_days, owner_named=bool(args.owner_named)), indent=2))
 
 
 def _recurrence_from_args(args, start, end):
@@ -2066,6 +2133,7 @@ def cmd_update_draft(args):
         if why:
             _print_time_refusal(why, "update-draft")
             return
+    _keep_before(args.message_id)
     result = graph.update_draft(args.message_id, args.body, args.content_type)
     if getattr(args, "to", None) or getattr(args, "cc", None):
         graph.set_draft_recipients(
@@ -2087,6 +2155,68 @@ def cmd_update_draft(args):
                                      (result or {}).get("conversationId", ""),
                                      result if isinstance(result, dict) else None)
     print(json.dumps({"status": "updated", "message_id": args.message_id}))
+
+
+def _reply_text(content: str) -> str:
+    """The reply portion of a draft's body, above its quoted thread (the
+    boundary update_draft writes at), for the capture."""
+    content = content or ""
+    start = re.search(r"<!--\s*EA_REPLY_START\s*-->", content, re.IGNORECASE)
+    end = re.search(r"<!--\s*EA_REPLY_END\s*-->", content, re.IGNORECASE)
+    if start and end and start.end() < end.start():
+        return content[start.end():end.start()]
+    try:
+        cut = graph._split_quoted_thread(content)
+    except Exception:
+        cut = None
+    if cut is None:
+        return content
+    head = re.search(r"<body[^>]*>", content, re.IGNORECASE)
+    return content[(head.end() if head and head.end() <= cut else 0):cut]
+
+
+def cmd_restore_draft(args):
+    """Put back the body a run's revision replaced: the bot, when the
+    scheduling backstop withholds the turn that revised the draft. The body
+    is the owner's own record of the draft before that run's first
+    revision (draft_events.body_before), never an argument, and only the
+    bot runs this: an owner process that no mediator started. Answers
+    `restored`, `unavailable` (nothing kept: the revision stays and the bot
+    retires its Send card), `owner_edited` (he edited the draft after the
+    revision: his text stays) or `refused`."""
+    # A mediated child: the mediator's mark, or, once check_child_parse took
+    # it, the flag the entry point keeps (`_mediated`, set under __main__).
+    if (os.environ.get("EA_MEDIATED_VERB") or globals().get("_mediated")
+            or not _owner_trust.is_owner_process()):
+        print(json.dumps({"status": "refused", "reason": "only the bot puts a draft back"}))
+        return
+    before = _draft_events.body_before(args.message_id, args.run_id)
+    if not before:
+        print(json.dumps({"status": "unavailable", "message_id": args.message_id,
+                          "reason": "the text from before this revision was not kept"}))
+        return
+    mark = _draft_owner.mark(args.message_id) or {}
+    if (mark.get("edited_at") or "") >= str(before.get("at") or "~"):
+        print(json.dumps({"status": _draft_owner.STATUS, "message_id": args.message_id,
+                          "reason": "the owner edited this draft after the revision; his text stays"}))
+        return
+    try:
+        import draft_lock
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import draft_lock
+    try:
+        with draft_lock.hold([args.message_id]):
+            result = graph.set_draft_body(args.message_id, before["content"], before["content_type"])
+    except draft_lock.Busy:
+        print(json.dumps({"status": "error", "message_id": args.message_id,
+                          "message": "the draft is being sent; nothing was changed"}))
+        return
+    _draft_events.record("restored", args.message_id, verb="restore-draft")
+    _draft_events.forget_before(args.message_id, args.run_id)
+    conv = str(before.get("conversation_id") or (result or {}).get("conversationId") or "")
+    _capture_unless_owner_edited(args.message_id, _reply_text(before["content"]), "restore-draft", conv,
+                                 result if isinstance(result, dict) else None)
+    print(json.dumps({"status": "restored", "message_id": args.message_id}))
 
 
 def _not_a_draft(message_id: str) -> str:
@@ -2655,6 +2785,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-hold", action="store_true", dest="no_hold", help=NO_HOLD_HELP)
     p.set_defaults(func=cmd_update_draft)
 
+    # restore-draft (the bot: put back the body a withheld revision replaced)
+    p = sub.add_parser("restore-draft", allow_abbrev=False)
+    p.add_argument("--message-id", required=True)
+    p.add_argument("--run-id", required=True, dest="run_id",
+                   help="The run whose revision is undone")
+    p.set_defaults(func=cmd_restore_draft)
+
     # delete-draft
     p = sub.add_parser("delete-draft", allow_abbrev=False)
     p.add_argument("--message-id", required=True)
@@ -2815,6 +2952,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=14,
                    help="Days ahead if --start/--end omitted")
     p.set_defaults(func=cmd_calendar_view)
+
+    # events-with: the next meetings with people, every calendar, by person
+    p = sub.add_parser("events-with",
+                       help="The next meetings (and the last one) with people across every "
+                            "calendar. Ask by person, never by a guessed date range.",
+                       allow_abbrev=False)
+    p.add_argument("--person", action="append", required=True, metavar="PERSON",
+                   help="A person id (p_...) from an item's block, or an address (repeat for more)")
+    p.add_argument("--days", type=int, default=None,
+                   help="Days ahead (default: the calendar.days_ahead setting, 90)")
+    p.set_defaults(func=cmd_events_with)
+
+    # check-tie: may a ledger row be tied to this meeting (ledger.py runs it)
+    p = sub.add_parser("check-tie",
+                       help="Whether a ledger row may be tied to one meeting (ledger.py "
+                            "--before-event runs it)",
+                       allow_abbrev=False)
+    p.add_argument("--event-id", required=True, help="The meeting's event id")
+    p.add_argument("--person", action="append", default=[], metavar="PERSON",
+                   help="Someone the row is with: a person id, an address or a name (repeat)")
+    p.add_argument("--conversation-id", default="", help="The row's thread (its offer holds count)")
+    p.add_argument("--lead-days", type=int, default=1, help="Days before the meeting the row is due")
+    p.add_argument("--owner-named", action="store_true",
+                   help="The owner named this meeting in a turn he started")
+    p.set_defaults(func=cmd_check_tie)
 
     # create-todo
     p = sub.add_parser("create-todo", allow_abbrev=False)

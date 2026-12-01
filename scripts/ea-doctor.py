@@ -161,6 +161,15 @@ def check_templates():
             ok(f"template: config/{name}")
 
 
+def _resident_home() -> Path:
+    """ea-bot's home, from the one place the code takes it
+    (owner_trust.resident_home: EA_BOT_HOME, else the account's passwd
+    home). KeyError when the account does not exist."""
+    pwd.getpwnam("ea-bot")
+    import owner_trust
+    return owner_trust.resident_home("ea-bot")
+
+
 def _as_ea_bot(*cmd: str) -> subprocess.CompletedProcess | None:
     """Run a read-only probe as ea-bot (sudo -n; the owner may run commands
     as ea-bot). ea-bot's ~/.claude is 0700, so the owner cannot look inside
@@ -251,7 +260,7 @@ def check_claude_probe():
     subscription login; this is the check that notices."""
     name = "claude -p probe"
     try:
-        home = Path(pwd.getpwnam("ea-bot").pw_dir)
+        home = _resident_home()
     except KeyError:
         fail(name, "no ea-bot user", "sudo bash scripts/install/setup-ea-user.sh")
         return
@@ -324,8 +333,8 @@ def check_codex_probe():
 def check_users_and_dirs(ea_dir: Path):
     try:
         pw = pwd.getpwnam("ea-bot")
-        ok("ea-bot user", f"uid {pw.pw_uid}, home {pw.pw_dir}")
-        home = Path(pw.pw_dir)
+        home = _resident_home()
+        ok("ea-bot user", f"uid {pw.pw_uid}, home {home}")
         if (home / "ea-system").exists():
             ok("ea-bot: ea-system")
         else:
@@ -511,7 +520,7 @@ def check_install_overlay(ea_dir: Path):
     run in. Without it the lanes lose the install's own facts."""
     rendered = ea_dir / "config" / "CLAUDE.install.md"
     try:
-        home = Path(pwd.getpwnam("ea-bot").pw_dir)
+        home = _resident_home()
     except KeyError:
         home = None
     # ea-bot runs the render from its own deployed tree: it cannot read a
@@ -647,7 +656,7 @@ def check_owner_trust(ea_dir: Path):
         return
     fix_root = "sudo bash deploy/harden-permissions.sh"
     try:
-        eabot_home = pwd.getpwnam("ea-bot").pw_dir
+        eabot_home = str(_resident_home())
     except KeyError:
         eabot_home = None
 
@@ -1597,7 +1606,7 @@ def check_launchd_hardening():
         args = plistlib.loads(path.read_bytes()).get("ProgramArguments") or []
         env_files = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--env"]
         program = args[args.index("--") + 2] if "--" in args and len(args) > args.index("--") + 2 else ""
-        if not program.startswith("/opt/ea-system/") or eabot.pw_dir + "/" in " ".join(args):
+        if not program.startswith("/opt/ea-system/") or str(_resident_home()) + "/" in " ".join(args):
             warn(f"hardening: {label}", f"runs {program or '?'}; expected /opt/ea-system, nothing in ea-bot space", fix)
             continue
         bad = []
@@ -1656,7 +1665,7 @@ def check_resident_trust(ea_dir: Path):
     itself through the sudo rule the mediator uses; skipped when that
     rule is absent or the deployed tree is not there."""
     try:
-        eabot_home = Path(pwd.getpwnam("ea-bot").pw_dir)
+        eabot_home = _resident_home()
     except KeyError:
         return
     code = eabot_home / "ea-system" / "preprocessor" / "owner_trust.py"
@@ -1694,7 +1703,7 @@ def check_hardening():
         return
     import pwd
     try:
-        eabot_home = pwd.getpwnam("ea-bot").pw_dir
+        eabot_home = str(_resident_home())
     except KeyError:
         return  # no ea-bot user: check_users_and_dirs already failed
     r = subprocess.run(["systemctl", "is-active", "ea-chat-bot"],
@@ -1743,7 +1752,7 @@ def check_decks(ea_dir: Path):
     the user as a build that dies mid-way."""
     ref = Path("/srv/ea/presentations")
     try:
-        bot_home = Path(pwd.getpwnam("ea-bot").pw_dir)
+        bot_home = _resident_home()
     except KeyError:
         return
     node = bot_home / ".local" / "node" / "bin" / "node"
@@ -1859,18 +1868,21 @@ def check_chat_reads():
         cfg = remote_llm.config()
         gate = remote_llm.enforcing("mail", cfg)
         full = cfg.get("chat_reads") == "full"
+        handoff = cfg.get("handoff_reads") == "full"
     except Exception as e:
         warn(name, f"unreadable: {e}")
         return
+    claude = (" A file for the Claude app may hold any of your mail, kept mail too." if handoff else
+              " A file for the Claude app holds kept mail only as its keep level allows, and says what it left out.")
     if not gate:
         ok(name, "the mail gate is off: every lane reads mail as it is")
     elif full:
         ok(name, "a chat message you type lets that turn read any of your mail in full, kept mail too; "
-                 "scheduled runs, plugins and button taps get what each keep level allows")
+                 "scheduled runs, plugins and button taps get what each keep level allows." + claude)
     else:
         ok(name, "a chat message you type lets that turn read kept mail as its keep level allows (a "
                  "summary for mail kept on your machine); scheduled runs, plugins and button taps get "
-                 "one fixed line for it")
+                 "one fixed line for it." + claude)
 
 
 def check_model_routing():

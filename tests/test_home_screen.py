@@ -107,7 +107,7 @@ def test_a_draft_that_waits_for_send_counts_once_left_for_you():
     waiting = [x for x in p["left"] if x["kind"] == "request" and x["title"] == "Re: Lab budget"]
     assert len(waiting) == 1
     assert not [d for d in p["done"] if d["title"] == "Re: Lab budget" or d["kind"] == "drafted"]
-    assert p["tally"] == {"done": len(p["done"]), "left": len(p["left"])}
+    assert (p["tally"]["done"], p["tally"]["left"]) == (len(p["done"]), len(p["left"]))
     assert not [x for x in p["since"]["lines"] if "drafted" in x["text"]]
 
 
@@ -436,7 +436,7 @@ class StaticHome:
         self.asked = []
         self.votes = []
 
-    def payload(self, tz="", checkin=False):
+    def payload(self, tz="", checkin=False, full=""):
         self.asked.append((tz, checkin))
         return {"greeting": {"text": "Hello."}, "tally": {"done": 1, "left": 2}}
 
@@ -461,7 +461,7 @@ def test_the_routes_serve_home_to_any_device_that_reads_and_take_a_vote(served):
     status, _h, raw = owner(served, "GET", "/api/me")
     assert json.loads(raw)["home"] is True
     status, _h, raw = owner(served, "GET", "/api/home?tz=Europe%2FLisbon&checkin=1")
-    assert status == 200 and json.loads(raw)["tally"] == {"done": 1, "left": 2}
+    assert status == 200 and (json.loads(raw)["tally"]["done"], json.loads(raw)["tally"]["left"]) == (1, 2)
     relay = {"X-Tacitus-Relay": "0123456789abcdef"}
     assert owner(served, "GET", "/api/home", headers=relay)[0] == 200
     assert served.home.asked == [("Europe/Lisbon", True), ("", False)]
@@ -512,17 +512,19 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
     fe.cfg = dict(block["web"])
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
-    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home"}
-    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "home", "saved": True}
-    assert block["web"] == {"port": 1, "home": {"tone": "dry", "briefing": "post", "one_list": True}}
-    assert fe.home.settings == {"tone": "dry", "briefing": "post", "one_list": True} and fe.changed == 1
+    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home", "evening": "short"}
+    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "home",
+                                               "evening": "short", "saved": True}
+    assert block["web"] == {"port": 1, "home": {"tone": "dry", "briefing": "post", "one_list": True, "evening": True}}
+    assert fe.home.settings == {"tone": "dry", "briefing": "post", "one_list": True, "evening": True}
+    assert fe.changed == 1
     for bad in ({}, {"tone": "loud"}, {"briefing": "slack"}, {"colour": "red"}, {"answers": "both"},
-                {"one_list": False}, "tone"):
+                {"one_list": False}, {"evening": True}, {"evening": "off"}, "tone"):
         with pytest.raises(ValueError) as e:
             page.save(bad)
         plain(str(e.value))
     assert H.home_settings({"home": {"tone": "nope", "briefing": "nope"}}) == \
-        {"tone": "breezy", "briefing": "home", "one_list": True}
+        {"tone": "breezy", "briefing": "home", "one_list": True, "evening": True}
 
 
 def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
@@ -538,7 +540,7 @@ def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     assert page.save({"answers": "requests"})["answers"] == "requests"
-    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": False}
+    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": False, "evening": True}
     assert fe.cfg["home"]["one_list"] is False and page.get()["answers"] == "requests"
     assert page.save({"answers": "home"})["answers"] == "home"
     assert block["web"]["home"]["one_list"] is True

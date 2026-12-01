@@ -616,8 +616,9 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator("#steps")).to_contain_text("./scripts/install/setup.sh --profile reviewer")
     expect(page.locator("#steps")).to_contain_text("drive_client.py setup --email pat@uni.example")
     expect(page.locator("#steps li .why").first).to_contain_text("Why:")
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(21, 23, 27)"
+    from webui_browser import wait_for
+    wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+    expect(page.locator("body")).to_have_css("background-color", "rgb(21, 23, 27)")
     assert (tmp_path / "web" / "state" / "obligations-ledger.json").exists()
     profile = json.loads((tmp_path / "web" / "config" / "user-profile.json").read_text())
     assert profile["name"] == "Pat Example" and profile["institution"]["domains"] == ["uni.example"]

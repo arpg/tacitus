@@ -123,13 +123,14 @@ function h(tag, attrs, ...kids) {
 // web app): api(method, path, body) answers a Response, and events(since,
 // sink) opens the event stream and calls sink.open(), sink.event(type, id,
 // data) and sink.down(closed). DIRECT is fetch and EventSource on the base
-// path; relayTransport (below) seals each call for the bot.
+// path; relayTransport (below) seals each call for the bot. `keep` asks the
+// browser to finish the call though the page goes away (fetch's keepalive).
 const apiUrl = (path) => BASE + '/api' + path;
 
 const DIRECT = {
   relay: false,
-  api(method, path, body) {
-    const opt = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+  api(method, path, body, keep = false) {
+    const opt = { method, credentials: 'same-origin', keepalive: keep, headers: { Accept: 'application/json' } };
     if (body instanceof FormData) opt.body = body;
     else if (body !== undefined) {
       opt.body = JSON.stringify(body);
@@ -164,11 +165,33 @@ let T = DIRECT;
 let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
-// One call on the transport in use. A direct call that fails on the
+// One call on the API. Of several calls on one path the newest says how things are now: a read answered after a newer
+// read of its path started gives that one's answer, so a slow answer never draws an old list over a new one. A settings
+// page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
+// before the owner flipped a switch never turns it back. <html data-calls> counts the calls on their way.
+const PATHS = new Map(), onWay = (d) => { document.documentElement.dataset.calls = String((onWay.n += d)); };
+onWay.n = 0;
+async function call(method, path, body) {
+  const n = (call.n = (call.n || 0) + 1), p = request(method, path, body), read = method === 'GET';
+  const at = PATHS.get(path) || { open: 0, read: { n: 0 }, save: { n: 0 } };
+  PATHS.set(path, Object.assign(at, { open: at.open + 1, [read ? 'read' : 'save']: { n, p } }));
+  const kinds = /^\/settings\//.test(path) ? (read ? ['read', 'save'] : ['save']) : read ? ['read'] : [];
+  onWay(1);
+  try {
+    let got = await p;
+    for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
+      seen = q.n;
+      try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
+    }
+    return got;
+  } finally { onWay(-1); if (--at.open === 0) PATHS.delete(path); }
+}
+
+// One request on the transport in use. A direct call that fails on the
 // network (the phone left the owner's network while the app was open)
 // picks the transport again; when that is the relay now, the call goes
 // again through it and the event stream moves over.
-async function call(method, path, body) {
+async function request(method, path, body) {
   let res;
   try {
     res = await T.api(method, path, body);
@@ -513,9 +536,11 @@ function renderFile(f) {
 // hands it to the share sheet, where the owner picks Claude. The file is
 // fetched when the button shows, once per file, since iOS shares only while
 // a tap is fresh; where the page cannot share a file, the button saves it.
+// `label` is the button's word once the file is in; `sent(away)` runs once it went: when the share answers, and at
+// once (`away`) when the page goes (iOS leaves for Claude) while the share is open, since its answer may never come.
 const HANDOFF_FILE = /.\.claude\.md$/i;
 const handoffs = new Map(); // file id -> the fetch of its bytes
-function claudeButton(f) {
+function claudeButton(f, label = 'Send to Claude', sent = () => {}) {
   const btn = h('button', { type: 'button', class: 'btn primary small to-claude-file', disabled: true }, 'Getting the file\u2026');
   let got = handoffs.get(f.id);
   if (!got) {
@@ -526,13 +551,15 @@ function claudeButton(f) {
   got.then((file) => {
     btn.disabled = false;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      btn.textContent = 'Send to Claude';
-      btn.onclick = async () => {
-        try {
-          await navigator.share({ files: [file] });
-        } catch (e) {
-          if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`);
-        }
+      btn.textContent = label;
+      btn.onclick = () => {
+        const open = navigator.share({ files: [file] }); // first, inside the tap: nothing is awaited before it
+        let gone = false;
+        const away = (e) => { if (!gone && (e.type === 'pagehide' || document.visibilityState === 'hidden')) { gone = true; sent(true); } };
+        const stop = () => { removeEventListener('pagehide', away); document.removeEventListener('visibilitychange', away); };
+        addEventListener('pagehide', away);
+        document.addEventListener('visibilitychange', away);
+        open.then(() => { stop(); sent(false); }, (e) => { stop(); if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`); });
       };
       return;
     }
@@ -543,6 +570,7 @@ function claudeButton(f) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(u), 60000);
+      sent();
     };
   }).catch((e) => {
     btn.textContent = 'Could not get the file';
@@ -949,9 +977,10 @@ function renderChannels() {
     ...(more.length || rooms.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
     ...(more.length && rooms.length ? [h('hr', { class: 'rooms-rule' })] : []), ...rooms);
   const old = rows.filter((c) => c.archived);
-  if (old.length) {
-    box.append(h('details', { class: 'archived', open: old.some((c) => c.id === S.channel) },
-      h('summary', {}, `Archived (${old.length})`), old.map(item)));
+  if (old.length) { // the owner's open or shut stays through every redraw (a message's count, Recent)
+    const fold = h('details', { class: 'archived', open: S.archivedOpen ?? old.some((c) => c.id === S.channel) },
+      h('summary', { onclick: () => { S.archivedOpen = !fold.open; } }, `Archived (${old.length})`), old.map(item));
+    box.append(fold);
   }
   document.title = total ? `(${total}) Tacitus` : 'Tacitus';
   fitNav();
@@ -1083,16 +1112,17 @@ function renderThreads() {
 // edge by urgency with a word for Soon and Overdue. A tap opens it in place to the card as it is, with the same
 // buttons, the same route and the same rules; folded, it has no button. The answered ones fold to one line each under
 // a shut Earlier part. The bot sends every word of the folded block; an old card with none shows its title.
-Object.assign(S, { reqs: null, reqOpen: new Set(), reqMore: new Set() });
+Object.assign(S, { reqs: null, reqOpen: new Map(), reqMore: new Set() }); // reqOpen: an open one -> the one it linked on to
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
   if ((chan(S.channel) || {}).kind !== 'dm' || S.needsView || S.search) return;
-  // An open request whose status links on (its draft's Send request, one more question) gives way to that one.
+  // An open request whose status links on since it opened (its draft's Send request, one more question) gives way to
+  // that one; an old one the owner opened to read stays open.
   const all = [...S.reqs.waiting, ...S.reqs.done];
   for (const x of all) {
-    if (S.reqOpen.has(x.id) && x.next && all.some((y) => y.id === x.next)) { S.reqOpen.delete(x.id); S.reqFocus = x.next; }
+    if (S.reqOpen.has(x.id) && x.next && x.next !== S.reqOpen.get(x.id) && all.some((y) => y.id === x.next)) { S.reqOpen.delete(x.id); S.reqFocus = x.next; }
   }
   renderThreads();
   const r = S.reqFocus && all.find((x) => x.id === S.reqFocus);
@@ -1226,7 +1256,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
 }
 
 async function toggleRequest(r) {
-  S.reqOpen.has(r.id) ? S.reqOpen.delete(r.id) : S.reqOpen.add(r.id);
+  S.reqOpen.has(r.id) ? S.reqOpen.delete(r.id) : S.reqOpen.set(r.id, r.next || '');
   const redrawOne = () => {
     const li = $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"]`);
     if (li) { li.replaceWith(reqBlock(r)); $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"] .req-head`).focus(); }
@@ -1261,9 +1291,12 @@ const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one pla
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 const homeHash = () => (homeOn() ? hashFor(HOME) : hashFor((defaultChannel() || {}).id || ''));
 
+// After work, the whole list for one evening: the evening's key, kept on this device only (a convenience, not state).
+const FULL_KEY = 'tacitus-home-full';
+const fullKey = (set) => { try { if (set !== undefined) localStorage.setItem(FULL_KEY, set); return localStorage.getItem(FULL_KEY) || ''; } catch { return ''; } };
 async function loadHome(checkin = false) {
   if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${checkin ? '&checkin=1' : ''}`); } catch { return; }
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${checkin ? '&checkin=1' : ''}${fullKey() ? `&full=${enc(fullKey())}` : ''}`); S.homeGot = Date.now(); } catch { return; }
   if (checkin) S.homeAt = Date.now();
   S.homeStale = false;
   if (S.homeView && !S.search && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
@@ -1277,9 +1310,11 @@ const homeSoon = () => {
   S.homeTimer = setTimeout(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
 };
 setInterval(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); }, 5 * 60000); // the gap's minutes
+// Home's words hold until the bot's `stale_after`, counted on its clock from when this page read it.
+const homeOld = () => S.home.as_of + (Date.now() - S.homeGot) / 1000 > S.home.stale_after;
 function enterHome() { // its push (Home is ready) clears as a thread's does: tagInView, watchSeen
   const visit = !S.homeAt || Date.now() - S.homeAt > VISIT_MS;
-  if (visit || S.homeStale || !S.home) loadHome(visit);
+  if (visit || S.homeStale || !S.home || homeOld()) loadHome(visit);
   if (S.homeOpen) loadItem(S.homeOpen); // the open item as it is now (its deeper briefing may have come while away)
 }
 
@@ -1310,9 +1345,8 @@ function tally(x) {
   if (done) ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-arc', transform: 'rotate(-90 32 32)',
     'stroke-dasharray': `${(round * done / all).toFixed(1)} ${round.toFixed(1)}` }));
   return h(first ? 'button' : 'section', { type: first ? 'button' : null, class: 'h-card h-tally', onclick: first ? openFirst : null,
-    'aria-label': `${done} done today, ${left} left for you${first ? '. Open the first one.' : ''}` }, ring,
-    h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'),
-      h('span', {}, h('b', {}, String(left)), left === 1 ? ' thing left for you' : ' things left for you')));
+    'aria-label': `${x.tally.label}${first ? '. Open the first one.' : ''}` }, ring,
+    h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'), h('span', {}, h('b', {}, String(left)), ` ${x.tally.say}`)));
 }
 
 // An item: a block as a request's, its edge by urgency, opened in place (Home items, below); a row of So far today
@@ -1353,6 +1387,41 @@ async function vote(how, text) {
 const DONE_KINDS = new Set(['closed', 'answered']);
 const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
+// The sky where the owner is (docs/webchat.md, The sky): the bot sends sky.svg's layers in order, the words and the place,
+// and the page only places them. Its drift, stars and rain stop while it is off screen.
+const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('still', !e.isIntersecting))) : null;
+function skyTile(s) {
+  const art = svgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  s.sprites.forEach((id) => art.append(svgEl('use', { href: `sky.svg#${id}` })));
+  const el = h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: `h-sky sky-${s.time}${s.gray ? ' gray' : ''}`,
+    role: s.ask ? null : 'img', 'aria-label': s.say, onclick: s.ask ? skyHere : null },
+  h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null, s.at ? `at ${s.at}` : s.label),
+    h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line)), h('span', { class: 'sky-win' }, art));
+  if (skySeen) { skySeen.disconnect(); skySeen.observe(el); }
+  return el;
+}
+// This device's location, read only on a tap, and sent to the owner's own Tacitus alone.
+const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => then(p.coords),
+  () => toast('Tacitus could not get this device\'s location.'), { timeout: 15000, maximumAge: 600000 }) : toast('This device cannot tell where it is.'));
+const skyHere = () => located((c) => call('POST', '/home/here', { lat: c.latitude, lon: c.longitude, tz: homeZone() })
+  .then((r) => { toast(r.said || 'Saved.'); loadHome(); }, (e) => toast(`Not saved: ${e.message}`)));
+
+// The commute card (docs/webchat.md, The commute), every word the bot's: a choice whose file is ready shares it on the
+// tap itself, its bytes fetched when the card drew (iOS refuses a share a slow fetch came before); one with no file
+// asks the bot to make it, says so while it waits, and ends in a second tap on the bot's "Ready: open in Claude".
+const commuteAct = (act, n) => call('POST', '/home/commute', { act, batch: n }).then((r) => { if (!r.ok || act === 'not_today') toast(r.said); }, (e) => toast(e.message)).then(() => loadHome());
+// A start sent as the page goes is not waited on; the share's own answer, if it comes, starts it again (a no-op).
+const commuteStart = (n, away) => (away ? T.api('POST', '/home/commute', { act: 'start', batch: n }, true).catch(() => {}) : commuteAct('start', n));
+const commuteMake = (n) => { S.commuteWait = n; renderThreads(); commuteAct('prepare', n).then(() => { S.commuteWait = 0; renderThreads(); }); };
+function commuteCard(c) {
+  const line = (l) => h('li', { role: 'group', 'aria-labelledby': `cm-${l.n}` }, h('p', { id: `cm-${l.n}` }, l.line),
+    l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null, S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait)
+      : l.file ? claudeButton(l.file, l.button, (away) => commuteStart(l.n, away)) : h('button', { type: 'button', class: 'btn primary', onclick: () => commuteMake(l.n) }, l.button));
+  return h('section', { class: 'h-card h-commute' }, h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
+    c.lines.length ? h('ul', {}, c.lines.map(line)) : null, ...c.said.map((t, i) => h('p', { class: i ? null : 'h-said' }, t)),
+    c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
+}
+
 function renderHome(box) {
   const x = S.home;
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...')); return; }
@@ -1360,26 +1429,29 @@ function renderHome(box) {
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
   const main = [h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
     h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text))];
+  if (x.sky) main[0].append(skyTile(x.sky));
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
   }
   if (away) main.push(h('section', { class: 'h-card h-mode', 'data-kind': md.kind }, h('p', {}, md.line)));
+  if (homeOld()) main.push(h('p', { class: 'h-stale', role: 'status' }, `Last updated ${hm(x.as_of)}.`));
   main.push(tally(x));
   if (x.unchecked) main.push(h('p', { class: 'h-unchecked', role: 'note' }, x.unchecked)); // the post's own line, as it says it
-  if (x.clear && !away) {
-    main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, 'You are clear for today.'),
-      h('p', {}, 'Nothing waits for you. Close the app and go do something else.')));
-  }
+  if (x.clear) main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, x.clear.head), h('p', {}, x.clear.line)));
   if (x.next) {
-    main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, 'Your next gap'), h('p', {}, x.next.line),
+    main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
       x.left.length ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null));
   }
-  if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `Left for you (${x.left.length})`), items(x.left, 'Left for you', 'left')));
-  // What waits for later, folded at the bottom: what travel holds, then what the owner said Not done to ("Open, not now").
-  const n = (x.held || []).length, label = away ? 'Held for later' : 'Open, not now';
-  const held = n ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, md.kind === 'vacation' ? 'Peek anyway'
-    : `${away ? 'Show the rest' : label} (${n})`), items(x.held, label, 'held')) : null;
+  if (x.commute && x.commute.show) main.push(commuteCard(x.commute));
+  if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), items(x.left, x.heads.left, 'left')));
+  const ev = x.evening; // after work: the whole list this evening, or the short one again
+  if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
+  if (x.tomorrow) main.push(h('section', { class: 'h-card h-next h-tomorrow' }, h('h2', {}, x.tomorrow.head), h('p', {}, x.tomorrow.line)));
+  // What waits for later, folded at the bottom, in the server's words: what the evening or travel holds, then what the owner said Not done to.
+  const f = x.fold;
+  const held = f ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, f.summary),
+    f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held')) : null;
   const q = x.question;
   if (q) {
     main.push(h('section', { class: 'h-card h-question' }, h('h2', {}, `One question (${q.left} left)`), h('p', {}, q.text),
@@ -1388,22 +1460,24 @@ function renderHome(box) {
       h('p', { class: 'h-detail' }, 'Say skip to pass it, or stop asking to end the questions.')));
   }
   const side = [];
+  const folds = x.shape === 'evening', sideCard = (cls) => [folds ? 'details' : 'section', { class: `h-card ${cls}`, open: folds ? was(cls) : null }];
+  const foldHead = (text) => h(folds ? 'summary' : 'h2', {}, text); // after work, Since you last checked in and So far today are a line each
   if (x.since) {
-    side.push(h('section', { class: 'h-card h-since' }, h('h2', {}, `Since you last checked in at ${hm(x.since.at)}`),
+    side.push(h(...sideCard('h-since'), foldHead(`Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)}${folds ? ` (${x.since.lines.length})` : ''}`),
       h('ul', {}, x.since.lines.map((l) => h('li', {}, h(l.href ? 'a' : 'span', { class: 'h-row', href: l.href || null },
         h('span', { class: 'h-title' }, l.text)))))));
   }
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
-    side.push(h('section', { class: 'h-card h-done' }, h('h2', {}, `So far today (${done.length})`),
+    side.push(h(...sideCard('h-done'), foldHead(`So far today (${done.length})`),
       h('ul', {}, withActed(shown, 'done').map(homeItem)),
       done.length > 5 ? h('button', { type: 'button', id: 'done-all', class: 'btn plain small', 'aria-expanded': String(Boolean(S.doneAll)),
         onclick: () => { S.doneAll = !S.doneAll; renderThreads(); $('done-all').focus(); } }, S.doneAll ? 'Show less' : 'Show all') : null));
   }
   const cal = x.calendar || [];
   side.push(cal.length ? h('details', { class: 'h-card h-cal', open: was('h-cal') }, h('summary', {}, `Today's calendar (${cal.length})`),
-    h('ul', {}, cal.map((e) => h('li', {}, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
+    h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null }, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
     : h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
   for (const r of x.reports || []) { // today's briefing and update, as they would have posted, each folded
     side.push(h('details', { class: `h-card h-report r-${r.kind}`, id: `home-${r.kind}`, open: S.homeFocus === r.kind || was(`r-${r.kind}`) },
@@ -1586,8 +1660,13 @@ function tellPart(it, x) {
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }), { value: S.homeNotes[ref] || '' });
   const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, 'Tell Tacitus');
   const sync = () => { go.disabled = busy || cardsOff() || !box.value.trim(); };
-  const send = () => !go.disabled && homeAct(it, 'note', box.value.trim()).then((o) => {
-    if (o.ok) { box.value = ''; delete S.homeNotes[ref]; sync(); loadItem(ref); } });
+  const send = () => { // the words leave the box as they go, so a redraw while they are on their way draws it empty
+    if (go.disabled) return;
+    const words = box.value.trim();
+    box.value = ''; delete S.homeNotes[ref]; sync();
+    homeAct(it, 'note', words).then((o) => { const now = $(id);
+      if (o.ok) loadItem(ref); else if (now && !now.value.trim()) { now.value = words; now.dispatchEvent(new Event('input')); } });
+  };
   const chips = (n.chips || []).map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
     box.value = S.homeNotes[ref] = c; sync(); box.focus(); box.setSelectionRange(c.length, c.length); } }, c));
   sync();
@@ -1802,15 +1881,15 @@ function stateShown() {
   btn.textContent = label;
 }
 
-// The Claude button: asks Tacitus, in the open conversation, for one file
-// to take to the Claude app (skills/claude-handoff.md). The file comes back
-// on Tacitus's reply with a Send to Claude button (claudeButton).
+// The Claude button: asks Tacitus for one file for the Claude app (skills/claude-handoff.md),
+// back on its reply with Send to Claude (claudeButton). A canned text a tap
+// sends carries `tap`: the bot never takes it for typed words (owner_words).
 const HANDOFF_ASK = 'Make a Claude handoff file for this conversation.';
 function toClaude() {
   const { ch, tk } = target();
   if (!tk) return;
   const n = sendNonce();
-  submit(() => call('POST', `/channels/${enc(ch)}/messages`, { text: HANDOFF_ASK, thread_key: tk, nonce: n }), HANDOFF_ASK, []);
+  submit(() => call('POST', `/channels/${enc(ch)}/messages`, { text: HANDOFF_ASK, thread_key: tk, nonce: n, tap: true }), HANDOFF_ASK, []);
 }
 
 // A `thread_state` event: the sticker, the filter and Needs you follow, and
@@ -1867,11 +1946,12 @@ async function setState(ch, tk) {
   putState(key, { state, by: 'owner', at: old ? old.at : 0,
     reason: state === 'done' ? 'You tapped Done.' : 'You tapped Not done.' });
   stateShown();
+  const mark = S.stateSeq, last = () => S.stateMark.get(key) === mark; // a state learned since (an event) is newer than this answer
   try {
     const row = await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state });
-    if (row && row.state) putState(key, rowState(row));
+    if (row && row.state && last()) putState(key, rowState(row));
   } catch (e) {
-    if (old) S.states.set(key, old); else S.states.delete(key);
+    if (last()) { if (old) S.states.set(key, old); else S.states.delete(key); }
     toast(e.status === 403 && T.relay ? noCards() : `Not changed: ${e.message}`);
   }
   stateShown();
@@ -2027,7 +2107,8 @@ async function route() {
   if (!needs && !home) S.channel = ch;
   else if (!chan(S.channel)) S.channel = (defaultChannel() || {}).id || '';
   S.thread = needs || home ? '' : tk;
-  document.body.classList.remove('drawer');
+  if (S.placed) document.body.classList.remove('drawer'); // the first place leaves a menu opened while the app loaded
+  S.placed = true;
   document.body.dataset.view = S.thread ? 'thread' : 'threads';
   showChannelName(home ? 'Home' : S.needsView ? 'Needs you' : chan(ch));
   $('new-thread').hidden = S.needsView || home;
@@ -3407,9 +3488,9 @@ function relayTransport(rec) {
   const self = { relay: true, rec, session: null, helloing: null };
 
   // One frame to the relay; its answer frame. The key rides in a header.
-  async function post(route, frame) {
+  async function post(route, frame, keepalive = false) {
     const res = await fetch(`${base}/${route}`, {
-      method: 'POST', credentials: 'omit', cache: 'no-store', headers, body: JSON.stringify(frame),
+      method: 'POST', credentials: 'omit', cache: 'no-store', keepalive, headers, body: JSON.stringify(frame),
     });
     let out = null;
     try { out = await res.json(); } catch { /* not JSON */ }
@@ -3432,7 +3513,7 @@ function relayTransport(rec) {
     : (self.helloing ||= self.hello(null).finally(() => { self.helloing = null; })));
   const forget = (s) => { if (self.session === s) self.session = null; };
 
-  self.api = async (method, path, body) => {
+  self.api = async (method, path, body, keep = false) => {
     let ctype = '';
     let data = new Uint8Array(0);
     if (body instanceof FormData) {
@@ -3449,7 +3530,7 @@ function relayTransport(rec) {
       const s = await session();
       const id = newId();
       try {
-        const [meta, bytes] = unpack(await openFrame(s, await post('c', await sealFrame(s, 'req', id, plain)), 'res', id));
+        const [meta, bytes] = unpack(await openFrame(s, await post('c', await sealFrame(s, 'req', id, plain), keep), 'res', id));
         const status = meta.s >= 200 && meta.s <= 599 ? meta.s : 502;
         return new Response([204, 205, 304].includes(status) ? null : bytes, { status, headers: meta.h || {} });
       } catch (e) {
@@ -3986,6 +4067,7 @@ async function settingsPage(page) {
   if (page === 'home') {
     $('home-note').textContent = '';
     call('GET', '/settings/home').then(renderHomeSettings, (e) => { $('home-note').textContent = `Could not read the settings: ${e.message}`; });
+    call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
     return;
   }
   $('settings-note').textContent = $('simple-note').textContent = '';
@@ -4011,6 +4093,11 @@ function settingsMenu() {
   $('go-routing').addEventListener('click', () => settingsPage('routing'));
   $('go-home').addEventListener('click', () => settingsPage('home'));
   $('home-rows').addEventListener('change', saveHomeSettings);
+  $('sky-rows').addEventListener('change', (e) => { if (e.target.type === 'radio' && e.target.checked) saveSky({ [e.target.name]: e.target.value }); });
+  $('sky-save').addEventListener('click', skyPlace);
+  // Enter in a field never submits the dialog's form, which would close Settings; in the home place it saves the place.
+  $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); } });
+  $('sky-here').addEventListener('click', () => located((c) => { $('sky-lat').value = c.latitude.toFixed(3); $('sky-lon').value = c.longitude.toFixed(3); }));
   $('settings').addEventListener('cancel', (e) => {
     if ($('settings').dataset.page !== 'menu') { e.preventDefault(); settingsPage('menu'); }
   });
@@ -4089,6 +4176,22 @@ async function saveHomeSettings(e) {
     $('home-note').textContent = `Not saved: ${err.message}`;
     await call('GET', '/settings/home').then(renderHomeSettings, () => {});
   } finally { inputs.forEach((i) => { i.disabled = false; }); }
+}
+
+// The sky's part of Home's page (docs/webchat.md, The sky): a choice saves on change, the place on Save; the location
+// button only fills the boxes. A save's answer leaves the boxes alone: the owner may already be typing in them.
+function renderSky(d, boxes = true) {
+  $('sky-rows').hidden = false;
+  $('sky-rows').querySelectorAll('[type=radio]').forEach((el) => { el.checked = d[el.name] === el.value; });
+  if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
+  $('sky-note').textContent = d.note || '';
+}
+const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
+async function saveSky(body) {
+  $('sky-note').textContent = ''; // "Saved." is this save's word, never the last one's
+  try { renderSky(await call('POST', '/settings/sky', body), false); $('sky-note').textContent = 'Saved.'; S.homeStale = true; } catch (err) {
+    $('sky-note').textContent = `Not saved: ${err.message}`;
+  }
 }
 
 // Debug mode (docs/webchat.md): saved at once; the bot's `channel` event then shows or hides its place on every open app.
@@ -4249,7 +4352,7 @@ async function statusAction(a) {
   const main = mainChannel();
   if (!main) return;
   try {
-    const m = await call('POST', `/channels/${enc(main.id)}/messages`, { text: a.say });
+    const m = await call('POST', `/channels/${enc(main.id)}/messages`, { text: a.say, tap: true });
     $('status').close();
     if (m && m.id) ingest(m);
     goTo(hashFor(main.id, m && m.thread_key));

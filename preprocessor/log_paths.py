@@ -6,25 +6,34 @@ services write theirs. An owner process appending to a path in that shared
 directory can be redirected by an ea-bot symlink planted at the log name, so
 a log that only the owner writes belongs somewhere ea-bot cannot reach.
 
-`owner_log_dir()` is that place: `~/.ea-private/logs` under the owner's
-private home (mode 700, ea-bot cannot traverse it). It is only for logs
-written solely by owner processes (the bot's crons, the mediator, sentinel).
-A log any ea-bot process writes must stay in the shared `~/.ea/logs`, or the
-ea-bot writer would be unable to reach it.
+`owner_log_dir()` is that place: `logs` in the owner-private dir
+(owner_trust.private_dir(): EA_PRIVATE_DIR, else `~/.ea-private` in the
+owner's passwd home; mode 700, ea-bot cannot traverse it). It is only for
+logs written solely by owner processes (the bot's crons, the mediator,
+sentinel). A log any ea-bot process writes must stay in the shared
+`~/.ea/logs`, or the ea-bot writer would be unable to reach it.
 
-The owner's home comes from `Path.home()`, so this resolves per user and
-carries to a fresh install without a hard-coded account.
+The directory comes from the one place every owner module takes the
+private dir from, so it resolves per user, carries to a fresh install
+without a hard-coded account, and follows EA_PRIVATE_DIR as the rest of
+the private state does.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
+try:
+    import owner_trust
+except ImportError:  # imported as preprocessor.log_paths
+    from preprocessor import owner_trust
+
 
 def owner_log_dir() -> Path:
     """The owner-private log directory, created if missing (0700)."""
-    d = Path.home() / ".ea-private" / "logs"
+    private = owner_trust.private_dir()
+    d = private / "logs"
     try:
-        (Path.home() / ".ea-private").mkdir(mode=0o700, exist_ok=True)
+        private.mkdir(mode=0o700, exist_ok=True)
         d.mkdir(mode=0o700, exist_ok=True)
     except OSError:
         pass

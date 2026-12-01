@@ -452,13 +452,21 @@ def test_the_server_caps_open_connections_and_times_out(tmp_path):
     f.start()
     try:
         srv = f._server
-        srv._slots = threading.BoundedSemaphore(1)
+        taken = threading.Event()
+
+        class OneSlot(threading.BoundedSemaphore):
+            def acquire(self, *a, **k):
+                got = super().acquire(*a, **k)
+                if got:
+                    taken.set()
+                return got
+        srv._slots = OneSlot(1)
         idle = socket.create_connection(("127.0.0.1", f.port), timeout=5)
-        time.sleep(0.2)                                     # holds the one slot
+        assert taken.wait(60)                               # it holds the one slot
         status, _got = raw(f, f"GET {f.base_path}/ HTTP/1.1\nHost: 127.0.0.1:{f.port}\n")
         assert status == 0                                  # closed at once, unanswered
         idle.close()
-        end = time.time() + 5
+        end = time.time() + 60
         while time.time() < end:
             if raw(f, f"GET {f.base_path}/ HTTP/1.1\nHost: 127.0.0.1:{f.port}\n")[0] == 200:
                 break

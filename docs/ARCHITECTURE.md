@@ -842,7 +842,18 @@ turn's run id; staged events written to the resident's state with the
 thread's routing keys; a poll fill refused), and the handler's own
 post-run steps surface the Send and Create buttons as for Claude. A turn
 that wrote nothing and has no reply hands the turn to Claude; one that
-wrote something and stopped gets a code-written reply. Full design,
+wrote something and stopped gets a code-written reply. Every turn that
+ran a write passes the Claude backstop first (`sched_agent.backstop_review`):
+it reads the owner's standing word on every thread and item the writes
+touched, and a write code refused or that failed (`NOT_WRITTEN`) as not
+made. On a withhold the drafts the turn made are deleted, and a draft it
+revised gets back its text from before the turn (kept owner-side before
+the revision, `draft_events.keep_before`; put back by
+`graph_actions` or `gmail_client restore-draft`; a Gmail draft gets its
+whole message back) with its Send card drawn again from that
+text, or, when that text was not kept, its card retired with a plain
+line (`_settle_withheld_revisions`, on the agent's, the pipeline's and
+the on-prem arm's turns alike). Full design,
 measures and pass levels: `docs/remote-llm.md`; the state of play and
 worked examples: `docs/llm-lanes.md`.
 
@@ -1027,7 +1038,10 @@ a case with no request row gets an item whose id is the case's, and each
 part's row goes under it with `part` naming the case part. Every attach is
 an event with the old and the new item; `--dry-run` prints counts and
 hashed ids only; `verify` checks the rows against the store and the
-readers; `unbackfill` turns it all back from the events; `metrics` counts
+readers, and the tree's shape straight from the tables (every part of a
+case under one top-level item), and fails when any source it checks
+could not be read (`case_surface.load_cases(errors=...)` says so to a
+caller that asks); `unbackfill` turns it all back from the events; `metrics` counts
 structure writes, roll-up closes and refusals by lane. From the backfill
 on, each case write in `cases.py` ends with one `case_tree.mirror` call
 (dual-write), which never fails the case's write. A case's item follows
@@ -1082,13 +1096,74 @@ people by role from `item_people`, through `people.people_part`: a role,
 an opaque and stable person reference, the person's name and kind, the
 row, never an address; a hosted reader gets the role and the reference at
 every level, the name and kind from `facts` up, and nothing of anyone's
-tone). Each part
+tone) and, when a caller asks for it, `calendar` (below). Each part
 lists what it does not yet cover; the parts not built (`mail_text`,
-`history`, `work`, `outcomes`, `calendar`, `rules`, `conversation`,
-`digest`) are listed as missing. Rows come through `ledger.records`, the
+`history`, `work`, `outcomes`, `rules`, `conversation`, `digest`) are
+listed as missing. Rows come through `ledger.records`, the
 ledger's read function (rows by id, every row on the threads named, their
 transitions, the rows whose events name an item, as of a time), which the
 pre-send review's `read_ledger` now calls.
+
+**Meetings with the item's people** (the `calendar` part,
+`preprocessor/calendar_people.py`). A turn never picks a date range to
+find a meeting: the part reads every calendar the owner has (Outlook
+through Graph, each Google account's own calendar) once for a whole call,
+from 90 days back to the `calendar.days_ahead` setting ahead (90 days by
+default), cached five minutes, and matches the item's people (its links
+in the roles asker, owed_to, waiting_on and about, not everyone copied;
+the lead row's sender when no link names the asker) by the event's
+attendees and organizer against every address of the whole person in the
+people store, merges followed. A name in an event's title is no identity:
+an event with no one but the owner on it whose title holds every word of
+one of the person's full names is a `possible` match, never a certain
+one; cancelled events and the EA's own holds are no meetings. The part
+holds the next three meetings and the last one, who of the item's people
+is on each, the events the item's rows name (a meeting a row is tied to,
+the thread's offer holds, a staged event), and what the lookup found:
+`found`, `possible`, `none` (every calendar read), `unread` (a calendar
+could not be read, never "none") or `no_people`. Times, event ids and
+person references go to a hosted reader at every level; a title only
+above Facts; a name from Facts up; an address never (a calendar is named
+`outlook` or `google`). It is built only when asked (`for_items(...,
+calendar=True)`), in an owner process: the chat item block (the Draft
+turn and the desk ask), the Home note's block, the hand-off's block, a
+kept item's Draft turn and Home note (through `calendar_block`, at the
+item's level) and the deeper briefing's packet
+(`meetings_with_its_people`). The plan, the pre-send review, the reply
+queue, the thread states and the scheduling lanes do not read it yet. A block always says what the lookup found
+and carries the fixed rule for it: with none, "ask him which meeting he
+means, or tell him none was found; never guess a date, and never tie a
+follow-up to a meeting". Over its budget a block drops the further
+meetings first, then the last one. The read waits at most eight seconds
+in a prompt; a slower one says the calendars could not be read.
+
+**A row tied to a meeting.** `ledger.py add|update --before-event <event
+id> [--lead-days N] [--owner-named]` ties a row to a meeting: the
+metadata `before_event` ({id, calendar, start, lead_days, why}), written
+only through the named argument of `ledger.patch` and `ledger.lodge`
+(never `--set`), after `calendar_people.check_tie` read the calendars
+owner-side (the mediated `graph_actions.py check-tie` from a resident
+process). It refuses a meeting that is not on a calendar within the
+horizon, is over or cancelled, or is not with the row's people (a certain
+match, or one of the thread's offer holds); a meeting the owner named in a
+turn he started (`run_turn`'s proof) is tied with `--owner-named`. The
+row's deadline is derived (`ledger.tie_due`: the meeting's day on his
+clock less the lead), so Home, the briefing and the hold rule read it as
+any deadline, and a hand-written `--deadline` on a tied row is refused
+until `--before-event none` unties it. The calendar reconciler's tick
+(every half hour) runs `calendar_people.follow`: a moved meeting moves
+the row's date with one `update` event (`the meeting it is tied to
+moved`); a meeting gone makes the row due that day with its hold ended
+and the last action "The meeting it was tied to is gone. Ask the owner
+what to do with it."; a calendar it cannot read changes nothing.
+
+**The owner's local day.** A decision's `at` is the day on his clock
+(`user_tz.local_day`), not the UTC date of its stamp: a tap at 18:35 on
+Nov 30 reads "On Nov 30" in `word_line`, "decided this thread on
+2026-11-30" in the Draft turn, the scan block and the Home note, and so
+in the review, the deeper briefing, the Replies card, Home and the thread
+states. The review's and the deeper briefing's close stamps are on his
+clock to the minute (`user_tz.local_minute`).
 
 **The owner's word** (`owner_word(keys, as_of=)`) is one definition. A
 close of any row the item covers under `WORD_SIGNALS` (what he said in
@@ -1184,6 +1259,18 @@ extract, the list digest) and the lanes' view into `state/`. A block's
 Context says what it sent (`sent_parts`), and the turn's work record
 keeps it; docs/remote-llm.md "Chat reads" has the table.
 
+What the owner typed is decided in one place (`owner_words.py`): a tap's
+fixed text (the Claude button, a status action, a Home step) holds no
+typed words, and a pasted return block from the Claude app is his
+instruction whose words are never his; the bot keeps only the words he
+typed (`owner_staged.remember`, the registry's `owner_words`), so no
+privacy rule, tier, rule raise, close on his word or letter decision is
+confirmed on a tap's or a block's words. A turn that carries out a block
+still counts as his for reading. A hand-off for the Claude app reads by
+`handoff_reads`, not `chat_reads`, and the bot attaches its file only as
+code's copy with a header on what it holds (`handoff_file.py`;
+docs/remote-llm.md, "Files for the Claude app").
+
 **The shadow.** With `"item_context": "shadow"` in the private
 `remote-llm.json` (off by default; `remote_llm.py set item_context
 shadow`), two lanes compare the owner's word their packs carry with
@@ -1221,6 +1308,83 @@ ends, and under his no-reply word an open reply row needs nothing.
 `state_codes` logs where a conversation's state and its item's state
 disagree, without changing which one wins (docs/webchat-state.md, "What
 the model reads about items").
+
+## The commute: work for a spoken conversation, and its work order
+
+`preprocessor/commute.py` and `commute_order.py` (docs/webchat.md, "The
+commute"). Three steps, each code's:
+
+1. The pick, once a workday morning from Home's tick behind the web
+   block's `home.commute` (`off` | `shadow` | `on`). `live_snap` reads the
+   item registry's items with their states and steps, their keep levels,
+   his word, each letter's status (letters_work.status), each reply's
+   stored deeper briefing ("What Tacitus does not know"), his Later and
+   Not done acts from `ledger_events` (item_work.act_of), the showings he
+   left from the work record's outcomes, the projects (next action,
+   decisions, linked rows) and his marks. `candidates` applies the hard
+   filters and the kinds' tests, by structure alone; `pick` fills one
+   kind per batch to the commute's minutes and scores it work done x
+   urgency x a learned weight per kind (`learned_weights`, written as
+   `learned` settings, never over his own). Shadow writes hashed keys to
+   `<private dir>/commute/shadow.jsonl`; `on` keeps the day's batches in
+   the owner-private `<private dir>/commute/record.json` with labels (L1,
+   L2), keys, levels and a random code per commute.
+2. The file (`brief`): rendered by code from `item_context.for_item` with
+   the `commute` purpose, which is a hosted reader on its own, and whose
+   PURPOSES entry names the owner-side `handoff_reads`
+   (`item_context.purpose_full`): at `full` every part reads at full and a
+   case's materials go in as text through doc_text, and item_context's
+   `mail_text` part (`mail_part`, built only where its view is full)
+   carries each item's thread as text from the owner's own read
+   (`commute.read_thread`: graph_actions get-conversation or the Gmail
+   thread, quotes cut, attached documents downloaded to the owner-private
+   commute folder, read through doc_text and removed); otherwise each keep
+   level's view and no mail is read. The file's own text stays within
+   12,000 characters (shedding the project's other titles, the gists, the
+   decisions, then the last item); the mail and files beside it within
+   the `commute.*` character settings. `prepare` puts it in the web store
+   (`store.add_file`) under a random `owner-commute-` id, never in the
+   resident's space; `GET /api/files/{id}` serves an `owner-` file only to
+   a request that may act on a card. The record keeps its manifest (per
+   item the level, views, material and mail sizes, what was left out)
+   and each item's `version` (its state, step, words, dates, case and
+   letter, and per row its status, last change and newest inbound mail).
+   `ready`, from Home's tick with the switch `on`, makes each choice's
+   file right after the pick, so a tap shares at once, and checks the
+   files every `commute.check_minutes` until he sends one: first `stamps`,
+   one read-only read by key of each file's rows, cases and projects (the
+   `targets` its items rest on); only a moved stamp reads the snapshot,
+   where a changed version makes the file again, the stale one first out
+   of the web store (`WebStore.remove_file`), and an item no longer its
+   choice's work leaves it. The stamp kept is the one read before that
+   snapshot. His marks are for one commute: `act` start clears those of
+   the items it sent, and the pick (`settle_marks`) those whose item closed
+   or is no longer commute work.
+   A tap with no file ready prepares it then. `sweep` takes the files he
+   never sent out of the web store once the window closes. `card` is the
+   Home card, ready to draw, in Home's payload (`home_screen.commute_card`
+   places it: a normal day, before his work day ended).
+3. The order (`commute_order`): the bot hands a pasted message that holds
+   a commute's block (a `TACITUS RETURN` line, then `commute: <id>  code:
+   <code>`) to `receive` before any turn; no model reads it. `parse` reads
+   the fixed shape, `check` joins it to its commute (id, code, state, age),
+   `plan` splits each item into a turn (letter draft, reply draft, a case's
+   yes or answers, pass on), code's own writes (to-dos through
+   `ledger.lodge`, the project's next action and decisions, waiting until
+   a date) and what waits for his tap (a close proposal through
+   `closure.propose`, never promoted; a case's own No). The item turns run
+   in each item's own conversation (the bot's `_item_conversation`), on a
+   prompt that starts with `TURN_HEAD` and quotes the order's lines as
+   data. The bot keeps each as a work order's run with no words of his
+   (`_TURN_WORDS`, the registry's `work_order`; `order_run` reads it), so
+   the letter verbs record its answers as the order's and refuse an
+   approval or a decline on its words (turn_reads.py said). When the
+   last turn ends (`turn_ended`, or `sweep` after three hours), one
+   summary goes where the order was pasted.
+
+The work record (item_work, when on) keeps the pick (`commute_pick`), the
+file (`commute_brief`, its text as input) and the order (a `verdict` per
+line, its text as output): the pairs for tuning the owner's own model.
 
 ## People: the shadow
 
@@ -3677,7 +3841,8 @@ Beside the prose rules the store holds typed settings: values code reads
 with `preferences.setting(key, default)`, which gives the value and its
 provenance (`default`, `owner`, `assistant`, `learned`). Only the keys in
 `preferences.SETTINGS` exist (the urgency horizons, the reply ladder,
-Home's list lengths and its minutes per kind); each names the module
+Home's list lengths, its minutes per kind, the owner's work day and the
+most minutes an item takes after work); each names the module
 constant that is its default, and a stored value replaces it. No key
 names a policy (`is_policy_key` reads the gate switches, the keep levels
 and the tiers from where they live), so a setting never reads a value
@@ -3809,6 +3974,8 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |
 | `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
 | `preprocessor/home_screen.py` | The web chat's Home (docs/webchat.md, Home): what is left for the owner, as the post lists it (waiting requests, the post's sections after its pre-send review as the remote run kept them, else the briefing's ranking with the upstream rules, replies owed a day or more), what got done today and by whom, every item kept from hosted models in keep_gate's fixed words (`mark_keep`, failing closed), the calendar's next gap, travel and vacation from the calendar, travel mode and the device's zone, what changed since the last visit, the greeting (templates, or one line from the owner's own model from the numbers alone, checked), the vote on it (a calibration line, scope `home`), the `home` event and its Settings page; all built in code, read-only |
+| `preprocessor/sky.py` | Home's sky tile (docs/webchat.md, The sky): sunrise, sunset and the moon's phase computed from a place and the time (no network); where the owner is (the home place, the trip's place from "Where am I?", today's trip block on the calendar, else the time zone's city); the weather from a provider (Open-Meteo by default) asked by an owner process only, the place rounded to 0.1 degree, at most every 30 minutes, kept in the owner-private `sky-weather.json`; the tile ready to draw (`tile`), the settings page and owner CLI on the owner-private `sky.json` |
+| `scripts/sky_sprites.py` | Draws the sky tile's sprite sheet, `webui/sky.svg` (pixel-art layers on a 24 by 24 grid); `--check` says whether the file is what it draws |
 | `preprocessor/home_deeper.py` | The deeper briefing on a Home item (docs/webchat.md, Home, "The deeper briefing"): one stored briefing per open row in an owner-private file, never the ledger, written by the owner's own model when the row or its thread changes (`refresh`, from the mail tick; `backfill`) and by the hosted model for the day's list after each briefing run (`hosted_pass`, in a process of its own, kept mail left out); a read-only packet built in code at the item's keep level; a strict answer shape; code's check of every number, day, name and moment word against the packet and of every step against the draft and keep gates; the tap's read (stored, stale or missing), its refresh job and bounds, the moment's lines added in code, the `home-item` event, and a conversation seeded with the briefing |
 | `preprocessor/case_briefing.py` | The briefing on a work case of any kind (docs/webchat.md, Home, "The briefing on a case"): the case, its events, its version and its moves from the case store (`cases.py`) and every word from the kind's declaration and `case_surface.words`, with no code for one kind; code's lines read at the tap (the nearest date, what changed since the owner's last look, what was asked, the parts, what came in and what is missing) above a stored model part checked against a read-only packet; next steps that run the case card's own answers through `home_items` (never a decline); the same owner-private file as the row briefings, written at the mail tick and by the hosted pass; a look on opening the Home item or the case's block in Action requests (the web front end's `thread_opened` hook, `web_requests.looked`) |
 | `preprocessor/item_registry.py` | One item (One item: the registry in shadow): the key rule (case, else mail thread, else row after its merge), what each thing resolves to (a row, a conversation, a draft, a card, a close proposal, a view item, a case, a chat conversation), the items of one snapshot with a lead row and parts, each item's state and next step in code, and the shadow Home's tick runs with `home.registry` "shadow": its disagreements with Home's lists, once a day, codes and keys only, in an owner-private log; `report --days N`; pure but for that log |
@@ -3829,6 +3996,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
 | `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; fails open |
+| `preprocessor/calendar_people.py` | Meetings with people, read by person: one read of every calendar (Outlook, each Google account) per five minutes, matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
 | `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
@@ -3844,7 +4012,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
 | `deploy/macos/tacitus-native/` | The macOS helper: `main.swift` (EventKit, Contacts, the permission checks, `call` and `serve`), `mail.js` (JXA for Mail), the Info.plist linked into the binary, `build.sh`, the owner's launch agent |
 | `preprocessor/model_arms.py` | The model A/B: one arm per chat topic (`claude`, or `remote` = the same Claude Code harness on the on-prem model through the tool gateway), drawn by share inside a window and sticky; turns, draft sends and cancels (edit ratio) and calendar buttons scored per lane and arm; `which model` / `use claude` pins; a remote scheduling turn passes the Claude backstop before any button; the arm runs bare (`REMOTE_ARM_ARGS`: three tools, no CLAUDE.md or memory discovery) and Claude's redo runs on the lane prompt |
-| `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the writes, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
+| `ea-chat-bot.py` (model arms) | A then B on the scheduling channel: every new topic draws the on-prem arm (`model_arms.arm_for`, share 1.0), the turn runs on the gateway with the compact prompt, and Claude reviews every scheduling turn it takes (`_backstop_remote_turn`: the drafts it made or revised, each read back by id with its thread and the rows it names, the events it staged and the owner's standing word on them, or the reply alone when it wrote nothing) before anything is posted; a withheld or failed turn is withdrawn (its drafts deleted, Outlook and Gmail alike, the drafts it revised put back with their cards, `_restore_remote_revisions`) and rerun on Claude under the same run id (`_rerun_on_claude`); the arm's clock is `REMOTE_ARM_TIMEOUT_S` |
 | `preprocessor/model_routing.py` | The routing table: `local`, `hosted` or `auto` per task, read in owner processes from `<private_dir>/routing.json` (`ea_config.get_routing`); each lane's decision point asks it (`remote_llm.mode`, `remote_llm.local_for`, `model_tiers.resolve`); the stakes floor (`review` hosted only) and the keep floor (`mail`, `tagging`, `digests` never hosted while the keep list keeps anything, the admissions rule included); the web chat's Settings screen (`WebSettings`), the doctor's `model routing` row and the `routing` chat command |
 | `preprocessor/model_tiers.py` | Who the user is talking to: `local` (the on-prem arm), `opus` (the default), `fable` and `codex` (the Codex arm), picked by a message tag (`@fable`, `ask fable:`, stripped before the prompt), a topic pin (`use fable`, `escalate`, `hand back`; `tier` on the session row), the topic's name (`[fable] ...`) or the lane's default (`tiers.lanes`), in that order; a high-stakes message never runs on `local` unless tagged; a daily Fable budget; the footer label ("EA · local, checked by Claude"); `which model`; turns recorded per tier for the 17:30 report (`tier-turns.jsonl`) |
 | `preprocessor/codex_cli.py` | The one builder for a non-interactive Codex run (`codex exec`): the prompt on stdin, the sandbox (`read-only`, `workspace-write` with `--add-dir` and a `tmp_dir` that stands in for /tmp and `$TMPDIR`), the JSONL events parsed to messages, commands, files and usage, a `prefix` that runs it as the resident, a probe that starts in `~/.ea-codex-probe` (0700, no other user able to write a folder above it), and threads (`thread_id` back from a run; `resume=` continues one, but a resumed run loses the writable roots, so codex_turn never resumes) |

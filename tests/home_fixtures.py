@@ -8,8 +8,12 @@ The states: normal, model (the same day with a line the owner's model
 wrote), done, red (the status light is red), overdue, travel, vacation,
 unchecked (the remote run kept its post's list for Home, and its pre-send
 review did not run), kept (mail kept from hosted models at each level:
-keep_gate's fixed words, with an Outlook link where the post had one).
-The clock is today at 1:10 PM in ZONE, so the app's own times match."""
+keep_gate's fixed words, with an Outlook link where the post had one),
+evening (the same day at 6:30 PM, after the working hours the briefing
+carries, with the short list on: Home, After work).
+The clock is today at 1:10 PM in ZONE, so the app's own times match.
+`on(day)` pins the day the fixtures call today; `work_hours(src)` gives the
+briefing the owner's working hours, Monday to Friday, 8:00 to 17:30."""
 from __future__ import annotations
 
 import sys
@@ -25,12 +29,46 @@ import home_screen as H  # noqa: E402
 
 ZONE_NAME = "America/Denver"
 ZONE = ZoneInfo(ZONE_NAME)
-STATES = ("normal", "model", "done", "red", "overdue", "travel", "vacation", "unchecked", "kept")
+STATES = ("normal", "model", "done", "red", "overdue", "travel", "vacation", "unchecked", "kept", "evening")
+_DAY: list = []
+
+
+def fixture_day() -> date:
+    """The day the fixtures call today: the one `on()` pins, else today."""
+    return _DAY[-1] if _DAY else datetime.now(ZONE).date()
+
+
+class on:
+    """`with on(day):` the fixtures' today is `day`."""
+
+    def __init__(self, day: date) -> None:
+        self.day = day
+
+    def __enter__(self):
+        _DAY.append(self.day)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        _DAY.pop()
 
 
 def at(hour: int, minute: int = 0, days: int = 0) -> float:
-    d = datetime.now(ZONE).date() + timedelta(days=days)
+    d = fixture_day() + timedelta(days=days)
     return datetime.combine(d, dtime(hour, minute), ZONE).timestamp()
+
+
+def work_hours(src: H.Sources, start: str = "08:00", end: str = "17:30", off: tuple = ()) -> H.Sources:
+    """The working hours the briefing carries from the wh windows on the
+    EA-Managed calendar: Monday to Friday, `start` to `end`, for a week
+    before today to two weeks after; a date in `off` has none."""
+    days, d0 = {}, fixture_day() - timedelta(days=7)
+    for i in range(22):
+        d = d0 + timedelta(days=i)
+        if d.weekday() < 5 and d not in off:
+            days[d.isoformat()] = [[start, end]]
+    src.briefing = {**src.briefing, "work_hours": {
+        "from": d0.isoformat(), "to": (d0 + timedelta(days=21)).isoformat(), "days": days}}
+    return src
 
 
 def utc(ts: float) -> str:
@@ -123,7 +161,7 @@ def _rows(today: date, now: float) -> dict:
 def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sources:
     """One state's sources; `dm` and `main` are the channel ids of Action
     requests and Ask Tacitus (the stub's own, in the browser tests)."""
-    today = datetime.now(ZONE).date()
+    today = fixture_day()
     now = at(13, 10)
     top = [{"source": "obligation", "title": f"Due {(today + timedelta(days=1)).isoformat()}: Send the workshop review",
             "ref": "deadline-w1", "reason": "Due tomorrow", "score": 80},
@@ -199,6 +237,11 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
     elif state == "vacation":
         src.briefing = {**briefing, "todays_events": [all_day("Vacation", today - timedelta(days=1), 5)] + evs[:2],
                         "onboarding_question": None}
+    elif state == "evening":
+        src.now = at(18, 30)
+        src.checkin = {"prev": at(8, 12), "last": src.now}
+        src.evening = True
+        work_hours(src)
     return src
 
 

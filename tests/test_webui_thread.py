@@ -40,11 +40,11 @@ def test_a_thread_renders_and_markup_in_text_stays_text(app):
     open_thread(page, "Markup check")
     expect(page.locator(".text table td").first).to_have_text("Trip")
     expect(page.locator(".text").first).to_contain_text('<img src=x onerror="window.__xss=1">')
-    assert page.locator(".text img, .text script, a[href^='javascript']").count() == 0
-    assert page.evaluate("window.__xss") is None
+    wait_for(lambda: page.locator(".text img, .text script, a[href^='javascript']").count(), equals=0)
+    wait_for(lambda: page.evaluate("window.__xss") is None)
     status = page.locator(".card.status")
     expect(status).to_contain_text("Sent to someone@example.org.")
-    assert status.locator("button, select").count() == 0
+    wait_for(lambda: status.locator("button, select").count(), equals=0)
     assert not errors, errors
 
 
@@ -59,8 +59,8 @@ def test_the_drawer_names_each_place_in_plain_words(app):
     links = page.locator("#channel-list > a.chan, #channel-list > .chan-row > a.chan")
     expect(links.locator(".c-name")).to_have_text(["Ask Tacitus", "Action requests", "Scheduling", "Mail digests",
                                                    "example-project"])  # the two places to talk, More by kind, rooms
-    assert [links.nth(i).get_attribute("href") for i in range(5)] == [
-        "#/stream%3A9", "#/stream%3A7", "#/stream%3A11", "#/digests", "#/r1"]
+    wait_for(lambda: [links.nth(i).get_attribute("href") for i in range(5)], equals=[
+        "#/stream%3A9", "#/stream%3A7", "#/stream%3A11", "#/digests", "#/r1"])
     expect(page.locator("#channel-list details .c-name")).to_have_text("old-project")
     expect(page.locator("#new-thread")).to_have_text("New conversation")
     expect(page.locator("#back")).to_have_attribute("aria-label", "Back to conversations")
@@ -84,41 +84,35 @@ def test_the_renderers_build_elements_and_keep_text_as_text(app):
     def card(text):
         return page.evaluate("(s) => cardText(s).innerHTML", text)
 
-    assert md("**b** *i* ~~s~~ `c`") == "<p><strong>b</strong> <em>i</em> <s>s</s> <code>c</code></p>"
-    assert md("<b>x</b> & y") == "<p>&lt;b&gt;x&lt;/b&gt; &amp; y</p>"
-    assert md("[x](javascript:void) [y](https://e.example/a)") == (
-        '<p>[x](javascript:void) <a href="https://e.example/a" target="_blank" '
+    wait_for(lambda: md("**b** *i* ~~s~~ `c`"), equals="<p><strong>b</strong> <em>i</em> <s>s</s> <code>c</code></p>")
+    wait_for(lambda: md("<b>x</b> & y"), equals="<p>&lt;b&gt;x&lt;/b&gt; &amp; y</p>")
+    wait_for(lambda: md("[x](javascript:void) [y](https://e.example/a)"), equals='<p>[x](javascript:void) <a href="https://e.example/a" target="_blank" '
         'rel="noopener noreferrer">y</a></p>')
-    assert md("- a\n- b\n\n1. c") == "<ul><li>a</li><li>b</li></ul><ol><li>c</li></ol>"
-    assert md("> q\n\n```\n<i>\n```") == (
-        '<blockquote><p>q</p></blockquote><div class="code-box"><pre><code>&lt;i&gt;</code></pre>'
+    wait_for(lambda: md("- a\n- b\n\n1. c"), equals="<ul><li>a</li><li>b</li></ul><ol><li>c</li></ol>")
+    wait_for(lambda: md("> q\n\n```\n<i>\n```"), equals='<blockquote><p>q</p></blockquote><div class="code-box"><pre><code>&lt;i&gt;</code></pre>'
         '<button type="button" class="btn small code-copy" aria-label="Copy this block">Copy</button></div>')
-    assert md("one\ntwo") == "<p>one<br>two</p>"
+    wait_for(lambda: md("one\ntwo"), equals="<p>one<br>two</p>")
     # A time is not a shortcode; a known shortcode after it still is.
-    out = md("at 10:30:00 :lock:")
-    assert out.startswith("<p>at 10:30:00 <span") and "\U0001f512" in out
-    assert md(":no_such_name:") == "<p>:no_such_name:</p>"
+    wait_for(lambda: (out := md("at 10:30:00 :lock:")).startswith("<p>at 10:30:00 <span") and "\U0001f512" in out)
+    wait_for(lambda: md(":no_such_name:"), equals="<p>:no_such_name:</p>")
     # Mentions and stream links in history imported from Zulip show their names,
     # never the id.
-    assert md("@**Jane Doe|8** and @_**Jane Doe|8** in #**ea**") == (
-        '<p><span class="mention">@Jane Doe</span> and <span class="mention">@Jane Doe</span> '
+    wait_for(lambda: md("@**Jane Doe|8** and @_**Jane Doe|8** in #**ea**"), equals='<p><span class="mention">@Jane Doe</span> and <span class="mention">@Jane Doe</span> '
         'in <span class="mention">#ea</span></p>')
-    assert page.evaluate("plainLine('@**Jane Doe|8** :lock: **done**')") == "@Jane Doe \U0001f512 done"
+    wait_for(lambda: page.evaluate("plainLine('@**Jane Doe|8** :lock: **done**')"), equals="@Jane Doe \U0001f512 done")
     # Card text is Slack mrkdwn: *bold*, and a labelled link shows its target.
-    assert card("*Confirm* <https://e.example|here>") == (
-        '<strong>Confirm</strong> here (<a href="https://e.example" target="_blank" '
+    wait_for(lambda: card("*Confirm* <https://e.example|here>"), equals='<strong>Confirm</strong> here (<a href="https://e.example" target="_blank" '
         'rel="noopener noreferrer">https://e.example</a>)')
     # A long target (an Outlook link) shows its site, read from the address,
     # and the whole address on hover.
     long = "https://user@outlook.office365.com/owa/?ItemID=" + "A" * 200
-    assert card(f"<{long}|Open the newest email>") == (
-        f'Open the newest email (<a href="{long}" target="_blank" rel="noopener noreferrer" '
+    wait_for(lambda: card(f"<{long}|Open the newest email>"), equals=f'Open the newest email (<a href="{long}" target="_blank" rel="noopener noreferrer" '
         f'title="{long}">https://outlook.office365.com/\u2026</a>)')
-    assert card("\ue000*x* <b>\ue001") == '<code class="inert">*x* &lt;b&gt;</code>'
-    assert page.evaluate("clean('a\u202eb\u200bc')") == "a[U+202E]b[U+200B]c"
+    wait_for(lambda: card("\ue000*x* <b>\ue001"), equals='<code class="inert">*x* &lt;b&gt;</code>')
+    wait_for(lambda: page.evaluate("clean('a\u202eb\u200bc')"), equals="a[U+202E]b[U+200B]c")
     family = "\U0001f468\u200d\U0001f469"
-    assert page.evaluate("(s) => clean(s)", family) == family
-    assert page.evaluate("oneLine('x'.repeat(400), 300)").endswith("[cut: 132 more characters]")
+    wait_for(lambda: page.evaluate("(s) => clean(s)", family), equals=family)
+    wait_for(lambda: page.evaluate("oneLine('x'.repeat(400), 300)").endswith("[cut: 132 more characters]"))
     assert not errors, errors
 
 
@@ -131,7 +125,7 @@ def test_card_buttons_post_to_the_actions_route(app):
     expect(box.locator(".card-title")).to_contain_text("Confirm send")
     expect(box.locator(".card-fields dd").nth(1)).to_have_text("Re: Budget question [U+202E]evil")
     expect(box.locator(".card-body").first).to_contain_text("<b>not bold</b>")
-    assert box.locator("details.card-quoted").get_attribute("open") is None
+    wait_for(lambda: box.locator("details.card-quoted").get_attribute("open") is None)
     expect(box.locator("button.primary")).to_have_text("Send")
     expect(box.locator("button.plain")).to_have_text("Cancel")
     box.locator("button.primary").click()
@@ -140,7 +134,7 @@ def test_card_buttons_post_to_the_actions_route(app):
                             "action_id": "send", "value": {"draft": "d1"}}]
     # The bot answers with a status line, which replaces the card.
     expect(page.locator(".card.status:has-text('Done: send')")).to_be_visible()
-    assert page.locator("#messages .card button, #messages .card select").count() == 0
+    wait_for(lambda: page.locator("#messages .card button, #messages .card select").count(), equals=0)
     assert not errors, errors
 
 
@@ -193,13 +187,13 @@ def test_an_action_that_asks_takes_a_line_of_the_owners_words(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
     open_thread(page, "Draft a reply")
-    assert page.locator(".card .card-ask").count() == 0          # the Send card asks for none
+    wait_for(lambda: page.locator(".card .card-ask").count(), equals=0)          # the Send card asks for none
     tk = stub.messages[0]["thread_key"]
     first = _reply_card(stub, tk)
     box = page.locator(".card[data-kind='replies']")
     field = box.locator(".card-actions input.card-ask:not([type='date'])")
     expect(field).to_have_attribute("placeholder", "What the reply must say (optional)")
-    assert field.get_attribute("maxlength") == "300"
+    wait_for(lambda: field.get_attribute("maxlength"), equals="300")
     field.fill("  Say yes, after the 20th.  ")
     field.press("Enter")
     wait_for(lambda: stub.clicks)
@@ -247,21 +241,21 @@ def test_only_a_focused_field_lets_a_short_viewport_pin_the_height(app):
     }""")
     page.evaluate("document.activeElement && document.activeElement.blur()")
     page.evaluate("window.dispatchEvent(new Event('resize'))")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == ""
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="")
     # A garbage height (a foldable after a fold) pins nothing, focus or not.
     page.focus("#text")
     page.evaluate("window.visualViewport.height = -33554432; window.dispatchEvent(new Event('resize'))")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == ""
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="")
     page.evaluate("window.visualViewport.height = 400")
     page.evaluate("window.dispatchEvent(new Event('resize'))")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == "400px"
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="400px")
     # The focus moving to Send keeps the pin for a second; then the keyboard is read as gone.
     page.evaluate("document.getElementById('text').blur()")
     page.wait_for_timeout(150)
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == "400px"
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="400px")
     page.wait_for_timeout(1000)
     page.evaluate("window.dispatchEvent(new Event('resize'))")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == ""
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="")
     assert not errors, errors
 
 
@@ -278,19 +272,17 @@ def test_a_window_that_shrinks_with_the_keyboard_keeps_the_composer_in_view(app)
     # The keyboard opens: the window and the visual viewport both read 306.
     page.set_viewport_size({"width": 382, "height": 306})
     page.evaluate("__vv.height = 306; __vv.dispatchEvent(new Event('resize'))")
-    box = page.locator("#composer").bounding_box()
-    assert box["y"] + box["height"] <= 306
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == "306px"
+    wait_for(lambda: (box := page.locator("#composer").bounding_box())["y"] + box["height"] <= 306)
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="306px")
     # The window springs back to 678 while the visual viewport is still 306: the pin holds.
     page.set_viewport_size({"width": 382, "height": 678})
     page.wait_for_timeout(100)
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == "306px"
-    box = page.locator("#composer").bounding_box()
-    assert box["y"] + box["height"] <= 306
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="306px")
+    wait_for(lambda: (box := page.locator("#composer").bounding_box())["y"] + box["height"] <= 306)
     # The keyboard closes: the visual viewport grows, the pin goes, the window's height rules.
     page.evaluate("document.getElementById('text').blur()")
     page.evaluate("__vv.height = 678; __vv.dispatchEvent(new Event('resize'))")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == ""
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="")
     wait_for(lambda: any(e.get("what") == "keyboard" for d in stub.diags for e in d.get("entries", [])))
     notes = [e for d in stub.diags for e in d.get("entries", []) if e.get("what") == "keyboard"]
     assert [n["up"] for n in notes] == [True, False]
@@ -304,13 +296,13 @@ def test_a_screen_that_changes_size_is_not_held_at_the_old_height(app):
     from playwright.sync_api import expect
     page, stub, errors = app(viewport={"width": 390, "height": 844})
     open_thread(page, "Draft a reply")
-    assert page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == ""
+    wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')"), equals="")
     page.evaluate("document.documentElement.style.setProperty('--app-h', '300px')")  # as a closed screen's keyboard left it
     page.set_viewport_size({"width": 1000, "height": 700})
     expect(page.locator("#threads")).to_be_visible()
     # Polled from here: wait_for_function's own polling evaluates a string, which the page's CSP refuses.
     wait_for(lambda: page.evaluate("document.documentElement.style.getPropertyValue('--app-h')") == "")
-    assert page.evaluate("Math.round(document.body.getBoundingClientRect().height)") == 700
+    wait_for(lambda: page.evaluate("Math.round(document.body.getBoundingClientRect().height)"), equals=700)
     expect(page.locator("#composer")).to_be_in_viewport()
     assert not errors, errors
 
@@ -375,7 +367,7 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
         expect(weekly).to_have_count(0)
         expect(there.locator(main)).to_have_count(0)
         expect(there).to_have_title("Tacitus")
-        assert [p["thread_key"] for p in stub.read_posts] == [W.WEEKLY]
+        wait_for(lambda: [p["thread_key"] for p in stub.read_posts], equals=[W.WEEKLY])
         # A message in a room: the other place's dot on the menu, until it is read here.
         room = next(m for m in stub.messages if m["channel"] == W.ROOM)["thread_key"]
         stub.emit_bot(W.ROOM, "The budget table is in.", thread_key=room)
@@ -407,7 +399,7 @@ def test_a_read_in_the_background_clears_nothing_and_coming_back_counts_again(ap
     page.wait_for_timeout(600)
     expect(item.locator(".badge")).to_have_text("1")
     expect(page.locator('a.chan[href="#/stream%3A9"] .badge')).to_have_text("3")  # with the weekly plan's two
-    assert stub.read_posts == [] and stub.counts(W.MAIN)["unread_threads"][new["thread_key"]] == 1
+    wait_for(lambda: stub.read_posts == [] and stub.counts(W.MAIN)["unread_threads"][new["thread_key"]] == 1)
     page.reload()
     expect(item.locator(".badge")).to_have_text("1")
     # read elsewhere while this page's stream heard nothing: back on the screen, it asks the bot
@@ -464,8 +456,8 @@ def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(
     wait_for(lambda: "Reconnecting on your own network..." in page.evaluate("__line"))
     expect(page.locator("#live.on")).to_be_attached(timeout=10000)
     expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
-    assert "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live")
-    assert not [t for t in page.evaluate("__line") if t.startswith("Not connected")]
+    wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
+    wait_for(lambda: not [t for t in page.evaluate("__line") if t.startswith("Not connected")])
 
     page.evaluate("setLive.grace = 300")
     stub.drop_streams(refuse=2)
@@ -479,7 +471,7 @@ def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(
     page.evaluate(FAKE_HIDDEN)
     page.evaluate("closeWhenHidden.ms = 50; __hide(true)")
     page.wait_for_timeout(300)
-    assert page.evaluate("Boolean(S.es && !S.es.asleep)")
+    wait_for(lambda: page.evaluate("Boolean(S.es && !S.es.asleep)"))
     page.evaluate("__hide(false)")
     expect(page.locator("#live.on")).to_be_attached()
     assert not [e for e in errors if "EventSource" not in e and "503" not in e], errors
@@ -496,10 +488,10 @@ def test_a_send_the_host_refuses_goes_again_with_the_same_nonce(app):
     page.fill("#text", "Hold this thought")
     page.press("#text", "Enter")
     expect(page.locator("#composer-note")).to_have_text("Tacitus is not answering (a restart?). Trying again.")
-    assert page.input_value("#text") == "Hold this thought"
+    wait_for(lambda: page.input_value("#text"), equals="Hold this thought")
     wait_for(lambda: stub.posts, timeout=15)
-    assert len(stub.refused_posts) == 2 and len(stub.posts) == 1
-    assert stub.post_nonces[0] and stub.post_nonces[0] == stub.refused_posts[0].get("nonce")
+    wait_for(lambda: len(stub.refused_posts) == 2 and len(stub.posts) == 1)
+    wait_for(lambda: stub.post_nonces[0] and stub.post_nonces[0] == stub.refused_posts[0].get("nonce"))
     expect(page.locator("#messages .msg.own:has-text('Hold this thought')")).to_be_visible()
     # The page clears the composer when the host's answer lands, a moment
     # after the stub has counted the post.

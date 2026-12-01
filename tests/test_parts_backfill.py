@@ -176,7 +176,7 @@ def test_verify_finds_a_part_out_of_its_item(world):
                  touch=False, conn=world)
     world.commit()
     v = item_tree.verify(conn=world)
-    assert not v["ok"] and v["checks"] == {"census_parts": 1, "part_not_attached": 1}
+    assert not v["ok"] and v["checks"] == {"census_parts": 1, "part_not_attached": 1, "part_without_item": 1}
     assert "deadline-lp1" not in json.dumps(v)
 
 
@@ -317,6 +317,132 @@ def test_the_command_line_is_the_owners_and_a_run_names_cases_only(world, monkey
     assert got["attached"] == {"code:backfill": 6} and got["items"] == {"made": 2, "promoted": 2}
     rc, out, _err = _cli(monkeypatch, capsys, "unbackfill")
     assert rc == 0 and "dual-write is off" in out
+
+
+# ── 6. verify reads what it checks ─────────────────────────────────────
+
+def _stored_cases(c) -> int:
+    return c.execute("SELECT COUNT(*) FROM cases").fetchone()[0]
+
+
+def test_verify_reads_the_cases_on_the_connection_the_command_line_opens(world, monkeypatch, capsys):
+    """The command line opens the ledger with plain tuple rows; the stores
+    index rows by name, and verify once read no case at all and passed."""
+    item_tree.backfill(conn=world)
+    world.commit()
+    raw = ledger.guarded_connect(ledger.DB_PATH, read_only=True)      # as verify, plan and metrics open it
+    try:
+        assert raw.row_factory is None
+        with pytest.raises(TypeError):
+            cases.cases(raw, open_only=False)                        # the read that failed unseen
+        import case_surface
+        errs: list = []
+        got = case_surface.load_cases(raw, open_only=False, errors=errs)
+        assert errs == [] and len(got) == _stored_cases(world) and raw.row_factory is None
+    finally:
+        raw.close()
+    capsys.readouterr()
+    v = item_tree.verify()
+    err = capsys.readouterr().err
+    assert v["ok"] and v["unread"] == [], v
+    assert v["census"]["cases_read"] == _stored_cases(world) == 4
+    assert "could not be read" not in err
+    # the census, the dry run and the metrics read the same store the same way
+    assert item_tree.plan()["unread"] == [] and item_tree.plan()["cases"] == item_tree.plan(conn=world)["cases"]
+    assert item_tree.backfill(dry_run=True)["ops"] == item_tree.backfill(dry_run=True, conn=world)["ops"] == {}
+    assert item_tree.metrics(3650)["attached"] == {"code:backfill": 6}
+    assert "could not be read" not in capsys.readouterr().err
+    monkeypatch.setattr(item_tree._ot, "is_owner_process", lambda: True)
+    rc, out, _err = _cli(monkeypatch, capsys, "verify")
+    assert rc == 0 and out.startswith("Verify: all checks pass") and "cases_read 4" in out
+
+
+def test_verify_fails_when_the_cases_cannot_be_read(world, monkeypatch, capsys):
+    item_tree.backfill(conn=world)
+    world.commit()
+
+    def locked(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(cases, "cases", locked)
+    v = item_tree.verify()
+    assert not v["ok"] and v["checks"] == {"census_items": 1}     # the census read no case either
+    assert "the letter cases could not be read: database is locked" in v["unread"]
+    assert "the work cases could not be read: database is locked" in v["unread"]
+    assert item_tree.plan()["unread"]
+    monkeypatch.setattr(item_tree._ot, "is_owner_process", lambda: True)
+    rc, out, _err = _cli(monkeypatch, capsys, "verify")
+    assert rc == 1
+    assert out.splitlines()[:2] == ["Verify: failed, it could not read everything it checks",
+                                    "  the letter cases could not be read: database is locked"]
+    rc, out, _err = _cli(monkeypatch, capsys, "plan")
+    assert rc == 1 and "Not counted: the work cases could not be read" in out
+
+
+def test_verify_fails_when_a_step_cannot_read_its_table(world, monkeypatch):
+    item_tree.backfill(conn=world)
+    world.commit()
+
+    def gone(*a, **k):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(item_tree._led, "get_recently_closed", gone)
+    v = item_tree.verify(conn=world)
+    assert not v["ok"] and v["unread"] == ["the closed rows could not be read: disk I/O error"]
+    monkeypatch.undo()
+    real = item_tree._case_ids
+    monkeypatch.setattr(item_tree, "_case_ids", lambda c: gone() if c is world else real(c))
+    v = item_tree.verify(conn=world)
+    assert not v["ok"] and "the work cases' rows could not be read: disk I/O error" in v["unread"]
+
+
+def _unguarded(c) -> None:
+    """The shape's guards dropped, as on a store written before them or by
+    hand, so a fault can be planted."""
+    for name in ledger.PART_TRIGGERS:
+        c.execute(f"DROP TRIGGER IF EXISTS {name}")
+
+
+def _plant(c, sql: str, *args) -> dict:
+    item_tree.backfill(conn=c)
+    c.commit()
+    assert item_tree.verify(conn=c)["ok"]
+    _unguarded(c)
+    c.execute(sql, args)
+    c.commit()
+    return item_tree.structure(c)
+
+
+def test_the_shape_finds_a_part_under_no_item(world):
+    bad = _plant(world, "UPDATE ledger SET parent_id = NULL WHERE id = 'deadline-lp1'")
+    assert dict(bad) == {"part_without_item": {"deadline-lp1"}}
+
+
+def test_the_shape_finds_a_cases_parts_under_two_items(world):
+    letter = case_ids(world)["letter"]["id"]
+    bad = _plant(world, "UPDATE ledger SET parent_id = 'task-rv1' WHERE id = 'deadline-lp1'")
+    assert dict(bad) == {"parts_under_two_items": {letter}}
+    assert "parts_under_two_items" in item_tree.verify(conn=world)["checks"]
+
+
+def test_the_shape_finds_a_parts_item_that_is_no_item(world):
+    bad = _plant(world, "UPDATE ledger SET type = 'task' WHERE id = 'response-lr1'")
+    under = {r[0] for r in world.execute("SELECT id FROM ledger WHERE parent_id = 'response-lr1'")}
+    assert len(under) == 3
+    assert dict(bad) == {"part_item_not_an_item": under, "parent_not_item": under}
+
+
+def test_the_shape_finds_an_item_under_an_item(world):
+    bad = _plant(world, "UPDATE ledger SET parent_id = 'task-rv1' WHERE id = 'response-lr1'")
+    under = {r[0] for r in world.execute("SELECT id FROM ledger WHERE parent_id = 'response-lr1'")}
+    assert dict(bad) == {"part_item_under_an_item": under}
+
+
+def test_the_shape_finds_a_row_under_a_missing_or_plain_row(world):
+    bad = _plant(world, "UPDATE ledger SET parent_id = 'response-gone' WHERE id = 'response-s1'")
+    assert dict(bad) == {"parent_not_item": {"response-s1"}}
+    world.execute("UPDATE ledger SET parent_id = 'sched-s1' WHERE id = 'response-s1'")
+    world.commit()
+    assert dict(item_tree.structure(world)) == {"parent_not_item": {"response-s1"}}
+    assert item_tree.verify(conn=world)["checks"]["parent_not_item"] == 1
 
 
 if __name__ == "__main__":

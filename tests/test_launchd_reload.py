@@ -13,6 +13,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 REPO = Path(__file__).resolve().parent.parent
 RELOAD = REPO / "deploy" / "macos" / "launchd-reload.sh"
@@ -46,7 +49,7 @@ exit 1
 
 
 def _run(bindir: Path, plist: Path, *args: str):
-    env = {**os.environ, "PATH": f"{bindir}:/usr/bin:/bin"}
+    env = {**os.environ, "PATH": host_tools.stub_path(bindir, base="/usr/bin:/bin")}
     return subprocess.run(["bash", str(RELOAD), "org.example.job", str(plist), *args],
                           capture_output=True, text=True, env=env)
 
@@ -87,7 +90,7 @@ def test_the_old_sequence_fails_on_the_same_fake(tmp_path):
     """bootout then an immediate bootstrap, as the installer did: EIO."""
     bindir = tmp_path / "bin"; bindir.mkdir()
     _fake_launchctl(bindir, gone_after=3)
-    env = {**os.environ, "PATH": f"{bindir}:/usr/bin:/bin"}
+    env = {**os.environ, "PATH": host_tools.stub_path(bindir, base="/usr/bin:/bin")}
     r = subprocess.run(["bash", "-c", 'launchctl bootout system/x 2>/dev/null; launchctl bootstrap system p'],
                        capture_output=True, text=True, env=env)
     assert r.returncode == 5 and EIO in r.stderr

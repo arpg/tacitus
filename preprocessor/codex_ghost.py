@@ -67,19 +67,9 @@ import codex_cli  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
-def _account_home(user: str) -> str:
-    """The account's home from the user database (/Users/<user> on macOS),
-    /home/<user> when the account is unknown here."""
-    import pwd
-    try:
-        return pwd.getpwnam(user).pw_dir
-    except KeyError:
-        return f"/home/{user}"
-
-
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
-RESIDENT = os.environ.get("EA_RESIDENT_USER", "ea-bot")
-BOT_HOME = Path(os.environ.get("EA_BOT_HOME") or _account_home(RESIDENT))
+RESIDENT = owner_trust.resident_user()
+BOT_HOME = owner_trust.resident_home()
 BOT_TREE = Path(os.environ.get("EA_BOT_SCRIPT_DIR", str(BOT_HOME / "ea-system")))
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 
@@ -121,6 +111,8 @@ PASS = {
 READ_PREFIXES = ("get-", "list-", "search", "calendar-view", "resolve-", "scan-", "download-",
                  "preflight-", "read-", "check-")
 GHOST_READ_VERBS = {
+    # graph_actions.py events-with: a read of the calendars by person.
+    "graph_actions": {"events-with"},
     # scheduling_engine.py: these read the calendars and print options or
     # issues; only log-decision writes (the decisions file).
     "scheduling_engine": {"propose-meeting", "validate-draft", "check-attendees", "reschedule-brief",

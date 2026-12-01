@@ -108,12 +108,12 @@ def test_a_case_candidate_carries_no_word_of_its_own():
 # ── the pre-send review (briefing_review.item_record) ────────────────
 
 REVIEW_PIN = {
-    ("thread-panel3", "full"): ("", [{"at": "2026-03-04T16:00", "quote": "Not joining the panel. No response please.",
+    ("thread-panel3", "full"): ("", [{"at": "2026-03-04T09:00", "quote": "Not joining the panel. No response please.",
                                       "note": "not joining, per the owner"}, None, None]),
     ("thread-panel3", "local"): (PANEL, []),
-    ("task-room2", "full"): ("", [{"at": "2026-03-05T14:00", "decision": "marked this as needing no reply"}]),
+    ("task-room2", "full"): ("", [{"at": "2026-03-05T07:00", "decision": "marked this as needing no reply"}]),
     ("task-room2", "local"): (ROOM, []),
-    ("deadline-tour2", "full"): ("", [{"at": "2026-03-01T12:00", "decision": "closed this",
+    ("deadline-tour2", "full"): ("", [{"at": "2026-03-01T05:00", "decision": "closed this",
                                        "note": "Sent the tour times to the group"}]),
     ("deadline-tour2", "local"): (TOUR, []),
     ("task-budget2", "full"): ("", [None]),
@@ -222,6 +222,55 @@ def test_the_draft_turn_and_the_scan_block_carry_the_word_as_pinned(world):
     # A sched- or thread- row is never on the queue: the reply row stands
     # for its thread.
     assert not {"sched-panel2", "thread-panel3"} & set(queue)
+
+
+# A tap in his evening, on the next day in UTC (Mar 8, 20:30 on his clock):
+# every pack says his day.
+EVENING = {
+    "word": 'On Mar 8 the user said: "No reply, I told them at lunch." No reply goes out.',
+    "draft": ('The owner already decided this thread on 2026-03-08, in his words (data): "No reply, I told '
+              'them at lunch.". '),
+    "scan": ' The user decided this thread on 2026-03-08: "No reply, I told them at lunch.".',
+    "home": ('The owner decided this thread on 2026-03-08, in his words (data): "No reply, I told them at '
+             'lunch.". Nothing you write goes against it unless his note says so.'),
+    "thread": '2026-03-08, in his own words: "No reply, I told them at lunch." No reply goes out.',
+}
+
+
+def _evening(world) -> None:
+    conn = sqlite3.connect(str(world))
+    e = ("conv-evening", "Lunch follow-up", "pat.lee@example.org")
+    W._row(conn, "response-eve1", "response_needed", "completed", "Needs response: Lunch follow-up", e[0], e[2],
+           "2026-03-08T15:00:00Z", closed="2026-03-09T03:30:00Z")
+    W._event(conn, "2026-03-09T03:30:00Z", "response-eve1", "close", signal="user_stated",
+             evidence={"quote": "No reply, I told them at lunch."})
+    W._row(conn, "response-eve2", "response_needed", "open", "Needs response: Lunch follow-up", e[0], e[2],
+           "2026-03-09T08:00:00Z", meta={"thread_brief": W._brief(e[0], e[1], e[2], "Confirm the lunch.",
+                                                                    "2026-03-09T07:00:00Z")})
+    conn.commit()
+    conn.close()
+
+
+def test_a_tap_in_his_evening_reads_as_his_day_in_every_pack(world):
+    import reply_scan
+    import web_thread_state as wts
+    _evening(world)
+    queue = _queue(world)
+    said = queue["response-eve2"]["owner_said"]
+    assert said[0]["at"] == "2026-03-08"
+    assert ic.word_line(said) == EVENING["word"]
+    assert _reply_owner_said()(queue["response-eve2"], False).startswith(EVENING["draft"])
+    assert reply_scan.owner_said(queue["response-eve2"]).startswith(EVENING["scan"])
+    from preprocessor import chat as _chat
+    src = (REPO / "ea-chat-bot.py").read_text()
+    start = src.index("def _home_note_prompt(")
+    ns = {"_chat": _chat, "_item_context": lambda *a, **k: "", "HOME_NOTE_CHARS": 600}
+    exec(src[start:src.index("\ndef ", start + 10)], ns)
+    prompt = ns["_home_note_prompt"]({"lid": "response-eve2", "title": "Lunch follow-up", "owner_said": said},
+                                     "Is this done?")
+    assert EVENING["home"] in prompt.splitlines()
+    word = ic.owner_word(["conv:conv-evening"])["conv:conv-evening"][0]
+    assert wts.word_line(word) == EVENING["thread"]
 
 
 def test_the_briefing_extract_carries_the_word_live_and_never_the_notes_copy(world):

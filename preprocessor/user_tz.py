@@ -88,6 +88,39 @@ def zone(ea_dir: Path | None = None) -> ZoneInfo:
     return ZoneInfo(name(ea_dir))
 
 
+def _stamp(value):
+    """An aware time for a stamp, or None for a date alone or no time; a
+    stamp with no offset is UTC, as the ledger and its events write them."""
+    from datetime import datetime, timezone
+    text = str(value or "").strip().replace(" ", "T", 1)
+    if len(text) <= 10 or "T" not in text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def local_day(value, ea_dir: Path | None = None) -> str:
+    """The user's local date (YYYY-MM-DD) of a stamp: a tap at 18:35 on the
+    user's clock is that day, whatever the UTC date. A date alone is its own
+    day; for a value that is no time, its first ten characters."""
+    dt = _stamp(value)
+    if dt is None:
+        return str(value or "").strip()[:10]
+    return dt.astimezone(zone(ea_dir)).date().isoformat()
+
+
+def local_minute(value, ea_dir: Path | None = None) -> str:
+    """The stamp on the user's clock to the minute (YYYY-MM-DDTHH:MM); for
+    a value that is no time, its first sixteen characters."""
+    dt = _stamp(value)
+    if dt is None:
+        return str(value or "").strip()[:16]
+    return dt.astimezone(zone(ea_dir)).strftime("%Y-%m-%dT%H:%M")
+
+
 if __name__ == "__main__":
     print(name())
     sys.exit(0)

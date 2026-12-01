@@ -37,7 +37,7 @@ from webui_browser import (  # noqa: E402,F401
 # -- the files -------------------------------------------------------------
 
 FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js",
-         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg"]
+         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg", "sky.svg", "sky.css"]
 
 
 TEXT_FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js"]
@@ -66,9 +66,10 @@ def test_every_file_is_there():
 def test_the_page_loads_its_files_by_relative_path():
     tags = refs()
     scripts = [a.get("src") for t, a in tags if t == "script"]
-    links = {a.get("rel"): a.get("href") for t, a in tags if t == "link"}
+    links = {a.get("rel"): a.get("href") for t, a in tags if t == "link" and a.get("rel") != "stylesheet"}
     assert scripts == ["bundle.js", "qr.js", "app.js"]
-    assert links["stylesheet"] == "app.css"
+    # the app's own, then the sky tile's sprite palette (docs/webchat.md, The sky)
+    assert [a.get("href") for t, a in tags if t == "link" and a.get("rel") == "stylesheet"] == ["app.css", "sky.css"]
     assert links["manifest"] == "manifest.webmanifest"
     assert links["icon"] == "favicon.svg"
     assert links["apple-touch-icon"] == "icon-180.png"
@@ -607,16 +608,19 @@ def test_every_string_the_person_sees_is_plain():
 
 def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     js = read("app.js")
-    # Web Storage holds six things, none a key: when this browser hid the
+    # Web Storage holds seven things, none a key: when this browser hid the
     # install line, the connection notes it reports to the bot, the
     # thread filter chosen (a read at start and a write per choice), that
     # the welcome was closed once (a read after the channels load, a write
     # when it closes), the menu's width (a read at start, a write per
-    # change, a removal when it goes back to its own), and the drafts, the
-    # owner's words and their files' names per place (each read at start, a
-    # write per change, a removal when one empties or falls past the newest
-    # DRAFTS_KEPT, which reads them all).
-    assert "sessionStorage" not in js and js.count("localStorage") == 18
+    # change, a removal when it goes back to its own), the evening Home
+    # shows whole on this device (a read at each look, a write when the
+    # owner turns it), and the drafts, the owner's words and their files'
+    # names per place (each read at start, a write per change, a removal
+    # when one empties or falls past the newest DRAFTS_KEPT, which reads
+    # them all).
+    assert "sessionStorage" not in js and js.count("localStorage") == 20
+    assert all(f"localStorage.{verb}(FULL_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(DRAFT_KEY" in js for verb in ("setItem", "removeItem"))
     assert "const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_KEY));" in js
     assert "JSON.parse(localStorage.getItem(k)) || {}" in js and "localStorage.removeItem(k)" in js
@@ -733,7 +737,7 @@ def test_the_relay_transport_takes_only_its_own_answers():
     the relay can forge after the bot ran it."""
     js = read("app.js")
     transport = js[js.index("function relayTransport"):js.index("async function pickTransport")]
-    assert "openFrame(s, await post('c', await sealFrame(s, 'req', id, plain)), 'res', id)" in transport
+    assert "openFrame(s, await post('c', await sealFrame(s, 'req', id, plain), keep), 'res', id)" in transport
     assert "openFrame(s, fr, 'sse', opener.id)" in transport
     assert "frame.k !== kind || frame.id !== id" in js
     assert "if (attempt || method !== 'GET') throw new RelayError('unsure');" in transport

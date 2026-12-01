@@ -456,6 +456,9 @@ LIGHT_DETAILS_REFUSED = "Details show only in Tacitus on your own network."
 # briefing lane handed over), the key of its tick's mark, and how often the
 # tick runs.
 HOME_KEY_PREFIX = "home:"
+# A file whose id starts so (a commute file for the Claude app) is served
+# only to a request that may act on a card (WebHandler._file).
+OWNER_FILE_PREFIX = "owner-"
 HOME_TICK_KEY = "home_tick"
 HOME_TICK_S = 60.0
 # The longest ref of a Home item (`request:<id>`, `reply:<ledger id>`,
@@ -2489,6 +2492,22 @@ class WebStore:
         finally:
             if tmp.exists():
                 tmp.unlink()
+
+    def remove_file(self, fid: str) -> bool:
+        """Take a file out: its record and its bytes; True when there was
+        one. Only code that made the file calls it (a commute file the
+        owner never sent, commute.sweep)."""
+        with self._lock:
+            row = self.file(fid)
+            if row is None:
+                return False
+            with self._conn:
+                self._conn.execute("DELETE FROM files WHERE id=?", (fid,))
+            try:
+                Path(row["path"]).unlink()
+            except FileNotFoundError:
+                pass
+        return True
 
     # read marks (docs/webchat.md, Unread)
 
@@ -4953,21 +4972,30 @@ class WebFrontend(ChatFrontend):
         return main, opener["thread_key"]
 
     def web_message(self, channel: str, text: str, thread_key: str | None,
-                    nonce: str | None = None) -> tuple[dict, Callable[[], None] | None]:
+                    nonce: str | None = None, *, typed: str | None = None,
+                    tap: bool = False) -> tuple[dict, Callable[[], None] | None]:
         """Store the owner's message and build its dispatch: (the stored
         message, a call to run once the reply is sent). A `nonce` the
         browser sent before answers the same row and dispatches nothing: a
         retry after a lost answer posts once. A hand-in the composite did
         not take (the bot is restarting) is a 503, so the browser tries
-        again, never a silent "ok"."""
+        again, never a silent "ok". `tap`: a canned text a tap sent (the
+        app's mark), so none of it is his typed words; `typed`: the words
+        he typed within `text` when a caller wraps them in its own (the
+        core's owner_words reads both from `raw`)."""
         seen = self._nonce_seen(nonce)
         if seen is not None:
             return seen, None
         channel, key = self._reroute(channel, thread_key)
         ch, key = self._target(channel, key)
+        raw: dict = {"source": "web"}
+        if tap:
+            raw["tap"] = True
+        if typed is not None:
+            raw["typed"] = str(typed)
         msg = InboundMessage(channel=channel, msg_id="", text=text, user_id=self.owner_id,
                              posted_at=time.time(), thread_key=key, is_reply=bool(key),
-                             is_dm=ch["kind"] == "dm", raw={"source": "web"})
+                             is_dm=ch["kind"] == "dm", raw=raw)
         if self.inbound is not None:
             ref = self._hand_in(msg)
             if ref is None:
@@ -5640,7 +5668,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 nonce = body.get("nonce")
                 if nonce is not None and (not isinstance(nonce, str) or len(nonce) > NONCE_MAX_CHARS):
                     raise _HttpError(400, "nonce is a short string")
-                row, after = fe.web_message(segs[1], text, self._key(body.get("thread_key")), nonce)
+                # The app marks a canned text a tap sends (`tap`): the mark
+                # only takes the typed-words proof away, never gives it.
+                row, after = fe.web_message(segs[1], text, self._key(body.get("thread_key")), nonce,
+                                            tap=body.get("tap") is True)
                 self._json(200, row)
                 return after
             if n == 3 and segs[0] == "channels" and segs[2] == "files":
@@ -5799,7 +5830,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _home(self, method: str, rest: list[str], query: dict) -> Callable[[], None] | None:
         """`/api/home`: Home as the app draws it (docs/webchat.md, Home), for
         the device's time zone (`tz`, an IANA name; another is ignored);
-        `checkin=1` says the owner opened it. Read like Action requests, by
+        `checkin=1` says the owner opened it; `full` names the evening this
+        device asked to see whole (Home, After work). Read like Action requests, by
         any device that reads. `POST /api/home/vote` is the owner's thumbs on
         the greeting, a chat action like a reaction.
 
@@ -5809,14 +5841,31 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         /api/home/act` (a choice) and `POST /api/home/undo` follow the rule
         of Action requests' buttons: never from a device paired on the
         relay's origin below "all". A choice sends no mail and creates no
-        event; it carries no confirmation token."""
+        event; it carries no confirmation token.
+
+        `POST /api/home/here` is the sky tile's "Where am I?" on a trip
+        (docs/webchat.md, The sky): the device's latitude, longitude and time
+        zone, which the owner's own Tacitus keeps for this trip. A chat
+        action like the vote, so a phone away from home can send it.
+
+        The commute (docs/webchat.md, The commute): Home's `commute` is its
+        card, as `GET /api/home/commute` answers it; a request that may not
+        open its file (_file) gets neither. `POST /api/home/commute` with
+        {"act": "prepare" | "start" | "not_today", "batch": n} prepares
+        today's batch n as its file in the web store for the Send to Claude
+        share when none was ready (the answer carries the file's id, name,
+        type and size), marks it started, or hides the card for the day;
+        under the rule of a choice."""
         home = self.fe.home
         if home is None:
             raise _HttpError(404, "no Home")
         if method == "GET" and not rest:
             tz = (query.get("tz") or [""])[0][:64]
             checkin = (query.get("checkin") or [""])[0] == "1"
-            self._json(200, home.payload(tz, checkin))
+            got = home.payload(tz, checkin, (query.get("full") or [""])[0][:20])
+            if got.get("commute") and not self._relay_cards_allowed():
+                got = {**got, "commute": None}  # its file opens only where a choice may be made (_file)
+            self._json(200, got)
             return None
         if method == "GET" and rest == ["item"]:
             ref = (query.get("ref") or [""])[0]
@@ -5870,6 +5919,37 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return None
             self._json(200, got)
             return None
+        if method == "POST" and rest == ["here"] and getattr(home, "here", None) is not None:
+            body = self._read_json()
+            lat, lon, tz = body.get("lat"), body.get("lon"), body.get("tz", "")
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)) \
+                    or not isinstance(tz, str) or len(tz) > 64:
+                raise _HttpError(400, "lat and lon are numbers, tz the name of a time zone")
+            try:
+                self._json(200, home.here(lat, lon, tz))
+            except ValueError as e:
+                raise _HttpError(400, str(e)[:300]) from None
+            return None
+        if rest == ["commute"] and callable(getattr(home, "commute", None)):
+            if method == "GET":
+                off = {"show": False, "lines": []}
+                self._json(200, home.commute_card() if self._relay_cards_allowed() else off)
+                return None
+            if method == "POST":
+                self._refuse_relay_deny("act on a card")
+                body = self._read_json()
+                act, n = body.get("act"), body.get("batch", 0)
+                if act not in ("prepare", "start", "not_today"):
+                    raise _HttpError(400, "act is prepare, start or not_today")
+                if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 9:
+                    raise _HttpError(400, "batch is the number of today's choice")
+                try:
+                    out = home.commute(act, n)
+                except Exception:
+                    log.exception("web chat: the commute's act failed")
+                    out = {"ok": False, "said": HOME_ACT_FAILED}
+                self._json(200, out)
+                return None
         if method == "POST" and rest == ["vote"]:
             body = self._read_json()
             vote, text = body.get("vote"), body.get("text")
@@ -6512,6 +6592,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                       ("Content-Security-Policy", FILE_CSP)))
 
     def _file(self, fid: str) -> None:
+        """`GET /api/files/{id}`. A file whose id starts with
+        OWNER_FILE_PREFIX (a commute file, which may hold kept mail) goes
+        only where a choice on Home may be made: never to a device paired
+        on the relay's origin or the hosted copy below "all", whose code
+        the bot does not serve (its id is random too)."""
+        if fid.startswith(OWNER_FILE_PREFIX) and not self._relay_cards_allowed():
+            raise _HttpError(403, "this file opens only on your own devices")
         row = self.fe.store.file(fid)
         if not row or not row.get("path"):
             raise _HttpError(404, "no such file")

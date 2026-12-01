@@ -103,13 +103,13 @@ def test_the_proposed_day_is_one_tap_and_another_day_comes_from_the_date_field(a
     field.fill(later.isoformat())
     expect(use).to_have_text(f"Use {words(later)}")  # the day in words before it goes
     if size == "phone":
-        assert page.evaluate(SMALL_TARGETS) == []
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
         page.set_viewport_size({"width": 382, "height": 760})  # the narrowest phone in use, folded
         settled(page)
-        assert page.evaluate(SIDEWAYS) == [0, 0]
-        assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
-        box, edge = use.bounding_box(), card.bounding_box()
-        assert box["x"] + box["width"] <= edge["x"] + edge["width"], (box, edge)
+        wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+        wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
+        wait_for(lambda: (box := use.bounding_box()) and (edge := card.bounding_box())
+                 and box["x"] + box["width"] <= edge["x"] + edge["width"])
     use.click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks == [{"channel": m["channel"], "id": m["id"], "action_id": "letter_yes_date", "value": CASE,
@@ -146,14 +146,14 @@ def test_a_day_out_of_range_never_goes_and_the_bots_refusal_shows_in_its_own_wor
         expect(hint).to_have_text(f"Pick a day from {words(FIRST)} to {words(LAST)}.")
         field.press("Enter")
     settled(page)
-    assert stub.clicks == [] and stub.refused_clicks == []  # nothing went
+    wait_for(lambda: stub.clicks == [] and stub.refused_clicks == [])  # nothing went
     # A day in range the bot refuses (the place closed meanwhile): its words in the card, which stays open where it was.
     stub.click_refusals["letter_yes_date"] = "That place is already closed."
     field.fill(FIRST.isoformat())
     expect(hint).to_have_text("")
     field.press("Enter")
     expect(card.locator(".card-note")).to_have_text("That place is already closed.")
-    assert [r[0] for r in stub.refused_clicks] == ["letter_yes_date"] and stub.clicks == []
+    wait_for(lambda: [r[0] for r in stub.refused_clicks] == ["letter_yes_date"] and stub.clicks == [])
     expect(block).to_have_class(re.compile(r"\bopen\b"))
     expect(field).to_have_value(FIRST.isoformat())  # the day is kept
     expect(use).to_be_enabled()
@@ -161,7 +161,7 @@ def test_a_day_out_of_range_never_goes_and_the_bots_refusal_shows_in_its_own_wor
     expect(page.locator("#thread-list .reqs:not(.done) > .req")).to_have_count(1)  # no new request
     # The bot's own check holds a day the page did not check (the stub's, as the bot's web_action does).
     said = page.evaluate("""([ch, id]) => call('POST', `/cards/${enc(ch)}/${enc(id)}/actions`,
-        { action_id: 'letter_yes_date', text: 'next Friday' }).catch((e) => e.message)""", [m["channel"], m["id"]])
+        { action_id: 'letter_yes_date', text: 'next Friday' }).catch((e) => e.message)""", [m["channel"], m["id"]])  # settled: the call's own answer
     last = f"{LAST:%a %b} {LAST.day}" + (f", {LAST.year}" if LAST.year != FIRST.year else "")
     assert said == f"Pick a day from {FIRST:%a %b} {FIRST.day} to {last}."
     assert [e for e in errors if "status of 400" not in e] == [], errors  # the browser's own line for each refusal
