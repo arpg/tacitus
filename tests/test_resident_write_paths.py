@@ -101,10 +101,12 @@ def test_behaviour_stores_not_covered():
 
 
 def test_cli_prints_the_same_rules():
+    # A made-up home: the command line of a process a test starts names no live tree.
+    home, ea = "/home/resident-example", "/home/resident-example/.ea"
     r = subprocess.run([sys.executable, str(REPO / "preprocessor" / "resident_write_paths.py"),
-                        "--home", HOME, "--ea-dir", EA], capture_output=True, text=True)
+                        "--home", home, "--ea-dir", ea], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == RW.grants_csv(HOME, EA)
+    assert r.stdout.strip() == RW.grants_csv(home, ea)
 
 
 def _grant_tokens(text: str) -> set[str]:

@@ -14,8 +14,9 @@ import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import draft_ab as ab  # noqa: E402
 
+# The file the prompt names is in the resident's home as this process resolves it.
 PROMPT = ("Recipient: morgan.vasquez41@example.edu. Thread: Pat asks whether the slides are ready. "
-          "Reply: yes, attached tonight. Details in /home/ea-bot/.ea/state/ctx-1.txt")
+          f"Reply: yes, attached tonight. Details in {ab.EA_BOT_HOME}/.ea/state/ctx-1.txt")
 CLAUDE_HTML = ("<html><body><p>Hi Pat,</p><p>Yes, I will send the slides tonight.</p>"
                "<p>Kit</p><hr><div id=\"divRplyFwdMsg\">From: Pat<br>Are the slides ready?</div>"
                "</body></html>")

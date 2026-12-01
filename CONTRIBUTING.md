@@ -141,7 +141,16 @@ time (half the CPUs the load leaves free, at most four, or
 `WALL_BROWSER_JOBS`) and, beside them, every other file several at a time
 (the CPUs less the browser lane's, at most eight, or `WALL_JOBS`; `WALL_JOBS=1` runs them one
 at a time). Each file gets a temporary directory of its own, removed when
-it passes. A file that shares what a directory cannot separate, such as a
+it passes, with its own EA tree, owner-private dir and resident home in
+it. No test may touch the owner's live data: the wall fails a file that
+opens, lists or writes a path in the real `~/.ea`, the real
+`~/.ea-private` or the resident's home (an audit hook in every Python
+process the file starts, `tests/live_paths/`), and names the path and the
+function that opened it. Code takes those paths from `EA_DIR`,
+`owner_trust.private_dir()` and `owner_trust.resident_home()`, never
+written in. The one exception is the owner-term check in
+`tests/test_no_owner_data.py` (`LIVE_EXCEPTION` in `tests/run_wall.py`).
+`WALL_LIVE_CHECK=off` runs the wall without the check. A file that shares what a directory cannot separate, such as a
 fixed port, goes in `SERIAL` in `tests/run_wall.py` with its reason and
 runs alone after the rest. Each file's
 line gives its time. A failing file's line is followed by the ids of its

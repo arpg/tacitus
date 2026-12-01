@@ -39,6 +39,12 @@ os.environ["TMPDIR"] = _tf.tempdir
 if not os.environ.get("EA_PRIVATE_DIR"):
     import tempfile as _tempfile
     os.environ["EA_PRIVATE_DIR"] = _tempfile.mkdtemp(prefix="ea-private-test-")
+# The resident's home (owner_trust.resident_home) defaults to the ea-bot
+# account's, which no test may touch: any test run that names none gets a
+# throwaway one, as tests/run_wall.py gives each file.
+if not os.environ.get("EA_BOT_HOME"):
+    import tempfile as _tempfile
+    os.environ["EA_BOT_HOME"] = _tempfile.mkdtemp(prefix="ea-bot-home-test-")
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
@@ -212,12 +218,18 @@ def walks_stop_at_tmp_path(tmp_path, monkeypatch):
     return base
 
 
+def _no_app_server(timeout: int = 30, runner=None) -> dict:
+    return runner() if runner is not None else {"error": "no codex app-server in tests"}
+
+
 @pytest.fixture(autouse=True)
 def _no_resident_codex_dirs(monkeypatch):
     """codex_ghost.ensure_codex_tmp and ensure_lane_cwd make folders in the
-    resident's real state through sudo, and no test may. Every test gets
-    stand-ins that make nothing and name the same folders; a test of the
-    real ones keeps references taken when its file is imported."""
+    resident's real state through sudo, and read_limits starts `codex
+    app-server` as the resident; no test may. Every test gets stand-ins
+    that make nothing and name the same folders, and a quota read that
+    answers only through a runner the test passes; a test of the real ones
+    keeps references taken when its file is imported."""
     for name in ("codex_ghost", "preprocessor.codex_ghost"):
         mod = _sys.modules.get(name)
         if mod is None:
@@ -225,6 +237,8 @@ def _no_resident_codex_dirs(monkeypatch):
         for fn, const in (("ensure_codex_tmp", "CODEX_TMP"), ("ensure_lane_cwd", "LANE_CWD")):
             if hasattr(mod, fn):
                 monkeypatch.setattr(mod, fn, lambda runner=None, _m=mod, _c=const: getattr(_m, _c))
+        if hasattr(mod, "read_limits"):
+            monkeypatch.setattr(mod, "read_limits", _no_app_server)
     yield
 
 

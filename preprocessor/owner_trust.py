@@ -161,6 +161,29 @@ def install_ea_dir() -> Path:
     return Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".ea"
 
 
+RESIDENT_USER = "ea-bot"
+
+
+def resident_user() -> str:
+    """The resident's account name: EA_RESIDENT_USER, else ea-bot."""
+    return os.environ.get("EA_RESIDENT_USER") or RESIDENT_USER
+
+
+def resident_home(user: str | None = None) -> Path:
+    """The resident's home, read at call time: EA_BOT_HOME (the name the
+    install scripts and the lanes give it), else the passwd home of `user`
+    (default resident_user()), else where the install makes it
+    (/home/<user>, /Users/<user> on macOS) on a host without the account.
+    Not checked or created here."""
+    if os.environ.get("EA_BOT_HOME"):
+        return Path(os.environ["EA_BOT_HOME"])
+    user = user or resident_user()
+    try:
+        return Path(pwd.getpwnam(user).pw_dir)
+    except KeyError:
+        return Path("/Users" if sys.platform == "darwin" else "/home") / user
+
+
 def hosts_ea_tree() -> bool:
     """True when the EA tree the install names lives in this euid's own
     passwd home: the process is the resident, whose `~/.ea` is the tree
