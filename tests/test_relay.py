@@ -1961,8 +1961,11 @@ def test_an_early_empty_answer_pauses_the_poll(tmp_path):
     client = _client(tmp_path, relay_url, wait=25)
     try:
         client.start()
+        # the first poll, however long a loaded machine takes to make it;
+        # then a window in which a loop with no pause would make hundreds
+        assert _until(lambda: len(relay.RequestHandlerClass.calls) >= 1, 60)
         time.sleep(2.2)
-        assert 1 <= len(relay.RequestHandlerClass.calls) <= 4
+        assert len(relay.RequestHandlerClass.calls) <= 4
     finally:
         client.stop()
         relay.shutdown()
@@ -1984,9 +1987,10 @@ def test_a_flood_from_the_relay_is_bounded(tmp_path, caplog):
     try:
         with caplog.at_level(logging.INFO, logger="test.relay.flood"):
             client.start()
-            time.sleep(2.5)
+            # two answers' worth dropped, however long a loaded machine takes
+            assert _until(lambda: client.dropped > 5000, 60)
             backlog = client._pool._work_queue.qsize()
-        assert backlog <= 64 and client.dropped > 5000
+        assert backlog <= 64
         refused = [r for r in caplog.records if "hello refused" in r.getMessage()]
         assert len(refused) == 1, [r.getMessage() for r in caplog.records]
     finally:

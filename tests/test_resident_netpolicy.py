@@ -422,14 +422,15 @@ def test_judge_needs_the_refusal_on_loopback():
 @pytest.fixture
 def loopback_services():
     """A TCP listener, a closed TCP port, a UDP resolver that answers, and a
-    UDP port nobody holds, all on 127.0.0.1."""
+    UDP port nobody reads, all on 127.0.0.1. The closed and idle ports stay
+    bound by the test (never listening, never read) until it ends: a port
+    let go before the probe is one another process could take."""
     lsn = socket.socket()
     lsn.bind(("127.0.0.1", 0))
     lsn.listen(4)
     closed = socket.socket()
     closed.bind(("127.0.0.1", 0))
     closed_port = closed.getsockname()[1]
-    closed.close()
     dns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     dns.bind(("127.0.0.1", 0))
     dns.settimeout(10)
@@ -445,11 +446,10 @@ def loopback_services():
     idle = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     idle.bind(("127.0.0.1", 0))
     idle_port = idle.getsockname()[1]
-    idle.close()
     yield {"open": lsn.getsockname()[1], "closed": closed_port,
            "dns": dns.getsockname()[1], "idle": idle_port}
-    lsn.close()
-    dns.close()
+    for sock in (lsn, closed, idle, dns):
+        sock.close()
     th.join(timeout=5)
 
 
