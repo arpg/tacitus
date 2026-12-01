@@ -34,7 +34,16 @@ named at the end: split it by area before it nears TIMEOUT.
 
   python3 tests/run_wall.py            every file
   python3 tests/run_wall.py --browser  the browser files alone
+  python3 tests/run_wall.py --no-browser  every file but the browser files
+  python3 tests/run_wall.py --shift 7d    every file with the clock 7 days on
   WALL_JOBS=1 python3 tests/run_wall.py  every other file one at a time
+
+--shift (or WALL_CLOCK_SHIFT) moves the wall clock of every Python process
+a file starts (tests/live_paths/_wall_clock.py): 7d, -1d, 36h, 600s. A
+test that passes only near the day it was written fails under it. Every
+file runs in the suite's zone (SUITE_ZONE) whatever TZ the shell sets;
+WALL_TZ=<zone> runs them in another on purpose, where a file that states
+its clocks in the suite's zone fails by design.
 """
 import os
 import re
@@ -49,6 +58,8 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 TIMEOUT = 240
+# The zone the suite states its clocks in (tests/conftest.py SUITE_TZ).
+SUITE_ZONE = "America/Denver"
 # A file past this many seconds is named at the end of the run, long before
 # it nears TIMEOUT (CONTRIBUTING.md, Tests).
 SOFT_LIMIT = 90
@@ -85,12 +96,10 @@ def _test_env() -> dict:
     """The environment for a test file: this one without git's repository
     variables (a hook exports GIT_DIR, GIT_INDEX_FILE and similar, and a
     fixture's git would otherwise act on the real repository), in the zone
-    the suite states its clocks in (conftest.SUITE_TZ) unless one is set."""
+    the suite states its clocks in (conftest.SUITE_TZ) whatever TZ the
+    shell names, or the one WALL_TZ names on purpose."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    if not env.get("TZ"):
-        sys.path.insert(0, str(TESTS))
-        import conftest
-        env["TZ"] = conftest.SUITE_TZ
+    env["TZ"] = env.get("WALL_TZ") or SUITE_ZONE
     return env
 
 
@@ -205,6 +214,8 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     if live_check_on(env):
         env.update(WALL_LIVE_ROOTS=os.pathsep.join(live_roots(env)), WALL_LIVE_ALLOW=os.pathsep.join(code_dirs()),
                    WALL_LIVE_LOG=os.path.join(tmp, "live-paths"), WALL_LIVE_REPO=str(TESTS.parent))
+    if live_check_on(env) or (env.get("WALL_CLOCK_SHIFT") or "").strip():
+        # the moved clock rides the same hook (--shift)
         paths.insert(0, str(LIVE_HOOK))
     if paths:
         env["PYTHONPATH"] = os.pathsep.join(paths)
@@ -377,6 +388,25 @@ def report(path: Path, ok: bool, label: str, out: str, took: float) -> None:
         print("\n".join(lines), flush=True)
 
 
+def shift_env(env: dict, shift: str) -> None:
+    """Set `env` to run every file `shift` on (tests/live_paths/_wall_clock.py).
+    ValueError for a shift that is none."""
+    sys.path.insert(0, str(LIVE_HOOK))
+    import _wall_clock
+    _wall_clock.parse(shift)
+    env["WALL_CLOCK_SHIFT"] = shift
+
+
+def shift_arg(argv: list) -> str:
+    """The value of --shift (`--shift 7d` or `--shift=7d`), else ""."""
+    for i, a in enumerate(argv):
+        if a.startswith("--shift="):
+            return a.split("=", 1)[1]
+        if a == "--shift" and i + 1 < len(argv):
+            return argv[i + 1]
+    return ""
+
+
 def main(argv: list | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     sys.path.insert(0, str(TESTS))
@@ -389,10 +419,18 @@ def main(argv: list | None = None) -> int:
         except OSError:
             pass
     env = _test_env()
+    shift = shift_arg(argv) or (env.get("WALL_CLOCK_SHIFT") or "").strip()
+    if shift:
+        try:
+            shift_env(env, shift)
+        except ValueError:
+            print(f"  --shift {shift!r} is not a shift: 7d, -1d, 36h, 600s", file=sys.stderr)
+            return 2
+        print(f"  every Python process's clock runs {shift} on", flush=True)
     files = sorted(p for p in TESTS.glob("test_*.py")) + \
         sorted((TESTS.parent / "botcore" / "tests").glob("test_*.py"))
-    browser = [p for p in files if p.match(BROWSER)]
-    rest = [] if "--browser" in argv else [p for p in files if p not in browser]
+    browser = [] if "--no-browser" in argv else [p for p in files if p.match(BROWSER)]
+    rest = [] if "--browser" in argv else [p for p in files if not p.match(BROWSER)]
     jobs, rest_jobs = browser_jobs(), wall_jobs()
     alone = [p for p in rest if p.name in SERIAL]
     rest = [p for p in rest if p.name not in SERIAL]

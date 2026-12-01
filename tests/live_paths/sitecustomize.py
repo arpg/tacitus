@@ -16,7 +16,10 @@ Without both variables it does nothing. A hook never raises: an error in
 it would fail the operation it saw. Last, it runs the sitecustomize this
 one hides (a distribution ships one), so a process behaves as without it.
 A process started with -I or -E, or with an environment of its own, does
-not load it; a resident child under sudo drops the variables."""
+not load it; a resident child under sudo drops the variables.
+
+With WALL_CLOCK_SHIFT set (run_wall.py --shift), it first moves the
+process's wall clock by that much (_wall_clock.py beside this file)."""
 import os
 import sys
 
@@ -138,6 +141,9 @@ def _chain() -> None:
     spec.loader.exec_module(module)
 
 
+if os.environ.get("WALL_CLOCK_SHIFT", "").strip():
+    import _wall_clock
+    _wall_clock.install_from_env()
 _install()
 try:
     _chain()

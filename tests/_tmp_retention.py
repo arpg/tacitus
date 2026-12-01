@@ -40,7 +40,11 @@ def prefixes(tests: Path = TESTS) -> set[str]:
 def prune(keep_hours: float = KEEP_HOURS, *, tmp: str | None = None,
           now: float | None = None, tests: Path = TESTS) -> int:
     """Remove this user's test sandboxes in `tmp` older than `keep_hours`.
-    Returns how many went. Never raises: a test run must not fail on it."""
+    Returns how many went. Never raises: a test run must not fail on it.
+    Under a moved clock (run_wall.py --shift) it removes nothing: an age
+    read there says nothing about a sandbox another run is using."""
+    if (os.environ.get("WALL_CLOCK_SHIFT") or "").strip():
+        return 0
     tmp = tmp or tempfile.gettempdir()
     cutoff = (now if now is not None else time.time()) - keep_hours * 3600
     names = tuple(prefixes(tests))

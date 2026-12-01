@@ -49,9 +49,6 @@ if not os.environ.get("EA_BOT_HOME"):
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
 
-# The calendar and scheduling tests state their clocks in one zone, the
-# first install's. A host or runner in another zone runs the suite in it:
-# set here for pytest, and by run_wall.py for the script-style files.
 # Constructing MSAL performs remote discovery even when every API verb is mocked.
 import msal
 from unittest.mock import MagicMock
@@ -59,10 +56,16 @@ msal.PublicClientApplication = MagicMock()
 msal.ConfidentialClientApplication = MagicMock()
 os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-session-"))
 
+# The calendar and scheduling tests state their clocks in one zone, the
+# first install's, and a sandbox with no profile takes the user's zone from
+# the system's (user_tz): every run is in it, whatever zone the host or the
+# shell names (TZ), set here for pytest and by run_wall.py for the
+# script-style files. WALL_TZ runs the suite in another zone on purpose.
 SUITE_TZ = "America/Denver"
-if not os.environ.get("TZ"):
+_SUITE_ZONE = os.environ.get("WALL_TZ") or SUITE_TZ
+if os.environ.get("TZ") != _SUITE_ZONE:
     import time as _time
-    os.environ["TZ"] = SUITE_TZ
+    os.environ["TZ"] = _SUITE_ZONE
     _time.tzset()
 
 

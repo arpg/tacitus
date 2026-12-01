@@ -160,7 +160,8 @@ def test_the_check_records_nothing_under_code_and_can_be_turned_off(tmp_path):
     recs = run_wall.live_records(str(log))
     assert [(x["event"], x["path"]) for x in recs] == [("open", str(root / "data.json"))]
     assert recs[0]["mode"] == "r"
-    off = run_wall.file_env(str(tmp_path / "off"), dict(run_wall._test_env(), WALL_LIVE_CHECK="off"))
+    unshifted = {k: v for k, v in run_wall._test_env().items() if k != "WALL_CLOCK_SHIFT"}
+    off = run_wall.file_env(str(tmp_path / "off"), dict(unshifted, WALL_LIVE_CHECK="off"))
     assert not [k for k in off if k.startswith("WALL_LIVE") and k != "WALL_LIVE_CHECK"]
     assert str(run_wall.LIVE_HOOK) not in off.get("PYTHONPATH", "")
 

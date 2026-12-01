@@ -129,6 +129,7 @@ construction and approval gates; its File Index lists every module.
 ```bash
 python3 tests/run_wall.py                 # every test file, the way CI runs them
 python3 tests/run_wall.py --browser       # the web app's browser files alone
+python3 tests/run_wall.py --no-browser --shift 40d  # every other file, every clock 40 days on
 python3 -m pytest -q tests/test_<name>.py # one file
 python3 tests/evals/run_evals.py --verbose  # prompt evals: real prompt assembly, judged against fixtures
 ./tests/smoke_test.sh                     # health of a full install
@@ -157,6 +158,20 @@ line gives its time. A failing file's line is followed by the ids of its
 failing tests and the path of its whole output (under the temp
 directory, `tacitus-wall-<uid>/`). A file over 90 seconds is named at the
 end: split it by area well before it reaches the 240-second limit.
+
+A test pins its clock: it gives the code the time it means, or builds its
+dates from the clock the code reads. A date written into a test with the
+real clock beside it passes until that date comes. `--shift 7d` (or
+`WALL_CLOCK_SHIFT`) runs every file with every Python process's wall
+clock that much later, file times included (`tests/live_paths/_wall_clock.py`);
+CI runs the wall 40 days on (`wall-shifted`). Every file runs in
+the suite's zone (`SUITE_TZ` in `tests/conftest.py`), whatever `TZ` the
+shell sets; `WALL_TZ=<zone>` runs it in another on purpose, where a file
+that states its clocks in the suite's zone fails by design. A test that
+waits for a thread or a server waits on the state itself (an event, a
+ready call, a poll with a bound far past the work), never a sleep, and a
+port a test needs comes from a socket it keeps (bind port 0 where the
+server listens, `tests/test_ports_stay_held.py`).
 
 ### Browser tests
 
