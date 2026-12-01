@@ -516,6 +516,7 @@ class Stub:
         self.revokes: list[dict] = []  # each POST /api/push/revoke body
         self.echo = echo
         self.closed = False
+        self.answering = 0  # requests being answered now (close waits for them)
         self.seq = 0
         self.eseq = 0
         self.messages: list[dict] = []
@@ -1160,10 +1161,27 @@ class Stub:
             time.sleep(self.rng.uniform(0, self.stress["ms"]) / 1000)
 
     def close(self) -> None:
-        for mod, name, was in getattr(self, "_put_back", []):
-            setattr(mod, name, was)
+        """Takes no more requests, waits (5 s at most) for the ones it is
+        answering, then puts back what it patched: a request still on its
+        way from the test before must not reach the next test's patches."""
         with self.cond:
             self.closed = True
+            self.cond.notify_all()
+            self.cond.wait_for(lambda: self.answering == 0, timeout=5)
+        for mod, name, was in getattr(self, "_put_back", []):
+            setattr(mod, name, was)
+
+    def enter(self) -> bool:
+        """A request starts being answered; False once the stub is closed."""
+        with self.cond:
+            if self.closed:
+                return False
+            self.answering += 1
+            return True
+
+    def leave(self) -> None:
+        with self.cond:
+            self.answering -= 1
             self.cond.notify_all()
 
     def _ticker(self, every: float) -> None:
@@ -1384,7 +1402,18 @@ class Handler(BaseHTTPRequestHandler):
     def parse_request(self) -> bool:
         ok = super().parse_request()
         self.stub.lag()  # the request on its way, in the stress mode
-        return ok
+        self.entered = ok and self.stub.enter()
+        if ok and not self.entered:  # the stub is closed: no answer
+            self.close_connection = True
+        return self.entered
+
+    def handle_one_request(self) -> None:
+        self.entered = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self.entered:
+                self.stub.leave()
 
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
         self.stub.lag()  # and the answer on its way back

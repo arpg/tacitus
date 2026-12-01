@@ -345,6 +345,37 @@ def test_each_settled_mark_names_its_condition_and_they_stay_few():
     assert not stale, f"a `# settled:` mark with no read it allows: {stale}"
 
 
+# -- the stub between tests ------------------------------------------------------
+
+def test_a_stub_closed_at_a_tests_end_waits_for_its_answers_and_takes_no_more():
+    """A stub patches Home's modules for its test and puts them back as it
+    closes. A request of the test before, still on its way, answered after
+    the next test's stub patched them would read and write that test's
+    state: close waits for what it is answering, and a closed stub answers
+    nothing."""
+    import threading
+    import time
+    import urllib.request
+    import webui_stub_server as W
+    server, stub = W.serve(0)
+    stub.slow["GET /channels"] = 0.6
+    url = f"http://127.0.0.1:{server.server_address[1]}/chat/api/channels"
+    got = []
+    t = threading.Thread(target=lambda: got.append(urllib.request.urlopen(url, timeout=5).status))
+    t.start()
+    end = time.time() + 5
+    while stub.answering == 0 and time.time() < end:
+        time.sleep(0.01)
+    assert stub.answering == 1
+    t0 = time.time()
+    stub.close()
+    assert time.time() - t0 >= 0.3 and stub.answering == 0  # it waited for the answer on its way
+    t.join(5)
+    assert got == [200]
+    assert stub.enter() is False  # and takes no more
+    W.stop(server, stub)
+
+
 # -- the lint's own rules, on made-up sources -----------------------------------
 
 def _flag(src: str, records=frozenset({"posts", "clicks"})) -> list:
