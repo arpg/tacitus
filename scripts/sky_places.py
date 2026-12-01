@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds the table Home's sky matches its scenery from, offline:
-preprocessor/sky_places.bin (docs/webchat.md, The sky; sky.scenery_for).
+preprocessor/sky_places.bin (docs/webchat.md, The sky; sky.scenery_for,
+sky.zones).
 
-Three layers, from open data, kept small (the standard library reads them):
+Four layers, from open data, kept small (the standard library reads them):
 
 - the large cities: latitude, longitude and population of every populated
   place with at least MIN_POP people, from Natural Earth's populated places
@@ -13,7 +14,10 @@ Three layers, from open data, kept small (the standard library reads them):
   Geiger BWh, BWk), 2 for a steppe (BSh, BSk), else 0, from Beck et al.
   2018, Present and future Koppen-Geiger climate classification maps at
   1-km resolution, Scientific Data 5, 180214 (CC BY 4.0; the 0.5 degree
-  present-day map).
+  present-day map);
+- the time zones: each zone's reference point and country, from the IANA
+  time zone database's zone1970.tab and zone.tab (public domain), as this
+  machine's tzdata has them; a place "roughly from the phone's time zone".
 
 The sources are not in the repository; fetch them into an empty folder:
 
@@ -25,12 +29,12 @@ then:
 
     python3 scripts/sky_places.py <that folder>
 
-The file (little-endian): b"SKYP", a version byte, then three blocks, each
+The file (little-endian): b"SKYP", a version byte, then four blocks, each
 a u32 length and zlib data: the cities (u16 count, then lat and lon in
 hundredths of a degree as i16 and the population in thousands as u16, each
 city), the land bits (LAND_COLS by LAND_ROWS, row by row from 90 N and 180
-W, the high bit first) and the dry classes (DRY_COLS by DRY_ROWS bytes,
-the same order).
+W, the high bit first), the dry classes (DRY_COLS by DRY_ROWS bytes, the
+same order) and the zones (UTF-8 lines "zone TAB lat TAB lon TAB country").
 """
 from __future__ import annotations
 
@@ -140,10 +144,43 @@ def dry(path: Path) -> bytearray:
     return grid
 
 
+def zone_lines() -> str:
+    """zone1970.tab, then zone.tab (one country per zone wins), from the
+    first tzdata folder that has them; ISO 6709 points to degrees."""
+    import zoneinfo
+
+    def coord(text: str) -> tuple[float, float]:
+        sign = [i for i, ch in enumerate(text) if ch in "+-"][1]
+        out = []
+        for part in (text[:sign], text[sign:]):
+            digits, neg = part[1:], part[0] == "-"
+            d = len(digits) - (4 if len(digits) in (6, 7) else 2)  # DDMM or DDMMSS, and DDD for longitude
+            deg = int(digits[:d]) + int(digits[d:d + 2]) / 60 + (int(digits[d + 2:]) / 3600 if len(digits) in (6, 7) else 0)
+            out.append(round(-deg if neg else deg, 3))
+        return out[0], out[1]
+    for base in [Path(p) for p in zoneinfo.TZPATH]:
+        got: dict[str, str] = {}
+        for name in ("zone1970.tab", "zone.tab"):
+            try:
+                rows = (base / name).read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for row in rows:
+                parts = row.split("\t")
+                if row.startswith("#") or len(parts) < 3:
+                    continue
+                lat, lon = coord(parts[1])
+                got[parts[2]] = f"{parts[2]}\t{lat}\t{lon}\t{parts[0].split(',')[0]}"
+        if got:
+            return "\n".join(got[z] for z in sorted(got)) + "\n"
+    raise SystemExit("no zone1970.tab or zone.tab in this machine's tzdata")
+
+
 def build(src: Path) -> bytes:
     cs = cities(src / "ne_10m_populated_places_simple.geojson")
     blocks = [struct.pack("<H", len(cs)) + b"".join(struct.pack("<hhH", *c) for c in cs),
-              bytes(land(src / "ne_50m_land.geojson")), bytes(dry(src / "Beck_KG_V1_present_0p5.tif"))]
+              bytes(land(src / "ne_50m_land.geojson")), bytes(dry(src / "Beck_KG_V1_present_0p5.tif")),
+              zone_lines().encode("utf-8")]
     out = bytearray(b"SKYP\x01")
     for b in blocks:
         z = zlib.compress(b, 9)

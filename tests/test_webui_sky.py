@@ -367,7 +367,7 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     wait_for(lambda: len(stub.sky_posts) == 6)
     expect(page.locator("#sky-note")).to_have_text("Not saved: Latitude and longitude are numbers, like 40.01 and -105.27.")
     wait_for(lambda: page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
-      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
+      .filter((el) => !el.hidden && el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
     wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"),
              equals=[0, 0])
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it

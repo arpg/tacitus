@@ -1155,6 +1155,54 @@ permission prompt) and sends it to the owner's own Tacitus (`POST
 /api/home/here`, `Home.here`, a chat action like the vote, so a phone on
 the relay can send it), which keeps it for this trip.
 
+**Follow where I am** (on by default; Settings, Home, The sky) keeps the
+sky where the owner's phone is, not where the machine running Tacitus is.
+Two signals, both from his own devices to his own Tacitus:
+
+- The time zone, free and with no permission: every read of Home sends
+  the device's zone (`tz`) and a key the browser keeps for itself
+  (`dev`, its own storage); the bot keeps each device's zone in the
+  owner-private `sky.json` (`devices`), written when it changes and
+  about once an hour while it does not (`sky.note_zone`). A new zone on
+  a device is a sign he moved.
+- The place, once he allowed it: when the browser already may tell where
+  it is (`navigator.permissions` says "granted"), Home asks for it at
+  most every `home.sky.follow_hours` (6 by default) and at once after a
+  zone change (the payload's `sky.want`), and the page sends it rounded
+  on the device to 0.1 degree (about 10 km; `POST /api/home/here` with
+  `auto`), which the bot rounds so again (`sky.note_place`). The
+  browser's own location prompt opens only from his tap on "Follow this
+  device" in Settings; when the browser says "denied", Home never asks
+  and Settings says where to change it.
+
+Where the scene is for (`sky.where`): the place "Where am I?" set on
+this trip wins while it holds, until a place his phone sends after it
+is within `home.sky.trip_km` (80 km by default) of home; else the newest
+place younger than the follow hours, from any device, is a trip's place
+when it is farther than that from home, and home when it is nearer;
+else, away, today's trip block or the zone's city as before; else the
+newest zone seen, when it is not home's, places him roughly at its
+city from the zone table shipped with Tacitus (`preprocessor/sky_places.bin`,
+from tzdata's zone1970.tab, public domain), with no weather and the
+Settings line "Roughly placed from your phone's time zone". A zone alone
+never outweighs a place younger than the follow hours, so a computer at
+home does not pull the sky back while the phone travels. Only devices at
+the owner's full level report (`_may_follow`): his own web chat, or a
+phone paired on the bot's own origin and approved at "all"; never a
+device paired on the relay's origin below "all", nor a computer handed
+the hosted copy. Travel and vacation modes are as before.
+
+What is kept: each device's last zone and its last rounded place, with
+their times, in `sky.json`, at most 8 devices. None of it leaves the
+machine; with Weather too the weather request still sends only the
+rounded place the sky is for. Turning Follow where I am off stops every
+report and deletes what was kept, and the trip's place with it.
+
+Not the IP address: the phone reaches Tacitus through the owner's
+tailnet or the relay, so the bot never sees the phone's public address;
+placing an address needs a third-party service or a large database; and
+mobile carriers place addresses far from the phone.
+
 **Settings** (Settings, Home, The sky; `/api/settings/sky`, the
 owner-private `sky.json`; or `python3 preprocessor/sky.py
 mode|place|units|scenery|still|show|tile` as the owner): The sky is Off,
@@ -1163,7 +1211,9 @@ temperature in °F or °C and wind in mph or km/h, by default from the
 country of the home time zone (°F and mph in the US); Scenery, Match my
 place (the default) or Mountains, City, Desert or Coast, the land under
 the sky (his own choice wins wherever he is, and code never changes it);
-Still scenery, off by default, which stops the drift; the home place, a name with a latitude and longitude, which "Use
+Still scenery, off by default, which stops the drift; Follow where I am
+(above), on by default, with its line saying where it follows and the
+"Follow this device" tap; the home place, a name with a latitude and longitude, which "Use
 this device's location" fills from the browser's location on a tap (the
 boxes only: Save place sends them, to the owner's own Tacitus alone). Only
 the owner's own web chat saves them, as for every settings page. Enter in

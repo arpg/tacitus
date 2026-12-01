@@ -1,0 +1,1 @@
++21  Follow where I am: this browser's own key and time zone with each read of Home, its place rounded on the device when Home asks and the browser already may tell it, the Settings switch, the line saying where the sky follows and the "Follow this device" tap that opens the browser's own prompt, and what to do when the browser says no

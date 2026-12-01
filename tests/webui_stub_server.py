@@ -288,7 +288,7 @@ ROOM_COLORS = (
     "#FFFFFF", "#D6D5D5", "#929292", "#5E5E5E", "#000000")
 BASE = "/chat"
 # The sky's settings as a bot with Home and no place saved answers them (sky.page).
-SKY = {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
+SKY = {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "follow": True, "following": "",
        "matched": "Matched to your place: City.", "place": None,
        "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
                      {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}],
@@ -1506,7 +1506,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "sky"] and s.sky is not None:
             return self._json(200, s.sky)
         if parts == ["home"] and s.home is not None:
-            s.home_gets.append({"tz": q.get("tz", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
+            s.home_gets.append({"tz": q.get("tz", [""])[0], "dev": q.get("dev", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
                                 **({"full": q["full"][0]} if q.get("full") else {})})
             if s.home_full is not None and q.get("full"):  # the whole list this evening, as the bot builds it
                 return self._json(200, s.home_full(q["full"][0]))
@@ -1673,7 +1673,8 @@ class Handler(BaseHTTPRequestHandler):
             s.sky_posts.append(body)
             time.sleep(s.sky_delay)
             ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh"),
-                  "scenery": ("match", "mountain", "city", "desert", "coast"), "still": (True, False)}
+                  "scenery": ("match", "mountain", "city", "desert", "coast"), "still": (True, False),
+                  "follow": (True, False)}
             for k, v in body.items():
                 if k == "place" and isinstance(v, dict):
                     try:
@@ -1681,7 +1682,7 @@ class Handler(BaseHTTPRequestHandler):
                         s.sky["note"] = ""
                     except (KeyError, TypeError, ValueError):
                         return self._json(400, {"error": "Latitude and longitude are numbers, like 40.01 and -105.27."})
-                elif (v is True or v is False) == (k == "still") and v in ok.get(k, ()):
+                elif (v is True or v is False) == (k in ("still", "follow")) and v in ok.get(k, ()):
                     s.sky[k] = v
                     if k == "scenery":  # the matched land shows only with Match my place
                         s.sky["matched"] = "Matched to your place: City." if v == "match" else ""

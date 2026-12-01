@@ -8,6 +8,7 @@ and the phone widths. The bot's side is in tests/test_home_screen.py; the
 payloads are the bot's own (tests/home_fixtures.py). Made-up data only."""
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -61,7 +62,8 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(page.locator("#home-link")).to_have_class("chan home-link active")
     expect(page.locator("#thread")).to_be_hidden()  # Home takes the conversation's room on a wide screen
     wait_for(lambda: stub.home_gets)
-    assert stub.home_gets[0] == {"tz": F.ZONE_NAME, "checkin": True}
+    assert stub.home_gets[0] == {"tz": F.ZONE_NAME, "dev": stub.home_gets[0]["dev"], "checkin": True}
+    assert re.fullmatch(r"[0-9a-f]{16}", stub.home_gets[0]["dev"])  # this browser's own key (Follow where I am)
     wait_for(lambda: any(s.get("tag") == "home" for s in stub.seen))
     assert not errors, errors
 

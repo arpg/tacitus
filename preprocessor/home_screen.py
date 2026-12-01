@@ -2516,6 +2516,34 @@ class Home:
         self.changed()
         return out
 
+    # Follow where I am (docs/webchat.md, The sky): a device the front end lets report
+    # (the owner's own web chat, or a phone of his at "all") sends its time zone with each
+    # read of Home and, when Home asks, its place rounded on the device.
+
+    def follow_zone(self, device: str, tz: str) -> None:
+        """A read of Home from a device that may report: its time zone kept
+        (sky.note_zone); Home read again when the zone changed."""
+        try:
+            if _sky.note_zone(_sky.device_state(), device, tz, self.clock()):
+                self.changed()
+        except Exception as e:
+            log.warning("home: a device's time zone was not kept: %s", e)
+
+    def wants_place(self, device: str, tz: str) -> bool:
+        """Whether Home asks this device for its place now (sky.wants_place)."""
+        try:
+            return _sky.wants_place(_sky.device_state(), device, tz, self.clock())
+        except Exception as e:
+            log.warning("home: whether to ask for a device's place is not known: %s", e)
+            return False
+
+    def follow_here(self, device: str, lat, lon, tz: str = "") -> dict:
+        """POST /api/home/here from Home on its own: the device's rounded
+        place (sky.note_place), and Home read again. ValueError in plain words."""
+        out = _sky.note_place(device, lat, lon, tz, now=self.clock())
+        self.changed()
+        return out
+
     # an item opened in place (home_items)
 
     def _hidden(self) -> set:

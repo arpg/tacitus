@@ -214,7 +214,11 @@
           <span class="seg" id="sky-sceneries" role="radiogroup" aria-labelledby="sky-scenery"></span>
           <p id="sky-matched"></p>
           <label class="toggle"><input type="checkbox" role="switch" name="still"> Still scenery</label>
-          <p>The land under the sky. Match my place picks it on your own computer, from your place and a map that comes with Tacitus, and nothing is sent anywhere for it; on a trip it matches the place you are in. Clouds and snow drift slowly across it; Still scenery stops them.</p></li>
+          <label class="toggle"><input type="checkbox" role="switch" name="follow"> Follow where I am</label>
+          <p id="sky-following"></p>
+          <button type="button" id="sky-allow" class="btn small" hidden>Follow this device</button>
+          <p>The land under the sky. Match my place picks it on your own computer, from your place and a map that comes with Tacitus, and nothing is sent anywhere for it; on a trip it matches the place you are in. Clouds and snow drift slowly across it; Still scenery stops them.</p>
+          <p>Follow where I am: when you open Home, your phone tells your own Tacitus its time zone and, once you let it here, where it is, rounded to about 10 km, at most every 6 hours. Tacitus keeps them on your computer for the sky and sends them nowhere; with Weather too only the weather request above leaves. Off deletes what was kept.</p></li>
         <li><span class="s-name">Your home place</span>
           <div id="sky-place"><label>Name <input id="sky-name" maxlength="40" autocomplete="off"></label>
             <label>Latitude <input id="sky-lat" inputmode="decimal" autocomplete="off"></label><label>Longitude <input id="sky-lon" inputmode="decimal" autocomplete="off"></label>
