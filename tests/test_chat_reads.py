@@ -735,6 +735,183 @@ def test_the_backstop_gets_the_lanes_view_of_what_the_agent_read(owner, world, m
     assert "RAW TEXT" not in sched_agent._backstop_material({}, {"writes": []}, results[:1])["reads"]
 
 
+def _w(tool: str, args: dict, ids: dict | None = None, result: str = "ok") -> dict:
+    return {"tool": tool, "args": args, "executed": True, "result": result, "ids": ids or {}}
+
+
+def _as_before(writes: list) -> str:
+    """The writes block as the backstop always read it: each write's
+    arguments whole."""
+    return "\n\n".join(f"### {w['tool']} -> {w['result']}\n"
+                       f"{json.dumps(w['args'], indent=1, default=str)[:8000]}" for w in writes)
+
+
+def test_the_backstop_reads_writes_on_open_mail_as_it_always_did(owner, monkeypatch):
+    import sched_agent
+    open_msg = _msg(5, cid="conv5")
+    _store(open_msg)
+    writes = [
+        _w("create-reply", {"message_id": open_msg["id"], "conversation_id": "conv5",
+                            "body": "Hi Pat,\n\nTuesday, December 1, 2026 at 2:00 PM works for me."},
+           {"id": "draft-5"}, "reply_draft_created"),
+        _w("update-draft", {"draft_id": "draft-5", "body": "Hi Pat,\n\nTuesday at 2:00 PM, then."}),
+        _w("create-draft", {"to": "pat@example.edu", "cc": "lee@example.org", "subject": "Seminar",
+                            "body": "Hi Pat, would Wednesday work?"}, {"id": "draft-6"}),
+        _w("stage-event", {"event": {"subject": "Pat and the owner", "start": "2026-12-01T14:00:00",
+                                     "end": "2026-12-01T14:30:00", "attendees": ["pat@example.edu"],
+                                     "body": "The agenda.", "online": True}}, result="staged"),
+        _w("ea-managed-hold", {"op": "create", "summary": "Hold: Pat", "start": "2026-12-01T14:00:00",
+                               "end": "2026-12-01T14:30:00"}),
+        _w("log-decision", {"event": "Pat", "action": "proposed"}),
+    ]
+    mat = sched_agent._backstop_material({"thread_ts": "t5"}, {"writes": writes, "reply": ""}, [])
+    assert mat["writes"] == _as_before(writes)
+    _sealed(owner, "off")                                           # no gate on mail: nothing is kept
+    _kept_mail(owner)
+    kept = [_w("create-reply", {"message_id": "m3", "conversation_id": "conv3", "body": "Hi Pat"})]
+    assert sched_agent._backstop_material({}, {"writes": kept}, [])["writes"] == _as_before(kept)
+
+
+SECRET = "the applicant's question about the fee waiver"
+OPTIONS = {"options": [{"start": "2026-12-01T14:00:00-07:00", "end": "2026-12-01T15:00:00-07:00"}]}
+
+
+def _clock(monkeypatch):
+    import sched_agent
+    from datetime import datetime, timezone
+    monkeypatch.setattr(sched_agent, "_now", lambda: datetime(2026, 11, 20, 17, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(sched_agent, "DEFAULT_TZ", "America/Denver")
+
+
+def _views(mat: dict) -> list[dict]:
+    return [json.loads(block.split("\n", 1)[1]) for block in mat["writes"].split("\n\n### ")]
+
+
+def test_the_backstop_never_reads_a_draft_on_a_thread_kept_on_the_machine(owner, monkeypatch):
+    import sched_agent
+    _clock(monkeypatch)
+    listed, _held = _kept_mail(owner)                                  # conv3: kept on the machine
+    body = f"Hi Pat,\n\nTuesday, December 1, 2026 at 2:00 PM works. About {SECRET}: yes."
+    writes = [
+        _w("create-reply", {"message_id": listed["id"], "conversation_id": "conv3", "body": body},
+           {"id": "draft-3"}, "reply_draft_created"),
+        _w("update-draft", {"draft_id": "draft-3", "body": body + " Wednesday, December 2, 2026 at 4:00 PM too."}),
+        _w("create-draft", {"to": "someone@navy.mil", "subject": "The waiver", "body": f"{SECRET}, Monday 9 AM"}),
+        _w("stage-event", {"event": {"subject": "Waiver talk", "start": "2026-12-01T14:00:00",
+                                     "end": "2026-12-01T14:30:00", "attendees": ["someone@navy.mil"],
+                                     "location": "Room 12", "body": SECRET, "online": True}}, result="staged"),
+    ]
+    results = [{"tool": "propose-meeting", "args": {"duration": 60}, "rc": 0, "parsed": OPTIONS}]
+    mat = sched_agent._backstop_material({"thread_ts": "t3"}, {"writes": writes, "reply": ""}, results)
+    text = mat["writes"]
+    for word in ("fee waiver", "Hi Pat", "The waiver", "Waiver talk", "Room 12", "navy.mil", "2026-12-02"):
+        assert word not in text, word
+    reply, revised, new, event = _views(mat)
+    assert reply["kept_level"] == "Kept on your machine" and reply["draft"] == "made"
+    assert reply["conversation_id"] == "conv3" and reply["replies_to"] == "everyone on the thread"
+    assert reply["body"] == "(kept: not shown)" and "times" not in reply["checked_in_code"]
+    assert reply["checked_in_code"]["times_named"] == 1
+    assert reply["checked_in_code"]["times_outside_the_solver_options"] == 0
+    assert reply["checked_in_code"]["times_not_on_the_staged_event"] == 0
+    # the revision is on the same thread: kept; its second time is outside the options
+    assert revised["draft"] == "revised" and revised["conversation_id"] == "conv3"
+    assert revised["checked_in_code"]["times_outside_the_solver_options"] == 1
+    # a new draft to someone on the keep list: how many, never who
+    assert new["recipients"] == 1 and "to" not in new and "subject" not in new
+    # the staged event keeps its times and switches, never its text
+    (ev,) = event["event"]
+    assert ev["start"] == "2026-12-01T14:00:00" and ev["online"] is True and ev["attendees"] == 1
+    assert ev["left_out"] == ["body", "location", "subject"]
+    assert "never withhold it for the text you cannot see" in sched_agent.BACKSTOP_PROMPT
+    assert writes[0]["args"]["body"] == body                          # the agent's record unchanged
+
+
+def test_a_draft_kept_at_facts_shows_its_headers_and_times_never_its_text(owner, monkeypatch):
+    import sched_agent
+    _clock(monkeypatch)
+    rules = [{"match": "person", "value": "lee@example.org", "level": "facts", "id": "privacy-lee",
+              "text": "", "source": "chat", "builtin": False}] + pr.effective({"rules": []})
+    monkeypatch.setattr(pr, "context", lambda refresh=False: pr.build_context(rules=rules, own_convs=set(),
+                                                                                engaged=set(), user=set()))
+    body = f"Hi Lee,\n\nWould Tuesday, December 1, 2026 at 2:00 PM or Thursday, December 3, 2026 at 9:00 AM work? {SECRET}"
+    writes = [_w("create-draft", {"to": "Lee <lee@example.org>", "cc": "pat@example.edu", "subject": "Seminar",
+                                  "body": body}, {"id": "draft-7"})]
+    results = [{"tool": "propose-meeting {\"duration\": 60}", "args": {"duration": 60}, "rc": 0, "parsed": OPTIONS}]
+    mat = sched_agent._backstop_material({}, {"writes": writes, "reply": ""}, results)
+    assert SECRET not in mat["writes"] and "Hi Lee" not in mat["writes"]
+    (view,) = _views(mat)
+    assert view["kept_level"] == pr.plain("facts")
+    assert view["to"] == ["lee@example.org"] and view["cc"] == ["pat@example.edu"] and view["subject"] == "Seminar"
+    checks = view["checked_in_code"]
+    assert checks["times"] == ["2026-12-01T14:00:00-07:00", "2026-12-03T09:00:00-07:00"]
+    assert checks["outside"] == ["2026-12-03T09:00:00-07:00"] and checks["times_outside_the_solver_options"] == 1
+    assert checks["weekday_date_mismatches"] == 0 and checks["rule_breaks"] == []
+    # a wrong weekday and a dash are counted, never quoted
+    writes[0]["args"]["body"] = "Hi Lee, would Wednesday, December 1, 2026 at 2:00 PM work \u2014 or not?"
+    checks = _views(sched_agent._backstop_material({}, {"writes": writes}, results))[0]["checked_in_code"]
+    assert checks["weekday_date_mismatches"] == 1 and "dash" in checks["rule_breaks"]
+
+
+def test_a_revision_reads_by_the_thread_of_the_draft_it_revises(owner, monkeypatch):
+    import sched_agent
+    _clock(monkeypatch)
+    _kept_mail(owner)
+    earlier = {"live": True, "thread_ts": "t8", "writes": [
+        _w("create-reply", {"message_id": "m3", "conversation_id": "conv3", "body": "first"}, {"id": "draft-8"})]}
+    real = sched_agent._rl.read
+    monkeypatch.setattr(sched_agent._rl, "read",
+                        lambda name, *a, **k: [earlier] if name == sched_agent.TURNS else real(name, *a, **k))
+    revise = [_w("update-draft", {"draft_id": "draft-8", "body": f"{SECRET}"})]
+    (view,) = _views(sched_agent._backstop_material({"thread_ts": "t8"}, {"writes": revise}, []))
+    assert view["conversation_id"] == "conv3" and view["kept_level"] == "Kept on your machine"
+    assert view["checked_in_code"]["solver_options_seen"] is False
+    # a revision whose draft cannot be found, and a reply with no thread, read as kept
+    lost = [_w("update-draft", {"draft_id": "draft-99", "body": "Hi Pat, Tuesday works."}),
+            _w("create-reply", {"body": "Hi Pat, Tuesday works."})]
+    assert "Hi Pat" not in sched_agent._backstop_material({"thread_ts": "t8"}, {"writes": lost}, [])["writes"]
+    # a revision of a draft on an open thread reads as it was
+    open_msg = _msg(6, cid="conv6")
+    _store(open_msg)
+    earlier["writes"] = [_w("create-reply", {"message_id": open_msg["id"], "conversation_id": "conv6",
+                                             "body": "first"}, {"id": "draft-8"})]
+    assert sched_agent._backstop_material({"thread_ts": "t8"}, {"writes": revise}, [])["writes"] == _as_before(revise)
+
+
+def test_the_backstop_reads_every_draft_as_kept_when_the_check_cannot_run(owner, monkeypatch, capsys):
+    import sched_agent
+    _clock(monkeypatch)
+    monkeypatch.setattr(keep_gate, "_records", lambda: (_ for _ in ()).throw(OSError("store unreadable")))
+    writes = [_w("create-draft", {"to": "pat@example.edu", "subject": "Seminar", "body": "Hi Pat, open text"})]
+    mat = sched_agent._backstop_material({}, {"writes": writes}, [])
+    assert "open text" not in mat["writes"] and "Kept on your machine" in mat["writes"]
+    assert "the keep check failed" in capsys.readouterr().err
+
+
+def test_a_hosted_turns_draft_reads_by_the_thread_it_was_read_back_with(owner, monkeypatch):
+    """The remote arm's review (ea-chat-bot.py _backstop_remote_turn)
+    reads each draft back by id; the thread it names decides the keep."""
+    import sched_agent
+    _clock(monkeypatch)
+    listed, _held = _kept_mail(owner)
+    src = BOT_SRC[BOT_SRC.index("def _backstop_remote_turn("):]
+    assert '"conversation_id": str(d.get("conversation_id") or "")' in src[:src.index("\ndef ", 10)]
+    fetched = {"draft_id": "draft-4", "system": "outlook", "to": "pat@example.edu", "cc": "",
+               "subject": "Re: Meeting", "body": f"Hi Pat, {SECRET}"}
+    kept = [dict(_w("create-reply", fetched, {"id": "draft-4"}, "created"), conversation_id="conv3")]
+    staged = _w("stage-event_create", {"action": "event_create", "subject": "Waiver talk", "online": True,
+                                       "start": "2026-12-01T14:00:00", "end": "2026-12-01T14:30:00",
+                                       "attendees": [{"address": "someone@navy.mil"}], "body": SECRET},
+                result="staged")
+    (view, event) = _views(sched_agent._backstop_material({}, {"writes": kept + [staged]}, []))
+    assert view["conversation_id"] == "conv3" and view["recipients"] == 1 and SECRET not in json.dumps(view)
+    assert event["event"] == [{"action": "event_create", "start": "2026-12-01T14:00:00", "end": "2026-12-01T14:30:00",
+                               "online": True, "attendees": 1, "left_out": ["body", "subject"]}]
+    open_msg = _msg(7, cid="conv7")
+    _store(open_msg)
+    plain = [dict(_w("create-reply", fetched, {"id": "draft-4"}, "created"), conversation_id="conv7")]
+    assert sched_agent._backstop_material({}, {"writes": plain}, [])["writes"] == _as_before(plain)
+
+
 # ── the app's windows are the owner's ────────────────────────────────
 
 def _views_ns():

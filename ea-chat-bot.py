@@ -15687,8 +15687,11 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
             args["error"] = str(d["error"])[:200]
         else:
             args.update({k: d.get(k) for k in ("to", "cc", "subject", "body")})
+        # The draft's thread, for the review's keep check (a draft on a
+        # kept thread reaches the hosted review without its text).
         writes.append({"tool": "create-reply", "args": args, "executed": True,
-                       "result": "created", "ids": {"id": draft_id}})
+                       "result": "created", "ids": {"id": draft_id},
+                       "conversation_id": str(d.get("conversation_id") or "")})
     for a in staged:
         writes.append({"tool": f"stage-{a.get('action', 'event')}",
                        "args": {k: v for k, v in a.items() if not str(k).startswith("_")},

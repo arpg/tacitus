@@ -105,3 +105,38 @@ def test_a_serial_file_runs_after_the_parallel_ones(tmp_path, monkeypatch, capsy
     assert W.main([]) == 0
     assert ran[-1] == "test_alone.py" and sorted(ran[:2]) == ["test_a.py", "test_b.py"]
     assert "then 1 alone" in capsys.readouterr().out
+
+
+def test_a_test_the_script_runner_never_calls_fails_the_file(tmp_path):
+    """A script-style file runs as `python3 <file>`: a test its runner never
+    reaches never runs, and a stale one could fail unseen."""
+    own = ("def test_a():\n    pass\n\n\ndef test_b(tmp_path):\n    pass\n\n\ndef main():\n"
+           "    print('the cases')\n    return 0\n\n\nif __name__ == \"__main__\":\n    main()\n")
+    assert W.unrun_tests(own) == ["test_a", "test_b"]
+    path = tmp_path / "test_own.py"
+    path.write_text(own)
+    ok, label, _out = W._check_file(path, {})
+    assert not ok and label == "2 test(s) the runner never runs: test_a, test_b"
+    named = own.replace("    main()\n", "    main()\n    test_a()\n")
+    assert W.unrun_tests(named) == ["test_b"]
+    for runner in ("    sys.exit(pytest.main([__file__, '-q']))\n",
+                   "    for name, fn in sorted(globals().items()):\n        fn() if name.startswith('test_') else None\n"):
+        assert W.unrun_tests(own.replace("    main()\n", runner)) == []
+    wrapped = own.replace("    return 0\n", "    return subprocess.call([sys.executable, '-m', 'pytest', __file__])\n")
+    assert W.unrun_tests(wrapped) == []
+    assert W.unrun_tests("def test_a():\n    pass\n") == []           # pytest runs a file with no runner
+
+
+def test_the_wall_finds_botcores_tests_too(tmp_path, monkeypatch):
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_app.py").write_text("def test_x(): pass\n")
+    (tmp_path / "botcore" / "tests").mkdir(parents=True)
+    (tmp_path / "botcore" / "tests" / "test_core.py").write_text("def test_y(): pass\n")
+    ran = []
+    monkeypatch.setattr(W, "TESTS", tests)
+    monkeypatch.setattr(W, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(W, "check_file", lambda path, env=None: ran.append(path.name) or (True, "1 passed", ""))
+    monkeypatch.setattr(_tmp_retention, "prune", lambda: None)
+    assert W.main([]) == 0
+    assert sorted(ran) == ["test_app.py", "test_core.py"]

@@ -512,31 +512,70 @@ def _tag(c: dict, kind: str) -> dict:
     return c if c.get("case_kind") == kind else dict(c, case_kind=kind)
 
 
-def load_cases(conn=None, *, open_only: bool = True, kinds=None) -> list[dict]:
+class by_name:
+    """Rows by name on a caller's connection for the length of a read (the
+    stores index rows by column name), its own row factory put back after.
+    None passes through."""
+
+    def __init__(self, conn):
+        self.conn, self.factory = conn, None
+
+    def __enter__(self):
+        if self.conn is not None:
+            import sqlite3
+            self.factory, self.conn.row_factory = self.conn.row_factory, sqlite3.Row
+        return self.conn
+
+    def __exit__(self, *exc):
+        if self.conn is not None:
+            self.conn.row_factory = self.factory
+        return False
+
+
+def unread_line(what: str, why) -> str:
+    """The plain line a store that could not be read leaves for a caller
+    that asks (load_cases' `errors`)."""
+    return f"{what} could not be read: {str(why)[:160]}"
+
+
+def load_cases(conn=None, *, open_only: bool = True, kinds=None, errors: list | None = None) -> list[dict]:
     """The cases of every kind (or of `kinds`), each with its `case_kind`:
     letters as letters.cases gives them (through letter_surface), every
     other kind as cases.cases gives it. [] for a kind whose store is
-    missing or cannot be read (logged), so no surface ever fails on it."""
+    missing or cannot be read (logged), so no surface ever fails on it.
+    A caller that must know whether the cases were read at all (a check
+    that would pass on nothing) passes a list as `errors`: each store that
+    could not be read adds its plain line (unread_line) there. A caller's
+    connection is read with rows by name, whatever its own row factory."""
     want = set(kinds) if kinds else None
     out: list[dict] = []
     if want is None or "letter" in want:
         try:
-            out += [_tag(c, "letter") for c in _ls().load_cases(conn, open_only=open_only) or []
-                    if isinstance(c, dict)]
+            with by_name(conn):
+                got = (_ls().load_cases(conn, open_only=open_only) if errors is None
+                       else _ls().load_cases(conn, open_only=open_only, errors=errors))
+            out += [_tag(c, "letter") for c in got or [] if isinstance(c, dict)]
         except Exception as e:
             print(f"case_surface: the letter cases could not be read: {str(e)[:160]}", file=sys.stderr)
+            if errors is not None:
+                errors.append(unread_line("the letter cases", e))
     others = [k for k in names() if k != "letter" and (want is None or k in want)]
     mod = _cases() if others else None
     if mod is None or not hasattr(mod, "cases"):
+        if others and errors is not None:
+            errors.append(unread_line("the work cases", "the case store is not installed"))
         return out
     own = conn is None
     try:
         conn = conn or _connect()
-        for k in others:
-            got = mod.cases(conn, kind=k, open_only=open_only)
-            out += [_tag(c, k) for c in got or [] if isinstance(c, dict) and (c.get("case_kind") or k) == k]
+        with by_name(conn):
+            for k in others:
+                got = mod.cases(conn, kind=k, open_only=open_only)
+                out += [_tag(c, k) for c in got or [] if isinstance(c, dict) and (c.get("case_kind") or k) == k]
     except Exception as e:
         print(f"case_surface: the work cases could not be read: {str(e)[:160]}", file=sys.stderr)
+        if errors is not None:
+            errors.append(unread_line("the work cases", e))
     finally:
         if own and conn is not None:
             try:
