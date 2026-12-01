@@ -216,18 +216,34 @@ def stage_plan(path: Path, item: dict):
 
 
 def snapshot(page, max_chars: int) -> dict:
-    fields = page.evaluate(INSPECT)
-    text = page.locator("body").inner_text(timeout=10000)
-    folder = F.EA_DIR / "state" / "browser"
-    shot = folder / f"{uuid.uuid4().hex}.png"
-    # Bytes are written as the resident, never the mediator/owner.
-    data = page.screenshot(full_page=False)
-    save_screenshot(shot, data)
-    host = (F.urlsplit(page.url).hostname or "").lower()
-    needs_login = host in {"login.microsoftonline.com", "login.live.com", "accounts.google.com"}
-    return {"url": page.url, "title": page.title(), "content": text[:max_chars],
-            "authentication_required": needs_login,
-            "truncated": len(text) > max_chars, "fields": fields, "screenshot": str(shot)}
+    """What the page shows now: its fields, its text, its title and a
+    screenshot. A part that cannot be read (a slow page on a busy machine
+    runs past its timeout) is left empty and named, with why, in
+    `unread`: the other parts still come, so a slow screenshot never
+    takes the fields with it."""
+    unread = []
+
+    def part(name, read, empty):
+        try:
+            return read()
+        except Exception as e:
+            unread.append(f"{name}: {(str(e).splitlines() or [type(e).__name__])[0][:200]}")
+            return empty
+
+    def shot():
+        path = F.EA_DIR / "state" / "browser" / f"{uuid.uuid4().hex}.png"
+        # Bytes are written as the resident, never the mediator/owner.
+        save_screenshot(path, page.screenshot(full_page=False))
+        return str(path)
+    fields = part("fields", lambda: page.evaluate(INSPECT), [])
+    text = part("content", lambda: page.locator("body").inner_text(timeout=10000), "")
+    out = {"url": page.url, "title": part("title", page.title, ""), "content": text[:max_chars],
+           "truncated": len(text) > max_chars, "fields": fields, "screenshot": part("screenshot", shot, "")}
+    host = (F.urlsplit(out["url"]).hostname or "").lower()
+    out["authentication_required"] = host in {"login.microsoftonline.com", "login.live.com", "accounts.google.com"}
+    if unread:
+        out["unread"] = unread
+    return out
 
 
 def locate(page, action: dict):
@@ -409,8 +425,8 @@ def run(args) -> dict:
             if "page" in locals():
                 try:
                     result.update(snapshot(page, args.max_chars))
-                except Exception:
-                    pass
+                except Exception as gone:  # the page itself is gone: say so, never drop it quietly
+                    result["unread"] = [f"page: {(str(gone).splitlines() or [type(gone).__name__])[0][:200]}"]
     result["blocked_requests"] = blocked[:15]
     F._log_event("browser-action", url=args.url, verb=args.verb,
                  actions=len(actions), submitted=result["submitted"], ok=result["ok"])
