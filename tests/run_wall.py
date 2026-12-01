@@ -20,7 +20,12 @@ own Chromium; they wait on a page far more than they compute) a few at a
 time, and every other file several at a time (WALL_JOBS), each with a
 temporary directory of its own and an EA tree and owner-private dir in
 it (file_env), so two files' sandboxes never meet and none reaches the
-owner's live trees. The
+owner's live trees. Every Python process a file starts carries an audit
+hook (tests/live_paths/sitecustomize.py) that records each path it opens,
+lists or writes under the real `~/.ea`, the real owner-private dir or the
+resident's home; a file with any record is a failing file, whatever its
+tests say (live_findings), save the one listed exception (LIVE_EXCEPTION).
+WALL_LIVE_CHECK=off runs the wall without the hook. The
 files in SERIAL share something a directory cannot separate (a fixed
 port, the real home) and run one at a time after the rest. Each file's line
 carries its time; a failing file's line is followed by its failing tests,
@@ -60,6 +65,19 @@ LOG_DIR = Path(os.environ.get("WALL_LOG_DIR") or Path(tempfile.gettempdir()) / f
 LOG_KEEP_S = 86400
 # Files that must not run beside another one, each with its reason.
 SERIAL: dict = {}
+# The audit hook's folder (its sitecustomize.py), first on every file's PYTHONPATH.
+LIVE_HOOK = TESTS / "live_paths"
+# The one test file that reads live data on purpose, and the one file it
+# reads (its TERMS_FILE), in the real owner-private dir: the owner's own term
+# list, which lives only on his machine, read to check that no tracked file
+# spells a word from it. It opens the list for reading only where it exists,
+# and no output carries a word of it. Any other open by that file, and any
+# open of the list by another file, fails as any other live path does.
+LIVE_EXCEPTION = ("test_no_owner_data.py", "owner-terms.txt")
+# The resident user and its home where no account says otherwise
+# (scripts/install/setup-ea-user.sh makes it there).
+RESIDENT = "ea-bot"
+RESIDENT_HOMES = ("/home/ea-bot", "/Users/ea-bot")
 _PRINT = threading.Lock()
 
 
@@ -112,23 +130,139 @@ def failing_tests(out: str) -> list:
     return list(dict.fromkeys(ids))
 
 
+def _passwd_home() -> str:
+    import pwd
+    return pwd.getpwuid(os.geteuid()).pw_dir
+
+
+def owner_private_dir() -> str:
+    """The real owner-private dir: `.ea-private` in this user's passwd
+    home, as owner_trust.default_private_dir() puts it."""
+    return os.path.join(_passwd_home(), ".ea-private")
+
+
+def live_roots(env: dict | None = None) -> list:
+    """The trees no test may open, list or write: the owner's `.ea` and
+    `.ea-private` (in the passwd home and in the shell's HOME), the
+    resident's home (its account's, else the default places), each also
+    resolved (the owner's `.ea` is a link into the resident's home)."""
+    import pwd
+    env = os.environ if env is None else env
+    homes = [_passwd_home()] + ([env["HOME"]] if env.get("HOME") else [])
+    roots = [os.path.join(h, n) for h in homes for n in (".ea", ".ea-private")]
+    try:
+        roots.append(pwd.getpwnam(env.get("EA_RESIDENT_USER") or RESIDENT).pw_dir)
+    except KeyError:
+        pass
+    roots += RESIDENT_HOMES
+    out = []
+    for r in roots:
+        for p in (os.path.abspath(r), os.path.realpath(r)):
+            if p not in out and p != os.sep:
+                out.append(p)
+    return out
+
+
+def code_dirs() -> list:
+    """What a test reads as code wherever it lives: the repository and the
+    interpreter's own trees."""
+    import site
+    dirs = [str(TESTS.parent), sys.prefix, sys.base_prefix, sys.exec_prefix]
+    try:
+        dirs += site.getsitepackages() + [site.getusersitepackages()]
+    except AttributeError:
+        pass
+    return list(dict.fromkeys(p for d in dirs if d for p in (os.path.abspath(d), os.path.realpath(d))))
+
+
+def live_check_on(env: dict | None = None) -> bool:
+    env = os.environ if env is None else env
+    return (env.get("WALL_LIVE_CHECK") or "on").strip().lower() not in ("off", "0", "no")
+
+
 def file_env(tmp: str, env: dict | None = None) -> dict:
     """The environment one test file runs in, set before its interpreter
     starts, as tests/conftest.py isolates a pytest run: a script-style
     file's imports bind their paths before any conftest runs, so the wall
     gives every file, whatever its style, its temporary directory, an EA
-    tree and an owner-private dir (0700) inside it, and no CLI probe;
-    whatever the shell running the wall names (a developer's shell may
-    name the live tree). tests/test_run_wall_isolation.py is the
+    tree, an owner-private dir (0700) and a resident home inside it, and no
+    CLI probe; whatever the shell running the wall names (a developer's
+    shell may name the live tree). With the live check on, the audit hook
+    goes first on PYTHONPATH with the roots it watches and its log folder
+    in the same directory. tests/test_run_wall_isolation.py is the
     tripwire."""
     env = dict(env or _test_env())
     # no symlinked ancestor (macOS keeps /var behind one), as conftest resolves its own
     tmp = os.path.realpath(tmp)
-    ea, priv = os.path.join(tmp, "ea"), os.path.join(tmp, "ea-private")
-    os.makedirs(ea, exist_ok=True)
+    ea, priv, bot = os.path.join(tmp, "ea"), os.path.join(tmp, "ea-private"), os.path.join(tmp, "resident-home")
+    for d in (ea, bot):
+        os.makedirs(d, exist_ok=True)
     os.makedirs(priv, mode=0o700, exist_ok=True)
-    env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_CLAUDE_PROBE="off")
+    # the check's settings are this file's own, never a wall's above it
+    paths = [p for p in (env.pop("PYTHONPATH", "") or "").split(os.pathsep) if p and p != str(LIVE_HOOK)]
+    for key in ("WALL_LIVE_ROOTS", "WALL_LIVE_ALLOW", "WALL_LIVE_LOG", "WALL_LIVE_REPO"):
+        env.pop(key, None)
+    if live_check_on(env):
+        env.update(WALL_LIVE_ROOTS=os.pathsep.join(live_roots(env)), WALL_LIVE_ALLOW=os.pathsep.join(code_dirs()),
+                   WALL_LIVE_LOG=os.path.join(tmp, "live-paths"), WALL_LIVE_REPO=str(TESTS.parent))
+        paths.insert(0, str(LIVE_HOOK))
+    if paths:
+        env["PYTHONPATH"] = os.pathsep.join(paths)
+    env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
+               EA_CLAUDE_PROBE="off")
     return env
+
+
+def live_records(log_dir: str) -> list:
+    """The audit hook's records in one file's log folder."""
+    import json
+    out = []
+    for f in sorted(Path(log_dir).glob("*.jsonl")) if log_dir and os.path.isdir(log_dir) else ():
+        for line in f.read_text(errors="replace").splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                out.append({"event": "?", "path": line[:200], "stack": []})
+    return out
+
+
+def _read_only(rec: dict) -> bool:
+    mode, flags = rec.get("mode"), rec.get("flags")
+    if isinstance(mode, str):
+        return set(mode) <= set("rbt")
+    return isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
+                                               | os.O_APPEND) == 0
+
+
+def live_findings(path: Path, records: list) -> list:
+    """The records that fail `path`: all of them, but the listed
+    exception's one read (LIVE_EXCEPTION) by its own file."""
+    name, allowed = LIVE_EXCEPTION
+    terms = {os.path.join(d, allowed) for d in (owner_private_dir(), os.path.realpath(owner_private_dir()))}
+    return [r for r in records
+            if not (path.name == name and r.get("event") == "open" and r.get("path") in terms
+                    and _read_only(r))]
+
+
+def _via(rec: dict) -> str:
+    """The product function nearest the open, else the nearest frame."""
+    stack = rec.get("stack") or []
+    code = [s for s in stack if not s.startswith(("tests/", "botcore/tests/"))]
+    return (code or stack or ["?"])[0]
+
+
+def live_report(findings: list) -> str:
+    """One line per distinct path and function, for the file's output."""
+    seen, lines = set(), ["", "LIVE PATHS opened (tests/live_paths/sitecustomize.py):"]
+    for rec in findings:
+        test = next((s for s in rec.get("stack") or [] if s.startswith(("tests/", "botcore/tests/"))), "")
+        key = (rec.get("event"), rec.get("path"), _via(rec), test)
+        if key in seen:
+            continue
+        seen.add(key)
+        argv = " ".join(rec.get("argv") or [])
+        lines.append(f"  {rec.get('event')} {rec.get('path')}  via {_via(rec)}  from {test or argv}")
+    return "\n".join(lines) + "\n"
 
 
 def check_file(path: Path, env: dict | None = None) -> tuple:
@@ -138,10 +272,15 @@ def check_file(path: Path, env: dict | None = None) -> tuple:
     # A literal prefix, so _tmp_retention removes a kept one after a day.
     tmp = tempfile.mkdtemp(prefix="wall-file-")
     env = file_env(tmp, env)
-    result = _check_file(path, env)
-    if result[0]:
+    ok, label, out = _check_file(path, env)
+    found = live_findings(path, live_records(env.get("WALL_LIVE_LOG", "")))
+    if found:
+        first = found[0]
+        what = f"opened {len(found)} live path(s): {first.get('path')} via {_via(first)}"
+        ok, label, out = False, what if ok else f"{label}; {what}", out + live_report(found)
+    if ok:
         shutil.rmtree(tmp, ignore_errors=True)
-    return result
+    return ok, label, out
 
 
 def unrun_tests(src: str) -> list:

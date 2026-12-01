@@ -95,6 +95,13 @@ DEFAULT_BRIEFING = "home"
 # nothing. Set in the web block's `home` by hand; Settings keeps it.
 REGISTRY_MODES = ("off", "shadow")
 DEFAULT_REGISTRY = "off"
+# The commute (commute.py): "off" runs nothing; "shadow" picks the work
+# once a morning and logs it hashed; "on" also keeps the day's batches for
+# the commute card. Set in the web block's `home` by hand, read again at
+# each use (Home.commute_mode), so a change needs no restart; Settings
+# keeps it.
+COMMUTE_MODES = ("off", "shadow", "on")
+DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
 # (Home._record_shown).
 SHOWN_STATE = "work-shown"
@@ -2031,6 +2038,8 @@ def home_settings(cfg: dict | None) -> dict:
            "evening": block.get("evening") is not False}
     if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
         out["registry"] = block["registry"]
+    if block.get("commute") in COMMUTE_MODES and block["commute"] != DEFAULT_COMMUTE:
+        out["commute"] = block["commute"]
     return out
 
 
@@ -2043,8 +2052,8 @@ EVENING_SHAPES = {"short": True, "whole": False}
 def _page(settings: dict) -> dict:
     """The settings as the Settings page reads them: `answers` "home" or
     "requests" for one list, `evening` "short" or "whole"; never
-    `registry`."""
-    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry", "evening")}
+    `registry` or `commute`."""
+    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry", "evening", "commute")}
     out["answers"] = "home" if settings.get("one_list", True) else "requests"
     out["evening"] = "short" if settings.get("evening", True) else "whole"
     return out
@@ -2296,7 +2305,69 @@ class Home:
             _prewarm(self.fe, p.get("left"))
         self._shadow()
         self._record_shown()
+        self._commute(p)
         return p
+
+    def _commute(self, p: dict) -> None:
+        """The commute's morning pick (commute.tick) with the web block's
+        `home.commute` "shadow" or "on": once a morning in its window,
+        after the morning briefing arrived, on a thread of its own when
+        Home runs in the background. "off" (the default) runs nothing."""
+        mode = self.commute_mode()
+        if mode not in ("shadow", "on"):
+            return
+        today = datetime.fromtimestamp(self.clock(), _home_zone()).date()
+        briefed = any(r.get("kind") == "morning-briefing"
+                      and datetime.fromtimestamp(float(r.get("at") or 0), _home_zone()).date() == today
+                      for r in self.reports())
+        home_mode = str((p.get("facts") or {}).get("mode") or "normal")
+
+        def run() -> None:
+            try:
+                _commute().tick(mode, now=self.clock(), home_mode=home_mode, briefed=briefed)
+            except Exception as e:
+                log.warning("home: the commute's pick failed: %s", e)
+        if not self.background:
+            run()
+            return
+        t = getattr(self, "_commute_thread", None)
+        if t is not None and t.is_alive():
+            return
+        self._commute_thread = threading.Thread(target=run, name="webchat-home-commute", daemon=True)
+        self._commute_thread.start()
+
+    def commute(self, act: str, n: int) -> dict:
+        """POST /api/home/commute: `prepare` today's batch `n` as its file
+        for the Send to Claude share (commute.prepare: the file goes into
+        the web store), `start` it, or `not_today`. Only with the web
+        block's `home.commute` "on"."""
+        if self.commute_mode() != "on":
+            return {"ok": False, "said": "The commute is not turned on."}
+        cm = _commute()
+        if act == "prepare":
+            dm = self.fe.dm_channel(self.fe.owner_id) if hasattr(self.fe, "dm_channel") else ""
+            return cm.prepare(n, now=self.clock(), store=self.fe.store, channel=dm or "")
+        return cm.act(n, act, now=self.clock())
+
+    def commute_card(self) -> dict:
+        """GET /api/home/commute: what the commute card draws (commute.card)."""
+        if self.commute_mode() != "on":
+            return {"show": False, "lines": []}
+        return _commute().card(self.clock())
+
+    def commute_mode(self) -> str:
+        """The web block's `home.commute` as the owner-private chat.json
+        says it now, read at each use (a Home tick is a minute), so a change
+        by hand needs no restart; the value Home holds when the file cannot
+        be read (any process but the owner's)."""
+        web = _live_web_block()
+        if web is not None:
+            mode = home_settings(web).get("commute", DEFAULT_COMMUTE)
+            if mode == DEFAULT_COMMUTE:
+                self.settings.pop("commute", None)
+            else:
+                self.settings["commute"] = mode
+        return self.settings.get("commute", DEFAULT_COMMUTE)
 
     def _record_shown(self) -> None:
         """Home's own lists in the work record (item_work.py), with the
@@ -2475,6 +2546,44 @@ def _work():
     else:  # preprocessor/ on sys.path
         import item_work
     return item_work
+
+
+def _commute():
+    """commute, beside this module (imported only while it is on)."""
+    if __package__:
+        from . import commute
+    else:
+        import commute
+    return commute
+
+
+def _live_web_block() -> dict | None:
+    """The web block of the owner-private chat.json as it is now
+    (owner_trust.owner_chat_block); None in any other process or when it
+    cannot be read."""
+    try:
+        try:
+            import owner_trust
+        except ModuleNotFoundError:
+            from preprocessor import owner_trust
+        block = owner_trust.owner_chat_block()
+    except Exception:
+        return None
+    if not isinstance(block, dict):
+        return None
+    web = block.get("web")
+    return web if isinstance(web, dict) else {}
+
+
+def _home_zone():
+    try:
+        import user_tz
+    except ModuleNotFoundError:
+        from preprocessor import user_tz
+    try:
+        return user_tz.zone()
+    except Exception:
+        return timezone.utc
 
 
 def _registry():

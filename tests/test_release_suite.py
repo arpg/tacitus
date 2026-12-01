@@ -42,6 +42,9 @@ def test_the_codex_harness_owns_briefing_and_drafting_unless_the_remote_writer_i
 
 
 def test_draft_body_on_codex_uses_the_codex_writer_and_names_the_model(monkeypatch):
+    import draft_ab
+    # The style profile is the resident's (sudo -u ea-bot); no case here starts one.
+    monkeypatch.setattr(draft_ab, "_style_profile", lambda addr: json.dumps({"found": False}))
     seen = {}
 
     def fake_codex(prompt, model, timeout):

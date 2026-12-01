@@ -46,6 +46,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
 ASSIGN = "draft-ab.jsonl"
@@ -53,10 +54,11 @@ OUTCOMES = "draft-ab-outcomes.jsonl"
 REPO = Path(__file__).resolve().parent.parent
 AGENT_FILE = REPO / ".claude" / "agents" / "email-author.md"
 VOICE_GUIDE = REPO / "docs" / "ea" / "drafting-voice.md"
-EA_BOT_HOME = Path(os.environ.get("EA_BOT_HOME", "/home/ea-bot"))
+EA_BOT_HOME = owner_trust.resident_home()
 REMOTE_TIMEOUT_S = 60
 UNCHANGED = 0.02
-_PATH = re.compile(r"(/home/ea-bot/[\w./-]+)")
+# A file in the resident's home that a prompt names, as the subagent reads it.
+_PATH = re.compile("(" + re.escape(str(EA_BOT_HOME)) + r"/[\w./-]+)")
 _ADDR = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _QUOTE_START = re.compile(
     r"^(?:\s*>|\s*From:\s|\s*On .{4,120} wrote:\s*$|\s*-{2,}\s*Original Message|\s*_{8,}\s*$)",

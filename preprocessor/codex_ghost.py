@@ -68,8 +68,8 @@ import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
-RESIDENT = os.environ.get("EA_RESIDENT_USER", "ea-bot")
-BOT_HOME = Path(os.environ.get("EA_BOT_HOME", f"/home/{RESIDENT}"))
+RESIDENT = owner_trust.resident_user()
+BOT_HOME = owner_trust.resident_home()
 BOT_TREE = Path(os.environ.get("EA_BOT_SCRIPT_DIR", str(BOT_HOME / "ea-system")))
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 

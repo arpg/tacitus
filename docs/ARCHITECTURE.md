@@ -1309,6 +1309,66 @@ ends, and under his no-reply word an open reply row needs nothing.
 disagree, without changing which one wins (docs/webchat-state.md, "What
 the model reads about items").
 
+## The commute: work for a spoken conversation, and its work order
+
+`preprocessor/commute.py` and `commute_order.py` (docs/webchat.md, "The
+commute"). Three steps, each code's:
+
+1. The pick, once a workday morning from Home's tick behind the web
+   block's `home.commute` (`off` | `shadow` | `on`). `live_snap` reads the
+   item registry's items with their states and steps, their keep levels,
+   his word, each letter's status (letters_work.status), each reply's
+   stored deeper briefing ("What Tacitus does not know"), his Later and
+   Not done acts from `ledger_events` (item_work.act_of), the showings he
+   left from the work record's outcomes, the projects (next action,
+   decisions, linked rows) and his marks. `candidates` applies the hard
+   filters and the kinds' tests, by structure alone; `pick` fills one
+   kind per batch to the commute's minutes and scores it work done x
+   urgency x a learned weight per kind (`learned_weights`, written as
+   `learned` settings, never over his own). Shadow writes hashed keys to
+   `<private dir>/commute/shadow.jsonl`; `on` keeps the day's batches in
+   the owner-private `<private dir>/commute/record.json` with labels (L1,
+   L2), keys, levels and a random code per commute.
+2. The file (`brief`): rendered by code from `item_context.for_item` with
+   the `commute` purpose, which is a hosted reader on its own, and whose
+   PURPOSES entry names the owner-side `handoff_reads`
+   (`item_context.purpose_full`): at `full` every part reads at full and a
+   case's materials go in as text through doc_text, and item_context's
+   `mail_text` part (`mail_part`, built only where its view is full)
+   carries each item's thread as text from the owner's own read
+   (`commute.read_thread`: graph_actions get-conversation or the Gmail
+   thread, quotes cut, attached documents downloaded to the owner-private
+   commute folder, read through doc_text and removed); otherwise each keep
+   level's view and no mail is read. The file's own text stays within
+   12,000 characters (shedding the project's other titles, the gists, the
+   decisions, then the last item); the mail and files beside it within
+   the `commute.*` character settings. `prepare` puts it in the web store
+   (`store.add_file`) under a random `owner-commute-` id, never in the
+   resident's space; `GET /api/files/{id}` serves an `owner-` file only to
+   a request that may act on a card. The record keeps its manifest (per
+   item the level, views, material and mail sizes, what was left out).
+3. The order (`commute_order`): the bot hands a pasted message that holds
+   a commute's block (a `TACITUS RETURN` line, then `commute: <id>  code:
+   <code>`) to `receive` before any turn; no model reads it. `parse` reads
+   the fixed shape, `check` joins it to its commute (id, code, state, age),
+   `plan` splits each item into a turn (letter draft, reply draft, a case's
+   yes or answers, pass on), code's own writes (to-dos through
+   `ledger.lodge`, the project's next action and decisions, waiting until
+   a date) and what waits for his tap (a close proposal through
+   `closure.propose`, never promoted; a case's own No). The item turns run
+   in each item's own conversation (the bot's `_item_conversation`), on a
+   prompt that starts with `TURN_HEAD` and quotes the order's lines as
+   data. The bot keeps each as a work order's run with no words of his
+   (`_TURN_WORDS`, the registry's `work_order`; `order_run` reads it), so
+   the letter verbs record its answers as the order's and refuse an
+   approval or a decline on its words (turn_reads.py said). When the
+   last turn ends (`turn_ended`, or `sweep` after three hours), one
+   summary goes where the order was pasted.
+
+The work record (item_work, when on) keeps the pick (`commute_pick`), the
+file (`commute_brief`, its text as input) and the order (a `verdict` per
+line, its text as output): the pairs for tuning the owner's own model.
+
 ## People: the shadow
 
 Today a person is one mail address, and what is known about a person is
