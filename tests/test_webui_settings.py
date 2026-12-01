@@ -579,7 +579,8 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     assert stub.settings_posts == []                     # the routing table is not saved with it
     # a refusal: the bot's words stay, and the choice goes back to what is saved
     page.evaluate("document.querySelector('#notify-rows input[value=queue]').value = 'later'")
-    hold.check()
+    expect(hold).to_be_enabled()  # the last save answered: the section takes one save at a time
+    hold.click()  # not check(): the refusal puts the saved choice back, maybe before check() looks
     expect(page.locator("#notify-note")).to_have_text(
         'Not saved: Quiet hours take "Hold until morning" or "Send anyway".')
     expect(send).to_be_checked()
