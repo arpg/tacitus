@@ -282,7 +282,7 @@ def test_a_page_with_push_off_clears_the_thread_it_shows_on_the_other_browsers(a
     stub.emit_bot(W.MAIN, "An answer while nobody looks", new["thread_key"])
     page.wait_for_selector("#messages .msg:has-text('An answer while nobody looks')")
     time.sleep(0.5)
-    assert len(stub.seen) == 1
+    wait_for(lambda: len(stub.seen), equals=1)
     page.evaluate("document.hasFocus = () => true")
     stub.emit_bot(W.MAIN, "An answer the owner reads here", new["thread_key"])
     wait_for(lambda: len(stub.seen) == 2)
@@ -290,7 +290,7 @@ def test_a_page_with_push_off_clears_the_thread_it_shows_on_the_other_browsers(a
     # a message in another thread, not the one in view, says nothing
     stub.emit_bot(W.MAIN, "Another thread")
     time.sleep(0.5)
-    assert len(stub.seen) == 2
+    wait_for(lambda: len(stub.seen), equals=2)
     assert not errors, errors
 
 
@@ -326,7 +326,7 @@ def test_the_phone_closes_what_no_clear_reached_when_the_app_comes_back(app):
     endpoint = "https://web.push.apple.com/made-up"
     wait_for(lambda: stub.sweeps)
     assert stub.sweeps == [{"endpoint": endpoint}]           # at start, with nothing owed
-    assert stub.subscribed[0]["endpoint"] == endpoint
+    wait_for(lambda: stub.subscribed[0]["endpoint"], equals=endpoint)
     stub.unclosed = ["dm/t1", "main/t2"]
     page.evaluate("__setVis('hidden')")
     time.sleep(0.3)
@@ -334,8 +334,8 @@ def test_the_phone_closes_what_no_clear_reached_when_the_app_comes_back(app):
     page.evaluate("__setVis('visible')")
     wait_for(lambda: page.evaluate("__closed.length") == 2)
     assert stub.sweeps == [{"endpoint": endpoint}] * 2
-    assert page.evaluate("__closed") == ["dm/t1", "main/t2"]
-    assert page.evaluate("__open") == ["main/t3"]
+    wait_for(lambda: page.evaluate("__closed"), equals=["dm/t1", "main/t2"])
+    wait_for(lambda: page.evaluate("__open"), equals=["main/t3"])
     assert not errors, errors
 
 

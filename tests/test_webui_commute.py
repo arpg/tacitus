@@ -126,9 +126,9 @@ def test_three_choices_sit_under_the_greeting_and_the_sky_and_above_left_for_you
         expect(li.locator("p").first).to_have_text(text)
         expect(li.get_by_role("button")).to_have_text("Send to Claude")
     expect(box.get_by_role("button", name="Not today")).to_be_visible()
-    y = {k: page.locator(k).first.bounding_box()["y"] for k in (".h-greet", ".h-sky", ".h-commute")}
-    left = page.locator(".h-card", has=page.locator("h2", has_text=re.compile(r"^Left for you"))).bounding_box()["y"]
-    assert y[".h-greet"] < y[".h-commute"] and y[".h-sky"] < y[".h-commute"] < left
+    top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
+    left = page.locator(".h-card", has=page.locator("h2", has_text=re.compile(r"^Left for you")))
+    wait_for(lambda: top(".h-greet") < top(".h-commute") and top(".h-sky") < top(".h-commute") < left.bounding_box()["y"])
     assert stub.commute_posts == []  # drawing the card asks the bot for nothing
     assert not errors, errors
 
@@ -142,8 +142,8 @@ def test_a_ready_file_goes_to_the_share_sheet_inside_the_tap(app):
     expect(btn).to_have_text("Send to Claude")
     btn.click()
     wait_for(lambda: page.evaluate("window.__shared.length"))
-    assert page.evaluate("window.__shared") == [{"tap": True, "files": [[f"commute-answers-{DAY}.claude.md",
-                                                                          len(BODY)]]}]
+    wait_for(lambda: page.evaluate("window.__shared"), equals=[{"tap": True, "files": [[f"commute-answers-{DAY}.claude.md",
+                                                                          len(BODY)]]}])
     wait_for(lambda: stub.commute_posts)
     assert stub.commute_posts == [{"act": "start", "batch": 2}]  # recorded after the share, never before it
     expect(page.locator(".h-commute .h-said")).to_have_text(f"On your commute: {LINES[1]}")
@@ -167,13 +167,13 @@ def test_with_no_file_ready_the_tap_waits_then_a_second_tap_shares(app):
     li.get_by_role("button").click()
     expect(li.get_by_role("status")).to_have_text("Getting it ready. This takes a few seconds.")
     expect(li.get_by_role("button")).to_have_count(0)
-    assert stub.commute_posts == [{"act": "prepare", "batch": 2}]
+    wait_for(lambda: stub.commute_posts, equals=[{"act": "prepare", "batch": 2}])
     ready = li.get_by_role("button")
     expect(ready).to_have_text("Ready: open in Claude")
-    assert page.evaluate("window.__shared") == []  # no share iOS would refuse after the wait
+    wait_for(lambda: page.evaluate("window.__shared"), equals=[])  # no share iOS would refuse after the wait
     ready.click()
     wait_for(lambda: page.evaluate("window.__shared.length"))
-    assert page.evaluate("window.__shared")[0]["tap"] is True
+    wait_for(lambda: page.evaluate("window.__shared")[0]["tap"] is True)
     wait_for(lambda: len(stub.commute_posts) == 2)
     assert stub.commute_posts[1] == {"act": "start", "batch": 2}
     assert not errors, errors
@@ -187,8 +187,8 @@ def test_not_today_hides_the_card(app):
     page.locator(".h-commute").get_by_role("button", name="Not today").click()
     expect(page.locator(".h-commute")).to_have_count(0)
     expect(page.locator("#toast")).to_have_text("Not today. The list comes back tomorrow.")
-    assert stub.commute_posts == [{"act": "not_today", "batch": 0}]
-    assert page.evaluate("window.__shared") == []
+    wait_for(lambda: stub.commute_posts, equals=[{"act": "not_today", "batch": 0}])
+    wait_for(lambda: page.evaluate("window.__shared"), equals=[])
     assert not errors, errors
 
 
@@ -232,7 +232,7 @@ def test_the_start_is_recorded_when_the_share_answers_or_the_page_leaves_for_cla
     expect(btn).to_have_text("Send to Claude")
     btn.click()
     wait_for(lambda: page.evaluate("window.__shared.length"))
-    assert page.evaluate("window.__shared") == [{"tap": True}]
+    wait_for(lambda: page.evaluate("window.__shared"), equals=[{"tap": True}])
     page.wait_for_timeout(200)
     assert stub.commute_posts == []                         # nothing before the share answers or the page goes
     if how in ("hidden", "both"):
@@ -263,10 +263,9 @@ def test_the_card_holds_at_every_width_in_both_themes(app, width, scheme):
     page, stub, errors = open_home(app, home(card(files=(True, False, True))), width=width, scheme=scheme)
     box = page.locator(".h-commute")
     expect(box.locator("li").nth(0).get_by_role("button")).to_have_text("Send to Claude")
-    b = box.bounding_box()
-    assert b["x"] >= 0 and b["x"] + b["width"] <= width, b
-    assert page.evaluate(SIDEWAYS)[0] == 0
-    assert page.evaluate(SIZES) == []
+    wait_for(lambda: (b := box.bounding_box())["x"] >= 0 and b["x"] + b["width"] <= width)
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    wait_for(lambda: page.evaluate(SIZES), equals=[])
     assert not errors, errors
 
 

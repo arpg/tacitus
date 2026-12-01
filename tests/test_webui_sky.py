@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import EVENING, NOON, state, tile, weather  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
 PHONE_CTX = {**CLOCK, "has_touch": True, "is_mobile": True}
@@ -61,19 +61,21 @@ def test_the_tile_draws_day_night_rain_and_snow_beside_the_day(app, width, schem
         expect(sky).to_have_attribute("aria-label", s["say"])
         expect(sky).to_have_attribute("role", "img")
         expect(sky).to_have_class(re.compile(rf"\bsky-{s['time']}\b"))
-        assert ("gray" in sky.get_attribute("class").split()) == s["gray"], name
-        assert [u.get_attribute("href") for u in sky.locator("use").all()] == [f"sky.svg#{i}" for i in s["sprites"]]
+        wait_for(lambda: "gray" in sky.get_attribute("class").split(), equals=s["gray"], msg=name)
+        wait_for(lambda: [u.get_attribute("href") for u in sky.locator("use").all()], equals=[f"sky.svg#{i}" for i in s["sprites"]])
         expect(sky.locator("b")).to_have_text(s["temp"])
         expect(sky).to_contain_text(s["line"])
         expect(sky).to_contain_text(s["label"])
-        win, tb, day = box(page, ".sky-win"), sky.bounding_box(), box(page, ".h-day")
-        assert (round(win["width"]), round(win["height"])) == (48, 48), name
-        assert tb["x"] >= 0 and tb["x"] + tb["width"] <= width, (name, tb)
-        assert day["x"] + day["width"] <= tb["x"] + 1, (name, day, tb)  # the day and the tile side by side
-        assert page.evaluate(SIDEWAYS)[0] == 0, name
+        def placed():
+            win, tb, day = box(page, ".sky-win"), sky.bounding_box(), box(page, ".h-day")
+            return ((round(win["width"]), round(win["height"])) == (48, 48) and tb["x"] >= 0
+                    and tb["x"] + tb["width"] <= width
+                    and day["x"] + day["width"] <= tb["x"] + 1)  # the day and the tile side by side
+        wait_for(placed, msg=name)
+        wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0, msg=name)
         # each layer takes its colour from the sheet's palette, never the default black
-        fills = page.evaluate("[...document.querySelectorAll('.h-sky use')].map((u) => getComputedStyle(u).fill)")
-        assert fills and "rgb(0, 0, 0)" not in fills, (name, fills)
+        wait_for(lambda: (fills := page.evaluate("[...document.querySelectorAll('.h-sky use')].map((u) => getComputedStyle(u).fill)"))
+                 and "rgb(0, 0, 0)" not in fills, msg=name)
     assert not errors, errors
 
 
@@ -86,15 +88,16 @@ def test_the_tile_holds_its_box_and_nothing_moves_when_the_weather_comes(app):
                              context=PHONE_CTX)
     stub.files_served["sky.svg"] = b'<svg xmlns="http://www.w3.org/2000/svg"/>'  # the art not in yet
     expect(page.locator(".h-sky")).to_have_attribute("aria-label", re.compile(r"^Sun up, sunset at "))
-    before = {k: box(page, k) for k in (".h-greet", ".h-tally", ".h-sky", ".sky-win")}
+    settled(page)
+    before = {k: box(page, k) for k in (".h-greet", ".h-tally", ".h-sky", ".sky-win")}  # settled: the tile drawn, no read on its way
     assert (round(before[".sky-win"]["width"]), round(before[".sky-win"]["height"])) == (48, 48)
     stub.files_served.pop("sky.svg")
     stub.set_home(home_with(skies()["rain"]))
     expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    after = {k: box(page, k) for k in before}
-    for k in (".h-greet", ".h-tally", ".sky-win"):
-        assert after[k] == before[k], (k, before[k], after[k])
-    assert after[".h-sky"]["y"] == before[".h-sky"]["y"] and after[".h-sky"]["height"] == before[".h-sky"]["height"]
+    settled(page)
+    wait_for(lambda: {k: box(page, k) for k in (".h-greet", ".h-tally", ".sky-win")},
+             equals={k: before[k] for k in (".h-greet", ".h-tally", ".sky-win")})
+    wait_for(lambda: [box(page, ".h-sky")[k] for k in ("y", "height")], equals=[before[".h-sky"][k] for k in ("y", "height")])
     assert not errors, errors
 
 
@@ -104,8 +107,7 @@ def test_with_the_sky_off_there_is_no_tile_and_the_day_sits_on_the_greeting(app,
     page, stub, errors = app(home=home_with(None), viewport={"width": width, "height": 800}, context=PHONE_CTX)
     expect(page.locator(".h-greet")).to_be_visible()
     expect(page.locator(".h-sky")).to_have_count(0)
-    day, greet = box(page, ".h-day"), box(page, ".h-greet")
-    assert 0 <= greet["y"] - (day["y"] + day["height"]) <= 8  # no room kept for a tile that is not there
+    wait_for(lambda: 0 <= box(page, ".h-greet")["y"] - (box(page, ".h-day")["y"] + box(page, ".h-day")["height"]) <= 8)  # no room kept for a tile that is not there
     assert not errors, errors
 
 
@@ -114,11 +116,11 @@ def test_the_sky_moves_only_on_screen(app):
     page, stub, errors = app(home=home_with(skies()["rain"]), viewport={"width": 390, "height": 560},
                              context=PHONE_CTX)
     expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    assert page.evaluate(f"{USE}.animationName") == "sky-fall"
-    assert page.evaluate(f"{USE}.animationPlayState") == "running"
+    wait_for(lambda: page.evaluate(f"{USE}.animationName"), equals="sky-fall")
+    wait_for(lambda: page.evaluate(f"{USE}.animationPlayState"), equals="running")
     page.evaluate("$('thread-list').scrollTop = 100000")
     expect(page.locator(".h-sky")).to_have_class(re.compile(r"\bstill\b"))
-    assert page.evaluate(f"{USE}.animationPlayState") == "paused"
+    wait_for(lambda: page.evaluate(f"{USE}.animationPlayState"), equals="paused")
     page.evaluate("$('thread-list').scrollTop = 0")
     expect(page.locator(".h-sky")).not_to_have_class(re.compile(r"\bstill\b"))
     assert not errors, errors
@@ -129,9 +131,8 @@ def test_with_reduced_motion_the_sky_stands_still(app):
     page, stub, errors = app(home=home_with(skies()["rain"]), viewport={"width": 390, "height": 800},
                              context={**PHONE_CTX, "reduced_motion": "reduce"})
     expect(page.locator(".h-sky use[href$='#rain']")).to_have_count(1)
-    assert page.evaluate(f"{USE}.animationName") == "none"
-    assert page.evaluate("getComputedStyle(document.querySelector('.h-sky use[href$=\"#cloud-up\"]')).animationName") \
-        == "none"
+    wait_for(lambda: page.evaluate(f"{USE}.animationName"), equals="none")
+    wait_for(lambda: page.evaluate("getComputedStyle(document.querySelector('.h-sky use[href$=\"#cloud-up\"]')).animationName"), equals="none")
     assert not errors, errors
 
 
@@ -145,7 +146,7 @@ def test_where_am_i_sends_this_devices_place_to_tacitus_on_a_tap_alone(app):
     button = page.get_by_role("button", name=re.compile(r"Where am I\?"))
     expect(button).to_contain_text("near Lisbon")
     expect(button.locator(".sky-ask")).to_have_text("Where am I?")
-    assert button.bounding_box()["height"] >= 44
+    wait_for(lambda: button.bounding_box()["height"] >= 44)
     page.wait_for_timeout(300)
     assert stub.heres == []  # nothing is read or sent before the tap
     button.click()
@@ -194,7 +195,7 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     page.click("#sky-here")
     expect(page.locator("#sky-lat")).to_have_value("40.015")
     expect(page.locator("#sky-lon")).to_have_value("-105.271")
-    assert len(stub.sky_posts) == 2  # the button only fills the boxes
+    wait_for(lambda: len(stub.sky_posts), equals=2)  # the button only fills the boxes
     page.fill("#sky-name", "Pine Hollow")
     page.press("#sky-name", "Enter")  # saves the place, and leaves Settings open
     wait_for(lambda: len(stub.sky_posts) == 3)
@@ -205,11 +206,9 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     page.click("#sky-save")
     wait_for(lambda: len(stub.sky_posts) == 4)
     expect(page.locator("#sky-note")).to_have_text("Not saved: Latitude and longitude are numbers, like 40.01 and -105.27.")
-    small = page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
-      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)""")
-    assert small == []
-    assert page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]") \
-        == [0, 0]
+    wait_for(lambda: page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
+      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
+    wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"), equals=[0, 0])
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
 
 
@@ -256,7 +255,7 @@ def test_enter_in_a_settings_field_leaves_settings_open(app):
     page.press("#any-field", "Enter")  # a text field Settings may hold later
     page.wait_for_timeout(200)
     expect(page.locator("#settings")).to_be_visible()
-    assert stub.home_posts == [] and stub.sky_posts == []  # Enter chose nothing and saved nothing
+    wait_for(lambda: stub.home_posts == [] and stub.sky_posts == [])  # Enter chose nothing and saved nothing
     page.fill("#sky-name", "Pine Hollow")
     page.fill("#sky-lat", "40.015")
     page.fill("#sky-lon", "-105.271")

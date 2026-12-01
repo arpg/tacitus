@@ -99,7 +99,7 @@ def test_the_handoff_crypto_in_webcrypto_matches_the_shared_vectors(app):
                  key: hex(keys.key), other: other.mailbox, otherKey: hex(other.key),
                  production: { secret: hex(madeSecret), mailbox: made.mailbox, key: hex(made.key) },
                  opened, bent, elsewhere };
-    }""", [v, v["normalize"]])
+    }""", [v, v["normalize"]])  # settled: the app's code run as a function, nothing drawn
     assert out["said"] == [want or "" for _, want in v["normalize"]]
     assert out["normalized"] == v["normalized"]
     assert (out["secret"], out["mailbox"], out["key"]) == (v["secret"], v["mailbox"], v["key"])
@@ -141,7 +141,7 @@ def test_a_computer_shows_the_code_and_the_owner_approves_it(app):
     expect(page.locator("#handoff-wait")).to_be_hidden()
     page.click("#way-phone")
     page.click("#way-computer")
-    assert stub.handoffs == [{}]  # one code while it lasts
+    wait_for(lambda: stub.handoffs, equals=[{}])  # one code while it lasts
 
     # Another computer waits too (an older code's): the panel names the one
     # whose pairing this code made, whatever the order.
@@ -173,7 +173,7 @@ def test_a_phone_through_the_relay_offers_only_a_computer(app):
     expect(page.locator("#handoff-code")).to_have_text("ABCDE-FGHJK")
     expect(page.locator("#add-ways")).to_be_hidden()
     expect(page.locator("#add-computer")).to_be_visible()
-    assert stub.pairs == [] and stub.handoffs == [{}]
+    wait_for(lambda: stub.pairs == [] and stub.handoffs == [{}])
     assert not errors, errors
     page, stub, errors = app(relay_pairing=True, handoff=True, owner_routes="none")
     page.wait_for_selector(".thread-item")
@@ -302,7 +302,7 @@ def test_the_computer_screen_takes_a_code_once_and_never_shows_the_secret(browse
         assert R.asked[-1] == mailbox and mailbox not in R.boxes  # read once
         assert mailbox not in J.asked and J.asked[-1] == _rc().handoff_keys(CODE, jbase)[0]
         assert J.hellos == []
-        assert page.evaluate("loadPairing().then((r) => r === undefined)")  # a failed pairing keeps nothing
+        wait_for(lambda: page.evaluate("loadPairing().then((r) => r === undefined)"))  # a failed pairing keeps nothing
         assert all("#" not in u and payload["s"] not in u for u in urls), urls
 
         other = made_up_payload(r=rbase, a="https://app.example.org/")
@@ -346,7 +346,7 @@ def test_a_relay_that_never_answers_does_not_stall_the_setup(browser, tmp_path):
         page = ctx.new_page()
         page.goto(url)
         expect(page.locator("#setup")).to_be_visible(timeout=10000)
-        assert page.evaluate("setUp.wait") == 8000
+        wait_for(lambda: page.evaluate("setUp.wait"), equals=8000)
         page.evaluate("setUp.wait = 1500")
         page.fill("#setup-code", TYPED)
         page.click("#setup-go")
@@ -385,7 +385,7 @@ def _computer(browser, url, code, again=False):
     if again:
         page.evaluate("navigator.serviceWorker.ready.then(() => null)")
         page.reload()
-        assert page.evaluate("Boolean(navigator.serviceWorker.controller)")
+        wait_for(lambda: page.evaluate("Boolean(navigator.serviceWorker.controller)"))
         loads.clear()
     expect(page.locator("#setup")).to_be_visible(timeout=10000)
     page.fill("#setup-code", code.lower().replace("-", " "))  # typed loosely
@@ -401,9 +401,9 @@ def _runs_the_bots_release(page, fe, device):
     expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=40000)
     expect(page.locator("h1")).not_to_have_text("Tacitus stopped")
     bot_css = (WEBUI / "app.css").read_text()
-    assert _kept(page, "app.css") == bot_css
-    assert page.evaluate("fetch('app.css').then((r) => r.text())") == bot_css
-    assert _worker_state(page, "trusted")["hash"] == fe.bundle_hash()
+    wait_for(lambda: _kept(page, "app.css"), equals=bot_css)
+    wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=bot_css)
+    wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
     wait_for(lambda: fe.relay.store.device_by_id(device).get("attested_bundle") == fe.bundle_hash(), 15)
 
 
@@ -433,7 +433,7 @@ def test_a_computer_sets_up_with_a_code_and_runs_the_bots_release(browser, relay
         expect(tail.locator("#way-computer")).to_be_visible()
         tail.click("#way-computer")
         expect(tail.locator("#handoff-code")).to_have_text(re.compile(r"^[0-9A-HJKMNP-TV-Z]{5}-[0-9A-HJKMNP-TV-Z]{5}$"))
-        code = tail.inner_text("#handoff-code")
+        code = tail.inner_text("#handoff-code")  # settled: the expect above waited for this code
         expect(tail.locator("#handoff-open")).to_have_text(url)  # http here: nothing to leave out
         mailbox = _rc().handoff_keys(code, rbase)[0]
         assert list(relay_bot["relay"].handoffs) == [mailbox]  # left with the real relay
@@ -447,7 +447,7 @@ def test_a_computer_sets_up_with_a_code_and_runs_the_bots_release(browser, relay
         expect(page.locator("#relay-note")).to_contain_text(f"code {d['code'][:3]} {d['code'][3:]}")
         assert [u for u in asked if "/h/" in u] == [f"{rbase}/h/{mailbox}"]
         assert not relay_bot["relay"].handoffs  # read once
-        assert page.evaluate("loadPairing().then((r) => [r.hosted, r.bundle])") == [True, fe.bundle_hash()]
+        wait_for(lambda: page.evaluate("loadPairing().then((r) => [r.hosted, r.bundle])"), equals=[True, fe.bundle_hash()])
 
         expect(tail.locator("#handoff-ask")).to_have_text(
             f"The computer shows a six-digit code. Tap Approve if it is {d['code'][:3]} {d['code'][3:]}.", timeout=10000)
@@ -458,19 +458,20 @@ def test_a_computer_sets_up_with_a_code_and_runs_the_bots_release(browser, relay
         _runs_the_bots_release(page, fe, d["id"])
         assert "tr2=" not in page.url and code.replace("-", "") not in page.url
         # Every kept copy is a file of the bot's manifest, at its exact address.
-        keys = page.evaluate("caches.open('tacitus-webchat-v3').then((c) => c.keys()).then((r) => r.map((q) => q.url))")
-        assert keys and not [k for k in keys if "?" in k or "relay=" in k], keys
+        wait_for(lambda: (keys := page.evaluate("caches.open('tacitus-webchat-v3').then((c) => c.keys())"
+                                                ".then((r) => r.map((q) => q.url))"))
+                 and not [k for k in keys if "?" in k or "relay=" in k])
         page.goto(shown)
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
-        assert "the website's own index" not in page.content()  # the bot's index, not the website's
+        wait_for(lambda: "the website's own index" not in page.content())  # the bot's index, not the website's
         # The website's release.txt and a stray link stop nothing.
         page.goto(url + "release.txt")
-        assert page.inner_text("body").strip() == WEBSITE_RELEASE.strip()
+        wait_for(lambda: page.inner_text("body").strip(), equals=WEBSITE_RELEASE.strip())
         assert page.goto(url + "stray.html").status == 404
         page.goto(url)
         expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
-        assert _worker_state(page, "refused") is None
-        assert _worker_state(page, "trusted")["hash"] == fe.bundle_hash()
+        wait_for(lambda: _worker_state(page, "refused") is None)
+        wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         assert not errors, errors
     finally:
         for c in contexts:
@@ -492,13 +493,13 @@ def test_a_phone_through_the_relay_adds_a_computer(browser, relay_bot, tmp_path)
     try:
         _tail, phone, phone_errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
         (own,) = fe.relay.devices()
-        assert phone.evaluate("() => T.relay") is True
-        assert phone.evaluate("() => [S.me.owner_routes, S.me.handoff]") == ["handoff", True]
+        wait_for(lambda: phone.evaluate("() => T.relay") is True)
+        wait_for(lambda: phone.evaluate("() => [S.me.owner_routes, S.me.handoff]"), equals=["handoff", True])
         open_devices(phone)
         expect(phone.locator("#add-ways")).to_be_hidden()
         expect(phone.locator("#add-computer")).to_be_visible()
         expect(phone.locator("#handoff-code")).to_have_text(re.compile(r"^\w{5}-\w{5}$"), timeout=10000)
-        code = phone.inner_text("#handoff-code")
+        code = phone.inner_text("#handoff-code")  # settled: the expect above waited for this code
         dm = lambda: [m["text"] for m in fe.store.threads("dm", 50, None)]  # noqa: E731
         wait_for(lambda: any("made a code to add a computer" in t for t in dm()), 10)
         assert not any(code in t or code.replace("-", "") in t for t in dm())  # never the code itself

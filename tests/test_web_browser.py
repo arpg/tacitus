@@ -187,6 +187,48 @@ TWINS = """<!doctype html><html><body><form>
 </form></body></html>"""
 
 
+class _SlowPage:
+    """A page on a busy machine: its screenshot runs past its timeout."""
+    url = "https://forms.example/apply"
+
+    def evaluate(self, script):
+        return [{"label": "Name", "name": "name", "value": "Entered", "selector": "#name"}]
+
+    def locator(self, selector):
+        return SimpleNamespace(inner_text=lambda timeout: "Apply here")
+
+    def screenshot(self, full_page):
+        raise TimeoutError("Page.screenshot: Timeout 15000ms exceeded.")
+
+    def title(self):
+        return "Apply"
+
+
+def test_a_slow_screenshot_keeps_the_fields_and_says_what_was_not_read(tmp_path, monkeypatch):
+    """A snapshot reads each part on its own: a screenshot that times out
+    leaves the fields, the text and the title, and names itself in
+    `unread`; a read that ends well stays ok."""
+    monkeypatch.setattr(W.F, "EA_DIR", tmp_path)
+    got = W.snapshot(_SlowPage(), 1000)
+    assert got["fields"][0]["value"] == "Entered" and got["content"] == "Apply here" and got["title"] == "Apply"
+    assert got["screenshot"] == "" and got["unread"] == ["screenshot: Page.screenshot: Timeout 15000ms exceeded."]
+
+    @contextmanager
+    def page_of(url, blocked, policy):
+        yield _SlowPage()
+    monkeypatch.setattr(W, "open_page", page_of)
+    monkeypatch.setattr(W.F, "validate_url", lambda url: {"host": "forms.example", "ips": ["8.8.8.8"], "addrinfo": []})
+    monkeypatch.setattr(W.F, "_log_event", lambda *a, **k: None)
+    args = SimpleNamespace(verb="read", url=_SlowPage.url, actions_json="[]", max_chars=1000)
+    result = W.run(args)
+    assert result["ok"] is True and result["fields"][0]["name"] == "name" and "error" not in result
+    # The page itself gone after an error: the result says so, never quietly without it.
+    monkeypatch.setattr(W, "snapshot", lambda page, n: (_ for _ in ()).throw(
+        RuntimeError("Target page, context or browser has been closed")))
+    result = W.run(args)
+    assert result["ok"] is False and result["unread"] == ["page: Target page, context or browser has been closed"]
+
+
 def test_real_browser_inspects_previews_and_verifies_submission(tmp_path, monkeypatch):
     """Actual Chromium, with HTTP transport replaced by an in-memory site.
 

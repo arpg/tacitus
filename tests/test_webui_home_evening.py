@@ -50,9 +50,9 @@ def sources():
 
 def evening_app(app, **kw):
     kw.setdefault("context", CLOCK)
-    page, stub, errors = app(home=payload(), home_src=lambda tz: sources(), **kw)
-    stub.home_full = lambda key: payload(key)
-    return page, stub, errors
+    def setup(stub):  # before the page reads Home: an evening kept on the device asks for it at once
+        stub.home_full = lambda key: payload(key)
+    return app(home=payload(), home_src=lambda tz: sources(), setup=setup, **kw)
 
 
 def test_after_work_home_shows_the_short_list_tomorrow_and_the_rest_folded_for_the_morning(app):
@@ -98,10 +98,9 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
     done.locator("summary").click()
     expect(done.locator(".h-block")).to_have_count(5)
     parts = ".h-page .h-hello, .h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
-    order = page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
-                          ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts)
-    assert order == ["h-hello", "h-tally", "SECTION", "h-shape", "h-next", "h-since", "h-done", "h-cal",
-                     "h-report", "h-peek"], order
+    wait_for(lambda: page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
+                                   ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts),
+             equals=["h-hello", "h-tally", "SECTION", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
     stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
     expect(page.locator(".h-question")).to_have_count(1)
     expect(page.locator("section.h-since h2")).to_have_text("Since you last checked in at 8:12 AM")
@@ -119,11 +118,11 @@ def test_the_whole_list_for_this_evening_and_back(app):
     # remembered on this device for this evening: a new visit asks for it again
     page.reload()
     expect(page.locator(".h-main h2").filter(has_text="Left for you")).to_have_text("Left for you (6)")
-    assert stub.home_gets[-1]["full"] == KEY
+    wait_for(lambda: stub.home_gets[-1]["full"], equals=KEY)
     page.get_by_role("button", name="Show the short list").click()
     expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (2)")
     wait_for(lambda: "full" not in stub.home_gets[-1])
-    assert page.evaluate("localStorage.getItem('tacitus-home-full')") == ""
+    wait_for(lambda: page.evaluate("localStorage.getItem('tacitus-home-full')"), equals="")
     assert not errors, errors
 
 
@@ -135,7 +134,7 @@ def test_settings_home_turns_the_short_list_after_work_off_and_on(app):
     expect(page.locator("#home-rows input[name='evening'][value='short']")).to_be_checked()
     page.click("#home-rows label:has-text('Everything')")
     wait_for(lambda: stub.home_posts)
-    assert stub.home_posts == [{"evening": "whole"}] and stub.home_settings["evening"] == "whole"
+    wait_for(lambda: stub.home_posts == [{"evening": "whole"}] and stub.home_settings["evening"] == "whole")
     expect(page.locator("#home-note")).to_have_text("Saved.")
     page.click("#home-rows label:has-text('A short list')")
     wait_for(lambda: len(stub.home_posts) == 2)
@@ -176,9 +175,9 @@ def test_the_evening_fits_a_phone_and_a_foldable_and_every_control_takes_a_finge
                                      context={"has_touch": True, "is_mobile": True, **CLOCK})
     expect(page.locator(".h-greet")).to_be_visible()
     page.evaluate("document.querySelectorAll('details.h-card').forEach((d) => { d.open = true; })")
-    assert page.evaluate(SIDEWAYS)[0] == 0
-    assert page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth") == 0
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    wait_for(lambda: page.evaluate("$('thread-list').scrollWidth - $('thread-list').clientWidth"), equals=0)
     page.evaluate("$('thread-list').style.height = 'auto'; $('thread-list').style.overflow = 'visible'")
-    small = page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item, .h-shape .btn"))
-    assert small == [], (width, small)
+    wait_for(lambda: page.evaluate(SMALL_TARGETS.replace("a.thread-item", "a.thread-item, .h-page a, .h-item, .h-shape .btn")),
+             equals=[], msg=width)
     assert not errors, errors

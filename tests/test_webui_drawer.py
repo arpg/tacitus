@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
     FAKE_PROMPT, PHONE, SIDEWAYS, SMALL_TARGETS, SUBS, app, browser, drawer_drawn, open_thread,
-    stub_factory, wait_for,
+    settled, stub_factory, wait_for,
 )
 
 
@@ -65,51 +65,53 @@ def test_the_menu_takes_the_width_its_names_need_and_drags_wider(app):
                  "aria-valuemin": "180", "aria-valuemax": "420", "tabindex": "0"}.items():
         expect(edge).to_have_attribute(k, v)
     expect(edge).to_be_visible()
-    own = page.evaluate(NAV_W)
+    drawer_drawn(page)
+    own = page.evaluate(NAV_W)  # settled: drawer_drawn, every name the menu fits is drawn
     assert 240 <= own <= 300
     expect(edge).to_have_attribute("aria-valuenow", str(own))
-    names = page.evaluate(NAMES)
-    assert {n for n, _h, _t in names} >= {"Action requests", "Ask Tacitus", "Scheduling", "example-project"}
-    assert all(hgt < 25 and title is None for _n, hgt, title in names), names  # one line each, nothing cut
+    wait_for(lambda: {n for n, _h, _t in page.evaluate(NAMES)} >= {"Action requests", "Ask Tacitus", "Scheduling",
+                                                                   "example-project"})
+    wait_for(lambda: all(hgt < 25 and title is None for _n, hgt, title in page.evaluate(NAMES)))  # one line each, nothing cut
     # A long name wraps to two lines at the widest the menu takes by itself; a longer one is cut there.
     stub.add_room("made up workshop on rooms with long names")
     stub.add_room("an imaginary programme on the wrapping of very long room names in a narrow menu")
     expect(page.locator(".c-name", has_text="an-imaginary-programme")).to_have_count(1)
     wait_for(lambda: page.evaluate(NAV_W) == 300)
-    names = {n: (hgt, title) for n, hgt, title in page.evaluate(NAMES)}
-    hgt, title = names["made-up-workshop-on-rooms-with-long-names"]
-    assert 30 < hgt < 45 and title is None
     long = "an-imaginary-programme-on-the-wrapping-of-very-long-room-names-in-a-narrow-menu"
-    assert names[long][0] < 45 and names[long][1] == long
+    named = lambda: {n: (hgt, title) for n, hgt, title in page.evaluate(NAMES)}  # noqa: E731
+    wait_for(lambda: 30 < named()["made-up-workshop-on-rooms-with-long-names"][0] < 45
+             and named()["made-up-workshop-on-rooms-with-long-names"][1] is None)
+    wait_for(lambda: named()[long][0] < 45 and named()[long][1] == long)
     # A drag sets the width; this browser keeps it.
     _drag(page, 60)
-    assert page.evaluate(NAV_W) == 360
+    wait_for(lambda: page.evaluate(NAV_W), equals=360)
     expect(edge).to_have_attribute("aria-valuenow", "360")
-    assert page.evaluate(KEPT_W) == "360"
+    wait_for(lambda: page.evaluate(KEPT_W), equals="360")
     page.reload()
     page.wait_for_selector(".thread-item")
-    assert page.evaluate(NAV_W) == 360
+    wait_for(lambda: page.evaluate(NAV_W), equals=360)
     # As wide as it goes: 420px, and on a narrower window the conversation keeps 480px.
     _drag(page, 300)
-    assert page.evaluate(NAV_W) == 420
-    assert page.evaluate("$('thread').getBoundingClientRect().width") == 1280 - 420 - 320
+    wait_for(lambda: page.evaluate(NAV_W), equals=420)
+    wait_for(lambda: page.evaluate("$('thread').getBoundingClientRect().width"), equals=1280 - 420 - 320)
     page.set_viewport_size({"width": 1201, "height": 800})
-    assert page.evaluate("$('thread').getBoundingClientRect().width") >= 480
+    wait_for(lambda: page.evaluate("$('thread').getBoundingClientRect().width") >= 480)
     page.set_viewport_size({"width": 1280, "height": 800})
-    assert page.evaluate(NAV_W) == 420
+    wait_for(lambda: page.evaluate(NAV_W), equals=420)
     # A double-click gives back the menu's own width, and forgets the one kept.
     edge.dblclick()
     wait_for(lambda: page.evaluate(NAV_W) == 300)
-    assert page.evaluate(KEPT_W) is None
+    wait_for(lambda: page.evaluate(KEPT_W) is None)
     assert not errors, errors
     # A browser that keeps nothing: the menu at its own width, and a drag for this visit.
     page, stub, errors = app(init=NO_STORAGE)
     page.wait_for_selector(".thread-item")
     page.click("#welcome-skip")  # it cannot remember the welcome was closed either
-    own = page.evaluate(NAV_W)
+    drawer_drawn(page)
+    own = page.evaluate(NAV_W)  # settled: drawer_drawn, every name the menu fits is drawn
     assert 240 <= own <= 300
     _drag(page, 40)
-    assert page.evaluate(NAV_W) == own + 40
+    wait_for(lambda: page.evaluate(NAV_W), equals=own + 40)
     assert not errors, errors
 
 
@@ -123,24 +125,25 @@ def test_the_menu_s_edge_moves_with_the_keys_and_keeps_the_split(app):
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
     edge = page.locator("#nav-edge")
-    own = page.evaluate(NAV_W)
+    drawer_drawn(page)
+    own = page.evaluate(NAV_W)  # every name the menu fits is drawn
     edge.focus()
     for key, want in (("ArrowRight", own + 16), ("Shift+ArrowLeft", own - 48), ("Home", 180), ("End", 420)):
         edge.press(key)
-        assert page.evaluate(NAV_W) == want, key
+        wait_for(lambda: page.evaluate(NAV_W), equals=want, msg=key)
         expect(edge).to_have_attribute("aria-valuenow", str(want))
-        assert page.evaluate(KEPT_W) == str(want)
+        wait_for(lambda: page.evaluate(KEPT_W), equals=str(want))
     edge.press("Enter")
-    assert page.evaluate(NAV_W) == own
-    assert page.evaluate(KEPT_W) is None
+    wait_for(lambda: page.evaluate(NAV_W), equals=own)
+    wait_for(lambda: page.evaluate(KEPT_W) is None)
     page.set_viewport_size({"width": 1100, "height": 800})
     split = "[$('threads').getBoundingClientRect().width, $('thread').getBoundingClientRect().left]"
-    assert page.evaluate(NAV_W) == min(own, 250)
-    assert page.evaluate(split) == [550 - min(own, 250), 550]
+    wait_for(lambda: page.evaluate(NAV_W), equals=min(own, 250))
+    wait_for(lambda: page.evaluate(split), equals=[550 - min(own, 250), 550])
     edge.press("End")
-    assert page.evaluate(NAV_W) == 290
-    assert page.evaluate(split) == [260, 550]
-    assert page.evaluate(KEPT_W) == "290"  # the width shown, not the one asked for
+    wait_for(lambda: page.evaluate(NAV_W), equals=290)
+    wait_for(lambda: page.evaluate(split), equals=[260, 550])
+    wait_for(lambda: page.evaluate(KEPT_W), equals="290")  # the width shown, not the one asked for
     assert not errors, errors
 
 
@@ -164,15 +167,15 @@ def test_the_menu_s_foot_stays_inside_the_menu_at_every_width(app):
     expect(page.locator("#channels")).to_be_in_viewport()
     expect(page.locator("#install-btn")).to_be_visible()
     wait_for(lambda: page.evaluate("getComputedStyle($('channels')).transform") == "none")  # the drawer's slide ended
-    assert page.evaluate(OUTSIDE) == []
+    wait_for(lambda: page.evaluate(OUTSIDE), equals=[])
     for width in (1000, 1100, 1280):
         page.set_viewport_size({"width": width, "height": 800})
-        assert page.evaluate(OUTSIDE) == [], width
+        wait_for(lambda: page.evaluate(OUTSIDE), equals=[], msg=width)
         page.locator("#nav-edge").press("Home")
-        assert page.evaluate(NAV_W) == 180
-        assert page.evaluate(OUTSIDE) == [], width
+        wait_for(lambda: page.evaluate(NAV_W), equals=180)
+        wait_for(lambda: page.evaluate(OUTSIDE), equals=[], msg=width)
         page.locator("#nav-edge").press("Enter")
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -183,25 +186,25 @@ def test_a_phone_gets_44px_targets_and_never_scrolls_sideways(app):
                              context={"has_touch": True, "is_mobile": True, "device_scale_factor": 3})
     page.wait_for_selector(".thread-item")
     # Closed, the drawer is out of the tab order.
-    assert page.evaluate("getComputedStyle($('channels')).visibility") == "hidden"
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate("getComputedStyle($('channels')).visibility"), equals="hidden")
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.click("#menu")
     expect(page.locator("#channels")).to_be_in_viewport()
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.click("#scrim", position={"x": 370, "y": 400})
     open_thread(page, "Draft a reply")
     page.evaluate("document.querySelector('.card-actions').scrollIntoView({ block: 'center' })")
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     page.click("#back")
     open_thread(page, "Open a room")
-    assert page.evaluate(SMALL_TARGETS) == []
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     stub.emit_bot(W.MAIN, "Wide: https://e.example/" + "a/" * 80 + " " + "x" * 120
                   + "\n\n```\n" + "y = 1  " * 40 + "\n```\n\n| a | b | c |\n|---|---|---|\n"
                   + "| one two three four | five six seven eight | nine ten eleven twelve |")
     page.click("#back")
     open_thread(page, "Wide:")
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -228,7 +231,7 @@ def test_a_rooms_dots_open_its_menu_and_rename_it_in_place(app):
     import webui_stub_server as W
     page, stub, errors = app()
     page.wait_for_selector(".thread-item")
-    assert page.locator("#channel-list > a.chan .room-more").count() == 0
+    wait_for(lambda: page.locator("#channel-list > a.chan .room-more").count(), equals=0)
     expect(page.locator(".chan-row")).to_have_count(3)  # the room, the archived one and the digests
     row, menu = page.locator(f'.chan-row[data-room="{W.ROOM}"]'), page.locator("#room-menu")
     dots = row.locator(".room-more")
@@ -237,7 +240,7 @@ def test_a_rooms_dots_open_its_menu_and_rename_it_in_place(app):
     dots.click()
     expect(menu.locator("h2")).to_have_text("example-project")
     expect(menu.locator("button:not(.swatch)")).to_have_text(["Rename room", "Mute", "Archive room", "Cancel"])
-    assert page.evaluate("location.hash") == "#/stream%3A9"  # the dots open no room
+    wait_for(lambda: page.evaluate("location.hash"), equals="#/stream%3A9")  # the dots open no room
     menu.get_by_role("button", name="Rename room").click()
     field = menu.locator("#room-menu-name")
     expect(field).to_have_value("example-project")
@@ -255,7 +258,7 @@ def test_a_rooms_dots_open_its_menu_and_rename_it_in_place(app):
     field.fill("  Atlas   paper ")
     menu.get_by_role("button", name="Save").click()
     expect(menu).to_be_hidden()
-    assert stub.room_changes == [{"id": W.ROOM, "name": "ea-Atlas paper"}]
+    wait_for(lambda: stub.room_changes, equals=[{"id": W.ROOM, "name": "ea-Atlas paper"}])
     expect(row.locator(".c-name")).to_have_text("Atlas paper")
     # a rename made elsewhere reaches the drawer as the bot's channel event
     stub.change_room(W.ROOM, name="ea-atlas")
@@ -277,7 +280,7 @@ def test_archive_asks_once_and_bring_back_returns_the_room(app):
     expect(menu.locator("button")).to_have_text(["Cancel", "Archive"])
     menu.get_by_role("button", name="Archive", exact=True).click()
     expect(menu).to_be_hidden()
-    assert stub.room_changes == [{"id": W.ROOM, "archived": True}]
+    wait_for(lambda: stub.room_changes, equals=[{"id": W.ROOM, "archived": True}])
     archived = page.locator("#channel-list details.archived")
     expect(archived.locator("summary")).to_have_text("Archived (2)")
     expect(archived.locator(".c-name")).to_have_text(["example-project", "old-project"])
@@ -289,8 +292,45 @@ def test_archive_asks_once_and_bring_back_returns_the_room(app):
     expect(menu.locator("button")).to_have_text(["Bring back", "Cancel"])
     menu.get_by_role("button", name="Bring back").click()
     expect(menu).to_be_hidden()
-    assert stub.room_changes[-1] == {"id": W.OLD, "archived": False}
+    wait_for(lambda: stub.room_changes[-1], equals={"id": W.OLD, "archived": False})
     expect(page.locator(f'#channel-list > .chan-row[data-room="{W.OLD}"] .c-name')).to_have_text("old-project")
+    assert not errors, errors
+
+
+def test_a_menu_opened_while_the_app_loads_stays_open(app):
+    """On a slow network the owner opens the menu before the app has drawn
+    its first place: the first place the app opens on (and Home, which an
+    address with no place opens) leaves it open, and Settings shows in it
+    once the app is ready."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(**PHONE, setup=lambda stub: stub.slow.update({"GET /channels": 1.0}))
+    page.click("#menu")
+    expect(page.locator("#open-settings")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"#/home$|#/stream"))
+    expect(page.locator("body")).to_have_class(re.compile(r"\bdrawer\b"))
+    page.click("#open-settings")
+    expect(page.locator("#settings")).to_be_visible()
+    assert not errors, errors
+
+
+def test_the_archived_fold_stays_as_the_owner_left_it_through_a_redraw(app):
+    """Archived opened by the owner stays open when the menu draws again (a
+    new message's count), and shut once the owner shuts it."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app()
+    page.wait_for_selector(".thread-item")
+    archived = page.locator("#channel-list details.archived")
+    archived.locator("summary").click()
+    expect(archived).to_have_attribute("open", "")
+    stub.emit_bot(W.SCHED, "A new time came in.")
+    expect(page.locator(f'a.chan[href="#/{quote(W.SCHED, safe="")}"] .badge')).to_have_text("1")
+    expect(archived).to_have_attribute("open", "")
+    archived.locator("summary").click()
+    expect(archived).not_to_have_attribute("open", "")
+    stub.emit_bot(W.SCHED, "Another time came in.")
+    expect(page.locator(f'a.chan[href="#/{quote(W.SCHED, safe="")}"] .badge')).to_have_text("2")
+    expect(archived).not_to_have_attribute("open", "")
     assert not errors, errors
 
 
@@ -306,13 +346,15 @@ def test_a_muted_channel_keeps_its_count_off_the_menu_and_the_title(app):
     expect(page.locator('a.chan[href="#/stream%3A9"] .badge')).to_be_visible()
     shown = lambda: int((re.match(r"\((\d+)\)", page.title()) or [0, 0])[1])  # noqa: E731
     names = lambda: page.locator("#channel-list .c-name").all_text_contents()  # noqa: E731
-    before, order = shown(), names()
+    drawer_drawn(page)
+    settled(page)
+    before, order = shown(), names()  # Recent's first read drawn, no read on its way
     stub.emit_bot(W.DIGEST, "Mail digest one")
     stub.emit_bot(W.DIGEST, "Mail digest two")
     digest = page.locator(f'.chan-row[data-room="{W.DIGEST}"]')
     expect(digest.locator(".badge.muted")).to_have_text("2")
     expect(digest.locator("a.chan")).not_to_have_class(re.compile(r"\bunread\b"))
-    assert shown() == before and names() == order
+    wait_for(lambda: shown() == before and names() == order)
     room = page.locator(f'.chan-row[data-room="{W.ROOM}"]')
     stub.emit_bot(W.ROOM, "A note in the room")
     expect(room.locator(".badge")).to_be_visible()
@@ -322,7 +364,7 @@ def test_a_muted_channel_keeps_its_count_off_the_menu_and_the_title(app):
     room.locator(".room-more").click()
     menu.get_by_role("button", name="Mute").click()
     expect(menu).to_be_hidden()
-    assert stub.room_changes == [{"id": W.ROOM, "muted": True}]
+    wait_for(lambda: stub.room_changes, equals=[{"id": W.ROOM, "muted": True}])
     expect(room.locator(".badge.muted")).to_have_text(str(in_room))
     expect(page).to_have_title(f"({before - in_room}) Tacitus" if before > in_room else "Tacitus")
     digest.hover()
@@ -331,7 +373,7 @@ def test_a_muted_channel_keeps_its_count_off_the_menu_and_the_title(app):
     expect(menu.locator("button")).to_have_text(["Unmute", "Cancel"])
     menu.get_by_role("button", name="Unmute").click()
     expect(menu).to_be_hidden()
-    assert stub.room_changes[-1] == {"id": W.DIGEST, "muted": False}
+    wait_for(lambda: stub.room_changes[-1], equals={"id": W.DIGEST, "muted": False})
     expect(digest.locator(".badge:not(.muted)")).to_have_text("2")
     expect(page).to_have_title(f"({before - in_room + 2}) Tacitus")
     assert not errors, errors
@@ -364,6 +406,7 @@ def test_debug_mode_off_leaves_the_health_room_out_and_the_switch_brings_it_back
     expect(room).to_have_count(1)
     expect(room.locator(".c-name")).to_have_text("health")
     expect(page).to_have_title(f"({before + 1}) Tacitus")
+    expect(box).to_be_enabled()  # the save answered: a tap before then is one the switch ignores
     row.click()
     expect(box).not_to_be_checked()
     wait_for(lambda: stub.debug_posts[-1] == {"on": False})
@@ -402,20 +445,21 @@ def test_a_long_press_on_a_room_opens_its_menu_as_a_sheet_on_a_phone(app):
     expect(page.locator(f'.chan-row[data-room="{W.ROOM}"] .room-more')).to_be_hidden()
     before = page.evaluate("location.hash")
     page.locator(f'.chan-row[data-room="{W.ROOM}"]').scroll_into_view_if_needed()  # under More, past Recent
-    assert page.evaluate(PRESS, f'.chan-row[data-room="{W.ROOM}"] a.chan') == before
+    page.evaluate(PRESS, f'.chan-row[data-room="{W.ROOM}"] a.chan')
+    expect(page).to_have_url(re.compile(re.escape(before) + "$"))  # the press opened nothing
     menu = page.locator("#room-menu")
     expect(menu).to_be_visible()
-    box = menu.bounding_box()
-    assert (round(box["x"]), round(box["width"]), round(box["y"] + box["height"])) == (0, 390, 844)
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: (box := menu.bounding_box()) and (round(box["x"]), round(box["width"]), round(box["y"] + box["height"])),
+             equals=(0, 390, 844))
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     menu.get_by_role("button", name="Rename room").click()
-    assert page.evaluate(SMALL_TARGETS) == []
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     menu.get_by_role("button", name="Cancel").click()
     expect(menu).to_be_hidden()
     page.locator('#channel-list > a.chan[href="#/stream%3A9"]').scroll_into_view_if_needed()
     page.evaluate(PRESS, '#channel-list > a.chan[href="#/stream%3A9"]')
     expect(menu).to_be_hidden()
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
@@ -448,14 +492,13 @@ def test_new_message_and_new_room_sit_under_the_menu_s_header(app):
     expect(page.locator("#new-message")).to_have_text("New message")
     expect(page.locator("#new-room")).to_have_text("New room")
     expect(page.locator("#light-nav")).to_be_visible()
-    box = page.evaluate(ROW)
-    assert box["head"] <= box["row"] < box["search"], box
-    assert box["light"]["bottom"] <= box["row"], box  # the light stays in the header, clear of the row
+    box = wait_for(lambda: (b := page.evaluate(ROW))["head"] <= b["row"] < b["search"]
+                   and b["light"]["bottom"] <= b["row"] and b)  # the light stays in the header, clear of the row
     # side by side where the font lets both fit, else one under the other; never cut, never outside the menu
     side = box["message"]["right"] <= box["room"]["left"] and box["message"]["top"] == box["room"]["top"]
     assert side or box["room"]["top"] >= box["message"]["bottom"], box
-    assert page.evaluate(WHOLE), box
-    assert page.evaluate("$('drawer-foot').contains($('new-room'))") is False
+    wait_for(lambda: page.evaluate(WHOLE), msg=box)
+    wait_for(lambda: page.evaluate("$('drawer-foot').contains($('new-room'))") is False)
     page.goto(page.url.split("#")[0] + f"#/{W.SCHED}")
     expect(page.locator("#channel-name")).to_have_text("Scheduling")
     page.locator("#new-message").click()
@@ -466,24 +509,22 @@ def test_new_message_and_new_room_sit_under_the_menu_s_header(app):
     page.keyboard.press("Escape")
     # the menu at its narrowest stacks the two, each whole and inside it
     page.locator("#nav-edge").press("Home")
-    box = page.evaluate(ROW)
-    assert box["room"]["top"] >= box["message"]["bottom"], box
-    assert page.evaluate(WHOLE), box
+    wait_for(lambda: (box := page.evaluate(ROW))["room"]["top"] >= box["message"]["bottom"])
+    wait_for(lambda: page.evaluate(WHOLE))
     assert not errors, errors
     # a mode without rooms: New message alone, the row's whole width
     page, stub, errors = app(rooms=False)
     drawer_drawn(page)
     expect(page.locator("#new-room")).to_be_hidden()
-    box = page.evaluate(ROW)
-    assert abs(box["message"]["width"] - box["width"]) < 1, box
+    wait_for(lambda: abs((box := page.evaluate(ROW))["message"]["width"] - box["width"]) < 1)
     assert not errors, errors
     # a phone: the row in the drawer, full-size targets, and New message closes the drawer
     page, stub, errors = app(**PHONE)
     page.wait_for_selector(".thread-item")
     page.click("#menu")
     expect(page.locator("#new-message")).to_be_in_viewport()
-    assert page.evaluate(SMALL_TARGETS) == []
-    assert page.evaluate(SIDEWAYS) == [0, 0]
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     page.locator("#new-message").click()
     expect(page.locator("body")).not_to_have_class(re.compile(r"\bdrawer\b"))
     expect(page.locator("#text")).to_be_focused()
@@ -511,16 +552,15 @@ def test_a_room_is_a_card_in_its_color_and_its_menu_picks_another(app):
     blue, orange, clear = "rgb(0, 118, 186)", "rgb(242, 114, 0)", "rgba(0, 0, 0, 0)"
     room = page.locator(ROOM_LINK)
     expect(room).to_be_visible()
-    assert page.evaluate(ROOM_LOOK, ROOM_LINK) == {"border": blue, "width": "1px", "fill": clear, "bar": None}
-    assert room.locator(".c-icon").count() == 0
-    assert page.evaluate("$('channel-list').lastElementChild.matches('details')")  # Archived, after the rooms
-    assert page.evaluate(f"document.querySelector('{ROOM_LINK}').parentElement.previousElementSibling.matches('hr')")
+    wait_for(lambda: page.evaluate(ROOM_LOOK, ROOM_LINK), equals={"border": blue, "width": "1px", "fill": clear, "bar": None})
+    wait_for(lambda: room.locator(".c-icon").count(), equals=0)
+    wait_for(lambda: page.evaluate("$('channel-list').lastElementChild.matches('details')"))  # Archived, after the rooms
+    wait_for(lambda: page.evaluate(f"document.querySelector('{ROOM_LINK}').parentElement.previousElementSibling.matches('hr')"))
     room.click()
     expect(page.locator("#channel-name")).to_have_text("example-project")
     expect(page.locator("#channel-name")).to_have_class(re.compile(r"\broom-title\b"))
-    look = page.evaluate(ROOM_LOOK, ROOM_LINK)
-    assert (look["border"], look["fill"], look["bar"]) == (blue, clear, blue), look
-    assert page.evaluate(ROOM_LOOK, "#channel-name")["border"] == blue
+    wait_for(lambda: [page.evaluate(ROOM_LOOK, ROOM_LINK)[k] for k in ("border", "fill", "bar")], equals=[blue, clear, blue])
+    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["border"], equals=blue)
     # the right-click: the menu, its colors, a pick
     room.click(button="right")
     menu = page.locator("#room-menu")
@@ -528,12 +568,12 @@ def test_a_room_is_a_card_in_its_color_and_its_menu_picks_another(app):
     swatches = menu.locator(".swatch")
     expect(swatches).to_have_count(29)
     expect(menu.locator('.swatch[aria-pressed="true"]')).to_have_count(1)
-    assert swatches.nth(12).get_attribute("aria-pressed") == "true"  # #0076BA
+    wait_for(lambda: swatches.nth(12).get_attribute("aria-pressed"), equals="true")  # #0076BA
     swatches.nth(21).click()  # #F27200
     wait_for(lambda: {"id": W.ROOM, "color": "#F27200"} in stub.room_changes)
     expect(menu).to_be_hidden()
     wait_for(lambda: page.evaluate(ROOM_LOOK, ROOM_LINK)["border"] == orange)
-    assert page.evaluate(ROOM_LOOK, "#channel-name")["border"] == orange
+    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["border"], equals=orange)
     # no menu for Ask Tacitus: the browser keeps its own
     page.locator(f'#channel-list a.chan[href="#/{quote(W.MAIN, safe="")}"]').click(button="right")
     expect(menu).to_be_hidden()

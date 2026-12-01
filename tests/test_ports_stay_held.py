@@ -36,7 +36,12 @@ ALLOWED = {
 
 
 def _files() -> list[Path]:
-    return sorted((ROOT / "tests").rglob("*.py")) + sorted((ROOT / "botcore" / "tests").rglob("*.py"))
+    """The repository's own test files (tests/repo_files.py): never a copy
+    in another worktree or an ignored folder of a developer's checkout."""
+    import sys
+    sys.path.insert(0, str(ROOT / "tests"))
+    import repo_files
+    return repo_files.files("*.py", "tests", ROOT) + repo_files.files("*.py", "botcore/tests", ROOT)
 
 
 def _is_sockname(node, name: str) -> bool:

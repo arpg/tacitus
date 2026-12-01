@@ -165,11 +165,33 @@ let T = DIRECT;
 let RELAY = null; // the relay transport of this browser's pairing, once made
 const HOST_GONE_MS = 8000;
 
-// One call on the transport in use. A direct call that fails on the
+// One call on the API. Of several calls on one path the newest says how things are now: a read answered after a newer
+// read of its path started gives that one's answer, so a slow answer never draws an old list over a new one. A settings
+// page's save answers its values, so there a read follows a newer save too, and a save a newer save: a read asked
+// before the owner flipped a switch never turns it back. <html data-calls> counts the calls on their way.
+const PATHS = new Map(), onWay = (d) => { document.documentElement.dataset.calls = String((onWay.n += d)); };
+onWay.n = 0;
+async function call(method, path, body) {
+  const n = (call.n = (call.n || 0) + 1), p = request(method, path, body), read = method === 'GET';
+  const at = PATHS.get(path) || { open: 0, read: { n: 0 }, save: { n: 0 } };
+  PATHS.set(path, Object.assign(at, { open: at.open + 1, [read ? 'read' : 'save']: { n, p } }));
+  const kinds = /^\/settings\//.test(path) ? (read ? ['read', 'save'] : ['save']) : read ? ['read'] : [];
+  onWay(1);
+  try {
+    let got = await p;
+    for (let seen = n, q; (q = kinds.map((k) => at[k]).reduce((a, b) => (b.n > a.n ? b : a), { n: 0 })).n > seen;) {
+      seen = q.n;
+      try { got = await q.p; } catch { break; } // a newer call that failed: this answer stands
+    }
+    return got;
+  } finally { onWay(-1); if (--at.open === 0) PATHS.delete(path); }
+}
+
+// One request on the transport in use. A direct call that fails on the
 // network (the phone left the owner's network while the app was open)
 // picks the transport again; when that is the relay now, the call goes
 // again through it and the event stream moves over.
-async function call(method, path, body) {
+async function request(method, path, body) {
   let res;
   try {
     res = await T.api(method, path, body);
@@ -955,9 +977,10 @@ function renderChannels() {
     ...(more.length || rooms.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
     ...(more.length && rooms.length ? [h('hr', { class: 'rooms-rule' })] : []), ...rooms);
   const old = rows.filter((c) => c.archived);
-  if (old.length) {
-    box.append(h('details', { class: 'archived', open: old.some((c) => c.id === S.channel) },
-      h('summary', {}, `Archived (${old.length})`), old.map(item)));
+  if (old.length) { // the owner's open or shut stays through every redraw (a message's count, Recent)
+    const fold = h('details', { class: 'archived', open: S.archivedOpen ?? old.some((c) => c.id === S.channel) },
+      h('summary', { onclick: () => { S.archivedOpen = !fold.open; } }, `Archived (${old.length})`), old.map(item));
+    box.append(fold);
   }
   document.title = total ? `(${total}) Tacitus` : 'Tacitus';
   fitNav();
@@ -1089,16 +1112,17 @@ function renderThreads() {
 // edge by urgency with a word for Soon and Overdue. A tap opens it in place to the card as it is, with the same
 // buttons, the same route and the same rules; folded, it has no button. The answered ones fold to one line each under
 // a shut Earlier part. The bot sends every word of the folded block; an old card with none shows its title.
-Object.assign(S, { reqs: null, reqOpen: new Set(), reqMore: new Set() });
+Object.assign(S, { reqs: null, reqOpen: new Map(), reqMore: new Set() }); // reqOpen: an open one -> the one it linked on to
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
   if ((chan(S.channel) || {}).kind !== 'dm' || S.needsView || S.search) return;
-  // An open request whose status links on (its draft's Send request, one more question) gives way to that one.
+  // An open request whose status links on since it opened (its draft's Send request, one more question) gives way to
+  // that one; an old one the owner opened to read stays open.
   const all = [...S.reqs.waiting, ...S.reqs.done];
   for (const x of all) {
-    if (S.reqOpen.has(x.id) && x.next && all.some((y) => y.id === x.next)) { S.reqOpen.delete(x.id); S.reqFocus = x.next; }
+    if (S.reqOpen.has(x.id) && x.next && x.next !== S.reqOpen.get(x.id) && all.some((y) => y.id === x.next)) { S.reqOpen.delete(x.id); S.reqFocus = x.next; }
   }
   renderThreads();
   const r = S.reqFocus && all.find((x) => x.id === S.reqFocus);
@@ -1232,7 +1256,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
 }
 
 async function toggleRequest(r) {
-  S.reqOpen.has(r.id) ? S.reqOpen.delete(r.id) : S.reqOpen.add(r.id);
+  S.reqOpen.has(r.id) ? S.reqOpen.delete(r.id) : S.reqOpen.set(r.id, r.next || '');
   const redrawOne = () => {
     const li = $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"]`);
     if (li) { li.replaceWith(reqBlock(r)); $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"] .req-head`).focus(); }
@@ -1636,8 +1660,13 @@ function tellPart(it, x) {
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }), { value: S.homeNotes[ref] || '' });
   const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, 'Tell Tacitus');
   const sync = () => { go.disabled = busy || cardsOff() || !box.value.trim(); };
-  const send = () => !go.disabled && homeAct(it, 'note', box.value.trim()).then((o) => {
-    if (o.ok) { box.value = ''; delete S.homeNotes[ref]; sync(); loadItem(ref); } });
+  const send = () => { // the words leave the box as they go, so a redraw while they are on their way draws it empty
+    if (go.disabled) return;
+    const words = box.value.trim();
+    box.value = ''; delete S.homeNotes[ref]; sync();
+    homeAct(it, 'note', words).then((o) => { const now = $(id);
+      if (o.ok) loadItem(ref); else if (now && !now.value.trim()) { now.value = words; now.dispatchEvent(new Event('input')); } });
+  };
   const chips = (n.chips || []).map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
     box.value = S.homeNotes[ref] = c; sync(); box.focus(); box.setSelectionRange(c.length, c.length); } }, c));
   sync();
@@ -1917,11 +1946,12 @@ async function setState(ch, tk) {
   putState(key, { state, by: 'owner', at: old ? old.at : 0,
     reason: state === 'done' ? 'You tapped Done.' : 'You tapped Not done.' });
   stateShown();
+  const mark = S.stateSeq, last = () => S.stateMark.get(key) === mark; // a state learned since (an event) is newer than this answer
   try {
     const row = await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state });
-    if (row && row.state) putState(key, rowState(row));
+    if (row && row.state && last()) putState(key, rowState(row));
   } catch (e) {
-    if (old) S.states.set(key, old); else S.states.delete(key);
+    if (last()) { if (old) S.states.set(key, old); else S.states.delete(key); }
     toast(e.status === 403 && T.relay ? noCards() : `Not changed: ${e.message}`);
   }
   stateShown();
@@ -2077,7 +2107,8 @@ async function route() {
   if (!needs && !home) S.channel = ch;
   else if (!chan(S.channel)) S.channel = (defaultChannel() || {}).id || '';
   S.thread = needs || home ? '' : tk;
-  document.body.classList.remove('drawer');
+  if (S.placed) document.body.classList.remove('drawer'); // the first place leaves a menu opened while the app loaded
+  S.placed = true;
   document.body.dataset.view = S.thread ? 'thread' : 'threads';
   showChannelName(home ? 'Home' : S.needsView ? 'Needs you' : chan(ch));
   $('new-thread').hidden = S.needsView || home;
