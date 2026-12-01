@@ -996,3 +996,25 @@ def test_the_check_reads_only_the_stamps_until_a_row_changes(env, monkeypatch):
     things[0] = dataclasses.replace(things[0], unknown=("Whether he joins in April.", "Who chairs it."))
     assert C.ready(NOW + 540, **kw)["built"] == [1] and len(built) == reads + 1
     c.close()
+
+
+def test_the_live_snapshot_reads_the_clock_it_is_given(env, tmp_path, monkeypatch):
+    """A snapshot taken for another moment (a test's, a replay's) reads
+    that moment throughout: the registry's day and clock and the window
+    of the showings he left, never the real clock beside them."""
+    db = tmp_path / "ledger.db"
+    with sqlite3.connect(db) as conn:
+        conn.executescript(ledger.SCHEMA)
+    monkeypatch.setattr(ledger, "DB_PATH", db)
+    seen: dict = {}
+    real = ic.live_snap
+
+    def snap(**kw):
+        seen["snap"] = real(**kw)
+        return seen["snap"]
+    monkeypatch.setattr(ic, "live_snap", snap)
+    monkeypatch.setattr(C, "_shown_counts", lambda start, end: seen.update(end=end) or {})
+    then = NOW - 40 * 86400
+    C.live_snap(now=then, record={})
+    assert seen["snap"].now == then and seen["snap"].today == datetime.fromtimestamp(then, ZONE).date()
+    assert seen["end"].timestamp() == then
