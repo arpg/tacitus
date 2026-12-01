@@ -5827,6 +5827,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         relay's origin below "all". A choice sends no mail and creates no
         event; it carries no confirmation token.
 
+        `POST /api/home/here` is the sky tile's "Where am I?" on a trip
+        (docs/webchat.md, The sky): the device's latitude, longitude and time
+        zone, which the owner's own Tacitus keeps for this trip. A chat
+        action like the vote, so a phone away from home can send it.
+
         The commute (docs/webchat.md, The commute): `GET /api/home/commute`
         is what its card draws; `POST /api/home/commute` with {"act":
         "prepare" | "start" | "not_today", "batch": n} prepares today's
@@ -5892,6 +5897,17 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(404, {"ok": False, "said": "This is not on your list any more."})
                 return None
             self._json(200, got)
+            return None
+        if method == "POST" and rest == ["here"] and getattr(home, "here", None) is not None:
+            body = self._read_json()
+            lat, lon, tz = body.get("lat"), body.get("lon"), body.get("tz", "")
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)) \
+                    or not isinstance(tz, str) or len(tz) > 64:
+                raise _HttpError(400, "lat and lon are numbers, tz the name of a time zone")
+            try:
+                self._json(200, home.here(lat, lon, tz))
+            except ValueError as e:
+                raise _HttpError(400, str(e)[:300]) from None
             return None
         if rest == ["commute"] and callable(getattr(home, "commute", None)):
             if method == "GET":

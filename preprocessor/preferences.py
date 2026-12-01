@@ -563,6 +563,9 @@ SETTINGS: dict[str, Spec] = {
     "reply.ladder": Spec("ladder", "ledger", "REPLY_LADDER", "",
                          "days before a reply is drafted, named in the briefing, and ranked with "
                          "the day's work"),
+    # The sky tile on Home (sky.py): how long the place "Where am I?" set holds.
+    "home.sky.trip_days": Spec("days", "sky", "TRIP_DAYS", "",
+                               "days the place you set on a trip with Where am I? holds"),
     # Home (home_screen.py): how long its lists are, and the rough minutes
     # an item of each kind takes.
     "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Left for you shows"),

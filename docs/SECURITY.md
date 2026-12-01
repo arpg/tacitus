@@ -578,7 +578,11 @@ The other modules that reach the network log there too
 `list_digest.py`'s redirect walk (each HEAD hop), and `poll_filler.py`'s
 reads and submissions (host, poll id, the fields sent and their sizes). An
 owner process writes the same records to the owner-private
-`outbound-owner.jsonl` instead. `poll_filler.py fill-poll` puts only the
+`outbound-owner.jsonl` instead. The bot's weather read for Home's sky tile
+(`sky.py`, off unless the owner picks "Weather too") is an owner process
+and logs there: one GET to `api.open-meteo.com` with the place rounded to
+0.1 degree, at most every 30 minutes (docs/webchat.md, The sky).
+`poll_filler.py fill-poll` puts only the
 user's configured display name on a poll and refuses any other `--name`.
 `email_to_pdf.py` renders with scripts off, the browser context offline and
 every request the mail's HTML makes aborted, so a receipt PDF fetches no

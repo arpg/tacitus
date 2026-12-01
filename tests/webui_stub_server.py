@@ -101,7 +101,11 @@ serves Home: GET /api/home records each ask's time zone, check-in and
 POST /api/home/vote records the vote in `votes`, and the
 Settings page `home` reads `home_settings` and records each change in
 `home_posts`. `set_home` changes Home and sends a `home` event, as the
-bot's tick does.
+bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
+settings (`sky`, SKY unless a test gives its own; False: a bot without
+them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
+seconds later); POST /api/home/here
+(the tile's "Where am I?") records each body in `heres`.
 
 Home's items open in place (docs/webchat.md, Home): with `home_src` (a
 function of the device's zone that gives home_screen.Sources, as
@@ -249,6 +253,10 @@ ROOM_COLORS = (
     "#004D80", "#006C65", "#017100", "#F27200", "#B51800", "#970E53",
     "#FFFFFF", "#D6D5D5", "#929292", "#5E5E5E", "#000000")
 BASE = "/chat"
+# The sky's settings as a bot with Home and no place saved answers them (sky.page).
+SKY = {"sky": "sky", "temp": "F", "wind": "mph", "place": None,
+       "note": "Until you save your place, the sky is the one near Denver, with no weather."}
+
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json",
          ".svg": "image/svg+xml", ".png": "image/png"}
@@ -361,7 +369,7 @@ class Stub:
                  subscriptions: list | None = None, public_url: str | None = None,
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
-                 one_list: bool = False):
+                 one_list: bool = False, sky: dict | bool | None = None):
         self.cond = threading.Condition()
         self.status = status
         self.home = home
@@ -401,6 +409,15 @@ class Stub:
         self.mail_reads: list[str] = []
         self.notes: list[dict] = []  # one list: the notes and their turns (Sources.notes)
         self.note_presses: list[tuple] = []  # Home's hooks.note: (item info, words)
+        # The sky's part of Home's Settings page (/api/settings/sky): beside
+        # Home, as the bot registers it (`sky` False: a bot without it), each
+        # change in `sky_posts`; the tile's "Where am I?" (POST
+        # /api/home/here) in `heres`.
+        self.sky = (dict(SKY) if sky is None and (home is not None or home_src is not None)
+                    else (dict(sky) if sky else None))
+        self.sky_posts: list[dict] = []
+        self.sky_delay = 0.0  # seconds before a save of the sky's settings is answered
+        self.heres: list[dict] = []
         self.real = self._real_home(home_src) if home_src else None
         self.home_src = home_src
         if self.real is not None and home is None:
@@ -1378,6 +1395,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"on": s.details})
         if parts == ["settings", "home"] and "home" in s.settings:
             return self._json(200, s.home_settings)
+        if parts == ["settings", "sky"] and s.sky is not None:
+            return self._json(200, s.sky)
         if parts == ["home"] and s.home is not None:
             s.home_gets.append({"tz": q.get("tz", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
                                 **({"full": q["full"][0]} if q.get("full") else {})})
@@ -1532,6 +1551,27 @@ class Handler(BaseHTTPRequestHandler):
                 out = s.real.deeper(body.get("ref", ""))
             self._json(200, out) if out else self._json(404, {"ok": False, "said": "This is not on your list any more."})
             return after() if after else None
+        if parts == ["home", "here"] and s.home is not None:
+            body = json.loads(self._body() or b"{}")
+            s.heres.append(body)
+            return self._json(200, {"ok": True, "said": "Tacitus uses this place until you are back."})
+        if parts == ["settings", "sky"] and s.sky is not None:
+            body = json.loads(self._body() or b"{}")
+            s.sky_posts.append(body)
+            time.sleep(s.sky_delay)
+            ok = {"sky": ("off", "sky", "weather"), "temp": ("F", "C"), "wind": ("mph", "kmh")}
+            for k, v in body.items():
+                if k == "place" and isinstance(v, dict):
+                    try:
+                        s.sky["place"] = {"name": v.get("name", ""), "lat": float(v["lat"]), "lon": float(v["lon"])}
+                        s.sky["note"] = ""
+                    except (KeyError, TypeError, ValueError):
+                        return self._json(400, {"error": "Latitude and longitude are numbers, like 40.01 and -105.27."})
+                elif v in ok.get(k, ()):
+                    s.sky[k] = v
+                else:
+                    return self._json(400, {"error": f"The sky has no setting named {k!r}."})
+            return self._json(200, {**s.sky, "saved": True})
         if parts == ["home", "vote"] and s.home is not None:
             body = json.loads(self._body() or b"{}")
             if body.get("vote") not in ("up", "down") or not body.get("text"):

@@ -37,7 +37,7 @@ from webui_browser import (  # noqa: E402,F401
 # -- the files -------------------------------------------------------------
 
 FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js",
-         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg"]
+         "icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png", "favicon.svg", "sky.svg", "sky.css"]
 
 
 TEXT_FILES = ["index.html", "app.js", "qr.js", "bundle.js", "app.css", "manifest.webmanifest", "sw.js"]
@@ -66,9 +66,10 @@ def test_every_file_is_there():
 def test_the_page_loads_its_files_by_relative_path():
     tags = refs()
     scripts = [a.get("src") for t, a in tags if t == "script"]
-    links = {a.get("rel"): a.get("href") for t, a in tags if t == "link"}
+    links = {a.get("rel"): a.get("href") for t, a in tags if t == "link" and a.get("rel") != "stylesheet"}
     assert scripts == ["bundle.js", "qr.js", "app.js"]
-    assert links["stylesheet"] == "app.css"
+    # the app's own, then the sky tile's sprite palette (docs/webchat.md, The sky)
+    assert [a.get("href") for t, a in tags if t == "link" and a.get("rel") == "stylesheet"] == ["app.css", "sky.css"]
     assert links["manifest"] == "manifest.webmanifest"
     assert links["icon"] == "favicon.svg"
     assert links["apple-touch-icon"] == "icon-180.png"

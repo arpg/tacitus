@@ -1083,6 +1083,89 @@ the same way, sealed end to end, and may vote. The Settings page changes
 only in the owner's own web chat. The health room and debug-only content
 never reach Home.
 
+### The sky
+
+A small window beside the day on Home shows the sky where the owner is:
+the sun by day, the moon with its real phase at night, the weather now,
+the temperature and one line for the rest of the day or the night ("Rain
+from 3 pm", "Clear tonight, 19°", "Sunset at 4:38 pm"). It is the one
+decorative thing on Home, so it stays small and quiet.
+
+**The bot's side** (`preprocessor/sky.py`). Home's payload carries `sky`,
+ready to draw (`sky.tile`, one call in `home_screen.build`): `label` (the
+place, a few characters: "Pine Hollow", "near Lisbon", "Here"), `sprites`
+(the ids of `webui/sky.svg`, back to front), `time` (`day` or `night`),
+`gray` (a gray sky), `temp` ("41°" or empty), `line`, `at` (the reading's
+time once it is over an hour old), `read_at` (when the weather was read),
+`say` (the one sentence a screen reader says: "Cloudy, 41 degrees, rain
+from 3 pm, in Pine Hollow.") and `ask` ("Where am I?" or empty); `null`
+when the sky is off or no place can be named. Nothing in it changes as the
+minutes pass, so it sends the `home` event only when what it draws
+changes. No model is asked.
+
+- The sun and the moon are computed in the bot from the time and a
+  latitude and longitude, with no network: sunrise and sunset by the NOAA
+  solar formulas, the moon's phase (one of 8) and how much of it is lit by
+  Meeus' phase terms. South of the equator the moon is drawn lit on the
+  other side.
+- The weather (WMO codes, mapped to the sprites in one table, `sky.WMO`)
+  comes from a provider behind a small interface (`sky.PROVIDERS`;
+  Open-Meteo by default: free, no key, worldwide). Only an owner process
+  asks it (the bot, from Home's live read, `sky.read`), never the resident,
+  the browser or a test.
+- **What leaves the machine**, only with "Weather too" and a place the
+  owner set: one HTTPS GET to `api.open-meteo.com` with the latitude and
+  longitude rounded to one decimal (about 11 km) and the names of the
+  fields asked for; the machine's internet address is seen as by any
+  website. No name, no time zone and no unit leave it (it asks in metric
+  and converts here). At most one request every 30 minutes, a failed one
+  included, at least a minute apart whatever the place, one at a time, and
+  only while a device reads Home or one looked in the last two hours. Each
+  request is in the owner-private outbound log (`outbound-owner.jsonl`).
+  The answer is kept in the owner-private `sky-weather.json`: shown while
+  it is under three hours old (with its time after the first hour), after
+  that the tile shows the sun and the moon alone.
+
+**Where he is**, never guessed from mail (`sky.where`): at home, the home
+place he saved, else the principal city of the home time zone ("near
+Denver", from tzdata's `zone.tab`, no weather). While Home's mode is
+travel or vacation: the place "Where am I?" set on this trip (in the same
+time zone, younger than `home.sky.trip_days` days, 14 by default; it is
+not used once he is home); else today's trip block on the calendar when
+its location has coordinates, or a city tzdata names; else, in another
+time zone (the device's, or travel mode's), that zone's city, labelled
+"near Lisbon", with no weather, and the tile becomes a button: "Where am
+I?" reads this device's location on that tap alone (the browser's own
+permission prompt) and sends it to the owner's own Tacitus (`POST
+/api/home/here`, `Home.here`, a chat action like the vote, so a phone on
+the relay can send it), which keeps it for this trip.
+
+**Settings** (Settings, Home, The sky; `/api/settings/sky`, the
+owner-private `sky.json`; or `python3 preprocessor/sky.py
+mode|place|units|show|tile` as the owner): The sky is Off, Sun and moon
+(the default: nothing leaves the machine) or Weather too; temperature in
+°F or °C and wind in mph or km/h, by default from the country of the home
+time zone (°F and mph in the US); the home place, a name with a latitude
+and longitude, which "Use this device's location" fills from the browser's
+location on a tap (the boxes only: Save place sends them, to the owner's
+own Tacitus alone). Only the owner's own web chat saves them, as for every
+settings page. Enter in a Settings field never closes Settings (its pages
+are one dialog form); in the home place it saves the place.
+
+**The app's side.** The tile sits in the greeting's first row, beside the
+day, a 48 px window whose size is set before its art loads, so nothing
+moves when the sky or the weather arrives; with the sky off there is no
+tile and no room kept for one. Its art is `webui/sky.svg`, one sprite
+sheet of pixel-art layers on a 24 by 24 grid, drawn by
+`scripts/sky_sprites.py` (the sun, the moon in 8 phases, each also small,
+stars, clouds in five places, fog, drizzle, rain, heavy rain, sleet, snow,
+heavy snow, a bolt, wind) and stacked as the bot lists them, so a few
+sprites make every sky. Its palette and motion are `webui/sky.css` (tokens
+for the light and dark themes, moonlit clouds at night): a slow drift,
+twinkling stars, and rain and snow that fall a cell at a time, paused
+while the tile is off screen and none with reduced motion. The page only
+places the sprites and the words; a screen reader hears the one sentence.
+
 ### One list
 
 Home is the one place to act (`WebFrontend.one_list`, the web block's
