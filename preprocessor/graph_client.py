@@ -18,7 +18,7 @@ import time
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import msal
 import requests
@@ -743,17 +743,20 @@ def _confidential_auth_code_flow(scopes=None) -> str:
     if "auth_uri" not in flow:
         raise RuntimeError(f"Could not start auth-code flow: {flow}")
 
-    print(
-        "\nOpen this URL in your browser to sign in "
-        f"(confidential auth-code flow):\n{flow['auth_uri']}\n",
-        file=sys.stderr,
-    )
-    _patch_wsl_browser()
-    webbrowser.open(flow["auth_uri"])
+    def offer(_port: int) -> None:
+        print(
+            "\nOpen this URL in your browser to sign in "
+            f"(confidential auth-code flow):\n{flow['auth_uri']}\n",
+            file=sys.stderr,
+        )
+        _patch_wsl_browser()
+        webbrowser.open(flow["auth_uri"])
+        print(f"Waiting for the sign-in redirect on {host}:{port} ...", file=sys.stderr)
 
-    print(f"Waiting for the sign-in redirect on {host}:{port} ...", file=sys.stderr)
-    # blocks until the redirect with this flow's state arrives
-    captured = _await_redirect(host, port, state=flow.get("state"), path=parsed.path or "/")
+    # binds the redirect's port, offers the link, and blocks until the
+    # redirect with this flow's state arrives
+    captured = _await_redirect(host, port, state=flow.get("state"), path=parsed.path or "/",
+                               ready=offer)
 
     if "error" in captured:
         raise RuntimeError(
@@ -785,7 +788,20 @@ def _loopback_listeners(host: str, port: int) -> list:
     """Listening sockets for the sign-in redirect on `port`: 127.0.0.1 and
     ::1 for a loopback name (a browser may resolve localhost to either, and
     a family left unbound is a port another local process could take), or
-    `host` alone. A machine with no IPv6 loopback gets the IPv4 one."""
+    `host` alone. A machine with no IPv6 loopback gets the IPv4 one; a
+    family that exists and cannot be held raises. Port 0 takes a port the
+    system picks that is free in every family (the tests' listeners)."""
+    import errno as _errno
+    for _ in range(50 if port == 0 else 1):
+        try:
+            return _bind_loopbacks(host, port)
+        except OSError as e:
+            if port or e.errno != _errno.EADDRINUSE:
+                raise
+    raise OSError(_errno.EADDRINUSE, "no port is free on every loopback")
+
+
+def _bind_loopbacks(host: str, port: int) -> list:
     import errno as _errno
     import socket
     if host in ("localhost", "127.0.0.1", "::1", "[::1]"):
@@ -806,6 +822,7 @@ def _loopback_listeners(host: str, port: int) -> list:
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 sock.bind((addr, port))
+                port = sock.getsockname()[1]
                 sock.listen(16)
                 sock.setblocking(False)
             except OSError as e:
@@ -861,24 +878,30 @@ def _answer_redirect(conn, data: bytes, state: Optional[str], path: str) -> Opti
 
 
 def _await_redirect(host: str, port: int, timeout: Optional[float] = None, *,
-                    state: Optional[str] = None, path: str = "/") -> dict:
+                    state: Optional[str] = None, path: str = "/",
+                    ready: Optional[Callable[[int], None]] = None) -> dict:
     """The query of the sign-in redirect on a loopback listener at `port`:
     the first GET to `path` whose `state` equals the flow's `state`. Every
     other request gets a 400 and is ignored (noted once on stderr), so a
     local process cannot end the sign-in with a query of its own. It binds
-    127.0.0.1 and ::1 for a loopback `host` (_loopback_listeners); each
-    connection has _REDIRECT_CONN_TIMEOUT seconds to send its request
-    line, and connections are read side by side, so an idle one delays
-    neither the redirect nor the timeout. {} when no redirect arrives
-    within `timeout` seconds (None waits for ever)."""
+    127.0.0.1 and ::1 for a loopback `host` (_loopback_listeners) and only
+    then calls `ready` with the port, which offers the sign-in link: no
+    browser is sent to a port this process does not hold yet, and a port
+    it cannot hold raises before any link goes out. Each connection has
+    _REDIRECT_CONN_TIMEOUT seconds to send its request line, and
+    connections are read side by side, so an idle one delays neither the
+    redirect nor the timeout. {} when no redirect arrives within `timeout`
+    seconds of the link (None waits for ever)."""
     import selectors
-    deadline = None if timeout is None else time.monotonic() + timeout
     path = path or "/"
     listeners = _loopback_listeners(host, port)
     sel = selectors.DefaultSelector()
     pending: dict = {}   # connection -> [bytes read, when it expires]
     warned = False
     try:
+        if ready is not None:
+            ready(listeners[0].getsockname()[1])
+        deadline = None if timeout is None else time.monotonic() + timeout
         for sock in listeners:
             sel.register(sock, selectors.EVENT_READ, "listen")
         while True:
@@ -1196,26 +1219,31 @@ def _published_redirect_uri() -> str:
 def _loopback_sign_in(app, scopes: list, redirect_uri: str,
                       wait: Optional[float] = None) -> dict:
     """A public client's authorization-code sign-in with PKCE (MSAL makes
-    the code verifier) on a loopback redirect: print the link, open a
-    browser, catch the redirect, redeem the code. The MSAL result, or
+    the code verifier) on a loopback redirect: hold the redirect's port on
+    both loopbacks, then print the link and open a browser, catch the
+    redirect, redeem the code. The MSAL result, or
     {"error": "timeout"} when no redirect came within `wait` seconds."""
     import urllib.parse as _up
 
     flow = app.initiate_auth_code_flow(scopes, redirect_uri=redirect_uri)
     if "auth_uri" not in flow:
         return {"error": "flow", "error_description": str(flow)}
-    print(f"\nOpen this URL in your browser to sign in:\n{flow['auth_uri']}\n",
-          file=sys.stderr)
-    _patch_wsl_browser()
-    try:
-        webbrowser.open(flow["auth_uri"])
-    except Exception:
-        pass  # the link is printed above; a browser elsewhere works through a tunnel
     parsed = _up.urlparse(redirect_uri)
     host, port = parsed.hostname or "localhost", parsed.port or 80
-    print(f"Waiting for the sign-in redirect on {host}:{port} ...", file=sys.stderr)
+
+    def offer(_port: int) -> None:
+        print(f"\nOpen this URL in your browser to sign in:\n{flow['auth_uri']}\n",
+              file=sys.stderr)
+        _patch_wsl_browser()
+        try:
+            webbrowser.open(flow["auth_uri"])
+        except Exception:
+            pass  # the link is printed above; a browser elsewhere works through a tunnel
+        print(f"Waiting for the sign-in redirect on {host}:{port} ...", file=sys.stderr)
+
+    # The link goes out once both loopbacks on the port are this process's.
     captured = _await_redirect(host, port, timeout=wait, state=flow.get("state"),
-                               path=parsed.path or "/")
+                               path=parsed.path or "/", ready=offer)
     if not captured:
         return {"error": "timeout",
                 "error_description": f"no redirect within {wait} seconds"}
