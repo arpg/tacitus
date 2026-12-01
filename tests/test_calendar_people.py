@@ -372,6 +372,80 @@ def test_a_kept_items_lines_carry_times_and_references_never_titles_or_addresses
     assert "Budget check-in" not in text
 
 
+def _kept_draft_context():
+    """ea-chat-bot.py's _reply_kept_context, on its own."""
+    from preprocessor import chat as _chat
+
+    class _Log:
+        def warning(self, *a, **k):
+            pytest.fail(f"the Draft turn's meetings were not read: {a}")
+    src = (REPO / "ea-chat-bot.py").read_text()
+    start = src.index("def _reply_kept_context(")
+    ns = {"_chat": _chat, "log": _Log()}
+    exec(src[start:src.index("\ndef ", start + 10)], ns)
+    return ns["_reply_kept_context"]
+
+
+def test_a_kept_items_draft_turn_carries_its_meetings_as_its_level_allows(world, monkeypatch):
+    import keep_gate
+    monkeypatch.setattr(keep_gate, "_records", lambda: (lambda item: "full"))
+    calendars(monkeypatch, [MEET, LAST])
+    rid = lodge_row()
+    pid = P.person_for("mail", KIT)
+    head = "Meetings with the item's people (his calendars, times on his clock, America/Denver; data):"
+    nxt = f"- Next: Wed 2026-12-16 10:00-10:30, with {{who}} (asker), certain{{title}} (event id {MEET['id']})"
+    last = "- Last: Mon 2026-11-02 14:00-15:00, with {who} (asker){title}"
+    want = {
+        "local": [head, nxt.format(who=pid, title=""), last.format(who=pid, title=""), ic.CAL_TIE],
+        "facts": [head, nxt.format(who="Kit Moreau", title=""), last.format(who="Kit Moreau", title=""),
+                  ic.CAL_TIE],
+        "summary": [head, nxt.format(who="Kit Moreau", title=': "Budget check-in"'),
+                    last.format(who="Kit Moreau", title=': "Kickoff"'), ic.CAL_TIE],
+    }
+    for level, lines in want.items():
+        assert ic.calendar_block(("row", rid), purpose="chat_item", level=level, now=NOW) == lines, level
+    monkeypatch.setattr(CP, "datetime", _Pinned)
+    monkeypatch.setattr(ic, "datetime", _Pinned)
+    entry = {"id": rid, "message_id": f"m-{rid}", "conversation_id": "c-kit", "from": KIT,
+             "from_name": "Kit Moreau", "subject": "The budget table"}
+    tail = ("Its text, summary and notes stay there; do not read the thread or the row's notes. Write the "
+            "brief from the owner's words in this prompt (with none, the brief says: answer their latest "
+            "message as the owner would), then run email_writer.py with these ids and `--ledger-id "
+            f"{rid}`: the local writer reads the thread on the owner's machine and makes the draft itself.")
+    ids = [f"Message id: m-{rid}", "Conversation id: c-kit"]
+    assert _kept_draft_context()(entry, "local").splitlines() == [
+        f"Ledger item {rid}: a reply on a thread kept on the owner's machine; nothing of its text leaves it.",
+        *ids, *want["local"], tail]
+    assert _kept_draft_context()(entry, "facts").splitlines() == [
+        f"Ledger item {rid}: a reply on a thread kept on the owner's machine (facts only).",
+        f"From: Kit Moreau <{KIT}>", "Subject: The budget table", *ids, *want["facts"], tail]
+
+
+def test_the_hand_off_carries_the_meetings_within_its_budget(world, monkeypatch):
+    calendars(monkeypatch, [MEET, LAST])
+    rid = lodge_row()
+    text, ctx = block(rid, purpose="handoff")
+    lines = text.splitlines()
+    at = lines.index("Meetings with the item's people (his calendars, times on his clock, America/Denver; data):")
+    assert lines[at:at + 4] == [
+        lines[at],
+        f'- Next: Wed 2026-12-16 10:00-10:30, with Kit Moreau (asker), certain: "Budget check-in" '
+        f'(event id {MEET["id"]})',
+        '- Last: Mon 2026-11-02 14:00-15:00, with Kit Moreau (asker): "Kickoff"', ic.CAL_TIE]
+    assert ctx.views["calendar"] == "full" and len(text) <= ic.BLOCK_CHARS["handoff"]
+    # a hand-off is a lane on its own: a kept item's lines carry times and references alone
+    kept = lodge_row("response-kept2", conv="c-kit-kept", kept_level="Kept on your machine")
+    text, ctx = block(kept, purpose="handoff")
+    assert ctx.views["calendar"] == "fixed line"
+    assert f"- Next: Wed 2026-12-16 10:00-10:30, with {P.person_for('mail', KIT)} (asker), certain " \
+           f"(event id {MEET['id']})" in text.splitlines()
+    assert "Budget check-in" not in text and "Kit Moreau" not in text
+    # over its budget the meetings keep their head, the next one and the rule
+    ledger.patch(rid, {"notes": "n " * 3000, "description": "d " * 600}, actor="owner")
+    text, _ = block(rid, purpose="handoff")
+    assert len(text) <= ic.BLOCK_CHARS["handoff"] and "- Next: " in text and ic.CAL_TIE in text
+
+
 def test_the_block_keeps_its_budget_and_drops_the_further_meetings_first(world, monkeypatch):
     many = [CP.event(id=f"AAMkMany{i}" + "m" * 140, calendar="outlook", start=f"2026-12-1{i}T17:00:00Z",
                      end=f"2026-12-1{i}T17:30:00Z", title="T" * 200, others=[KIT]) for i in range(5)]

@@ -1126,9 +1126,11 @@ person references go to a hosted reader at every level; a title only
 above Facts; a name from Facts up; an address never (a calendar is named
 `outlook` or `google`). It is built only when asked (`for_items(...,
 calendar=True)`), in an owner process: the chat item block (the Draft
-turn and the desk ask), the Home note's block (a kept item's too, through
-`calendar_block`) and the deeper briefing's packet
-(`meetings_with_its_people`). A block always says what the lookup found
+turn and the desk ask), the Home note's block, the hand-off's block, a
+kept item's Draft turn and Home note (through `calendar_block`, at the
+item's level) and the deeper briefing's packet
+(`meetings_with_its_people`). The plan, the pre-send review, the reply
+queue, the thread states and the scheduling lanes do not read it yet. A block always says what the lookup found
 and carries the fixed rule for it: with none, "ask him which meeting he
 means, or tell him none was found; never guess a date, and never tie a
 follow-up to a meeting". Over its budget a block drops the further

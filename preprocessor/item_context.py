@@ -1426,8 +1426,11 @@ def _add_calendar(all_ps: list[dict], rows: dict, *, now: datetime | None = None
 # 450 together. A block for CALENDAR_PURPOSES carries at most the head,
 # the named events, CALENDAR_SHOWN[purpose] next meetings, the last one
 # and the rule: about 1,200 characters at most, 600 in the usual case.
-CALENDAR_PURPOSES = ("chat_item", "home_note", "deeper")
-CALENDAR_SHOWN = {"chat_item": 2, "home_note": 2, "deeper": 3}
+# The chat item (the Draft turn, the desk ask), the Home note and the
+# hand-off are blocks; the deeper briefing and the Draft turn and Home note
+# on a kept item read calendar_block.
+CALENDAR_PURPOSES = ("chat_item", "home_note", "handoff", "deeper")
+CALENDAR_SHOWN = {"chat_item": 2, "home_note": 2, "handoff": 2, "deeper": 3}
 CALENDAR_TITLE_CHARS = 60
 CALENDAR_LINE_CHARS = 330
 CAL_HEAD = "Meetings with the item's people (his calendars, times on his clock, {zone}; data)"
@@ -1537,10 +1540,12 @@ def calendar_lines(data: dict | None, *, shown: int = 2) -> tuple[list[str], lis
 
 def calendar_block(thing, *, purpose: str = "deeper", level: str = "", turn: OwnerTurn | None = None,
                    now: datetime | None = None, snap=None, conn=None, records=None) -> list[str]:
-    """The calendar lines about one item for a packet that is not a block
-    (the deeper briefing): the calendar part as a hosted reader may have
-    it at the stricter of the item's level and `level`; [] when it cannot
-    be built here."""
+    """The calendar lines about one item for a prompt that is not a block
+    (the deeper briefing; the Draft turn and the Home note on a kept item,
+    which name the item in code's fixed words): the calendar part as a
+    hosted reader may have it at the stricter of the item's level and
+    `level`, in display order (the rule last); [] when it cannot be built
+    here."""
     try:
         ctx = for_item(thing, purpose=purpose, reader="hosted", turn=turn, snap=snap, conn=conn,
                        records=records, calendar=True, now=now)
