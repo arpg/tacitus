@@ -791,7 +791,7 @@ def test_start_copies_on_a_thread_and_live_writes_wait_for_it(tmp_path, monkeypa
         live = fe.post("C_MAIN", "the bot wakes and answers", thread_ts="h1")
         assert web.store.message("C_MAIN", live.id) is None     # waits for the copy
         gate.set()
-        t.join(5)
+        t.join(120)  # a loaded runner takes far longer than the copy itself
         assert not t.is_alive() and fe.backfill_report["copied"] == 6
         assert [m["id"] for m in web.store.thread("C_MAIN", "h1")] == ["h1", "h2", "h3", live.id]
         events = [(typ, json.loads(p).get("id")) for _, typ, p in web.store.events_since(0)]
