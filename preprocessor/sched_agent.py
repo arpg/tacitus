@@ -756,18 +756,24 @@ def _hour24(h: int, ap: str | None, ap_other: str | None) -> int | None:
 
 
 def _resolve_year(month: int, day: int, year: int | None, today: date) -> date | None:
-    try:
-        if year:
-            return date(year if year > 99 else 2000 + year, month, day)
-        d = date(today.year, month, day)
-    except ValueError:
-        return None
-    if d < today - timedelta(days=60):
+    """The date a month and day name: in `year` when the text gives one,
+    else the first one on or after 60 days before `today` (the day the text
+    was written), so "Dec 30" read on Jan 2 is three days ago and "Jan 5"
+    read on Dec 28 is next week."""
+    if year:
         try:
-            d = date(today.year + 1, month, day)
+            return date(year if year > 99 else 2000 + year, month, day)
         except ValueError:
             return None
-    return d
+    floor = today - timedelta(days=60)
+    for y in (today.year - 1, today.year, today.year + 1):
+        try:
+            d = date(y, month, day)
+        except ValueError:
+            continue
+        if d >= floor:
+            return d
+    return None
 
 
 def extract_times(text: str, today: date | None = None,
@@ -1050,11 +1056,21 @@ def _claude_staged_for(job: dict) -> list[dict]:
     return out
 
 
+def _turn_day(job: dict, tz: ZoneInfo) -> date:
+    """The day of a turn's request: its job's clock (ts, else queued_at),
+    else the module's now."""
+    ts = _parse_iso(str(job.get("ts") or job.get("queued_at") or ""), tz)
+    return (ts or _now()).astimezone(tz).date()
+
+
 def score_turn(job: dict, turn: dict, results: list[dict], *, runner=None,
                today: date | None = None, tz: ZoneInfo | None = None,
                validate: bool = True) -> dict:
-    """The checks for both sides of one turn."""
+    """The checks for both sides of one turn. A time named without a
+    year reads against `today`, by default the day of the turn's request
+    (_turn_day), so a turn scored again later reads as it did then."""
     tz = tz or ZoneInfo(DEFAULT_TZ)
+    today = today or _turn_day(job, tz)
     runner = runner or run_resident
     claude = job.get("claude") or {}
     writes = turn.get("writes") or []
@@ -1150,7 +1166,7 @@ def build_prompt(job: dict) -> tuple[list[dict], ZoneInfo]:
         user_rules = preferences.render(["scheduling"])
     except Exception:
         user_rules = ""
-    now = datetime.now(tz)
+    now = _now().astimezone(tz)
     system = "\n\n".join(p for p in (
         _repo_text(SKILL_FILE),
         f"=== USER PROFILE ===\n{profile or '(not found)'}\n=== END USER PROFILE ===",

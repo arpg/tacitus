@@ -242,6 +242,8 @@ def test_one_summary_when_the_item_turns_end(world):
 def test_a_turn_that_never_ends_is_counted_as_not_finished(world, monkeypatch):
     monkeypatch.setattr(CO.time, "time", lambda: NOW)                 # a turn starts on the pinned clock too
     CO.run(ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
+    # the turns start on the run's clock, which the sweep's limit counts from
+    assert {t["started"] for t in _record()["order"]["turns"].values()} == {NOW}
     CO.turn_ended("ts-2", "done", drafts=["d"])
     CO.sweep(now=NOW + CO.TURN_LIMIT_S + 60)
     text = world["posts"][0][1]

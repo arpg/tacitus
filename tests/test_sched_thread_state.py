@@ -81,6 +81,22 @@ def test_graph_shapes_and_the_sent_offers_index():
     assert a["state"] == "accepted"
 
 
+def test_each_message_reads_its_times_against_the_day_it_was_written():
+    """An offer read long after it was sent keeps its year: "Tue Mar 5" in
+    a message from 2024 is that March, whatever day it is read, and so is
+    the reply that takes it."""
+    offer = "Could we meet Tue Mar 5, 2:00-2:30 PM MT? Kit"
+    sent = [{"conversationId": "c1", "sentDateTime": "2024-03-01T16:00:00Z",
+             "from": {"emailAddress": {"address": ME}}, "body": {"content": offer}}]
+    offers = st.offers_from_sent(sent, tz=TZ)
+    assert [t["start"] for t in offers["c1"]["times"]] == ["2024-03-05T14:00:00-07:00"]
+    reply = {"from": {"emailAddress": {"address": THEM}}, "receivedDateTime": "2024-03-02T15:00:00Z",
+             "bodyPreview": "Tue Mar 5 at 2:00 works for me."}
+    a = st.analyze(sent + [reply], {ME}, tz=TZ)
+    assert a["state"] == "accepted" and a["accepted"]["start"] == "2024-03-05T14:00:00-07:00"
+    assert st.day_of(reply, TZ) == date(2024, 3, 2) and st.day_of({}, TZ) is None
+
+
 def test_only_the_replys_own_words_count():
     """A reply quotes the offer below an attribution line; a preview cuts
     that line short. The quoted times and the attribution's clock are not

@@ -348,7 +348,8 @@ def vetoed(entry: dict, signal: str, evidence_ts: str = "", now: datetime | None
     if not isinstance(vetoes, dict):
         return False
     family = signal.split(":", 1)[0]
-    now = now or datetime.now(timezone.utc)
+    # the module's one clock, the one that stamped the refusal
+    now = now or _parse(_now())
     ev = _parse(evidence_ts)
     at = vetoes.get(signal) or (vetoes.get(family) if family == "llm" else None)
     if at and _refuses(at, family, ev, now, same_signal=True):

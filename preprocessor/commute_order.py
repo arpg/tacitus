@@ -719,7 +719,7 @@ def run(text: str, *, apply: bool = False, now: float | None = None, where=None)
     if turns:
         path = _turns_dir() / f"{c['id']}.json"
         _ot.write_owner_file(path, json.dumps({"commute": c["id"], "turns": turns}))
-        drain()
+        drain(now)
     else:
         _finish(c["id"])
     # With no item turn the summary is already posted: nothing more to say.
@@ -769,14 +769,16 @@ def sweep(now: float | None = None) -> int:
     return n
 
 
-def drain() -> int:
+def drain(now: float | None = None) -> int:
     """Start the queued item turns through the bot's hook (none without
     it: a command-line --apply leaves them for the bot's next Home tick).
-    The number started."""
+    Each turn starts at `now`, the clock of the run that queued it (run's),
+    else the real one. The number started."""
     hook = HOOKS.get("turn")
     if hook is None or not _c._owner():
         return 0
-    sweep()
+    now = time.time() if now is None else now
+    sweep(now)
     d = _c._dir() / TURNS_DIR
     if not d.is_dir():
         return 0
@@ -796,8 +798,8 @@ def drain() -> int:
                 ts = ""
             key = ts or f"failed-{spec['label']}"
             ids[key] = {"label": spec["label"], "key": spec["key"], "kind": spec["kind"], "act": spec["act"],
-                        "title": spec["title"], "case": spec.get("case") or "", "started": time.time(),
-                        **({} if ts else {"ended": time.time(), "outcome": "failed"})}
+                        "title": spec["title"], "case": spec.get("case") or "", "started": now,
+                        **({} if ts else {"ended": now, "outcome": "failed"})}
             if ts:
                 _PENDING[ts] = data["commute"]
                 started += 1

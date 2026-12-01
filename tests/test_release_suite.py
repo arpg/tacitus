@@ -172,7 +172,11 @@ def test_drafting_case_judge_failure_is_an_error(monkeypatch):
 
 
 def test_scheduling_case_scores_the_agent_turn(monkeypatch):
-    import sched_agent  # noqa: F401
+    import sched_agent
+    from datetime import datetime
+    # the request's day: the week before the times the turns name, on any date
+    monkeypatch.setattr(sched_agent, "_now", lambda: datetime(2026, 10, 14, 9, 0,
+                                                              tzinfo=sched_agent.ZoneInfo("America/Denver")))
     case = {"id": "scheduling-t", "name": "t", "category": "regression",
             "text": "Priya asked to meet next week; reply yes with times",
             "expect": {"times": True, "no_decline": True, "drafts_reply": True, "sender_only": True},
