@@ -22,10 +22,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED = {
-    # The browser lane's servers (tests/test_webui*.py) start on this
-    # number: its own files, changed with that lane.
+    # The browser lane's relay fixture: its web front end takes its public
+    # address, port included, before it starts and binds. That lane's own
+    # files, changed with it.
     ("tests/webui_browser.py", "_free_port"):
-        "the browser lane's helper; its servers start on the port it returns",
+        "the browser lane's web front end needs its public address before it binds",
 }
 
 
