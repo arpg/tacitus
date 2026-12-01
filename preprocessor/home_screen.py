@@ -313,7 +313,42 @@ class Sources:
 
 
 def _today(src: Sources) -> date:
+    """Today on the home clock: the day of the ledger's dates, the
+    briefing's day and travel mode's rules."""
     return datetime.fromtimestamp(src.now, src.zone).date()
+
+
+def _travel_zone(src: Sources) -> str:
+    """Travel mode's zone while it is on (quiet_hours: enabled, with a zone,
+    its `until` not past), else ""."""
+    tm = src.travel or {}
+    if not (tm.get("enabled") and tm.get("timezone")):
+        return ""
+    until = str(tm.get("until") or "")
+    try:
+        if until and date.fromisoformat(until) < _today(src):
+            return ""
+    except ValueError:
+        pass
+    return str(tm["timezone"])
+
+
+def here(src: Sources) -> ZoneInfo:
+    """The one clock of Home's words and of the owner's day: the zone he is
+    in. The device's, which the app sends (_valid_zone); else travel mode's
+    while it is on; else home. The part of the day, today and tomorrow, the
+    work day (his working hours as local hours there), tonight and the
+    moment a view goes out of date all read it; the ledger's dates, the
+    briefing's day and travel mode's own list rules keep the home clock."""
+    for name in (src.device_zone, _travel_zone(src)):
+        if name and _valid_zone(name):
+            return ZoneInfo(name)
+    return src.zone
+
+
+def _day(src: Sources) -> date:
+    """Today where the owner is (here)."""
+    return datetime.fromtimestamp(src.now, here(src)).date()
 
 
 def _local_day(ts: float | None, zone: ZoneInfo) -> date | None:
@@ -329,7 +364,7 @@ def events(src: Sources) -> list[dict]:
     The briefing's own split into today and tomorrow is not trusted (it
     may be yesterday's): each event's own start says its day."""
     b = src.briefing or {}
-    out, seen = [], set()
+    out, seen, zone = [], set(), here(src)
     for e in list(b.get("todays_events") or []) + list(b.get("tomorrows_events") or []):
         if not isinstance(e, dict) or e.get("isCancelled"):
             continue
@@ -359,7 +394,7 @@ def events(src: Sources) -> list[dict]:
         seen.add(key)
         out.append({"title": _plain(e.get("subject"), 80) or "Busy", "start": start, "end": end,
                     "all_day": all_day, "show": str(e.get("showAs") or "").lower(),
-                    "day": _local_day(start, src.zone).isoformat()})
+                    "day": first.isoformat() if all_day else _local_day(start, zone).isoformat()})
     out.sort(key=lambda x: (x["start"], not x["all_day"]))
     return out
 
@@ -400,16 +435,10 @@ def mode(src: Sources, evs: list[dict]) -> dict:
         if hit:
             last = max(_local_day(e["end"] - 1, src.zone) for e in hit)
             return {"kind": want, "until": last.isoformat() if last > today else "", "why": "calendar"}
-    tm = src.travel or {}
-    if tm.get("enabled") and tm.get("timezone"):
-        until = str(tm.get("until") or "")
-        try:
-            live = not until or date.fromisoformat(until) >= today
-        except ValueError:
-            live = True
-        if live:
-            return {"kind": "travel", "until": until if until and until > today.isoformat() else "",
-                    "why": "travel mode"}
+    if _travel_zone(src):
+        until = str((src.travel or {}).get("until") or "")
+        return {"kind": "travel", "until": until if until and until > today.isoformat() else "",
+                "why": "travel mode"}
     if src.device_zone:
         here, home = _offset(src.device_zone, src.now), src.zone.utcoffset(datetime.fromtimestamp(src.now, src.zone))
         if here is not None and home is not None and here != home.total_seconds():
@@ -450,7 +479,7 @@ def work_hours(src: Sources) -> tuple[str, Callable[[date], list]] | None:
         try:
             lo, hi = date.fromisoformat(str(wh.get("from"))[:10]), date.fromisoformat(str(wh.get("to"))[:10])
         except ValueError:
-            lo, hi = (min(days), max(days)) if days else (_today(src), _today(src))
+            lo, hi = (min(days), max(days)) if days else (_day(src), _day(src))
         weekly: dict = {}
         d = lo
         while d <= hi:
@@ -491,9 +520,10 @@ def workday(src: Sources, evs: list[dict]) -> dict | None:
         got = ("settings", lambda d: [(starts, ends)])
     how, windows = got
     off = [e for e in evs if e["all_day"] and _block_kind(e) == "vacation"]
+    zone = here(src)
 
     def at(d: date, mins: int) -> float:
-        return datetime.combine(d, datetime.min.time(), src.zone).timestamp() + mins * 60
+        return datetime.combine(d, datetime.min.time(), zone).timestamp() + mins * 60
 
     def bounds(d: date) -> tuple[float, float] | None:
         if any(_local_day(e["start"], src.zone) <= d <= _local_day(e["end"] - 1, src.zone) for e in off):
@@ -505,7 +535,7 @@ def workday(src: Sources, evs: list[dict]) -> dict | None:
         z = ends if ends is not None else max(w[1] for w in wins)
         return (at(d, a), at(d, z)) if z > a else None
 
-    today, now = _today(src), src.now
+    today, now = _day(src), src.now
     mine = bounds(today)
     nxt = None
     for i in range(WORKDAY_AHEAD + 1):
@@ -524,11 +554,12 @@ def _back(nxt: float | None, src: Sources) -> str:
     December 14"."""
     if nxt is None:
         return "for later"
-    dt = datetime.fromtimestamp(nxt, src.zone)
+    zone = here(src)
+    dt = datetime.fromtimestamp(nxt, zone)
     part = "morning" if dt.hour < 12 else "afternoon"
-    days = (dt.date() - _today(src)).days
+    days = (dt.date() - _day(src)).days
     if days == 0 and part_of_day(src) in ("morning", "afternoon"):
-        return f"until {clock(nxt, src.zone)}"
+        return f"until {clock(nxt, zone)}"
     if nxt - src.now <= 86400 and days <= 1:
         return f"for the {part}"
     if days < 7:
@@ -546,7 +577,7 @@ def evening(src: Sources, md: dict, wd: dict | None) -> dict:
     wait already, and keeps its own shape."""
     if not src.evening or wd is None or wd["in"] or md["kind"] not in ("normal", "travel"):
         return {"on": False}
-    key = datetime.fromtimestamp(wd["next"], src.zone).strftime("%Y-%m-%dT%H:%M") if wd["next"] else "later"
+    key = datetime.fromtimestamp(wd["next"], here(src)).strftime("%Y-%m-%dT%H:%M") if wd["next"] else "later"
     return {"on": True, "full": bool(src.full) and src.full == key, "key": key,
             "when": "tonight" if part_of_day(src) in ("evening", "night") else "now",
             "back": _back(wd["next"], src), "next": wd["next"]}
@@ -580,9 +611,10 @@ def tomorrow(src: Sources, evs: list[dict], wd: dict | None, first: dict | None)
     nxt = (wd or {}).get("next")
     if nxt is None:
         return None
-    today, d = _today(src), _local_day(nxt, src.zone)
+    zone = here(src)
+    today, d = _day(src), _local_day(nxt, zone)
     if d == today:
-        head = "This morning" if datetime.fromtimestamp(nxt, src.zone).hour < 12 else "Later today"
+        head = "This morning" if datetime.fromtimestamp(nxt, zone).hour < 12 else "Later today"
     else:
         name = _day_name(d, today)
         head = name[:1].upper() + name[1:]
@@ -591,11 +623,11 @@ def tomorrow(src: Sources, evs: list[dict], wd: dict | None, first: dict | None)
     # the briefing carries the events of its own day and the next
     ran = _local_day(_ts((src.briefing or {}).get("generated_at")), src.zone) or today
     if ev:
-        line = f"First on the calendar: {ev['title']} at {clock(ev['start'], src.zone)}."
+        line = f"First on the calendar: {ev['title']} at {clock(ev['start'], zone)}."
     elif d <= ran + timedelta(days=1):
-        line = f"Nothing on the calendar. Your day starts at {clock(nxt, src.zone)}."
+        line = f"Nothing on the calendar. Your day starts at {clock(nxt, zone)}."
     else:
-        line = f"Your day starts at {clock(nxt, src.zone)}."
+        line = f"Your day starts at {clock(nxt, zone)}."
     if first:
         line += f" First on your list: {str(first.get('title') or '').rstrip('.')}."
     return {"head": head, "line": line}
@@ -1300,7 +1332,7 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
     owner's Send is not done: it is left for him (a `request` item) until
     he sends it, and the send is his answer.
     Each is {"id", "kind", "by", "title", "at", "href"?}."""
-    start = since if since is not None else datetime.combine(_today(src), datetime.min.time(), src.zone).timestamp()
+    start = since if since is not None else datetime.combine(_day(src), datetime.min.time(), here(src)).timestamp()
     out: list[dict] = []
     convs: set = set()
     for row in src.closed or []:
@@ -1372,10 +1404,10 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
                               f"{quote(str(t.get('thread_key') or t.get('id')), safe='')}"})
     for rep in sorted(src.reports or [], key=lambda r: float(r.get("at") or 0)):
         if rep.get("at") and float(rep["at"]) > prev and rep.get("kind") in REPORTS:
-            lines.append({"text": _report_arrived(rep, src.zone), "href": f"#/home/{rep['kind']}"})
+            lines.append({"text": _report_arrived(rep, here(src)), "href": f"#/home/{rep['kind']}"})
     if not lines:
         return None
-    return {"at": prev, "day": _since_day(_local_day(prev, src.zone), _today(src)),
+    return {"at": prev, "day": _since_day(_local_day(prev, here(src)), _day(src)),
             "lines": lines[:_setting("home.since_max", SINCE_MAX)]}
 
 
@@ -1436,8 +1468,8 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
     Meetings now and the ones that follow them with less than SHORT_GAP_MIN
     between are one busy stretch, and the gap is the one after it; with
     nothing left today, the first event tomorrow, under REST_HEAD."""
-    now = src.now
-    today = _today(src)
+    now, zone = src.now, here(src)
+    today = _day(src)
     timed = sorted((e for e in evs if not e["all_day"] and e["show"] != "free" and e["end"] > now),
                    key=lambda e: e["start"])
     free_from = now
@@ -1446,12 +1478,12 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
             free_from = e["end"]
     busy = free_from > now + 60
     upcoming = [e for e in timed if e["start"] >= free_from]
-    later_today = [e for e in upcoming if _local_day(e["start"], src.zone) == today]
-    until = f"You are busy until {clock(free_from, src.zone)}."
+    later_today = [e for e in upcoming if _local_day(e["start"], zone) == today]
+    until = f"You are busy until {clock(free_from, zone)}."
     if later_today:
         e = later_today[0]
         minutes = int((e["start"] - free_from) // 60)
-        at = clock(e["start"], src.zone)
+        at = clock(e["start"], zone)
         if part_of_day(src) == "night" and not busy:
             return {"head": LATE_HEAD, "line": f"It is late. Your calendar starts at {at}.", "minutes": 0,
                     "event": {k: e[k] for k in ("title", "start", "end")}, "fits": 0}
@@ -1466,13 +1498,13 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
         tail = f" That is enough for {words}." if n else (" Save the list for after it." if todo else "")
         return {"head": GAP_HEAD, "line": head + tail, "minutes": max(minutes, 0),
                 "event": {k: e[k] for k in ("title", "start", "end")}, "fits": n}
-    if busy and _local_day(free_from - 1, src.zone) == today:
+    if busy and _local_day(free_from - 1, zone) == today:
         return {"head": GAP_HEAD, "line": f"{until} After that your day is open.", "minutes": 0, "event": None,
                 "fits": 0}
-    tomorrow = [e for e in upcoming if _local_day(e["start"], src.zone) == today + timedelta(days=1)]
+    tomorrow = [e for e in upcoming if _local_day(e["start"], zone) == today + timedelta(days=1)]
     if tomorrow:
         return {"head": REST_HEAD, "line": f"Nothing else is on your calendar today. Tomorrow starts at "
-                        f"{clock(tomorrow[0]['start'], src.zone)}.",
+                        f"{clock(tomorrow[0]['start'], zone)}.",
                 "minutes": 0, "event": {k: tomorrow[0][k] for k in ("title", "start", "end")}, "fits": 0}
     return {"head": REST_HEAD, "line": "Nothing else is on your calendar today.", "minutes": 0, "event": None,
             "fits": 0}
@@ -1481,7 +1513,7 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
 # ── the greeting ─────────────────────────────────────────────────────
 
 def part_of_day(src: Sources) -> str:
-    h = datetime.fromtimestamp(src.now, src.zone).hour
+    h = datetime.fromtimestamp(src.now, here(src)).hour
     if h < 4 or h >= 22:
         return "night"
     return "morning" if h < 12 else "afternoon" if h < 17 else "evening"
@@ -1495,7 +1527,7 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
     comes back ("for the morning", "until 8:00"); with the work day known,
     `back` on any day."""
     overdue = sum(1 for x in todo if x["urgency"] == "overdue")
-    out = {"part_of_day": part_of_day(src), "weekday": datetime.fromtimestamp(src.now, src.zone).strftime("%A"),
+    out = {"part_of_day": part_of_day(src), "weekday": datetime.fromtimestamp(src.now, here(src)).strftime("%A"),
            "done_today": len(got), "done_by_tacitus": sum(1 for d in got if d["by"] == "tacitus"),
            "left": len(shown), "overdue": overdue,
            "replies": sum(1 for x in shown if x["kind"] == "reply"),
@@ -1508,7 +1540,7 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
         out.update(shape="evening", when=eve["when"], back=eve["back"])
     if gap and gap.get("minutes"):
         out["minutes_free"] = gap["minutes"]
-        out["next_at"] = clock(gap["event"]["start"], src.zone) if gap.get("event") else ""
+        out["next_at"] = clock(gap["event"]["start"], here(src)) if gap.get("event") else ""
     return out
 
 
@@ -1540,6 +1572,14 @@ def template(f: dict, tone: str, day_key: str) -> str:
             return f"Nothing is on fire. {f['held']} held until you are back."
         return _pick(["Nothing is on fire. Go enjoy your time off.",
                       "Nothing is on fire. Close the app and go."], day_key)
+    if f["mode"] == "travel" and f.get("shape") == "evening":
+        # a trip's evening, on the clock where he is
+        when = f["when"]
+        if tone == "facts":
+            return f"{_n(left_n, 'thing')} for {when}. {f['held']} held for later."
+        if not left_n:
+            return f"{hi} Safe travels. Nothing needs you {when}."
+        return f"{hi} Safe travels. {_n(left_n, 'thing')} for {when}. Tacitus holds the rest."
     if f["mode"] == "travel":
         if tone == "facts":
             return f"{_n(left_n, 'thing')} cannot wait. {f['held']} held until you are back."
@@ -1731,13 +1771,18 @@ def build(src: Sources) -> dict:
     fold; the greeting and the headings say so, and in place of the next
     gap the next work day's first event and the top held item. A device
     that asked for the whole list this evening (`full`, the evening's key)
-    gets the day's shape, with the way back."""
+    gets the day's shape, with the way back. After work Home is short:
+    no question of the day (it comes back with the work day), and Since
+    you last checked in and So far today fold to a line each (`shape`).
+
+    The words and the owner's day run on one clock, where he is (here):
+    on a trip in another zone his evening is the evening there."""
     evs = events(src)
     md = mode(src, evs)
     every = left(src)
     todo = [x for x in every if x["id"] not in src.hidden]
     got = done(src)
-    today = _today(src)
+    today, local = _today(src), _day(src)
     if md["kind"] == "normal":
         shown = todo
     elif md["kind"] == "travel" and md["until"]:
@@ -1773,10 +1818,10 @@ def build(src: Sources) -> dict:
         f["back"] = _back(wd["next"], src)
     tone = src.tone if src.tone in TONES else DEFAULT_TONE
     plain = quiet(f) or tone == "facts"
-    day_key = f"{today.isoformat()}:{f['part_of_day']}"
+    day_key = f"{local.isoformat()}:{f['part_of_day']}"
     q = question(src)
-    if md["kind"] != "normal" and q:
-        q = None  # a question waits for a normal day
+    if (md["kind"] != "normal" or after) and q:
+        q = None  # a question waits for a normal day, and for the work day
     reps = sorted((r for r in src.reports or [] if r.get("text") and r.get("kind") in REPORTS
                    and _local_day(float(r.get("at") or 0), src.zone) == today), key=lambda r: -float(r["at"]))
     if src.one_list:
@@ -1790,8 +1835,11 @@ def build(src: Sources) -> dict:
         # when what this says stops being true: the next part of the day,
         # midnight, an event's start or end, the work day's end or start
         "stale_after": _stale_after(src, evs, wd),
-        "date": today.isoformat(),
-        "day": f"{today.strftime('%A')}, {today.strftime('%B')} {today.day}",
+        "date": local.isoformat(),
+        "day": f"{local.strftime('%A')}, {local.strftime('%B')} {local.day}",
+        # "evening" after work: the app folds Since you last checked in and
+        # So far today to a line each
+        "shape": "evening" if after else "day",
         "greeting": {"text": template(f, tone, day_key), "by": "code", "tone": tone, "plain": plain},
         "facts": f,
         "mode": mode_out,
@@ -1814,7 +1862,7 @@ def build(src: Sources) -> dict:
         if eve["on"] else None,
         "since": since(src, todo, done(src, _ts((src.checkin or {}).get("prev")) or src.now)),
         "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
-                     for e in evs if e["day"] == today.isoformat()],
+                     for e in evs if e["day"] == local.isoformat()],
         "question": q,
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],
@@ -1867,9 +1915,9 @@ def _stale_after(src: Sources, evs: list[dict], wd: dict | None) -> float:
     """The first moment after now when what Home says goes out of date:
     the next part of the day (part_of_day's hours), midnight, a timed
     event's start or end, the work day's end or the next one's start."""
-    now = src.now
-    day = _today(src)
-    marks = [datetime.combine(d, datetime.min.time().replace(hour=h), src.zone).timestamp()
+    now, zone = src.now, here(src)
+    day = _day(src)
+    marks = [datetime.combine(d, datetime.min.time().replace(hour=h), zone).timestamp()
              for d in (day, day + timedelta(days=1)) for h in (0, 4, 12, 17, 22)]
     marks += [t for e in evs if not e["all_day"] for t in (e["start"], e["end"])]
     if wd:

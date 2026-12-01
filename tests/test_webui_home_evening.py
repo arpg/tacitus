@@ -80,6 +80,34 @@ def test_after_work_home_shows_the_short_list_tomorrow_and_the_rest_folded_for_t
     assert not errors, errors
 
 
+def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
+    """Greeting, the ring, the short list, the way to the whole list, the
+    next work day, then the folds: no question of the day, and Since you
+    last checked in and So far today one line each with their count, one
+    tap away."""
+    from playwright.sync_api import expect
+    page, stub, errors = evening_app(app, viewport={"width": 390, "height": 844},
+                                     context={"has_touch": True, "is_mobile": True, **CLOCK})
+    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator(".h-question")).to_have_count(0)
+    since, done = page.locator("details.h-since"), page.locator("details.h-done")
+    expect(since.locator("summary")).to_have_text("Since you last checked in at 8:12 AM (4)")
+    expect(done.locator("summary")).to_have_text("So far today (5)")
+    expect(since.locator("li").first).to_be_hidden()
+    expect(done.locator(".h-block").first).to_be_hidden()
+    done.locator("summary").click()
+    expect(done.locator(".h-block")).to_have_count(5)
+    parts = ".h-page .h-hello, .h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
+    order = page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
+                          ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts)
+    assert order == ["h-hello", "h-tally", "SECTION", "h-shape", "h-next", "h-since", "h-done", "h-cal",
+                     "h-report", "h-peek"], order
+    stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
+    expect(page.locator(".h-question")).to_have_count(1)
+    expect(page.locator("section.h-since h2")).to_have_text("Since you last checked in at 8:12 AM")
+    assert not errors, errors
+
+
 def test_the_whole_list_for_this_evening_and_back(app):
     from playwright.sync_api import expect
     page, stub, errors = evening_app(app)
@@ -137,7 +165,7 @@ def test_the_last_check_in_names_its_day(app):
     p = payload()
     p["since"] = {"at": F.at(21, 40, -1), "day": "yesterday", "lines": [{"text": "Tacitus closed 2 items."}]}
     stub.set_home(p)
-    expect(page.locator(".h-since h2")).to_have_text("Since you last checked in yesterday at 9:40 PM")
+    expect(page.locator(".h-since summary")).to_have_text("Since you last checked in yesterday at 9:40 PM (1)")
     assert not errors, errors
 
 

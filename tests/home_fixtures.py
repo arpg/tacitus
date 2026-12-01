@@ -239,7 +239,7 @@ def sources(state: str = "normal", dm: str = "dm", main: str = "main") -> H.Sour
                         "onboarding_question": None}
     elif state == "evening":
         src.now = at(18, 30)
-        src.checkin = {"prev": at(13, 10), "last": src.now}
+        src.checkin = {"prev": at(8, 12), "last": src.now}
         src.evening = True
         work_hours(src)
     return src

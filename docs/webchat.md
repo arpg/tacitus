@@ -710,13 +710,15 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   Sunday." under it, no gap to fill, and the held
   items folded under "Peek anyway"; only an overdue item, or one due in
   the next day, shows, and then the line says what cannot wait.
-- After work: the short list under "For tonight (N)" ("For now" on a
-  weekend's daytime or before the day begins), smallest first; "Show the
-  whole list" under it; the next work day's first things in place of the
-  gap ("Tomorrow: First on the calendar: Planning call at 9:30. First on
-  your list: Data access form."); the rest folded at the foot under "For
-  the morning (N)" with "These wait for the morning." (After work,
-  below).
+- After work: the greeting, the ring, the short list under "For tonight
+  (N)" ("For now" on a weekend's daytime or before the day begins),
+  smallest first; "Show the whole list" under it; the next work day's
+  first things in place of the gap ("Tomorrow: First on the calendar:
+  Planning call at 9:30. First on your list: Data access form."); then
+  the folds: Since you last checked in and So far today a line each with
+  their count, Today's calendar, the briefing, and the rest under "For
+  the morning (N)" with "These wait for the morning." No question of the
+  day: it comes back with the work day (After work, below).
 - No local model: the greeting is the template's line; nothing else
   changes.
 - An old view: a view the app kept past the moment its words change
@@ -749,7 +751,18 @@ list. "Show the whole list" shows the day's list for this evening only:
 the app keeps the evening's key (`evening.key`, when the next work day
 begins) on the device and sends it as `full`; the next evening has
 another. Settings, Home, After work: A short list (the default) or
-Everything. With no working hours to read and no `home.day_starts` and
+Everything.
+
+One clock. Home's words and the owner's day run on the zone he is in:
+the device's, which the app sends, else travel mode's while it is on,
+else home (`home_screen.here`). The part of the day, today and tomorrow,
+the work day (his working hours as local hours there: a 5:30 PM end is
+5:30 PM where he is), tonight, yesterday on the last check-in, the next
+gap's times, So far today's midnight and the moment a view goes out of
+date all read it; the ledger's dates, the briefing's day and travel
+mode's own rules for what shows keep the home clock. On a trip, the
+evening there is his evening ("Evening. Safe travels. 2 things for
+tonight. Tacitus holds the rest."). With no working hours to read and no `home.day_starts` and
 `home.day_ends`, Home keeps its one shape. The work record names the
 sections `evening` and `morning` and each record's mode and shape.
 

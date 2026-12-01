@@ -14,9 +14,11 @@ repository that preceded it.
   the bottom of Home and one tap away; nothing is snoozed or changed.
   Tonight's heading, the greeting and a line about tomorrow's first
   meeting and first item say what time it is. "Show the whole list" shows
-  the day's list for that evening only. Your working hours come from the
-  working-hours events on your calendar. Settings, Home, After work turns
-  it off.
+  the day's list for that evening only. The question of the day waits for
+  the work day, and what changed and what got done are one line each.
+  Your working hours come from the working-hours events on your calendar;
+  on a trip they count where you are, so your evening there is your
+  evening. Settings, Home, After work turns it off.
 - **Home's words follow the clock.** "Coffee first" only in the morning,
   "on your list" instead of "for you today", a heading that says "The rest
   of today" once the day's meetings are over, "yesterday" on a check-in

@@ -255,6 +255,70 @@ def test_a_vacation_keeps_its_shape_and_a_trip_evening_shares_the_fold():
     assert p["fold"]["line"] == "These wait for the morning, or for when you are back."
 
 
+def test_after_work_home_is_short_no_question_and_the_side_parts_fold():
+    p = build(WED, 18, 30)
+    assert p["shape"] == "evening" and p["question"] is None   # it comes back with the work day
+    for hour in (6, 22):
+        assert build(WED, hour)["question"] is None
+    day = build(WED, 13, 10)
+    assert day["shape"] == "day" and day["question"]["text"] == "What counts as urgent for you?"
+    assert build(WED, 18, 30, evening=False)["question"] is not None   # Everything: the day's Home
+
+
+# ── one clock: where he is ───────────────────────────────────────────
+
+PARIS = "Europe/Paris"                               # eight hours ahead of home in December
+
+
+def test_on_a_trip_eight_hours_ahead_his_evening_is_the_evening_there():
+    src = src_at(WED, 11)                            # 11 am at home is 7 pm in Paris
+    src.device_zone = PARIS
+    assert H.here(src).key == PARIS and H.part_of_day(src) == "evening"
+    with F.on(WED):
+        p = H.build(src)
+    assert p["mode"]["kind"] == "travel" and p["mode"]["line"].startswith("You are in another time zone.")
+    assert p["heads"]["left"] == "For tonight" and p["facts"]["when"] == "tonight"
+    assert p["greeting"]["text"].startswith("Evening. Safe travels.")
+    # his working hours are local hours there: the next work day begins at 8:00 in Paris tomorrow
+    assert p["tomorrow"]["head"] == "Tomorrow" and "Your day starts at 8:00." not in p["tomorrow"]["line"]
+    assert p["evening"]["key"] == f"{(WED + timedelta(days=1)).isoformat()}T08:00"
+    assert H.workday(src, H.events(src))["next"] == datetime.combine(
+        WED + timedelta(days=1), dtime(8), H.ZoneInfo(PARIS)).timestamp()
+    # one in the morning in Paris (5 pm at home): his today is Thursday, and the day begins this morning
+    src.now = at(WED, 17)
+    with F.on(WED):
+        p = H.build(src)
+    assert p["day"] == "Thursday, December 3" and H.part_of_day(src) == "night"
+    assert p["tomorrow"]["head"] == "This morning" and p["heads"]["left"] == "For tonight"
+    assert p["stale_after"] == datetime.combine(WED + timedelta(days=1), dtime(4), H.ZoneInfo(PARIS)).timestamp()
+    # at 9 am in Paris (1 am at home) he is at work there: the day's shape
+    src.now = at(WED + timedelta(days=1), 1)
+    with F.on(WED):
+        assert H.build(src)["evening"] is None
+
+
+def test_travel_modes_zone_is_his_clock_when_the_device_says_none():
+    src = src_at(WED, 11)
+    src.travel = {"enabled": True, "timezone": PARIS, "until": (WED + timedelta(days=3)).isoformat()}
+    assert H.here(src).key == PARIS
+    src.travel["until"] = (WED - timedelta(days=1)).isoformat()   # the trip is over: home again
+    assert H.here(src) == F.ZONE
+    src.device_zone = "Not/AZone"                                 # a name zoneinfo does not know
+    assert H.here(src) == F.ZONE
+
+
+def test_the_check_in_and_the_calendar_read_his_day_there():
+    src = src_at(WED, 17)                            # 1 am Thursday in Paris
+    src.device_zone = PARIS
+    src.checkin = {"prev": at(WED, 9), "last": src.now}   # 5 pm Wednesday in Paris
+    src.recent = [{"channel": "main", "thread_key": "t7", "unread": 1, "last_at": at(WED, 16)}]
+    with F.on(WED):
+        p = H.build(src)
+    assert p["since"]["day"] == "yesterday"
+    assert [e["title"] for e in p["calendar"]] == ["Planning call"]   # his Thursday's calendar
+    assert p["done"] == []                            # nothing done since his midnight
+
+
 # ── the words that change with the clock ─────────────────────────────
 
 # What the greeting may say at each time on a working day, after work on

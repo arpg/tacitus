@@ -1393,15 +1393,17 @@ function renderHome(box) {
       h('p', { class: 'h-detail' }, 'Say skip to pass it, or stop asking to end the questions.')));
   }
   const side = [];
+  const folds = x.shape === 'evening', sideCard = (cls) => [folds ? 'details' : 'section', { class: `h-card ${cls}`, open: folds ? was(cls) : null }];
+  const foldHead = (text) => h(folds ? 'summary' : 'h2', {}, text); // after work, Since you last checked in and So far today are a line each
   if (x.since) {
-    side.push(h('section', { class: 'h-card h-since' }, h('h2', {}, `Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)}`),
+    side.push(h(...sideCard('h-since'), foldHead(`Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)}${folds ? ` (${x.since.lines.length})` : ''}`),
       h('ul', {}, x.since.lines.map((l) => h('li', {}, h(l.href ? 'a' : 'span', { class: 'h-row', href: l.href || null },
         h('span', { class: 'h-title' }, l.text)))))));
   }
   const done = x.done || [];
   if (done.length) {
     const shown = S.doneAll ? done : done.slice(0, 5);
-    side.push(h('section', { class: 'h-card h-done' }, h('h2', {}, `So far today (${done.length})`),
+    side.push(h(...sideCard('h-done'), foldHead(`So far today (${done.length})`),
       h('ul', {}, withActed(shown, 'done').map(homeItem)),
       done.length > 5 ? h('button', { type: 'button', id: 'done-all', class: 'btn plain small', 'aria-expanded': String(Boolean(S.doneAll)),
         onclick: () => { S.doneAll = !S.doneAll; renderThreads(); $('done-all').focus(); } }, S.doneAll ? 'Show less' : 'Show all') : null));

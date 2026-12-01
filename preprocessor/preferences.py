@@ -530,6 +530,11 @@ KIND_SAYS = {
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
     "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
 }
+# What a setting that is none means, said in the listing in place of "null".
+NONE_SAYS = {
+    "horizon_or_none": "not set: each place keeps its own",
+    "clock_or_none": "not set: uses your working hours",
+}
 _H = "the horizon"
 _OWN = ", when one horizon for every surface is none"
 SETTINGS: dict[str, Spec] = {
@@ -1635,7 +1640,8 @@ def _cmd_settings(args) -> int:
     for r in rows:
         by = {"default": "code default", "owner": "you set it", "assistant": "set in chat by the assistant",
               "learned": "learned from your record"}[r["provenance"]]
-        print(f"{r['key']} = {json.dumps(r['value'], default=list)}  ({by})")
+        value = NONE_SAYS.get(r["kind"], "not set") if r["value"] is None else json.dumps(r["value"], default=list)
+        print(f"{r['key']} = {value}  ({by})")
         print(f"    {r['says']}; {KIND_SAYS[r['kind']]}")
     return 0
 
