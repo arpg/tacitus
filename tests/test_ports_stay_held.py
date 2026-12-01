@@ -22,6 +22,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED = {
+    # A port that refuses: macOS answers a connection to a bound port that
+    # does not listen with silence, so the probe's "refused" case needs the
+    # port let go.
+    ("tests/test_resident_netpolicy.py", "loopback_services"):
+        "the refused port must be unbound: macOS stays silent on a bound one",
     # The browser lane's relay fixture: its web front end takes its public
     # address, port included, before it starts and binds. That lane's own
     # files, changed with it.
