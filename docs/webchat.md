@@ -1429,6 +1429,89 @@ typed and the focus stay, and the card draws again its line and only the
 parts whose data changed; Action requests keeps its open block the same way while
 its request has not changed.
 
+### The commute
+
+The owner has about fifteen minutes on his way in each workday morning in
+which he can talk and not type. The commute uses that time for work: Home
+offers a few pieces of work that a spoken conversation can finish, he
+sends one to the Claude app with the existing Send to Claude, talks it
+through there by voice, and pastes Claude's work order back into
+Tacitus, which then does the work. Nothing is sent, approved, uploaded or
+submitted from a work order: those stay his taps.
+
+What gets offered (`preprocessor/commute.py`, code only, no model): his
+points for letters he said yes to and that have no draft yet, the open
+questions on a letter, answers people wait for (a new request's yes or
+no, a case's question, a reply with offered answers), the line a reply
+needs when Tacitus cannot write it alone, a plan for something dated in
+the next month or for a project with no next action, and things he keeps
+moving or leaving on Home. Each choice is one kind of work, about fifteen
+minutes of it, at most one plan per project, three choices a morning. An
+item passed over three times rests for two weeks. What it learns from
+what he picks and finishes changes how often each kind comes first; a
+weight he sets himself is never moved.
+
+When and how much are his settings (`preferences.py settings`, the
+`commute.*` keys): the days (Monday to Friday), the morning window (from
+05:00, until 11:00, never after noon), the minutes of a commute and of
+each kind, how many choices, the planning window and the rest rule.
+
+The switch is the web block's `home.commute` (in chat.json, set by hand;
+Settings keeps it and never shows it): `off` (the default) runs nothing;
+`shadow` picks once a morning, after the morning briefing arrived, and
+writes only hashed keys, kinds and scores to
+`<private dir>/commute/shadow.jsonl`, for the owner to judge with
+`commute.py show` before he turns it on; `on` also keeps the day's
+choices for the commute card.
+
+The file. `POST /api/home/commute` with `{"act": "prepare", "batch": n}`
+builds choice n's file in code, within 12,000 characters, and puts it in
+the web store, the store the Send to Claude share reads; the answer
+carries the file's id, name (`commute-<kind>-<day>.claude.md`), type and
+size, so the app offers the share on it unchanged. Its first line says
+what it holds. With the owner-side `handoff_reads` at `full` (his choice
+for his own install; remote-llm.json) it holds every item at full, kept
+mail too, and a letter's CV and statement as text; otherwise each item
+at its keep level, a kept one named in fixed words and left out. The
+file tells Claude how to run a spoken conversation on a commute (short
+turns, one question at a time, nothing that needs the screen, a spoken
+summary near the end) and the exact work order to end with, with the
+commute's id and a code only Tacitus's record holds. `{"act": "start"}`
+records that he sent it; `{"act": "not_today"}` hides the card for the
+day. `GET /api/home/commute` is what the card draws. Both follow the rule
+of a choice on Home: never from a device paired on the relay's origin
+below "all".
+
+The way back. He pastes the work order into any conversation. Code reads
+it (`preprocessor/commute_order.py`), strictly: the id and code must
+match a commute Tacitus prepared in the last week and did not carry out
+already; anything it cannot place, an unknown item, or a word like send
+or approve is listed back to him and not done. Then:
+
+| The order says | What Tacitus does | When |
+|---|---|---|
+| draft (a letter) | his yes if still needed, the form answers, his points as the letter's notes, the writer, the check and the PDF | at once, one turn in the letter's conversation |
+| draft or answer (a reply) | the reply's draft with its Send card | at once, in the item's conversation |
+| yes, answer (a case) | his yes and the answers recorded | at once |
+| pass to someone | a draft that passes it on, with its Send card | at once |
+| to-dos, next action, a decision | added to his list, set on the project, noted on the project | at once, by code |
+| wait until a date | waiting on them until then | at once, by code |
+| done, no reply | a "looks done" on Home for his tap | waits for his tap |
+| decline | the letter's or case's No on Home | waits for his tap |
+
+One message reports it all in the conversation where he pasted it, once
+the item turns end: "From your commute: 2 letters drafted, 1 answer ready
+to send, 3 to-dos added and 1 waits for your OK.", the lines that wait,
+anything not done, and "Nothing was sent."
+
+From the command line, as the owner: `commute.py show` prints today's
+choices with their titles, `commute.py brief --batch N --out <file>`
+writes choice N's file, `commute.py run-order --file <order>` prints what
+each line of an order would do (`--apply` carries it out; its item turns
+start at the bot's next Home tick while the commute is on), `commute.py mark --key <item key>`
+puts an item on the next commute, and `commute.py report` counts the
+shadow.
+
 ## Unread
 
 The bot keeps the read state, per thread, and every device shows the

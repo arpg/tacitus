@@ -100,7 +100,10 @@ asks the mediator through turn_reads.py). Rows and entries a lane on its
 own is handed in bulk read through rows_for_lane (the open-claims audit,
 the scheduling backstop) and briefing_view (the preprocessor's file in the
 resident's space, briefing_copy.py); block's Context says what it sent
-(sent_parts, the work record's item descriptor).
+(sent_parts, the work record's item descriptor). The commute file
+(purpose `commute`, commute.py) is a lane on its own: the keep level's
+view, unless the owner-side `handoff_reads` is `full` (purpose_full), his
+choice for his own install, which reads every part at full.
 
 The shadow: with `"item_context": "shadow"` in the private
 remote-llm.json (off by default; `remote_llm.py set item_context shadow`),
@@ -216,6 +219,10 @@ PURPOSES = {
     "backstop": {"reader": "hosted", "turn": False}, "case": {"reader": "local", "turn": False},
     "thread_state": {"reader": "hosted", "turn": False}, "intake": {"reader": "local", "turn": False},
     "screen_item": {"reader": "screen", "turn": False}, "screen_line": {"reader": "screen", "turn": False},
+    # The commute file (commute.py): built by code for the Claude app, a
+    # lane on its own; the owner-side `handoff_reads` at `full` (his choice
+    # for his own install) reads every part at full (purpose_full).
+    "commute": {"reader": "hosted", "turn": False, "full_by": "handoff_reads"},
 }
 # A row's facts that need no level: what it is and its dates.
 ROW_FACTS = ("id", "type", "status", "closes_on", "deadline", "follow_up_after", "snooze_until",
@@ -1063,12 +1070,28 @@ def read_level(level: str, *, started: bool, chat_reads: str) -> str:
     return level
 
 
+def purpose_full(purpose: str) -> bool:
+    """Whether the owner-side setting the purpose names (PURPOSES
+    `full_by`) is `full`: read from the owner-private remote-llm.json in an
+    owner process only, never from a caller. Only the commute file names
+    one (`handoff_reads`); off when the file says anything else or the
+    config does not carry the setting."""
+    name = PURPOSES.get(purpose, {}).get("full_by")
+    if not name:
+        return False
+    try:
+        return _ot.is_owner_process() and _setting(name) == "full"
+    except Exception:
+        return False
+
+
 def reads(level: str, reader: str = "hosted", purpose: str = "chat_item", *,
           turn: OwnerTurn | None = None) -> str:
     """The keep level this reader reads mail kept at `level` at, for this
     purpose, with `turn` (owner_turn's or run_turn's proof, else None):
-    the table above. `local` and `code` readers read everything."""
-    if reader in ("local", "code"):
+    the table above. `local` and `code` readers read everything; so does a
+    purpose whose owner-side setting says full (purpose_full)."""
+    if reader in ("local", "code") or purpose_full(purpose):
         return "full"
     started = proven(turn) and bool(PURPOSES.get(purpose, {}).get("turn"))
     return read_level(level, started=started, chat_reads=turn.reads if started else "off")
@@ -1175,7 +1198,8 @@ def view(part: Part, level: str, reader: str, purpose: str, *, turn: OwnerTurn |
     started = proven(turn) and PURPOSES[purpose]["turn"]
     read = reads(level, reader, purpose, turn=turn)
     if part.name == "mail_text":
-        return "full" if read == "full" and (started or purpose == "draft_brief") else "none"
+        return "full" if read == "full" and (started or purpose == "draft_brief"
+                                             or purpose_full(purpose)) else "none"
     if part.keep == "none" or part.provenance == "owner":
         return "full"
     if read == "local":

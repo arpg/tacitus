@@ -8676,6 +8676,91 @@ def _home_mail(conversation_id: str) -> list:
             for m in got.get("messages") or [] if isinstance(m, dict)]
 
 
+# The commute (commute.py, commute_order.py): a work order pasted into any
+# conversation is carried out by code. Each item it moves gets one turn in
+# that item's own conversation, on a prompt code builds from the order (a
+# line that says what it does opens it, as a Home choice on a case does);
+# the summary comes back where the order was pasted.
+def _commute_turn(spec: dict) -> str:
+    """One item turn of a work order (commute_order.drain): the id of the
+    line that opened it, '' when it did not start."""
+    key, case = str(spec.get("key") or ""), str(spec.get("case") or "")
+    if not key or not spec.get("prompt") or not OWNER_SLACK_USER_ID:
+        return ""
+    rows: tuple = ()
+    if case:
+        try:
+            from preprocessor import case_surface as _cs
+            found = _cs.find(_cs.load_cases(), case)
+            rows = tuple(_cs.ledger_ids(found)) if found else ()
+        except Exception:
+            rows = ()
+    channel, thread = _item_conversation(key, rid=str(spec.get("lead") or ""), conv=str(spec.get("conv") or ""),
+                                         case_rows=rows, room=not spec.get("kept"))
+    if not channel:
+        return ""
+    try:
+        posted = FRONTEND.post(channel=channel, thread_ts=thread or None,
+                               text=f":hourglass_flowing_sand: {spec.get('said') or 'From your commute.'}")
+    except Exception as e:
+        log.warning(f"commute: an item turn's line was not posted: {e}")
+        return ""
+    ts = posted.id
+    if not thread:
+        _keep_item_conversation(key, channel, ts)
+    # A work order's run: the registry's `work_order` mark and no words of
+    # his (_register_dispatch reads _TURN_WORDS), so the letter verbs record
+    # its answers as the order's and refuse an approval or a decline.
+    while len(_TURN_WORDS) >= _TURN_WORDS_MAX:
+        _TURN_WORDS.pop(next(iter(_TURN_WORDS)))
+    _TURN_WORDS[str(ts)] = {"kind": "order", "words": "", "handoff": False}
+    from preprocessor import slack_sessions as _sessions
+    skey = _sessions.side_key(thread or ts, f"commute-{spec.get('commute')}-{spec.get('label')}")
+    threading.Thread(target=handle_message_async,
+                     args=(channel, thread or ts, ts, str(spec["prompt"]), OWNER_SLACK_USER_ID, True),
+                     kwargs={"session_key": skey}, daemon=True).start()
+    return ts
+
+
+def _commute_post(where, text: str) -> None:
+    """The order's summary, where the order was pasted (the DM when it came
+    from the command line)."""
+    channel, thread = (list(where or []) + ["", ""])[:2]
+    if not channel:
+        channel, thread = _resolve_dm_channel(), ""
+    if channel:
+        FRONTEND.post(channel=channel, thread_ts=thread or None, text=text)
+
+
+def _commute_order_in(channel: str, thread_ts: str, msg_ts: str, text: str) -> bool:
+    """A commute's work order pasted as a message of its own: code carries
+    it out (commute_order.receive) and answers in the thread; no model turn
+    reads it. False for any other message."""
+    from preprocessor import commute_order as _co
+    if not _co.is_order(text):
+        return False
+
+    def run() -> None:
+        try:
+            got = _co.receive(text, where=(channel, thread_ts))
+            if got.get("said"):
+                FRONTEND.post(channel=channel, thread_ts=thread_ts, text=got["said"])
+        except Exception as e:
+            log.warning(f"commute: a work order was not carried out: {e}")
+        finally:
+            with _active_lock:
+                _active_threads.discard(msg_ts)
+    threading.Thread(target=run, name="commute-order", daemon=True).start()
+    return True
+
+
+try:
+    from preprocessor import commute_order as _commute_order
+    _commute_order.set_hooks(turn=_commute_turn, post=_commute_post)
+except Exception as _e:
+    log.warning(f"commute: the work order's hooks were not set: {_e}")
+
+
 for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
     _home_of = getattr(_web, "home", None)
     if _home_of is not None and hasattr(_home_of, "hooks"):
@@ -17368,6 +17453,11 @@ Reminders:
                 _note_turn_ended(msg_ts, turn_end, run_drafts)
             except Exception as e:
                 log.warning(f"Home note turn {msg_ts}: its outcome was not recorded: {e}")
+            try:
+                from preprocessor import commute_order as _co
+                _co.turn_ended(msg_ts, turn_end, run_drafts)
+            except Exception as e:
+                log.warning(f"commute turn {msg_ts}: its outcome was not recorded: {e}")
 
 
 @app.event("message")
@@ -17547,6 +17637,15 @@ def on_message(msg: "_chat.InboundMessage"):
                 + "\n\n" + user_msg
     except Exception as e:
         log.warning(f"owner words not kept for {ts}: {e}")
+
+    # A commute's work order (its block names a commute and its code) is
+    # carried out by code, not by the hosted turn a general return block
+    # gets above (ORDER_NOTE): no model reads it.
+    try:
+        if _commute_order_in(channel, thread_ts, ts, text):
+            return
+    except Exception as e:
+        log.warning(f"commute: the work order check failed for {ts}: {e}")
 
     # Handle in background so we don't block the event loop
     thread = threading.Thread(

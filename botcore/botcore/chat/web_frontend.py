@@ -5822,7 +5822,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         /api/home/act` (a choice) and `POST /api/home/undo` follow the rule
         of Action requests' buttons: never from a device paired on the
         relay's origin below "all". A choice sends no mail and creates no
-        event; it carries no confirmation token."""
+        event; it carries no confirmation token.
+
+        The commute (docs/webchat.md, The commute): `GET /api/home/commute`
+        is what its card draws; `POST /api/home/commute` with {"act":
+        "prepare" | "start" | "not_today", "batch": n} prepares today's
+        batch n as its file in the web store for the Send to Claude share
+        (the answer carries the file's id, name, type and size), marks it
+        started, or hides the card for the day; under the rule of a choice."""
         home = self.fe.home
         if home is None:
             raise _HttpError(404, "no Home")
@@ -5883,6 +5890,25 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return None
             self._json(200, got)
             return None
+        if rest == ["commute"] and callable(getattr(home, "commute", None)):
+            if method == "GET":
+                self._json(200, home.commute_card())
+                return None
+            if method == "POST":
+                self._refuse_relay_deny("act on a card")
+                body = self._read_json()
+                act, n = body.get("act"), body.get("batch", 0)
+                if act not in ("prepare", "start", "not_today"):
+                    raise _HttpError(400, "act is prepare, start or not_today")
+                if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 9:
+                    raise _HttpError(400, "batch is the number of today's choice")
+                try:
+                    out = home.commute(act, n)
+                except Exception:
+                    log.exception("web chat: the commute's act failed")
+                    out = {"ok": False, "said": HOME_ACT_FAILED}
+                self._json(200, out)
+                return None
         if method == "POST" and rest == ["vote"]:
             body = self._read_json()
             vote, text = body.get("vote"), body.get("text")
