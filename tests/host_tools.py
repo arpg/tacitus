@@ -15,6 +15,12 @@ the owner's real crontab. These PATHs never hold a host directory:
     for a child that needs the host's tools at large; a missing stub of
     a guarded tool lands on the guard, never the host's copy.
 
+  no_resident_path(base, *dirs) is stub_path with a sudo of the test's
+    own first, which runs nothing: for a repository script that sets
+    PATH afresh for what it runs as the resident (run-plugin.sh and its
+    kind), so that fresh PATH reaches no process. The wall refuses any
+    other run of such a script (tests/live_paths/_tool_guard.py).
+
 python3 in a toolbox is a stub of its own that runs the real interpreter
 but answers `python3 -m pip ...` itself, so no install reaches pip.
 """
@@ -74,3 +80,18 @@ def stub_path(*dirs, base: str | None = None) -> str:
     """PATH for a child with stubs in `dirs` that needs the host's tools
     at large: the dirs, the guard, then the host's directories."""
     return os.pathsep.join([*(str(d) for d in dirs), guard(), base or HOST_PATH])
+
+
+NO_RESIDENT = ('#!/bin/sh\n'
+               'echo "tests: no resident in this test (sudo $*)" >&2\n'
+               'exit 1\n')
+
+
+def no_resident_path(base: Path, *dirs, base_path: str | None = None) -> str:
+    """stub_path with a sudo of the test's own first (base/no-resident),
+    which runs nothing."""
+    d = Path(base) / "no-resident"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "sudo").write_text(NO_RESIDENT)
+    (d / "sudo").chmod(0o755)
+    return stub_path(d, *dirs, base=base_path)

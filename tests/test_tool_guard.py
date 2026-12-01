@@ -88,6 +88,10 @@ run("guarded", ["/bin/sh", "-c", "true"], path=f"{stubs}:{guard}:{host}")
 run("pip", [sys.executable, "-m", "pip", "install", "nothing-here"])
 run("root_sudo", [os.path.join(host, "sudo"), "-n", "true"])
 run("resident_sudo", [os.path.join(host, "sudo"), "-n", "-u", resident, "true"])
+script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "reset.sh")
+run("reset_unstubbed", ["bash", script], path=f"{guard}:{host}:/usr/bin:/bin")
+run("reset_syntax", ["bash", "-n", script], path=f"{guard}:{host}:/usr/bin:/bin")
+run("reset_stubbed", ["bash", script], path=f"{sys.argv[5]}:{guard}:/usr/bin:/bin")
 print(json.dumps(out))
 """
 
@@ -105,24 +109,32 @@ def test_the_hook_refuses_a_host_tool_and_a_path_that_reaches_one(tmp_path):
     (tmp_path / "repo" / "tests").mkdir(parents=True)
     child = tmp_path / "repo" / "tests" / "child.py"
     child.write_text(CHILD)
+    # a repository script that sets PATH afresh for what it runs as the resident
+    (tmp_path / "repo" / "reset.sh").write_text(
+        '#!/bin/bash\nsudo -n -u the-resident env PATH="/usr/bin:/bin" crontab -l\n')
+    no_resident = Path(host_tools.no_resident_path(tmp_path / "sandbox").split(os.pathsep)[0])
     log = tmp_path / "sandbox" / "live-paths"
+    (tmp_path / "sandbox").mkdir(exist_ok=True)
     marks = tmp_path / "marks"
     guard = str(host_tools.GUARD)
     env = {k: v for k, v in os.environ.items() if not k.startswith("WALL_")}
     env.update(PYTHONPATH=str(TESTS / "live_paths"), WALL_TOOL_GUARD=guard, WALL_LIVE_LOG=str(log),
+               TMPDIR=str(tmp_path / "sandbox"),
                WALL_LIVE_REPO=str(tmp_path / "repo"), HOST_MARKS=str(marks),
                PATH=os.pathsep.join([guard, os.environ.get("PATH", "/usr/bin:/bin")]))
-    r = subprocess.run([sys.executable, str(child), str(host), str(stubs), guard, "the-resident"],
+    r = subprocess.run([sys.executable, str(child), str(host), str(stubs), guard, "the-resident",
+                        str(no_resident)],
                        env=dict(env, EA_RESIDENT_USER="the-resident"),
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     got = json.loads(r.stdout)
-    for key in ("absolute", "by_name", "stub_first", "pip", "root_sudo"):
+    for key in ("absolute", "by_name", "stub_first", "pip", "root_sudo", "reset_unstubbed"):
         assert got[key] == "refused", (key, got)
-    assert got["guarded"] == 0 and got["resident_sudo"] == 0, got
+    assert got["guarded"] == 0 and got["resident_sudo"] == 0 and got["reset_syntax"] == 0, got
+    assert got["reset_stubbed"] == 1, "the test's own sudo ran, and nothing past it"
     assert marks.read_text().split() == [str(host / "sudo"), "-n", "-u", "the-resident", "true"]
     recs = [json.loads(ln) for f in log.glob("*.jsonl") for ln in f.read_text().splitlines()]
-    assert len(recs) == 5 and all(rec["event"] == "tool" for rec in recs)
+    assert len(recs) == 6 and all(rec["event"] == "tool" for rec in recs)
     assert any(rec["stack"] and rec["stack"][0].startswith("tests/child.py") for rec in recs)
 
 
@@ -136,3 +148,27 @@ def test_a_file_that_runs_a_host_tool_fails_the_wall_named(tmp_path):
     ok, label, out = run_wall.check_file(f)
     assert not ok and "host tool(s) a test must stub: sudo -n true" in label, label
     shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+# The repository's scripts that set PATH afresh, each for the commands it
+# runs as another user: the resident (`sudo -u ea-bot env PATH=...`) or,
+# from a root install step, the owner (`sudo -u <owner> env -i ... PATH=`,
+# `runuser -u <owner> -- env -i ... PATH=`). A test runs one only through
+# host_tools.no_resident_path, whose sudo runs nothing; the wall refuses
+# any other run (runuser does nothing for a user who is not root). A new
+# one is reviewed here.
+RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-shell.sh",
+             "deploy/enable-deck-builder.sh", "deploy/enable-mail-mediation.sh",
+             "deploy/enable-codex-ghost.sh", "deploy/harden-permissions.sh",
+             "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh"}
+
+
+def test_the_scripts_that_set_path_afresh_are_the_reviewed_ones():
+    sys.path.insert(0, str(TESTS / "live_paths"))
+    import _tool_guard
+    root = TESTS.parent
+    found = {str(p.relative_to(root)) for p in root.rglob("*.sh")
+             if not set(p.relative_to(root).parts) & {"tests", "node_modules", ".git"}
+             and _tool_guard.resets_path(str(p))}
+    assert found == RESETTING, ("a script that sets PATH afresh: run it from a test only through "
+                                f"host_tools.no_resident_path, and list it here: {sorted(found ^ RESETTING)}")

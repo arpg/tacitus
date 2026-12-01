@@ -636,7 +636,7 @@ def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     binp.mkdir()
     (binp / "codex").symlink_to(pkg / "bin" / "codex.js")
     script = ["/bin/bash", str(REPO / "deploy" / "enable-codex-ghost.sh"), "--print-source"]
-    env = dict(os.environ, PATH=host_tools.stub_path(binp, base="/usr/bin:/bin"))
+    env = dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, binp, base_path="/usr/bin:/bin"))
     r = subprocess.run(script, capture_output=True, text=True, env=env, timeout=30)
     assert r.returncode == 0, r.stderr
     assert Path(r.stdout.strip()) == vendor
@@ -646,10 +646,10 @@ def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     (direct / "codex").write_text("#!/bin/sh\n")
     os.chmod(direct / "codex", 0o755)
     r = subprocess.run(script, capture_output=True, text=True,
-                       env=dict(os.environ, PATH=host_tools.stub_path(direct, base="/usr/bin:/bin")), timeout=30)
+                       env=dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, direct, base_path="/usr/bin:/bin")), timeout=30)
     assert r.returncode == 0 and Path(r.stdout.strip()) == direct
     # no codex on PATH: a clear line and exit 1, before any sudo
     (tmp_path / "empty").mkdir()
     r = subprocess.run(script, capture_output=True, text=True,
-                       env=dict(os.environ, PATH=host_tools.stub_path(tmp_path / 'empty', base="/usr/bin:/bin")), timeout=30)
+                       env=dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, tmp_path / 'empty', base_path="/usr/bin:/bin")), timeout=30)
     assert r.returncode == 1 and "no codex binary" in r.stderr

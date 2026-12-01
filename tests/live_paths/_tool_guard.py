@@ -26,6 +26,14 @@ tools the host has, answering reads as a clean host would) or the static
 one in guard/ beside this file, which refuses every form
 (tests/host_tools.py puts it on the PATHs tests build).
 
+A repository script that sets PATH afresh for the commands it runs as the
+resident (run-plugin.sh, deploy/enable-mail-mediation.sh and their kind)
+puts the host's directories back, past any guard. A test may run one
+only with a sudo stub of its own first on the child's PATH
+(tests/host_tools.no_resident_path), so the fresh PATH reaches no
+process; any other run of it is refused. `bash -n` (a syntax check)
+runs nothing and passes.
+
 Each refusal raises PermissionError in the test and is logged where the
 wall reads the file's live-path records (WALL_LIVE_LOG), so the file
 fails, named, whatever the test made of the error. A hook that fails on
@@ -42,6 +50,29 @@ class Refused(PermissionError):
     pass
 
 
+_RESETS: dict = {}
+
+
+def resets_path(script: str) -> bool:
+    """True when a shell script assigns PATH a value without $PATH in it:
+    a fresh PATH, the host's directories and no guard."""
+    import re
+    if script in _RESETS:
+        return _RESETS[script]
+    found = False
+    try:
+        with open(script, errors="replace") as f:
+            for line in f:
+                code = line.split("#", 1)[0] if not line.lstrip().startswith("#") else ""
+                for m in re.finditer(r'(?:^|[\s;(&|])(?:export\s+)?PATH=("[^"]*"|\'[^\']*\'|\S*)', code):
+                    if "$PATH" not in m.group(1) and "${PATH" not in m.group(1):
+                        found = True
+    except OSError:
+        pass
+    _RESETS[script] = found
+    return found
+
+
 STATIC_GUARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guard")
 
 
@@ -51,7 +82,11 @@ def install() -> None:
         return
     guards = (guard, os.path.realpath(STATIC_GUARD))
     log_dir = os.environ.get("WALL_LIVE_LOG", "")
-    sandbox = os.path.realpath(os.path.dirname(log_dir)) + os.sep if log_dir else ""
+    # The test's own ground: the wall's file directory, else the process's
+    # temporary directory (a pytest run outside the wall). A tool there is
+    # a stub, never the host's.
+    sandbox = os.path.realpath(os.path.dirname(log_dir) if log_dir else
+                               (os.environ.get("TMPDIR") or "/tmp")) + os.sep
     repo = (os.environ.get("WALL_LIVE_REPO") or "").rstrip(os.sep) + os.sep
     resident = os.environ.get("EA_RESIDENT_USER") or "ea-bot"
     isfile, access, join, realpath = os.path.isfile, os.access, os.path.join, os.path.realpath
@@ -141,6 +176,18 @@ def install() -> None:
         if name.startswith("python") and len(argv) > 3 and argv[1:3] == ["-m", "pip"] \
                 and any(a in PIP_WRITES for a in argv[3:]):
             refuse(said)
+        script = ""
+        if prog.endswith(".sh"):
+            script = resolve(prog, path)
+        elif name in ("bash", "sh", "dash", "zsh") and "-n" not in argv[1:] and "-c" not in argv[1:]:
+            first = next((a for a in argv[1:] if not a.startswith("-")), "")
+            script = first if first.endswith(".sh") or os.sep in first else ""
+        if script and repo != os.sep and realpath(script).startswith(realpath(repo) + os.sep) \
+                and resets_path(realpath(script)) and from_a_test():
+            stub = resolve("sudo", path)
+            if not stub or not ours(stub) or any(stub.startswith(g + os.sep) for g in guards):
+                refuse(f"{said} (it sets PATH afresh for the resident's commands, and the child's "
+                       "sudo is not a stub of the test's own: run it with host_tools.no_resident_path)")
         if not (name == "sudo" and resident_sudo(argv)) and from_a_test():
             dirs = path.split(os.pathsep)
             at_guard = next((i for i, d in enumerate(dirs) if d and realpath(d) in guards), None)

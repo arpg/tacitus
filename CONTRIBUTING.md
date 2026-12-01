@@ -186,7 +186,13 @@ guard, no host directory) for a script that installs or sets up, else
 `stub_path()` (the stubs, the guard, the host). A stub that goes missing
 then lands on the guard, never on the host's tool; `tests/test_tool_guard.py`
 proves it. The one host form let through is the resident child's `sudo -u
-ea-bot ...`.
+ea-bot ...`. A repository script that sets PATH afresh for what it runs as
+another user (`sudo -u ea-bot env PATH=...`: run-plugin.sh and the ones
+listed in `tests/test_tool_guard.py`) runs from a test only with
+`host_tools.no_resident_path()`, whose sudo runs nothing; the wall refuses
+any other run of it. The wall and conftest mark each sandbox they make in
+use (`tests/_tmp_retention.py`), and the sweep of old sandboxes never
+removes one whose maker still runs.
 
 ### Browser tests
 

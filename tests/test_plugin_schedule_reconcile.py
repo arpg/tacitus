@@ -23,6 +23,9 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402
+
 RUN_PLUGIN = REPO / "run-plugin.sh"
 
 
@@ -46,7 +49,7 @@ def _run(manifests: dict, crontab_text: str) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env["EA_DIR"] = str(ea)
     env["HOME"] = str(tmp)
-    env["PATH"] = f"{binf}:{env['PATH']}"
+    env["PATH"] = host_tools.no_resident_path(binf.parent, binf)   # run-plugin.sh sets PATH afresh for the resident
     return subprocess.run([str(RUN_PLUGIN), "--check-schedules"],
                           capture_output=True, text=True, env=env, timeout=60)
 
