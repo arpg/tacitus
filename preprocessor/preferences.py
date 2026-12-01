@@ -528,6 +528,7 @@ KIND_SAYS = {
     "count": "a number of items, 1 to 500",
     "minutes": "minutes, 1 to 600",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
+    "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
 }
 _H = "the horizon"
 _OWN = ", when one horizon for every surface is none"
@@ -569,6 +570,15 @@ SETTINGS: dict[str, Spec] = {
                                   "rough minutes a question for you takes"),
     "home.minutes.proposal": Spec("minutes", "home_screen", "MINUTES", "proposal",
                                   "rough minutes a \"Looks done\" check takes"),
+    # Home after work (home_screen.workday, the evening list): when the
+    # owner's work day ends and when the next begins, and the most minutes
+    # an item may take to stay on the short list.
+    "home.day_ends": Spec("clock_or_none", "home_screen", "DAY_ENDS", "",
+                          "when your work day ends on Home (none: when your working hours end)"),
+    "home.day_starts": Spec("clock_or_none", "home_screen", "DAY_STARTS", "",
+                            "when your next work day begins on Home (none: when your working hours begin)"),
+    "home.evening_minutes": Spec("minutes", "home_screen", "EVENING_MINUTES", "",
+                                 "the most minutes an item may take to show on Home after work"),
     # Holds on the times an offer promised (offer_holds.py).
     "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",
                              "days a hold on a time you offered stays after you send it "
@@ -678,6 +688,13 @@ def check_value(key: str, value):
         return _whole(value, 1, 500, "a count")
     if kind == "minutes":
         return _whole(value, 1, 600, "minutes")
+    if kind == "clock_or_none":
+        if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "off")):
+            return None
+        m = re.fullmatch(r"\s*([01]?\d|2[0-3]):([0-5]\d)\s*", str(value))
+        if not m:
+            raise ValueError(KIND_SAYS["clock_or_none"])
+        return f"{int(m.group(1)):02d}:{m.group(2)}"
     if kind == "ladder":
         if isinstance(value, str):
             parts = [p for p in re.split(r"[\s,]+", value.strip()) if p]

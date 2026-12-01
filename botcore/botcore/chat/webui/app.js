@@ -1261,9 +1261,12 @@ const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one pla
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
 const homeHash = () => (homeOn() ? hashFor(HOME) : hashFor((defaultChannel() || {}).id || ''));
 
+// After work, the whole list for one evening: the evening's key, kept on this device only (a convenience, not state).
+const FULL_KEY = 'tacitus-home-full';
+const fullKey = (set) => { try { if (set !== undefined) localStorage.setItem(FULL_KEY, set); return localStorage.getItem(FULL_KEY) || ''; } catch { return ''; } };
 async function loadHome(checkin = false) {
   if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${checkin ? '&checkin=1' : ''}`); } catch { return; }
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${checkin ? '&checkin=1' : ''}${fullKey() ? `&full=${enc(fullKey())}` : ''}`); S.homeGot = Date.now(); } catch { return; }
   if (checkin) S.homeAt = Date.now();
   S.homeStale = false;
   if (S.homeView && !S.search && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
@@ -1277,9 +1280,11 @@ const homeSoon = () => {
   S.homeTimer = setTimeout(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
 };
 setInterval(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); }, 5 * 60000); // the gap's minutes
+// Home's words hold until the bot's `stale_after`, counted on its clock from when this page read it.
+const homeOld = () => S.home.as_of + (Date.now() - S.homeGot) / 1000 > S.home.stale_after;
 function enterHome() { // its push (Home is ready) clears as a thread's does: tagInView, watchSeen
   const visit = !S.homeAt || Date.now() - S.homeAt > VISIT_MS;
-  if (visit || S.homeStale || !S.home) loadHome(visit);
+  if (visit || S.homeStale || !S.home || homeOld()) loadHome(visit);
   if (S.homeOpen) loadItem(S.homeOpen); // the open item as it is now (its deeper briefing may have come while away)
 }
 
@@ -1310,9 +1315,8 @@ function tally(x) {
   if (done) ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-arc', transform: 'rotate(-90 32 32)',
     'stroke-dasharray': `${(round * done / all).toFixed(1)} ${round.toFixed(1)}` }));
   return h(first ? 'button' : 'section', { type: first ? 'button' : null, class: 'h-card h-tally', onclick: first ? openFirst : null,
-    'aria-label': `${done} done today, ${left} left for you${first ? '. Open the first one.' : ''}` }, ring,
-    h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'),
-      h('span', {}, h('b', {}, String(left)), left === 1 ? ' thing left for you' : ' things left for you')));
+    'aria-label': `${x.tally.label}${first ? '. Open the first one.' : ''}` }, ring,
+    h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'), h('span', {}, h('b', {}, String(left)), ` ${x.tally.say}`)));
 }
 
 // An item: a block as a request's, its edge by urgency, opened in place (Home items, below); a row of So far today
@@ -1365,21 +1369,22 @@ function renderHome(box) {
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
   }
   if (away) main.push(h('section', { class: 'h-card h-mode', 'data-kind': md.kind }, h('p', {}, md.line)));
+  if (homeOld()) main.push(h('p', { class: 'h-stale', role: 'status' }, `Last updated ${hm(x.as_of)}.`));
   main.push(tally(x));
   if (x.unchecked) main.push(h('p', { class: 'h-unchecked', role: 'note' }, x.unchecked)); // the post's own line, as it says it
-  if (x.clear && !away) {
-    main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, 'You are clear for today.'),
-      h('p', {}, 'Nothing waits for you. Close the app and go do something else.')));
-  }
+  if (x.clear) main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, x.clear.head), h('p', {}, x.clear.line)));
   if (x.next) {
-    main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, 'Your next gap'), h('p', {}, x.next.line),
+    main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
       x.left.length ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null));
   }
-  if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `Left for you (${x.left.length})`), items(x.left, 'Left for you', 'left')));
-  // What waits for later, folded at the bottom: what travel holds, then what the owner said Not done to ("Open, not now").
-  const n = (x.held || []).length, label = away ? 'Held for later' : 'Open, not now';
-  const held = n ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, md.kind === 'vacation' ? 'Peek anyway'
-    : `${away ? 'Show the rest' : label} (${n})`), items(x.held, label, 'held')) : null;
+  if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), items(x.left, x.heads.left, 'left')));
+  const ev = x.evening; // after work: the whole list this evening, or the short one again
+  if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
+  if (x.tomorrow) main.push(h('section', { class: 'h-card h-next h-tomorrow' }, h('h2', {}, x.tomorrow.head), h('p', {}, x.tomorrow.line)));
+  // What waits for later, folded at the bottom, in the server's words: what the evening or travel holds, then what the owner said Not done to.
+  const f = x.fold;
+  const held = f ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, f.summary),
+    f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held')) : null;
   const q = x.question;
   if (q) {
     main.push(h('section', { class: 'h-card h-question' }, h('h2', {}, `One question (${q.left} left)`), h('p', {}, q.text),
@@ -1389,7 +1394,7 @@ function renderHome(box) {
   }
   const side = [];
   if (x.since) {
-    side.push(h('section', { class: 'h-card h-since' }, h('h2', {}, `Since you last checked in at ${hm(x.since.at)}`),
+    side.push(h('section', { class: 'h-card h-since' }, h('h2', {}, `Since you last checked in ${x.since.day ? `${x.since.day} ` : ''}at ${hm(x.since.at)}`),
       h('ul', {}, x.since.lines.map((l) => h('li', {}, h(l.href ? 'a' : 'span', { class: 'h-row', href: l.href || null },
         h('span', { class: 'h-title' }, l.text)))))));
   }
@@ -1403,7 +1408,7 @@ function renderHome(box) {
   }
   const cal = x.calendar || [];
   side.push(cal.length ? h('details', { class: 'h-card h-cal', open: was('h-cal') }, h('summary', {}, `Today's calendar (${cal.length})`),
-    h('ul', {}, cal.map((e) => h('li', {}, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
+    h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null }, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
     : h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
   for (const r of x.reports || []) { // today's briefing and update, as they would have posted, each folded
     side.push(h('details', { class: `h-card h-report r-${r.kind}`, id: `home-${r.kind}`, open: S.homeFocus === r.kind || was(`r-${r.kind}`) },

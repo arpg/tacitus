@@ -6,6 +6,23 @@ repository that preceded it.
 
 ## Unreleased
 
+- **After work, Home shows a short list.** Once your working hours end,
+  on weekends and on days off, Home shows only what takes a minute or two
+  on your phone: a Send to glance at, a meeting to create, a "Looks done"
+  to check, a short answer. Anything that cannot wait stays too. The
+  smallest come first. Everything else waits for the morning, folded at
+  the bottom of Home and one tap away; nothing is snoozed or changed.
+  Tonight's heading, the greeting and a line about tomorrow's first
+  meeting and first item say what time it is. "Show the whole list" shows
+  the day's list for that evening only. Your working hours come from the
+  working-hours events on your calendar. Settings, Home, After work turns
+  it off.
+- **Home's words follow the clock.** "Coffee first" only in the morning,
+  "on your list" instead of "for you today", a heading that says "The rest
+  of today" once the day's meetings are over, "yesterday" on a check-in
+  from yesterday, ended meetings muted on the calendar, and a view kept
+  past its time says when it was last updated and reads Home again.
+
 - **A rule you give Tacitus in chat counts as your own when you said it in
   your own words.** When you tell Tacitus in chat to skip a kind of mail or
   to change a setting, it saves the rule at once and follows it. After its

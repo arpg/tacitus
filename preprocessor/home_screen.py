@@ -120,6 +120,33 @@ PURPOSE = "chat-home"
 # task from the briefing's list. The defaults of the `home.minutes.<kind>`
 # settings (_mins), which the owner's record is to teach.
 MINUTES = {"request": 2, "reply": 10, "item": 20, "question": 3, "proposal": 2}
+# After work (docs/webchat.md, Home, After work): when the owner's work day
+# ends and when the next begins ("HH:MM" on his home clock). None reads
+# them from his working hours: the wh windows on the EA-Managed calendar
+# the briefing carries (`work_hours`, the solver's own read), else
+# Outlook's working hours (`working_hours`). The defaults of the
+# `home.day_ends` and `home.day_starts` settings.
+DAY_ENDS = None
+DAY_STARTS = None
+# The most minutes an item may take to stay on the short list after work:
+# a tap or a short answer (MINUTES' request, proposal and question), not a
+# reply. The default of the `home.evening_minutes` setting.
+EVENING_MINUTES = 5
+# What comes next for an item of each kind, in the item registry's words
+# (item_registry.STEPS): a check that it is done, a short answer, a reply
+# to write, a piece of work. A request's step is its card's (CARD_STEP):
+# one draft, one event or one invite is a look and a tap; a card kind not
+# named there takes reading (several drafts, a site to publish, a form).
+KIND_STEP = {"proposal": "check_done", "which": "answer", "question": "answer", "conversation": "answer",
+             "reply": "reply", "item": "do", "letter": "do", "case": "do"}
+CARD_STEP = {"send": "confirm", "schedule": "confirm", "event": "confirm", "event_update": "confirm",
+             "event_delete": "confirm", "invite": "confirm", "room": "confirm",
+             "close": "check_done", "closed": "check_done", "replies": "reply"}
+# The steps a small moment away from the desk holds: a tap, a look and a
+# tap, a one-line answer.
+EVENING_STEPS = frozenset({"confirm", "check_done", "answer"})
+# How far ahead Home looks for the next work day.
+WORKDAY_AHEAD = 21
 # A gap this long is said as "nothing until", not as a count of minutes.
 LONG_GAP_MIN = 180
 # Meetings with less than this between them are one busy stretch: the
@@ -274,8 +301,15 @@ class Sources:
     # and "hidden" (the items a choice took off while its undo runs). The
     # item registry's shadow compares them (Home.tick, item_registry).
     # "shown" (Left for you as the app draws it) and "away" (what travel
-    # holds) are what the work record keeps (Home._record_shown).
+    # holds) are what the work record keeps (Home._record_shown), with
+    # "morning" (what the evening holds), "mode" and "shape".
     listed: dict = field(default_factory=dict)
+    # After work (Settings, Home): the short list once the work day is
+    # over (Home.settings' `evening`; off where a test builds Sources by
+    # hand), and the evening this device asked to see whole (the `full`
+    # it sent: the evening's key, workday()).
+    evening: bool = False
+    full: str = ""
 
 
 def _today(src: Sources) -> date:
@@ -381,6 +415,190 @@ def mode(src: Sources, evs: list[dict]) -> dict:
         if here is not None and home is not None and here != home.total_seconds():
             return {"kind": "travel", "until": "", "why": "time zone"}
     return {"kind": "normal", "until": "", "why": ""}
+
+
+# ── the owner's work day, and after it ───────────────────────────────
+
+def _minutes(text: Any) -> int | None:
+    """"08:00" or Outlook's "17:30:00.0000000" as minutes after midnight;
+    None for anything else."""
+    m = re.match(r"\s*(\d{1,2}):(\d{2})", str(text or ""))
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def work_hours(src: Sources) -> tuple[str, Callable[[date], list]] | None:
+    """Where Home reads the owner's working hours, and a day's windows by
+    it, [(start, end)] in minutes on his home clock ([] for a day he does
+    not work): "calendar", the wh windows on the EA-Managed calendar the
+    briefing carries (`work_hours`, the solver's own read; a day past its
+    span takes the windows of the same weekday inside it), else "outlook",
+    Outlook's working hours (`working_hours`: its days of the week, its
+    start and end); None with neither."""
+    b = src.briefing or {}
+    wh = b.get("work_hours")
+    if isinstance(wh, dict) and isinstance(wh.get("days"), dict) and wh["days"]:
+        days: dict = {}
+        for k, wins in wh["days"].items():
+            try:
+                d = date.fromisoformat(str(k)[:10])
+            except ValueError:
+                continue
+            got = [(_minutes(w[0]), _minutes(w[1])) for w in wins or [] if isinstance(w, (list, tuple)) and len(w) == 2]
+            days[d] = [(a, z) for a, z in got if a is not None and z is not None and z > a]
+        try:
+            lo, hi = date.fromisoformat(str(wh.get("from"))[:10]), date.fromisoformat(str(wh.get("to"))[:10])
+        except ValueError:
+            lo, hi = (min(days), max(days)) if days else (_today(src), _today(src))
+        weekly: dict = {}
+        d = lo
+        while d <= hi:
+            weekly[d.weekday()] = days.get(d, [])
+            d += timedelta(days=1)
+        return "calendar", lambda d: days.get(d, []) if lo <= d <= hi else weekly.get(d.weekday(), [])
+    ow = b.get("working_hours")
+    if isinstance(ow, dict):
+        names = {str(x).strip().lower() for x in ow.get("daysOfWeek") or []}
+        a, z = _minutes(ow.get("startTime")), _minutes(ow.get("endTime"))
+        if names and a is not None and z is not None and z > a:
+            return "outlook", lambda d: [(a, z)] if d.strftime("%A").lower() in names else []
+    return None
+
+
+def _clock_setting(key: str, default) -> int | None:
+    """A time-of-day setting ("17:30", or None) as minutes after midnight."""
+    value = _setting(key, default)
+    return _minutes(value) if value else None
+
+
+def workday(src: Sources, evs: list[dict]) -> dict | None:
+    """The owner's work day around now, on his home clock: {"in": now is
+    inside today's work day, "ends": when today's ends (None on a day off),
+    "next": when the next one begins after now (None when none begins in
+    WORKDAY_AHEAD days), "how": where the hours came from}. A day's work
+    day runs from the start of its first window (work_hours) to the end of
+    its last; the `home.day_starts` and `home.day_ends` settings take their
+    place where he set them. A day a vacation or holiday block on the
+    calendar covers (mode's own blocks) is a day off. With no working hours
+    to read, the two settings make every day a work day; with neither,
+    None: Home does not know his day, and keeps its one shape."""
+    got = work_hours(src)
+    starts, ends = _clock_setting("home.day_starts", DAY_STARTS), _clock_setting("home.day_ends", DAY_ENDS)
+    if got is None:
+        if starts is None or ends is None:
+            return None
+        got = ("settings", lambda d: [(starts, ends)])
+    how, windows = got
+    off = [e for e in evs if e["all_day"] and _block_kind(e) == "vacation"]
+
+    def at(d: date, mins: int) -> float:
+        return datetime.combine(d, datetime.min.time(), src.zone).timestamp() + mins * 60
+
+    def bounds(d: date) -> tuple[float, float] | None:
+        if any(_local_day(e["start"], src.zone) <= d <= _local_day(e["end"] - 1, src.zone) for e in off):
+            return None
+        wins = windows(d)
+        if not wins:
+            return None
+        a = starts if starts is not None else min(w[0] for w in wins)
+        z = ends if ends is not None else max(w[1] for w in wins)
+        return (at(d, a), at(d, z)) if z > a else None
+
+    today, now = _today(src), src.now
+    mine = bounds(today)
+    nxt = None
+    for i in range(WORKDAY_AHEAD + 1):
+        b = bounds(today + timedelta(days=i))
+        if b and b[0] > now:
+            nxt = b[0]
+            break
+    return {"in": bool(mine and mine[0] <= now < mine[1]), "ends": mine[1] if mine else None, "next": nxt,
+            "how": how}
+
+
+def _back(nxt: float | None, src: Sources) -> str:
+    """When what the evening holds comes back, as the words after "waits":
+    "until 8:00" when the work day begins later this morning, "for the
+    morning" within a day, "for Monday morning" within a week, else "until
+    December 14"."""
+    if nxt is None:
+        return "for later"
+    dt = datetime.fromtimestamp(nxt, src.zone)
+    part = "morning" if dt.hour < 12 else "afternoon"
+    days = (dt.date() - _today(src)).days
+    if days == 0 and part_of_day(src) in ("morning", "afternoon"):
+        return f"until {clock(nxt, src.zone)}"
+    if nxt - src.now <= 86400 and days <= 1:
+        return f"for the {part}"
+    if days < 7:
+        return f"for {dt.strftime('%A')} {part}"
+    return f"until {dt.strftime('%B')} {dt.day}"
+
+
+def evening(src: Sources, md: dict, wd: dict | None) -> dict:
+    """After work: {"on": False}, or, once the owner's work day is over (an
+    evening, a weekend, a day off, the hours before his day begins), on a
+    normal day or a trip and with the setting on: {"on": True, "full": this
+    device asked for the whole list this evening, "key": the evening's own
+    name (when the next work day begins), "when": "tonight" or "now",
+    "back": when the rest comes back, "next"}. A vacation holds what can
+    wait already, and keeps its own shape."""
+    if not src.evening or wd is None or wd["in"] or md["kind"] not in ("normal", "travel"):
+        return {"on": False}
+    key = datetime.fromtimestamp(wd["next"], src.zone).strftime("%Y-%m-%dT%H:%M") if wd["next"] else "later"
+    return {"on": True, "full": bool(src.full) and src.full == key, "key": key,
+            "when": "tonight" if part_of_day(src) in ("evening", "night") else "now",
+            "back": _back(wd["next"], src), "next": wd["next"]}
+
+
+def step(x: dict) -> str:
+    """The item's next step (KIND_STEP; a request's by its card, CARD_STEP)."""
+    if x.get("kind") == "request":
+        return CARD_STEP.get(str(x.get("_card") or ""), "do")
+    return KIND_STEP.get(str(x.get("kind") or ""), "do")
+
+
+def for_now(x: dict, nxt: float | None, ceiling: int) -> bool:
+    """Whether the short list after work keeps the item: it cannot wait
+    (on fire, overdue, or due before the next work day begins), whatever
+    its size; or it is small, its next step a tap, a look or a short answer
+    (EVENING_STEPS) and its minutes within the ceiling. A reply to write
+    from nothing, a task, a letter and several drafts wait."""
+    if x.get("fire") or x.get("urgency") == "overdue":
+        return True
+    if x.get("due") is not None and nxt is not None and x["due"] < nxt:
+        return True
+    return step(x) in EVENING_STEPS and int(x.get("mins") or 0) <= ceiling
+
+
+def tomorrow(src: Sources, evs: list[dict], wd: dict | None, first: dict | None) -> dict | None:
+    """What the next work day starts with, from code: {"head" (its day),
+    "line"}: the first event on its calendar where Home has that day's
+    events (today's and tomorrow's), else when the day begins; and the top
+    item the evening holds."""
+    nxt = (wd or {}).get("next")
+    if nxt is None:
+        return None
+    today, d = _today(src), _local_day(nxt, src.zone)
+    if d == today:
+        head = "This morning" if datetime.fromtimestamp(nxt, src.zone).hour < 12 else "Later today"
+    else:
+        name = _day_name(d, today)
+        head = name[:1].upper() + name[1:]
+    ev = next((e for e in evs if not e["all_day"] and e["show"] != "free" and e["day"] == d.isoformat()
+               and e["start"] > src.now), None)
+    # the briefing carries the events of its own day and the next
+    ran = _local_day(_ts((src.briefing or {}).get("generated_at")), src.zone) or today
+    if ev:
+        line = f"First on the calendar: {ev['title']} at {clock(ev['start'], src.zone)}."
+    elif d <= ran + timedelta(days=1):
+        line = f"Nothing on the calendar. Your day starts at {clock(nxt, src.zone)}."
+    else:
+        line = f"Your day starts at {clock(nxt, src.zone)}."
+    if first:
+        line += f" First on your list: {str(first.get('title') or '').rstrip('.')}."
+    return {"head": head, "line": line}
 
 
 # ── mail kept from hosted models ──────────────────────────────────────
@@ -671,7 +889,8 @@ def left(src: Sources) -> list[dict]:
         base = {"id": f"request:{r.get('id')}", "kind": "request",
                 "label": _plain(r.get("action"), 40) or "Request", "urgency": urgency, "due": due,
                 "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
-                "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else ""}
+                "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else "",
+                "_card": str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")}
         if is_kept(r.get("keep_level")):
             card = r.get("card") if isinstance(r.get("card"), dict) else {}
             it = {**base, "title": kept_title(r["keep_level"], subject=_plain(r.get("what"), 100),
@@ -1156,7 +1375,20 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
             lines.append({"text": _report_arrived(rep, src.zone), "href": f"#/home/{rep['kind']}"})
     if not lines:
         return None
-    return {"at": prev, "lines": lines[:_setting("home.since_max", SINCE_MAX)]}
+    return {"at": prev, "day": _since_day(_local_day(prev, src.zone), _today(src)),
+            "lines": lines[:_setting("home.since_max", SINCE_MAX)]}
+
+
+def _since_day(d: date | None, today: date) -> str:
+    """The day of the last check-in as the heading says it before its time:
+    "" today, "yesterday", "on Friday" this week, "on November 20"."""
+    if d is None or d >= today:
+        return ""
+    if d == today - timedelta(days=1):
+        return "yesterday"
+    if (today - d).days < 7:
+        return f"on {d.strftime('%A')}"
+    return f"on {d.strftime('%B')} {d.day}"
 
 
 def _report_arrived(rep: dict, zone: ZoneInfo) -> str:
@@ -1191,12 +1423,19 @@ def _fit(items: list[dict], minutes: int) -> tuple[int, str]:
     return n, f"the first {n} things on your list"
 
 
+# The heading over the next gap's line: a gap to fill today, the rest of a
+# day with nothing more on the calendar, or, late at night, the calendar.
+GAP_HEAD = "Your next gap"
+REST_HEAD = "The rest of today"
+LATE_HEAD = "Your calendar"
+
+
 def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
-    """The first free time before the next timed event today: {"line",
-    "minutes", "event": {"title", "start", "end"}, "fits"}. Meetings now
-    and the ones that follow them with less than SHORT_GAP_MIN between are
-    one busy stretch, and the gap is the one after it; with nothing left
-    today, the first event tomorrow."""
+    """The first free time before the next timed event today: {"head",
+    "line", "minutes", "event": {"title", "start", "end"}, "fits"}.
+    Meetings now and the ones that follow them with less than SHORT_GAP_MIN
+    between are one busy stretch, and the gap is the one after it; with
+    nothing left today, the first event tomorrow, under REST_HEAD."""
     now = src.now
     today = _today(src)
     timed = sorted((e for e in evs if not e["all_day"] and e["show"] != "free" and e["end"] > now),
@@ -1214,7 +1453,7 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
         minutes = int((e["start"] - free_from) // 60)
         at = clock(e["start"], src.zone)
         if part_of_day(src) == "night" and not busy:
-            return {"line": f"It is late. Your calendar starts at {at}.", "minutes": 0,
+            return {"head": LATE_HEAD, "line": f"It is late. Your calendar starts at {at}.", "minutes": 0,
                     "event": {k: e[k] for k in ("title", "start", "end")}, "fits": 0}
         if minutes >= LONG_GAP_MIN:
             head = (f"{until} Then nothing until your {at}." if busy
@@ -1225,16 +1464,18 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
             head = f"You have {_n(minutes, 'minute')} before your {at}."
         n, words = _fit(todo, minutes)
         tail = f" That is enough for {words}." if n else (" Save the list for after it." if todo else "")
-        return {"line": head + tail, "minutes": max(minutes, 0),
+        return {"head": GAP_HEAD, "line": head + tail, "minutes": max(minutes, 0),
                 "event": {k: e[k] for k in ("title", "start", "end")}, "fits": n}
     if busy and _local_day(free_from - 1, src.zone) == today:
-        return {"line": f"{until} After that your day is open.", "minutes": 0, "event": None, "fits": 0}
+        return {"head": GAP_HEAD, "line": f"{until} After that your day is open.", "minutes": 0, "event": None,
+                "fits": 0}
     tomorrow = [e for e in upcoming if _local_day(e["start"], src.zone) == today + timedelta(days=1)]
     if tomorrow:
-        return {"line": f"Nothing else is on your calendar today. Tomorrow starts at "
+        return {"head": REST_HEAD, "line": f"Nothing else is on your calendar today. Tomorrow starts at "
                         f"{clock(tomorrow[0]['start'], src.zone)}.",
                 "minutes": 0, "event": {k: tomorrow[0][k] for k in ("title", "start", "end")}, "fits": 0}
-    return {"line": "Nothing else is on your calendar today.", "minutes": 0, "event": None, "fits": 0}
+    return {"head": REST_HEAD, "line": "Nothing else is on your calendar today.", "minutes": 0, "event": None,
+            "fits": 0}
 
 
 # ── the greeting ─────────────────────────────────────────────────────
@@ -1247,9 +1488,12 @@ def part_of_day(src: Sources) -> str:
 
 
 def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict | None,
-          shown: list[dict]) -> dict:
+          shown: list[dict], eve: dict | None = None) -> dict:
     """The numbers the greeting may use, and nothing else: no name, no
-    subject, no mail."""
+    subject, no mail. After work (`eve`, evening()) also its shape
+    ("evening"), the words for now ("tonight" or "now") and when the rest
+    comes back ("for the morning", "until 8:00"); with the work day known,
+    `back` on any day."""
     overdue = sum(1 for x in todo if x["urgency"] == "overdue")
     out = {"part_of_day": part_of_day(src), "weekday": datetime.fromtimestamp(src.now, src.zone).strftime("%A"),
            "done_today": len(got), "done_by_tacitus": sum(1 for d in got if d["by"] == "tacitus"),
@@ -1260,6 +1504,8 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
            "questions": sum(1 for x in shown if x["kind"] == "question"),
            "mode": md["kind"], "held": len(todo) - len(shown),
            "light": src.light or "ok"}
+    if eve and eve.get("on"):
+        out.update(shape="evening", when=eve["when"], back=eve["back"])
     if gap and gap.get("minutes"):
         out["minutes_free"] = gap["minutes"]
         out["next_at"] = clock(gap["event"]["start"], src.zone) if gap.get("event") else ""
@@ -1300,6 +1546,8 @@ def template(f: dict, tone: str, day_key: str) -> str:
         if not left_n:
             return "Safe travels. Nothing here needs you on the road."
         return f"Safe travels. {_n(left_n, 'thing')} cannot wait. Tacitus holds the rest."
+    if f.get("shape") == "evening":
+        return _evening_line(f, tone, day_key, hi)
     if not left_n:
         if tone == "facts":
             return "Nothing waits for you."
@@ -1316,9 +1564,34 @@ def template(f: dict, tone: str, day_key: str) -> str:
         return _pick([f"{hi} Tacitus already handled {_n(got, 'thing')}. {left_n} {'is' if left_n == 1 else 'are'} yours.",
                       f"{hi} {got} down, {left_n} to go."], day_key)
     if part == "evening":
-        return f"{hi} {_n(left_n, 'thing')} left. Most of it can wait for the morning."
-    return _pick([f"{hi} {_n(left_n, 'thing')} for you today. Coffee first.",
+        return f"{hi} {_n(left_n, 'thing')} left. Most of it can wait {f.get('back') or 'for the morning'}."
+    if part == "night":
+        return _pick([f"{hi} {_n(left_n, 'thing')} on your list. None of them bite.",
+                      f"{hi} {_n(left_n, 'thing')} on your list. They will keep."], day_key)
+    # the list holds more than today's: it is "on your list", never "for you today"
+    return _pick([f"{hi} {_n(left_n, 'thing')} on your list. Coffee first." if part == "morning"
+                  else f"{hi} {_n(left_n, 'thing')} on your list. One at a time.",
                   f"{hi} {_n(left_n, 'thing')} on your list. None of them bite."], day_key)
+
+
+def _evening_line(f: dict, tone: str, day_key: str, hi: str) -> str:
+    """The greeting after work: what is on the short list for now, and when
+    the rest comes back. Every number comes from `f`."""
+    left_n, got, held, when, back = f["left"], f["done_today"], f["held"], f["when"], f["back"]
+    rest = f" The rest waits {back}." if held else ""
+    if tone == "facts":
+        return (f"{got} done today. {left_n} for {when}." if left_n else f"{got} done today. Nothing for {when}.") \
+            + (f" {held} {'waits' if held == 1 else 'wait'} {back}." if held else "")
+    if not left_n:
+        if tone == "dry":
+            return f"Nothing for {when}.{rest}"
+        # the card under it says when the rest comes back
+        bye = {"evening": "Enjoy your evening.", "night": "Get some rest."}.get(f["part_of_day"], "Close the app.")
+        return _pick([f"Nothing needs you {when}. {bye}", f"All clear for {when}. {bye}"], day_key)
+    if tone == "dry":
+        return f"{_n(left_n, 'thing')} for {when}.{rest or ' That is all.'}"
+    return _pick([f"{hi} {_n(left_n, 'thing')} for {when}, if you have a minute.{rest}",
+                  f"{hi} Just {_n(left_n, 'thing')} for {when}.{rest}"], day_key)
 
 
 _BAD_LINE = re.compile(r"[\u2014\u2013\n\r\"*#`<>\[\]{}]|https?:|@")
@@ -1430,6 +1703,10 @@ def greeting_prompt(f: dict, tone: str, liked: list[str], disliked: list[str]) -
         f"What is left is {f.get('left', 0)} things in all. Speak of it as that whole, or stay general. "
         "Never count only a part of it (the replies, the taps, the to-dos) as if it were all there is.",
     ]
+    if f.get("shape") == "evening":
+        lines.append(f"The owner's work day is over: what is left is only what he can do in a minute or two "
+                     f"{f.get('when', 'now')}, or what cannot wait. The rest waits {f.get('back', 'for the morning')}. "
+                     "Do not push him to work.")
     if liked:
         lines.append("Lines the owner liked: " + " | ".join(liked[-4:]))
     if disliked:
@@ -1443,9 +1720,18 @@ def greeting_prompt(f: dict, tone: str, liked: list[str], disliked: list[str]) -
 def build(src: Sources) -> dict:
     """Home as the app draws it, from `src` alone. The greeting is the
     template's; Home.payload() puts the model's line in where it has one.
-    `held` is one folded list: what travel or a vacation keeps for later,
-    then the rows the owner holds (on_hold, "Open, not now"); the counts
-    the greeting and the mode line say are travel's alone."""
+    `held` is one folded list (`fold` says its words): what the evening
+    keeps for the morning, what travel or a vacation keeps for later, then
+    the rows the owner holds (on_hold, "Open, not now"); the counts the
+    mode line says are travel's alone.
+
+    After work (evening(): an evening, a weekend, a day off, the hours
+    before his day begins; the setting on) the list is the short one
+    (for_now), smallest first, the rest held for the morning in the one
+    fold; the greeting and the headings say so, and in place of the next
+    gap the next work day's first event and the top held item. A device
+    that asked for the whole list this evening (`full`, the evening's key)
+    gets the day's shape, with the way back."""
     evs = events(src)
     md = mode(src, evs)
     every = left(src)
@@ -1461,15 +1747,30 @@ def build(src: Sources) -> dict:
     else:
         shown = [x for x in todo if x["fire"]]
     away = [x for x in todo if x not in shown]
-    # what the owner holds (his Not done) folds in after what travel holds
+    mode_out = dict(md)
+    if md["kind"] != "normal":
+        mode_out.update(line=mode_line(md, len(shown), len(away), today), held=len(away))
+    wd = workday(src, evs)
+    eve = evening(src, md, wd)
+    after = eve["on"] and not eve["full"]
+    morning: list[dict] = []
+    if after:
+        ceiling = _setting("home.evening_minutes", EVENING_MINUTES)
+        keep = [x for x in shown if for_now(x, eve["next"], ceiling)]
+        morning = [x for x in shown if x not in keep]
+        shown = sorted(keep, key=lambda x: int(x.get("mins") or 0))  # smallest first; the day's order within
+    # what the owner holds (his Not done) folds in after what the evening and travel hold
     holding = on_hold(src)
     mine = [x for x in holding if x["id"] not in src.hidden]
-    held = away + mine
+    held = morning + away + mine
     src.listed = {"left": todo, "held": mine, "done": got,
                   "hidden": [x for x in every + holding if x["id"] in src.hidden],
-                  "shown": shown, "away": away}
-    gap = next_gap(src, evs, shown)
-    f = facts(src, todo, got, md, gap, shown)
+                  "shown": shown, "away": away, "morning": morning, "mode": md["kind"],
+                  "shape": "evening" if after else "day"}
+    gap = None if after else next_gap(src, evs, shown)
+    f = facts(src, todo, got, md, gap, shown, eve if after else None)
+    if wd is not None and "back" not in f:
+        f["back"] = _back(wd["next"], src)
     tone = src.tone if src.tone in TONES else DEFAULT_TONE
     plain = quiet(f) or tone == "facts"
     day_key = f"{today.isoformat()}:{f['part_of_day']}"
@@ -1478,39 +1779,102 @@ def build(src: Sources) -> dict:
         q = None  # a question waits for a normal day
     reps = sorted((r for r in src.reports or [] if r.get("text") and r.get("kind") in REPORTS
                    and _local_day(float(r.get("at") or 0), src.zone) == today), key=lambda r: -float(r["at"]))
-    mode_out = dict(md)
-    if md["kind"] != "normal":
-        mode_out.update(line=mode_line(md, len(shown), len(away), today), held=len(away))
     if src.one_list:
         items = _items()
         for x in shown + held:
             x["_acts"] = items.row_acts(src, x)
+    when = f.get("when", "")
+    say = (f"for {when}" if after else "left for you")
     out = {
         "as_of": src.now,
+        # when what this says stops being true: the next part of the day,
+        # midnight, an event's start or end, the work day's end or start
+        "stale_after": _stale_after(src, evs, wd),
         "date": today.isoformat(),
         "day": f"{today.strftime('%A')}, {today.strftime('%B')} {today.day}",
         "greeting": {"text": template(f, tone, day_key), "by": "code", "tone": tone, "plain": plain},
         "facts": f,
         "mode": mode_out,
-        "tally": {"done": len(got), "left": len(shown)},
+        "tally": {"done": len(got), "left": len(shown),
+                  "say": f"{'thing' if len(shown) == 1 else 'things'} {say}",
+                  "label": f"{len(got)} done today, {len(shown)} {say}"},
+        "heads": {"left": f"For {when}" if after else "Left for you"},
         "left": [_public(x) for x in shown],
         "held": [_public(x) for x in held],
+        "fold": fold(md, f.get("back", ""), after, len(morning), len(away), len(mine)),
         "done": [_public(d) for d in got],
         # The gap is for fitting the list in: none with nothing left, or on vacation.
         "next": gap if (gap and shown and md["kind"] != "vacation") else None,
+        # After work, in its place: what the next work day starts with.
+        "tomorrow": tomorrow(src, evs, wd, (morning + away)[0] if morning + away else None) if after else None,
+        # After work: the way to the whole list this evening and back
+        # (the app keeps the key for this evening only).
+        "evening": {"key": eve["key"], "full": eve["full"],
+                    "button": "Show the short list" if eve["full"] else "Show the whole list"}
+        if eve["on"] else None,
         "since": since(src, todo, done(src, _ts((src.checkin or {}).get("prev")) or src.now)),
-        "calendar": [{k: e[k] for k in ("title", "start", "end", "all_day")} for e in evs
-                     if e["day"] == today.isoformat()],
+        "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
+                     for e in evs if e["day"] == today.isoformat()],
         "question": q,
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],
-        "clear": not shown,
+        "clear": clear(md, after, when, f.get("back", ""), bool(shown), bool(morning)),
         # The post's own line when its pre-send review did not run.
         "unchecked": next((v["review"]["note"] for v in views(src)
                            if (v.get("review") or {}).get("note")), ""),
         "light": src.light or "ok",
     }
     return out
+
+
+def fold(md: dict, back: str, after: bool, morning: int, away: int, mine: int) -> dict | None:
+    """The words of the one fold at the foot of Home: {"summary" (its
+    count in it), "label" (the list's name), "line" (when it comes back,
+    or "")}; None with nothing in it. After work it is what waits for the
+    morning; on a trip, the rest; on a vacation, Peek anyway; else what the
+    owner holds, "Open, not now"."""
+    n = morning + away + mine
+    if not n:
+        return None
+    if md["kind"] == "vacation":
+        return {"summary": "Peek anyway", "label": "Held for later", "line": ""}
+    if after and morning and md["kind"] == "travel":
+        return {"summary": f"Show the rest ({n})", "label": "Held for later",
+                "line": f"These wait {back}, or for when you are back."}
+    if md["kind"] == "travel":
+        return {"summary": f"Show the rest ({n})", "label": "Held for later", "line": ""}
+    if after and morning:
+        line = f"These wait {back}." + (f" Below them, {_n(mine, 'thing')} you set aside." if mine else "")
+        head = back[:1].upper() + back[1:]
+        return {"summary": f"{head} ({n})", "label": head, "line": line}
+    return {"summary": f"Open, not now ({n})", "label": "Open, not now", "line": ""}
+
+
+def clear(md: dict, after: bool, when: str, back: str, shown: bool, morning: bool) -> dict | None:
+    """The card when nothing is left to show on a normal day: {"head",
+    "line"}; None on a trip or a vacation (the mode says it) or with
+    something to show. After work with the rest held, it says when it
+    comes back."""
+    if shown or md["kind"] != "normal":
+        return None
+    if after and morning:
+        return {"head": f"Nothing needs you {when}.", "line": f"The rest waits {back}."}
+    return {"head": "You are clear for today.",
+            "line": "Nothing waits for you. Close the app and go do something else."}
+
+
+def _stale_after(src: Sources, evs: list[dict], wd: dict | None) -> float:
+    """The first moment after now when what Home says goes out of date:
+    the next part of the day (part_of_day's hours), midnight, a timed
+    event's start or end, the work day's end or the next one's start."""
+    now = src.now
+    day = _today(src)
+    marks = [datetime.combine(d, datetime.min.time().replace(hour=h), src.zone).timestamp()
+             for d in (day, day + timedelta(days=1)) for h in (0, 4, 12, 17, 22)]
+    marks += [t for e in evs if not e["all_day"] for t in (e["start"], e["end"])]
+    if wd:
+        marks += [t for t in (wd.get("ends"), wd.get("next")) if t]
+    return min(t for t in marks if t > now)
 
 
 def mode_line(md: dict, shown: int, held: int, today: date) -> str:
@@ -1597,31 +1961,37 @@ class _Briefing:
 
 def home_settings(cfg: dict | None) -> dict:
     """The web block's `home` settings with their defaults: {"tone",
-    "briefing", "one_list"}. `one_list` (true unless the block says false)
-    is where the owner answers: on Home, with Action requests holding only
-    what needs the lock (WebFrontend.one_list), or the cards in Action
-    requests as before. `registry` (REGISTRY_MODES) is there only when the
-    block sets it to other than "off"; the Settings page never shows it and
-    a save keeps it."""
+    "briefing", "one_list", "evening"}. `one_list` (true unless the block
+    says false) is where the owner answers: on Home, with Action requests
+    holding only what needs the lock (WebFrontend.one_list), or the cards in
+    Action requests as before. `evening` (true unless the block says false)
+    is the short list after work (build, evening()). `registry`
+    (REGISTRY_MODES) is there only when the block sets it to other than
+    "off"; the Settings page never shows it and a save keeps it."""
     block = (cfg or {}).get("home") if isinstance(cfg, dict) else None
     block = block if isinstance(block, dict) else {}
     tone = block.get("tone") if block.get("tone") in TONES else DEFAULT_TONE
     place = block.get("briefing") if block.get("briefing") in BRIEFING_PLACES else DEFAULT_BRIEFING
-    out = {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False}
+    out = {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False,
+           "evening": block.get("evening") is not False}
     if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
         out["registry"] = block["registry"]
     return out
 
 
-# The Settings page's words for one list (a radio's value), and back.
+# The Settings page's words for one list and for after work (a radio's
+# value), and back.
 ANSWER_PLACES = {"home": True, "requests": False}
+EVENING_SHAPES = {"short": True, "whole": False}
 
 
 def _page(settings: dict) -> dict:
     """The settings as the Settings page reads them: `answers` "home" or
-    "requests" for one list; never `registry`."""
-    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry")}
+    "requests" for one list, `evening` "short" or "whole"; never
+    `registry`."""
+    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry", "evening")}
     out["answers"] = "home" if settings.get("one_list", True) else "requests"
+    out["evening"] = "short" if settings.get("evening", True) else "whole"
     return out
 
 
@@ -1684,7 +2054,8 @@ class Home:
         fe, store = self.fe, self.fe.store
         src = Sources(now=now, zone=zone, device_zone=device_zone if _valid_zone(device_zone) else "",
                       tone=self.settings["tone"], dm=fe.dm_channel(fe.owner_id),
-                      one_list=bool(getattr(fe, "one_list", False)))
+                      one_list=bool(getattr(fe, "one_list", False)),
+                      evening=bool(self.settings.get("evening", True)))
         src.briefing = self._briefing.read()
         if src.one_list and self.hooks.turns is not None:
             try:
@@ -1769,26 +2140,35 @@ class Home:
 
     # the payload
 
-    def payload(self, device_zone: str = "", checkin: bool = False) -> dict:
+    def payload(self, device_zone: str = "", checkin: bool = False, full: str = "") -> dict:
+        """Home for a device's time zone; `full`, the evening the device
+        asked to see whole (its key, as the last payload's `evening` gave
+        it), is the whole list for that evening only. The tick's own look
+        (no zone, no `full`) is the one the shadows and the work record
+        read."""
         if checkin:
             try:
                 self.checkin()
             except Exception as e:
                 log.warning("home: the check-in was not kept: %s", e)
         key = device_zone if _valid_zone(device_zone) else ""
-        hit = self._cache.get(key)
+        full = full if re.fullmatch(r"[0-9T:-]{1,20}|later", full or "") else ""
+        ckey = f"{key}|{full}" if full else key
+        hit = self._cache.get(ckey)
         now = self.clock()
         if hit and now - hit[0] < FRESH_S and not checkin:
             return hit[1]
         src = self.sources(key)
         src.hidden = self._hidden()
+        src.evening = bool(src.evening and self.settings.get("evening", True))
+        src.full = full
         p = build(src)
-        if not key and self.settings.get("registry") == "shadow":
+        if not key and not full and self.settings.get("registry") == "shadow":
             self._registry_src = src
-        if not key:
+        if not key and not full:
             self._listed_src = src
         self._greet(p)
-        self._cache[key] = (now, p)
+        self._cache[ckey] = (now, p)
         return p
 
     def _greet(self, p: dict) -> None:
@@ -1835,7 +2215,8 @@ class Home:
     def _greeting_key(p: dict) -> str:
         f = p["facts"]
         return hashlib.sha1(json.dumps([p["date"], f["part_of_day"], p["greeting"]["tone"], f["mode"],
-                                        f["done_today"], f["left"], f["overdue"], f.get("next_at", "")],
+                                        f["done_today"], f["left"], f["overdue"], f.get("next_at", ""),
+                                        f.get("shape", ""), f.get("held", 0)],
                                        sort_keys=True).encode()).hexdigest()[:16]
 
     # the tick and the event
@@ -2235,6 +2616,10 @@ class HomeSettings:
                 if v not in ANSWER_PLACES:
                     raise ValueError("You answer on Home or in Action requests.")
                 changes["one_list"] = ANSWER_PLACES[v]
+            elif k == "evening":
+                if v not in EVENING_SHAPES:
+                    raise ValueError("After work, Home shows the short list or the whole list.")
+                changes["evening"] = EVENING_SHAPES[v]
             else:
                 raise ValueError(f"Home has no setting named {str(k)[:40]!r}.")
         try:

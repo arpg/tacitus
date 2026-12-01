@@ -86,12 +86,13 @@ DM (Action requests) and alerts push whatever the block says. The app's Settings
 (Notifications) changes the block: the bot writes it into the
 owner-private `chat.json` and pushes by it at once (`/api/settings/notify`,
 HTTP API). An optional `home` block,
-`{"tone": "breezy" | "dry" | "facts", "briefing": "home" | "post", "one_list": true | false}`, is
+`{"tone": "breezy" | "dry" | "facts", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
 Home's (Home, below): how its greeting sounds, whether the briefing
-goes to Home (the default) or posts in Ask Tacitus, and where the owner
+goes to Home (the default) or posts in Ask Tacitus, where the owner
 answers (`one_list`, true by default: Home, "One list"; false keeps the
-cards in Action requests); the app's Settings (Home) writes it the same
-way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
+cards in Action requests), and whether Home shows the short list after
+work (`evening`, true by default: Home, "After work"); the app's
+Settings (Home) writes it the same way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
 a Settings save and never shown there) runs the item registry in shadow
 on Home's tick: it logs where Home's lists disagree with the items and
 changes nothing Home shows (docs/ARCHITECTURE.md, One item). An optional `relay` block
@@ -295,7 +296,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "briefing"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>&checkin=1` | Home as the app draws it (Home): `{"as_of", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left"}, "left": [item], "held": [item] (what travel holds, then "Open, not now"), "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"line", "minutes", "event", "fits"} \| null, "since": {"at", "lines": [{"text", "href"?}]} \| null, "calendar": [{"title", "start", "end", "all_day"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear", "light"}`; an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}]} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light"}`; an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked (Status light); 404 for an id the light does not show; 403 "Details show only in Tacitus on your own network." for a relayed request |
@@ -678,9 +679,10 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 | Letters and other work | one item per work case, kind `letter` for a letter and kind `case` (`case:<id>`, choices `case:*`, `Hooks.case`) for a review, a form or a report, with the same rules in their kind's words (`case_surface.home_left`, the one hook in `left`). For a letter: a new case ("Letter request", its decision card in Action requests as its `href`), a case with no date (its date), and a case whose time came (its lead time before its one date, or overdue); its destinations' rows, threads and cards are not listed on their own. A dated case before its lead time is quiet: not on Home. A kept case is named in fixed words. Opened (`home_items`, kind `letter`), its quick briefing and choices come from `letter_surface.home_brief` and `home_choices`: the new case's answers with the date in its yes ("Yes, by Tue Dec 1", "Yes, by another date" with `input: "date"`), a case with no date "By Tue Dec 1" and "Another date", a case whose time came Draft the letter (a line of words) and Change the date (`input: "date"`), a ready letter Submitted per destination (the three nearest) and Submitted: all; then Open it in Action requests; no Done, No reply needed or Later. Its deeper briefing is the briefing on a case (below), for a `case` item as for a letter. A choice runs the bot's `Hooks.letter` (`_home_letter`), as a press on its card does |
 | So far today | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: it is left for the owner (its Send card is a request under Left for you) until he sends it, so the ring counts it once |
 | The ring | `done` against `left`: the two numbers above |
-| The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item |
-| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device |
+| The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item. Its heading says what it is: "Your next gap", "The rest of today" once nothing more is on today's calendar, "Your calendar" late at night |
+| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM") |
 | Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
+| The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
 | The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
 | The briefing | the text the briefing lane handed to Home today (below) |
 
@@ -688,7 +690,8 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 
 - Normal: the greeting with its thumbs, the ring, the next gap, Left for
   you, the question of the day, then (beside them from 1200 px) Since
-  you last checked in, So far today, Today's calendar and the briefing,
+  you last checked in, So far today, Today's calendar (an event that has
+  ended muted) and the briefing,
   each folded where it is long; at the foot of the page, across it,
   "Open, not now (N)" folded, when the owner holds anything (below).
 - Done (nothing left): "You are clear for today. Nothing waits for you.
@@ -707,8 +710,48 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   Sunday." under it, no gap to fill, and the held
   items folded under "Peek anyway"; only an overdue item, or one due in
   the next day, shows, and then the line says what cannot wait.
+- After work: the short list under "For tonight (N)" ("For now" on a
+  weekend's daytime or before the day begins), smallest first; "Show the
+  whole list" under it; the next work day's first things in place of the
+  gap ("Tomorrow: First on the calendar: Planning call at 9:30. First on
+  your list: Data access form."); the rest folded at the foot under "For
+  the morning (N)" with "These wait for the morning." (After work,
+  below).
 - No local model: the greeting is the template's line; nothing else
   changes.
+- An old view: a view the app kept past the moment its words change
+  (`stale_after`: the next part of the day, midnight, an event's start or
+  end, the work day's end or start, counted on the bot's clock from when
+  the app read it) says "Last updated 6:30 PM." under the greeting, and
+  coming back to Home reads it again.
+
+**After work** (`home_screen.workday`, `evening`, `for_now`). Once the
+owner's work day is over (the work day, above: an evening, a weekend, a
+day off, the hours before his day begins), on a normal day or a trip, Home
+changes shape; a vacation keeps its own. The short list keeps what he can
+do in a small moment away from the desk, decided from structure and
+settings, never from words: an item whose next step (in the item
+registry's words, `KIND_STEP`; a request's by its card, `CARD_STEP`) is a
+tap, a look and a tap, or a short answer (`EVENING_STEPS`: a ready Send
+card, a meeting to create, Looks done, Answer needed) and whose minutes
+(`home.minutes.<kind>`) are within the `home.evening_minutes` setting (5);
+and, whatever its size, anything that cannot wait: on fire, overdue, or
+due before the next work day begins. A reply to write from nothing, a
+task, a letter or several drafts wait. Smallest first, the day's order
+within. Everything else is in the one fold at the foot, the fold travel
+and "Open, not now" use, under "For the morning (N)" ("For Monday morning"
+on a Friday, "Until 8:00" before the day begins) with "These wait for the
+morning.", what the owner set aside after it. Nothing is hidden, snoozed
+or changed: the evening only places items, and each opens in place with
+its choices. The greeting says what is there for tonight and when the rest
+comes back; the ring counts what got done today and what is on the short
+list. "Show the whole list" shows the day's list for this evening only:
+the app keeps the evening's key (`evening.key`, when the next work day
+begins) on the device and sends it as `full`; the next evening has
+another. Settings, Home, After work: A short list (the default) or
+Everything. With no working hours to read and no `home.day_starts` and
+`home.day_ends`, Home keeps its one shape. The work record names the
+sections `evening` and `morning` and each record's mode and shape.
 
 **The greeting.** The owner's own model writes it where one is set up
 (`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
@@ -995,9 +1038,10 @@ or status in Action requests, on a `light` event, when its stream opens
 again and every five minutes while Home shows; a part the owner opened
 stays open through a redraw. Home in view clears the Home push on every
 device, as a thread in view does (`/api/push/seen`, tag `home`).
-Settings has a Home page with the tone, where the briefing goes and
+Settings has a Home page with the tone, where the briefing goes,
 where the owner answers (On Home, the default, or In Action requests:
-One list, below), each saved on change.
+One list, below) and what Home shows after work (A short list, the
+default, or Everything: Home, After work), each saved on change.
 
 **Kept mail.** Home's payload goes to the browser and through the relay,
 and a conversation started from it goes to a hosted model, so an item kept
