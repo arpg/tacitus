@@ -1109,8 +1109,8 @@ and `day` the rest), `cover` (`clear`, `few`, `part`, `over`, `fog`,
 `body` (`sun`, `moon-0` to `moon-7`, or empty while neither is up or
 clouds hide it), `x` and `h` (its place: 0 to 1 from where it rises to
 where it sets, and its height), `sky`, `land`, `drift` and `low` (the
-ids of `webui/sky.svg`'s layers, back to front, for each place they sit)
-and `still`; `null` when the sky is off or no place can be named. The sun
+layers to draw, back to front, for each place they sit, each a link to
+its art: `sky.svg#rain`, `scenery/coast.svg#sea`) and `still`; `null` when the sky is off or no place can be named. The sun
 and the moon take a step every 20 minutes, so the sky changes a few times
 an hour and the `home` event goes out only then, or when the weather or
 the hour changes. No model is asked.
@@ -1205,17 +1205,23 @@ day and the greeting get a darker gray than Home's and a soft halo in the
 sky's own colour; every state, scenery, theme and width meets WCAG AA
 (tests/test_webui_sky.py measures the hardest skies where the glyphs lie).
 
-Its art is `webui/sky.svg`, drawn by `scripts/sky_sprites.py`: pixel art
-of whole cells, one path per colour, two colours a layer (its fill and
-currentColor). The bodies (the sun, the moon in 8 phases); the sky
-(stars, the first star at dusk, birds on two mornings in three, clouds in
-three covers, rain, drizzle, sleet, snow, a bolt); each scenery's land in
-layers (mountains: snowy peaks, hills with pines, a cabin whose chimney
-smokes at night; city: pale towers, a crane, nearer blocks with windows
-that light at night, a water tower; desert: mesas in bands of rock,
-cactuses, an adobe house; coast: the sea to the horizon, an island, a
-headland with a lighthouse whose lamp lights at night, a small boat); and
-fog, low clouds and what falls over the land. `webui/sky.css` colours
+Its art is drawn by `scripts/sky_sprites.py`: pixel art of whole cells,
+one path per colour, two colours a layer (its fill and currentColor).
+`webui/sky.svg`, read by every page, holds the bodies (the sun, the moon
+in 8 phases), the sky (stars, the first star at dusk, birds on two
+mornings in three, clouds in three covers, rain, drizzle, sleet, snow, a
+bolt), and fog, low clouds and what falls over any land. Each scenery's
+land is a file of its own, `webui/scenery/<id>.svg`, whose title is its
+name and whose symbols are its layers (mountains: snowy peaks, hills with
+pines, a cabin whose chimney smokes at night; city: pale towers, a crane,
+nearer blocks with windows that light at night, a water tower; desert:
+mesas in bands of rock, cactuses, an adobe house; coast: the sea to the
+horizon, an island, a headland with a lighthouse whose lamp lights at
+night, a small boat). Home fetches a scenery's file only while that
+scenery is shown. The sceneries are the files present (`sky.sceneries`):
+the setting takes "match" or any of them, Settings lists them by their
+titles, and `app.js` holds no list of them, so a scenery is added as a
+file. `webui/sky.css` colours
 each layer by its role (far, cap, sea, mid, near, tree, house, door,
 window, smoke): the scenery's own colours mixed toward the hour's tint,
 gray under a gray sky, lying snow when it snows. The light theme follows
