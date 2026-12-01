@@ -35,6 +35,8 @@ import sys
 from pathlib import Path
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 pytestmark = pytest.mark.skipif(sys.platform == "darwin", reason="the stubs use GNU find")
 
@@ -94,7 +96,7 @@ class World:
                            ("chmod", CHMOD_STUB), ("sudo", SUDO_STUB)):
             (stubs / name).write_text(body)
             (stubs / name).chmod(0o755)
-        self.path = f"{stubs}:/usr/bin:/bin"
+        self.path = host_tools.stub_path(stubs, base="/usr/bin:/bin")
 
     def tree(self, at: Path) -> Path:
         """A state tree as scripts/install/setup.sh leaves it, with the owner's tokens."""
@@ -377,13 +379,13 @@ def test_the_ownership_probes_read_the_files_themselves(tmp_path):
     (d / "link").symlink_to("/")
     body = ('for p in d/f d/link d/sub; do echo "$p $(tc_uid "$p") $(tc_links "$p")"; done\n'
             f'echo mine; tc_foreign_in d {ME}; echo theirs; tc_foreign_in d {STRANGER_UID}\n')
-    out = _helper(body, tmp_path, tmp_path / "log", "/usr/bin:/bin").stdout
+    out = _helper(body, tmp_path, tmp_path / "log", host_tools.stub_path(base="/usr/bin:/bin")).stdout
     assert f"d/f {ME} 1" in out and f"d/link {ME} 1" in out
     mine, theirs = out.split("mine\n")[1].split("theirs\n")
     assert mine == "", "the owner's own tree, one link each"
     assert set(theirs.split()) == {"d", "d/f", "d/sub", "d/sub/g", "d/link"}
     os.link(d / "sub" / "g", tmp_path / "g2")
-    out = _helper(body, tmp_path, tmp_path / "log", "/usr/bin:/bin").stdout
+    out = _helper(body, tmp_path, tmp_path / "log", host_tools.stub_path(base="/usr/bin:/bin")).stdout
     assert out.split("mine\n")[1].split("theirs\n")[0].split() == ["d/sub/g"]
 
 

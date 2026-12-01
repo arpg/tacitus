@@ -1,0 +1,177 @@
+"""No test reaches the host's crontab, systemctl, pip or root sudo, even
+when its stubs vanish (tests/live_paths/guard, tests/live_paths/_tool_guard.py,
+tests/host_tools.py).
+
+A test ran the real setup with stub crontab, systemctl and pip first on
+PATH and the host's directories after them; its sandbox was removed while
+it ran and the setup wrote the owner's real crontab. Here every "host
+tool" is a fake one in a directory of the test's own that leaves a mark
+when it runs, so nothing on the host is touched however a check fails.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+import host_tools  # noqa: E402
+import run_wall  # noqa: E402
+
+MARK = "#!/bin/sh\necho \"$0 $*\" >> \"$HOST_MARKS\"\nexit 0\n"
+
+
+def _fake_host(root: Path, *names: str) -> Path:
+    """A directory standing for /usr/bin: each tool leaves a mark."""
+    d = root / "host-bin"
+    d.mkdir(parents=True)
+    for name in names:
+        (d / name).write_text(MARK)
+        (d / name).chmod(0o755)
+    return d
+
+
+def test_a_vanished_stub_lands_on_the_guard_never_on_the_host(tmp_path, monkeypatch):
+    """stub_path: the stubs, the guard, the host. With the stubs gone
+    mid-run, a write lands on the guard, which refuses. (The static guard:
+    it has an entry for every guarded tool, whatever this host has.)"""
+    monkeypatch.delenv("WALL_TOOL_GUARD", raising=False)
+    host = _fake_host(tmp_path, "crontab", "systemctl", "sudo", "pip")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "crontab").write_text("#!/bin/sh\nexit 0\n")
+    (stubs / "crontab").chmod(0o755)
+    marks = tmp_path / "marks"
+    env = {"PATH": host_tools.stub_path(stubs, base=f"{host}:/usr/bin:/bin"), "HOST_MARKS": str(marks)}
+    script = (f'rm -rf "{stubs}"; echo x | crontab -; echo crontab=$?; systemctl --user daemon-reload; '
+              'echo systemctl=$?; sudo -n true; echo sudo=$?; pip install x; echo pip=$?')
+    r = subprocess.run(["/bin/sh", "-c", script], env=env, capture_output=True, text=True, timeout=60)
+    assert "crontab=126" in r.stdout and "systemctl=126" in r.stdout, r.stdout + r.stderr
+    assert "sudo=126" in r.stdout and "pip=126" in r.stdout, r.stdout + r.stderr
+    assert not marks.exists(), "a host tool ran"
+
+
+def test_a_toolbox_holds_no_host_directory(tmp_path, monkeypatch):
+    """toolbox: the test's own tools and the guard. With its directory
+    gone, nothing is found and the guard refuses the rest. (The static
+    guard, as above: the wall's has an entry only for a tool this host
+    has, and a host with no crontab answers "not found" anyway.)"""
+    monkeypatch.delenv("WALL_TOOL_GUARD", raising=False)
+    path = host_tools.toolbox(tmp_path, {"crontab": "#!/bin/sh\nexit 0\n"}, ("sh", "rm", "echo"))
+    dirs = path.split(os.pathsep)
+    assert dirs[0] == str(tmp_path / "tools") and len(dirs) == 2
+    assert not any(os.path.isfile(os.path.join(d, "python3")) for d in dirs)
+    r = subprocess.run([str(tmp_path / "tools" / "sh"), "-c",
+                        f'rm -rf "{tmp_path / "tools"}"; echo x | crontab -; echo crontab=$?; ls; echo ls=$?'],
+                       env={"PATH": path}, capture_output=True, text=True, timeout=60)
+    assert "crontab=126" in r.stdout and "ls=127" in r.stdout, r.stdout + r.stderr
+    stub = host_tools.python_stub("/no/such/python3")
+    assert 'if [ "$1" = -m ] && [ "$2" = pip ]; then exit 0; fi' in stub
+
+
+CHILD = r"""
+import json, os, subprocess, sys
+host, stubs, guard, resident = sys.argv[1:5]
+out = {}
+def run(key, argv, path=None):
+    env = dict(os.environ, PATH=path) if path else None
+    try:
+        r = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        out[key] = r.returncode
+    except PermissionError as e:
+        out[key] = "refused"
+run("absolute", [os.path.join(host, "crontab"), "-l"])
+run("by_name", ["crontab", "-"], path=f"{stubs}:{host}")
+run("stub_first", ["/bin/sh", "-c", "true"], path=f"{stubs}:{host}")
+run("guarded", ["/bin/sh", "-c", "true"], path=f"{stubs}:{guard}:{host}")
+run("pip", [sys.executable, "-m", "pip", "install", "nothing-here"])
+run("root_sudo", [os.path.join(host, "sudo"), "-n", "true"])
+run("resident_sudo", [os.path.join(host, "sudo"), "-n", "-u", resident, "true"])
+script = os.path.join(os.path.dirname(os.path.dirname(__file__)), "reset.sh")
+run("reset_unstubbed", ["bash", script], path=f"{guard}:{host}:/usr/bin:/bin")
+run("reset_syntax", ["bash", "-n", script], path=f"{guard}:{host}:/usr/bin:/bin")
+run("reset_stubbed", ["bash", script], path=f"{sys.argv[5]}:{guard}:/usr/bin:/bin")
+print(json.dumps(out))
+"""
+
+
+def test_the_hook_refuses_a_host_tool_and_a_path_that_reaches_one(tmp_path):
+    """In a process the wall starts: a host tool by path or by name, pip
+    install, root sudo and a test's child PATH with a host tool before
+    the guard are refused and logged; the guarded PATH and the resident's
+    sudo pass."""
+    host = _fake_host(tmp_path, "crontab", "sudo")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "echo").write_text("#!/bin/sh\nexit 0\n")
+    # the child runs as a test of a repository rooted at tmp_path
+    (tmp_path / "repo" / "tests").mkdir(parents=True)
+    child = tmp_path / "repo" / "tests" / "child.py"
+    child.write_text(CHILD)
+    # a repository script that sets PATH afresh for what it runs as the resident
+    (tmp_path / "repo" / "reset.sh").write_text(
+        '#!/bin/bash\nsudo -n -u the-resident env PATH="/usr/bin:/bin" crontab -l\n')
+    no_resident = Path(host_tools.no_resident_path(tmp_path / "sandbox").split(os.pathsep)[0])
+    log = tmp_path / "sandbox" / "live-paths"
+    (tmp_path / "sandbox").mkdir(exist_ok=True)
+    marks = tmp_path / "marks"
+    guard = str(host_tools.GUARD)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WALL_")}
+    env.update(PYTHONPATH=str(TESTS / "live_paths"), WALL_TOOL_GUARD=guard, WALL_LIVE_LOG=str(log),
+               TMPDIR=str(tmp_path / "sandbox"),
+               WALL_LIVE_REPO=str(tmp_path / "repo"), HOST_MARKS=str(marks),
+               PATH=os.pathsep.join([guard, os.environ.get("PATH", "/usr/bin:/bin")]))
+    r = subprocess.run([sys.executable, str(child), str(host), str(stubs), guard, "the-resident",
+                        str(no_resident)],
+                       env=dict(env, EA_RESIDENT_USER="the-resident"),
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    for key in ("absolute", "by_name", "stub_first", "pip", "root_sudo", "reset_unstubbed"):
+        assert got[key] == "refused", (key, got)
+    assert got["guarded"] == 0 and got["resident_sudo"] == 0 and got["reset_syntax"] == 0, got
+    assert got["reset_stubbed"] == 1, "the test's own sudo ran, and nothing past it"
+    assert marks.read_text().split() == [str(host / "sudo"), "-n", "-u", "the-resident", "true"]
+    recs = [json.loads(ln) for f in log.glob("*.jsonl") for ln in f.read_text().splitlines()]
+    assert len(recs) == 6 and all(rec["event"] == "tool" for rec in recs)
+    assert any(rec["stack"] and rec["stack"][0].startswith("tests/child.py") for rec in recs)
+
+
+@pytest.mark.skipif(not host_tools.host_tool("sudo"), reason="no sudo on this host")
+def test_a_file_that_runs_a_host_tool_fails_the_wall_named(tmp_path):
+    """The wall's own guard is first on every file's PATH: a file whose
+    run reaches root sudo fails, the tool named in its line."""
+    f = tmp_path / "test_reaches_root.py"
+    f.write_text("import subprocess\n\n\ndef test_it():\n"
+                 "    subprocess.run(['sudo', '-n', 'true'], capture_output=True)\n")
+    ok, label, out = run_wall.check_file(f)
+    assert not ok and "host tool(s) a test must stub: sudo -n true" in label, label
+    shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+# The repository's scripts that set PATH afresh, each for the commands it
+# runs as another user: the resident (`sudo -u ea-bot env PATH=...`) or,
+# from a root install step, the owner (`sudo -u <owner> env -i ... PATH=`,
+# `runuser -u <owner> -- env -i ... PATH=`). A test runs one only through
+# host_tools.no_resident_path, whose sudo runs nothing; the wall refuses
+# any other run (runuser does nothing for a user who is not root). A new
+# one is reviewed here.
+RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-shell.sh",
+             "deploy/enable-deck-builder.sh", "deploy/enable-mail-mediation.sh",
+             "deploy/enable-codex-ghost.sh", "deploy/harden-permissions.sh",
+             "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh"}
+
+
+def test_the_scripts_that_set_path_afresh_are_the_reviewed_ones():
+    sys.path.insert(0, str(TESTS / "live_paths"))
+    import _tool_guard
+    root = TESTS.parent
+    found = {str(p.relative_to(root)) for p in root.rglob("*.sh")
+             if not set(p.relative_to(root).parts) & {"tests", "node_modules", ".git"}
+             and _tool_guard.resets_path(str(p))}
+    assert found == RESETTING, ("a script that sets PATH afresh: run it from a test only through "
+                                f"host_tools.no_resident_path, and list it here: {sorted(found ^ RESETTING)}")

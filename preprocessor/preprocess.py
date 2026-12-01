@@ -1332,7 +1332,8 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             from_addr = m.get("from", {}).get("emailAddress", {}).get("address", "")
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
-            state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"])
+            state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
+                                                       today=_sts.day_of(m))
             handoff = ""
             if state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."

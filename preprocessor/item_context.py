@@ -506,10 +506,11 @@ def _open_read():
     return _led.guarded_connect(_led.DB_PATH, read_only=True)
 
 
-def live_snap(*, conn=None, today: date | None = None) -> _reg.Snap:
+def live_snap(*, conn=None, today: date | None = None, now: float | None = None) -> _reg.Snap:
     """The registry's snapshot from the live stores, read-only: the open
-    core rows, the open work cases and the merges. A part that cannot be
-    read is left empty."""
+    core rows, the open work cases and the merges, on the caller's clock
+    (`today`, `now`) where it gives one. A part that cannot be read is
+    left empty."""
     own = conn is None
     conn = conn or _open_read()
     rows: dict = {}
@@ -543,7 +544,8 @@ def live_snap(*, conn=None, today: date | None = None) -> _reg.Snap:
         cases = _cs.load_cases()
     except Exception:
         cases = []
-    return _reg.Snap(today=today or date.today(), now=time.time(), rows=rows, cases=list(cases or []),
+    return _reg.Snap(today=today or date.today(), now=time.time() if now is None else float(now),
+                     rows=rows, cases=list(cases or []),
                      merges=merges)
 
 

@@ -129,6 +129,7 @@ construction and approval gates; its File Index lists every module.
 ```bash
 python3 tests/run_wall.py                 # every test file, the way CI runs them
 python3 tests/run_wall.py --browser       # the web app's browser files alone
+python3 tests/run_wall.py --no-browser --shift 40d  # every other file, every clock 40 days on
 python3 -m pytest -q tests/test_<name>.py # one file
 python3 tests/evals/run_evals.py --verbose  # prompt evals: real prompt assembly, judged against fixtures
 ./tests/smoke_test.sh                     # health of a full install
@@ -157,6 +158,41 @@ line gives its time. A failing file's line is followed by the ids of its
 failing tests and the path of its whole output (under the temp
 directory, `tacitus-wall-<uid>/`). A file over 90 seconds is named at the
 end: split it by area well before it reaches the 240-second limit.
+
+A test pins its clock: it gives the code the time it means, or builds its
+dates from the clock the code reads. A date written into a test with the
+real clock beside it passes until that date comes. `--shift 7d` (or
+`WALL_CLOCK_SHIFT`) runs every file with every Python process's wall
+clock that much later, file times included (`tests/live_paths/_wall_clock.py`);
+CI runs the wall 40 days on (`wall-shifted`). Every file runs in
+the suite's zone (`SUITE_TZ` in `tests/conftest.py`), whatever `TZ` the
+shell sets; `WALL_TZ=<zone>` runs it in another on purpose, where a file
+that states its clocks in the suite's zone fails by design. A test that
+waits for a thread or a server waits on the state itself (an event, a
+ready call, a poll with a bound far past the work), never a sleep, and a
+port a test needs comes from a socket it keeps (bind port 0 where the
+server listens, `tests/test_ports_stay_held.py`).
+
+No test runs the host's crontab, systemctl, launchctl, loginctl, pip,
+docker or root sudo. The wall puts a guard first on every file's PATH
+(`tests/live_paths/guard/`, made per run with an entry for each such tool
+the host has): a change to the host is refused and fails the file, named;
+a read (`crontab -l`, `systemctl show`) is answered as a clean host would.
+Its hook refuses a child that runs the host's copy by path, `python3 -m
+pip install`, and a child a test starts with a PATH that reaches one of
+those tools before the guard. A test that stubs a tool builds its child's
+PATH with `tests/host_tools.py`: `toolbox()` (the test's own tools and the
+guard, no host directory) for a script that installs or sets up, else
+`stub_path()` (the stubs, the guard, the host). A stub that goes missing
+then lands on the guard, never on the host's tool; `tests/test_tool_guard.py`
+proves it. The one host form let through is the resident child's `sudo -u
+ea-bot ...`. A repository script that sets PATH afresh for what it runs as
+another user (`sudo -u ea-bot env PATH=...`: run-plugin.sh and the ones
+listed in `tests/test_tool_guard.py`) runs from a test only with
+`host_tools.no_resident_path()`, whose sudo runs nothing; the wall refuses
+any other run of it. The wall and conftest mark each sandbox they make in
+use (`tests/_tmp_retention.py`), and the sweep of old sandboxes never
+removes one whose maker still runs.
 
 ### Browser tests
 

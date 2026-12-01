@@ -17,6 +17,8 @@ sys.path.insert(0, str(REPO / "preprocessor"))
 import codex_cli  # noqa: E402
 import codex_ghost as cg  # noqa: E402
 import remote_llm  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 # Taken before conftest's stand-in replaces it for every test.
 _REAL_ENSURE_LANE_CWD = cg.ensure_lane_cwd
@@ -634,7 +636,7 @@ def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     binp.mkdir()
     (binp / "codex").symlink_to(pkg / "bin" / "codex.js")
     script = ["/bin/bash", str(REPO / "deploy" / "enable-codex-ghost.sh"), "--print-source"]
-    env = dict(os.environ, PATH=f"{binp}:/usr/bin:/bin")
+    env = dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, binp, base_path="/usr/bin:/bin"))
     r = subprocess.run(script, capture_output=True, text=True, env=env, timeout=30)
     assert r.returncode == 0, r.stderr
     assert Path(r.stdout.strip()) == vendor
@@ -644,10 +646,10 @@ def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     (direct / "codex").write_text("#!/bin/sh\n")
     os.chmod(direct / "codex", 0o755)
     r = subprocess.run(script, capture_output=True, text=True,
-                       env=dict(os.environ, PATH=f"{direct}:/usr/bin:/bin"), timeout=30)
+                       env=dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, direct, base_path="/usr/bin:/bin")), timeout=30)
     assert r.returncode == 0 and Path(r.stdout.strip()) == direct
     # no codex on PATH: a clear line and exit 1, before any sudo
     (tmp_path / "empty").mkdir()
     r = subprocess.run(script, capture_output=True, text=True,
-                       env=dict(os.environ, PATH=f"{tmp_path / 'empty'}:/usr/bin:/bin"), timeout=30)
+                       env=dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, tmp_path / 'empty', base_path="/usr/bin:/bin")), timeout=30)
     assert r.returncode == 1 and "no codex binary" in r.stderr

@@ -11,6 +11,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 
@@ -31,8 +33,16 @@ def _rules(hits) -> list:
 
 # ── the repository against the baseline ─────────────────────────────────
 
-def test_no_hit_outside_the_baseline():
-    hits, errors = bl.lint()
+@pytest.fixture(scope="module")
+def repo_lint():
+    """The whole repository's hits, scanned once for the tests that read
+    them: the scan is the file's main cost, and a slow runner doing it
+    once per test brought the file near the wall's time limit."""
+    return bl.lint()
+
+
+def test_no_hit_outside_the_baseline(repo_lint):
+    hits, errors = repo_lint
     assert not errors, errors
     new, _ = bl.compare(hits, bl.load_baseline(BASELINE))
     assert not new, ("new owner trust bypasses (use the named helper, or add an accepted "
@@ -40,8 +50,8 @@ def test_no_hit_outside_the_baseline():
                      + "\n".join(h.render() for h in new))
 
 
-def test_every_baseline_line_still_matches_a_hit():
-    hits, _ = bl.lint()
+def test_every_baseline_line_still_matches_a_hit(repo_lint):
+    hits, _ = repo_lint
     _, stale = bl.compare(hits, bl.load_baseline(BASELINE))
     assert not stale, ("baseline lines no hit matches any more; remove them from "
                        "tests/boundary_baseline.json:\n"

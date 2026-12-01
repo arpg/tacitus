@@ -23,6 +23,8 @@ sys.path.insert(0, str(HERE.parent / "preprocessor"))
 os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-slack-sessions-")
 
 import slack_sessions as ss  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 
 def _setup(tmp: Path):
@@ -307,7 +309,7 @@ def test_registry_cli_round_trip():
         sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         (d / "sessions" / f"{sid}.jsonl").write_text("{}\n")
         env = dict(EA_DIR=str(d), EA_CLAUDE_SESSIONS_DIR=str(d / "sessions"),
-                   PATH="/usr/bin:/bin")
+                   PATH=host_tools.stub_path(base="/usr/bin:/bin"))
         cli = str(HERE.parent / "preprocessor" / "slack_sessions.py")
         r = subprocess.run([sys.executable, cli, "adopt", "--thread", "1.2",
                             "--session", sid], capture_output=True, text=True, env=env)

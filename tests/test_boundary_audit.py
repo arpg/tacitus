@@ -32,6 +32,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 # The audit reads Linux ownership and ACL rules; it is not ported to macOS.
 pytestmark = pytest.mark.skipif(sys.platform == "darwin", reason="Linux-only audit")
@@ -226,7 +228,7 @@ def test_the_pin_script_binds_the_tree_then_auth_in_place():
     import subprocess
     script = Path(__file__).resolve().parents[1] / "deploy" / "pin-auth-dir.sh"
     out = subprocess.run(["bash", str(script), "--print"], capture_output=True, text=True,
-                         env={"PATH": "/usr/bin:/bin", "SUDO_USER": "owner-x",
+                         env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "SUDO_USER": "owner-x",
                               "EA_PIN_EA_DIR": "/h/bot/.ea"}).stdout
     lines = [ln for ln in out.splitlines() if not ln.startswith("#")]
     assert lines == ["/h/bot/.ea /h/bot/.ea none rbind,nofail 0 0",

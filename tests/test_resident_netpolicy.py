@@ -422,7 +422,11 @@ def test_judge_needs_the_refusal_on_loopback():
 @pytest.fixture
 def loopback_services():
     """A TCP listener, a closed TCP port, a UDP resolver that answers, and a
-    UDP port nobody holds, all on 127.0.0.1."""
+    UDP port nobody reads, all on 127.0.0.1. The idle port stays bound by
+    the test (never read) until it ends, so no other process can take it.
+    The closed port is let go: macOS answers a connection to a bound port
+    that does not listen with silence, not a refusal
+    (tests/test_ports_stay_held.py lists it)."""
     lsn = socket.socket()
     lsn.bind(("127.0.0.1", 0))
     lsn.listen(4)
@@ -445,11 +449,10 @@ def loopback_services():
     idle = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     idle.bind(("127.0.0.1", 0))
     idle_port = idle.getsockname()[1]
-    idle.close()
     yield {"open": lsn.getsockname()[1], "closed": closed_port,
            "dns": dns.getsockname()[1], "idle": idle_port}
-    lsn.close()
-    dns.close()
+    for sock in (lsn, idle, dns):
+        sock.close()
     th.join(timeout=5)
 
 

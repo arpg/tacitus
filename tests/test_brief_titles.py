@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import ledger  # noqa: E402
 import preprocess  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 LONG = ("Committee Oct 21: after the meeting, act on the takeaways table in the brief's Oct 21 tab: "
         "send the CSCI 5848 recommendation to the graduate committee, write the chair notes")
@@ -34,7 +36,7 @@ def test_every_brief_width_goes_through_the_helper():
 
 
 def test_add_notes_a_description_longer_than_a_title(tmp_path):
-    env = {"EA_DIR": str(tmp_path), "HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    env = {"EA_DIR": str(tmp_path), "HOME": str(tmp_path), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     (tmp_path / "state").mkdir()
     r = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "ledger.py"), "add", "--id", "t-long",
                         "--type", "task", "--description", LONG], capture_output=True, text=True, env=env)

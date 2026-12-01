@@ -12,6 +12,7 @@ a temp folder."""
 from __future__ import annotations
 
 import json
+import re
 import logging
 import os
 import sqlite3
@@ -515,10 +516,12 @@ def test_the_migrations_day_never_reaches_the_card_or_the_model(env):
     x = one(env, cid)
     v = CB.view(x, today=TODAY)
     text = CB.card(x, None, now=NOW, since=None)["text"]
-    assert "You said yes." in text and f"{then:%b} {then.day}" not in text and ", asked " not in text
+    # the day as a date on its own: "Dec 1" is not the start of "Dec 11"
+    short, long_ = (re.compile(rf"\b{then:{f}} {then.day}\b") for f in ("%b", "%B"))
+    assert "You said yes." in text and not short.search(text) and ", asked " not in text
     packet = json.dumps(CB.prepare(x, now=NOW)["packet"])
     assert "answered_on" not in packet and "first_mail_on" not in packet
-    assert migrated[:10] not in packet and f"{then:%B} {then.day}" not in packet
+    assert migrated[:10] not in packet and not long_.search(packet)
     assert CB.since_lines(v, NOW - 10 * 86400, now=NOW) == []      # nor as news
 
 

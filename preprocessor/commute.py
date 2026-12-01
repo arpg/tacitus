@@ -1151,7 +1151,7 @@ def live_snap(*, now: float | None = None, record: dict | None = None, home_mode
     cs = _mod("case_surface")
     conn = led.guarded_connect(led.DB_PATH, read_only=True)
     try:
-        rs = ic.live_snap(conn=conn, today=today)
+        rs = ic.live_snap(conn=conn, today=today, now=now)
         items = reg.build(rs)
         since = (today - timedelta(days=LOOKBACK_DAYS)).isoformat()
         try:
@@ -1166,7 +1166,7 @@ def live_snap(*, now: float | None = None, record: dict | None = None, home_mode
     finally:
         conn.close()
     start = datetime.combine(today - timedelta(days=LOOKBACK_DAYS), datetime.min.time(), timezone.utc)
-    shown = _shown_counts(start, datetime.now(timezone.utc))
+    shown = _shown_counts(start, datetime.fromtimestamp(now, timezone.utc))
     marks = set((record.get("marks") or {}))
     things = []
     for it in items:

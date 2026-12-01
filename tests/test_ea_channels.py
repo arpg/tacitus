@@ -26,6 +26,8 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 
 import ea_channels as ch  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 SID = "d488ed1f-f075-4ddd-bbf2-eb382ad3eb87"
 
@@ -160,7 +162,7 @@ def test_writes_are_in_place_and_keep_doc_keys():
 
 def test_cli_round_trip():
     _fresh()
-    env = dict(EA_DIR=str(EA_DIR), PATH="/usr/bin:/bin")
+    env = dict(EA_DIR=str(EA_DIR), PATH=host_tools.stub_path(base="/usr/bin:/bin"))
     cli = str(REPO / "preprocessor" / "ea_channels.py")
     r = subprocess.run([sys.executable, cli, "register", "--channel", "C0CLI00001",
                         "--project", "jrnl-ae", "--name", "ea-jrnl-ae"],
