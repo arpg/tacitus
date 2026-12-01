@@ -22,7 +22,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from test_sky import DENVER, NOON, state, tile, weather  # noqa: E402
-from webui_browser import SIDEWAYS, app, browser, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+from webui_browser import SIDEWAYS, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
 
 CLOCK = {"timezone_id": "America/Denver"}
 PHONE_CTX = {**CLOCK, "has_touch": True, "is_mobile": True}
@@ -286,7 +286,7 @@ def test_where_am_i_sends_this_devices_place_to_tacitus_on_a_tap_alone(app):
     button = page.get_by_role("button", name=re.compile(r"Where am I\?"))
     expect(button).to_contain_text("near Lisbon")
     expect(button.locator(".sky-ask")).to_have_text("Where am I?")
-    assert button.bounding_box()["height"] >= 44
+    wait_for(lambda: button.bounding_box()["height"] >= 44)
     page.wait_for_timeout(300)
     assert stub.heres == []  # nothing is read or sent before the tap
     button.click()
@@ -354,7 +354,8 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     page.click("#sky-here")
     expect(page.locator("#sky-lat")).to_have_value("40.015")
     expect(page.locator("#sky-lon")).to_have_value("-105.271")
-    assert len(stub.sky_posts) == 4  # the button only fills the boxes
+    settled(page)
+    assert stub.sky_posts[4:] == []  # the button only fills the boxes
     page.fill("#sky-name", "Pine Hollow")
     page.press("#sky-name", "Enter")  # saves the place, and leaves Settings open
     wait_for(lambda: len(stub.sky_posts) == 5)
@@ -365,11 +366,10 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     page.click("#sky-save")
     wait_for(lambda: len(stub.sky_posts) == 6)
     expect(page.locator("#sky-note")).to_have_text("Not saved: Latitude and longitude are numbers, like 40.01 and -105.27.")
-    small = page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
-      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)""")
-    assert small == []
-    assert page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]") \
-        == [0, 0]
+    wait_for(lambda: page.evaluate("""() => [...document.querySelectorAll('#sky-rows button, #sky-rows .seg label')]
+      .filter((el) => el.getBoundingClientRect().height < 44).map((el) => el.textContent)"""), equals=[])
+    wait_for(lambda: page.evaluate("[document.documentElement.scrollWidth - innerWidth, $('settings').scrollWidth - $('settings').clientWidth]"),
+             equals=[0, 0])
     assert [e for e in errors if "status of 400" not in e] == []  # the refused place, as the browser logs it
 
 
@@ -416,7 +416,8 @@ def test_enter_in_a_settings_field_leaves_settings_open(app):
     page.press("#any-field", "Enter")  # a text field Settings may hold later
     page.wait_for_timeout(200)
     expect(page.locator("#settings")).to_be_visible()
-    assert stub.home_posts == [] and stub.sky_posts == []  # Enter chose nothing and saved nothing
+    assert stub.home_posts == []  # Enter chose nothing
+    assert stub.sky_posts == []  # and saved nothing
     page.fill("#sky-name", "Pine Hollow")
     page.fill("#sky-lat", "40.015")
     page.fill("#sky-lon", "-105.271")
