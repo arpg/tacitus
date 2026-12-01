@@ -197,9 +197,7 @@ def _website(root: Path, relays: list[str], changed: bytes = b"", index: bytes =
     """A static host with no headers and no API (as the website is), serving
     a copy of the app (its app.css with `changed` added, its index.html with
     `index`), relays.json and release.txt. (server, its address)."""
-    root.mkdir()
-    for f in WEBUI.iterdir():
-        shutil.copy(f, root / f.name)
+    shutil.copytree(WEBUI, root)  # the app's files and its folders (the sceneries)
     (root / "app.css").write_bytes((WEBUI / "app.css").read_bytes() + changed)
     (root / "index.html").write_bytes((WEBUI / "index.html").read_bytes() + index)
     (root / "relays.json").write_text(json.dumps(relays))
