@@ -18,7 +18,9 @@ once instead of maintaining a per-file block list.
 Two lanes run at once: the browser files (test_webui*.py, each with its
 own Chromium; they wait on a page far more than they compute) a few at a
 time, and every other file several at a time (WALL_JOBS), each with a
-temporary directory of its own, so two files' sandboxes never meet. The
+temporary directory of its own and an EA tree and owner-private dir in
+it (file_env), so two files' sandboxes never meet and none reaches the
+owner's live trees. The
 files in SERIAL share something a directory cannot separate (a fixed
 port, the real home) and run one at a time after the rest. Each file's line
 carries its time; a failing file's line is followed by its failing tests,
@@ -110,13 +112,32 @@ def failing_tests(out: str) -> list:
     return list(dict.fromkeys(ids))
 
 
+def file_env(tmp: str, env: dict | None = None) -> dict:
+    """The environment one test file runs in, set before its interpreter
+    starts, as tests/conftest.py isolates a pytest run: a script-style
+    file's imports bind their paths before any conftest runs, so the wall
+    gives every file, whatever its style, its temporary directory, an EA
+    tree and an owner-private dir (0700) inside it, and no CLI probe;
+    whatever the shell running the wall names (a developer's shell may
+    name the live tree). tests/test_run_wall_isolation.py is the
+    tripwire."""
+    env = dict(env or _test_env())
+    # no symlinked ancestor (macOS keeps /var behind one), as conftest resolves its own
+    tmp = os.path.realpath(tmp)
+    ea, priv = os.path.join(tmp, "ea"), os.path.join(tmp, "ea-private")
+    os.makedirs(ea, exist_ok=True)
+    os.makedirs(priv, mode=0o700, exist_ok=True)
+    env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_CLAUDE_PROBE="off")
+    return env
+
+
 def check_file(path: Path, env: dict | None = None) -> tuple:
     """(ok, label, output) for one test file, run with a temporary
-    directory of its own: removed when the file passes, kept for a look
-    when it fails."""
+    directory of its own (file_env): removed when the file passes, kept
+    for a look when it fails."""
     # A literal prefix, so _tmp_retention removes a kept one after a day.
     tmp = tempfile.mkdtemp(prefix="wall-file-")
-    env = dict(env or _test_env(), TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+    env = file_env(tmp, env)
     result = _check_file(path, env)
     if result[0]:
         shutil.rmtree(tmp, ignore_errors=True)
