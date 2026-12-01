@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""The sky where the owner is: Home's sky tile (docs/webchat.md, The sky).
+"""The sky where the owner is: the scene behind the top of Home (docs/webchat.md, The sky).
 
-A small window beside the day on Home: the sun or the moon (with its real
-phase at night), the weather now, the temperature and one line for the rest
-of the day or the night ("Rain from 3 pm", "Clear tonight, low 28°"). Home's
-payload carries it ready to draw (`sky`, tile()): the sprite ids of
-webui/sky.svg in drawing order, the words and the place's label. The app
-only places them. No model is asked anywhere here.
+A pixel-art scenery behind the day and the greeting: the sky by the hour,
+the sun or the moon (with its real phase) where it stands, the weather now,
+and the land the owner chose (mountains, a city, a desert or a coast);
+beside the day, the place, the temperature and one line for the rest of the
+day or the night ("Rain from 3 pm", "Clear tonight, low 28°"). Home's
+payload carries it ready to draw (`sky`, tile()): the hour's band, the
+cover and what falls, the body and its place, the ids of webui/sky.svg's
+layers in drawing order, the words and the place's label. The app only
+stacks them. No model is asked anywhere here.
 
 The settings, in the owner-private `sky.json` (Settings, Home, The sky, or
 this CLI; only an owner process writes it):
@@ -15,8 +18,11 @@ this CLI; only an owner process writes it):
           network (the default); or "weather", with the forecast
   temp    "F" or "C", and wind "mph" or "kmh": by default from the country
           of the home time zone (tzdata's zone.tab), F and mph in the US
+  scenery "mountain" (the default), "city", "desert" or "coast": the land
+          drawn under the sky, wherever he is
+  still   true stops the scene's slow drift of clouds and snow
   place   the home place: {"name", "lat", "lon", "tz"}
-  trip    the place "Where am I?" on the tile set on a trip: {"lat", "lon",
+  trip    the place "Where am I?" beside the day set on a trip: {"lat", "lon",
           "tz", "name", "at"}
 
 Where he is (where()), never guessed from mail:
@@ -30,7 +36,7 @@ Where he is (where()), never guessed from mail:
   at home: the home place, else the home zone's point ("near Denver").
   The zone he is in (here_zone) is the clock Home's words read
   (home_screen.here: the device's, else travel mode's while it is on, else
-  home); every time the tile says is on it.
+  home); every time the scene says is on it.
 
 Sun and moon are computed here from the time and a latitude and longitude:
 the NOAA solar formulas (sunrise and sunset at a zenith of 90.833 degrees)
@@ -48,7 +54,7 @@ REFRESH_S, a failed one included (no retry storm), at least MIN_GAP_S
 apart whatever the place, and only while a device reads Home or one looked
 in the last LOOK_S. The answer is kept in the owner-private
 `sky-weather.json`; it is shown while it is younger than STALE_S (with its
-time once it is older than SHOW_AGE_S), and after that the tile shows the
+time once it is older than SHOW_AGE_S), and after that the scene shows the
 sun and the moon alone. Each request is logged in the owner-private
 outbound log (outbound_log.note_owner).
 
@@ -58,7 +64,9 @@ CLI (run as the owner; nothing here reaches the network):
     sky.py place --name NAME --lat LAT --lon LON [--tz ZONE]
     sky.py place --clear
     sky.py units [--temp F|C] [--wind mph|kmh]
-    sky.py tile                         the tile Home draws now, as JSON
+    sky.py scenery mountain|city|desert|coast
+    sky.py still on|off
+    sky.py tile                         the scene Home draws now, as JSON
 """
 from __future__ import annotations
 
@@ -89,6 +97,20 @@ log = logging.getLogger("chat.web.sky")
 
 MODES = ("off", "sky", "weather")
 DEFAULT_MODE = "sky"
+SCENERIES = ("mountain", "city", "desert", "coast")
+DEFAULT_SCENERY = "mountain"
+# Each scenery's land layers in webui/sky.svg, back to front (scripts/sky_sprites.py, LAYERS).
+LAND = {"mountain": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
+        "city": ("far", "cap", "mid", "window", "house", "door", "near", "tree"),
+        "desert": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
+        "coast": ("far", "sea", "mid", "house", "door", "window", "near", "tree")}
+# The sky's bands around sunrise and sunset, in minutes: dawn from DAWN_BEFORE
+# before sunrise to DAWN_AFTER after it; golden light GOLDEN before sunset;
+# dusk until DUSK after it. Night is the rest of the dark, day the rest of the light.
+DAWN_BEFORE, DAWN_AFTER, GOLDEN, DUSK = 40, 50, 70, 45
+# The sun and the moon move a step every BODY_STEP seconds, so Home's sky
+# changes, and its event goes out, a few times an hour, not every minute.
+BODY_STEP = 20 * 60
 TEMPS = ("F", "C")
 WINDS = ("mph", "kmh")
 # Where Fahrenheit and miles per hour are the everyday units (by zone.tab's country).
@@ -108,7 +130,7 @@ MAX_BYTES = 512 * 1024
 TRIP_DAYS = 14              # home.sky.trip_days: how long a trip's place holds
 NAME_MAX = 40
 LABEL_MAX = 18
-# Beaufort force 6 ("strong breeze") and up: the tile says it is windy.
+# Beaufort force 6 ("strong breeze") and up: the line says it is windy.
 WINDY_KMH = 39.0
 NEAR_KM = 100.0             # a trip's place this close to a zone's city is "near" it
 
@@ -118,7 +140,7 @@ MOON_NAMES = ("new moon", "growing crescent moon", "growing half moon", "nearly 
 # WMO weather code (Open-Meteo's weather_code) -> (cover, what falls, the word).
 # cover: clear, few (mostly clear), part (partly cloudy), over (overcast),
 # fog, wet (a cloud with something falling), dark (heavy, a storm). The
-# tile's layers come from these (_layers).
+# scene's layers come from these (scene()).
 WMO = {
     0: ("clear", "", "Clear"), 1: ("few", "", "Mostly clear"), 2: ("part", "", "Partly cloudy"),
     3: ("over", "", "Cloudy"), 45: ("fog", "", "Fog"), 48: ("fog", "", "Fog"),
@@ -520,6 +542,8 @@ def settings(raw: dict | None, home_zone: str = "") -> dict:
     out = {"sky": raw.get("sky") if raw.get("sky") in MODES else DEFAULT_MODE,
            "temp": raw.get("temp") if raw.get("temp") in TEMPS else units["temp"],
            "wind": raw.get("wind") if raw.get("wind") in WINDS else units["wind"],
+           "scenery": raw.get("scenery") if raw.get("scenery") in SCENERIES else DEFAULT_SCENERY,
+           "still": raw.get("still") is True,
            "place": None, "trip": None}
     for key in ("place", "trip"):
         p = raw.get(key)
@@ -562,9 +586,9 @@ def _save(change: Callable[[dict], None]) -> dict:
 
 
 def save(body: Any) -> dict:
-    """Settings, Home, The sky: `sky`, `temp`, `wind`, and `place` ({name,
-    lat, lon} and a `tz`, else the home time zone; null clears it).
-    ValueError in plain words."""
+    """Settings, Home, The sky: `sky`, `temp`, `wind`, `scenery`, `still`
+    (true or false), and `place` ({name, lat, lon} and a `tz`, else the
+    home time zone; null clears it). ValueError in plain words."""
     if not isinstance(body, dict) or not body:
         raise ValueError("Choose a setting to change.")
     changes: dict = {}
@@ -575,15 +599,21 @@ def save(body: Any) -> dict:
             changes[k] = v
         elif k == "wind" and v in WINDS:
             changes[k] = v
+        elif k == "scenery" and v in SCENERIES:
+            changes[k] = v
+        elif k == "still" and isinstance(v, bool):
+            changes[k] = v
         elif k == "place" and v is None:
             changes[k] = None
         elif k == "place" and isinstance(v, dict):
             lat, lon = _lat_lon(v.get("lat"), v.get("lon"))
             changes[k] = {"name": _plain_name(v.get("name")), "lat": lat, "lon": lon,
                           "tz": _zone(v.get("tz")) or _home_zone()}
-        elif k in ("sky", "temp", "wind"):
+        elif k in ("sky", "temp", "wind", "scenery", "still"):
             raise ValueError({"sky": "The sky is Off, Sun and moon, or Weather too.",
-                              "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h."}[k])
+                              "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h.",
+                              "scenery": "The scenery is Mountains, City, Desert or Coast.",
+                              "still": "Still scenery is on or off."}[k])
         else:
             raise ValueError(f"The sky has no setting named {str(k)[:40]!r}.")
 
@@ -644,7 +674,7 @@ def _offset(zone: str, now: float) -> float | None:
 def here_zone(src, home: str) -> str:
     """The zone the owner is in: the clock Home's words read
     (home_screen.here: the device's, else travel mode's while it is on,
-    else home). The tile's times are on it, so the sky and Home's words
+    else home). The scene's times are on it, so the sky and Home's words
     agree."""
     try:
         return _home_screen().here(src).key
@@ -708,7 +738,7 @@ def calendar_place(src) -> dict | None:
 
 
 def where(src, md: dict | None, st: dict) -> dict | None:
-    """Where the tile is for: {"lat", "lon", "tz", "label", "exact" (a
+    """Where the scene is for: {"lat", "lon", "tz", "label", "exact" (a
     place he or his calendar gave), "ask" (offer "Where am I?")}, or None
     when no place can be named."""
     home = src.zone.key
@@ -735,36 +765,77 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     return {**got, "tz": here_zone(src, home)} if got else None
 
 
-# ── the tile ─────────────────────────────────────────────────────────
+# ── the scene ────────────────────────────────────────────────────────
 
 def _temp(c: float, unit: str) -> int:
     return round(c * 9 / 5 + 32) if unit == "F" else round(c)
 
 
-def _layers(cover: str, fall: str, night: bool, phase: int, windy: bool) -> list[str]:
-    """The sprite ids of sky.svg, back to front, for one sky."""
-    body = f"moon-{phase}" if night else "sun"
-    out: list[str] = []
-    if night and cover in ("clear", "few", "sky"):
-        out += ["stars", "stars-2"]
-    if cover in ("clear", "sky"):
-        out.append(body)
-    elif cover == "few":
-        out += [body, "cloud-wisp"]
-    elif cover == "part":
-        out += [f"{body}-sm", "cloud"]
-    elif cover == "over":
-        out += ["cloud-back", "cloud"]
-    elif cover == "fog":
-        out += ["cloud-back", "fog"]
-    elif cover == "wet":
-        out += [fall, "cloud-up"]
-    elif cover == "dark":
-        out += ["cloud-back-up", "rain" if fall == "storm" else fall] + (["bolt"] if fall == "storm" else []) + \
-               ["cloud-dark-up"]
-    if windy and not fall:
-        out.append("wind")
-    return out
+def band(now: float, lat: float, lon: float, zone: ZoneInfo) -> str:
+    """The sky's hour: "dawn", "day", "golden", "dusk" or "night", from
+    today's sunrise and sunset there (DAWN_BEFORE and the rest)."""
+    rise, set_, polar = sun_times(datetime.fromtimestamp(now, zone).date(), lat, lon)
+    if polar:
+        return "day" if polar == "day" else "night"
+    m = 60
+    if rise - DAWN_BEFORE * m <= now < rise + DAWN_AFTER * m:
+        return "dawn"
+    if rise + DAWN_AFTER * m <= now < set_ - GOLDEN * m:
+        return "day"
+    if set_ - GOLDEN * m <= now < set_:
+        return "golden"
+    if set_ <= now < set_ + DUSK * m:
+        return "dusk"
+    return "night"
+
+
+def _turn(deg: float) -> float:
+    return (deg + 180) % 360 - 180
+
+
+def body(now: float, lat: float, lon: float, zone: ZoneInfo, mo: dict, shape: int) -> tuple[str, float, float]:
+    """The body to draw and where: (sprite id, x, h). x runs 0 to 1 from
+    where it rises (left) to where it sets (right), h is its height, 0 on
+    the horizon to 1 at its highest. The sun between sunrise and sunset;
+    else the moon while it is up, from its hour angle: the sun's less the
+    moon's elongation, up within a quarter turn of the meridian. ("", 0, 0)
+    when neither is up."""
+    day = datetime.fromtimestamp(now, zone).date()
+    rise, set_, polar = sun_times(day, lat, lon)
+    if polar == "day" or (rise is not None and rise <= now < set_):
+        f = ((now - solar_noon(day, lon)) / 86400 + .5) % 1 if polar else (now - rise) / (set_ - rise)
+        return "sun", round(f, 3), round(math.sin(math.pi * f), 3)
+    ha = _turn(_turn((now - solar_noon(day, lon)) / 86400 * 360) - mo["age"])
+    if abs(ha) >= 90:
+        return "", 0.0, 0.0
+    f = (ha + 90) / 180
+    return f"moon-{shape}", round(f, 3), round(math.sin(math.pi * f), 3)
+
+
+def scene(scenery: str, hour: str, cover: str, fall: str, sprite: str, morning_birds: bool) -> dict:
+    """The layers of sky.svg one sky draws, back to front, by where they sit:
+    `sky` from the top of the header, `land` under the greeting, `drift`
+    (the low clouds, which drift) and `low` (what falls over the land,
+    which falls slowly when it is snow)."""
+    clear = cover in ("sky", "clear", "few", "part")  # "sky": no weather, the clear sky
+    sky: list[str] = []
+    if hour == "night" and clear:
+        sky.append("stars")
+    elif hour == "dusk" and cover in ("sky", "clear", "few"):
+        sky.append("star-first")
+    if morning_birds and hour == "dawn" and cover in ("sky", "clear", "few"):
+        sky.append("birds")
+    sky += {"few": ["clouds-few"], "part": ["clouds-few", "clouds-part"]}.get(cover, [] if clear else ["clouds-deck"])
+    sky += {"drizzle": ["drizzle"], "rain": ["rain"], "rain-heavy": ["rain"], "sleet": ["sleet"], "snow": ["snow"],
+            "snow-heavy": ["snow"], "storm": ["rain", "bolt"]}.get(fall, [])
+    land = [f"{scenery}-{r}" for r in LAND[scenery]
+            if r != "smoke" or hour in ("dusk", "night") or fall in ("snow", "snow-heavy", "sleet")]
+    if cover == "fog":
+        land.insert(2, "fog")
+    low = {"drizzle": "drizzle-low", "rain": "rain-low", "rain-heavy": "rain-low", "storm": "rain-low",
+           "sleet": "sleet-low", "snow": "snow-low", "snow-heavy": "snow-low"}.get(fall)
+    return {"body": sprite if clear else "", "sky": sky, "land": land,
+            "drift": [] if clear or cover == "fog" else ["low-clouds"], "low": [low] if low else []}
 
 
 def _weather(st: dict, pl: dict, now: float) -> dict | None:
@@ -810,13 +881,17 @@ def _line(w: dict, now: float, sun: dict, zone: ZoneInfo, unit: str, wind_unit: 
 
 
 def tile(src, md: dict | None) -> dict | None:
-    """Home's `sky`: {"label", "sprites" (sky.svg's ids, back to front),
-    "time" ("day" or "night"), "gray" (a gray sky), "temp" ("41°" or ""),
-    "line", "at" (the reading's time once it is older than SHOW_AGE_S),
-    "read_at" (when the weather was read, or None), "say" (the one sentence
-    a screen reader says), "ask" ("Where am I?" or "")}; None when the sky
-    is off or no place can be named. From `src` alone (Sources.sky, which
-    read() fills); nothing here reaches the network."""
+    """Home's `sky`, ready to draw: {"label", "temp" ("41°" or ""), "line",
+    "at" (the reading's time once it is older than SHOW_AGE_S), "read_at"
+    (when the weather was read, or None), "say" (the one sentence a screen
+    reader says), "ask" ("Where am I?" or ""), and the scene: "scenery",
+    "band" (band()), "cover" (clear, few, part, over, fog, wet or dark;
+    "sky" with no weather), "fall" (what falls, or ""), "body" (the sun or
+    the moon's sprite, or ""), "x" and "h" (its place, body()), "sky",
+    "land", "drift" and "low" (sky.svg's layers, scene()), "still" (no
+    drift)}; None when the sky is off or no place can be named. From `src`
+    alone (Sources.sky, which read() fills); nothing here reaches the
+    network."""
     st = getattr(src, "sky", None) or {}
     if not st or st.get("sky") not in ("sky", "weather"):
         return None
@@ -837,26 +912,30 @@ def tile(src, md: dict | None) -> dict | None:
     if w is None:
         line = (f"Sunset at {clock(sun['next'], zone)}" if sun["next"] else "Sun up all day") if sun["up"] \
             else (f"Sunrise at {clock(sun['next'], zone)}" if sun["next"] else "No sunrise today")
-        sprites = _layers("sky", "", night, shape, False)
-        temp, at, gray = "", "", False
+        cover, fall, temp, at = "sky", "", "", ""
         say = f"{'Sun up' if sun['up'] else moon_words.capitalize()}, {line.lower()}, {where_words}."
     else:
         cur = w["now"]
         cover, fall, word = WMO[cur["code"]]
-        windy = (cur.get("wind") or 0) >= WINDY_KMH
-        sprites = _layers(cover, fall, night, shape, windy)
         line = _line(w, src.now, sun, zone, st["temp"], st["wind"])
         temp = f"{_temp(cur['t'], st['temp'])}°"
         at = clock(w["at"], zone) if src.now - w["at"] > SHOW_AGE_S else ""
-        gray = cover in ("over", "fog", "wet", "dark")
         sees = f", {moon_words}" if night and cover in ("clear", "few", "part") else ""
         said = line[0].lower() + line[1:]
         say = f"{word}{sees}, {temp[:-1]} degrees{f' at {at}' if at else ''}, {said}, {where_words}."
     ask = ASK if pl["ask"] else ""
     if ask:
         say += " Where am I? Tap to use this device's location for this trip."
-    return {"label": pl["label"], "sprites": sprites, "time": "night" if night else "day", "gray": gray,
-            "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None, "say": say, "ask": ask}
+    sprite, x, h = body(src.now - src.now % BODY_STEP, pl["lat"], pl["lon"], zone, mo, shape)
+    hour = band(src.now, pl["lat"], pl["lon"], zone)
+    # birds on two mornings in three, the same all morning
+    birds = datetime.fromtimestamp(src.now, zone).timetuple().tm_yday % 3 != 0
+    scenery = st.get("scenery") if st.get("scenery") in SCENERIES else DEFAULT_SCENERY
+    drawn = scene(scenery, hour, cover, fall, sprite, birds)
+    return {"label": pl["label"], "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None,
+            "say": say, "ask": ask, "scenery": scenery, "band": hour, "cover": cover, "fall": fall,
+            "x": x if drawn["body"] else 0.0, "h": h if drawn["body"] else 0.0, "still": st.get("still") is True,
+            **drawn}
 
 
 # ── the live side ────────────────────────────────────────────────────
@@ -875,7 +954,7 @@ def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
     days setting. In "weather" mode, with a place he set and a device that
     reads Home or looked lately, it starts one request in the background
     when one is due (refresh); `on_new` runs when the answer is kept.
-    Never raises: {} (no tile) on any failure."""
+    Never raises: {} (no scene) on any failure."""
     try:
         if not _ot.is_owner_process():
             return {}
@@ -902,7 +981,7 @@ def page(st: dict) -> dict:
     note = "" if st.get("place") else (
         f"Until you save your place, the sky is the one near {city(home)}, with no weather." if home in zones()
         else "Save your place to see the sky.")
-    return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"],
+    return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"], "scenery": st["scenery"], "still": st["still"],
             "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
 
 
@@ -942,7 +1021,7 @@ def _cli_src():
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="The sky tile on Home (docs/webchat.md, The sky)")
+    ap = argparse.ArgumentParser(description="The sky scene on Home (docs/webchat.md, The sky)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("show", help="the settings, the place and the weather kept")
     m = sub.add_parser("mode", help="off, sky (sun and moon) or weather")
@@ -956,13 +1035,17 @@ def main(argv: list[str] | None = None) -> int:
     u = sub.add_parser("units", help="temperature and wind units")
     u.add_argument("--temp", choices=TEMPS)
     u.add_argument("--wind", choices=WINDS)
-    sub.add_parser("tile", help="the tile Home draws now (no network)")
+    sc = sub.add_parser("scenery", help="the land under the sky")
+    sc.add_argument("value", choices=SCENERIES)
+    sl = sub.add_parser("still", help="on stops the slow drift of clouds and snow")
+    sl.add_argument("value", choices=("on", "off"))
+    sub.add_parser("tile", help="the scene Home draws now (no network)")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "show":
             st = load()
             w = _read_json(CACHE_FILE)
-            out = {**{k: st[k] for k in ("sky", "temp", "wind", "place", "trip")},
+            out = {**{k: st[k] for k in ("sky", "temp", "wind", "scenery", "still", "place", "trip")},
                    "weather": {"place": w.get("key"), "read_at": w.get("at"), "tried_at": w.get("tried")} if w else None}
         elif args.cmd == "mode":
             out = save({"sky": args.value})
@@ -975,6 +1058,10 @@ def main(argv: list[str] | None = None) -> int:
                 if args.tz and not _zone(args.tz):
                     ap.error(f"{args.tz!r} is not a time zone name")
                 out = save({"place": {"name": args.name, "lat": args.lat, "lon": args.lon, "tz": args.tz}})
+        elif args.cmd == "scenery":
+            out = save({"scenery": args.value})
+        elif args.cmd == "still":
+            out = save({"still": args.value == "on"})
         elif args.cmd == "units":
             body = {k: v for k, v in (("temp", args.temp), ("wind", args.wind)) if v}
             out = save(body) if body else load()

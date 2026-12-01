@@ -1058,19 +1058,17 @@ button.chip { cursor: pointer; }
 .h-vote-btn { font-size: 18px; filter: grayscale(.6); opacity: .8; }
 .h-vote-btn[aria-pressed="true"] { filter: none; opacity: 1; background: var(--accent-soft); }
 .h-vote-btn:disabled { cursor: default; }
-/* The sky tile (docs/webchat.md, The sky): a window on the sky where the owner is, beside the day. The colours
-   and the motion of its sprites are in sky.css, beside sky.svg. */
-.h-hello { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+/* The sky (docs/webchat.md, The sky): the place, the temperature and the line at the right of the day, over the
+   scene behind the top of Home, which sky.css places and colours. */
+.h-hello { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
 .h-hello > * { grid-column: 1 / -1; }
 .h-hello > .h-day { grid-column: 1; grid-row: 1; align-self: end; }
-.h-sky { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 10px; height: 48px; margin: 0; padding: 0;
+.h-sky { grid-column: 2; grid-row: 1; display: grid; align-content: center; min-height: 44px; margin: 0; padding: 0;
   border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; line-height: 1.3; text-align: right; }
 .sky-words { display: grid; max-width: 150px; white-space: nowrap; }
 .sky-words > span { overflow: hidden; text-overflow: ellipsis; }
 .sky-words b { margin-right: 4px; color: var(--text); font-size: 17px; }
 .sky-ask { color: var(--accent); font-weight: 600; }
-.sky-win { flex: none; width: 48px; height: 48px; border-radius: var(--r-m); overflow: hidden; }
-.sky-win svg { display: block; width: 100%; height: 100%; }
 .h-card { margin: 0; padding: 14px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l);
   box-shadow: var(--shadow-sm); min-width: 0; }
 .h-card h2 { margin: 0 0 10px; font-size: 15px; font-weight: 700; }

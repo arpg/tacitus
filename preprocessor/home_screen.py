@@ -278,7 +278,7 @@ class Sources:
     rows: dict | None = None
     closed: list = field(default_factory=list)
     travel: dict = field(default_factory=dict)
-    # The sky tile's settings, the trip's place and the weather kept on
+    # The sky's settings, the trip's place and the weather kept on
     # disk (sky.read); empty: no tile.
     sky: dict = field(default_factory=dict)
     # The commute card as commute.card draws it (Home.payload, with the
@@ -2507,7 +2507,7 @@ class Home:
             self._cache.clear()
         return {"ok": True, "vote": "up" if up else "down"}
 
-    # the sky tile's "Where am I?" (sky.py)
+    # the sky's "Where am I?" (sky.py)
 
     def here(self, lat, lon, tz: str = "") -> dict:
         """POST /api/home/here: the place of the device that asks, for this

@@ -1,0 +1,1 @@
++8  the sky as a scene behind the top of Home instead of a 48 px tile (the bot's layers stacked where each sits, the hour, the weather and the scenery as classes, the sun or the moon's place, the drift paused off screen), and Home's Settings page's Scenery choice (Mountains, City, Desert, Coast) and Still scenery switch

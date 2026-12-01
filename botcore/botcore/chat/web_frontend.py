@@ -5843,7 +5843,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         relay's origin below "all". A choice sends no mail and creates no
         event; it carries no confirmation token.
 
-        `POST /api/home/here` is the sky tile's "Where am I?" on a trip
+        `POST /api/home/here` is the sky's "Where am I?" on a trip
         (docs/webchat.md, The sky): the device's latitude, longitude and time
         zone, which the owner's own Tacitus keeps for this trip. A chat
         action like the vote, so a phone away from home can send it.

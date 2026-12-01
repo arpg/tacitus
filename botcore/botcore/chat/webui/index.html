@@ -206,9 +206,17 @@
             <label><input type="radio" name="sky" value="off"> Off</label>
             <label><input type="radio" name="sky" value="sky"> Sun and moon</label>
             <label><input type="radio" name="sky" value="weather"> Weather too</label></span>
-          <p>A small window on the sky where you are, beside the date. Sun and moon are worked out on your own computer, and nothing leaves it. With Weather too, your computer asks Open-Meteo (open-meteo.com) for the forecast at most every 30 minutes while you use Home. It sends your place rounded to about 10 km, and nothing else about you. Open-Meteo sees your computer's internet address, as any website does.</p>
+          <p>A picture of the sky where you are, behind the top of Home: the sun or the moon at the hour, and the weather with Weather too. Sun and moon are worked out on your own computer, and nothing leaves it. With Weather too, your computer asks Open-Meteo (open-meteo.com) for the forecast at most every 30 minutes while you use Home. It sends your place rounded to about 10 km, and nothing else about you. Open-Meteo sees your computer's internet address, as any website does.</p>
           <span class="seg" role="radiogroup" aria-label="Temperature"><label><input type="radio" name="temp" value="F"> °F</label><label><input type="radio" name="temp" value="C"> °C</label></span>
           <span class="seg" role="radiogroup" aria-label="Wind"><label><input type="radio" name="wind" value="mph"> mph</label><label><input type="radio" name="wind" value="kmh"> km/h</label></span></li>
+        <li><span class="s-name" id="sky-scenery">Scenery</span>
+          <span class="seg" role="radiogroup" aria-labelledby="sky-scenery">
+            <label><input type="radio" name="scenery" value="mountain"> Mountains</label>
+            <label><input type="radio" name="scenery" value="city"> City</label>
+            <label><input type="radio" name="scenery" value="desert"> Desert</label>
+            <label><input type="radio" name="scenery" value="coast"> Coast</label></span>
+          <label class="toggle"><input type="checkbox" role="switch" name="still"> Still scenery</label>
+          <p>The land under the sky. Clouds and snow drift slowly across it; Still scenery stops them.</p></li>
         <li><span class="s-name">Your home place</span>
           <div id="sky-place"><label>Name <input id="sky-name" maxlength="40" autocomplete="off"></label>
             <label>Latitude <input id="sky-lat" inputmode="decimal" autocomplete="off"></label><label>Longitude <input id="sky-lon" inputmode="decimal" autocomplete="off"></label>

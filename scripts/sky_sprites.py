@@ -1,22 +1,33 @@
 #!/usr/bin/env python3
-"""Draws the sky tile's sprite sheet, botcore/botcore/chat/webui/sky.svg
+"""Draws the sky scene's sprite sheet, botcore/botcore/chat/webui/sky.svg
 (docs/webchat.md, The sky).
 
-Each sprite is one layer on a 24 by 24 pixel grid, and the tile draws a few
-of them on top of each other (preprocessor/sky.py, _layers): a body (the sun,
-the moon in 8 phases, each also small for a sky with clouds), a cover (clouds
-in five places, fog) and what falls (drizzle, rain, heavy rain, sleet, snow,
-heavy snow, a bolt), with stars and wind. The drawings are below: a dot is
-empty; `#` is the layer's colour (its fill, from app.css); `+` its second
-colour (currentColor); `o` a white light, `x` a shade and `s` a faint shade (the moon's seas) over
-the colour.
-Discs, moon phases and what falls are drawn by rule; the clouds, the bolt,
-the fog and the wind by hand.
+The scene behind the top of Home is pixel art in four kinds of layer, each
+one symbol of whole cells (2 CSS px a cell):
 
-Each tone of a sprite is one path of whole grid cells, so the sheet stays
-sharp at any size. What falls repeats every FALL rows from row 8 down, so
-the app moves it down a row at a time and wraps (app.css, sky-fall): its top
-rows are behind the cloud.
+- the bodies (BW by BW cells): the sun, and the moon in 8 phases;
+- the sky (SW by SH cells, its row 27 at the top of the header): stars,
+  the first star, birds, clouds in three covers, rain, drizzle, sleet,
+  snow, a bolt;
+- the land (LW by LH cells, its top row just under the greeting): for each
+  scenery (mountain, city, desert, coast) its layers back to front, fog,
+  and the low clouds that drift over any land;
+- what falls low (LW by LH + FALL cells, a period above the land too): it
+  repeats every FALL rows, so the app moves it down a period and wraps.
+
+A layer has two colours: `#` is its fill, `+` its second colour
+(currentColor), painted after the fill; sky.css gives both by the layer's role (the end of its id:
+far, cap, sea, mid, tree-far, near, tree, house, door, window, smoke) and
+by the hour and the weather. `s` is a faint shade over the fill (the
+moon's seas). preprocessor/sky.py names the layers a sky draws; the app
+only stacks them.
+
+The land's rows: 0 is just under the greeting; the vote buttons sit on
+rows 0 to 21 at the left; the first card starts at row 28. The sun and the
+moon rise over rows 0 to 15, so no land is higher than row 8, and what
+stands on the land (a house, a crane, a lighthouse) stays right of column
+300, which is right of the vote buttons on a phone (the canvas's middle
+column is under the middle of the page).
 
     python3 scripts/sky_sprites.py           write sky.svg
     python3 scripts/sky_sprites.py --check   exit 1 when sky.svg is not what this draws
@@ -27,91 +38,105 @@ import math
 import sys
 from pathlib import Path
 
-GRID = 24
-FALL = 6
+BW = 16                 # a body's box
+SW, SH = 640, 72        # the sky
+LW, LH = 640, 40        # the land
+FALL = 16               # what falls low repeats every FALL rows
+SCENERIES = ("mountain", "city", "desert", "coast")
 OUT = Path(__file__).resolve().parents[1] / "botcore" / "botcore" / "chat" / "webui" / "sky.svg"
-TONES = {"#": "", "+": ' fill="currentColor"', "o": ' fill="#fff" fill-opacity=".55"',
-         "x": ' fill="#000" fill-opacity=".16"', "s": ' fill="#000" fill-opacity=".08"'}
+TONES = {"#": "", "+": ' fill="currentColor"', "s": ' fill="#000" fill-opacity=".08"'}
 
 Cells = dict  # (x, y) -> tone
 
 
-def draw(art: str, x0: int, y0: int, into: Cells | None = None) -> Cells:
+def rnd(i: int, salt: int = 0) -> float:
+    """A fixed pseudo-random number in [0, 1) for i: the art is the same on every run."""
+    x = math.sin(i * 12.9898 + salt * 78.233) * 43758.5453
+    return x - math.floor(x)
+
+
+def draw(art: str, x0: int, y0: int, into: Cells | None = None, w: int = LW, h: int = LH, top: int = 0) -> Cells:
+    """A drawing at (x0, y0): a dot is empty, `#`, `+` and `s` its tones."""
     out = {} if into is None else into
     for y, row in enumerate(art.strip("\n").split("\n")):
         for x, ch in enumerate(row):
-            if ch in TONES and 0 <= x0 + x < GRID and 0 <= y0 + y < GRID:
+            if ch in "#+s" and 0 <= x0 + x < w and top <= y0 + y < h:
                 out[(x0 + x, y0 + y)] = ch
     return out
 
 
-def disc(cx: float, cy: float, r: float) -> set:
-    return {(x, y) for y in range(GRID) for x in range(GRID) if (x + .5 - cx) ** 2 + (y + .5 - cy) ** 2 <= r * r}
+def disc(cx: float, cy: float, r: float, size: int = BW) -> set:
+    return {(x, y) for y in range(size) for x in range(size) if (x + .5 - cx) ** 2 + (y + .5 - cy) ** 2 <= r * r}
 
 
-# -- the sun ------------------------------------------------------------
-
-SUN_RAYS = """
-........................
-........................
-........................
-...........++...........
-...........++...........
-.....+.....++.....+.....
-......+..........+......
-........................
-........................
-........................
-........................
-...+++............+++...
-...+++............+++...
-........................
-........................
-........................
-........................
-......+..........+......
-.....+.....++.....+.....
-...........++...........
-...........++...........
-"""
-SUN_SM_RAYS = """
-........................
-........................
-........+...............
-........+...............
-....+.......+...........
-........................
-........................
-........................
-..++.........++.........
-........................
-........................
-........................
-....+.......+...........
-........+...............
-........+...............
-"""
-
-
-def sun(rays: str, cx: float, cy: float, r: float) -> Cells:
-    """The rays as drawn, and a disc with a light on its upper left and a
-    warm rim on its lower right."""
-    out = draw(rays, 0, 0)
-    body = disc(cx, cy, r)
-    for (x, y) in body:
-        out[(x, y)] = "+" if (x + 1, y + 1) not in body else "#"
-    lx, ly = min(x for x, _ in body) + 2, min(y for _, y in body) + 2
-    for c in ((lx, ly), (lx + 1, ly), (lx, ly + 1)):
-        if c in body:
-            out[c] = "o"
+def land(tops: list[int], rim: int = 0, into: Cells | None = None, bottom: int = LH) -> Cells:
+    """Everything from each column's top down: its top `rim` rows the second colour."""
+    out = {} if into is None else into
+    for x, t in enumerate(tops):
+        for y in range(max(0, t), bottom):
+            out[(x, y)] = "+" if y < t + rim else "#"
     return out
 
 
-# -- the moon -----------------------------------------------------------
+def wave(base: float, *terms: tuple[float, float, float]) -> list[int]:
+    """A rolling line: base plus sines (amplitude, period, phase) per column."""
+    return [round(base + sum(a * math.sin(x / p + ph) for a, p, ph in terms)) for x in range(LW)]
 
-# The seas, faint, as the full moon shows them: a band from the upper left
-# to the middle, and a patch below it (cells from the centre of a disc of
-# radius 7; a smaller disc takes them scaled).
+
+def peaks(spec: list[tuple[int, int, float]], floor: int, salt: int) -> list[int]:
+    """A ragged ridge: each peak (x, top row, slope), a cell up or down here and there."""
+    tops = []
+    for x in range(LW):
+        t = float(floor)
+        for px, py, s in spec:
+            t = min(t, py + abs(x - px) * s * (.85 + .3 * rnd(px, salt)))
+        t += (1 if rnd(x, salt + 1) > .82 else 0) - (1 if rnd(x, salt + 2) > .9 else 0)
+        tops.append(max(8, round(t)))
+    return tops
+
+
+def flatten(tops: list[int], x0: int, x1: int, row: int, shoulder: int = 10) -> None:
+    """A flat place on a line for something to stand on, with soft shoulders."""
+    for x in range(max(0, x0 - shoulder), min(LW, x1 + shoulder)):
+        d = max(0, x0 - x, x - x1 + 1)
+        tops[x] = min(tops[x], row + (d * d) // (shoulder * 2)) if d else row
+
+
+def merge(*layers: Cells) -> Cells:
+    out: Cells = {}
+    for layer in layers:
+        out.update(layer)
+    return out
+
+
+def parts(art: str, x0: int, y0: int, key: dict[str, tuple[str, str]], layers: dict[str, Cells]) -> None:
+    """A drawing whose characters name a layer and a tone: key[ch] = (layer, tone)."""
+    for y, row in enumerate(art.strip("\n").split("\n")):
+        for x, ch in enumerate(row):
+            if ch in key and 0 <= x0 + x < LW and 0 <= y0 + y < LH:
+                name, tone = key[ch]
+                layers[name][(x0 + x, y0 + y)] = tone
+
+
+def empty(*names: str) -> dict[str, Cells]:
+    return {n: {} for n in names}
+
+
+# -- the bodies -----------------------------------------------------------
+
+def sun() -> Cells:
+    """A disc with a warm rim on its lower right and eight short rays."""
+    out: Cells = {}
+    body = disc(8, 8, 4.3)
+    for (x, y) in body:
+        out[(x, y)] = "+" if (x + 1, y + 1) not in body else "#"
+    for c in ((7, 1), (8, 1), (7, 14), (8, 14), (1, 7), (1, 8), (14, 7), (14, 8), (3, 3), (12, 3), (3, 12), (12, 12)):
+        out[c] = "+"
+    return out
+
+
+# The seas, faint, as the full moon shows them (cells from the centre of a
+# disc of radius 7; a smaller disc takes them scaled).
 SEAS = ((-3, -3), (-2, -3), (-3, -2), (-2, -2), (-1, -2), (0, -1), (1, -1), (1, 0), (2, 0), (2, -1),
         (-3, 2), (-2, 2), (-3, 3))
 # The age each of the 8 phases is drawn at: inside its eighth of the month,
@@ -139,206 +164,483 @@ def moon(cx: float, cy: float, r: float, phase: int) -> Cells:
     return out
 
 
-# -- clouds, drawn ------------------------------------------------------
+# -- the sky (its rows 27 to 55 behind the day and the words) -------------
 
 CLOUD = """
-.......oooo........
-.....oo####oo......
-....o########o.....
-....##########.oo..
-.oo.##############.
-o##################
-###################
-+#################+
-.+++++++++++++++++.
-"""
-CLOUD_UP = """
-........oooo........
-......oo####oo......
-.....o########o.....
-.....##########.oo..
-.oo..##########o##o.
-o##o################
+.......####.........
+.....########.......
+...###########.###..
+..#################.
+.###################
 ####################
-####################
-+##################+
 .++++++++++++++++++.
 """
-WISP = """
-....oooo...
-..oo####oo.
-.o########.
-o##########
-+#########+
-.+++++++++.
+CLOUD_WIDE = """
+.........#####...........
+......###########........
+...###############.####..
+..######################.
+.########################
+#########################
+.+++++++++++++++++++++++.
 """
-BACK = """
-......oooo.....
-....oo####oo...
-...o########o..
-.oo##########..
-o#############.
-###############
-+#############+
-.+++++++++++++.
+CLOUD_SMALL = """
+....####......
+..#########...
+.############.
+##############
+.++++++++++++.
 """
-BACK_UP = """
-.....oooo....
-...oo####oo..
-..o########o.
-.oo#########.
-o############
-+###########+
-.+++++++++++.
-"""
-FOG = """
-.....oooooooooooo.....
-....##############....
-.....++++++++++++.....
-......................
-.ooooooooooooo...ooo..
-###############.####..
-.+++++++++++++...+++..
-......................
-...ooo...oooooooooooo.
-..####..############..
-...+++...++++++++++...
+BIRD = """
+#.....#
+.##.##.
+...#...
 """
 BOLT = """
-....##+
-...##+.
-..##+..
-.######
-....#+.
-...#+..
-..#+...
-.#+....
-.+.....
-"""
-WIND = """
-...............###......
-..............#...#.....
-..................#.....
-..###############+......
-...+++++++++++++........
-......................
-.....###############....
-......+++++++++++++.....
-......................
-..#############.........
-...++++++++++++#........
-...........#...#........
-............###.........
-"""
-STARS = """
-..#.................#...
-.#o#...............#o#..
-..#.................#...
+....###
+...###.
+..###..
+.#####.
+...##..
+..##...
+..#....
+.#.....
 """
 
 
 def stars() -> Cells:
-    out = draw(STARS, 0, 2)
-    draw("..#..\n.#o#.\n..#..", 17, 18, out)
-    draw("..#..\n.#o#.\n..#..", 0, 17, out)
+    out: Cells = {(x, y): "#" for x in range(SW) for y in range(2, SH - 2) if rnd(x * 131 + y * 7, 21) > .9968}
+    for cx, cy in ((232, 14), (286, 52), (371, 22), (402, 60), (452, 16), (160, 20), (520, 34), (96, 44), (590, 14)):
+        for c in ((cx, cy), (cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            out[c] = "+"
     return out
 
 
-def stars_2() -> Cells:
-    return {c: "#" for c in ((8, 1), (15, 3), (22, 9), (1, 11), (11, 22), (22, 14), (6, 20), (19, 1))}
-
-
-# -- what falls ---------------------------------------------------------
-
-def fall(columns, offsets, shape) -> Cells:
-    """`shape` at each column, every FALL rows from row 8 (plus its offset)
-    to the bottom: the app moves it down FALL rows and wraps."""
+def sky_fall(shape: dict, step: tuple[int, int], salt: int) -> Cells:
+    """Sparse streaks or flakes over the sky, one in each cell of a loose grid."""
     out: Cells = {}
-    for x, off in zip(columns, offsets):
-        y = 8 + off
-        while y < GRID:
+    sx, sy = step
+    for gy in range(0, SH, sy):
+        for gx in range(0, SW, sx):
+            x = gx + int(rnd(gx * 7 + gy, salt) * (sx - 3))
+            y = gy + int(rnd(gx + gy * 5, salt + 1) * (sy - 4))
             for (dx, dy), tone in shape.items():
-                if 0 <= y + dy < GRID:
+                if 0 <= x + dx < SW and 0 <= y + dy < SH:
                     out[(x + dx, y + dy)] = tone
-            y += FALL
     return out
 
 
-DROP = {(0, 0): "#", (0, 1): "#"}
-LONG = {(0, 0): "#", (0, 1): "#", (0, 2): "#"}
+DROP = {(0, 0): "#", (0, 1): "#", (0, 2): "#"}
 DOT = {(0, 0): "#"}
-FLAKE = {(0, 0): "#", (-1, 1): "#", (1, 1): "#", (0, 2): "#", (0, 1): "o"}
+FLAKE = {(0, 0): "#", (-1, 1): "#", (1, 1): "#", (0, 2): "#", (0, 1): "#"}
 PELLET = {(0, 0): "+"}
 
 
-def sheet() -> dict[str, Cells]:
-    s: dict[str, Cells] = {
-        "sun": sun(SUN_RAYS, 12, 12, 5),
-        "sun-sm": sun(SUN_SM_RAYS, 8.5, 8.5, 3.6),
+def sky_layers() -> dict[str, Cells]:
+    def spots(*s):
+        out: Cells = {}
+        for art, x, y in s:
+            draw(art, x, y, out, SW, SH)
+        return out
+    return {
         "stars": stars(),
-        "stars-2": stars_2(),
-        "cloud": draw(CLOUD, 4, 11),
-        "cloud-wisp": draw(WISP, 12, 14),
-        "cloud-back": draw(BACK, 1, 5),
-        "cloud-up": draw(CLOUD_UP, 2, 3),
-        "cloud-dark-up": draw(CLOUD_UP, 2, 3),
-        "cloud-back-up": draw(BACK_UP, 10, 1),
-        "fog": draw(FOG, 1, 8),
-        "drizzle": fall((6, 10, 14, 18), (0, 3, 1, 4), DOT),
-        "rain": fall((5, 8, 11, 14, 17), (0, 3, 1, 4, 2), DROP),
-        "rain-heavy": fall((4, 6, 8, 10, 12, 14, 16, 18), (0, 3, 1, 4, 2, 5, 3, 0), LONG),
-        "sleet": {**fall((5, 11, 17), (0, 1, 2), DROP), **fall((8, 14), (3, 4), PELLET)},
-        "snow": fall((6, 12, 17), (0, 3, 1), FLAKE),
-        "snow-heavy": {**fall((5, 10, 15), (0, 2, 4), FLAKE), **fall((8, 13, 18), (3, 5, 1), DOT)},
-        "bolt": draw(BOLT, 8, 12),
-        "wind": draw(WIND, 0, 10),
+        # in the gap between the day and the words, over the middle of the page
+        "star-first": {(320, 36): "#", (319, 36): "#", (321, 36): "#", (320, 35): "#", (320, 37): "#"},
+        "birds": spots((BIRD, 304, 30), (BIRD, 317, 35)),
+        "clouds-few": spots((CLOUD_SMALL, 288, 24), (CLOUD, 120, 14), (CLOUD_SMALL, 520, 18)),
+        "clouds-part": spots((CLOUD_WIDE, 200, 12), (CLOUD, 400, 16), (CLOUD_SMALL, 60, 22), (CLOUD_WIDE, 560, 10)),
+        "clouds-deck": spots(*[(CLOUD_WIDE, x, y) for x, y in ((-10, 12), (40, 8), (96, 14), (150, 6), (204, 12),
+                                                              (258, 7), (310, 13), (364, 8), (418, 14), (470, 6),
+                                                              (524, 11), (578, 8), (624, 13))]),
+        "rain": sky_fall(DROP, (26, 18), 31),
+        "drizzle": sky_fall(DOT, (24, 16), 33),
+        "sleet": merge(sky_fall(DROP, (40, 22), 35), sky_fall(PELLET, (36, 18), 36)),
+        "snow": sky_fall(FLAKE, (34, 20), 37),
+        "bolt": draw(BOLT, 317, 28, None, SW, SH),
     }
+
+
+# -- what lies low over any land ------------------------------------------
+
+def low_fall(shape: dict, step: int, salt: int) -> Cells:
+    """Streaks or flakes over the land, the same every FALL rows from a
+    period above it, so the app can move them down a period and wrap."""
+    out: Cells = {}
+    for gx in range(0, LW, step):
+        x = gx + int(rnd(gx, salt) * (step - 2))
+        y0 = int(rnd(gx, salt + 1) * FALL)
+        for y in range(y0 - 2 * FALL, LH + FALL, FALL):
+            for (dx, dy), tone in shape.items():
+                if 0 <= x + dx < LW and -FALL <= y + dy < LH:
+                    out[(x + dx, y + dy)] = tone
+    return out
+
+
+def low_layers() -> dict[str, Cells]:
+    lc: Cells = {}
+    for k, (art, x, y) in enumerate(((CLOUD_SMALL, 40, 12), (CLOUD, 150, 9), (CLOUD_SMALL, 262, 14),
+                                     (CLOUD, 372, 10), (CLOUD_SMALL, 470, 13), (CLOUD, 560, 9))):
+        draw(art, x, y, lc)
+    fog: Cells = {}
+    for y, salt in ((11, 41), (15, 43), (19, 45)):
+        for x in range(LW):
+            if rnd(x // 9, salt) > .3:
+                fog[(x, y)] = "#"
+                if rnd(x // 7, salt + 1) > .5:
+                    fog[(x, y + 1)] = "+"
+    return {"fog": fog, "low-clouds": lc,
+            "rain-low": low_fall(DROP, 22, 51), "drizzle-low": low_fall(DOT, 18, 53),
+            "sleet-low": merge(low_fall(DROP, 36, 55), low_fall(PELLET, 32, 56)), "snow-low": low_fall(FLAKE, 28, 57)}
+
+
+# -- the sceneries ---------------------------------------------------------
+
+PINE_S = """
+..#..
+.###.
+..#..
+.###.
+#####
+..+..
+"""
+PINE_L = """
+...#...
+..###..
+...#...
+..###..
+.#####.
+..###..
+.#####.
+#######
+...+...
+"""
+SMOKE = ((10, -2), (11, -2), (11, -4), (12, -4), (12, -5), (13, -7), (14, -7))
+
+
+def mountain() -> dict[str, Cells]:
+    """Snow on the high peaks, rolling hills with pines, a cabin with a chimney."""
+    L = empty("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke")
+    far = peaks([(28, 12, .9), (70, 9, 1.0), (118, 13, .8), (165, 10, .95), (214, 12, .85), (258, 10, 1.0),
+                 (300, 12, .9), (336, 9, 1.05), (378, 8, .95), (420, 11, .85), (456, 9, 1.0), (500, 12, .9),
+                 (546, 9, .95), (590, 11, .85), (636, 10, .9)], 22, 1)
+    land(far, 0, L["far"], 24)
+    for x in range(1, LW):  # the falling flank in the second colour, two cells wide
+        if far[x] > far[x - 1] and far[x] < 17:
+            for k in range(2):
+                for y in range(far[x], min(far[x] + 5, 24)):
+                    if x + k < LW and far[x + k] <= y:
+                        L["far"][(x + k, y)] = "+"
+    for x, t in enumerate(far):
+        if t <= 11:
+            for y in range(t, min(t + 2 + int(rnd(x, 3) * 2), 13)):
+                L["cap"][(x, y)] = "#"
+    mid = wave(18, (1.6, 31, 0), (1.1, 13, 1.3), (.6, 7.1, .4))
+    near = wave(24, (1.4, 23, 2.1), (.9, 9.3, .7))
+    flatten(near, 350, 367, 21)
+    land(mid, 1, L["mid"], 28)
+    land(near, 1, L["near"])
+    for x in range(4, LW - 8):
+        if rnd(x, 9) > .955 and not 336 < x < 382:
+            draw(PINE_S, x, mid[x + 2] - 5, L["tree-far"])
+    for x in range(2, LW - 8):
+        if (rnd(x, 11) > .968 and not 334 < x < 384) or x in (338, 343, 371):
+            draw(PINE_L, x, near[x + 3] - 8, L["tree"])
+    parts("""
+.........dd..
+.........dd..
+....rrrrrrr..
+...rrrrrrrrr.
+..rrrrrrrrrrr
+.rrrrrrrrrrrrr
+..wwwwwwwwww.
+..wwwwwwwwww.
+..wddwwwwgg..
+..wddwwwwgg..
+..wddwwwwww..
+""", 352, 10, {"r": ("house", "+"), "w": ("house", "#"), "d": ("door", "#"), "g": ("window", "#")}, L)
+    for dx, dy in SMOKE:
+        L["smoke"][(352 + dx, 10 + dy)] = "#"
+    return L
+
+
+def city() -> dict[str, Cells]:
+    """Pale towers far off, a crane, nearer blocks with windows that light
+    at night, a water tower on a roof, and trees along the street."""
+    L = empty("far", "cap", "mid", "window", "house", "door", "near", "tree")
+    x, i = 0, 0
+    while x < LW:
+        w = 6 + int(rnd(i, 61) * 11)
+        top = 10 + int(rnd(i, 62) * 8)
+        for c in range(x, min(LW, x + w)):
+            for y in range(top, 24):
+                L["far"][(c, y)] = "+" if c >= x + w - 2 else "#"
+        if rnd(i, 63) > .7:  # an antenna
+            for y in range(top - 2, top):
+                L["cap"][(x + w // 2, y)] = "#"
+        x += w + (1 if rnd(i, 64) > .6 else 0)
+        i += 1
+    for y in range(8, 24):  # a tower crane over the far towers, right of the middle
+        L["far"][(392, y)] = "#"
+        if y % 2:
+            L["far"][(393, y)] = "#"
+    for c in range(380, 414):
+        L["far"][(c, 8)] = "#"
+    for c in range(382, 392, 2):
+        L["far"][(c, 9)] = "#"
+    for y in range(9, 15):
+        L["cap"][(408, y)] = "#"
+    for c in range(406, 411):
+        L["far"][(c, 15)] = "#"
+    x, i = 0, 0
+    while x < LW:  # the nearer blocks: a lighter roof edge, windows in rows
+        w = 10 + int(rnd(i, 71) * 15)
+        top = 14 + int(rnd(i, 72) * 6)
+        if x <= 356 < x + w:
+            top = 17  # the block that carries the water tower
+        for c in range(x, min(LW, x + w)):
+            for y in range(top, 30):
+                L["mid"][(c, y)] = "+" if y == top else "#"
+        for wy in (top + 2, top + 5):
+            for wx in range(x + 2, x + w - 2, 3):
+                r = rnd(wx * 31 + wy, 73)
+                if wx < LW and wy < 28 and r > .25:
+                    L["window"][(wx, wy)] = "#" if r > .62 else "+"
+        x += w + 2
+        i += 1
+    parts("""
+...rrr...
+..rrrrr..
+.rrrrrrr.
+.wwwwwww.
+.wrwwwrw.
+.wwwwwww.
+.d.....d.
+.d.d.d.d.
+.d.....d.
+""", 352, 8, {"r": ("house", "+"), "w": ("house", "#"), "d": ("door", "#")}, L)
+    near = wave(27, (.6, 17, .2))
+    land(near, 1, L["near"])
+    for x in range(0, LW, 23):
+        tx = x + int(rnd(x, 81) * 8)
+        if not 330 < tx < 380:
+            draw("""
+.###.
+#####
+#####
+.###.
+..+..
+..+..
+""", tx, near[min(LW - 1, tx + 2)] - 6, L["tree"])
+    return L
+
+
+def desert() -> dict[str, Cells]:
+    """Mesas in bands of rock, dunes, cactuses, an adobe house with beams
+    showing under its roof and a small chimney."""
+    L = empty("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke")
+    far = [24] * LW
+    for x0, x1, top in ((-10, 40, 12), (70, 150, 10), (176, 196, 14), (232, 300, 11), (392, 470, 9),
+                        (500, 520, 13), (560, 640, 11)):
+        for x in range(max(0, x0 - 6), min(LW, x1 + 6)):
+            d = max(0, x0 - x, x - x1)
+            far[x] = min(far[x], top + d * 2 + (1 if d and rnd(x, 91) > .5 else 0))
+    land(far, 0, L["far"], 24)
+    for x, t in enumerate(far):
+        for y in range(t, 24):
+            if (y - t) % 4 == 3 or (x < LW - 1 and far[x + 1] > y and rnd(x + y, 92) > .4):
+                L["far"][(x, y)] = "+"
+        if t <= 14 and (x == 0 or far[x - 1] <= t + 1) and (x == LW - 1 or far[x + 1] <= t + 1):
+            L["cap"][(x, t)] = "#"
+    mid = wave(19, (1.2, 41, .6), (.7, 15, 2.0))
+    near = wave(24, (1.0, 29, 1.7), (.6, 11, .3))
+    flatten(near, 350, 368, 21)
+    land(mid, 1, L["mid"], 28)
+    land(near, 1, L["near"])
+    saguaro = """
+...#...
+..###..
+#.###..
+#.###.#
+#.###.#
+#####.#
+..#####
+..###..
+..###..
+..###..
+..+++..
+"""
+    small = """
+.#.
+###
+#+#
+"""
+    for x in range(10, LW - 10, 37):
+        sx = x + int(rnd(x, 93) * 12)
+        if 334 < sx < 384:
+            continue
+        if rnd(x, 94) > .45:
+            draw(saguaro, sx, near[sx + 3] - 10, L["tree"])
+        else:
+            draw(small, sx, near[sx + 1] - 2, L["tree"])
+    for x in range(6, LW - 6, 53):
+        tx = x + int(rnd(x, 95) * 20)
+        if not 334 < tx < 384:
+            draw(small, tx, mid[tx + 1] - 2, L["tree-far"])
+    parts("""
+............cc.
+.wwwwwwwwwwwcc.
+.wrwwwwwwwwwww.
+dwwwdwwwwdwwwwd
+.wwwwwwwwwwwww.
+.wwwwwwwwwwwww.
+.wkkwwwwwwggww.
+.wkkwwwwwwggww.
+.wkkwwwwwwwwww.
+.wkkwwwwwwwwww.
+""", 352, 11, {"w": ("house", "#"), "r": ("house", "+"), "c": ("house", "+"), "d": ("door", "#"),
+               "k": ("door", "#"), "g": ("window", "#")}, L)
+    for dx, dy in SMOKE:
+        L["smoke"][(353 + dx, 11 + dy)] = "#"
+    return L
+
+
+def coast() -> dict[str, Cells]:
+    """The sea to the horizon, an island far off, a headland with a
+    lighthouse whose lamp lights at night, a small sailing boat, a beach
+    with grass at the left."""
+    L = empty("far", "sea", "mid", "house", "door", "window", "near", "tree")
+    isle = [LH] * LW
+    for x in range(150, 250):
+        isle[x] = 12 - round(3 * math.exp(-((x - 196) / 30) ** 2)) - (1 if 186 < x < 200 else 0)
+    land(isle, 0, L["far"], 13)
+    for x in range(201, 250):
+        L["far"][(x, isle[x])] = "+"
+    for y in range(12, LH):  # the sea from the horizon down, glints in short runs
+        for x in range(LW):
+            L["sea"][(x, y)] = "#"
+    for y in range(14, LH, 3):
+        for gx in range(0, LW, 19):
+            x = gx + int(rnd(gx + y * 3, 101) * 12)
+            for k in range(2 + int(rnd(gx, y) * 4)):
+                if x + k < LW:
+                    L["sea"][(x + k, y)] = "+"
+    head = [LH] * LW
+    for x in range(352, LW):  # the headland with grass on top, the lighthouse on it
+        head[x] = max(13, 30 - round((x - 352) * .9)) if x < 372 else 13 + (1 if rnd(x, 102) > .7 else 0)
+    land(head, 2, L["mid"])
+    parts("""
+..kk..
+.kggk.
+.kggk.
+kkkkkk
+.wwww.
+.rrrr.
+.wwww.
+.wwww.
+.rrrr.
+wwwwww
+wwwwww
+rrrrrr
+""", 380, 1, {"w": ("house", "#"), "r": ("house", "+"), "k": ("door", "#"), "g": ("window", "#")}, L)
+    parts("""
+...k....
+...kw...
+...kww..
+...kwww.
+...kwwww
+..rrrrrr
+...rrrr.
+""", 300, 10, {"w": ("house", "#"), "r": ("house", "+"), "k": ("door", "#")}, L)
+    beach = [LH] * LW
+    for x in range(0, 300):
+        beach[x] = 25 + round(3 * x / 300) + (1 if rnd(x, 103) > .8 else 0)
+    land(beach, 1, L["near"])
+    for x in range(4, 296, 19):
+        gx = x + int(rnd(x, 104) * 9)
+        draw("""
+#.#.#
+.###.
+.+#+.
+""", gx, beach[gx] - 3, L["tree"])
+    return L
+
+
+SCENE = {"mountain": mountain, "city": city, "desert": desert, "coast": coast}
+# Each scenery's layers, back to front: sky.py sends these ids, in this order.
+LAYERS = {"mountain": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
+          "city": ("far", "cap", "mid", "window", "house", "door", "near", "tree"),
+          "desert": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
+          "coast": ("far", "sea", "mid", "house", "door", "window", "near", "tree")}
+
+
+def sheet() -> dict[str, tuple[Cells, str]]:
+    """Every symbol: (cells, viewBox)."""
+    s: dict[str, tuple[Cells, str]] = {"sun": (sun(), f"0 0 {BW} {BW}")}
     for p in range(8):
-        s[f"moon-{p}"] = moon(12, 12, 7, p)
-        s[f"moon-{p}-sm"] = moon(8.5, 8.5, 4.6, p)
+        s[f"moon-{p}"] = (moon(8, 8, 5.2, p), f"0 0 {BW} {BW}")
+    for name, cells in sky_layers().items():
+        s[name] = (cells, f"0 0 {SW} {SH}")
+    for name, cells in low_layers().items():
+        s[name] = (cells, f"0 -{FALL} {LW} {LH + FALL}" if name.endswith("-low") else f"0 0 {LW} {LH}")
+    for scenery, fn in SCENE.items():
+        layers = fn()
+        for role in LAYERS[scenery]:
+            s[f"{scenery}-{role}"] = (layers[role], f"0 0 {LW} {LH}")
     return s
 
 
-def path(cells) -> str:
-    """One path of whole cells: a rectangle for each run along a row."""
-    rows: dict[int, list[int]] = {}
+ORDER = ["sun"] + [f"moon-{p}" for p in range(8)] + list(sky_layers()) + list(low_layers()) + \
+    [f"{scenery}-{role}" for scenery in SCENERIES for role in LAYERS[scenery]]
+
+
+def rects(cells) -> list[tuple[int, int, int, int]]:
+    """The cells as rectangles (x, y, w, h): each run along a row, grown
+    down while the rows below have the same run."""
+    rows: dict[int, list[tuple[int, int]]] = {}
     for x, y in cells:
         rows.setdefault(y, []).append(x)
+    runs: dict[int, set[tuple[int, int]]] = {}
+    for y, xs in rows.items():
+        xs.sort()
+        got, start = set(), xs[0]
+        for a, b in zip(xs, xs[1:] + [None]):
+            if b != a + 1:
+                got.add((start, a - start + 1))
+                start = b
+        runs[y] = got
     out = []
-    for y in sorted(rows):
-        xs = sorted(rows[y])
-        start = prev = xs[0]
-        for x in xs[1:] + [None]:
-            if x is not None and x == prev + 1:
-                prev = x
-                continue
-            out.append(f"M{start} {y}h{prev - start + 1}v1H{start}z")
-            if x is not None:
-                start = prev = x
-    return "".join(out)
+    for y in sorted(runs):
+        for run in sorted(runs[y]):
+            h = 1
+            while run in runs.get(y + h, ()):
+                runs[y + h].discard(run)
+                h += 1
+            out.append((run[0], y, run[1], h))
+    return out
 
 
-ORDER = ["sun", "sun-sm"] + [f"moon-{p}" for p in range(8)] + [f"moon-{p}-sm" for p in range(8)] + \
-    ["stars", "stars-2", "cloud", "cloud-wisp", "cloud-back", "cloud-up", "cloud-dark-up", "cloud-back-up",
-     "fog", "drizzle", "rain", "rain-heavy", "sleet", "snow", "snow-heavy", "bolt", "wind"]
+def path(cells) -> str:
+    """One path of whole cells, a rectangle each (rects())."""
+    return "".join(f"M{x} {y}h{w}v{h}h-{w}z" for x, y, w, h in rects(cells))
 
 
 def svg() -> str:
     s = sheet()
     lines = ['<svg xmlns="http://www.w3.org/2000/svg">',
-             "<!-- The sky tile's sprites, drawn by scripts/sky_sprites.py (edit the drawings there). Each symbol "
-             "is one layer on a 24 by 24 grid: an unset fill takes the layer's colour, currentColor its second "
-             "(app.css, The sky tile). -->"]
+             "<!-- The sky scene's sprites, drawn by scripts/sky_sprites.py (edit the drawings there). Each symbol "
+             "is one layer of whole cells: an unset fill takes the layer's colour, currentColor its second "
+             "(sky.css). -->"]
     for name in ORDER:
-        cells = s[name]
-        parts = []
-        for tone in "#+sxo":
-            # a light or a shade lies over the layer's colour
-            got = [c for c, t in cells.items() if t == tone or (tone == "#" and t in "sxo")]
-            if got:
-                parts.append(f'<path{TONES[tone]} d="{path(got)}"/>')
-        lines.append(f'<symbol id="{name}" viewBox="0 0 {GRID} {GRID}" shape-rendering="crispEdges">'
-                     + "".join(parts) + "</symbol>")
+        cells, box = s[name]
+        # the second colour and the shade lie over the fill: the fill takes every cell (fewer, longer runs)
+        # or only its own (fewer cells), whichever writes shorter
+        under = [c for c, t in cells.items() if t == "#"]
+        over = {tone: [c for c, t in cells.items() if t == tone] for tone in "+s"}
+        fill = min(path(under + over["+"] + over["s"]), path(under + over["s"]), key=len) if over["+"] else \
+            path(under + over["s"])
+        drawn = [f'<path d="{fill}"/>'] if fill else []
+        drawn += [f'<path{TONES[t]} d="{path(over[t])}"/>' for t in "+s" if over[t]]
+        lines.append(f'<symbol id="{name}" viewBox="{box}" shape-rendering="crispEdges">' + "".join(drawn) + "</symbol>")
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
