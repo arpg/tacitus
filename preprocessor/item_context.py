@@ -209,6 +209,8 @@ PURPOSES = {
     "deeper_batch": {"reader": "hosted", "turn": False},
     "draft_brief": {"reader": "local", "turn": False},
     "chat_item": {"reader": "hosted", "turn": True}, "home_note": {"reader": "hosted", "turn": True},
+    # an item the owner's typed words put in a file for the Claude app (handoff_file.py)
+    "claude_file": {"reader": "hosted", "turn": True},
     "handoff": {"reader": "hosted", "turn": False}, "reconcile": {"reader": "hosted", "turn": False},
     "audit": {"reader": "hosted", "turn": False}, "scheduling": {"reader": "local", "turn": False},
     "backstop": {"reader": "hosted", "turn": False}, "case": {"reader": "local", "turn": False},
@@ -914,30 +916,62 @@ def words_by_conv(convs, *, lane: str, conn=None, snap=None, compact: bool = Fal
 
 # ── the keep decision ────────────────────────────────────────────────
 
+def _setting(name: str) -> str:
+    try:
+        from . import remote_llm as _rl
+    except ImportError:
+        import remote_llm as _rl
+    return "full" if _rl.config().get(name) == "full" else "off"
+
+
+def _staged():
+    try:
+        from . import owner_staged as _os
+    except ImportError:
+        import owner_staged as _os
+    return _os
+
+
 def owner_turn(msg_id: str, run_id: str = "") -> OwnerTurn | None:
     """The proof that this turn is a chat turn the owner started: this is
-    an owner process (the bot) and it keeps his typed message for
-    `msg_id` (owner_staged.remember, before any line the bot adds). It
-    carries the owner's `chat_reads` setting. None for a turn with no
-    typed message (a button, a scheduled run, a plugin), in any other
-    process, or when a check fails."""
+    an owner process (the bot) and it keeps his message for `msg_id` as
+    one that starts his turn (owner_staged.holds: words he typed, or a
+    return block he pasted). It carries the owner's `chat_reads` setting.
+    A hand-off ask (owner_staged.handoff_ask: the Claude button's tap or
+    his typed ask) reads by `handoff_reads` instead, since its file leaves
+    the machine: `full` gives a proof that reads at full, `off` none. None
+    for a turn with no typed message (a button, a scheduled run, a plugin),
+    in any other process, or when a check fails."""
     try:
         if not msg_id or not _ot.is_owner_process():
             return None
-        try:
-            from . import owner_staged as _os
-        except ImportError:
-            import owner_staged as _os
+        _os = _staged()
+        if _os.handoff_ask(msg_id):
+            if _setting("handoff_reads") != "full":
+                return None
+            return OwnerTurn(str(msg_id), str(run_id or ""), "full", _SEAL)
         if not _os.holds(msg_id):
             return None
-        try:
-            from . import remote_llm as _rl
-        except ImportError:
-            import remote_llm as _rl
-        reads = "full" if _rl.config().get("chat_reads") == "full" else "off"
+        reads = _setting("chat_reads")
     except Exception:
         return None
     return OwnerTurn(str(msg_id), str(run_id or ""), reads, _SEAL)
+
+
+def typed_turn(msg_id: str) -> OwnerTurn | None:
+    """A proof on the owner's typed words alone: the bot keeps words he
+    typed for `msg_id` (owner_staged.typed), whether or not the turn reads
+    as one he started. A hand-off ask he typed reads as a lane on its own
+    (handoff_reads off), and an item his words ask to include in the file
+    is read on this proof, by his `chat_reads` (handoff_file.py). None for
+    a tap, a pasted block's words, any other process, or a failed check."""
+    try:
+        if not msg_id or not _ot.is_owner_process() or not _staged().typed(msg_id).strip():
+            return None
+        reads = _setting("chat_reads")
+    except Exception:
+        return None
+    return OwnerTurn(str(msg_id), "", reads, _SEAL)
 
 
 def proven(turn) -> bool:
@@ -952,26 +986,46 @@ INFLIGHT_FILE = "bot-inflight.json"
 OWNER_RUN_TTL_S = 3 * 3600
 
 
+def _live_entry(run_id: str) -> dict:
+    """The bot's registry entry for a live run ({} for none, a stale one,
+    in a resident process, or when a check fails)."""
+    try:
+        if not run_id or not _ot.is_owner_process():
+            return {}
+        data = json.loads(_ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE) or b"{}")
+        entry = data.get(str(run_id)) if isinstance(data, dict) else None
+        if not isinstance(entry, dict):
+            return {}
+        age = time.time() - float(entry.get("started_at") or 0)
+        return entry if 0 <= age <= OWNER_RUN_TTL_S else {}
+    except Exception:
+        return {}
+
+
 def owner_run(run_id: str) -> bool:
     """The proof, in any owner process (the mail mediator's child among
     them), that the run with this id is a chat turn the owner started: the
     bot's registry of live turns names the run with his typed message
     (owner_turn's proof, taken when the bot dispatched it). The run id is
     the bot's own (random) and the registry is owner-private, so a lane
-    cannot name itself into it. False for a button's turn, a scheduled run,
-    a plugin, a turn a restart re-ran, in a resident process, or when a
-    check fails."""
-    try:
-        if not run_id or not _ot.is_owner_process():
-            return False
-        data = json.loads(_ot.read_owner_file(_ot.private_dir() / INFLIGHT_FILE) or b"{}")
-        entry = data.get(str(run_id)) if isinstance(data, dict) else None
-        if not isinstance(entry, dict) or entry.get("owner_typed") is not True:
-            return False
-        age = time.time() - float(entry.get("started_at") or 0)
-        return 0 <= age <= OWNER_RUN_TTL_S
-    except Exception:
-        return False
+    cannot name itself into it. False for a button's turn, a hand-off, a
+    scheduled run, a plugin, a turn a restart re-ran, in a resident
+    process, or when a check fails."""
+    return _live_entry(run_id).get("owner_typed") is True
+
+
+def run_words(run_id: str) -> dict | None:
+    """What the bot's registry keeps of a live run's message, in any owner
+    process: {"words": the words the owner typed in it ('' for a tap or a
+    pasted block with nothing around it), "work_order": the message carries
+    a pasted return block}. None for a run the registry does not name (a
+    cron or plugin run, a re-run, a forged id) or in a resident process."""
+    if not run_id or str(run_id).startswith("cron-"):
+        return None
+    entry = _live_entry(run_id)
+    if not entry:
+        return None
+    return {"words": str(entry.get("owner_words") or ""), "work_order": entry.get("work_order") is True}
 
 
 # ── the chat-reads rule: how far a hosted reader reads the owner's mail ──
@@ -991,6 +1045,9 @@ def owner_run(run_id: str) -> bool:
 #            briefing, reconcile, a button's
 #            turn, a re-run, a forged run id)
 #
+# A hand-off for the Claude app (the Claude button's tap or his typed ask)
+# reads by `handoff_reads`, not `chat_reads`: `full` is a proof at full,
+# `off` reads as a lane on its own, since the file leaves the machine.
 # A proof counts only for a purpose a chat turn can have (PURPOSES "turn").
 
 def read_level(level: str, *, started: bool, chat_reads: str) -> str:
@@ -1020,17 +1077,25 @@ def reads(level: str, reader: str = "hosted", purpose: str = "chat_item", *,
 def run_turn(run_id: str) -> OwnerTurn | None:
     """owner_run's proof as an OwnerTurn, in any owner process (the mail
     mediator and its child among them): the bot's live registry names the
-    run with his typed message. It carries his `chat_reads`. None for any
-    other run (a cron or plugin id, a button's turn, a re-run, a forged
-    id), in a resident process, or when a check fails."""
+    run with his typed message. It carries his `chat_reads`. A hand-off's
+    run (the registry's `handoff`) reads by `handoff_reads` instead: a
+    proof at full with `full`, none with `off`. None for any other run (a
+    cron or plugin id, a button's turn, a re-run, a forged id), in a
+    resident process, or when a check fails."""
     try:
-        if not run_id or str(run_id).startswith("cron-") or not owner_run(run_id):
+        if not run_id or str(run_id).startswith("cron-"):
             return None
-        try:
-            from . import remote_llm as _rl
-        except ImportError:
-            import remote_llm as _rl
-        chat = "full" if _rl.config().get("chat_reads") == "full" else "off"
+        entry = _live_entry(run_id)
+        if entry.get("handoff") is True:
+            # A hand-off reads by handoff_reads, tapped or typed: its file
+            # leaves the machine (handoff_file.py).
+            if _setting("handoff_reads") != "full":
+                return None
+            chat = "full"
+        elif entry.get("owner_typed") is True:
+            chat = _setting("chat_reads")
+        else:
+            return None
     except Exception:
         return None
     return OwnerTurn("", str(run_id), chat, _SEAL)
@@ -1655,9 +1720,9 @@ def manifest(contexts: Iterable[Context]) -> list[dict]:
 # hand-off's), built from for_item with the reader and the proof, so the
 # chat-reads rule decides each part's view, within a budget per purpose.
 
-BLOCK_CHARS = {"chat_item": 3000, "home_note": 3000, "handoff": 4000}
+BLOCK_CHARS = {"chat_item": 3000, "home_note": 3000, "handoff": 4000, "claude_file": 4000}
 # (how many of the thread's newest gists, each cut to how many characters)
-BLOCK_GISTS = {"chat_item": (3, 200), "home_note": (3, 200), "handoff": (8, 300)}
+BLOCK_GISTS = {"chat_item": (3, 200), "home_note": (3, 200), "handoff": (8, 300), "claude_file": (8, 300)}
 BLOCK_NOTES = 500
 BLOCK_LAST_ACTION = 200
 BLOCK_ASK = 300

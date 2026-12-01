@@ -163,7 +163,7 @@ def _off() -> dict:
             "mail": "off", "scheduling": "off", "drafting": "off", "digests": "off",
             "briefings": "off", "audits": "off", "reconcile": "off",
             "voice_examples": "off", "writer_sampling": "off", "work_record": "off",
-            "item_context": "off", "chat_reads": "off", "people": "off",
+            "item_context": "off", "chat_reads": "off", "handoff_reads": "off", "people": "off",
             "embed_endpoint": "", "embed_model": "",
             "ea_drafting_since": "",
             "qwen_share": 0.5,
@@ -248,6 +248,12 @@ def config() -> dict:
     # (this owner's choice); `off` each keep level as the mail gate gives a
     # chat read today.
     cfg["chat_reads"] = "full" if raw.get("chat_reads") == "full" else "off"
+    # How much of kept mail a hand-off for the Claude app reads to build its
+    # file (item_context.run_turn, handoff_file.py): `full` any mail at
+    # full, whether the owner tapped the Claude button or typed the ask;
+    # `off` each keep level as a lane on its own reads it, with what was
+    # left out named in the file.
+    cfg["handoff_reads"] = "full" if raw.get("handoff_reads") == "full" else "off"
     # The people shadow (people.py): `shadow` reads every place a person's
     # address lives, in the local briefing run once a day, and logs what the
     # people store would link and propose, salted hashes and counts only.
@@ -809,6 +815,10 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             # reads, the bot's prefetch, the item blocks, the resident's
             # ledger reads); `off` keeps each keep level.
             "chat_reads": ("off", "full"),
+            # A hand-off file for the Claude app may hold any mail at full
+            # (handoff_file.py); `off` keeps each keep level for a hosted
+            # reader on its own and names what the file left out.
+            "handoff_reads": ("off", "full"),
             # The people shadow (people.py), in the local briefing run:
             # salted hashes and counts only.
             "people": ("off", "shadow")}

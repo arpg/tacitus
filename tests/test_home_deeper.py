@@ -123,8 +123,9 @@ class FakeFE:
         self.posts.append((channel, text))
         return Ref(channel, f"m{len(self.posts)}", f"t{len(self.posts)}")
 
-    def web_message(self, channel, text, thread_key, nonce=None):
+    def web_message(self, channel, text, thread_key, nonce=None, **marks):
         self.sent.append((channel, thread_key, text))
+        self.marks = getattr(self, "marks", []) + [marks]
         return {"id": "o1"}, self.dispatched.set
 
 
@@ -631,6 +632,8 @@ def test_a_work_step_opens_the_conversation_and_sends_its_words_for_the_owner(en
     D.step(fe, ITEM["ref"], "s2", ITEM, row=make_row())
     assert fe.sent[-1][2] == ("Hold 45 minutes on Monday, November 30 on my calendar to work on this. "
                               "Put no one else on the hold.")
+    # a step's words are Tacitus's or the model's, sent by his tap: none is his typed words
+    assert fe.marks == [{"tap": True}, {"tap": True}]
 
 
 def test_a_kept_item_never_opens_a_conversation(env):

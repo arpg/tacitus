@@ -1809,15 +1809,15 @@ function stateShown() {
   btn.textContent = label;
 }
 
-// The Claude button: asks Tacitus, in the open conversation, for one file
-// to take to the Claude app (skills/claude-handoff.md). The file comes back
-// on Tacitus's reply with a Send to Claude button (claudeButton).
+// The Claude button: asks Tacitus for one file for the Claude app (skills/claude-handoff.md),
+// back on its reply with Send to Claude (claudeButton). A canned text a tap
+// sends carries `tap`: the bot never takes it for typed words (owner_words).
 const HANDOFF_ASK = 'Make a Claude handoff file for this conversation.';
 function toClaude() {
   const { ch, tk } = target();
   if (!tk) return;
   const n = sendNonce();
-  submit(() => call('POST', `/channels/${enc(ch)}/messages`, { text: HANDOFF_ASK, thread_key: tk, nonce: n }), HANDOFF_ASK, []);
+  submit(() => call('POST', `/channels/${enc(ch)}/messages`, { text: HANDOFF_ASK, thread_key: tk, nonce: n, tap: true }), HANDOFF_ASK, []);
 }
 
 // A `thread_state` event: the sticker, the filter and Needs you follow, and
@@ -4256,7 +4256,7 @@ async function statusAction(a) {
   const main = mainChannel();
   if (!main) return;
   try {
-    const m = await call('POST', `/channels/${enc(main.id)}/messages`, { text: a.say });
+    const m = await call('POST', `/channels/${enc(main.id)}/messages`, { text: a.say, tap: true });
     $('status').close();
     if (m && m.id) ingest(m);
     goTo(hashFor(main.id, m && m.thread_key));

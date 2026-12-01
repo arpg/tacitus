@@ -48,6 +48,17 @@ store; this tool is the steps the EA takes on a case:
 Recording a submission is `letters.py record-submitted --dest D
 --evidence "..."` (the store's own verb).
 
+`decide`, `answered` and `approve` from the command line (a lane) take
+--owner-said only when the words are the owner's own: among the words he
+typed in the message that started this run (turn_reads.said: none for a
+tap's fixed text, only those around a pasted return block). A `decide`
+that changes nothing (a yes on a case he accepted, a no on one he
+declined, as his card's own turn runs it) needs no words. In a run that
+carries out a pasted return block (a work order): `approve` is refused,
+a decline waits for his tap on the letter's card, and a yes, materials or
+a form answer is recorded with "(work order)" in its words, which he sees
+again at approval.
+
 The bot's Action requests buttons call answer() from the owner's process:
 it reads and writes the store only, never a file in the resident's
 space, and returns the line for the card and, when work follows, the
@@ -1842,8 +1853,64 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+NOT_SAID = ("Your message did not say it in those words: quote the owner's own words from this "
+            "conversation's message, or ask the owner.")
+ORDER_APPROVE = ("A pasted return block cannot approve a letter: the owner approves after reading the PDF. "
+                 "Name the PDF and ask the owner to approve it.")
+ORDER_DECLINE = ("A pasted return block cannot decline a letter: the decline waits for the owner's tap on "
+                 "the letter's card in Action requests. Tell the owner it is there.")
+WORK_ORDER = " (work order)"
+
+
+def _said(quote: str) -> dict:
+    """{"said", "work_order"} for this run (turn_reads.said_here); the hook
+    tests replace."""
+    try:
+        import turn_reads
+    except ModuleNotFoundError:
+        from preprocessor import turn_reads
+    return turn_reads.said_here(quote)
+
+
+def _no_change(store, args) -> bool:
+    """A `decide` that changes no decision: a yes or materials on a case
+    (or a place) already accepted, a no on one already declined. His card's
+    own turn runs these to write a brief after his tap."""
+    try:
+        case = _case(store, args.case)
+    except LetterError:
+        return False
+    dests = _dests(case, args.dest) if args.dest else []
+    if args.answer == "no":
+        return case.get("decision") == "declined" if not args.dest else             all((d.get("state") or "") == "declined" for d in dests)
+    if not args.dest:
+        return _accepted(case)
+    return all((d.get("state") or "") in ("accepted", "drafted", "ready", "submitted") for d in dests)
+
+
+def _check_words(args, store) -> None:
+    """The owner's words for a decision from a lane (the module doc):
+    refuse, or mark a work order's, before the verb runs."""
+    v = args.verb
+    if v == "decide" and _no_change(store, args):
+        return
+    got = _said(args.owner_said or "")
+    order = bool(got.get("work_order"))
+    if v == "approve" and order:
+        raise LetterError(ORDER_APPROVE)
+    if v == "decide" and args.answer == "no" and order:
+        raise LetterError(ORDER_DECLINE)
+    if order:
+        args.owner_said = " ".join(str(args.owner_said or "").split()) + WORK_ORDER
+        return
+    if not got.get("said"):
+        raise LetterError(NOT_SAID)
+
+
 def run(args, store) -> dict:
     v = args.verb
+    if v in ("decide", "answered", "approve"):
+        _check_words(args, store)
     if v == "status":
         return status(store, args.case)
     if v == "decide":

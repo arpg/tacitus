@@ -4953,21 +4953,30 @@ class WebFrontend(ChatFrontend):
         return main, opener["thread_key"]
 
     def web_message(self, channel: str, text: str, thread_key: str | None,
-                    nonce: str | None = None) -> tuple[dict, Callable[[], None] | None]:
+                    nonce: str | None = None, *, typed: str | None = None,
+                    tap: bool = False) -> tuple[dict, Callable[[], None] | None]:
         """Store the owner's message and build its dispatch: (the stored
         message, a call to run once the reply is sent). A `nonce` the
         browser sent before answers the same row and dispatches nothing: a
         retry after a lost answer posts once. A hand-in the composite did
         not take (the bot is restarting) is a 503, so the browser tries
-        again, never a silent "ok"."""
+        again, never a silent "ok". `tap`: a canned text a tap sent (the
+        app's mark), so none of it is his typed words; `typed`: the words
+        he typed within `text` when a caller wraps them in its own (the
+        core's owner_words reads both from `raw`)."""
         seen = self._nonce_seen(nonce)
         if seen is not None:
             return seen, None
         channel, key = self._reroute(channel, thread_key)
         ch, key = self._target(channel, key)
+        raw: dict = {"source": "web"}
+        if tap:
+            raw["tap"] = True
+        if typed is not None:
+            raw["typed"] = str(typed)
         msg = InboundMessage(channel=channel, msg_id="", text=text, user_id=self.owner_id,
                              posted_at=time.time(), thread_key=key, is_reply=bool(key),
-                             is_dm=ch["kind"] == "dm", raw={"source": "web"})
+                             is_dm=ch["kind"] == "dm", raw=raw)
         if self.inbound is not None:
             ref = self._hand_in(msg)
             if ref is None:
@@ -5640,7 +5649,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 nonce = body.get("nonce")
                 if nonce is not None and (not isinstance(nonce, str) or len(nonce) > NONCE_MAX_CHARS):
                     raise _HttpError(400, "nonce is a short string")
-                row, after = fe.web_message(segs[1], text, self._key(body.get("thread_key")), nonce)
+                # The app marks a canned text a tap sends (`tap`): the mark
+                # only takes the typed-words proof away, never gives it.
+                row, after = fe.web_message(segs[1], text, self._key(body.get("thread_key")), nonce,
+                                            tap=body.get("tap") is True)
                 self._json(200, row)
                 return after
             if n == 3 and segs[0] == "channels" and segs[2] == "files":

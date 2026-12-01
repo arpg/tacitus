@@ -20,12 +20,17 @@ of the turn) and answers "staged". After a chat turn the bot, an owner
 process, calls after_turn(): it takes the records that turn staged (its
 run id) and runs each verb as the owner only when the words it quotes are
 the owner's own words in the message that started the turn (owner_said).
-The bot keeps that message as the owner typed it (remember), before any
-line the bot adds to it, so words from a mail, a card or a web page are
-never taken for the owner's (holds() says whether it keeps one for a
-message id: item_context.owner_turn takes that as the proof that a turn
-is a chat turn the owner started). A turn with no typed message (a button, a
-scheduled run, a plugin) has no words, so its records are refused. A
+The bot keeps the words the owner typed in that message (remember),
+before any line the bot adds to it, so words from a mail, a card, a web
+page, a tap's fixed text or a pasted return block are never taken for the
+owner's (owner_words.typed_words decides which words he typed). holds()
+says whether the turn counts as one he started (item_context.owner_turn
+takes that as its proof): a message he typed, or a return block he
+pasted (his instruction, though none of its words are his); not a tap,
+and not a hand-off ask, whose file leaves the machine and so reads as a
+lane on its own (handoff_reads decides, item_context.owner_turn). A turn
+with no typed words (a button, a scheduled run, a plugin, a tap's fixed
+text) has none, so its records are refused. A
 record of another turn waits for that turn; one older than STALE_S is
 dropped. Each record applied or refused goes to the owner-private log
 (LOG_FILE), and the reply to the owner says what was saved and what was
@@ -116,34 +121,134 @@ def stage(tool: str, argv) -> dict:
 
 # ── the owner's words (the bot) ───────────────────────────────────────
 
-_WORDS: "OrderedDict[str, str]" = OrderedDict()
+_WORDS: "OrderedDict[str, dict]" = OrderedDict()
 _WORDS_LOCK = threading.Lock()
 
 
-def remember(msg_id: str, text: str) -> None:
-    """Keep the owner's message as typed, under its message id, for the
-    turn it starts (the bot, before it adds any line of its own)."""
+def remember(msg_id: str, text: str, *, started: bool | None = None, handoff: bool = False) -> None:
+    """Keep the words the owner typed in a message, under its message id,
+    for the turn it starts (the bot, before it adds any line of its own).
+    `started`: the turn counts as one he started (holds); by default when
+    he typed words. `handoff`: the message asks for a file for the Claude
+    app (item_context.owner_turn reads it by handoff_reads)."""
     if not msg_id:
         return
+    words = str(text or "")
+    rec = {"words": words, "started": bool(words.strip()) if started is None else bool(started),
+           "handoff": bool(handoff)}
     with _WORDS_LOCK:
-        _WORDS[str(msg_id)] = str(text or "")
+        _WORDS[str(msg_id)] = rec
         _WORDS.move_to_end(str(msg_id))
         while len(_WORDS) > WORDS_CAP:
             _WORDS.popitem(last=False)
 
 
-def holds(msg_id: str) -> bool:
-    """True while the bot keeps the owner's typed message for this id
-    (remember, not yet taken by recall): the turn it starts is a chat turn
-    the owner started (item_context.owner_turn)."""
+def _rec(msg_id: str) -> dict:
     with _WORDS_LOCK:
-        return bool(str(_WORDS.get(str(msg_id or "")) or "").strip())
+        got = _WORDS.get(str(msg_id or ""))
+    return got if isinstance(got, dict) else {}
+
+
+def holds(msg_id: str) -> bool:
+    """True while the bot keeps this message as one that starts a turn the
+    owner started (remember, not yet taken by recall): a message he typed
+    or a return block he pasted (item_context.owner_turn)."""
+    return bool(_rec(msg_id).get("started"))
+
+
+def handoff_ask(msg_id: str) -> bool:
+    """True while the bot keeps this message as a hand-off ask."""
+    return bool(_rec(msg_id).get("handoff"))
+
+
+def typed(msg_id: str) -> str:
+    """The words the owner typed in this message ('' for none), without
+    taking them."""
+    return str(_rec(msg_id).get("words") or "")
 
 
 def recall(msg_id: str) -> str | None:
-    """The owner's message for this id (taken once), or None."""
+    """The words the owner typed in this message (taken once), or None
+    when he typed none."""
     with _WORDS_LOCK:
-        return _WORDS.pop(str(msg_id or ""), None)
+        got = _WORDS.pop(str(msg_id or ""), None)
+    words = str((got or {}).get("words") or "") if isinstance(got, dict) else ""
+    return words if words.strip() else None
+
+
+# The messages whose typed words differ from their text (a tap's, a pasted
+# block's, a Home answer's): kept owner-private, so a later turn's check of
+# a quote against his messages in a conversation (the bot's _owner_words)
+# reads each one as he typed it. The newest TYPED_KEEP stay.
+TYPED_FILE = "owner-typed-words.jsonl"
+TYPED_KEEP = 2000
+TYPED_MAX_BYTES = 512 * 1024
+
+
+def _typed_path() -> Path:
+    return _owner_trust.private_dir() / TYPED_FILE
+
+
+def note_typed(msg_id: str, words: str) -> None:
+    """Record that the message `msg_id` holds only `words` as his typed
+    words. Owner process only; best effort."""
+    if not msg_id or not _owner():
+        return
+    line = json.dumps({"id": str(msg_id), "words": str(words or "")[:4000]}, ensure_ascii=False)
+    try:
+        d = _owner_trust.private_dir()
+        _owner_trust.check_owner_dir(d)
+        p = d / TYPED_FILE
+        try:
+            big = os.stat(p).st_size > TYPED_MAX_BYTES
+        except OSError:
+            big = False
+        if big:
+            keep = _owner_trust.read_owner_file(p).decode("utf-8", "replace").splitlines()[-TYPED_KEEP:]
+            _owner_trust.write_owner_file(p, ("\n".join(keep + [line]) + "\n").encode(), mode=0o600)
+            return
+        fd = os.open(str(p), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | getattr(os, "O_CLOEXEC", 0), 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception as e:
+        print(f"owner_staged: the typed words of {msg_id} were not kept: {str(e)[:120]}", file=sys.stderr)
+
+
+def _typed_record() -> dict:
+    try:
+        raw = _owner_trust.read_owner_file(_typed_path()).decode("utf-8", "replace")
+    except Exception:
+        return {}
+    out = {}
+    for ln in raw.splitlines():
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("id"):
+            out[str(rec["id"])] = str(rec.get("words") or "")
+    return out
+
+
+def typed_of(messages) -> list[str]:
+    """The words the owner typed in each of `messages` ((message id, text)
+    pairs from a conversation's history): what the bot recorded for a
+    message whose words differ from its text (note_typed), else what the
+    text alone shows (owner_words.his_part: none of a tap's fixed text or
+    a pasted block). Empty ones are left out."""
+    try:
+        import owner_words
+    except ModuleNotFoundError:
+        from preprocessor import owner_words
+    pairs = [(str(m or ""), str(t or "")) for m, t in messages or ()]
+    kept = _typed_record() if pairs and _owner() else {}
+    out = []
+    for mid, text in pairs:
+        words = kept[mid] if mid in kept else owner_words.his_part(text)
+        if words.strip():
+            out.append(words)
+    return out
 
 
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})

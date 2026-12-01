@@ -2201,7 +2201,9 @@ def open_conversation(fe, ref: str, job: dict, item: dict | None, row: dict | No
     goto = f"#/{quote(str(channel), safe='')}/{quote(str(key), safe='')}"
     if not send:
         return {"ok": True, "said": "Opened a conversation with the briefing.", "goto": goto}
-    _row, dispatch = fe.web_message(channel, send, key)
+    # A step's words are Tacitus's or the briefing model's, sent by his tap:
+    # none of them is his typed words (owner_words).
+    _row, dispatch = fe.web_message(channel, send, key, tap=True)
     if dispatch is not None:
         threading.Thread(target=dispatch, name="webchat-home-deeper-turn", daemon=True).start()
     return {"ok": True, "said": "Tacitus started on it in a conversation.", "goto": goto}

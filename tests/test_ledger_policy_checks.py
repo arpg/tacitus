@@ -305,8 +305,9 @@ def test_the_bot_checks_against_the_owners_messages_only_and_says_what_stayed():
                   mk("T2", "Desk ask: the tube is booked", "B-BOT", True),
                   mk("T3", "thanks", "U-OTHER", False)]
     calls, posted = [], []
+    import owner_staged
     ns = {"json": json, "SCRIPT_DIR": REPO, "FRONTEND": fe, "OWNER_SLACK_USER_ID": "U-OWNER",
-          "threading": __import__("threading"), "_chat": __import__("chat"),
+          "threading": __import__("threading"), "_chat": __import__("chat"), "_owner_staged": owner_staged,
           "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
           "_ledger_cli": lambda *a: {"entries": [{"id": "task-b1"}]}}
     _bot_block("# The claim check after a chat turn reads", "def _close_ledger_for_conversation", ns)

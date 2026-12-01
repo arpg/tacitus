@@ -572,7 +572,9 @@ def test_submit_refuses_an_unapproved_letter(ea):
 
 # ── the CLI ───────────────────────────────────────────────────────────
 
-def test_cli_prints_json_and_refuses_cleanly(ea, capsys):
+def test_cli_prints_json_and_refuses_cleanly(ea, capsys, monkeypatch):
+    # the owner's words are checked by turn_reads (tests/test_tap_and_paste_proof.py)
+    monkeypatch.setattr(lw, "_said", lambda quote: {"said": True, "work_order": False})
     st = FakeStore([a_case()])
     assert lw.main(["decide", "--case", "lc-1", "--answer", "yes", "--owner-said", "yes"], store=st) == 0
     assert json.loads(capsys.readouterr().out)["answer"] == "yes"

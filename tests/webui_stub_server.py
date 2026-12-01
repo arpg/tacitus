@@ -468,6 +468,7 @@ class Stub:
         self.modal_views: dict[str, dict] = {}  # action id -> the window its click opens
         self.modal_saves: list[dict] = []       # each window saved: its trigger and values
         self.posts: list[dict] = []
+        self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
         self.uploads: list[dict] = []  # each POST .../files: its text, thread key, nonce and (name, bytes) per file
         self.owner_actions: list[dict] = []  # each search, reaction, edit and removal
         # (channel, thread key) -> {"state", "by", "reason", "at"}
@@ -682,7 +683,7 @@ class Stub:
         def home_item_emit(self, ref):
             self.stub.emit_item(ref)
 
-        def web_message(self, channel, text, thread_key, nonce=None):
+        def web_message(self, channel, text, thread_key, nonce=None, **marks):
             m = self.stub.post(channel, text, thread_key)
             return {"channel": m["channel"], "id": m["id"], "thread_key": m["thread_key"]}, None
 
@@ -1487,6 +1488,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(503, {"error": "restarting"})
                 if not str(data.get("text") or "").strip():
                     return self._json(400, {"error": "empty message"})
+                s.post_taps.append(data.get("tap") is True)  # the app's mark on a canned send
                 return self._json(200, s.post(parts[1], data["text"], data.get("thread_key"),
                                               nonce=data.get("nonce")))
             if parts[2] == "files":

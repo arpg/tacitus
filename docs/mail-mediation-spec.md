@@ -108,6 +108,10 @@ ea-bot has no route to any of these.
   Summary (docs/remote-llm.md, "Chat reads"). The mail reads' own filter asks the same rule
   in the mediator, by the run id the request carries: a run id names a turn only while the
   registry holds it as his typed turn, so a resident process cannot claim one.
+  `said --quote "<words>"`: whether the words are among those the owner typed in the message
+  that started the asking run (the registry keeps them: none for a tap's fixed text, only
+  those around a pasted return block), by the ledger claims' test, and whether that message
+  carried a pasted return block. `letters_work.py` asks it before a decision on his words.
 
 **GATED (owner-only, button; NEVER mediated):**
 - `graph_actions`: `send-draft`, `send-gmail-draft`, `schedule-send`, `request-confirm`
