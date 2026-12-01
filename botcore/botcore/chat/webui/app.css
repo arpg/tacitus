@@ -1072,7 +1072,9 @@ details.h-card[open] > summary::before { transform: rotate(90deg); }
 .h-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 10px 14px;
   border: 1px solid var(--u-overdue); border-left-width: 6px; border-radius: var(--r-m); background: var(--panel); font-weight: 600; }
 .h-mode { border-left: 6px solid var(--accent); font-weight: 600; }
-.h-unchecked { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
+.h-unchecked, .h-stale { margin: 0; padding: 0 4px; color: var(--muted); font-size: 13px; }
+/* After work: the way to the whole list and back, and when the fold's items come back. */
+.h-shape { margin: -4px 0 0; } .h-shape .btn { min-height: 44px; } .h-fold-line { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .h-clear { border-left: 6px solid var(--ok); }
 .h-big { font-size: 18px; font-weight: 700; }
 .h-next .btn { margin-top: 12px; min-height: 44px; }
@@ -1118,7 +1120,7 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-by.by-tacitus { background: var(--accent-soft); }
 .h-done .btn { margin-top: 6px; }
 .h-cal li { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 8px; padding: 8px 0; }
-.h-cal-none { color: var(--muted); }
+.h-cal-none, .h-cal li.past { color: var(--muted); } /* an event that has ended reads as past */
 .h-report .text { font-size: 14px; }
 .h-report .btn { margin-top: 12px; }
 @media (hover: hover) {

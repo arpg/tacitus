@@ -95,8 +95,10 @@ sends it as a `light` event, as the bot's tick does.
 
 `home` (Home as the bot builds it; None, the default, leaves /api/me's
 `home` false and answers /api/home with 404, as a bot without Home does)
-serves Home: GET /api/home records each ask's time zone and check-in in
-`home_gets`, POST /api/home/vote records the vote in `votes`, and the
+serves Home: GET /api/home records each ask's time zone, check-in and
+`full` (the evening a device asked to see whole) in `home_gets`, and with
+`home_full` set (a function of that key) answers such an ask with it;
+POST /api/home/vote records the vote in `votes`, and the
 Settings page `home` reads `home_settings` and records each change in
 `home_posts`. `set_home` changes Home and sends a `home` event, as the
 bot's tick does.
@@ -370,8 +372,10 @@ class Stub:
         self.home_presses: list[tuple] = []
         self.home_gets: list[dict] = []
         self.votes: list[dict] = []
-        self.home_settings = {"tone": "breezy", "briefing": "home", **({"answers": "home"} if one_list else {})}
+        self.home_settings = {"tone": "breezy", "briefing": "home", **({"answers": "home"} if one_list else {}),
+                              "evening": "short"}
         self.home_posts: list[dict] = []
+        self.home_full = None
         self.items: dict[str, dict] = {}
         self.item_gets: list[str] = []
         self.item_delay = 0.0
@@ -1374,7 +1378,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "home"] and "home" in s.settings:
             return self._json(200, s.home_settings)
         if parts == ["home"] and s.home is not None:
-            s.home_gets.append({"tz": q.get("tz", [""])[0], "checkin": q.get("checkin", [""])[0] == "1"})
+            s.home_gets.append({"tz": q.get("tz", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
+                                **({"full": q["full"][0]} if q.get("full") else {})})
+            if s.home_full is not None and q.get("full"):  # the whole list this evening, as the bot builds it
+                return self._json(200, s.home_full(q["full"][0]))
             return self._json(200, s.home)
         if parts == ["home", "item"] and s.real is not None:
             ref = q.get("ref", [""])[0]
@@ -1533,7 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
             ok = {"tone": ("breezy", "dry", "facts"), "briefing": ("home", "post"),
-                  "answers": ("home", "requests")}
+                  "answers": ("home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
             s.home_settings.update(body)

@@ -802,7 +802,7 @@ class RouteHome:
     def __init__(self):
         self.calls = []
 
-    def payload(self, tz="", checkin=False):
+    def payload(self, tz="", checkin=False, full=""):
         return {}
 
     def tick(self):

@@ -5799,7 +5799,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _home(self, method: str, rest: list[str], query: dict) -> Callable[[], None] | None:
         """`/api/home`: Home as the app draws it (docs/webchat.md, Home), for
         the device's time zone (`tz`, an IANA name; another is ignored);
-        `checkin=1` says the owner opened it. Read like Action requests, by
+        `checkin=1` says the owner opened it; `full` names the evening this
+        device asked to see whole (Home, After work). Read like Action requests, by
         any device that reads. `POST /api/home/vote` is the owner's thumbs on
         the greeting, a chat action like a reaction.
 
@@ -5816,7 +5817,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET" and not rest:
             tz = (query.get("tz") or [""])[0][:64]
             checkin = (query.get("checkin") or [""])[0] == "1"
-            self._json(200, home.payload(tz, checkin))
+            self._json(200, home.payload(tz, checkin, (query.get("full") or [""])[0][:20]))
             return None
         if method == "GET" and rest == ["item"]:
             ref = (query.get("ref") or [""])[0]

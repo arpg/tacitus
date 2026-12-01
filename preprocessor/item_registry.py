@@ -919,8 +919,10 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
 # `shown` records (home_screen.Home._record_shown), on change and never on
 # every tick. shown_changes() says what changed since the last look:
 #   new    an item appears on Home
-#   moved  it changes section: left (Left for you), held (Open, not now),
-#          done (So far today)
+#   moved  it changes section: left (Left for you), held (Open, not now,
+#          and what travel holds), done (So far today); after work
+#          (home_screen.evening) evening (the short list) and morning
+#          (what waits for the morning in the fold)
 #   rank   its rank moved RANK_STEP or more from the rank last recorded
 #   day    the first look of a new day finds it still listed: one showing
 #          a day, as a briefing post is one, so the outcomes join gives a
@@ -931,7 +933,8 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
 # shows (about five lines). Two looks: a choice on Home hides its item for
 # its 30-second undo, and an Undo brings it back before a second look, so
 # an undone choice records nothing. A key on two lines is recorded at its
-# first (left before held before done). A look whose ledger read failed
+# first (left before held before done). Each record names the look's mode
+# (normal, travel, vacation) and shape (day, evening). A look whose ledger read failed
 # records nothing. At most SHOWN_DAY_MAX records a day (the expected day is
 # about 100 to 300: see docs/ARCHITECTURE.md, The work record).
 
@@ -943,14 +946,18 @@ SHOWN_DAY_MAX = 1500
 
 def home_lines(listed: dict) -> list[tuple[str, int, dict]]:
     """(section, rank, line) of every line Home shows: Left for you as the
-    app draws it (`shown`, after travel; else `left`), Open, not now
-    (what travel holds, then what the owner holds), So far today."""
+    app draws it (`shown`, after travel; else `left`), or after work the
+    short list (`evening`) and what waits for the morning (`morning`);
+    Open, not now (what travel holds, then what the owner holds), So far
+    today."""
     left = listed.get("shown")
     if left is None:
         left = listed.get("left") or []
     held = list(listed.get("away") or []) + list(listed.get("held") or [])
+    after = listed.get("shape") == "evening"
     out = []
-    for section, lines in (("left", left), ("held", held), ("done", listed.get("done") or [])):
+    for section, lines in (("evening" if after else "left", left), ("morning", listed.get("morning") or []),
+                           ("held", held), ("done", listed.get("done") or [])):
         for rank, x in enumerate((x for x in lines if isinstance(x, dict)), 1):
             out.append((section, rank, x))
     return out
@@ -1002,6 +1009,7 @@ def shown_changes(src, state: dict, *, now: float | None = None,
         if key and key not in current:
             current[key] = (section, rank, x)
     new_day = bool(state.get("day")) and state.get("day") != day
+    look = {k: str(listed[k]) for k in ("mode", "shape") if listed.get(k)}
     out: list = []
     for key, (section, rank, x) in current.items():
         was = have.get(key)
@@ -1022,14 +1030,14 @@ def shown_changes(src, state: dict, *, now: float | None = None,
         parts = _parts(key, x, by_key.get(key), snap)
         have[key] = {"section": section, "rank": rank, "since": since, "parts": parts, "miss": 0}
         out.append((parts, section, rank, {"change": change, "since": _stamp(since),
-                                           "ref": str(x.get("id") or ""), **extra}))
+                                           "ref": str(x.get("id") or ""), **extra, **look}))
     for key in [k for k in have if k not in current]:
         rec = have[key]
         rec["miss"] = int(rec.get("miss") or 0) + 1
         if rec["miss"] >= GONE_TICKS:
             parts = rec.get("parts") or {"key": key}
             out.append((parts, str(rec.get("section") or ""), None,
-                        {"change": "gone", "since": _stamp(float(rec.get("since") or now))}))
+                        {"change": "gone", "since": _stamp(float(rec.get("since") or now)), **look}))
             del have[key]
     room = max(0, SHOWN_DAY_MAX - int(state.get("day_count") or 0))
     if len(out) > room:

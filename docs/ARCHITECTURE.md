@@ -3752,7 +3752,8 @@ Beside the prose rules the store holds typed settings: values code reads
 with `preferences.setting(key, default)`, which gives the value and its
 provenance (`default`, `owner`, `assistant`, `learned`). Only the keys in
 `preferences.SETTINGS` exist (the urgency horizons, the reply ladder,
-Home's list lengths and its minutes per kind); each names the module
+Home's list lengths, its minutes per kind, the owner's work day and the
+most minutes an item takes after work); each names the module
 constant that is its default, and a stored value replaces it. No key
 names a policy (`is_policy_key` reads the gate switches, the keep levels
 and the tiers from where they live), so a setting never reads a value

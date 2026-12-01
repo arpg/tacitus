@@ -48,7 +48,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(page.locator(".h-greet")).to_have_text(p["greeting"]["text"])
     expect(page.locator(".h-day")).to_have_text(p["day"])
     t = p["tally"]
-    assert t == {"done": 5, "left": 6}  # the draft that waits for Send is left, not also done
+    assert (t["done"], t["left"]) == (5, 6)  # the draft that waits for Send is left, not also done
     expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 6 left for you. Open the first one.")
     expect(page.locator(".h-next")).to_contain_text("You have 50 minutes before your 2:00.")
     items = page.locator(".h-main .h-items > li")
@@ -304,7 +304,8 @@ def test_settings_home_saves_the_tone_and_the_briefings_place(app):
     expect(page.locator("#home-note")).to_have_text("Saved.")
     page.click("#home-rows label:has-text('As a message')")
     wait_for(lambda: len(stub.home_posts) == 2)
-    assert stub.home_posts[1] == {"briefing": "post"} and stub.home_settings == {"tone": "facts", "briefing": "post"}
+    assert stub.home_posts[1] == {"briefing": "post"}
+    assert stub.home_settings == {"tone": "facts", "briefing": "post", "evening": "short"}
     assert not errors, errors
 
 
