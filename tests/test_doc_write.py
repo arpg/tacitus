@@ -12,6 +12,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import doc_write as dw  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 docx = pytest.importorskip("docx")
 
@@ -92,7 +94,7 @@ def test_the_cli_writes_from_a_file_and_reports_json(tmp_path):
     (tmp_path / "docs").mkdir()
     src = tmp_path / "docs" / "in.md"
     src.write_text("# Hi\n\nBody.\n")
-    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": "/usr/bin:/bin"}
+    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     r = subprocess.run([sys.executable, str(ROOT / "preprocessor" / "doc_write.py"), "docx", "--in", str(src),
                         "--out", str(tmp_path / "docs" / "out.docx")], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -158,7 +160,7 @@ def test_the_cli_takes_a_comments_file_and_refuses_a_bad_one(tmp_path):
     (tmp_path / "docs").mkdir()
     src = tmp_path / "docs" / "in.md"
     src.write_text("# Hi\n\nA body sentence.\n")
-    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": "/usr/bin:/bin"}
+    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "user-profile.json").write_text(json.dumps({"name": "Jane Doe"}))
     cj = tmp_path / "docs" / "c.json"

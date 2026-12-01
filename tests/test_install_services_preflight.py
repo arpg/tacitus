@@ -22,6 +22,8 @@ import sys
 from pathlib import Path
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "deploy" / "macos" / "install-services.sh"
@@ -69,7 +71,8 @@ def _host(tmp_path: Path, *, git: bool, python_ok: bool, sudo_stderr: str = ""):
     _exe(bindir / "launchctl", f'#!/bin/bash\necho "$*" >> "{calls}"\nexit 0\n')
     _exe(bindir / "sudo", '#!/bin/bash\n'
          f'[ -n "{sudo_stderr}" ] && echo "{sudo_stderr}" >&2\nexit 1\n')
-    env = {"PATH": f"{bindir}:/usr/bin:/bin:/usr/sbin:/sbin", "SUDO_USER": "owner", "HOME": str(owner)}
+    env = {"PATH": host_tools.stub_path(bindir, base="/usr/bin:/bin:/usr/sbin:/sbin"), "SUDO_USER": "owner",
+           "HOME": str(owner)}
     return repo, calls, env
 
 

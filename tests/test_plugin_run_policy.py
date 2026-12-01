@@ -23,6 +23,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
@@ -104,7 +106,7 @@ def _run_model_block(tmp_path, *, timeout_sh: str, sudo_sh: str, seconds: int = 
         CHANNEL_KEY=ea
         """)
     script = prelude + _model_run_block() + '\nprintf "OUT<%s>" "$CLAUDE_OUTPUT"\n'
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "POSTS": str(posts),
+    env = {"PATH": host_tools.stub_path(bin_dir, base="/usr/bin:/bin"), "POSTS": str(posts),
            "SUDO_ARGS": str(tmp_path / "sudo-args.txt")}
     r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=60)
     return r, (posts.read_text() if posts.exists() else "")
@@ -194,7 +196,7 @@ def _allowed(tmp_path, manifest: dict) -> list[str]:
     src = _src()
     start = src.index("\nALLOWED_TOOLS=$(")
     end = src.index('"$LEDGER_SCOPE")\n', start) + len('"$LEDGER_SCOPE")\n')
-    env = {"PATH": "/usr/bin:/bin", "MANIFEST_JSON": json.dumps(manifest),
+    env = {"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "MANIFEST_JSON": json.dumps(manifest),
            "LEDGER_SCOPE": R.ledger_scope(manifest)}
     script = ("set -euo pipefail\n"
               f"PYTHON3={json.dumps(sys.executable)}\nEA_BOT_SCRIPT_DIR=/srv/tree\n"

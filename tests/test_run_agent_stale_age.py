@@ -18,6 +18,8 @@ import sys
 from pathlib import Path
 
 import pytest
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -59,7 +61,7 @@ def test_the_warning_carries_the_age(kind, fake, tmp_path):
         (bin_dir / name).chmod(0o755)
     briefing = tmp_path / "briefing-latest.json"
     briefing.write_text("{}")
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin",
+    env = {"PATH": host_tools.stub_path(bin_dir, base="/usr/bin:/bin"),
            "FAKE_NOW": str(NOW), "FAKE_MTIME": str(NOW - 90 * 60),
            "BRIEFING_FILE": str(briefing)}
     r = subprocess.run(

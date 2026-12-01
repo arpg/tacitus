@@ -15,6 +15,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 REPO = Path(__file__).resolve().parent.parent
 INSTALL = REPO / "install.sh"
@@ -79,7 +82,7 @@ def copy_with_stubs(tmp_path):
           f'echo "$@" >> {log}\n[ "$1" = --version ] && echo "9.9.9 (Claude Code)"\nexit 0\n')
     _stub(stubs, "python3", '[ "$1" = --version ] && echo "Python 3.12.0"\nexit 0\n')
     _stub(stubs, "sudo", "exit 0\n")
-    return copy, f"{stubs}:/usr/bin:/bin", log
+    return copy, host_tools.stub_path(stubs, base="/usr/bin:/bin"), log
 
 
 def test_bash_syntax():
@@ -220,10 +223,11 @@ def test_an_interpreter_newer_than_the_wheels_is_passed_over(tmp_path):
     when nothing in range exists."""
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    for tool in ("git", "curl", "sudo", "id", "dirname", "uname", "sed", "mktemp", "ln", "mkdir"):
-        real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
+    for tool in ("git", "curl", "id", "dirname", "uname", "sed", "mktemp", "ln", "mkdir"):
+        real = host_tools.host_tool(tool)
         if real:
             os.symlink(real, bin_ / tool)
+    _stub(bin_, "sudo", "exit 0\n")   # the host's sudo is never run: a stub that says yes
     _stub(bin_, "python3", 'case "$1" in --version) echo "Python 3.15.0";; *) exit 0;; esac')
     _stub(bin_, "python3.12", 'case "$1" in --version) echo "Python 3.12.9";; *) exit 0;; esac')
     r = _run(["--check"], path=str(bin_))

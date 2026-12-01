@@ -13,6 +13,8 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import doc_write as dw  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 try:
     import openpyxl
@@ -155,7 +157,7 @@ def test_the_cli_fills_a_template_and_reports_json(tmp_path):
     (tmp_path / "state").mkdir()
     src = tmp_path / "state" / "rows.csv"
     src.write_text('pi@example.edu,Gus New,GRA,"13000006 50%, 13000007 50%",\n')
-    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": "/usr/bin:/bin"}
+    env = {"EA_DIR": str(tmp_path), "HOME": str(Path.home()), "PATH": host_tools.stub_path(base="/usr/bin:/bin")}
     cmd = [sys.executable, str(ROOT / "preprocessor" / "doc_write.py"), "xlsx", "--template", str(tpl),
            "--in", str(src), "--out", str(tmp_path / "docs" / "out.xlsx")]
     r = subprocess.run(cmd + ["--start-row", "2", "--replace", "--set", "E2=split"],

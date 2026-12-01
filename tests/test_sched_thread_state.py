@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import sched_thread_state as st  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
 TZ = ZoneInfo("America/Denver")
 TODAY = date(2026, 10, 22)
@@ -142,6 +144,7 @@ def test_the_cli_reads_a_thread_file(tmp_path):
                         "--thread-file", str(f), "--user", ME, "--tz", "America/Denver"],
                        capture_output=True, text=True,
                        # an EA tree of its own: without one the CLI reads the live ~/.ea
-                       env={"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "EA_DIR": str(tmp_path / "ea")})
+                       env={"PATH": host_tools.stub_path(base="/usr/bin:/bin"), "HOME": str(Path.home()),
+                            "EA_DIR": str(tmp_path / "ea")})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["state"] == "accepted"
