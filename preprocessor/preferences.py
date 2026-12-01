@@ -528,6 +528,7 @@ KIND_SAYS = {
     "count": "a number of items, 1 to 500",
     "minutes": "minutes, 1 to 600",
     "km": "a distance in kilometres, 1 to 200",
+    "hours": "whole hours, 1 to 72",
     "minutes_ahead": "minutes ahead, 0 to 240: \"30\", or 0 for none",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
     "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
@@ -572,6 +573,9 @@ SETTINGS: dict[str, Spec] = {
     "home.sky.city_km": Spec("km", "sky", "CITY_KM", "",
                              "how near a city of a million people a place is a city (more for a bigger one)"),
     "home.sky.coast_km": Spec("km", "sky", "COAST_KM", "", "how near the sea a place is a coast"),
+    "home.sky.follow_hours": Spec("hours", "sky", "FOLLOW_HOURS", "",
+                                  "how often a phone that may sends where it is (at once when its time zone changes)"),
+    "home.sky.trip_km": Spec("km", "sky", "TRIP_KM", "", "how far from home a place is a trip"),
     # Home (home_screen.py): how long its lists are, and the rough minutes
     # an item of each kind takes.
     "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Left for you shows"),
@@ -771,6 +775,8 @@ def check_value(key: str, value):
         return _whole(value, 1, 600, "minutes")
     if kind == "km":
         return _whole(value, 1, 200, "kilometres")
+    if kind == "hours":
+        return _whole(value, 1, 72, "hours")
     if kind == "minutes_ahead":
         return _whole(value, 0, 240, "minutes ahead")
     if kind == "clock_or_none":

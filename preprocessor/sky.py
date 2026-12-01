@@ -139,6 +139,14 @@ LOOK_S = 2 * 3600           # the bot asks only while a device looked at Home th
 TIMEOUT_S = 6
 MAX_BYTES = 512 * 1024
 TRIP_DAYS = 14              # home.sky.trip_days: how long a trip's place holds
+# Follow where I am: a device that may report sends its place at most every FOLLOW_HOURS
+# (home.sky.follow_hours), and at once when its time zone changed; a place farther than
+# TRIP_KM (home.sky.trip_km) from home is a trip. SEEN_S: how often a device's time zone,
+# unchanged, is written again (its newest sighting); DEVICES_MAX: the devices kept.
+FOLLOW_HOURS = 6
+TRIP_KM = 80
+SEEN_S = 3600
+DEVICES_MAX = 8
 NAME_MAX = 40
 LABEL_MAX = 18
 # Beaufort force 6 ("strong breeze") and up: the line says it is windy.
@@ -208,9 +216,12 @@ def _tab_dirs() -> list[Path]:
 
 @functools.lru_cache(maxsize=1)
 def zones() -> dict[str, tuple[float, float, str]]:
-    """{zone: (lat, lon, country)}: each zone's principal place, from
-    tzdata's zone1970.tab and zone.tab (zone.tab's one country per zone
-    wins). Empty when the system has neither."""
+    """{zone: (lat, lon, country)}: each zone's principal place, from the
+    table shipped with Tacitus (PLACES_FILE, tzdata's zone1970.tab and
+    zone.tab), else from this machine's tzdata. Empty when neither has it."""
+    shipped = (_places() or {}).get("zones")
+    if shipped:
+        return shipped
     out: dict[str, tuple[float, float, str]] = {}
     for base in _tab_dirs():
         for name in ("zone1970.tab", "zone.tab"):
@@ -555,6 +566,8 @@ def settings(raw: dict | None, home_zone: str = "") -> dict:
            "wind": raw.get("wind") if raw.get("wind") in WINDS else units["wind"],
            "scenery": raw.get("scenery") if raw.get("scenery") in choices() else "match",
            "still": raw.get("still") is True,
+           "follow": raw.get("follow") is not False,
+           "devices": _devices(raw.get("devices")),
            "place": None, "trip": None}
     for key in ("place", "trip"):
         p = raw.get(key)
@@ -565,6 +578,28 @@ def settings(raw: dict | None, home_zone: str = "") -> dict:
                 continue
             out[key] = {"name": _plain_name(p.get("name")), "lat": lat, "lon": lon, "tz": _zone(p.get("tz")),
                         **({"at": _num(p.get("at")) or 0} if key == "trip" else {})}
+    return out
+
+
+_DEV_RE = re.compile(r"[A-Za-z0-9_-]{8,40}")
+
+
+def _devices(raw: Any) -> dict:
+    """The devices' reports kept in sky.json, checked: {key: {"tz",
+    "seen" (when that zone was last seen), "pos" ([lat, lon] to 0.1 degree,
+    or absent), "pos_at", "pos_tz"}}."""
+    out = {}
+    for key, d in (raw.items() if isinstance(raw, dict) else ()):
+        if not isinstance(key, str) or not _DEV_RE.fullmatch(key) or not isinstance(d, dict):
+            continue
+        rec = {"tz": _zone(d.get("tz")), "seen": _num(d.get("seen")) or 0}
+        pos = d.get("pos")
+        if isinstance(pos, list) and len(pos) == 2:
+            try:
+                rec.update(pos=list(rounded(*_lat_lon(*pos))), pos_at=_num(d.get("pos_at")) or 0, pos_tz=_zone(d.get("pos_tz")))
+            except ValueError:
+                pass
+        out[key] = rec
     return out
 
 
@@ -614,17 +649,20 @@ def save(body: Any) -> dict:
             changes[k] = v
         elif k == "still" and isinstance(v, bool):
             changes[k] = v
+        elif k == "follow" and isinstance(v, bool):
+            changes[k] = v
         elif k == "place" and v is None:
             changes[k] = None
         elif k == "place" and isinstance(v, dict):
             lat, lon = _lat_lon(v.get("lat"), v.get("lon"))
             changes[k] = {"name": _plain_name(v.get("name")), "lat": lat, "lon": lon,
                           "tz": _zone(v.get("tz")) or _home_zone()}
-        elif k in ("sky", "temp", "wind", "scenery", "still"):
+        elif k in ("sky", "temp", "wind", "scenery", "still", "follow"):
             raise ValueError({"sky": "The sky is Off, Sun and moon, or Weather too.",
                               "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h.",
                               "scenery": "Choose Match my place or one of the sceneries listed.",
-                              "still": "Still scenery is on or off."}[k])
+                              "still": "Still scenery is on or off.",
+                              "follow": "Follow where I am is on or off."}[k])
         else:
             raise ValueError(f"The sky has no setting named {str(k)[:40]!r}.")
 
@@ -634,6 +672,9 @@ def save(body: Any) -> dict:
                 data.pop(k, None)
             else:
                 data[k] = v
+        if changes.get("follow") is False:  # off: nothing reported is kept, and no trip's place
+            data.pop("devices", None)
+            data.pop("trip", None)
     return _save(change)
 
 
@@ -647,6 +688,103 @@ def set_trip(lat: Any, lon: Any, tz: Any = "", *, now: float) -> dict:
         data["trip"] = {"lat": a, "lon": b, "tz": zone, "at": now}
     _save(change)
     return {"ok": True, "said": "Tacitus uses this place until you are back."}
+
+
+# ── Follow where I am: the devices' reports ─────────────────────────
+
+def _note(dev: str, now: float, change: Callable[[dict], None]) -> None:
+    """Edit one device's record in sky.json, keeping the DEVICES_MAX newest."""
+    def edit(data: dict) -> None:
+        devs = data.get("devices") if isinstance(data.get("devices"), dict) else {}
+        rec = devs.get(dev) if isinstance(devs.get(dev), dict) else {}
+        change(rec)
+        devs[dev] = rec
+        keep = sorted(devs, key=lambda k: max(_num((devs[k] or {}).get("seen")) or 0,
+                                              _num((devs[k] or {}).get("pos_at")) or 0), reverse=True)
+        data["devices"] = {k: devs[k] for k in keep[:DEVICES_MAX]}
+    _save(edit)
+
+
+def note_zone(st: dict, dev: str, tz: str, now: float) -> bool:
+    """A Home read from a device whose place may be followed: its time
+    zone, kept when it changed or was last kept SEEN_S ago (its newest
+    sighting). True when the zone changed (the place may have)."""
+    zone = _zone(tz)
+    if not st.get("follow", True) or not _DEV_RE.fullmatch(dev or "") or not zone:
+        return False
+    rec = (st.get("devices") or {}).get(dev) or {}
+    if rec.get("tz") == zone and now - (rec.get("seen") or 0) < SEEN_S:
+        return False
+
+    def change(r: dict) -> None:
+        r.update(tz=zone, seen=now)
+    _note(dev, now, change)
+    return rec.get("tz") != zone
+
+
+def note_place(dev: str, lat: Any, lon: Any, tz: Any, *, now: float) -> dict:
+    """POST /api/home/here from Home on its own (Follow where I am): the
+    device's place, which it rounded to 0.1 degree, rounded so again here,
+    with its time zone. ValueError in plain words."""
+    if not load()["follow"]:
+        raise ValueError("Follow where I am is off.")
+    if not _DEV_RE.fullmatch(dev or ""):
+        raise ValueError("This device has no name Tacitus keeps.")
+    a, b = rounded(*_lat_lon(lat, lon))
+    zone = _zone(tz) or nearest(a, b)[0] or _home_zone()
+
+    def change(r: dict) -> None:
+        r.update(pos=[a, b], pos_at=now, pos_tz=zone, tz=zone, seen=now)
+    _note(dev, now, change)
+    return {"ok": True}
+
+
+def device_state() -> dict:
+    """The settings with the devices' reports and the follow settings in
+    force, for a read of Home (an owner process)."""
+    st = load()
+    st["follow_hours"] = _setting("home.sky.follow_hours", FOLLOW_HOURS)
+    st["trip_km"] = _setting("home.sky.trip_km", TRIP_KM)
+    return st
+
+
+def wants_place(st: dict, dev: str, tz: str, now: float) -> bool:
+    """Whether Home asks this device for its place now: following is on,
+    and its last place is FOLLOW_HOURS old, or its time zone changed since."""
+    if not st.get("follow", True) or not _DEV_RE.fullmatch(dev or ""):
+        return False
+    rec = (st.get("devices") or {}).get(dev) or {}
+    hours = st.get("follow_hours", FOLLOW_HOURS)
+    return not rec.get("pos") or now - (rec.get("pos_at") or 0) >= hours * 3600 or \
+        bool(_zone(tz) and _zone(tz) != rec.get("pos_tz"))
+
+
+def followed(st: dict, now: float) -> dict | None:
+    """Where the devices say he is: the newest place younger than
+    FOLLOW_HOURS ({"lat", "lon", "tz", "at", "rough": False}); else the
+    newest time zone seen ({"tz", "at", "rough": True}); None with nothing
+    reported or following off. A zone alone never outweighs a place."""
+    if not st.get("follow", True):
+        return None
+    devs = list((st.get("devices") or {}).values())
+    hours = st.get("follow_hours", FOLLOW_HOURS) * 3600
+    placed = [d for d in devs if d.get("pos") and 0 <= now - (d.get("pos_at") or 0) <= hours]
+    if placed:
+        d = max(placed, key=lambda d: d["pos_at"])
+        return {"lat": d["pos"][0], "lon": d["pos"][1], "tz": d.get("pos_tz") or "", "at": d["pos_at"], "rough": False}
+    seen = [d for d in devs if d.get("tz")]
+    if seen:
+        d = max(seen, key=lambda d: d.get("seen") or 0)
+        return {"tz": d["tz"], "at": d.get("seen") or 0, "rough": True}
+    return None
+
+
+def _home_point(st: dict, home: str) -> tuple[float, float] | None:
+    place = st.get("place")
+    if place:
+        return place["lat"], place["lon"]
+    z = zones().get(home)
+    return (z[0], z[1]) if z else None
 
 
 def _home_screen():
@@ -750,24 +888,49 @@ def calendar_place(src) -> dict | None:
 
 def where(src, md: dict | None, st: dict) -> dict | None:
     """Where the scene is for: {"lat", "lon", "tz", "label", "exact" (a
-    place he or his calendar gave), "ask" (offer "Where am I?")}, or None
-    when no place can be named."""
+    place he, his phone or his calendar gave), "ask" (offer "Where am
+    I?"), "rough" (from a time zone alone)}, or None when no place can be
+    named. In this order: the place "Where am I?" set on this trip (away,
+    in the zone he is in, younger than the trip days), until a place his
+    phone sends after it says he is home; the phone's place (followed())
+    when it is farther than TRIP_KM from home; home, when it is nearer;
+    away, today's trip block on the calendar or the zone's city; a time
+    zone alone that is not home's, roughly at its city; else home."""
     home = src.zone.key
     kind = (md or {}).get("kind") or "normal"
-    if kind != "normal":
-        here = away_zone(src, home)
-        trip = st.get("trip")
-        days = st.get("trip_days", TRIP_DAYS)
-        if trip and trip.get("tz") == (here or home) and 0 <= src.now - (trip.get("at") or 0) <= days * 86400:
-            zone, far = nearest(trip["lat"], trip["lon"])
-            name = f"near {city(zone)}" if zone and far <= NEAR_KM else "Here"
-            return {"lat": trip["lat"], "lon": trip["lon"], "tz": trip["tz"], "label": _label(name),
+    here = away_zone(src, home)
+    trip = st.get("trip")
+    days = st.get("trip_days", TRIP_DAYS)
+    manual = trip if (kind != "normal" and trip and trip.get("tz") == (here or home)
+                      and 0 <= src.now - (trip.get("at") or 0) <= days * 86400) else None
+    fol = followed(st, src.now)
+    at_home = False
+    if fol and not fol["rough"]:
+        point = _home_point(st, home)
+        if point is not None and _km(fol["lat"], fol["lon"], *point) <= st.get("trip_km", TRIP_KM):
+            at_home = True
+            if manual and fol["at"] >= (manual.get("at") or 0):
+                manual = None  # home again: the place "Where am I?" set is done
+        elif not manual:
+            zone, km = nearest(fol["lat"], fol["lon"])
+            return {"lat": fol["lat"], "lon": fol["lon"], "tz": fol["tz"] or zone or home,
+                    "label": _label(f"near {city(zone)}" if zone and km <= NEAR_KM else "Here"),
                     "exact": True, "ask": False}
+    if manual:
+        zone, far = nearest(manual["lat"], manual["lon"])
+        name = f"near {city(zone)}" if zone and far <= NEAR_KM else "Here"
+        return {"lat": manual["lat"], "lon": manual["lon"], "tz": manual["tz"], "label": _label(name),
+                "exact": True, "ask": False}
+    if kind != "normal" and not at_home:
         cal = calendar_place(src)
         if cal:
             return cal
         if here or kind == "travel":
             return _zone_place(here or home, ask=True)
+    if fol and fol["rough"] and fol["tz"] != home and not at_home:
+        got = _zone_place(fol["tz"], ask=False)
+        if got:
+            return {**got, "rough": True}
     place = st.get("place")
     if place:
         return {"lat": place["lat"], "lon": place["lon"], "tz": here_zone(src, home),
@@ -821,7 +984,9 @@ def _places() -> dict | None:
         raw = blocks[0]
         count = int.from_bytes(raw[:2], "little")
         cities = [(lat / 100, lon / 100, pop) for lat, lon, pop in struct.iter_unpack("<hhH", raw[2:2 + 6 * count])]
-        return {"cities": cities, "land": blocks[1], "dry": blocks[2]}
+        zone_rows = [r.split("\t") for r in blocks[3].decode("utf-8").splitlines()] if len(blocks) > 3 else []
+        return {"cities": cities, "land": blocks[1], "dry": blocks[2],
+                "zones": {z: (float(a), float(b), cc) for z, a, b, cc in zone_rows}}
     except (OSError, ValueError, IndexError, zlib.error, struct.error) as e:
         log.warning("sky: the places table was not read: %s", e)
         return None
@@ -1072,6 +1237,8 @@ def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
             return {}
         st = load()
         st["trip_days"] = _setting("home.sky.trip_days", TRIP_DAYS)
+        st["follow_hours"] = _setting("home.sky.follow_hours", FOLLOW_HOURS)
+        st["trip_km"] = _setting("home.sky.trip_km", TRIP_KM)
         if st["sky"] == "off":
             return st
         st["weather"] = _read_json(CACHE_FILE) if st["sky"] == "weather" else {}
@@ -1084,6 +1251,20 @@ def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
     except Exception as e:
         log.warning("sky: not read: %s", e)
         return {}
+
+
+def following(st: dict, now: float, home: str) -> str:
+    """The Settings line for Follow where I am: where the reports place him."""
+    fol = followed({**st, "follow_hours": _setting("home.sky.follow_hours", FOLLOW_HOURS)}, now)
+    if not fol:
+        return ""
+    if fol["rough"]:
+        return f"Roughly placed from your phone's time zone: near {city(fol['tz'])}." if fol["tz"] != home else ""
+    point = _home_point(st, home)
+    if point is not None and _km(fol["lat"], fol["lon"], *point) <= _setting("home.sky.trip_km", TRIP_KM):
+        return "Following where you are: at home."
+    zone, km = nearest(fol["lat"], fol["lon"])
+    return f"Following where you are: near {city(zone)}." if zone and km <= NEAR_KM else "Following where you are: away."
 
 
 def page(st: dict) -> dict:
@@ -1099,6 +1280,7 @@ def page(st: dict) -> dict:
     matched = f"Matched to your place: {got['name']}." if got else ""
     return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"], "scenery": st["scenery"], "still": st["still"],
             "matched": matched, "sceneries": [{"id": k, "name": v["name"]} for k, v in sceneries().items()],
+            "follow": st["follow"], "following": following(st, time.time(), home),
             "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
 
 

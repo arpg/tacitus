@@ -718,6 +718,7 @@ def test_the_settings_page_checks_and_saves_sky_json(private):
     assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "place": None,
                           "matched": "Matched to your place: City.",  # the home zone's city, until he saves a place
                           "sceneries": [{"id": k, "name": v["name"]} for k, v in K.sceneries().items()],
+                          "follow": True, "following": "",
                           "note": "Until you save your place, the sky is the one near Denver, with no weather."}
     out = page.save({"sky": "weather", "temp": "C"})
     assert out["sky"] == "weather" and out["temp"] == "C" and out["saved"] and fe.home.changes == 1

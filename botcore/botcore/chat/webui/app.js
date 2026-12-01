@@ -1311,9 +1311,10 @@ const FULL_KEY = 'tacitus-home-full';
 const fullKey = (set) => { try { if (set !== undefined) localStorage.setItem(FULL_KEY, set); return localStorage.getItem(FULL_KEY) || ''; } catch { return ''; } };
 async function loadHome(checkin = false) {
   if (!homeOn()) return;
-  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}${checkin ? '&checkin=1' : ''}${fullKey() ? `&full=${enc(fullKey())}` : ''}`); S.homeGot = Date.now(); } catch { return; }
+  try { S.home = await call('GET', `/home?tz=${enc(homeZone())}&dev=${enc(devKey())}${checkin ? '&checkin=1' : ''}${fullKey() ? `&full=${enc(fullKey())}` : ''}`); S.homeGot = Date.now(); } catch { return; }
   if (checkin) S.homeAt = Date.now();
   S.homeStale = false;
+  if ((S.home.sky || {}).want) followHere();
   if (S.homeView && !S.search && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if ((c.deeper || {}).state === 'working' || (o && c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail))) loadItem(S.homeOpen); // turned (written, now its Send card)
@@ -1416,6 +1417,17 @@ function skyScene(head, s) {
     onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
     s.at ? `at ${s.at}` : s.label), h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line))));
   if (skySeen) { skySeen.disconnect(); skySeen.observe(head); }
+}
+// Follow where I am (docs/webchat.md, The sky): this browser's own key, so Tacitus keeps each device's time zone apart; when
+// Home asks (`want`) and this browser already may tell where it is, its place goes, rounded here to 0.1 degree. The
+// browser's own location prompt opens only from the owner's tap in Settings.
+const DEVICE_KEY = 'tacitus-device', devKey = () => { try { let k = localStorage.getItem(DEVICE_KEY); if (!k) localStorage.setItem(DEVICE_KEY, k = crypto.randomUUID().replace(/-/g, '').slice(0, 16)); return k; } catch { return ''; } };
+const geoState = () => (navigator.permissions ? navigator.permissions.query({ name: 'geolocation' }).then((p) => p.state, () => '') : Promise.resolve(''));
+const sendPlace = (c) => call('POST', '/home/here', { lat: +c.latitude.toFixed(1), lon: +c.longitude.toFixed(1), tz: homeZone(), dev: devKey(), auto: true });
+async function followHere() {
+  if (S.followAt > Date.now() - 1800e3 || !navigator.geolocation || (await geoState()) !== 'granted') return;
+  S.followAt = Date.now();
+  navigator.geolocation.getCurrentPosition((p) => sendPlace(p.coords).then(() => loadHome(), () => {}), () => {}, { timeout: 15000, maximumAge: 600000 });
 }
 // This device's location, read only on a tap, and sent to the owner's own Tacitus alone.
 const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => then(p.coords),
@@ -4113,6 +4125,7 @@ function settingsMenu() {
   $('home-rows').addEventListener('change', saveHomeSettings);
   $('sky-rows').addEventListener('change', ({ target: t }) => { if (t.type === 'checkbox' || t.checked) saveSky({ [t.name]: t.type === 'checkbox' ? t.checked : t.value }); });
   $('sky-save').addEventListener('click', skyPlace);
+  $('sky-allow').addEventListener('click', () => located((c) => sendPlace(c).then(() => call('GET', '/settings/sky').then((d) => renderSky(d, false)), (e) => toast(`Not saved: ${e.message}`))));
   // Enter in a field never submits the dialog's form, which would close Settings; in the home place it saves the place.
   $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); } });
   $('sky-here').addEventListener('click', () => located((c) => { $('sky-lat').value = c.latitude.toFixed(3); $('sky-lon').value = c.longitude.toFixed(3); }));
@@ -4205,6 +4218,10 @@ function renderSky(d, boxes = true) {
   if (boxes) ['name', 'lat', 'lon'].forEach((k) => { $(`sky-${k}`).value = (d.place || {})[k] ?? ''; });
   $('sky-note').textContent = d.note || '';
   $('sky-matched').textContent = d.matched || '';
+  geoState().then((g) => { // the tap that lets Tacitus follow this device, unless the browser says it may already, or never
+    $('sky-allow').hidden = !d.follow || !navigator.geolocation || g === 'granted' || g === 'denied';
+    $('sky-following').textContent = [d.following, d.follow && g === 'denied' ? 'This browser does not let Tacitus know where this device is; you can allow it in its settings for this site.' : ''].filter(Boolean).join(' ');
+  });
 }
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
 async function saveSky(body) {

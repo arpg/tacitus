@@ -608,7 +608,7 @@ def test_every_string_the_person_sees_is_plain():
 
 def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     js = read("app.js")
-    # Web Storage holds seven things, none a key: when this browser hid the
+    # Web Storage holds eight things, none a secret: when this browser hid the
     # install line, the connection notes it reports to the bot, the
     # thread filter chosen (a read at start and a write per choice), that
     # the welcome was closed once (a read after the channels load, a write
@@ -618,8 +618,10 @@ def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     # owner turns it), and the drafts, the owner's words and their files'
     # names per place (each read at start, a write per change, a removal
     # when one empties or falls past the newest DRAFTS_KEPT, which reads
-    # them all).
-    assert "sessionStorage" not in js and js.count("localStorage") == 20
+    # them all), and this browser's own name for Follow where I am (a read
+    # at each read of Home, a write the first time).
+    assert "sessionStorage" not in js and js.count("localStorage") == 22
+    assert all(f"localStorage.{verb}(DEVICE_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(FULL_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(DRAFT_KEY" in js for verb in ("setItem", "removeItem"))
     assert "const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_KEY));" in js

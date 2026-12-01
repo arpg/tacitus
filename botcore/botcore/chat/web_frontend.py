@@ -5853,7 +5853,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         `POST /api/home/here` is the sky's "Where am I?" on a trip
         (docs/webchat.md, The sky): the device's latitude, longitude and time
         zone, which the owner's own Tacitus keeps for this trip. A chat
-        action like the vote, so a phone away from home can send it.
+        action like the vote, so a phone away from home can send it. With
+        {"auto": true, "dev"} it is Follow where I am: the place Home asked
+        for (its sky's `want`), rounded on the device, from a device that
+        may report (_may_follow); `GET /api/home` with `dev` keeps that
+        device's time zone.
 
         The commute (docs/webchat.md, The commute): Home's `commute` is its
         card, as `GET /api/home/commute` answers it; a request that may not
@@ -5869,9 +5873,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if method == "GET" and not rest:
             tz = (query.get("tz") or [""])[0][:64]
             checkin = (query.get("checkin") or [""])[0] == "1"
+            device = (query.get("dev") or [""])[0][:40]
+            follows = bool(device) and callable(getattr(home, "follow_zone", None)) and self._may_follow()
+            if follows:
+                home.follow_zone(device, tz)
             got = home.payload(tz, checkin, (query.get("full") or [""])[0][:20])
             if got.get("commute") and not self._relay_cards_allowed():
                 got = {**got, "commute": None}  # its file opens only where a choice may be made (_file)
+            if follows and got.get("sky"):
+                got = {**got, "sky": {**got["sky"], "want": home.wants_place(device, tz)}}
             self._json(200, got)
             return None
         if method == "GET" and rest == ["item"]:
@@ -5932,8 +5942,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (lat, lon)) \
                     or not isinstance(tz, str) or len(tz) > 64:
                 raise _HttpError(400, "lat and lon are numbers, tz the name of a time zone")
+            auto = body.get("auto") is True and callable(getattr(home, "follow_here", None))
+            if auto and not self._may_follow():
+                raise _HttpError(403, "the sky does not follow this device's place")
+            device = body.get("dev", "")
+            if auto and (not isinstance(device, str) or len(device) > 40):
+                raise _HttpError(400, "dev is this device's key")
             try:
-                self._json(200, home.here(lat, lon, tz))
+                self._json(200, home.follow_here(device, lat, lon, tz) if auto else home.here(lat, lon, tz))
             except ValueError as e:
                 raise _HttpError(400, str(e)[:300]) from None
             return None
@@ -5999,6 +6015,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, out)
 
     # the relay's owner routes (docs/webchat-relay.md, For the web front end)
+
+    def _may_follow(self) -> bool:
+        """A device whose place Home's sky may follow (docs/webchat.md, The
+        sky): the owner's own web chat, or a phone paired on the bot's own
+        origin and approved, at "all"; never a device paired on the relay's
+        origin below "all", nor a computer handed the hosted copy."""
+        rec = self._relayed_device()
+        if rec is None:
+            return True
+        return rec.get("origin") == "own" and not rec.get("pending") and self._relay_cards_allowed()
 
     def _relay_cards_allowed(self) -> bool:
         """False for a request the relay client marks as one that may not
