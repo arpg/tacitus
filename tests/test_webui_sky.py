@@ -290,8 +290,8 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     from playwright.sync_api import expect
     note = "Until you save your place, the sky is the one near Denver, with no weather."
     page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
-                             sky={"sky": "sky", "temp": "F", "wind": "mph", "scenery": "mountain", "still": False,
-                                  "place": None, "note": note},
+                             sky={"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False,
+                                  "matched": "Matched to your place: city.", "place": None, "note": note},
                              context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE})
     page.click("#menu")  # the drawer, on a phone
     page.click("#open-settings")
@@ -309,11 +309,15 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
     rows.locator("label:has-text('°C')").click()
     wait_for(lambda: len(stub.sky_posts) == 2)
     assert stub.sky_posts[1] == {"temp": "C"}
-    expect(rows.locator("input[value='mountain']")).to_be_checked()  # Mountains, the default
+    expect(rows.locator("input[value='match']")).to_be_checked()  # Match my place, the default
+    expect(page.locator("#sky-matched")).to_have_text("Matched to your place: city.")
+    expect(rows).to_contain_text("Match my place picks it on your own computer, from your place and a map that comes "
+                                 "with Tacitus, and nothing is sent anywhere for it")
     rows.locator("label:has-text('Coast')").click()
     wait_for(lambda: len(stub.sky_posts) == 3)
     assert stub.sky_posts[2] == {"scenery": "coast"}
     expect(rows.locator("input[value='coast']")).to_be_checked()
+    expect(page.locator("#sky-matched")).to_be_hidden()  # his own choice: nothing matched
     still = rows.get_by_role("switch", name="Still scenery")
     expect(still).not_to_be_checked()
     still.click()

@@ -272,6 +272,92 @@ def test_a_few_skies_compose_as_drawn():
     assert K.scene("mountain", "night", "wet", "sleet", "", True)["low"] == ["sleet-low"]
 
 
+# ── Match my place: the scenery from where he is, offline ────────────
+
+@pytest.fixture
+def table_defaults(monkeypatch):
+    """The matching rule at its code defaults, the cache empty before and after."""
+    monkeypatch.setattr(K, "_setting", lambda key, default: default)
+    match = K._match
+    match.cache_clear()
+    yield
+    match.cache_clear()
+
+
+@pytest.mark.parametrize("lat, lon, want", [
+    (40.71, -74.01, "city"),        # a large city on a sea coast: the city wins
+    (33.45, -112.07, "city"),       # a large city in a desert climate
+    (44.9, -66.99, "coast"),        # a small town on a sea coast, far from large cities
+    (0.0, -140.0, "coast"),         # the middle of an ocean
+    (23.0, 12.0, "desert"),         # a hot desert far from any city
+    (43.0, 103.0, "desert"),        # a cold desert
+    (40.0149, -105.2705, "mountain"),  # the tests' home: a dry steppe, not a desert, beyond a city's reach
+    (90.0, 0.0, "coast"),           # the north pole: sea ice on open sea
+    (-90.0, 0.0, "mountain"),       # the south pole: land, an ice climate
+    (10.0, 180.0, "coast"), (10.0, -180.0, "coast"),  # the date line from either side
+])
+def test_match_my_place_finds_a_city_a_coast_a_desert_or_mountains(table_defaults, lat, lon, want):
+    assert K.scenery_for(lat, lon) == want
+
+
+def test_a_citys_reach_grows_with_the_city_and_follows_the_setting(table_defaults, monkeypatch):
+    """On a made-up map, all land and all desert, with one city of four
+    million people: it reaches farther than the setting's distance."""
+    made_up = {"cities": [(30.0, 30.0, 4000)], "land": bytes([255]) * (1440 * 720 // 8), "dry": bytes([1]) * (720 * 360)}
+    monkeypatch.setattr(K, "_places", lambda: made_up)
+    reach = K.CITY_KM * 4 ** 0.25
+    assert reach > K.CITY_KM
+    assert K.scenery_for(*K._ahead(30.0, 30.0, reach - 4, 90)) == "city"
+    assert K.scenery_for(*K._ahead(30.0, 30.0, reach + 6, 90)) == "desert"
+    K._match.cache_clear()
+    monkeypatch.setattr(K, "_setting", lambda key, default: 5 if key == "home.sky.city_km" else default)
+    assert K.scenery_for(*K._ahead(30.0, 30.0, reach - 4, 90)) == "desert"
+    assert K.scenery_for(30.0, 30.0) == "city"
+
+
+def test_match_takes_the_place_rounded_as_the_weather_does(table_defaults, monkeypatch):
+    seen = []
+    monkeypatch.setattr(K, "_match", lambda lat, lon, city_km, coast_km: seen.append((lat, lon)) or "mountain")
+    K.scenery_for(40.01494, -105.27049)
+    K.scenery_for(40.0, 254.73)  # a longitude past 180 turns round
+    assert seen == [K.rounded(40.01494, -105.27049), (40.0, -105.3)]
+
+
+def test_the_table_is_small_reads_with_the_standard_library_and_without_it_the_land_is_mountains(
+        table_defaults, monkeypatch, tmp_path):
+    assert K.PLACES_FILE.stat().st_size < 150_000
+    t = K._places()
+    assert len(t["cities"]) > 1000 and len(t["land"]) == 1440 * 720 // 8 and len(t["dry"]) == 720 * 360
+    assert all(-90 <= lat <= 90 and -180 <= lon <= 180 and pop >= 250 for lat, lon, pop in t["cities"])
+    monkeypatch.setattr(K, "PLACES_FILE", tmp_path / "none.bin")
+    K._places.cache_clear()
+    try:
+        assert K.scenery_for(40.71, -74.01) == "mountain"  # no table, no guess: the default land
+    finally:
+        K._places.cache_clear()
+
+
+def test_match_my_place_follows_where_he_is_and_his_choice_wins(table_defaults):
+    city = {"name": "Big Harbour", "lat": 40.71, "lon": -74.01, "tz": "America/New_York"}
+    assert tile(NOON, state("sky", place=city))["scenery"] == "city"
+    assert tile(NOON, state("sky"))["scenery"] == "mountain"  # the tests' home
+    trip = {"lat": 23.0, "lon": 12.0, "tz": "Africa/Tripoli", "at": NOON - 3600}
+    md = {"kind": "travel", "until": "", "why": "time zone"}
+    away = tile(NOON, state("sky", trip=trip), md, device_zone="Africa/Tripoli")
+    assert away["scenery"] == "desert" and away["land"][0] == "desert-far"  # a trip's place has its own
+    chosen = state("sky", place=city)
+    chosen.update(scenery="coast")
+    assert tile(NOON, chosen)["scenery"] == "coast"  # his choice is never changed by code
+
+
+def test_the_matching_distances_are_typed_settings_and_no_policy():
+    for key in ("home.sky.city_km", "home.sky.coast_km"):
+        assert key in P.SETTINGS and not P.is_policy_key(key)
+        assert P.check_value(key, "30") == 30
+        with pytest.raises(ValueError):
+            P.check_value(key, 0)
+
+
 def test_the_scene_names_the_scenery_and_the_still_setting():
     st = state("sky")
     st.update(scenery="coast", still=True)
@@ -627,21 +713,23 @@ class FakeFE:
 def test_the_settings_page_checks_and_saves_sky_json(private):
     fe = FakeFE()
     page = K.SkySettings(fe)
-    assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "mountain", "still": False, "place": None,
+    assert page.get() == {"sky": "sky", "temp": "F", "wind": "mph", "scenery": "match", "still": False, "place": None,
+                          "matched": "Matched to your place: city.",  # the home zone's city, until he saves a place
                           "note": "Until you save your place, the sky is the one near Denver, with no weather."}
     out = page.save({"sky": "weather", "temp": "C"})
     assert out["sky"] == "weather" and out["temp"] == "C" and out["saved"] and fe.home.changes == 1
     out = page.save({"place": {"name": " Pine\nHollow <b> ", "lat": "40.01494", "lon": -105.27049}})
     assert out["place"] == {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27} and out["note"] == ""
+    assert out["matched"] == "Matched to your place: mountains."
     raw = json.loads((private / K.STATE_FILE).read_text())
     assert raw == {"sky": "weather", "temp": "C", "place": {"name": "Pine Hollow b", "lat": 40.015, "lon": -105.27,
                                                             "tz": "America/Denver"}}  # no scenery: Mountains, the default
     assert stat.S_IMODE((private / K.STATE_FILE).stat().st_mode) == 0o600
     out = page.save({"scenery": "coast", "still": True})
-    assert (out["scenery"], out["still"]) == ("coast", True) and fe.home.changes == 3
+    assert (out["scenery"], out["still"], out["matched"]) == ("coast", True, "") and fe.home.changes == 3
     assert json.loads((private / K.STATE_FILE).read_text())["scenery"] == "coast"
     for bad in ({}, {"sky": "loud"}, {"temp": "K"}, {"wind": "knots"}, {"place": {"lat": 91, "lon": 0}},
-                {"place": {"lat": "north", "lon": 3}}, {"colour": "red"}, "sky", {"scenery": "moon"},
+                {"place": {"lat": "north", "lon": 3}}, {"colour": "red"}, "sky", {"scenery": "moon"}, {"scenery": True},
                 {"still": "yes"}, {"still": 1}):
         with pytest.raises(ValueError) as e:
             page.save(bad)

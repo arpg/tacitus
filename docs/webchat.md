@@ -1160,15 +1160,35 @@ owner-private `sky.json`; or `python3 preprocessor/sky.py
 mode|place|units|scenery|still|show|tile` as the owner): The sky is Off,
 Sun and moon (the default: nothing leaves the machine) or Weather too;
 temperature in °F or °C and wind in mph or km/h, by default from the
-country of the home time zone (°F and mph in the US); Scenery, Mountains
-(the default), City, Desert or Coast, the land under the sky wherever he
-is (nothing guesses it); Still scenery, off by default, which stops the
-drift; the home place, a name with a latitude and longitude, which "Use
+country of the home time zone (°F and mph in the US); Scenery, Match my
+place (the default) or Mountains, City, Desert or Coast, the land under
+the sky (his own choice wins wherever he is, and code never changes it);
+Still scenery, off by default, which stops the drift; the home place, a name with a latitude and longitude, which "Use
 this device's location" fills from the browser's location on a tap (the
 boxes only: Save place sends them, to the owner's own Tacitus alone). Only
 the owner's own web chat saves them, as for every settings page. Enter in
 a Settings field never closes Settings (its pages are one dialog form); in
 the home place it saves the place.
+
+**Match my place** (`sky.scenery_for`) picks the land on the owner's own
+machine from the place the sky is for: the home place (or the home zone's
+city until he saves one), and on a trip the trip's place, so the scene
+changes when he travels. Settings says what it matched ("Matched to your
+place: mountains."). The place is taken rounded to 0.1 degree, as the
+weather takes it. Within `home.sky.city_km` (25 km by default) of the
+centre of a city of a million people it is a city, the reach growing
+with the city's size (0.7 to 1.6 times; the table holds the cities of
+250,000 people and more); else with the sea within `home.sky.coast_km`
+(15 km) a coast; else in a desert climate (Köppen-Geiger BWh or BWk) a
+desert; else mountains. Both distances are typed settings. The table is
+`preprocessor/sky_places.bin` (25 KB), built once by
+`scripts/sky_places.py` from Natural Earth's populated places and land at
+1:50m (public domain) and Beck et al. (2018)'s 0.5 degree Köppen-Geiger
+map (CC BY 4.0; credited in the README): the cities' positions and sizes
+with no names, a 0.25 degree land mask and a 0.5 degree desert and steppe
+grid. **Nothing is sent anywhere for it**: no lookup, no service. The
+only thing the sky sends is the weather's request with Weather too: the
+place rounded to about 11 km, to Open-Meteo, as above.
 
 **The app's side.** The scene is the first child of Home's header and
 takes no room of its own: it reaches up under the bar (which blurs it),

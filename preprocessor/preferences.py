@@ -527,6 +527,7 @@ KIND_SAYS = {
     "days_ahead": "whole days, 1 to 366",
     "count": "a number of items, 1 to 500",
     "minutes": "minutes, 1 to 600",
+    "km": "a distance in kilometres, 1 to 200",
     "minutes_ahead": "minutes ahead, 0 to 240: \"30\", or 0 for none",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
     "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
@@ -564,9 +565,13 @@ SETTINGS: dict[str, Spec] = {
     "reply.ladder": Spec("ladder", "ledger", "REPLY_LADDER", "",
                          "days before a reply is drafted, named in the briefing, and ranked with "
                          "the day's work"),
-    # The sky tile on Home (sky.py): how long the place "Where am I?" set holds.
+    # The sky on Home (sky.py): how long the place "Where am I?" set holds, and how
+    # Match my place picks the scenery (sky.scenery_for).
     "home.sky.trip_days": Spec("days", "sky", "TRIP_DAYS", "",
                                "days the place you set on a trip with Where am I? holds"),
+    "home.sky.city_km": Spec("km", "sky", "CITY_KM", "",
+                             "how near a city of a million people a place is a city (more for a bigger one)"),
+    "home.sky.coast_km": Spec("km", "sky", "COAST_KM", "", "how near the sea a place is a coast"),
     # Home (home_screen.py): how long its lists are, and the rough minutes
     # an item of each kind takes.
     "home.left_max": Spec("count", "home_screen", "LEFT_MAX", "", "the most items Left for you shows"),
@@ -764,6 +769,8 @@ def check_value(key: str, value):
         return _whole(value, 1, 500, "a count")
     if kind == "minutes":
         return _whole(value, 1, 600, "minutes")
+    if kind == "km":
+        return _whole(value, 1, 200, "kilometres")
     if kind == "minutes_ahead":
         return _whole(value, 0, 240, "minutes ahead")
     if kind == "clock_or_none":

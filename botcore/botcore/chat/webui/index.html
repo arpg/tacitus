@@ -211,12 +211,14 @@
           <span class="seg" role="radiogroup" aria-label="Wind"><label><input type="radio" name="wind" value="mph"> mph</label><label><input type="radio" name="wind" value="kmh"> km/h</label></span></li>
         <li><span class="s-name" id="sky-scenery">Scenery</span>
           <span class="seg" role="radiogroup" aria-labelledby="sky-scenery">
+            <label><input type="radio" name="scenery" value="match"> Match my place</label>
             <label><input type="radio" name="scenery" value="mountain"> Mountains</label>
             <label><input type="radio" name="scenery" value="city"> City</label>
             <label><input type="radio" name="scenery" value="desert"> Desert</label>
             <label><input type="radio" name="scenery" value="coast"> Coast</label></span>
+          <p id="sky-matched"></p>
           <label class="toggle"><input type="checkbox" role="switch" name="still"> Still scenery</label>
-          <p>The land under the sky. Clouds and snow drift slowly across it; Still scenery stops them.</p></li>
+          <p>The land under the sky. Match my place picks it on your own computer, from your place and a map that comes with Tacitus, and nothing is sent anywhere for it; on a trip it matches the place you are in. Clouds and snow drift slowly across it; Still scenery stops them.</p></li>
         <li><span class="s-name">Your home place</span>
           <div id="sky-place"><label>Name <input id="sky-name" maxlength="40" autocomplete="off"></label>
             <label>Latitude <input id="sky-lat" inputmode="decimal" autocomplete="off"></label><label>Longitude <input id="sky-lon" inputmode="decimal" autocomplete="off"></label>

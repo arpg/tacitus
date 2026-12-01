@@ -18,8 +18,9 @@ this CLI; only an owner process writes it):
           network (the default); or "weather", with the forecast
   temp    "F" or "C", and wind "mph" or "kmh": by default from the country
           of the home time zone (tzdata's zone.tab), F and mph in the US
-  scenery "mountain" (the default), "city", "desert" or "coast": the land
-          drawn under the sky, wherever he is
+  scenery "match" (the default: the land that matches where he is, from a
+          table shipped with Tacitus, scenery_for), or the one he picks,
+          "mountain", "city", "desert" or "coast", wherever he is
   still   true stops the scene's slow drift of clouds and snow
   place   the home place: {"name", "lat", "lon", "tz"}
   trip    the place "Where am I?" beside the day set on a trip: {"lat", "lon",
@@ -64,7 +65,7 @@ CLI (run as the owner; nothing here reaches the network):
     sky.py place --name NAME --lat LAT --lon LON [--tz ZONE]
     sky.py place --clear
     sky.py units [--temp F|C] [--wind mph|kmh]
-    sky.py scenery mountain|city|desert|coast
+    sky.py scenery match|mountain|city|desert|coast
     sky.py still on|off
     sky.py tile                         the scene Home draws now, as JSON
 """
@@ -76,11 +77,13 @@ import json
 import logging
 import math
 import re
+import struct
 import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 import zoneinfo
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -98,7 +101,18 @@ log = logging.getLogger("chat.web.sky")
 MODES = ("off", "sky", "weather")
 DEFAULT_MODE = "sky"
 SCENERIES = ("mountain", "city", "desert", "coast")
-DEFAULT_SCENERY = "mountain"
+DEFAULT_SCENERY = "mountain"  # the land when nothing else is known
+# The Scenery setting: "match" (the default) takes the land from where he is (scenery_for), or one he picks.
+CHOICES = ("match",) + SCENERIES
+SCENERY_WORDS = {"mountain": "mountains", "city": "city", "desert": "desert", "coast": "coast"}
+# Match my place (scenery_for), from preprocessor/sky_places.bin (scripts/sky_places.py): a place within
+# home.sky.city_km of the centre of a city of a million people is a city (the distance grows with the
+# city, 0.7 to 1.6 times as far; the table holds the cities of at least 250,000 people); else within
+# home.sky.coast_km of the sea a coast; else in a desert climate a desert; else mountains.
+PLACES_FILE = Path(__file__).with_name("sky_places.bin")
+CITY_KM = 25
+COAST_KM = 15
+LAND_STEP, DRY_STEP = 0.25, 0.5
 # Each scenery's land layers in webui/sky.svg, back to front (scripts/sky_sprites.py, LAYERS).
 LAND = {"mountain": ("far", "cap", "mid", "tree-far", "near", "tree", "house", "door", "window", "smoke"),
         "city": ("far", "cap", "mid", "window", "house", "door", "near", "tree"),
@@ -542,7 +556,7 @@ def settings(raw: dict | None, home_zone: str = "") -> dict:
     out = {"sky": raw.get("sky") if raw.get("sky") in MODES else DEFAULT_MODE,
            "temp": raw.get("temp") if raw.get("temp") in TEMPS else units["temp"],
            "wind": raw.get("wind") if raw.get("wind") in WINDS else units["wind"],
-           "scenery": raw.get("scenery") if raw.get("scenery") in SCENERIES else DEFAULT_SCENERY,
+           "scenery": raw.get("scenery") if raw.get("scenery") in CHOICES else "match",
            "still": raw.get("still") is True,
            "place": None, "trip": None}
     for key in ("place", "trip"):
@@ -599,7 +613,7 @@ def save(body: Any) -> dict:
             changes[k] = v
         elif k == "wind" and v in WINDS:
             changes[k] = v
-        elif k == "scenery" and v in SCENERIES:
+        elif k == "scenery" and v in CHOICES:
             changes[k] = v
         elif k == "still" and isinstance(v, bool):
             changes[k] = v
@@ -612,7 +626,7 @@ def save(body: Any) -> dict:
         elif k in ("sky", "temp", "wind", "scenery", "still"):
             raise ValueError({"sky": "The sky is Off, Sun and moon, or Weather too.",
                               "temp": "Temperature is in °F or °C.", "wind": "Wind is in mph or km/h.",
-                              "scenery": "The scenery is Mountains, City, Desert or Coast.",
+                              "scenery": "The scenery is Match my place, Mountains, City, Desert or Coast.",
                               "still": "Still scenery is on or off."}[k])
         else:
             raise ValueError(f"The sky has no setting named {str(k)[:40]!r}.")
@@ -763,6 +777,75 @@ def where(src, md: dict | None, st: dict) -> dict | None:
                 "label": _label(place["name"] or "Home"), "exact": True, "ask": False}
     got = _zone_place(home, ask=False)
     return {**got, "tz": here_zone(src, home)} if got else None
+
+
+# ── the scenery that matches a place ─────────────────────────────────
+
+@functools.lru_cache(maxsize=1)
+def _places() -> dict | None:
+    """The table Match my place reads (scripts/sky_places.py), or None."""
+    try:
+        data = PLACES_FILE.read_bytes()
+        if data[:5] != b"SKYP\x01":
+            return None
+        blocks, i = [], 5
+        while i < len(data):
+            n = int.from_bytes(data[i:i + 4], "little")
+            blocks.append(zlib.decompress(data[i + 4:i + 4 + n]))
+            i += 4 + n
+        raw = blocks[0]
+        count = int.from_bytes(raw[:2], "little")
+        cities = [(lat / 100, lon / 100, pop) for lat, lon, pop in struct.iter_unpack("<hhH", raw[2:2 + 6 * count])]
+        return {"cities": cities, "land": blocks[1], "dry": blocks[2]}
+    except (OSError, ValueError, IndexError, zlib.error, struct.error) as e:
+        log.warning("sky: the places table was not read: %s", e)
+        return None
+
+
+def _on_land(t: dict, lat: float, lon: float) -> bool:
+    cols = int(360 / LAND_STEP)
+    r = min(int(180 / LAND_STEP) - 1, max(0, int((90 - lat) / LAND_STEP)))
+    i = r * cols + int(((lon + 180) % 360) / LAND_STEP) % cols
+    return bool(t["land"][i >> 3] & (0x80 >> (i & 7)))
+
+
+def _dry(t: dict, lat: float, lon: float) -> int:
+    cols = int(360 / DRY_STEP)
+    r = min(int(180 / DRY_STEP) - 1, max(0, int((90 - lat) / DRY_STEP)))
+    return t["dry"][r * cols + int(((lon + 180) % 360) / DRY_STEP) % cols]
+
+
+def _ahead(lat: float, lon: float, km: float, bearing: float) -> tuple[float, float]:
+    """The point `km` away on `bearing` (degrees), near enough on a sphere."""
+    d, b, la, lo = km / 6371.0, math.radians(bearing), math.radians(lat), math.radians(lon)
+    la2 = math.asin(math.sin(la) * math.cos(d) + math.cos(la) * math.sin(d) * math.cos(b))
+    lo2 = lo + math.atan2(math.sin(b) * math.sin(d) * math.cos(la), math.cos(d) - math.sin(la) * math.sin(la2))
+    return math.degrees(la2), (math.degrees(lo2) + 180) % 360 - 180
+
+
+@functools.lru_cache(maxsize=256)
+def _match(lat: float, lon: float, city_km: int, coast_km: int) -> str:
+    t = _places()
+    if t is None:
+        return DEFAULT_SCENERY
+    for clat, clon, pop in t["cities"]:
+        if abs(clat - lat) < 1.0:
+            reach = city_km * min(1.6, max(0.7, (pop / 1000) ** 0.25))
+            if _km(lat, lon, clat, clon) <= reach:
+                return "city"
+    if not _on_land(t, lat, lon) or any(not _on_land(t, *_ahead(lat, lon, k, b))
+                                        for k in (coast_km / 2, coast_km) for b in range(0, 360, 30)):
+        return "coast"
+    return "desert" if _dry(t, lat, lon) == 1 else "mountain"
+
+
+def scenery_for(lat: float, lon: float) -> str:
+    """The scenery that matches a place: "city", "coast", "desert" or
+    "mountain" (the rule above PLACES_FILE), from the table shipped with
+    Tacitus; nothing leaves the machine. The place is taken rounded as the
+    weather takes it (rounded()), so this never needs it more precisely."""
+    lat, lon = rounded(max(-90.0, min(90.0, float(lat))), (float(lon) + 180) % 360 - 180)
+    return _match(lat, lon, int(_setting("home.sky.city_km", CITY_KM)), int(_setting("home.sky.coast_km", COAST_KM)))
 
 
 # ── the scene ────────────────────────────────────────────────────────
@@ -930,7 +1013,8 @@ def tile(src, md: dict | None) -> dict | None:
     hour = band(src.now, pl["lat"], pl["lon"], zone)
     # birds on two mornings in three, the same all morning
     birds = datetime.fromtimestamp(src.now, zone).timetuple().tm_yday % 3 != 0
-    scenery = st.get("scenery") if st.get("scenery") in SCENERIES else DEFAULT_SCENERY
+    # his choice, else the land that matches where he is now (a trip's place has its own)
+    scenery = st.get("scenery") if st.get("scenery") in SCENERIES else scenery_for(pl["lat"], pl["lon"])
     drawn = scene(scenery, hour, cover, fall, sprite, birds)
     return {"label": pl["label"], "temp": temp, "line": line, "at": at, "read_at": w["at"] if w else None,
             "say": say, "ask": ask, "scenery": scenery, "band": hour, "cover": cover, "fall": fall,
@@ -975,13 +1059,18 @@ def read(src=None, on_new: Callable[[], None] | None = None) -> dict:
 
 
 def page(st: dict) -> dict:
-    """The Settings page's data: the settings, the home place, and a note
-    while no place is saved."""
+    """The Settings page's data: the settings, the home place, a note while
+    no place is saved, and with Match my place the scenery it matched for
+    the home place (or the home zone's city)."""
     home = _home_zone()
     note = "" if st.get("place") else (
         f"Until you save your place, the sky is the one near {city(home)}, with no weather." if home in zones()
         else "Save your place to see the sky.")
+    spot = st.get("place") or ({"lat": zones()[home][0], "lon": zones()[home][1]} if home in zones() else None)
+    matched = f"Matched to your place: {SCENERY_WORDS[scenery_for(spot['lat'], spot['lon'])]}." \
+        if st["scenery"] == "match" and spot else ""
     return {"sky": st["sky"], "temp": st["temp"], "wind": st["wind"], "scenery": st["scenery"], "still": st["still"],
+            "matched": matched,
             "place": {k: st["place"][k] for k in ("name", "lat", "lon")} if st.get("place") else None, "note": note}
 
 
@@ -1036,7 +1125,7 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--temp", choices=TEMPS)
     u.add_argument("--wind", choices=WINDS)
     sc = sub.add_parser("scenery", help="the land under the sky")
-    sc.add_argument("value", choices=SCENERIES)
+    sc.add_argument("value", choices=CHOICES)
     sl = sub.add_parser("still", help="on stops the slow drift of clouds and snow")
     sl.add_argument("value", choices=("on", "off"))
     sub.add_parser("tile", help="the scene Home draws now (no network)")
