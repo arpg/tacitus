@@ -31,7 +31,10 @@ open questions, dates, counts and his own mark; never a word list.
   put_off           an item he moved (Later, Not done) PUT_OFF_MIN times in
                     a month, or one Home showed SHOWN_MIN times with no act
   (his mark)        an item he put on the commute (mark) joins its own
-                    kind's batch first, or put_off when it fits no kind
+                    kind's batch first, or put_off when it fits no kind;
+                    the mark is for one commute: cleared once its item
+                    went out in a file he sent, or at a pick once the
+                    item closed or is no longer commute work
 
 Hard filters first: the item needs him, is held, later or waiting (never
 done, looks done, a card that waits for his tap, or work Tacitus is
@@ -55,8 +58,11 @@ many batches, the planning window, the rest rule. The switch is the web
 block's `home.commute`: `off` (the default) runs nothing; `shadow` picks
 once a morning in the window and logs hashed keys, kinds and scores to
 `<private dir>/commute/shadow.jsonl` (never a title); `on` also records
-the day's batches, which the Home card offers and `POST /api/home/commute`
-prepares as a file for the existing Send to Claude share.
+the day's batches, makes each one's file ahead for the existing Send to
+Claude share and keeps it current (ready: a file whose items changed is
+made again; the ones he never sent leave the web store once the window
+closes, sweep), and Home draws the card (card). A tap that finds no file
+ready makes it then (`POST /api/home/commute`, prepare).
 
 The file (brief): one Markdown file per batch, built by code, its own
 text within BRIEF_CHARS, each item through item_context's `commute`
@@ -74,7 +80,8 @@ a choice on Home.
 
 The record (`<private dir>/commute/record.json`, owner-private): each
 day's batches, each commute's items, labels, keys, levels, the file's
-manifest, its state (offered, prepared, started, back, done), the order's
+manifest and its items' versions, its state (offered, prepared, started,
+back, done, or gone when its work got done elsewhere), the order's
 hash and what was carried out; his marks; the skips the rest rule counts.
 With the work record on (item_work.py), the pick, the file and the order
 are kept there too, for scoring and for tuning the owner's own model.
@@ -100,6 +107,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -130,6 +138,11 @@ PUT_OFF_MIN = 2
 SHOWN_MIN = 3
 REST = {"after": 3, "days": 14}
 WEIGHTS = {k: 1.0 for k in KINDS}
+# The files made ahead (ready): the pick and its files may run this many
+# minutes before the window opens (0: at its start), and Home checks a
+# ready file against its work this often, building again one whose work
+# changed (settings `commute.ready_before`, `commute.check_minutes`).
+READY = {"before": 0, "check": 2}
 
 # The score's parts (the design's counts, not judgments to tune): the
 # steps an order completes for one item, and the urgency by date.
@@ -273,6 +286,8 @@ def settings() -> dict:
             "rest_after": int(_setting("commute.rest_after", REST["after"])),
             "rest_days": int(_setting("commute.rest_days", REST["days"])),
             "weights": {k: float(_setting(f"commute.weight.{k}", WEIGHTS[k])) for k in KINDS},
+            "ready_before": int(_setting("commute.ready_before", READY["before"])),
+            "check": int(_setting("commute.check_minutes", READY["check"])),
             "file": {"mail": int(_setting("commute.mail_chars", FILE_LIMITS["mail"])),
                      "message": int(_setting("commute.message_chars", FILE_LIMITS["message"])),
                      "attachment": int(_setting("commute.attachment_chars", FILE_LIMITS["attachment"]))}}
@@ -297,9 +312,12 @@ def commute_day(local: datetime, cfg: dict) -> bool:
     return local.strftime("%a").lower()[:3] in set(cfg["days"])
 
 
-def in_window(local: datetime, cfg: dict) -> bool:
-    hm = local.strftime("%H:%M")
-    return str(cfg["from"]) <= hm < str(cfg["until"])
+def in_window(local: datetime, cfg: dict, *, ahead: bool = False) -> bool:
+    """Inside the morning window; `ahead`, from `ready_before` minutes
+    before it opens (when the pick and its files run)."""
+    h, m = (int(x) for x in str(cfg["from"]).split(":"))
+    start = max(0, h * 60 + m - (int(cfg.get("ready_before") or 0) if ahead else 0))
+    return f"{start // 60:02d}:{start % 60:02d}" <= local.strftime("%H:%M") < str(cfg["until"])
 
 
 def handoff_reads() -> str:
@@ -356,6 +374,9 @@ class Thing:
     shown: int = 0
     marked: bool = False
     item_row: bool = False
+    # What a file holds of the item, as one hash (version): a ready file
+    # whose items' hashes changed is built again.
+    version: str = ""
 
 
 @dataclass
@@ -726,7 +747,8 @@ def _stored_batch(b: dict, cid: str, day: str) -> dict:
         items.append({"label": f"L{i}", "key": c["key"], "kind": c["kind"], "minutes": c["minutes"],
                       "project": c["project"], "title": c["title"], "level": c["level"], "due": c["due"],
                       "lead": c.get("lead") or "", "case_kind": c.get("case_kind") or "",
-                      "item_row": bool(c.get("item_row"))})
+                      "item_row": bool(c.get("item_row")),
+                      "later": int((c.get("features") or {}).get("later") or 0)})
     return {"id": cid, "code": new_code(), "day": day, "kind": b["kind"], "minutes": b["minutes"],
             "score": b["score"], "rank": b["rank"], "project": b["project"], "line": b["line"],
             "items": items, "state": "offered", "explore": bool(b.get("explore"))}
@@ -781,6 +803,22 @@ def mark(key: str, *, by: str = "owner", now: float | None = None) -> dict:
         (rec.get("skips") or {}).pop(key, None)
         return rec["marks"][key]
     return update_record(fn)
+
+
+def settle_marks(cands: list[dict], snap: Snap) -> list[str]:
+    """A mark is for his next commute: one whose item closed or is no
+    longer commute work (no candidate this morning: done, now a tap, his
+    word says no reply, a project with its next action) is cleared, at the
+    morning's pick. A trip or a vacation offers nothing, so it clears
+    nothing. (A mark whose item went out in a file he sent is cleared at
+    the start, act.) The keys cleared."""
+    if snap.mode != "normal":
+        return []
+    live = {c["key"] for c in cands}
+    gone = [k for k in (snap.record or {}).get("marks") or {} if k not in live]
+    if gone:
+        update_record(lambda r: [(r.get("marks") or {}).pop(k, None) for k in gone])
+    return gone
 
 
 def today_commutes(now: float, record: dict | None = None) -> list[dict]:
@@ -871,7 +909,7 @@ def learned_weights(record: dict, today: date, *, days: int = LEARN_DAYS) -> dic
         taught = True
         for c in cs:
             k = c.get("kind")
-            if k not in n:
+            if k not in n or c.get("state") == "gone":  # its work got done elsewhere: no pass
                 continue
             n[k]["offers"] += 1
             if c.get("state") in ("started", "back", "done"):
@@ -913,18 +951,21 @@ def learn(record: dict, today: date) -> dict:
 
 # ── the tick (Home's, once a morning) ────────────────────────────────
 
-def due(now: float, cfg: dict | None = None) -> bool:
+def due(now: float, cfg: dict | None = None, *, ahead: bool = False) -> bool:
+    """A commute day, inside the morning window (`ahead`: from
+    `ready_before` minutes before it opens, as the pick and its files)."""
     cfg = cfg or settings()
     local = _local(now)
-    return commute_day(local, cfg) and in_window(local, cfg)
+    return commute_day(local, cfg) and in_window(local, cfg, ahead=ahead)
 
 
 def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", briefed: bool = True,
          build=None) -> dict | None:
-    """Home's tick: on a commute day in the morning window, once, after
-    the morning briefing arrived, pick. `shadow` logs the hashed picks;
-    `on` also records the day's batches for the card and learns the
-    weights. None when nothing ran. Never raises."""
+    """Home's tick: on a commute day in the morning window (from
+    `ready_before` minutes before it opens), once, after the morning
+    briefing arrived, pick. `shadow` logs the hashed picks; `on` also
+    records the day's batches for the card and learns the weights (its
+    files are made next, by ready). None when nothing ran. Never raises."""
     if mode not in ("shadow", "on"):
         return None
     now = time.time() if now is None else now
@@ -933,14 +974,15 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
             _mod("commute_order").drain()
         cfg = settings()
         day = _local(now).date().isoformat()
-        if _TICKED.get(mode) == day or not briefed or not due(now, cfg):
+        if _TICKED.get(mode) == day or not briefed or not due(now, cfg, ahead=True):
             return None
         rec = load_record()
         if day in (rec.get("days") or {}) or day in (rec.get("shadow_days") or []):
             _TICKED[mode] = day
             return None
         snap = (build or live_snap)(now=now, record=rec, home_mode=home_mode)
-        batches = pick(candidates(snap, cfg), now, cfg=cfg, record=rec)
+        cands = candidates(snap, cfg)
+        batches = pick(cands, now, cfg=cfg, record=rec)
         _TICKED[mode] = day
         if mode == "shadow":
             write_shadow(batches, now)
@@ -950,6 +992,7 @@ def tick(mode: str, *, now: float | None = None, home_mode: str = "normal", brie
             update_record(fn)
         else:
             learn(rec, _local(now).date())
+            settle_marks(cands, snap)
             record_day(batches, now)
         _work_decision(batches, snap, mode)
         return {"day": day, "mode": mode, "batches": len(batches)}
@@ -1176,11 +1219,126 @@ def live_snap(*, now: float | None = None, record: dict | None = None, home_mode
             t.title = _title(lead) if level not in KEPT else "A kept message"
             if t.reply and (state in OPEN_STATES):
                 t.unknown = _unknown(it.lead)
+        t.version = version(t, rows)
         things.append(t)
     for p in projects.values():
         p.open_items = sum(1 for t in things if t.project == p.id)
     mode = home_mode if home_mode in ("normal", "travel", "vacation") else "normal"
     return Snap(today=today, now=now, things=things, projects=projects, mode=mode, full=full, record=record)
+
+
+def _inbound(row: dict) -> str:
+    try:
+        return str(_mod("ledger").latest_inbound(row) or "")
+    except Exception:
+        return ""
+
+
+def version(t: Thing, rows: list[dict]) -> str:
+    """One hash of what a commute file holds of the item and what its
+    choice rests on: its state and step, its words and dates, its case and
+    letter, and per row its status, its last change and the newest mail on
+    its thread. It changes when the item closes, is held or answered, or
+    new mail comes on its thread."""
+    parts = [t.state, t.step, t.level, t.title, t.due, t.has_draft, t.no_reply, t.asked, list(t.offered),
+             list(t.unknown), t.case, t.letter,
+             sorted([str(r.get("id") or ""), str(r.get("status") or ""), str(r.get("updated_at") or ""),
+                     _inbound(r)] for r in rows)]
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def versions(c: dict, snap: Snap) -> dict:
+    """{item key: its version} for a stored commute's items in `snap`
+    ("gone" for one no longer there); a project's from its name, next
+    action, decisions and open items."""
+    things = {t.key: t for t in snap.things}
+    out = {}
+    for it in c.get("items") or []:
+        key = it["key"]
+        if key.startswith("project:"):
+            p = snap.projects.get(key[8:])
+            out[key] = (hashlib.sha1(json.dumps([p.name, p.status, p.next_actions, p.last_decision,
+                                                 p.open_items]).encode()).hexdigest()[:16] if p else "gone")
+        else:
+            t = things.get(key)
+            out[key] = (t.version or version(t, [])) if t is not None else "gone"
+    return out
+
+
+def targets(c: dict, snap: Snap) -> dict:
+    """The keys a stored commute's items rest on, for the cheap check
+    (stamps): their ledger rows, their cases and their projects."""
+    things = {t.key: t for t in snap.things}
+    rows, cases_, projects = set(), set(), {c.get("project") or ""}
+    for it in c.get("items") or []:
+        key = it["key"]
+        head, _, rest = key.partition(":")
+        if head == "project":
+            projects.add(rest)
+            continue
+        if head == "row":
+            rows.add(rest)
+        if head == "case":
+            cases_.add(rest)
+        t = things.get(key)
+        if t is not None:
+            rows |= set(t.rows)
+            cases_.add(str((t.case or {}).get("id") or ""))
+            projects.add(t.project)
+    return {"rows": sorted(rows - {""}), "cases": sorted(cases_ - {""}), "projects": sorted(projects - {""})}
+
+
+STAMP_SQL = {
+    "rows": "SELECT id, status, updated_at, metadata FROM ledger WHERE id IN ({})",
+    "cases": "SELECT c.id, c.status, c.decision, c.updated_at, (SELECT MAX(seq) FROM case_events e WHERE e.case_id = c.id), "
+             "(SELECT group_concat(p.id || p.state || p.due, ',') FROM case_parts p WHERE p.case_id = c.id), "
+             "(SELECT COUNT(*) || MAX(q.answered_at) FROM case_questions q WHERE q.case_id = c.id) "
+             "FROM cases c WHERE c.id IN ({})",
+    "projects": "SELECT p.id, p.status, p.next_actions, (SELECT MAX(ts) FROM project_events e "
+                "WHERE e.project_id = p.id) FROM projects p WHERE p.id IN ({})",
+}
+
+
+def stamps(want: dict) -> dict:
+    """{commute id: one hash of its targets as the stores hold them now},
+    from one read-only read by key: each row's status, last change and
+    metadata (where the newest mail on its thread, his holds and his
+    answers live), each case's state, decision, newest event, parts and
+    answered questions, each project's state, next action and newest
+    decision. "" for a commute with no targets, or when the stores cannot
+    be read (the check then reads everything)."""
+    keys = {k: sorted({x for t in want.values() if isinstance(t, dict) for x in t.get(k) or []})
+            for k in STAMP_SQL}
+    seen: dict = {}
+    try:
+        led = _mod("ledger")
+        conn = led.guarded_connect(led.DB_PATH, read_only=True)
+    except Exception:
+        return {cid: "" for cid in want}
+    try:
+        for kind, sql in STAMP_SQL.items():
+            if not keys[kind]:
+                continue
+            try:
+                got = conn.execute(sql.format(",".join("?" * len(keys[kind]))), keys[kind]).fetchall()
+            except sqlite3.OperationalError as e:
+                if "no such table" not in str(e):
+                    raise
+                got = []  # a store this install does not keep: nothing there, the same each time
+            for r in got:
+                seen[(kind, r[0])] = "|".join(str(x) for x in r[1:])
+    except sqlite3.Error:
+        return {cid: "" for cid in want}
+    finally:
+        conn.close()
+    out = {}
+    for cid, t in want.items():
+        if not isinstance(t, dict) or not any(t.get(k) for k in STAMP_SQL):
+            out[cid] = ""
+            continue
+        parts = [[k, x, seen.get((k, x), "gone")] for k in STAMP_SQL for x in t.get(k) or []]
+        out[cid] = hashlib.sha1(json.dumps(parts).encode()).hexdigest()[:16]
+    return out
 
 
 # ── the file ─────────────────────────────────────────────────────────
@@ -1829,53 +1987,238 @@ def file_name(c: dict) -> str:
     return f"commute-{slug}-{c.get('day', '')}{SUFFIX}"
 
 
-# ── preparing a commute for the share (the server call) ──────────────
+# ── preparing a commute for the share ───────────────────────────────
+
+# One file is built at a time in this process: the tick's (ready) and a
+# tap's (the server call) never build or drop the same work at once.
+_PREP = threading.RLock()
+# When ready last checked today's files against their work, by day.
+_CHECKED: dict = {}
+
+
+def _ready_file(c: dict) -> dict | None:
+    """The stored commute's file as the share takes it, or None."""
+    f = c.get("file") or {}
+    return {k: f.get(k) for k in ("id", "name", "mimetype", "size")} if f.get("id") else None
+
+
+def _remove(store, fid: str) -> bool:
+    """Take one commute file out of the web store (never another file)."""
+    if store is None or not str(fid or "").startswith(FILE_PREFIX):
+        return False
+    try:
+        return bool(store.remove_file(fid))
+    except Exception as e:
+        print(f"commute: a file was not taken out of the web store: {str(e)[:200]}", file=sys.stderr)
+        return False
+
 
 def prepare(n: int, *, now: float | None = None, store=None, channel: str = "", snap: Snap | None = None,
-            contexts=None, people: dict | None = None, text_out: list | None = None) -> dict:
+            contexts=None, people: dict | None = None, text_out: list | None = None, tap: bool = False,
+            reuse: bool = False) -> dict:
     """Today's batch `n` (1, 2, 3) as its file, for the Send to Claude
     share: the file goes into the web store (`store.add_file`, the store
     the share reads) and nowhere in the resident's space. The record keeps
-    the manifest and the state `prepared`. {"ok", "said"?, "commute",
-    "line", "left_out", "file": {id, name, mimetype, size}}."""
+    the manifest, the items' versions and the state `prepared`; a file it
+    replaces leaves the web store. `tap`: his tap found no file ready, so
+    the card offers this one as "Ready: open in Claude". With `tap` or
+    `reuse` a file already made for the same work (its items' versions
+    unchanged) is the one returned, not made again. {"ok", "said"?,
+    "commute", "line", "left_out", "file": {id, name, mimetype, size}}."""
     now = time.time() if now is None else now
-    rec = load_record()
-    cs = today_commutes(now, rec)
-    if not 1 <= int(n) <= len(cs):
-        return {"ok": False, "said": "That choice is not on today's list any more."}
-    c = cs[int(n) - 1]
-    if c.get("state") in ("back", "done"):
-        return {"ok": False, "said": "Tacitus has this work order already."}
-    snap = snap or live_snap(now=now, record=rec)
-    text, manifest = brief(c, snap, contexts=contexts, people=people)
-    if text_out is not None:
-        text_out.append(text)
-    data = text.encode("utf-8")
-    meta = {"id": "", "name": file_name(c), "mimetype": MIMETYPE, "size": len(data)}
-    if store is not None:
-        # A random id under the web store's owner-only prefix: the file is
-        # served only where a choice on Home may be made (web_frontend
-        # OWNER_FILE_PREFIX), and no id can be guessed.
-        row = store.add_file(f"{FILE_PREFIX}{secrets.token_urlsafe(18)}", channel, meta["name"], data,
-                             MIMETYPE) or {}
-        meta["id"] = str(row.get("id") or "")
-    keep = [i for i in c["items"] if i["label"] not in manifest["dropped"]]
+    with _PREP:
+        rec = load_record()
+        cs = today_commutes(now, rec)
+        if not 1 <= int(n) <= len(cs):
+            return {"ok": False, "said": "That choice is not on today's list any more."}
+        c = cs[int(n) - 1]
+        if c.get("state") in ("back", "done"):
+            return {"ok": False, "said": "Tacitus has this work order already."}
+        if c.get("state") == "gone":
+            return {"ok": False, "said": "That work is done already."}
+        snap = snap or live_snap(now=now, record=rec)
+        want = versions(c, snap)
+        have = _ready_file(c)
+        if (tap or reuse) and have and c.get("versions") == want:
+            return {"ok": True, "commute": c["id"], "line": c["line"],
+                    "left_out": left_out_line(c.get("brief") or {}), "file": have}
+        text, manifest = brief(c, snap, contexts=contexts, people=people)
+        if text_out is not None:
+            text_out.append(text)
+        data = text.encode("utf-8")
+        meta = {"id": "", "name": file_name(c), "mimetype": MIMETYPE, "size": len(data)}
+        if store is not None:
+            # A random id under the web store's owner-only prefix: the file is
+            # served only where a choice on Home may be made (web_frontend
+            # OWNER_FILE_PREFIX), and no id can be guessed.
+            row = store.add_file(f"{FILE_PREFIX}{secrets.token_urlsafe(18)}", channel, meta["name"], data,
+                                 MIMETYPE) or {}
+            meta["id"] = str(row.get("id") or "")
+        keep = [i for i in c["items"] if i["label"] not in manifest["dropped"]]
 
-    def fn(r: dict):
-        x = (r.get("commutes") or {}).get(c["id"])
-        if x is None:
-            return None
-        x["items"] = keep
-        x["brief"] = {k: manifest[k] for k in ("chars", "full", "items", "dropped", "sha", "shed")}
-        x["file"] = meta
-        if x.get("state") == "offered":
-            x["state"] = "prepared"
-        x["prepared_at"] = int(now)
-        return x
-    update_record(fn)
+        def fn(r: dict):
+            x = (r.get("commutes") or {}).get(c["id"])
+            if x is None:
+                return None
+            x["items"] = keep
+            x["brief"] = {k: manifest[k] for k in ("chars", "full", "items", "dropped", "sha", "shed")}
+            x["file"] = meta
+            x["versions"] = {i["key"]: want.get(i["key"], "gone") for i in keep}
+            # the stamp is read before a snapshot, so the next check reads it
+            x["light"] = {"targets": targets(dict(c, items=keep), snap), "stamp": ""}
+            x["at_tap"] = bool(tap)
+            if x.get("state") == "offered":
+                x["state"] = "prepared"
+            x["prepared_at"] = int(now)
+            return x
+        update_record(fn)
+        if have and have["id"] != meta["id"]:
+            _remove(store, have["id"])
     _work_brief(c, text, manifest)
     return {"ok": True, "commute": c["id"], "line": c["line"], "left_out": left_out_line(manifest),
             "file": meta}
+
+
+def _withdraw(cid: str, keep: list[dict], now: float) -> None:
+    """A stale file off the card before it is built again: the commute
+    keeps the items still its work (their labels unchanged), with their
+    minutes and line, or leaves the card (`gone`) with none."""
+    today = _local(now).date()
+
+    def fn(r: dict):
+        x = (r.get("commutes") or {}).get(cid)
+        if x is None or x.get("state") not in ("offered", "prepared"):
+            return
+        x.pop("file", None)
+        x.pop("versions", None)
+        x["state"] = "offered" if keep else "gone"
+        if len(keep) != len(x.get("items") or []):
+            x["items"] = keep
+            if keep:
+                x["minutes"] = sum(int(i.get("minutes") or 0) for i in keep)
+                x["line"] = line_of({"kind": x["kind"], "minutes": x["minutes"],
+                                     "items": [dict(i, features={"later": int(i.get("later") or 0)})
+                                               for i in keep]}, today)
+    update_record(fn)
+
+
+def _current(cid: str, now_targets: dict, was_targets, stamp: str) -> None:
+    """The file was found current: keep the stamp read before the
+    snapshot, so the next check needs only the cheap read; with other
+    targets than the stamp covered, none (the next check reads all)."""
+    def fn(r: dict):
+        x = (r.get("commutes") or {}).get(cid)
+        if x is not None:
+            x["light"] = {"targets": now_targets, "stamp": stamp if now_targets == was_targets else ""}
+    update_record(fn)
+
+
+def ready(now: float | None = None, *, store, channel: str = "", home_mode: str = "normal", build=None,
+          changed=None, contexts=None, people: dict | None = None) -> dict:
+    """Home's tick with the commute on: the morning's files made ahead, so
+    a tap shares a file that is there and current. From `ready_before`
+    minutes before the window until he starts one or says Not today,
+    every `check_minutes`: an item that is no longer its commute's work
+    (closed, answered, now a tap, its kind changed) leaves it, and a
+    commute left with none leaves the card; a commute with no file, or
+    whose items changed since its file was made (version: held, answered,
+    new mail on the thread), gets its file again, the stale one first off
+    the card and out of the web store. A file whose rows, cases and
+    projects read the same as when it was last found current (stamps, a
+    few milliseconds) needs nothing more; only the others read the
+    snapshot. The files no one sent are swept first (sweep). `changed()`
+    tells Home after each change. {"built",
+    "gone": [n], "removed": [file ids]}. Never raises."""
+    now = time.time() if now is None else now
+    out: dict = {"built": [], "gone": [], "removed": []}
+    tell = changed or (lambda: None)
+    try:
+        out["removed"] = sweep(now, store)
+        if out["removed"]:
+            tell()
+        cfg = settings()
+        day = _local(now).date().isoformat()
+        if store is None or home_mode not in ("", "normal") or not due(now, cfg, ahead=True):
+            return out
+        rec = load_record()
+        cs = today_commutes(now, rec)
+        if not cs or ((rec.get("days") or {}).get(day) or {}).get("not_today") \
+                or any(c.get("state") in ("started", "back", "done") for c in cs):
+            return out
+        todo = [(i, c) for i, c in enumerate(cs, 1) if c.get("state") in ("offered", "prepared")]
+        if not todo or now - _CHECKED.get(day, 0) < cfg["check"] * 60:
+            return out
+        _CHECKED.clear()
+        _CHECKED[day] = now
+        # The cheap read first: a choice whose file is there and whose rows,
+        # cases and projects are as they were when it was last found current
+        # needs nothing more. Only the others read the whole snapshot.
+        lit = stamps({c["id"]: (c.get("light") or {}).get("targets") for _n, c in todo})
+        todo = [(n, c) for n, c in todo
+                if not (_ready_file(c) and lit.get(c["id"]) and lit[c["id"]] == (c.get("light") or {}).get("stamp"))]
+        if not todo:
+            return out
+        snap = (build or live_snap)(now=now, record=rec, home_mode=home_mode)
+        live = {(x["key"], x["kind"]) for x in candidates(snap, cfg)}
+        for n, was in todo:
+            with _PREP:  # a tap's prepare sees the choice before this or after it, never halfway
+                c = ((load_record().get("commutes") or {}).get(was["id"])) or {}
+                if c.get("state") not in ("offered", "prepared"):
+                    continue
+                keep = [i for i in c["items"] if (i["key"], i["kind"]) in live]
+                if c["kind"] == "plan" and not any(i["kind"] == "plan" for i in keep):
+                    keep = []  # the plan is the choice: its answers do not stand alone
+                moved, stale = len(keep) != len(c["items"]), _ready_file(c)
+                if stale and not moved and c.get("versions") == versions(c, snap):
+                    _current(c["id"], targets(c, snap), (c.get("light") or {}).get("targets"), lit.get(c["id"]))
+                    continue
+                if stale or moved:
+                    _withdraw(c["id"], keep, now)
+                    if stale:
+                        _remove(store, stale["id"])
+                    tell()
+                if not keep:
+                    out["gone"].append(n)
+                    continue
+                try:
+                    got = prepare(n, now=now, store=store, channel=channel, snap=snap, contexts=contexts,
+                                  people=people, reuse=True)
+                except Exception as e:
+                    print(f"commute: choice {n}'s file was not made: {str(e)[:200]}", file=sys.stderr)
+                    continue
+            if got.get("ok"):
+                out["built"].append(n)
+                tell()
+    except Exception as e:
+        print(f"commute: the files were not made ready: {str(e)[:200]}", file=sys.stderr)
+    return out
+
+
+def sweep(now: float, store) -> list[str]:
+    """The files the morning made that he never sent leave the web store
+    (they may hold mail at full): every earlier day's, and today's once
+    the window closed. A file he sent stays. The ids taken out."""
+    if store is None or not _owner():
+        return []
+    local = _local(now)
+    today, over = local.date().isoformat(), local.strftime("%H:%M") >= str(settings()["until"])
+    rec = load_record()
+    dead = [(cid, f["id"]) for cid, c in (rec.get("commutes") or {}).items()
+            if c.get("state") in ("offered", "prepared", "gone") and (f := _ready_file(c))
+            and (str(c.get("day") or "") < today or (c.get("day") == today and over))]
+    if not dead:
+        return []
+    for _cid, fid in dead:
+        _remove(store, fid)
+
+    def fn(r: dict):
+        for cid, fid in dead:
+            x = (r.get("commutes") or {}).get(cid) or {}
+            if (x.get("file") or {}).get("id") == fid:
+                x.pop("file")
+                x["swept_at"] = int(now)
+    update_record(fn)
+    return [fid for _cid, fid in dead]
 
 
 def _work_brief(c: dict, text: str, manifest: dict) -> None:
@@ -1895,7 +2238,8 @@ def _work_brief(c: dict, text: str, manifest: dict) -> None:
 
 def act(n: int, what: str, *, now: float | None = None) -> dict:
     """The card's acts on today's batch `n`: `start` (he sent it to
-    Claude) or `not_today` (every batch, for today). The record keeps it
+    Claude: his marks on its items are cleared, and a second start is
+    a no-op) or `not_today` (every batch, for today). The record keeps it
     for the rest rule and the learner."""
     now = time.time() if now is None else now
     day = _local(now).date().isoformat()
@@ -1911,31 +2255,70 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
         if not 1 <= int(n) <= len(ids):
             return {"ok": False, "said": "That choice is not on today's list any more."}
         x = r["commutes"][ids[int(n) - 1]]
+        if x.get("state") == "gone":
+            return {"ok": False, "said": "That work is done already."}
+        # A second start (the share's own answer after the one sent as the
+        # page left) changes nothing.
         if x.get("state") in ("offered", "prepared"):
             x["state"] = "started"
             x["started_at"] = int(now)
+            for it in x.get("items") or []:  # his mark was for this commute: it went
+                (r.get("marks") or {}).pop(it["key"], None)
         return {"ok": True, "said": "On your commute: " + x["line"], "commute": x["id"]}
     if what not in ("start", "not_today"):
         return {"ok": False, "said": "That choice is not known."}
     return update_record(fn)
 
 
-def card(now: float | None = None, record: dict | None = None) -> dict:
-    """What the Home card draws, ready to draw (the card itself is a later
-    change): {"show", "title", "lines": [{"n", "line", "state", "left_out"}],
-    "started": line or ""}. `show` is False outside the window, on a day
-    he said Not today, or with nothing on the list."""
+# What the card says, ready to draw (card): every word the app shows on it.
+CARD = {"title": "For your commute",
+        "under": "About {minutes} minutes with Claude. Pick one. Tacitus does the work after.",
+        "send": "Send to Claude",
+        "ready": "Ready: open in Claude",
+        "wait": "Getting it ready. This takes a few seconds.",
+        "not_today": "Not today",
+        "started": "On your commute: {line}",
+        "after": "When you arrive, copy Claude's work order and paste it into Ask Tacitus.",
+        "back": "Tacitus has your work order. It is working on it.",
+        "done": "Tacitus did the work from your commute."}
+
+
+def card(now: float | None = None, record: dict | None = None, cfg: dict | None = None) -> dict:
+    """What the Home card draws, ready to draw: {"show", "title", "under",
+    "lines": [{"n", "line", "state", "left_out", "file", "button"}],
+    "said": [lines], "wait", "not_today", "started"}. A line's `file` is
+    its file when one is made and current (None: the tap makes it, while
+    the card says `wait`), and `button` the words on its control: Send to
+    Claude, or "Ready: open in Claude" for a file a tap had to wait for.
+    Once he sent one, no choices: `said` says it is on his commute and to
+    paste the work order into Ask Tacitus when he arrives, then that
+    Tacitus has it, then that it did the work. `show` is False off his
+    days, outside the window (the sent one too: the card never stays into
+    the afternoon or the evening), on a day he said Not today, and with
+    nothing on the list. A choice whose work all got done elsewhere
+    leaves it; the others keep their numbers."""
     now = time.time() if now is None else now
     rec = record if record is not None else load_record()
+    cfg = cfg or settings()
     cs = today_commutes(now, rec)
     day = ((rec.get("days") or {}).get(_local(now).date().isoformat()) or {})
-    lines = [{"n": i, "line": c["line"], "state": c.get("state") or "offered",
-              "left_out": left_out_line(c.get("brief") or {})} for i, c in enumerate(cs, 1)]
-    started = next((c["line"] for c in cs if c.get("state") == "started"), "")
-    show = bool(cs) and not day.get("not_today") and (in_window(_local(now), settings()) or bool(started))
-    return {"show": show, "title": "For your commute",
-            "under": f"About {settings()['minutes']} minutes with Claude. Pick one. Tacitus does the work after.",
-            "lines": lines, "started": f"On your commute: {started}" if started else ""}
+    live = [(i, c) for i, c in enumerate(cs, 1) if c.get("state") != "gone"]
+    sent = sorted((c for _i, c in live if c.get("state") in ("started", "back", "done")),
+                  key=lambda c: ("started", "back", "done").index(c["state"]))
+    went = sent[0] if sent else None
+    said = []
+    if went is not None:
+        said = ([CARD["started"].format(line=went["line"]), CARD["after"]] if went["state"] == "started"
+                else [CARD[went["state"]]])
+    lines = [] if went is not None else [
+        {"n": i, "line": c["line"], "state": c.get("state") or "offered",
+         "left_out": left_out_line(c.get("brief") or {}), "file": _ready_file(c),
+         "button": CARD["ready"] if c.get("at_tap") and _ready_file(c) else CARD["send"]} for i, c in live]
+    return {"show": bool(live) and not day.get("not_today") and due(now, cfg), "title": CARD["title"],
+            "under": "" if went is not None else CARD["under"].format(minutes=cfg["minutes"]),
+            "lines": lines, "said": said, "wait": CARD["wait"],
+            "not_today": "" if went is not None else CARD["not_today"],
+            "started": said[0] if went is not None and went["state"] == "started" else ""}
 
 
 # ── the command line (the owner's) ───────────────────────────────────

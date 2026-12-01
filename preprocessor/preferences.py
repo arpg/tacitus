@@ -527,6 +527,7 @@ KIND_SAYS = {
     "days_ahead": "whole days, 1 to 366",
     "count": "a number of items, 1 to 500",
     "minutes": "minutes, 1 to 600",
+    "minutes_ahead": "minutes ahead, 0 to 240: \"30\", or 0 for none",
     "ladder": "three whole days in rising order, draft, name and ask: \"1,3,5\"",
     "clock_or_none": "a time of day on a 24-hour clock, \"17:30\", or none (your working hours say)",
     "morning": "a time of day in the morning, 24-hour, at noon or before: \"07:30\" or \"11:00\"",
@@ -595,7 +596,7 @@ SETTINGS: dict[str, Spec] = {
     # conversation on the way in, when, and how much of it.
     "commute.days": Spec("weekdays", "commute", "DAYS", "", "the days Home offers work for your commute"),
     "commute.from": Spec("morning", "commute", "WINDOW", "from",
-                         "the earliest time Home picks the work for your commute"),
+                         "the time the work for your commute starts showing on Home"),
     "commute.until": Spec("morning", "commute", "WINDOW", "until",
                           "the time the commute's work stops showing on Home"),
     "commute.minutes": Spec("minutes", "commute", "BATCH_MINUTES", "",
@@ -645,6 +646,12 @@ SETTINGS: dict[str, Spec] = {
     "commute.weight.plan": Spec("weight", "commute", "WEIGHTS", "plan", "how much your record favours a plan"),
     "commute.weight.put_off": Spec("weight", "commute", "WEIGHTS", "put_off",
                                    "how much your record favours things you keep moving"),
+    "commute.ready_before": Spec("minutes_ahead", "commute", "READY", "before",
+                                 "minutes before the commute's work shows that Home picks it and gets its "
+                                 "files ready for Claude"),
+    "commute.check_minutes": Spec("minutes", "commute", "READY", "check",
+                                  "how often Home checks a ready commute file against its work, and makes it "
+                                  "again when the work changed"),
     # Holds on the times an offer promised (offer_holds.py).
     "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",
                              "days a hold on a time you offered stays after you send it "
@@ -757,6 +764,8 @@ def check_value(key: str, value):
         return _whole(value, 1, 500, "a count")
     if kind == "minutes":
         return _whole(value, 1, 600, "minutes")
+    if kind == "minutes_ahead":
+        return _whole(value, 0, 240, "minutes ahead")
     if kind == "clock_or_none":
         if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "off")):
             return None

@@ -123,13 +123,14 @@ function h(tag, attrs, ...kids) {
 // web app): api(method, path, body) answers a Response, and events(since,
 // sink) opens the event stream and calls sink.open(), sink.event(type, id,
 // data) and sink.down(closed). DIRECT is fetch and EventSource on the base
-// path; relayTransport (below) seals each call for the bot.
+// path; relayTransport (below) seals each call for the bot. `keep` asks the
+// browser to finish the call though the page goes away (fetch's keepalive).
 const apiUrl = (path) => BASE + '/api' + path;
 
 const DIRECT = {
   relay: false,
-  api(method, path, body) {
-    const opt = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+  api(method, path, body, keep = false) {
+    const opt = { method, credentials: 'same-origin', keepalive: keep, headers: { Accept: 'application/json' } };
     if (body instanceof FormData) opt.body = body;
     else if (body !== undefined) {
       opt.body = JSON.stringify(body);
@@ -513,9 +514,11 @@ function renderFile(f) {
 // hands it to the share sheet, where the owner picks Claude. The file is
 // fetched when the button shows, once per file, since iOS shares only while
 // a tap is fresh; where the page cannot share a file, the button saves it.
+// `label` is the button's word once the file is in; `sent(away)` runs once it went: when the share answers, and at
+// once (`away`) when the page goes (iOS leaves for Claude) while the share is open, since its answer may never come.
 const HANDOFF_FILE = /.\.claude\.md$/i;
 const handoffs = new Map(); // file id -> the fetch of its bytes
-function claudeButton(f) {
+function claudeButton(f, label = 'Send to Claude', sent = () => {}) {
   const btn = h('button', { type: 'button', class: 'btn primary small to-claude-file', disabled: true }, 'Getting the file\u2026');
   let got = handoffs.get(f.id);
   if (!got) {
@@ -526,13 +529,15 @@ function claudeButton(f) {
   got.then((file) => {
     btn.disabled = false;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      btn.textContent = 'Send to Claude';
-      btn.onclick = async () => {
-        try {
-          await navigator.share({ files: [file] });
-        } catch (e) {
-          if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`);
-        }
+      btn.textContent = label;
+      btn.onclick = () => {
+        const open = navigator.share({ files: [file] }); // first, inside the tap: nothing is awaited before it
+        let gone = false;
+        const away = (e) => { if (!gone && (e.type === 'pagehide' || document.visibilityState === 'hidden')) { gone = true; sent(true); } };
+        const stop = () => { removeEventListener('pagehide', away); document.removeEventListener('visibilitychange', away); };
+        addEventListener('pagehide', away);
+        document.addEventListener('visibilitychange', away);
+        open.then(() => { stop(); sent(false); }, (e) => { stop(); if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`); });
       };
       return;
     }
@@ -543,6 +548,7 @@ function claudeButton(f) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(u), 60000);
+      sent();
     };
   }).catch((e) => {
     btn.textContent = 'Could not get the file';
@@ -1376,6 +1382,22 @@ const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurr
 const skyHere = () => located((c) => call('POST', '/home/here', { lat: c.latitude, lon: c.longitude, tz: homeZone() })
   .then((r) => { toast(r.said || 'Saved.'); loadHome(); }, (e) => toast(`Not saved: ${e.message}`)));
 
+// The commute card (docs/webchat.md, The commute), every word the bot's: a choice whose file is ready shares it on the
+// tap itself, its bytes fetched when the card drew (iOS refuses a share a slow fetch came before); one with no file
+// asks the bot to make it, says so while it waits, and ends in a second tap on the bot's "Ready: open in Claude".
+const commuteAct = (act, n) => call('POST', '/home/commute', { act, batch: n }).then((r) => { if (!r.ok || act === 'not_today') toast(r.said); }, (e) => toast(e.message)).then(() => loadHome());
+// A start sent as the page goes is not waited on; the share's own answer, if it comes, starts it again (a no-op).
+const commuteStart = (n, away) => (away ? T.api('POST', '/home/commute', { act: 'start', batch: n }, true).catch(() => {}) : commuteAct('start', n));
+const commuteMake = (n) => { S.commuteWait = n; renderThreads(); commuteAct('prepare', n).then(() => { S.commuteWait = 0; renderThreads(); }); };
+function commuteCard(c) {
+  const line = (l) => h('li', { role: 'group', 'aria-labelledby': `cm-${l.n}` }, h('p', { id: `cm-${l.n}` }, l.line),
+    l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null, S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait)
+      : l.file ? claudeButton(l.file, l.button, (away) => commuteStart(l.n, away)) : h('button', { type: 'button', class: 'btn primary', onclick: () => commuteMake(l.n) }, l.button));
+  return h('section', { class: 'h-card h-commute' }, h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
+    c.lines.length ? h('ul', {}, c.lines.map(line)) : null, ...c.said.map((t, i) => h('p', { class: i ? null : 'h-said' }, t)),
+    c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
+}
+
 function renderHome(box) {
   const x = S.home;
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...')); return; }
@@ -1397,6 +1419,7 @@ function renderHome(box) {
     main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
       x.left.length ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null));
   }
+  if (x.commute && x.commute.show) main.push(commuteCard(x.commute));
   if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), items(x.left, x.heads.left, 'left')));
   const ev = x.evening; // after work: the whole list this evening, or the short one again
   if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
@@ -3434,9 +3457,9 @@ function relayTransport(rec) {
   const self = { relay: true, rec, session: null, helloing: null };
 
   // One frame to the relay; its answer frame. The key rides in a header.
-  async function post(route, frame) {
+  async function post(route, frame, keepalive = false) {
     const res = await fetch(`${base}/${route}`, {
-      method: 'POST', credentials: 'omit', cache: 'no-store', headers, body: JSON.stringify(frame),
+      method: 'POST', credentials: 'omit', cache: 'no-store', keepalive, headers, body: JSON.stringify(frame),
     });
     let out = null;
     try { out = await res.json(); } catch { /* not JSON */ }
@@ -3459,7 +3482,7 @@ function relayTransport(rec) {
     : (self.helloing ||= self.hello(null).finally(() => { self.helloing = null; })));
   const forget = (s) => { if (self.session === s) self.session = null; };
 
-  self.api = async (method, path, body) => {
+  self.api = async (method, path, body, keep = false) => {
     let ctype = '';
     let data = new Uint8Array(0);
     if (body instanceof FormData) {
@@ -3476,7 +3499,7 @@ function relayTransport(rec) {
       const s = await session();
       const id = newId();
       try {
-        const [meta, bytes] = unpack(await openFrame(s, await post('c', await sealFrame(s, 'req', id, plain)), 'res', id));
+        const [meta, bytes] = unpack(await openFrame(s, await post('c', await sealFrame(s, 'req', id, plain), keep), 'res', id));
         const status = meta.s >= 200 && meta.s <= 599 ? meta.s : 502;
         return new Response([204, 205, 304].includes(status) ? null : bytes, { status, headers: meta.h || {} });
       } catch (e) {

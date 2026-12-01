@@ -737,7 +737,7 @@ def test_the_relay_transport_takes_only_its_own_answers():
     the relay can forge after the bot ran it."""
     js = read("app.js")
     transport = js[js.index("function relayTransport"):js.index("async function pickTransport")]
-    assert "openFrame(s, await post('c', await sealFrame(s, 'req', id, plain)), 'res', id)" in transport
+    assert "openFrame(s, await post('c', await sealFrame(s, 'req', id, plain), keep), 'res', id)" in transport
     assert "openFrame(s, fr, 'sse', opener.id)" in transport
     assert "frame.k !== kind || frame.id !== id" in js
     assert "if (attempt || method !== 'GET') throw new RelayError('unsure');" in transport

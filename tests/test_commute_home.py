@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,14 @@ import owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
 from test_home_screen import FakeFE  # noqa: E402
 from test_web_frontend import call, make, owner  # noqa: E402
+
+CARD = {"show": True, "title": "For your commute",
+        "under": "About 15 minutes with Claude. Pick one. Tacitus does the work after.",
+        "lines": [{"n": 1, "line": "Your points for 2 letters: Dana Reyes and Lee Park. About 10 minutes.",
+                   "state": "prepared", "left_out": "", "button": "Send to Claude",
+                   "file": {"id": "owner-commute-x", "name": "commute-letter-points-2026-12-01.claude.md",
+                            "mimetype": "text/markdown", "size": 900}}],
+        "said": [], "wait": "Getting it ready. This takes a few seconds.", "not_today": "Not today", "started": ""}
 
 
 def test_the_switch_is_off_by_default_and_never_on_the_settings_page():
@@ -52,8 +61,16 @@ class FakeCommute:
     def tick(self, mode, **kw):
         self.calls.append(("tick", mode, kw))
 
+    def ready(self, now, **kw):
+        self.calls.append(("ready", kw["store"], kw["channel"], kw["changed"]))
+        return {"built": [], "gone": [], "removed": []}
+
+    def sweep(self, now, store):
+        self.calls.append(("sweep", store))
+        return []
+
     def prepare(self, n, **kw):
-        self.calls.append(("prepare", n, kw.get("channel")))
+        self.calls.append(("prepare", n, kw.get("channel"), kw.get("tap")))
         return {"ok": True, "file": {"id": "f3", "name": "commute-answers-2026-12-01.claude.md",
                                      "mimetype": "text/markdown", "size": 10}}
 
@@ -62,7 +79,7 @@ class FakeCommute:
         return {"ok": True, "said": "Not today. The list comes back tomorrow."}
 
     def card(self, now):
-        return {"show": True, "lines": []}
+        return dict(CARD)
 
 
 def test_homes_tick_hands_the_morning_pick_to_the_commute(monkeypatch):
@@ -72,7 +89,9 @@ def test_homes_tick_hands_the_morning_pick_to_the_commute(monkeypatch):
     fe = FakeFE()
     home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
     home.tick()
-    assert cm.calls == []                                   # off: nothing runs
+    home.tick()
+    assert cm.calls == [("sweep", fe.store)]                # off: the day's sweep of unsent files, once
+    cm.calls.clear()
     home.settings["commute"] = "shadow"
     home.tick()
     (what, mode, kw), = cm.calls
@@ -90,7 +109,8 @@ def test_a_change_to_the_switch_needs_no_restart(monkeypatch):
     fe = FakeFE()
     home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
     home.tick()
-    assert cm.calls == []
+    assert [c[0] for c in cm.calls] == ["sweep"]
+    cm.calls.clear()
     live["web"] = {"home": {"commute": "shadow"}}                     # chat.json edited by hand
     home.tick()
     assert [c[:2] for c in cm.calls] == [("tick", "shadow")]
@@ -116,15 +136,16 @@ def test_the_server_call_prepares_starts_and_hides_only_when_on(monkeypatch):
     home.settings["commute"] = "on"
     assert home.commute("prepare", 1)["file"]["name"].endswith(".claude.md")
     assert home.commute("not_today", 0)["ok"]
-    assert cm.calls == [("prepare", 1, "D-owner"), ("not_today", 0)]
+    assert cm.calls == [("prepare", 1, "D-owner", True), ("not_today", 0)]
+    assert fe.changed == 2                                  # Home is read again after each
 
 
 class RouteHome:
     def __init__(self):
         self.calls = []
 
-    def payload(self, tz="", checkin=False):
-        return {}
+    def payload(self, tz="", checkin=False, full=""):
+        return {"greeting": {"text": "Morning."}, "commute": dict(CARD)}
 
     def tick(self):
         return {}
@@ -135,7 +156,7 @@ class RouteHome:
                                                             "mimetype": "text/markdown", "size": 5}}
 
     def commute_card(self):
-        return {"show": True, "title": "For your commute", "lines": []}
+        return dict(CARD)
 
 
 @pytest.fixture
@@ -183,6 +204,78 @@ def test_a_commute_file_opens_only_where_a_choice_on_home_may_be_made(served):
     assert status == 403 and b"Commute" not in raw
     assert owner(served, "GET", f"/api/files/{plain['id']}", headers=deny)[0] == 200
     assert call(served, "GET", url)[0] == 401                         # not signed in as the owner
+
+
+def test_homes_tick_with_the_commute_on_makes_its_files_ahead(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    fe = FakeFE()
+    fe.owner_id = "U1"
+    fe.dm_channel = lambda uid: "D-owner"
+    home = H.Home(fe, clock=lambda: F.at(7, 30), sources=lambda tz: F.sources(), background=False)
+    home.settings["commute"] = "on"
+    home.tick()
+    assert [c[0] for c in cm.calls] == ["tick", "ready"]
+    _what, store, channel, changed = cm.calls[1]
+    assert store is fe.store and channel == "D-owner" and changed == home.changed
+
+
+def _src(hour, minute=0, state="normal", card=CARD):
+    src = F.work_hours(F.sources(state))                    # his work day runs 08:00 to 17:30
+    src.now = F.at(hour, minute)
+    src.evening = True
+    src.commute = card
+    return src
+
+
+def test_homes_payload_carries_the_card_on_a_normal_morning_and_never_away_or_after_work():
+    with F.on(date(2026, 12, 1)):
+        before = H.build(_src(7, 30))
+        assert before["shape"] == "evening" and before["commute"] == CARD    # before his day begins: the commute
+        assert H.build(_src(10, 30))["commute"] == CARD
+        assert H.build(_src(18, 0))["commute"] is None                        # his work day ended
+        assert H.build(_src(7, 30, "travel"))["commute"] is None
+        assert H.build(_src(7, 30, "vacation"))["commute"] is None
+        assert H.build(_src(7, 30, card={**CARD, "show": False}))["commute"] is None
+        assert H.build(_src(7, 30, card={}))["commute"] is None
+
+
+def test_homes_own_payload_reads_the_card_only_with_the_commute_on(monkeypatch):
+    cm = FakeCommute()
+    monkeypatch.setattr(H, "_commute", lambda: cm)
+    monkeypatch.setattr(H, "_live_web_block", lambda: None)
+    with F.on(date(2026, 12, 1)):
+        fe = FakeFE()
+        home = H.Home(fe, clock=lambda: F.at(10, 30), sources=lambda tz: F.work_hours(F.sources()),
+                      background=False)
+        assert home.payload()["commute"] is None
+        home.settings["commute"] = "on"
+        home._cache.clear()
+        assert home.payload()["commute"] == CARD
+
+
+def test_a_device_that_may_not_open_the_file_gets_no_card(served):
+    status, _h, raw = owner(served, "GET", "/api/home")
+    assert status == 200 and json.loads(raw)["commute"] == CARD
+    for refused in ({"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"},
+                    {"X-Tacitus-Relay": "0123456789abcdef"}):
+        got = json.loads(owner(served, "GET", "/api/home", headers=refused)[2])
+        assert got["commute"] is None and got["greeting"] == {"text": "Morning."}
+        assert json.loads(owner(served, "GET", "/api/home/commute", headers=refused)[2])["show"] is False
+    allow = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "allow"}
+    assert json.loads(owner(served, "GET", "/api/home", headers=allow)[2])["commute"] == CARD
+
+
+def test_the_web_store_takes_a_file_out_with_its_bytes(served):
+    store = served.store
+    row = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-plan-2026-12-01.claude.md",
+                         b"# Commute", "text/markdown")
+    disk = Path(row["path"])
+    assert disk.exists() and store.remove_file(row["id"]) is True
+    assert store.file(row["id"]) is None and not disk.exists()
+    assert store.remove_file(row["id"]) is False
+    assert owner(served, "GET", f"/api/files/{row['id']}")[0] == 404
 
 
 def _part(name="row", keep="summary", provenance="assistant"):

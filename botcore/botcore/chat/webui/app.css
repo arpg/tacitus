@@ -1126,6 +1126,10 @@ button.h-row { min-height: 44px; border: 0; background: none; } .h-done .h-body 
 .h-page > .h-peek { grid-column: 1 / -1; } .h-peek .h-block:not(.open) :is(.h-top, .h-detail), .h-peek .h-block:not(.open) > .h-acts { display: none; }
 .h-peek .h-block:not(.open) > .h-item { grid-template-columns: minmax(0, 1fr); } .h-peek .h-block:not(.open) .h-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .h-question .btn { margin-top: 12px; min-height: 44px; }
+/* The commute card: each choice's line with its control under it, then Not today. */
+.h-commute { border-left: 6px solid var(--accent); } .h-commute ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 14px; }
+.h-commute li { display: grid; gap: 6px; justify-items: start; } .h-commute li + li { padding-top: 14px; border-top: 1px solid var(--border); }
+.h-commute .btn { min-height: 44px; font-size: 15px; } .h-commute > .btn.plain { margin: 6px 0 -6px -14px; }
 .h-since ul, .h-done ul, .h-cal ul { list-style: none; margin: 0; padding: 0; }
 .h-since li, .h-done li, .h-cal li { border-top: 1px solid var(--border); }
 .h-since li:first-child, .h-done li:first-child, .h-cal li:first-child { border-top: 0; }

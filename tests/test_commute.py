@@ -6,6 +6,7 @@ level, with a letter's materials as text and the size bound. Made-up
 data, a pinned clock, every store in a temp dir."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import sqlite3
 import sys
@@ -20,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import cases  # noqa: E402
 import context_world as W  # noqa: E402
 import commute as C  # noqa: E402
 import commute_order as CO  # noqa: E402
@@ -30,6 +32,7 @@ import item_work  # noqa: E402
 import ledger  # noqa: E402
 import owner_trust  # noqa: E402
 import preferences as P  # noqa: E402
+import project_store  # noqa: E402
 import remote_llm  # noqa: E402
 import resident_io  # noqa: E402
 
@@ -63,6 +66,7 @@ def env(tmp_path, monkeypatch):
     (ea / "letters").mkdir(parents=True)
     monkeypatch.setattr(doc_text, "EA_DIR", ea)
     C._TICKED.clear()
+    C._CHECKED.clear()
     CO._PENDING.clear()
     CO._LOADED.clear()
     CO.set_hooks()
@@ -671,3 +675,324 @@ def test_the_commute_settings_take_mornings_weekdays_and_weights(env):
                      ("commute.weight.plan", 9), ("commute.weight.plan", True)):
         with pytest.raises(ValueError):
             P.check_value(key, bad)
+
+
+# ── the files made ahead, kept current, and swept ───────────────────
+
+class Store:
+    """The web store as the commute uses it: files in, files out."""
+
+    def __init__(self):
+        self.files: dict = {}
+        self.added = 0
+
+    def add_file(self, fid, channel, name, data, mimetype):
+        self.files[fid] = (channel, name, data, mimetype)
+        self.added += 1
+        return {"id": fid, "name": name, "size": len(data)}
+
+    def remove_file(self, fid):
+        return self.files.pop(fid, None) is not None
+
+
+def _at(hour, minute=0, day=1):
+    return datetime(2026, 12, day, hour, minute, tzinfo=ZONE).timestamp()
+
+
+def _ready(store, now=NOW, things=None, **kw):
+    snap = _snap(_things() if things is None else things)
+    return C.ready(now, store=store, channel="D-owner", build=lambda **k: snap, contexts=lambda keys: {}, people={},
+                   **kw)
+
+
+def _nth(kind):
+    return next(i for i, c in enumerate(C.today_commutes(NOW), 1) if c["kind"] == kind)
+
+
+def test_the_morning_files_are_made_ahead_and_the_card_carries_them(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store, told = Store(), []
+    assert [line["file"] for line in C.card(NOW)["lines"]] == [None] * 3          # picked, not made yet
+    got = _ready(store, changed=lambda: told.append(1))
+    assert got == {"built": [1, 2, 3], "gone": [], "removed": []} and len(told) == 3
+    card = C.card(NOW)
+    assert [line["button"] for line in card["lines"]] == ["Send to Claude"] * 3
+    files = [line["file"] for line in card["lines"]]
+    assert set(store.files) == {f["id"] for f in files}
+    assert all(f["id"].startswith("owner-commute-") and f["name"].endswith(".claude.md")
+               and f["mimetype"] == "text/markdown" for f in files)
+    assert all(store.files[f["id"]][0] == "D-owner" for f in files)
+    assert [c["state"] for c in C.today_commutes(NOW)] == ["prepared"] * 3
+    # the work unchanged: a check later makes nothing again
+    assert _ready(store, now=NOW + 600)["built"] == [] and store.added == 3
+
+
+def test_with_ready_before_the_pick_and_its_files_come_before_the_card(env):
+    early = _at(4, 45)
+    build = lambda **kw: _snap(_things())  # noqa: E731
+    assert C.tick("on", now=early, build=build) is None                   # 0 minutes ahead: at the window
+    assert _ready(Store(), now=early)["built"] == []
+    P.update(lambda d: P.set_setting(d, "commute.ready_before", 30, provenance="owner", quote="half an hour before"))
+    C._TICKED.clear()
+    assert C.tick("on", now=early, build=build)["batches"] == 3
+    assert _ready(Store(), now=early)["built"] == [1, 2, 3]
+    assert C.card(early)["show"] is False                                 # the files are ready, the card not yet
+    assert C.card(_at(5, 0))["show"] is True
+
+
+def test_an_items_version_moves_with_its_state_its_answer_and_new_mail(env):
+    t = C.Thing(key="conv:q1", title="Seminar date", reply=True, offered=("Tue", "Thu"))
+    row = {"id": "r1", "status": "open", "updated_at": "2026-12-01T06:00:00+00:00",
+           "thread_brief": {"messages": [{"received": "2026-11-30T15:00:00+00:00"}]}}
+    v = C.version(t, [row])
+    assert v == C.version(dataclasses.replace(t), [dict(row)])
+    newer = dict(row, thread_brief={"messages": [{"received": "2026-12-01T14:10:00+00:00"}]})
+    assert C.version(t, [newer]) != v                                     # new mail on its thread
+    assert C.version(t, [dict(row, status="completed")]) != v             # closed
+    assert C.version(dataclasses.replace(t, state="held"), [row]) != v    # held
+    assert C.version(dataclasses.replace(t, has_draft=True, step="confirm"), [row]) != v   # answered
+
+
+def test_a_ready_file_is_made_again_when_its_work_changes_and_the_stale_one_leaves(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    first = [c["file"]["id"] for c in C.today_commutes(NOW)]
+    things = _things()
+    things[3] = dataclasses.replace(things[3], state="held")              # he held the budget form
+    assert _ready(store, now=NOW + 60, things=things)["built"] == []      # inside the check's two minutes
+    told = []
+    got = _ready(store, now=NOW + 180, things=things, changed=lambda: told.append(C.card(NOW)))
+    n = _nth("put_off")
+    assert got["built"] == [n] and got["gone"] == []
+    # the stale file left the card before the new one was made
+    assert told[0]["lines"][n - 1]["file"] is None and told[-1]["lines"][n - 1]["file"] is not None
+    after = [c["file"]["id"] for c in C.today_commutes(NOW)]
+    assert [a == b for a, b in zip(first, after)] == [i != n for i in (1, 2, 3)]
+    assert first[n - 1] not in store.files and after[n - 1] in store.files and len(store.files) == 3
+
+
+def test_work_done_elsewhere_leaves_its_choice_and_the_others_keep_their_numbers(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    assert C.today_commutes(NOW)[0]["line"].startswith("Your points for 2 letters")
+    things = _things()
+    things[1] = _letter(key="case:c2", name="Lee Park", due="2026-12-18", state="drafted")   # drafted elsewhere
+    things[2] = dataclasses.replace(things[2], step="confirm")             # answered: its draft waits for Send
+    answers = _nth("answers")
+    got = _ready(store, now=NOW + 180, things=things)
+    assert got["gone"] == [answers] and got["built"] == [1]
+    cs = C.today_commutes(NOW)
+    assert cs[0]["line"] == "Your points for 1 letter: Dana Reyes. About 5 minutes." and cs[0]["minutes"] == 5
+    assert [i["label"] for i in cs[0]["items"]] == ["L1"] and cs[answers - 1]["state"] == "gone"
+    assert [line["n"] for line in C.card(NOW)["lines"]] == [i for i in (1, 2, 3) if i != answers]
+    text = store.files[cs[0]["file"]["id"]][2].decode()
+    assert len(store.files) == 2 and "Dana Reyes" in text and "Lee Park" not in text
+    assert C.prepare(answers, now=NOW, store=store, tap=True)["said"] == "That work is done already."
+    assert C.act(answers, "start", now=NOW)["said"] == "That work is done already."
+
+
+def test_a_plan_whose_plan_no_longer_needs_him_leaves_with_its_answers(env):
+    plan = C.Thing(key="row:t1", title="Field trial report", type="task", due="2026-12-14",
+                   last_action_at="2026-11-20", project="p1")
+    ask = C.Thing(key="conv:q1", title="Seminar date", reply=True, offered=("Tue", "Thu"), project="p1")
+    C.tick("on", now=NOW, build=lambda **kw: _snap([plan, ask]))
+    (c,) = C.today_commutes(NOW)
+    assert c["kind"] == "plan" and [i["key"] for i in c["items"]] == ["row:t1", "conv:q1"]
+    store = Store()
+    _ready(store, things=[plan, ask])
+    worked = dataclasses.replace(plan, last_action_at="2026-12-01")      # he worked on it this morning
+    got = _ready(store, now=NOW + 180, things=[worked, ask])
+    assert got["gone"] == [1] and store.files == {} and C.card(NOW)["show"] is False
+
+
+def test_a_tap_with_no_file_ready_makes_it_and_the_card_says_ready(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    tap = dict(now=NOW, store=store, channel="D-owner", snap=_snap(_things()), contexts=lambda keys: {}, people={},
+               tap=True)
+    got = C.prepare(2, **tap)
+    assert got["ok"] and got["file"]["id"] in store.files
+    card = C.card(NOW)
+    assert card["wait"] == "Getting it ready. This takes a few seconds."
+    assert [line["button"] for line in card["lines"]] == ["Send to Claude", "Ready: open in Claude", "Send to Claude"]
+    assert [bool(line["file"]) for line in card["lines"]] == [False, True, False]
+    # a second tap on unchanged work gets the same file, made once
+    assert C.prepare(2, **tap)["file"]["id"] == got["file"]["id"] and store.added == 1
+    # the tick keeps the current file and makes the others
+    _ready(store)
+    assert store.added == 3 and C.card(NOW)["lines"][1]["file"]["id"] == got["file"]["id"]
+
+
+def test_after_he_sends_one_the_card_says_where_the_work_order_goes_and_leaves_with_the_window(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    line = C.today_commutes(NOW)[0]["line"]
+    assert C.act(1, "start", now=NOW + 60)["ok"]
+    card = C.card(NOW + 120)
+    assert card["show"] and card["lines"] == [] and card["not_today"] == "" and card["under"] == ""
+    assert card["said"] == [f"On your commute: {line}",
+                            "When you arrive, copy Claude's work order and paste it into Ask Tacitus."]
+    assert _ready(store, now=NOW + 600)["built"] == []                     # nothing is made after a start
+
+    def state(s):
+        def fn(r):
+            r["commutes"][C.today_commutes(NOW)[0]["id"]]["state"] = s
+        C.update_record(fn)
+    state("back")
+    assert C.card(NOW + 900)["said"] == ["Tacitus has your work order. It is working on it."]
+    state("done")
+    assert C.card(NOW + 900)["said"] == ["Tacitus did the work from your commute."]
+    for late in (_at(11, 0), _at(13, 0), _at(21, 0)):                       # never into the afternoon or the evening
+        assert C.card(late)["show"] is False
+
+
+def test_files_he_never_sent_leave_the_web_store_once_the_window_closes(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    sent = C.today_commutes(NOW)[0]["file"]["id"]
+    C.act(1, "start", now=NOW + 60)
+    assert C.sweep(_at(10, 59), store) == [] and len(store.files) == 3
+    gone = C.sweep(_at(11, 0), store)
+    assert len(gone) == 2 and set(store.files) == {sent}
+    assert [bool(c.get("file")) for c in C.today_commutes(NOW)] == [True, False, False]
+    assert C.sweep(_at(11, 1), store) == [] and C.sweep(_at(6, 0, day=2), store) == []   # the sent one stays
+
+
+def test_an_earlier_mornings_unsent_files_leave_the_next_day(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    store = Store()
+    _ready(store)
+    assert len(store.files) == 3
+    assert len(C.sweep(_at(0, 5, day=2), store)) == 3 and store.files == {}
+    # and ready sweeps first, on its own tick
+    C._TICKED.clear()
+    C.tick("on", now=_at(7, 30, day=2), build=lambda **kw: _snap(_things()))
+    _ready(store, now=_at(7, 30, day=2))
+    assert len(store.files) == 3
+    assert len(_ready(store, now=_at(0, 1, day=3))["removed"]) == 3 and store.files == {}
+
+
+def test_not_today_stops_the_files(env):
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    C.act(0, "not_today", now=NOW)
+    assert _ready(Store())["built"] == [] and C.card(NOW)["show"] is False
+
+
+def test_the_ready_settings_take_minutes_ahead_and_a_check_interval(env):
+    assert P.check_value("commute.ready_before", 0) == 0 and P.check_value("commute.ready_before", "30") == 30
+    assert P.check_value("commute.check_minutes", 5) == 5
+    for key, bad in (("commute.ready_before", 241), ("commute.ready_before", -1), ("commute.check_minutes", 0)):
+        with pytest.raises(ValueError):
+            P.check_value(key, bad)
+    assert C.settings()["ready_before"] == 0 and C.settings()["check"] == 2
+
+
+# ── his marks: one commute each ──────────────────────────────────────
+
+def test_a_mark_is_cleared_once_its_item_went_out_in_a_file_he_sent(env):
+    C.mark("row:b", now=NOW)
+    C.mark("conv:q1", now=NOW)
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things(), record=kw["record"]))
+    marked = {i["key"]: n for n, c in enumerate(C.today_commutes(NOW), 1) for i in c["items"]}
+    assert set(C.load_record()["marks"]) == {"row:b", "conv:q1"}          # both still work: both kept
+    assert C.act(marked["row:b"], "start", now=NOW + 60)["ok"]
+    assert set(C.load_record()["marks"]) == {"conv:q1"}                   # sent: cleared; not sent: kept
+    started = C.today_commutes(NOW)[marked["row:b"] - 1]["started_at"]
+    assert C.act(marked["row:b"], "start", now=NOW + 120)["ok"]           # the share's own answer after it
+    assert C.today_commutes(NOW)[marked["row:b"] - 1]["started_at"] == started
+
+
+def test_a_mark_is_cleared_when_its_item_closed(env):
+    C.mark("row:b", now=NOW)
+    closed = [t for t in _things() if t.key != "row:b"]                    # the next morning it is gone
+    C.tick("on", now=NOW, build=lambda **kw: _snap(closed, record=kw["record"]))
+    assert "row:b" not in (C.load_record().get("marks") or {})
+
+
+def test_a_mark_is_cleared_when_its_item_is_no_longer_commute_work(env):
+    C.mark("row:b", now=NOW)
+    C.mark("conv:q1", now=NOW)
+    things = _things()
+    things[2] = dataclasses.replace(things[2], step="confirm")             # its draft waits for Send: a tap
+    things[3] = dataclasses.replace(things[3], no_reply=True)              # his word: no reply
+    C.tick("on", now=NOW, build=lambda **kw: _snap(things, record=kw["record"]))
+    assert (C.load_record().get("marks") or {}) == {}
+
+
+def test_a_trip_clears_no_mark(env):
+    C.mark("row:b", now=NOW)
+    C.tick("on", now=NOW, build=lambda **kw: _snap([], record=kw["record"], mode="travel"))
+    assert "row:b" in C.load_record()["marks"]
+
+
+# ── the cheap check ──────────────────────────────────────────────────
+
+STAMPED = "2026-11-30T15:00:00Z"
+
+
+def _stores(env, monkeypatch):
+    """A made-up ledger with one reply row, one letter case with an open
+    question, and one project, as the stores keep them."""
+    monkeypatch.setattr(ledger, "DB_PATH", env / "stamp-ledger.db")
+    c = cases.connect()
+    project_store.ensure_schema(c)
+    for rid in ("r1", "r2"):
+        c.execute("INSERT INTO ledger (id, type, status, conversation_id, created_at, updated_at, metadata) "
+                  "VALUES (?, 'response_needed', 'open', ?, ?, ?, '{}')", (rid, f"conv-{rid}", STAMPED, STAMPED))
+    c.execute("INSERT INTO cases (id, kind, opened, updated_at) VALUES ('k1', 'letter', ?, ?)", (STAMPED, STAMPED))
+    c.execute("INSERT INTO case_questions (id, kind, case_id, text, asked_at) "
+              "VALUES ('q1', 'decision', 'k1', 'Top five percent?', ?)", (STAMPED,))
+    c.execute("INSERT INTO projects (id, name, domain, kind, status, created_at, updated_at) "
+              "VALUES ('p1', 'Field trial', 'work', 'project', 'active', ?, ?)", (STAMPED, STAMPED))
+    c.commit()
+    return c
+
+
+def test_the_stamp_moves_with_a_row_a_case_or_a_project_and_with_nothing_else(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    want = {"x": {"rows": ["r1"], "cases": ["k1"], "projects": ["p1"]}, "none": {"rows": []}}
+    first = C.stamps(want)
+    assert first["x"] and first["none"] == "" and C.stamps(want) == first
+    c.execute("UPDATE ledger SET metadata = ? WHERE id = 'r2'", ('{"thread_brief": {"last_inbound": "x"}}',))
+    c.commit()
+    assert C.stamps(want) == first                                       # another row: no change
+    seen = [first["x"]]
+    for change in ("UPDATE ledger SET metadata = '{\"thread_brief\": {\"last_inbound\": \"2026-12-01\"}}' "
+                   "WHERE id = 'r1'",                                     # new mail on its thread
+                   "UPDATE ledger SET status = 'completed' WHERE id = 'r1'",   # closed
+                   "UPDATE case_questions SET answer = 'yes', answered_at = '2026-12-01' WHERE id = 'q1'",
+                   "UPDATE projects SET next_actions = 'Book the boat' WHERE id = 'p1'"):
+        c.execute(change)
+        c.commit()
+        now = C.stamps(want)["x"]
+        assert now not in seen, change
+        seen.append(now)
+    c.close()
+
+
+def test_the_check_reads_only_the_stamps_until_a_row_changes(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    things = [C.Thing(key="conv:conv-r1", title="Panel invitation", reply=True, rows=("r1",),
+                      unknown=("Whether he joins in April.",))]
+    built = []
+
+    def build(**kw):
+        built.append(kw["now"])
+        return _snap(things, record=kw["record"])
+    C.tick("on", now=NOW, build=build)
+    store = Store()
+    kw = dict(store=store, build=build, contexts=lambda keys: {}, people={})
+    assert C.ready(NOW, **kw)["built"] == [1]                             # made: its stamp is not read yet
+    C.ready(NOW + 180, **kw)                                              # the first check reads all, keeps the stamp
+    reads = len(built)
+    assert C.ready(NOW + 360, **kw)["built"] == [] and len(built) == reads    # nothing changed: the stamp alone
+    c.execute("UPDATE ledger SET metadata = '{\"thread_brief\": {\"last_inbound\": \"2026-12-01\"}}' "
+              "WHERE id = 'r1'")
+    c.commit()
+    things[0] = dataclasses.replace(things[0], unknown=("Whether he joins in April.", "Who chairs it."))
+    assert C.ready(NOW + 540, **kw)["built"] == [1] and len(built) == reads + 1
+    c.close()
