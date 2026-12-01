@@ -862,7 +862,7 @@ def test_posting_a_message_dispatches_an_inbound_message(fe):
     assert not msg.is_reply and not msg.is_bot and not msg.is_self and not msg.is_dm
     ev.clear()
     status, _h, body = owner(fe, "POST", "/api/channels/dm/messages", {"text": "x"})
-    ev.wait(5)
+    assert ev.wait(5)
     assert got[-1].channel == "main" and not got[-1].is_dm  # Action requests takes taps only
     ev.clear()
     owner(fe, "POST", "/api/channels/main/messages",

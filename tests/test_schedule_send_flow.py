@@ -678,7 +678,7 @@ def test_cancel_waits_for_a_pass_that_is_already_running():
 
         t = threading.Thread(target=_hold)
         t.start()
-        holding.wait(2)
+        assert holding.wait(60)          # the pass holds the lock before the cancel asks
         with redirect_stdout(io.StringIO()):
             S.cmd_cancel(types.SimpleNamespace(draft_id="OTHER="))
         order.append("cancel-done")
