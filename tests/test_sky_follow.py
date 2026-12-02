@@ -91,8 +91,21 @@ def test_with_no_home_place_set_the_phones_own_place_is_the_scene_not_the_zones_
     got = K.where(src_at(NOON, st), {"kind": "normal"}, st)
     assert (got["lat"], got["lon"], got["label"], got["exact"]) == (*here, "near Denver", True)
     assert tile(NOON, st)["scenery"] == K.scenery_for(*here) != tile(NOON, state("sky", place=None))["scenery"]
-    old = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - (K.FOLLOW_HOURS + 1) * HOUR, pos=here)
-    assert tile(NOON, old)["scenery"] == tile(NOON, state("sky", place=None))["scenery"]  # an old place: the zone's city again
+
+
+def test_a_place_holds_past_the_follow_hours_while_no_device_changed_time_zone():
+    """A phone not opened since last night did not move him to the zone's
+    city. Its place holds until a device is seen in another zone, or the
+    trip days end."""
+    here, city_scene = (40.0, -105.3), tile(NOON, state("sky", place=None))["scenery"]
+    late = NOON - (K.FOLLOW_HOURS + 10) * HOUR
+    old = report(state("sky", place=None), PHONE, tz="America/Denver", at=late, pos=here)
+    assert tile(NOON, old)["scenery"] == K.scenery_for(*here) != city_scene
+    assert K.wants_place(old, PHONE, "America/Denver", NOON)  # and Home asks the phone again when it next looks
+    moved = report(old, DESK, tz="Europe/Lisbon", at=NOON - 600)
+    assert K.followed(moved, NOON) == {"tz": "Europe/Lisbon", "at": NOON - 600, "rough": True}
+    stale = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - (K.TRIP_DAYS + 1) * 86400, pos=here)
+    assert tile(NOON, stale)["scenery"] == city_scene
 
 
 def test_where_am_i_wins_until_a_place_from_his_phone_says_he_is_home():

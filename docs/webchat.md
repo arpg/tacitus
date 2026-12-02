@@ -1180,6 +1180,10 @@ Two signals, both from his own devices to his own Tacitus:
   browser's own location prompt opens only from his tap on "Follow this
   device" in Settings; when the browser says "denied", Home never asks
   and Settings says where to change it.
+  A place holds for those hours, and after them for
+  `home.sky.trip_days` while no device was seen in another time zone
+  since (`sky.followed`): a phone not opened since last night keeps the
+  scene where it was, and does not fall back to the zone's city.
 
 Where the scene is for (`sky.where`): the place "Where am I?" set on
 this trip wins while it holds, until a place his phone sends after it
