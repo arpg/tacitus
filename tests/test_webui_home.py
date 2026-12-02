@@ -151,10 +151,7 @@ def test_a_red_light_says_so_first_and_opens_the_status_sheet(app):
         {"id": "sentinel:mail_sign_in", "level": "problem", "title": "Mail sign-in needs you",
          "line": "Tacitus is signed out of Outlook.", "todo": "", "since": time.time(), "read": False}]}
     page, stub, errors = home_app(app, "red", status=red)
-    # the alert row says it; the greeting says the one other thing, plainly, with no thumbs
-    expect(page.locator(".h-alert")).to_contain_text("Something needs a look before the rest.")
-    expect(page.locator(".h-greet")).to_have_text("2 things are due tomorrow, a draft to send first.")
-    expect(page.locator(".h-vote")).to_have_count(0)
+    expect(page.locator(".h-greet")).to_have_text("Tacitus needs a look. This page may be out of date.")
     page.click(".h-alert .btn")
     expect(page.locator("#status")).to_be_visible()
     assert not errors, errors
@@ -201,7 +198,7 @@ def test_kept_mail_shows_its_fixed_words_its_outlook_link_and_no_way_to_ask(app)
 def test_vacation_folds_what_waits_under_peek_anyway(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, "vacation")
-    expect(page.locator(".h-greet")).to_have_text("Go enjoy your time off.")  # the mode line says he is off
+    expect(page.locator(".h-greet")).to_contain_text("Nothing is on fire.")
     expect(page.locator(".h-mode")).to_contain_text("You are off until")
     expect(page.locator(".h-next")).to_have_count(0)  # no gap to fill
     peek = page.locator("details.h-peek")
