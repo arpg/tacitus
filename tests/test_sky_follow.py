@@ -83,6 +83,18 @@ def test_a_place_far_from_home_is_a_trip_and_a_near_one_is_home():
         assert tile(NOON, st)["label"] == label, km  # within 80 km he is home; beyond it, a trip (near a zone's city)
 
 
+def test_with_no_home_place_set_the_phones_own_place_is_the_scene_not_the_zones_city():
+    """Home is then only a guess, the zone's city. A phone 40 km from it is
+    at home, and the scene and the weather are for where the phone is."""
+    here = (40.0, -105.3)
+    st = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - 600, pos=here)
+    got = K.where(src_at(NOON, st), {"kind": "normal"}, st)
+    assert (got["lat"], got["lon"], got["label"], got["exact"]) == (*here, "near Denver", True)
+    assert tile(NOON, st)["scenery"] == K.scenery_for(*here) != tile(NOON, state("sky", place=None))["scenery"]
+    old = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - (K.FOLLOW_HOURS + 1) * HOUR, pos=here)
+    assert tile(NOON, old)["scenery"] == tile(NOON, state("sky", place=None))["scenery"]  # an old place: the zone's city again
+
+
 def test_where_am_i_wins_until_a_place_from_his_phone_says_he_is_home():
     md = {"kind": "travel", "until": "", "why": "time zone"}
     manual = {"lat": 41.15, "lon": -8.61, "tz": "Europe/Lisbon", "at": NOON - HOUR}
