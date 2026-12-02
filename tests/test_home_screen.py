@@ -185,8 +185,7 @@ def test_a_vacation_block_shows_only_what_is_on_fire():
     assert p["mode"]["kind"] == "vacation" and p["mode"]["until"] == (TODAY + timedelta(days=3)).isoformat()
     assert p["left"] == [] and len(p["held"]) == 6 and p["tally"]["left"] == 0
     assert p["mode"]["line"].startswith("You are off until ") and p["next"] is None
-    assert p["greeting"]["text"] in ("Nothing is on fire. Go enjoy your time off.",
-                                     "Nothing is on fire. Close the app and go.")
+    assert p["greeting"]["text"] == "Go enjoy your time off."   # the tally says nothing is left
     src = F.sources("vacation")
     src.briefing["today_top"][0]["title"] = f"Due {(TODAY - timedelta(days=1)).isoformat()}: Send the workshop review"
     p = H.build(src)
@@ -250,32 +249,23 @@ FACTS = {"part_of_day": "afternoon", "weekday": "Thursday", "done_today": 7, "do
 
 # One lead of each kind, as leads() writes them (made-up kinds and times).
 LEADS = [
-    {"lead": "problem"},
     {"lead": "overdue", "overdue": 1, "what": "a reply"},
     {"lead": "overdue", "overdue": 3, "what": "a letter"},
     {"lead": "due", "due": 1, "what": "a draft to send"},
     {"lead": "due", "due": 2, "what": "a task"},
-    {"lead": "away", "mode": "vacation", "what": ""},
-    {"lead": "away", "mode": "vacation", "what": "a reply"},
-    {"lead": "away", "mode": "travel", "what": "a meeting to set up"},
-    {"lead": "away", "mode": "travel", "what": "", "when": "tonight"},
-    {"lead": "evening", "when": "tonight", "quick": True, "back": "for the morning"},
-    {"lead": "evening", "when": "now", "quick": False, "back": "until 8:00"},
-    {"lead": "evening", "when": "tonight", "quick": True, "left": 1, "what": "a draft to send"},
-    {"lead": "evening", "when": "tonight", "quick": True, "left": 0, "back": "for Monday morning"},
-    {"lead": "news", "since": "Since 9:40", "closed": 3, "drafted": 0},
-    {"lead": "news", "since": "Overnight", "closed": 1, "drafted": 2},
-    {"lead": "news", "since": "Since this morning", "closed": 0, "drafted": 1},
-    {"lead": "left", "left": 0},
-    {"lead": "left", "left": 1, "what": "a question"},
+    {"lead": "evening", "when": "tonight", "quick": True},
+    {"lead": "evening", "when": "now", "quick": False},
+    {"lead": "no_news", "since": "Since 9:40"},
+    {"lead": "no_news", "since": "Overnight"},
     {"lead": "due_tomorrow", "due": 1, "what": "a letter"},
-    {"lead": "calendar", "busy_until": "3:00", "open": True},
-    {"lead": "calendar", "next_at": "2:00", "long": False, "last": True},
-    {"lead": "calendar", "next_at": "4:00", "long": True, "last": False},
-    {"lead": "calendar", "open": True, "had": True},
-    {"lead": "calendar", "starts": "9:30", "tomorrow": True},
-    {"lead": "sky", "weather": "Snow from 3:00"},
-    {"lead": "first", "what": "a reply"},
+    {"lead": "calendar", "busy_until": "3:00", "day_open": True},
+    {"lead": "calendar", "next_at": "2:00", "long": False},
+    {"lead": "calendar", "next_at": "4:00", "long": True},
+    {"lead": "calendar", "last_starts_at": "2:00"},
+    {"lead": "calendar", "meetings_end_at": "4:45"},
+    {"lead": "calendar", "day_open": True, "had": True},
+    {"lead": "calendar", "tomorrow_at": "9:30"},
+    {"lead": "hello"},
 ]
 
 
@@ -284,7 +274,8 @@ LEADS = [
 @pytest.mark.parametrize("change", [{}, {"part_of_day": "morning", "first_look": True}, {"part_of_day": "evening"},
                                     {"part_of_day": "night", "back": "for the morning"},
                                     {"part_of_day": "evening", "shape": "evening", "when": "tonight",
-                                     "back": "for the morning", "held": 4}])
+                                     "back": "for the morning", "held": 4},
+                                    {"mode": "vacation"}, {"mode": "travel"}])
 def test_every_template_line_is_plain_true_to_its_lead_and_never_counts_what_is_left(tone, ld, change):
     """Six things are left (FACTS): no template line says six, in digits or
     words; a count it says is its lead's news, and checked_line, which
@@ -309,11 +300,12 @@ def test_quiet_means_no_jokes_and_facts_only_never_asks_the_model():
     f = {**FACTS, "first_look": True, "part_of_day": "morning"}
     assert H.template({**f, "overdue": 2, "lead": {"lead": "overdue", "overdue": 2, "what": "a reply"}},
                       "breezy", "k") == "2 things are overdue, a reply first. Start there."
-    assert H.template({**f, "light": "problem", "lead": {"lead": "problem"}}, "dry", "k") == \
-        "Tacitus needs a look. This page may be out of date."
-    cal = {**f, "lead": {"lead": "calendar", "next_at": "2:00", "long": False, "last": True}}
-    assert H.template(cal, "facts", "k") == "Your next meeting is at 2:00. It is the last one today."
-    assert H.template(cal, "breezy", "k") == "Morning. Your next meeting is at 2:00. It is the last one today."
+    cal = {**f, "lead": {"lead": "calendar", "last_starts_at": "2:00"}}
+    # a red light: the alert row says it; the line is the lead, plain
+    assert H.template({**cal, "light": "problem"}, "breezy", "k") == "Your 2:00 is the last meeting today."
+    assert H.template(cal, "facts", "k") == "Your 2:00 is the last meeting today."
+    assert H.template(cal, "breezy", "k") == "Morning. Your 2:00 is the last meeting today."
+    assert H.template({**f, "lead": {"lead": "hello"}}, "facts", "k") == "Nothing else to report."
     for state in ("red", "overdue"):
         assert F.payload(state)["greeting"]["plain"] is True
 
@@ -396,7 +388,7 @@ def _home(state="normal", model=None, calibrate=None, clock=None, sources=None):
 
 def test_the_models_line_replaces_the_template_once_it_answers_and_a_bad_one_never_does():
     asked = []
-    line = "Tacitus closed an item and wrote a draft this morning. Quiet one."
+    line = "Two things are due tomorrow, a draft to send first. Easy does it."
     fe, home = _home(model=lambda prompt: asked.append(prompt) or line)
     first = home.payload()
     assert first["greeting"]["by"] == "code"  # Home never waits: the model's line lands after it
@@ -405,7 +397,7 @@ def test_the_models_line_replaces_the_template_once_it_answers_and_a_bad_one_nev
     assert again["greeting"] == {"text": line, "by": "model", "tone": "breezy", "plain": False}
     # a line that counts what is left, or says a number it was not given, never shows
     for bad in ("You have 12 meetings today!", "Afternoon. 6 left, then a quiet evening.",
-                "Six things to go. Tacitus closed an item."):
+                "Six things to go. Two are due tomorrow.", "Tacitus closed an item. Two due tomorrow."):
         fe, home = _home(model=lambda prompt: bad)
         home.payload()
         assert home.payload("", checkin=True)["greeting"]["by"] == "code" and fe.changed == 0, bad

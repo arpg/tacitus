@@ -297,7 +297,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "briefing"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}]} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "wait", "not_today", "started"} \| null}` (the commute card, The commute: null where it does not show, and for a device that may not open its file); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "wait", "not_today", "started"} \| null}` (the commute card, The commute: null where it does not show, and for a device that may not open its file); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.card_says`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked (Status light); 404 for an id the light does not show; 403 "Details show only in Tacitus on your own network." for a relayed request |
@@ -701,23 +701,21 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   each folded where it is long; at the foot of the page, across it,
   "Open, not now (N)" folded, when the owner holds anything (below).
 - Done (nothing left): "You are clear for today. Nothing waits for you.
-  Close the app and go do something else." The greeting leads with what
-  Tacitus did since the last look where it did something, else "All
-  clear.", and there is no gap to fill.
+  Close the app and go do something else." The greeting says something
+  else (the card says this), and there is no gap to fill.
 - Red light or anything overdue: the greeting is the plain line ("A
-  reply is overdue. Start there.", "Tacitus needs a look. This page may
-  be out of date."), no thumbs; a red light also puts "Something needs a
-  look before the rest." with See what (the status sheet) at the top.
+  reply is overdue. Start there."), no thumbs; a red light also puts
+  "Something needs a look before the rest." with See what (the status
+  sheet) at the top, and the greeting does not say it again.
 - Travel: "You are away until Saturday. Only what cannot wait shows
   here. Tacitus holds 4 other things for when you are back." Left for you
   holds what is overdue or due before the day after the trip; the rest
   is under "Show the rest", folded at the foot of the page, with what
   the owner holds after it.
-- Vacation: the greeting "Nothing is on fire.", "You are off until
-  Sunday." under it, no gap to fill, and the held
-  items folded under "Peek anyway"; only an overdue item, or one due in
-  the next day, shows, and then the line names its kind ("A reply cannot
-  wait. Tacitus holds the rest.").
+- Vacation: "You are off until Sunday." under the greeting ("Go enjoy
+  your time off." when nothing else is worth saying), no gap to fill, and
+  the held items folded under "Peek anyway"; only an overdue item, or one
+  due in the next day, shows.
 - After work: the greeting, the ring, the short list under "For tonight
   (N)" ("For now" on a weekend's daytime or before the day begins),
   smallest first; "Show the whole list" under it; the next work day's
@@ -753,9 +751,9 @@ and "Open, not now" use, under "For the morning (N)" ("For Monday morning"
 on a Friday, "Until 8:00" before the day begins) with "These wait for the
 morning.", what the owner set aside after it. Nothing is hidden, snoozed
 or changed: the evening only places items, and each opens in place with
-its choices. The greeting says what is there for tonight and when the rest
-comes back; the ring counts what got done today and what is on the short
-list. "Show the whole list" shows the day's list for this evening only:
+its choices. The greeting says whether what is there for tonight is
+quick, and the fold when the rest comes back; the ring counts what got
+done today and what is on the short list. "Show the whole list" shows the day's list for this evening only:
 the app keeps the evening's key (`evening.key`, when the next work day
 begins) on the device and sends it as `full`; the next evening has
 another. Settings, Home, After work: A short list (the default) or
@@ -769,63 +767,65 @@ the work day (his working hours as local hours there: a 5:30 PM end is
 gap's times, So far today's midnight and the moment a view goes out of
 date all read it; the ledger's dates, the briefing's day and travel
 mode's own rules for what shows keep the home clock. On a trip, the
-evening there is his evening ("Evening. Safe travels. 2 things for
-tonight. Tacitus holds the rest."). With no working hours to read and no `home.day_starts` and
+evening there is his evening (the short list "For tonight", and a
+greeting such as "What is on the list for tonight is quick."). With no working hours to read and no `home.day_starts` and
 `home.day_ends`, Home keeps its one shape. The work record names the
 sections `evening` and `morning` and each record's mode and shape.
 
 **The greeting** (`home_screen.leads`, `choose`, `template`). One line
 about the one thing worth saying now, the way an assistant would say it
-at the water cooler. It never counts what is left: the ring and the list
-under it show that. Code picks the lead by a fixed order; the first that
-holds leads:
+at the water cooler. It never says what another part of Home already
+shows on the same payload: each card's facts are typed
+(`home_screen.card_says`: the tally's counts, the clear card, the next
+gap's `says`, the trip or vacation line, the red light's alert, the sky's
+line, Since you last checked in's `says`, after work the heading and the
+fold, tomorrow's card), each lead's too (`lead_says`), and a lead whose
+facts a card states does not lead. So the greeting never counts what is
+left, says nothing is left, repeats the next gap, the mode line, the
+alert, the weather or what Tacitus did since the last look. Code picks
+the lead by a fixed order; the first that holds leads:
 
-1. The status light is red: "Tacitus needs a look. This page may be out
-   of date."
-2. Something on the list is overdue, by its kind: "A reply is overdue.
+1. Something on the list is overdue, by its kind: "A reply is overdue.
    Start there." ("3 things are overdue, a letter first." when more than
    one).
-3. Something is due today: "A letter is due today."
-4. A trip or a vacation: what cannot wait, by its kind, or that nothing
-   does ("Safe travels. A draft to send cannot wait. Tacitus holds the
-   rest.").
-5. After work: what the short list holds, by its kind, and when the rest
-   comes back ("Only quick things are on the list for tonight. The rest
-   waits for the morning.", "Just one quick thing for tonight: a draft to
-   send.").
-6. What Tacitus did since the visit before this one: the items it closed
-   and the drafts it wrote ("Since this morning, Tacitus closed 3 items
-   and wrote a draft. It waits for your Send."; "Overnight" on a morning
-   after an evening look).
-7. On a normal day, nothing left ("All clear.") or one thing left ("Just
-   one thing left: a reply.").
-8. Something is due tomorrow.
-9. The calendar: "You are in meetings until 3:00.", "Nothing is on your
-   calendar until 2:00." (a free run of three hours or more), "Your next
-   meeting is at 2:00. It is the last one today.", "Your calendar is clear
-   for the rest of the day.", late at night when it starts tomorrow.
-10. Rain or snow on the way, where the sky is on ("Snow from 3:00. Dress
-    for it.").
-11. What is first on the list, by its kind.
+2. Something is due today: "A letter is due today."
+3. After work, with something on the short list: whether it is quick
+   ("What is on the list for tonight is quick.") or only what cannot wait
+   (not on a trip, where the mode line says it).
+4. Nothing new from Tacitus since the visit before this one, when Since
+   you last checked in is not on Home: "Nothing new from Tacitus since
+   1:10." ("overnight" on a morning after an evening look).
+5. Something is due tomorrow.
+6. The calendar, in the first shape the next gap does not state: "You
+   are in meetings until 3:00.", "Your next meeting is at 2:00.", "Your
+   2:00 is the last meeting today.", "Your last meeting today ends at
+   4:45.", "Your calendar is clear for the rest of the day.", late at
+   night when it starts. With the next gap on Home, the greeting says the
+   last meeting or when the meetings end; when the gap says every shape,
+   the calendar does not lead.
+7. A word for the time and the place, with no fact of its own: "Have a
+   good day.", "Enjoy your evening.", "Safe travels.", "Go enjoy your time
+   off."
 
-A count shows only where it is the news: how many are overdue or due,
-what Tacitus did, nothing or one thing left. An item is named by its kind
-alone, from the fields items carry (the item's kind, a request's card, a
-ledger row's type, a work case's own label: "a reply", "a draft to send",
-"a meeting to set up", "a letter"), never by its title, sender or subject.
-On the first look of the day the line starts with the part of the day
-("Morning."). In the morning and the afternoon a line may nudge ("Start
-there.", "It waits for your Send."); after work, in the evening and at
-night it never does, and with the whole list in the evening it says when
-the list can wait ("The list can wait for the morning.").
+A count shows only where it is the news: how many are overdue or due.
+An item is named by its kind alone, from the fields items carry (the
+item's kind, a request's card, a ledger row's type, a work case's own
+label: "a reply", "a draft to send", "a meeting to set up", "a letter"),
+never by its title, sender or subject. On the first look of the day the
+line starts with the part of the day ("Morning."). In the morning and the
+afternoon a line may nudge ("Start there."); after work, in the evening
+and at night it never does, and with the whole list in the evening it
+says when the list can wait ("The list can wait for the morning."), which
+no card says then.
 
 A second look says something new. Home keeps the lead each device was
 shown today (`home:seen`, with `lead_key`); a lead shown on an earlier
 visit (before this visit's check-in) gives way to the next one that
-holds, until all were said, and then the order starts again. A red light
-and something overdue never give way. Within one visit the lead holds
-still. A lead whose facts changed (new news, the next meeting) is a new
-lead.
+holds, until all were said, and then the order starts again. Something
+overdue never gives way. Within one visit the lead holds still. A lead
+whose facts changed (another next meeting) is a new lead; the time of the
+last visit is not ("nothing new since 9:40" and "since 10:40" are the
+same news).
 
 The tone (Settings, Home: Breezy, Dry, Facts only) sets the voice.
 Facts only, a red light or anything overdue gives the plain line: the
@@ -838,18 +838,17 @@ the bot's small jobs' breaker), on a thread of its own. It never goes to
 a hosted model. It gets the lead in plain words (the Facts only line)
 and `writer_facts`: the lead and its facts (the kind words, times, the
 counts that are news), the part of the day, the weekday, whether this
-is the first look, the mode and, after work, when the rest comes back.
+is the first look, the mode and when the list comes back.
 It does not get the size of the list, the day's done count or its parts,
 and the prompt tells it not to say them. A line longer than 120
 characters, on more than one line, with an address, a link, a dash
 between clauses or a number (in digits or words) the facts do not hold
 is dropped, and so is a line that misstates a count
-(`home_screen.counts_ok`): a count after a verb of doing must be what
-Tacitus closed; after a verb of drafting, the drafts it wrote; in a
-clause about what is overdue, due or held, that count; any count of what
-is left must match a count the model was given (none but nothing or one
-left), so "6 things left" never shows; a vague count ("a few replies")
-is refused. The lead's own kind word ("a reply") is a name, not a count.
+(`home_screen.counts_ok`): a count after a verb of doing or of drafting
+must be one the model was given (none is); in a clause about what is
+overdue, due or held, that count; any count of what is left must match
+a count the model was given (none is), so "6 things left" never shows; a
+vague count ("a few replies") is refused. The lead's own kind word ("a reply") is a name, not a count.
 Until it answers, and with no model, the template's line shows. The
 model is asked at most once in five minutes, and again only when what it
 was given changes (`Home._greeting_key`: the day, the tone and

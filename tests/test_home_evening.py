@@ -161,7 +161,8 @@ def test_after_work_the_list_is_short_smallest_first_and_the_rest_waits_in_the_o
         "head": "Tomorrow", "line": "First on the calendar: Planning call at 9:30. First on your list: Data access form."}
     assert p["evening"] == {"key": f"{(WED + timedelta(days=1)).isoformat()}T08:00", "full": False,
                             "button": "Show the whole list"}
-    assert p["greeting"]["text"].endswith("The rest waits for the morning.")
+    # the fold says when the rest comes back; the line says how big tonight's list is
+    assert p["greeting"]["text"] == "What is on the list for tonight is quick."
     assert p["clear"] is None and p["facts"]["shape"] == "evening" and p["facts"]["held"] == 4
     # smallest first: a fire item of twenty minutes comes after the taps
     src = src_at(WED, 18, 30)
@@ -192,8 +193,7 @@ def test_nothing_small_left_says_so_and_when_the_rest_comes_back():
     assert p["left"] == [] and p["clear"] == {"head": "Nothing needs you tonight.",
                                               "line": "The rest waits for the morning."}
     assert p["fold"]["summary"] == "For the morning (4)"
-    assert p["greeting"]["text"] in ("All clear for tonight. Enjoy your evening.",
-                                     "Nothing needs you tonight. Enjoy your evening.")
+    assert p["greeting"]["text"] == "A task is due tomorrow."   # the clear card says nothing needs him tonight
 
 
 def test_a_weekend_and_the_day_before_a_holiday_hold_until_the_next_work_day():
@@ -278,7 +278,7 @@ def test_on_a_trip_eight_hours_ahead_his_evening_is_the_evening_there():
         p = H.build(src)
     assert p["mode"]["kind"] == "travel" and p["mode"]["line"].startswith("You are in another time zone.")
     assert p["heads"]["left"] == "For tonight" and p["facts"]["when"] == "tonight"
-    assert p["greeting"]["text"].startswith("Safe travels.") and "tonight" in p["greeting"]["text"]
+    assert p["greeting"]["text"] == "Safe travels."
     # his working hours are local hours there: the next work day begins at 8:00 in Paris tomorrow
     assert p["tomorrow"]["head"] == "Tomorrow" and "Your day starts at 8:00." not in p["tomorrow"]["line"]
     assert p["evening"]["key"] == f"{(WED + timedelta(days=1)).isoformat()}T08:00"
@@ -324,16 +324,17 @@ def test_the_check_in_and_the_calendar_read_his_day_there():
 # What the greeting says at each time on a working day, after work on and
 # off: the template's line for the fixture's day (the last check-in at
 # 8:12, so 6:00 and 0:30 are a first look). It leads with one thing and
-# never says how many things are left: the tally under it does.
+# never says what another part of Home says: not how many things are left
+# (the tally), not when the rest comes back after work (the fold).
 GREETINGS = {
     (0, False): "Late one. 2 things are due today, a draft to send first.",
     (6, False): "Morning. 2 things are due tomorrow, a draft to send first. Today is a good day for it.",
-    (6, True): "Morning. Only quick things are on the list for now. The rest waits until 8:00.",
-    (12, True): "Since this morning, Tacitus wrote a draft. It waits for your Send.",
-    (18, False): "Since this morning, Tacitus closed an item and wrote a draft. The list can wait for the morning.",
-    (18, True): "Only quick things are on the list for tonight. The rest waits for the morning.",
-    (22, False): "Since this morning, Tacitus closed an item and wrote a draft. The list can wait for the morning.",
-    (22, True): "Only quick things are on the list for tonight. The rest waits for the morning.",
+    (6, True): "Morning. What is on the list for now is quick.",
+    (12, True): "2 things are due tomorrow, a draft to send first. Today is a good day for it.",
+    (18, False): "2 things are due tomorrow, a draft to send first. The list can wait for the morning.",
+    (18, True): "What is on the list for tonight is quick.",
+    (22, False): "2 things are due tomorrow, a draft to send first. The list can wait for the morning.",
+    (22, True): "What is on the list for tonight is quick.",
 }
 # What nudges him toward the list: never after work, in the evening or at night.
 NUDGES = ("Start there", "Start with it", "a good day for it", "waits for your Send", "wait for your Send",
