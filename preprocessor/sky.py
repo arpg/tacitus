@@ -143,7 +143,7 @@ TRIP_DAYS = 14              # home.sky.trip_days: how long a trip's place holds
 # (home.sky.follow_hours), and at once when its time zone changed; a place farther than
 # TRIP_KM (home.sky.trip_km) from home is a trip. SEEN_S: how often a device's time zone,
 # unchanged, is written again (its newest sighting); DEVICES_MAX: the devices kept.
-FOLLOW_HOURS = 6
+FOLLOW_HOURS = 12
 TRIP_KM = 80
 SEEN_S = 3600
 DEVICES_MAX = 8
@@ -760,15 +760,25 @@ def wants_place(st: dict, dev: str, tz: str, now: float) -> bool:
 
 
 def followed(st: dict, now: float) -> dict | None:
-    """Where the devices say he is: the newest place younger than
-    FOLLOW_HOURS ({"lat", "lon", "tz", "at", "rough": False}); else the
-    newest time zone seen ({"tz", "at", "rough": True}); None with nothing
-    reported or following off. A zone alone never outweighs a place."""
+    """Where the devices say he is: the newest place that still holds
+    ({"lat", "lon", "tz", "at", "rough": False}); else the newest time
+    zone seen ({"tz", "at", "rough": True}); None with nothing reported or
+    following off. A place holds for FOLLOW_HOURS, and after that for as
+    long as no device was seen in another time zone since: a
+    phone left in a pocket did not move him to the zone's city. A zone
+    alone never outweighs a place."""
     if not st.get("follow", True):
         return None
     devs = list((st.get("devices") or {}).values())
     hours = st.get("follow_hours", FOLLOW_HOURS) * 3600
-    placed = [d for d in devs if d.get("pos") and 0 <= now - (d.get("pos_at") or 0) <= hours]
+
+    def holds(d: dict) -> bool:
+        age = now - (d.get("pos_at") or 0)
+        stayed = d.get("pos_tz") and not any(o.get("tz") and o["tz"] != d["pos_tz"] and (o.get("seen") or 0) >= d["pos_at"]
+                                             for o in devs)
+        return bool(d.get("pos")) and age >= 0 and bool(age <= hours or stayed)
+
+    placed = [d for d in devs if holds(d)]
     if placed:
         d = max(placed, key=lambda d: d["pos_at"])
         return {"lat": d["pos"][0], "lon": d["pos"][1], "tz": d.get("pos_tz") or "", "at": d["pos_at"], "rough": False}
