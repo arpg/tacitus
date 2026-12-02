@@ -164,8 +164,8 @@
    Paused while Home is off screen (app.js adds `hid`); none with Still scenery or with reduced motion. ------------- */
 @keyframes sky-drift { from { transform: translateX(-24px); } to { transform: translateX(24px); } }
 @keyframes sky-sink { to { transform: translateY(32px); } }
-.h-scene .sc-drift svg { animation: sky-drift 150s steps(24) infinite alternate; }
-.h-hello:is(.f-snow, .f-snow-heavy) .sc-low svg { animation: sky-sink 24s steps(16) infinite; }
+.h-scene .sc-drift svg { animation: sky-drift 20s steps(24) infinite alternate; }
+.h-hello:is(.f-snow, .f-snow-heavy) .sc-low svg { animation: sky-sink 5s steps(16) infinite; }
 .h-hello.hid .h-scene svg { animation-play-state: paused; }
 .h-hello.still .h-scene svg { animation: none; }
 @media (prefers-reduced-motion: reduce) {
