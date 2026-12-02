@@ -196,6 +196,7 @@ under a ShadowFrontend the composite switches the shadow off
   `light_tick` (when the bot's light last looked) beside them. Home's
   records are `meta` rows too: `home:checkin` (the last two visits),
   `home:greeting` (the model's line and the facts it was written for),
+  `home:seen` (today's greeting leads a device was shown, and when),
   `home:sig` (what the last `home` event said), `home:report:<agent>`
   (the briefing text handed to Home) and `home_tick` (when Home last
   looked) (Home).
@@ -700,11 +701,12 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   each folded where it is long; at the foot of the page, across it,
   "Open, not now (N)" folded, when the owner holds anything (below).
 - Done (nothing left): "You are clear for today. Nothing waits for you.
-  Close the app and go do something else." The greeting says the same,
-  and there is no gap to fill.
-- Red light or anything overdue: the greeting is the plain line ("2
-  things are overdue. Start there.", "Tacitus needs a look. 6 things
-  wait for you."), no thumbs; a red light also puts "Something needs a
+  Close the app and go do something else." The greeting leads with what
+  Tacitus did since the last look where it did something, else "All
+  clear.", and there is no gap to fill.
+- Red light or anything overdue: the greeting is the plain line ("A
+  reply is overdue. Start there.", "Tacitus needs a look. This page may
+  be out of date."), no thumbs; a red light also puts "Something needs a
   look before the rest." with See what (the status sheet) at the top.
 - Travel: "You are away until Saturday. Only what cannot wait shows
   here. Tacitus holds 4 other things for when you are back." Left for you
@@ -714,7 +716,8 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 - Vacation: the greeting "Nothing is on fire.", "You are off until
   Sunday." under it, no gap to fill, and the held
   items folded under "Peek anyway"; only an overdue item, or one due in
-  the next day, shows, and then the line says what cannot wait.
+  the next day, shows, and then the line names its kind ("A reply cannot
+  wait. Tacitus holds the rest.").
 - After work: the greeting, the ring, the short list under "For tonight
   (N)" ("For now" on a weekend's daytime or before the day begins),
   smallest first; "Show the whole list" under it; the next work day's
@@ -771,31 +774,90 @@ tonight. Tacitus holds the rest."). With no working hours to read and no `home.d
 `home.day_ends`, Home keeps its one shape. The work record names the
 sections `evening` and `morning` and each record's mode and shape.
 
-**The greeting.** The owner's own model writes it where one is set up
-(`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
-the bot's small jobs' breaker), on a thread of its own, from the facts
-alone: the counts, the part of the day, the weekday, the mode, the next
-event's time, the light's level, never a name, a subject or mail. It
-never goes to a hosted model. The prompt gives it the whole of what is
-left and tells it to speak of that whole or stay general. A line longer
-than 120 characters, on more than one line, with an address, a link, a
-dash between clauses or a number (in digits or words) the facts do not
-hold is dropped, and so is a line that misstates the list
-(`home_screen.counts_ok`): a count of items in a clause about what got
-done, what is overdue or what is held must be that count; of what is
-left, a part it names (replies, taps, to-dos) must be that part's own
-count, and the line must name the whole ("6 things", "6 left") or parts
-that add up to it; a vague count ("a few replies") is refused. "Two
-replies and a tap" above six items never shows. The templates count only
-the whole. Until it answers, and with no
-model, a line from the templates shows, picked by the day. The tone
-(Settings, Home: Breezy, Dry, Facts only) sets the voice; Facts only, a
-red light or anything overdue gives the plain line and asks no model.
-The model is asked at most once in five minutes, and again only when
-the facts it wrote for change. The thumbs record a calibration line in
-the preferences store under the scope `home` ("Liked the Home greeting
-(breezy): ..."), which the next prompt reads; a thumbs down drops the
-model's line at once. No streaks, no scores.
+**The greeting** (`home_screen.leads`, `choose`, `template`). One line
+about the one thing worth saying now, the way an assistant would say it
+at the water cooler. It never counts what is left: the ring and the list
+under it show that. Code picks the lead by a fixed order; the first that
+holds leads:
+
+1. The status light is red: "Tacitus needs a look. This page may be out
+   of date."
+2. Something on the list is overdue, by its kind: "A reply is overdue.
+   Start there." ("3 things are overdue, a letter first." when more than
+   one).
+3. Something is due today: "A letter is due today."
+4. A trip or a vacation: what cannot wait, by its kind, or that nothing
+   does ("Safe travels. A draft to send cannot wait. Tacitus holds the
+   rest.").
+5. After work: what the short list holds, by its kind, and when the rest
+   comes back ("Only quick things are on the list for tonight. The rest
+   waits for the morning.", "Just one quick thing for tonight: a draft to
+   send.").
+6. What Tacitus did since the visit before this one: the items it closed
+   and the drafts it wrote ("Since this morning, Tacitus closed 3 items
+   and wrote a draft. It waits for your Send."; "Overnight" on a morning
+   after an evening look).
+7. On a normal day, nothing left ("All clear.") or one thing left ("Just
+   one thing left: a reply.").
+8. Something is due tomorrow.
+9. The calendar: "You are in meetings until 3:00.", "Nothing is on your
+   calendar until 2:00." (a free run of three hours or more), "Your next
+   meeting is at 2:00. It is the last one today.", "Your calendar is clear
+   for the rest of the day.", late at night when it starts tomorrow.
+10. Rain or snow on the way, where the sky is on ("Snow from 3:00. Dress
+    for it.").
+11. What is first on the list, by its kind.
+
+A count shows only where it is the news: how many are overdue or due,
+what Tacitus did, nothing or one thing left. An item is named by its kind
+alone, from the fields items carry (the item's kind, a request's card, a
+ledger row's type, a work case's own label: "a reply", "a draft to send",
+"a meeting to set up", "a letter"), never by its title, sender or subject.
+On the first look of the day the line starts with the part of the day
+("Morning."). In the morning and the afternoon a line may nudge ("Start
+there.", "It waits for your Send."); after work, in the evening and at
+night it never does, and with the whole list in the evening it says when
+the list can wait ("The list can wait for the morning.").
+
+A second look says something new. Home keeps the lead each device was
+shown today (`home:seen`, with `lead_key`); a lead shown on an earlier
+visit (before this visit's check-in) gives way to the next one that
+holds, until all were said, and then the order starts again. A red light
+and something overdue never give way. Within one visit the lead holds
+still. A lead whose facts changed (new news, the next meeting) is a new
+lead.
+
+The tone (Settings, Home: Breezy, Dry, Facts only) sets the voice.
+Facts only, a red light or anything overdue gives the plain line: the
+lead in plain words, with no greeting word and no nudge, and asks no
+model.
+
+**The model's line.** The owner's own model writes it where one is set
+up (`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
+the bot's small jobs' breaker), on a thread of its own. It never goes to
+a hosted model. It gets the lead in plain words (the Facts only line)
+and `writer_facts`: the lead and its facts (the kind words, times, the
+counts that are news), the part of the day, the weekday, whether this
+is the first look, the mode and, after work, when the rest comes back.
+It does not get the size of the list, the day's done count or its parts,
+and the prompt tells it not to say them. A line longer than 120
+characters, on more than one line, with an address, a link, a dash
+between clauses or a number (in digits or words) the facts do not hold
+is dropped, and so is a line that misstates a count
+(`home_screen.counts_ok`): a count after a verb of doing must be what
+Tacitus closed; after a verb of drafting, the drafts it wrote; in a
+clause about what is overdue, due or held, that count; any count of what
+is left must match a count the model was given (none but nothing or one
+left), so "6 things left" never shows; a vague count ("a few replies")
+is refused. The lead's own kind word ("a reply") is a name, not a count.
+Until it answers, and with no model, the template's line shows. The
+model is asked at most once in five minutes, and again only when what it
+was given changes (`Home._greeting_key`: the day, the tone and
+`writer_facts`, so a change in the count alone keeps the line). The
+thumbs record a calibration line in the preferences store under the
+scope `home` ("Liked the Home greeting (breezy): ..."), which the next
+prompt reads; a thumbs down drops the model's line at once. No streaks,
+no scores.
 
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an
