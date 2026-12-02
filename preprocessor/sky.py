@@ -893,7 +893,8 @@ def where(src, md: dict | None, st: dict) -> dict | None:
     named. In this order: the place "Where am I?" set on this trip (away,
     in the zone he is in, younger than the trip days), until a place his
     phone sends after it says he is home; the phone's place (followed())
-    when it is farther than TRIP_KM from home; home, when it is nearer;
+    when it is farther than TRIP_KM from home; home, when it is nearer (with
+    no home place set, the phone's own place, named by the zone's city);
     away, today's trip block on the calendar or the zone's city; a time
     zone alone that is not home's, roughly at its city; else home."""
     home = src.zone.key
@@ -936,6 +937,8 @@ def where(src, md: dict | None, st: dict) -> dict | None:
         return {"lat": place["lat"], "lon": place["lon"], "tz": here_zone(src, home),
                 "label": _label(place["name"] or "Home"), "exact": True, "ask": False}
     got = _zone_place(home, ask=False)
+    if got and at_home:  # no home place set: his phone's own place stands, not the zone's city it is near
+        got = {**got, "lat": fol["lat"], "lon": fol["lon"], "exact": True}
     return {**got, "tz": here_zone(src, home)} if got else None
 
 

@@ -1181,7 +1181,9 @@ Where the scene is for (`sky.where`): the place "Where am I?" set on
 this trip wins while it holds, until a place his phone sends after it
 is within `home.sky.trip_km` (80 km by default) of home; else the newest
 place younger than the follow hours, from any device, is a trip's place
-when it is farther than that from home, and home when it is nearer;
+when it is farther than that from home, and home when it is nearer
+(with no home place set, home is only the zone's city, so the scene is
+then for the device's own place);
 else, away, today's trip block or the zone's city as before; else the
 newest zone seen, when it is not home's, places him roughly at its
 city from the zone table shipped with Tacitus (`preprocessor/sky_places.bin`,
