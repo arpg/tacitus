@@ -50,24 +50,24 @@ def test_a_devices_time_zone_is_kept_when_it_changes_and_now_and_then(private):
     assert set(K.load()["devices"]) == {PHONE}
 
 
-def test_home_asks_a_device_for_its_place_every_six_hours_and_at_once_in_a_new_zone(private):
+def test_home_asks_a_device_for_its_place_twice_a_day_and_at_once_in_a_new_zone(private):
     assert K.wants_place(K.device_state(), PHONE, "America/Denver", NOON) is True  # no place yet
     assert K.note_place(PHONE, 40.0149, -105.2705, "America/Denver", now=NOON) == {"ok": True}
     kept = K.load()["devices"][PHONE]
     assert kept["pos"] == [40.0, -105.3] and kept["pos_at"] == NOON  # rounded again here to 0.1 degree
-    assert K.wants_place(K.device_state(), PHONE, "America/Denver", NOON + 5 * HOUR) is False
-    assert K.wants_place(K.device_state(), PHONE, "America/Denver", NOON + 6 * HOUR) is True
+    assert K.wants_place(K.device_state(), PHONE, "America/Denver", NOON + 11 * HOUR) is False
+    assert K.wants_place(K.device_state(), PHONE, "America/Denver", NOON + 12 * HOUR) is True
     assert K.wants_place(K.device_state(), PHONE, "Europe/Lisbon", NOON + HOUR) is True  # a new zone: at once
     assert K.wants_place(K.device_state(), "", "America/Denver", NOON) is False
 
 
 def test_the_follow_settings_are_typed_and_no_policy():
-    for key, kind_ok, kind_bad in (("home.sky.follow_hours", "6", 0), ("home.sky.trip_km", "80", 500)):
+    for key, kind_ok, kind_bad in (("home.sky.follow_hours", "12", 0), ("home.sky.trip_km", "80", 500)):
         assert key in P.SETTINGS and not P.is_policy_key(key)
         assert P.check_value(key, kind_ok) == int(kind_ok)
         with pytest.raises(ValueError):
             P.check_value(key, kind_bad)
-    assert P.code_default("home.sky.follow_hours") == K.FOLLOW_HOURS == 6
+    assert P.code_default("home.sky.follow_hours") == K.FOLLOW_HOURS == 12
     assert P.code_default("home.sky.trip_km") == K.TRIP_KM == 80
 
 
@@ -95,8 +95,7 @@ def test_with_no_home_place_set_the_phones_own_place_is_the_scene_not_the_zones_
 
 def test_a_place_holds_past_the_follow_hours_while_no_device_changed_time_zone():
     """A phone not opened since last night did not move him to the zone's
-    city. Its place holds until a device is seen in another zone, or the
-    trip days end."""
+    city. Its place holds until a device is seen in another zone."""
     here, city_scene = (40.0, -105.3), tile(NOON, state("sky", place=None))["scenery"]
     late = NOON - (K.FOLLOW_HOURS + 10) * HOUR
     old = report(state("sky", place=None), PHONE, tz="America/Denver", at=late, pos=here)
@@ -104,8 +103,8 @@ def test_a_place_holds_past_the_follow_hours_while_no_device_changed_time_zone()
     assert K.wants_place(old, PHONE, "America/Denver", NOON)  # and Home asks the phone again when it next looks
     moved = report(old, DESK, tz="Europe/Lisbon", at=NOON - 600)
     assert K.followed(moved, NOON) == {"tz": "Europe/Lisbon", "at": NOON - 600, "rough": True}
-    stale = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - (K.TRIP_DAYS + 1) * 86400, pos=here)
-    assert tile(NOON, stale)["scenery"] == city_scene
+    months = report(state("sky", place=None), PHONE, tz="America/Denver", at=NOON - 90 * 86400, pos=here)
+    assert tile(NOON, months)["scenery"] == K.scenery_for(*here)  # no end while the zone is the same
 
 
 def test_where_am_i_wins_until_a_place_from_his_phone_says_he_is_home():
@@ -126,7 +125,7 @@ def test_a_time_zone_alone_places_him_roughly_and_never_over_a_fresh_place():
     placed = report(dict(rough), DESK, tz="America/Denver", at=NOON - 3 * HOUR, pos=(40.0, -105.3))
     assert tile(NOON, placed)["label"] == "Pine Hollow"  # a place younger than the follow hours outweighs a zone
     assert K.following(placed, NOON, "America/Denver") == "Following where you are: at home."
-    later = NOON + 4 * HOUR  # the place is now older than the follow hours: the zone counts again
+    later = NOON + 10 * HOUR  # the place is now older than the follow hours: the zone counts again
     assert tile(later, placed)["label"] == "near Lisbon"
     home_zone = report(state("sky"), PHONE, tz="America/Denver", at=NOON - 600)
     assert tile(NOON, home_zone)["label"] == "Pine Hollow" and K.following(home_zone, NOON, "America/Denver") == ""

@@ -1173,16 +1173,15 @@ Two signals, both from his own devices to his own Tacitus:
   a device is a sign he moved.
 - The place, once he allowed it: when the browser already may tell where
   it is (`navigator.permissions` says "granted"), Home asks for it at
-  most every `home.sky.follow_hours` (6 by default) and at once after a
+  most every `home.sky.follow_hours` (12 by default, twice a day) and at once after a
   zone change (the payload's `sky.want`), and the page sends it rounded
   on the device to 0.1 degree (about 10 km; `POST /api/home/here` with
   `auto`), which the bot rounds so again (`sky.note_place`). The
   browser's own location prompt opens only from his tap on "Follow this
   device" in Settings; when the browser says "denied", Home never asks
   and Settings says where to change it.
-  A place holds for those hours, and after them for
-  `home.sky.trip_days` while no device was seen in another time zone
-  since (`sky.followed`): a phone not opened since last night keeps the
+  A place holds for those hours, and after them for as long as no
+  device was seen in another time zone since (`sky.followed`): a phone not opened since last night keeps the
   scene where it was, and does not fall back to the zone's city.
 
 Where the scene is for (`sky.where`): the place "Where am I?" set on
