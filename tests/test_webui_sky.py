@@ -82,12 +82,13 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
         stub.set_home(home_with(s))
         shown(page, s)
         expect(page.locator(".h-scene")).to_have_attribute("aria-hidden", "true")
-        land = page.locator(".sc-land use")
+        land = page.locator(".sc-land use:not([transform])")  # the header's own copy, back to front
         expect(land).to_have_count(len(s["land"]))
         for i, layer in enumerate(s["land"]):
             expect(land.nth(i)).to_have_attribute("href", layer)
-        expect(page.locator(".sc-body use")).to_have_count(1 if s["body"] else 0)
-        expect(page.locator(".sc-sky use")).to_have_count(len(s["sky"]))
+        expect(page.locator(".sc-land use")).to_have_count(5 * len(s["land"]))  # and twice more each side, for a wide window
+        expect(page.locator(".sc-body use")).to_have_count(1 if s["body"] else 0)  # one sun or moon
+        expect(page.locator(".sc-sky use:not([transform])")).to_have_count(len(s["sky"]))
         expect(page.locator(".sky-words b")).to_have_text(s["temp"])
         expect(page.locator(".h-sky")).to_contain_text(s["line"])
         # the land, the sun and the moon start under the greeting; the words sit beside the day
@@ -95,6 +96,106 @@ def test_each_scenery_draws_behind_the_header_and_keeps_its_land_under_the_greet
                           and g["side"])(page.evaluate(GEOMETRY)))
         wait_for(lambda: page.evaluate(SIDEWAYS)[0] == 0)
     assert not errors, errors
+
+
+# The scene's box and each layer's painted box against Home's scrolling area (the list's client box: a scrollbar that
+# takes room is not part of it). Each `use` of a layer paints one 640-unit cell of its art, so a layer paints from its
+# first copy's edge to its last one's, cut by its own box, the scene and the area. Also the header and where the land's
+# own copy and the sun or the moon stand, and whether anything scrolls sideways.
+EDGES = """() => { const tl = $('thread-list'), r = tl.getBoundingClientRect(), sc = document.querySelector('.h-scene');
+  const area = [r.left + tl.clientLeft, r.left + tl.clientLeft + tl.clientWidth], s = sc.getBoundingClientRect(), layers = {};
+  for (const div of sc.querySelectorAll('div[class^="sc-"]:not(.sc-body)')) {
+    const svg = div.querySelector('svg'), b = svg.getBoundingClientRect(), d = div.getBoundingClientRect();
+    const cut = getComputedStyle(div).overflowX !== 'visible';
+    const xs = [...svg.querySelectorAll('use')].flatMap((u) => [0, 640].map((x) => new DOMPoint(x, 0).matrixTransform(u.getScreenCTM()).x));
+    layers[div.className] = [Math.max(Math.min(...xs), b.left, cut ? d.left : -1e9, s.left, area[0]),
+      Math.min(Math.max(...xs), b.right, cut ? d.right : 1e9, s.right, area[1])];
+  }
+  const own = sc.querySelector('.sc-land use:not([transform])'), body = sc.querySelector('.sc-body svg');
+  const hello = document.querySelector('.h-hello').getBoundingClientRect();
+  return { area, scene: [s.left, s.right], layers, hello: [hello.left, hello.right], bar: tl.offsetWidth - tl.clientWidth,
+    land: new DOMPoint(320, 0).matrixTransform(own.getScreenCTM()).x,
+    body: body ? (body.getBoundingClientRect().left + body.getBoundingClientRect().right) / 2 : null,
+    sideways: [document.documentElement.scrollWidth - innerWidth, tl.scrollWidth - tl.clientWidth] }; }"""
+SNOW, NIGHT = scene(13, "city", 73), scene(21, "mountain", 0)  # every layer but the body; and the moon over the land
+
+
+def gaps(m: dict, two_columns: bool) -> list[str]:
+    """What keeps the scene from spanning Home's scrolling area: an edge more than 1 px off, a sideways scroll, the
+    land's own copy off the header's middle, or (on two columns) the sun or the moon outside the header."""
+    (lo, hi), (hl, hr) = m["area"], m["hello"]
+    off = [f"{k} paints {a:.1f} to {b:.1f} of {lo:.1f} to {hi:.1f}" for k, (a, b) in {"scene": m["scene"], **m["layers"]}.items()
+           if abs(a - lo) > 1 or abs(b - hi) > 1]
+    if m["sideways"] != [0, 0]:
+        off.append(f"sideways {m['sideways']}")
+    if abs(m["land"] - (hl + hr) / 2) > 1:
+        off.append(f"the land's middle at {m['land']:.1f}, the header's at {(hl + hr) / 2:.1f}")
+    if two_columns and m["body"] is not None and not hl + 100 <= m["body"] <= hr - 20:
+        off.append(f"the body at {m['body']:.1f}, outside the header's {hl:.1f} to {hr:.1f}")
+    return off
+
+
+@pytest.mark.parametrize("width", [382, 390, 669, 951, 1024, 1225, 1280, 1440, 1920, 2560])
+def test_the_scene_spans_homes_scrolling_area_edge_to_edge_at_every_width(app, width):
+    """On a phone, a foldable, a laptop and a wide screen, in both themes:
+    the sky, the stars, the drift, the land and what falls reach both edges
+    of Home's scrolling area and nothing scrolls sideways. The land's own
+    copy stays under the middle of the header, and on two columns (1200 px
+    and up) the sun or the moon runs across the header's column, never under
+    the right column's cards."""
+    from playwright.sync_api import expect
+    phone = width < 600
+    page, stub, errors = app(home=home_with(SNOW), viewport={"width": width, "height": 844 if phone else 900},
+                             context={**(PHONE_CTX if phone else CLOCK), "color_scheme": "dark"})
+    for s in (SNOW, NIGHT):
+        stub.set_home(home_with(s))
+        shown(page, s)
+        expect(page.locator(".h-scene div[class^='sc-']:not(.sc-body)")).to_have_count(4 if s is SNOW else 2)
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme)
+            wait_for(lambda: gaps(page.evaluate(EDGES), width >= 1200), equals=[])
+            wait_for(lambda: (lambda g: g["land"] >= g["greet"] - .5 and g["side"])(page.evaluate(GEOMETRY)))
+    wait_for(lambda: page.evaluate(EDGES)["body"] is not None)  # the moon was measured
+    assert not errors, errors
+
+
+@pytest.fixture(scope="module")
+def classic(browser):
+    """Chromium with the scrollbars a desktop draws beside the page, which take room (the browser tests hide them)."""
+    b = browser.browser_type.launch(ignore_default_args=["--hide-scrollbars"])
+    yield type(browser)(b)
+    b.close()
+
+
+def test_the_scene_stops_at_a_scrollbar_that_takes_room_and_follows_the_window_and_the_channels(classic, stub_factory):
+    """Chrome on Linux and Windows draws a scrollbar beside Home that takes
+    room: the scene reaches it and not under it, with no sideways scroll,
+    as the window narrows from a wide screen to a foldable's width (the
+    stylesheet follows, nothing is read again), with the channels drawn
+    wider, and with the drawer open over Home."""
+    from playwright.sync_api import expect
+    url, stub = stub_factory(home=home_with(SNOW))
+    for nav in ("", "420"):  # the channels' own width, then one the owner dragged wider
+        ctx = classic.new_context(viewport={"width": 2560, "height": 900}, **CLOCK)
+        if nav:
+            ctx.add_init_script(f"try {{ localStorage.setItem('tacitus-menu-width', '{nav}'); }} catch (e) {{}}")
+        try:
+            page = ctx.new_page()
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(url)
+            shown(page, SNOW)
+            wait_for(lambda: page.evaluate(EDGES)["bar"] > 0)  # a scrollbar that takes room
+            wait_for(lambda: page.evaluate("$('channels').getBoundingClientRect().width") > (400 if nav else 0))
+            for width in (2560, 1920, 1440, 1225, 1200, 1100, 1024, 951, 669):
+                page.set_viewport_size({"width": width, "height": 900})
+                wait_for(lambda: gaps(page.evaluate(EDGES), width >= 1200), equals=[])
+            page.click("#menu")  # 669 px: the channels open as a drawer over Home
+            expect(page.locator("body.drawer #channels")).to_be_visible()
+            wait_for(lambda: gaps(page.evaluate(EDGES), False), equals=[])
+            assert not errors, errors
+        finally:
+            ctx.close()
 
 
 def test_only_the_scenery_shown_is_fetched(app):

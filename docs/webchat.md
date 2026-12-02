@@ -1253,12 +1253,18 @@ place rounded to about 11 km, to Open-Meteo, as above.
 
 **The app's side.** The scene is the first child of Home's header and
 takes no room of its own: it reaches up under the bar (which blurs it),
-out to the pane's edges and just under the first card, and fades into the
-page there. The land's top row is just under the greeting, so the land
-stands in the strip the vote buttons sit in (on a day whose greeting has
-no vote buttons the header keeps that strip for it), and the sun or the
-moon stands there too, right of the vote buttons and never behind the
-words. When a plain line comes first under the header ("Last updated
+out to both edges of Home's scrolling area at every width (up to a
+scrollbar that takes room, never under it or past it) and just under the
+first card, and fades into the page there. The land's top row is just
+under the greeting, so the land stands in the strip the vote buttons sit
+in (on a day whose greeting has no vote buttons the header keeps that
+strip for it), and the sun or the moon stands there too, right of the
+vote buttons and never behind the words. The land is centred under the
+header. Where Home has two columns (1200 px and up) the header is the left
+one: each layer repeats on each side out to the area's edges, the nearer
+copy mirrored so every edge meets its own twin, and the sun or the moon
+runs across the header's column only, so it never passes under the right
+column's cards. When a plain line comes first under the header ("Last updated
 ...", a status alert) the scene ends above it, so the line sits on the
 page's own ground. With the sky off there is no scene and no room kept
 for one, and Home looks as it did before the sky. The words beside the
