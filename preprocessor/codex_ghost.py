@@ -459,6 +459,13 @@ def read_limits(timeout: int = 30, runner=None) -> dict:
             pass
 
 
+def cached_limits() -> dict:
+    """The saved windows as limits() last wrote them, with no call; {}
+    when there are none. The reply footer reads this (turn_usage.py)."""
+    cached = _read_private(LIMITS)
+    return cached if isinstance(cached, dict) else {}
+
+
 def limits(fresh: bool = False, runner=None) -> dict:
     """The cached windows, refreshed after LIMITS_TTL_S."""
     cached = _read_private(LIMITS) or {}

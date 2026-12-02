@@ -479,20 +479,23 @@ def test_every_claude_command_line_goes_through_the_builder():
 
 def test_resident_replies_carry_the_usage_footer():
     """A resident reply ends with session and weekly usage and their reset
-    times, as a per-thread reply does; only the label differs."""
+    times, as a per-thread reply does; only the label differs. The
+    resident is a Claude session, so the footer is Claude's plan."""
     fn = _fn_body("_try_resident_dispatch")
-    assert '_fmt_usage(footer_usage(), elapsed, label="EA resident")' in fn
+    assert '_turn_usage.turn_footer("claude", elapsed, label="EA resident")' in fn
     assert "response = reply + footer" in fn
 
 
 def test_usage_comes_from_the_runs_with_no_api_call_per_reply():
     """Each Claude run's rate_limit_event is saved (rate_limits.py); the
-    reply footers read it (footer_usage, which asks the endpoint at most
-    once per gap), and only the `usage` command may start a refresh run."""
+    reply footers read it (turn_usage.turn_footer, which for a Claude turn
+    is footer_usage, asking the endpoint at most once per gap), and only
+    the `usage` command may start a refresh run."""
     runner = _fn_body("_run_claude_streaming")
     assert 'elif etype == "rate_limit_event" and not extra_env:' in runner
     assert "_note_rate_limits(event, label)" in runner
-    assert "usage_data = footer_usage()" in _fn_body("_record_invocation")
+    assert "_turn_usage.turn_footer(provider, elapsed_sec, label=label)" in _fn_body("_record_invocation")
+    assert "footer_usage(" not in BOT_SRC
     assert "get_usage(" not in BOT_SRC
     assert BOT_SRC.count("_usage_refresh_run") == 2
     assert "report_usage(refresh=_usage_refresh_run)" in BOT_SRC
@@ -1305,7 +1308,15 @@ def test_the_tier_is_picked_after_the_draw_and_named_in_the_footer():
     assert "_cmd = _tiers.parse_command(user_msg)" in cmd and "_sess.remember(thread_ts, tier=tier)" in cmd
     assert "_tiers.model_alias(model, default_model=MODEL)" in cmd
     rec = _fn_body("_record_invocation")
-    assert "_fmt_usage(usage_data, elapsed_sec, label=label)" in rec
+    assert "_turn_usage.turn_footer(provider, elapsed_sec, label=label)" in rec
+    # the footer shows the plan of the provider the tier ran on, never
+    # another's: Codex's for a Codex turn, none for the local model
+    assert "provider=_routing.harness_of(tier_name))" in hm
+    assert hm.count("_record_invocation(") == 1
+    cmd = BOT_SRC[BOT_SRC.index('if user_msg.strip().lower() in ("usage", "quota", "limits"):'):]
+    cmd = cmd[:cmd.index("return\n")]
+    assert "for part in _turn_usage.more_reports():" in cmd
+    assert 'response += "\\n\\n" + part' in cmd
 
 
 def test_raw_tool_markup_in_a_remote_turn_sends_it_back_to_claude():

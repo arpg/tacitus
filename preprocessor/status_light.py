@@ -493,18 +493,21 @@ def src_usage(ctx: Ctx) -> list[Condition]:
             near.append((name, pct, resets))
     if not full and not near:
         return []
-    detail = f"The plan's reading from {_iso(taken)} ({_plain(reading.get('source'), 64)}):\n" + "\n".join(
+    # The reading is the Claude plan's (rate_limits: Claude runs report
+    # it), so the words name Claude: on an install whose chat runs on
+    # Codex, a full Claude plan stops only the work done on Claude.
+    detail = f"The Claude plan's reading from {_iso(taken)} ({_plain(reading.get('source'), 64)}):\n" + "\n".join(
         f"{n}: {p:.0f}% used, resets {_iso(r)}" for n, p, r in full + near)
     if full:
         until = max((r for _n, _p, r in full if r), default=None)
-        return [Condition("usage", "problem", "Plan limit reached",
-                          "Tacitus has used all of its plan for now, so it cannot answer.",
-                          "Nothing to do. It works again when the plan resets.", "", detail,
+        return [Condition("usage", "problem", "Claude plan limit reached",
+                          "Tacitus has used all of its Claude plan for now, so its work on Claude waits.",
+                          "Nothing to do. Claude works again when the plan resets.", "", detail,
                           until=until, push=True)]
     until = min((r for _n, _p, r in near if r), default=None)
-    return [Condition("usage", "warn", "Plan nearly used",
-                      "Tacitus has used most of its plan for now.",
-                      "Nothing to do. It may stop answering for a while before the plan resets.",
+    return [Condition("usage", "warn", "Claude plan nearly used",
+                      "Tacitus has used most of its Claude plan for now.",
+                      "Nothing to do. Its work on Claude may stop for a while before the plan resets.",
                       "", detail, until=until)]
 
 
