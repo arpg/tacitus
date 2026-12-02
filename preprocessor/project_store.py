@@ -222,8 +222,10 @@ def cmd_add_project(args) -> int:
 
 
 def _room_note() -> str:
-    """What add-project says about the project's room: the bot opens one
-    after the turn in the collaborator mode; the other modes have none."""
+    """What add-project says about the project's room: in the collaborator
+    mode the bot opens one after a chat turn, and a project made outside
+    one has none until the owner opens it (the web chat's Home asks him,
+    room_offers); the other modes have none."""
     try:
         try:
             import ea_config as _ea_config
@@ -233,7 +235,8 @@ def _room_note() -> str:
     except Exception:
         rooms = False
     if rooms:
-        return "the bot opens its room after this turn"
+        return ("the bot opens its room after this chat turn; made outside a chat turn it has none "
+                "until the user opens it: the web chat's Home asks him, or `open a channel for <id>`")
     return ("none: project rooms come with the collaborator mode; this install has no "
             "rooms, so the project lives in the main chat")
 

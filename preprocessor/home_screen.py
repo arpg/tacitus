@@ -55,6 +55,12 @@ further off at the hold coming two days away, or the owner's own work on it
 (a note, a draft, an answer, Ask, Later), which ends the hold for good
 (ledger.py unhold, or the status the choice sets). The briefing asks the
 same predicate, so the two agree.
+
+A room for a new project: where the install opens rooms, a project made in
+the last days with no room (room_offers.offers) is an item of kind `room`
+on the list, "New project", its name and "Open a room for it?", with Open
+a room and Not now (home_items). The owner's Not now is kept in Home's own
+store for good (rooms_not_now).
 """
 from __future__ import annotations
 
@@ -127,9 +133,10 @@ GREETING_TIMEOUT_S = 25
 GREETING_EVERY_S = 300
 PURPOSE = "chat-home"
 # Rough minutes per item, for "that is enough for ...": a tap, a reply, a
-# task from the briefing's list. The defaults of the `home.minutes.<kind>`
-# settings (_mins), which the owner's record is to teach.
-MINUTES = {"request": 2, "reply": 10, "item": 20, "question": 3, "proposal": 2}
+# task from the briefing's list, a room for a new project. The defaults of
+# the `home.minutes.<kind>` settings (_mins), which the owner's record is
+# to teach.
+MINUTES = {"request": 2, "reply": 10, "item": 20, "question": 3, "proposal": 2, "room": 1}
 # After work (docs/webchat.md, Home, After work): when the owner's work day
 # ends and when the next begins ("HH:MM" on his home clock). None reads
 # them from his working hours: the wh windows on the EA-Managed calendar
@@ -148,7 +155,7 @@ EVENING_MINUTES = 5
 # one draft, one event or one invite is a look and a tap; a card kind not
 # named there takes reading (several drafts, a site to publish, a form).
 KIND_STEP = {"proposal": "check_done", "which": "answer", "question": "answer", "conversation": "answer",
-             "reply": "reply", "item": "do", "letter": "do", "case": "do"}
+             "reply": "reply", "item": "do", "letter": "do", "case": "do", "room": "confirm"}
 CARD_STEP = {"send": "confirm", "schedule": "confirm", "event": "confirm", "event_update": "confirm",
              "event_delete": "confirm", "invite": "confirm", "room": "confirm",
              "close": "check_done", "closed": "check_done", "replies": "reply"}
@@ -326,6 +333,12 @@ class Sources:
     # it sent: the evening's key, workday()).
     evening: bool = False
     full: str = ""
+    # A room for a new project (room_offers): the projects made in its
+    # window as room_offers.recent reads them (only where the install opens
+    # rooms), and the ones the owner said Not now to, from Home's store
+    # ({project id: when}).
+    projects: list = field(default_factory=list)
+    room_not_now: dict = field(default_factory=dict)
 
 
 def _today(src: Sources) -> date:
@@ -895,6 +908,8 @@ def left(src: Sources) -> list[dict]:
       on_hold()'s, folded at the bottom of Home. Once its hold ends (new
       mail, a date coming two days away, his own work on it) it is back here
       at once, whether or not today's briefing listed it (_returned).
+    - A new project with no room, where the install opens rooms
+      (_rooms_left): Open a room or Not now.
 
     Each is {"id", "kind", "label", "title", "detail", "urgency", "due",
     "fire", "mins", "href"?}: a request opens its block in Action requests;
@@ -1071,12 +1086,33 @@ def left(src: Sources) -> list[dict]:
         _writing(out, src)
         _conversations(out, src, set(held), held_convs)
         _noted(out, src)
+    _rooms_left(out, src)
     rank = {"overdue": 0, "soon": 1, "calm": 2}
-    kinds = {"request": 0, "proposal": 1, "which": 1, "question": 1, "reply": 2, "item": 3, "letter": 3,
-             "case": 3, "conversation": 4}
+    kinds = {"request": 0, "proposal": 1, "which": 1, "question": 1, "room": 1, "reply": 2, "item": 3,
+             "letter": 3, "case": 3, "conversation": 4}
     out.sort(key=lambda x: (bool(x.get("_stale")), rank.get(x["urgency"], 2), kinds[x["kind"]],
                             x["due"] or float("inf")))
     return out[:_setting("home.left_max", LEFT_MAX)]
+
+
+# The longest project name a room's offer shows, cut on a word.
+ROOM_NAME_MAX = 60
+
+
+def _rooms_left(out: list[dict], src: Sources) -> None:
+    """Each new project with no room that Home asks about
+    (room_offers.offers: active, a project and not an area or a goal, made
+    in the offer's window, not one the owner said Not now to) is an item of
+    kind `room`: "New project", its name, "Open a room for it?", with Open
+    a room and Not now (home_items). Only where Home read the projects,
+    which it does only where the install opens rooms."""
+    if not src.projects:
+        return
+    for p in _room_offers().offers(src.projects, src.room_not_now, src.now):
+        out.append({"id": f"room:{p['id']}", "kind": "room", "label": "New project",
+                    "title": _plain(p["name"], ROOM_NAME_MAX) or p["id"], "detail": "Open a room for it?",
+                    "urgency": "calm", "due": None, "fire": False, "mins": _mins("room"), "_project": p["id"],
+                    "_made": p["created"]})
 
 
 def _proposals(out: list[dict], src: Sources, taken, take) -> None:
@@ -2183,7 +2219,22 @@ class Home:
         except Exception:
             src.recent = []
         src.sky = _sky.read(src, self.changed)
+        self.new_projects(src)
         return src
+
+    def new_projects(self, src: Sources) -> None:
+        """The new projects Home may ask about a room for (room_offers.recent)
+        and the owner's Not now on them, into `src`; read only where the
+        install opens rooms (the front end's rooms_on, the bot's _rooms_on):
+        in the assistant mode Home asks nothing."""
+        rooms = getattr(self.fe, "rooms_on", None)
+        if not (callable(rooms) and rooms()):
+            return
+        try:
+            src.projects = _room_offers().recent(src.now)
+            src.room_not_now = self.rooms_not_now()
+        except Exception as e:
+            log.warning("home: the new projects could not be read: %s", e)
 
     # the store's own records
 
@@ -2195,6 +2246,23 @@ class Home:
 
     def _meta_set(self, name: str, value: dict) -> None:
         self.fe.store.home_set(name, value)
+
+    def rooms_not_now(self) -> dict:
+        """{project id: when} for each new project whose room the owner said
+        Not now to on Home (room_offers): kept for good."""
+        got = self._meta(_room_offers().STORE).get("not_now")
+        return dict(got) if isinstance(got, dict) else {}
+
+    def room_not_now(self, project: str) -> None:
+        """The owner's Not now on a new project's room, once its undo window
+        passed (home_items.Acts): Home asks about it no more."""
+        store = _room_offers().STORE
+        with self._lock:
+            got = self._meta(store)
+            said = dict(got.get("not_now") or {}) if isinstance(got.get("not_now"), dict) else {}
+            said[str(project)] = self.clock()
+            self._meta_set(store, {**got, "not_now": said})
+        self.changed()
 
     def reports(self) -> list[dict]:
         """The briefing texts the briefing lane handed to Home, the newest
@@ -2607,6 +2675,14 @@ class Home:
         if f is None:
             return None
         return items.deeper_start(self.fe, f, items.shape(f, src, fe=self.fe))
+
+
+def _room_offers():
+    try:
+        import room_offers
+    except ModuleNotFoundError:  # imported as preprocessor.home_screen
+        from preprocessor import room_offers
+    return room_offers
 
 
 def _items():

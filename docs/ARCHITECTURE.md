@@ -68,14 +68,23 @@ release layout alone. Design: docs/updates.md.
 Rooms are the collaborator mode's (the `rooms` feature of
 `preprocessor/ea_config.py`). In the assistant mode every path below
 that would open a room (the command, the staged `pending-channel.json`,
-the picker and its Create button, the room for a new project, a session
-room) answers `ROOMS_OFF_TEXT` in `ea-chat-bot.py` instead: rooms come
+the picker and its Create button, the room for a new project, Home's
+Open a room, a session room) answers `ROOMS_OFF_TEXT` (Home: plain words)
+in `ea-chat-bot.py` instead, and Home offers no room: rooms come
 with the collaborator mode, and `ea_config.py set-profile collaborator`
 turns them on. `_rooms_on()` reads the mode on each call, so the switch
 needs no restart. `add-project` says in its output whether a room
 follows, the install overlay tells the EA that the mode has none, and
 the web chat's `/api/me` carries `rooms` (the bot sets the front end's
 `rooms_enabled` to `_rooms_on`), so the app shows New room only with rooms.
+
+A room opens by itself for a project made during a chat turn
+(`_open_rooms_for_new_projects`). A project made anywhere else is
+offered one on Home (`preprocessor/room_offers.py`, docs/webchat.md, A
+room for a new project): Open a room runs `_open_project_channel`
+through Home's `hooks.room`, Not now is kept in Home's own store. Room
+openings run one at a time on every path (`_one_room_at_a_time`), and
+each room opened tells Home, so its offer goes at once.
 
 The room hygiene pass reads Slack's archived flag for every private
 channel each cycle and records who archived a room in the channel
@@ -3973,6 +3982,7 @@ Files that participate in prompt construction and action execution:
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |
 | `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
+| `preprocessor/room_offers.py` | Which new projects Home offers a room (docs/webchat.md, A room for a new project): `offers` (active, horizon project, no room, an active parent, made in the last `home.room_offer_days` days, not one the owner said Not now to) and `recent` (the store and the room registry, read-only); no model |
 | `preprocessor/home_screen.py` | The web chat's Home (docs/webchat.md, Home): what is left for the owner, as the post lists it (waiting requests, the post's sections after its pre-send review as the remote run kept them, else the briefing's ranking with the upstream rules, replies owed a day or more), what got done today and by whom, every item kept from hosted models in keep_gate's fixed words (`mark_keep`, failing closed), the calendar's next gap, travel and vacation from the calendar, travel mode and the device's zone, what changed since the last visit, the greeting (templates, or one line from the owner's own model from the numbers alone, checked), the vote on it (a calibration line, scope `home`), the `home` event and its Settings page; all built in code, read-only |
 | `preprocessor/sky.py` | Home's sky scene (docs/webchat.md, The sky): sunrise, sunset, the hour's band and the moon's phase and place computed from a place and the time (no network); where the owner is (the home place, the trip's place from "Where am I?", today's trip block on the calendar, else the time zone's city); the weather from a provider (Open-Meteo by default) asked by an owner process only, the place rounded to 0.1 degree, at most every 30 minutes, kept in the owner-private `sky-weather.json`; the scene ready to draw (`tile`: the layers, the body's place, the scenery the owner chose or the one that matches where he is, `scenery_for`, offline), the settings page and owner CLI on the owner-private `sky.json` |
 | `scripts/sky_places.py` | Builds `preprocessor/sky_places.bin`, the table Match my place reads (`sky.scenery_for`): the large cities, a 0.25 degree land mask and a 0.5 degree desert grid, from Natural Earth (public domain) and Beck et al. 2018 (CC BY 4.0); run once by hand on downloaded sources |

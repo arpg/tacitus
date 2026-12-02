@@ -1801,7 +1801,7 @@ async function homeAct(it, choice, arg) {
   S.homeIn = null;
   const ms = out.undo ? undoLeft(out.undo_until) : S.undoMs;
   const req = /^#\//.test(out.goto || '') && (chan(decodeURIComponent(out.goto.split('/')[1] || '')) || {}).kind === 'dm';
-  if (out.undo || out.held) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done: its line alone
+  if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
   else S.homeSaid.set(ref, { text: choice === 'note' ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
   setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); if (S.homeView) renderThreads(); } }, ms);
   homeSoon();

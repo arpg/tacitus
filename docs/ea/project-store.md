@@ -28,7 +28,12 @@ about and who is in it".
   the project's context there and the link in the thread. Creating the
   row is the whole request; do not tell the user to say `open a
   channel`. Areas and goals get rooms too; a project created with
-  `--status` other than active does not. For a project that already
+  `--status` other than active does not. A project created anywhere
+  else (the ea-bot shell, a cron lane, a plugin) gets no room by
+  itself. On the web chat, Home asks the user once ("New project:
+  <name>. Open a room for it?"); elsewhere, tell him it has no room yet
+  and that `open a channel for <id>` opens one. Stage a room only when
+  he asks for one. For a project that already
   exists, stage the room: write `~/.ea/state/pending-channel.json` with
   `{"project": "<id>", "thread_ts": "<thread>"}` and the bot opens it
   after the turn. Never announce a room you did not stage.

@@ -153,6 +153,14 @@ each read recorded in `mail_reads`); a note goes through `hooks.note`,
 recorded in `note_presses` as (the item's info, the words), and is a
 working note in `notes` (Sources.notes, which a test sets to its answer).
 
+A room for a new project (room_offers): the sources' `projects` are the
+new projects as Home reads them, each marked with a room once the stub's
+own registry (`roomed`, project ids) holds it, and the owner's Not now is
+read from Home's store (`home_meta`), as Home.new_projects reads both.
+Home's `hooks.room` records each press in `room_presses` and opens the
+room once, as the bot's _open_project_channel does: `add_room`, its
+`channel` event, and the project in `roomed`.
+
 The owner's own actions: GET /api/search finds the messages that hold
 every word of `q` (any case, anywhere in the text), newest first, with
 the bot's row shape; POST /api/messages/<ch>/<id>/react toggles one of the
@@ -453,6 +461,8 @@ class Stub:
         self.mail_reads: list[str] = []
         self.notes: list[dict] = []  # one list: the notes and their turns (Sources.notes)
         self.note_presses: list[tuple] = []  # Home's hooks.note: (item info, words)
+        self.roomed: set = set()  # the projects with a room, as the room registry holds them
+        self.room_presses: list[str] = []  # Home's hooks.room: the project ids
         # The sky's part of Home's Settings page (/api/settings/sky): beside
         # Home, as the bot registers it (`sky` False: a bot without it), each
         # change in `sky_posts`; the tile's "Where am I?" (POST
@@ -891,17 +901,35 @@ class Stub:
             {"ok": True, "said": "Recorded. That one is marked done."}
         home.hooks.mail = lambda conv: self.mail_reads.append(conv) or list(self.mails.get(conv) or [])
         home.hooks.note = self._note
+        home.hooks.room = self._room
         return home
 
     def _noted(self, src):
         """The sources with the notes this stub holds (`notes`), as the bot's
-        Hooks.notes gives them to Home."""
+        Hooks.notes gives them to Home; the new projects with their rooms
+        (`roomed`) and the owner's Not now, as Home.new_projects reads them."""
         def got(tz=""):
             out = src(tz)
             if self.notes:
                 out.notes = [dict(n) for n in self.notes]
+            if out.projects:
+                out.projects = [dict(p, room=bool(p.get("room")) or p.get("id") in self.roomed)
+                                for p in out.projects]
+                said = (self.home_meta.get("room-offers") or {}).get("not_now")
+                out.room_not_now = dict(said) if isinstance(said, dict) else {}
             return out
         return got
+
+    def _room(self, pid: str) -> dict:
+        """Home's hooks.room: the project's room, opened once, as the bot's
+        _open_project_channel opens it (a `channel` event)."""
+        self.room_presses.append(pid)
+        name = next((p.get("name") for p in self.home_src("").projects if p.get("id") == pid), pid)
+        if pid in self.roomed:
+            return {"ok": True, "said": f"{name} has a room already. It is in your list of rooms."}
+        self.add_room(pid)
+        self.roomed.add(pid)
+        return {"ok": True, "said": f"Opened a room for {name}. It is in your list of rooms."}
 
     def _note(self, info: dict, words: str) -> dict:
         """Home's hooks.note: recorded, and the item's note is working."""

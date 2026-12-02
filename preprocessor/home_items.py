@@ -30,6 +30,7 @@ The choices, by kind:
   closed     Not done (a row closed today)
   answered   Open it in Action requests
   kept       Open in Outlook (a kept request: Open it in Action requests)
+  room       Open a room, Not now (a new project with no room, room_offers)
 
 What each choice runs is the machinery that already does it:
 
@@ -66,6 +67,13 @@ What each choice runs is the machinery that already does it:
       a new conversation in Ask Tacitus (or the row's project room) that
       starts with the owner's message naming the item and his answer,
       sent at once, as if he typed it (WebFrontend.web_message)
+  Open a room
+      the room the chat's `open a channel for <project>` opens (the bot's
+      _open_project_channel, through Hooks.room), at once: no mail, no
+      post in any chat; the item leaves Home
+  Not now
+      waits for its Undo like Done, then Home's own store keeps it for good
+      (Home.room_not_now) and Home asks about that project no more
   Not done
       the web chat's thread Not done on a closed row (run_writeback's reopen),
       or the close card's Not done on a "Looks done" item (Hooks.close):
@@ -156,7 +164,7 @@ THREAD_KEYS = ("latest", "last_inbound", "last_from_user", "message_count", "nee
                "scheduling", "subject")
 ROW_KEYS = ("status", "type", "deadline", "snooze_until", "follow_up_after", "description",
             "last_action", "closes_on", "from_name", "from_email", "notes")
-DEFERRED = ("done", "not_needed", "later", "waiting")
+DEFERRED = ("done", "not_needed", "later", "waiting", "not_now")
 # The choices whose words the work record keeps with the choice (his note,
 # his words for a draft, his answer).
 WORDED = ("say", "answer", "note")
@@ -197,12 +205,18 @@ HOLD_BACK = {(True, True): "It comes back when new mail arrives or it is due in 
 # question, a direction, or both) go to the item's one conversation and
 # start one turn (Hooks.note).
 NOTE = {"id": "note", "label": "Tell Tacitus", "style": "primary"}
+# A new project's room (kind `room`, room_offers): Open a room opens it at
+# once (Hooks.room); Not now waits for its Undo, then Home asks no more.
+OPEN_ROOM = {"id": "room", "label": "Open a room", "style": "primary"}
+NOT_NOW = {"id": "not_now", "label": "Not now"}
+NOT_NOW_SAID = "Not now. Tacitus will not ask about this project again."
+ROOM_FAILED = "Tacitus could not open the room. Try again in a minute."
 
 # One list: the choices that act on an item with no model, on its folded
 # row and in this order; the rest stay in the opened item.
-ACT_IDS = ("done", "not_done", "later", "waiting", "not_needed")
+ACT_IDS = ("done", "not_done", "later", "waiting", "not_needed", "room", "not_now")
 # The kinds whose act choices go on the folded row.
-ROW_KINDS = ("reply", "question", "item", "proposal", "conversation")
+ROW_KINDS = ("reply", "question", "item", "proposal", "conversation", "room")
 # The kinds that take a note (one list; a kept item too, in code's words).
 NOTE_KINDS = ("reply", "question", "item", "proposal", "conversation", "letter", "case")
 # The note's bounds: its words, its quick answers (chips) and theirs.
@@ -303,6 +317,9 @@ class Hooks:
         one list: the thread's messages, read now as the Send card reads
         its draft (the bot's own graph_actions read, never the mediator's),
         oldest first, each one's own text without the quoted history.
+    room(project id) -> {"ok", "said"}
+        a new project's Open a room (room_offers): the room `open a channel
+        for <project>` opens, by the project's own id, one at a time.
     """
     draft: Callable[[str, str, str], dict] | None = None
     not_needed: Callable[[str, str], dict] | None = None
@@ -316,6 +333,7 @@ class Hooks:
     note: Callable[[dict, str], dict] | None = None
     notes: Callable[[], list] | None = None
     mail: Callable[[str], list] | None = None
+    room: Callable[[str], dict] | None = None
 
 
 # ── finding the item ────────────────────────────────────────────────
@@ -956,6 +974,14 @@ def brief(f: Found, src) -> dict:
         out["what"] = "A delivery notice matches more than one of your open requests."
         out["standing"] = ["Nothing is marked done until you answer."]
         return out
+    if f.item.get("kind") == "room":
+        made = f.item.get("_made")
+        day = _when(datetime.fromtimestamp(float(made), src.zone).date(), _today(src)) if made else ""
+        out["what"] = _sentence(f"{f.item.get('title') or 'This'} is a new project. It has no room yet")
+        out["standing"] = [x for x in (f"It was added {day}." if day else "",
+                                       "A room keeps the talk about one project in one place.") if x]
+        out["next"] = "Open a room makes it now. If you tap Not now, Tacitus does not ask again."
+        return out
     if f.item.get("kind") == "conversation":
         out["what"] = "A conversation waits for your answer."
         out["standing"] = [x for x in (_sentence(f.item.get("detail")) if f.item.get("detail") else "",
@@ -1114,6 +1140,8 @@ def choices(f: Found, src) -> list[dict]:
             import case_surface as cs
         q = _which(f, src)
         return cs.which_choices(q) if q else []
+    if kind == "room":
+        return [dict(OPEN_ROOM), dict(NOT_NOW)] if f.item.get("_project") else []
     acts = _open_row(f)
     if kind == "proposal":
         # the close card's answers, here (one list): Done waits for its Undo
@@ -1430,7 +1458,10 @@ def _case_call(fn: str, fe, f: Found, it: dict, *args, **kw) -> dict | None:
 
 
 def deeper_state(fe, f: Found, it: dict) -> dict:
-    """The item's `deeper` block (home_deeper.state), read at once."""
+    """The item's `deeper` block (home_deeper.state), read at once. A new
+    project's room has nothing to read: none, and no model starts."""
+    if it.get("kind") == "room":
+        return {"state": "unavailable"}
     if it.get("kind") in CASE_ITEMS:
         got = _case_call("state", fe, f, it)
         if got is None:
@@ -1449,6 +1480,8 @@ def deeper_state(fe, f: Found, it: dict) -> dict:
 
 def deeper_start(fe, f: Found, it: dict) -> dict:
     """POST /api/home/deeper (home_deeper.start): {"ok", "state", "note"?}."""
+    if it.get("kind") == "room":
+        return {"ok": False, "state": "unavailable"}
     if it.get("kind") in CASE_ITEMS:
         got = _case_call("start", fe, f, it)
         if got is None:
@@ -1760,7 +1793,7 @@ class Acts:
             if not work.enabled():
                 return
             fields = {"home_ref": str(f.item.get("id") or ""), "item_kind": str(f.item.get("kind") or ""),
-                      "step": stepped}
+                      "step": stepped, "project": str(f.item.get("_project") or "")}
             if choice in DEFERRED:
                 fields.update(deferred=True, undo=_undo_mark(out.get("undo") or ""))
             if arg and (choice in WORDED or choice.startswith(("answer:", "which:", "letter:", "case:"))):
@@ -1814,6 +1847,16 @@ class Acts:
             return ({**out, "held": True} if out["ok"] else out), None
         if choice == NOTE["id"]:
             return self._note(f, it, arg), None
+        if choice == OPEN_ROOM["id"]:
+            pid = str(f.item.get("_project") or "")
+            if hooks.room is None or not pid:
+                return {"ok": False, "said": "Tacitus cannot do that from here."}, None
+            got = hooks.room(pid) or {}
+            home.changed()
+            log.info("home: open a room for %s: %s", pid, "opened" if got.get("ok") else "refused")
+            out = {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or ROOM_FAILED}
+            # `gone`: the item left Home; the app shows the line alone, as a Done's
+            return ({**out, "gone": True} if out["ok"] else out), None
         words = one_line(arg)
         if choice.startswith(("letter:", "case:")):
             cs, case = _case(f)
@@ -1993,6 +2036,8 @@ class Acts:
             rec["said"] = f"Later. It comes back {_when(day, today)}."
         elif choice == "not_needed":
             rec["said"] = "No reply needed. It is off your list."
+        elif choice == "not_now":
+            rec["said"] = NOT_NOW_SAID
         else:
             rec["proposal"] = isinstance((f.row or {}).get("close_proposal"), dict)
             rec["said"] = "Done. It is off your list."
@@ -2006,7 +2051,7 @@ class Acts:
             t = threading.Timer(UNDO_S + 0.5, self.commit_due)
             t.daemon = True
             t.start()
-        log.info("home: %s on %s waits %ds for an undo", choice, f.lid, UNDO_S)
+        log.info("home: %s on %s waits %ds for an undo", choice, f.lid or it["ref"], UNDO_S)
         return {"ok": True, "said": rec["said"], "undo": token, "undo_until": rec["due"]}
 
     # undo and the write
@@ -2064,12 +2109,21 @@ class Acts:
             log.warning("home: %s on %s not written: the item could not be read: %s", op, lid, e)
             return {"op": op, "id": lid, "ok": False, "why": "unread"}
         talk = rec.get("kind") == "conversation"
-        if f is None or (not talk and (not _open_row(f) or f.lid != lid)):
+        room = rec.get("kind") == "room"
+        if f is None or (not (talk or room) and (not _open_row(f) or f.lid != lid)):
             log.info("home: %s on %s not written: it left Home before the write", op, lid or ref)
             return {"op": op, "id": lid, "ok": False, "why": "gone"}
         if version(f) != rec.get("version"):
             log.info("home: %s on %s not written: it changed before the write", op, lid or ref)
             return {"op": op, "id": lid, "ok": False, "why": "changed"}
+        if room:
+            # a new project's Not now: Home's own record, kept for good
+            pid = str(f.item.get("_project") or "")
+            ok = op == "not_now" and bool(pid) and callable(getattr(self.home, "room_not_now", None))
+            if ok:
+                self.home.room_not_now(pid)
+            log.info("home: not now on the room for %s written: %s", pid, "ok" if ok else "refused")
+            return {"op": op, "id": ref, "ok": ok}
         if talk:
             # the thread header's Done, as the header runs it (one list)
             ch, tk = (rec.get("thread") or ["", ""])[:2]

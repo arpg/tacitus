@@ -12,7 +12,9 @@ mode every one of these paths answers without making a room. A session
 room (#tmp-<id8>), a room opened for a
 project created in a turn, the staged pending-channel.json and the
 picker's Open button take the same path, and a room made before its
-registration failed is taken back. A room the owner renames from the app
+registration failed is taken back. Home's Open a room on a new project's
+offer takes it too, once however often it is pressed, and tells Home; a
+project the owner said Not now to on Home gets no room from a turn. A room the owner renames from the app
 keeps its project (the registry and the owner record follow); one the owner
 archives there stays archived, and one brought back stays open. Shadow mode
 (a Slack primary, the web chat as its mirror) keeps the primary's room ids,
@@ -133,10 +135,11 @@ BOT_FNS = (
     "_open_project_channel",
     "_open_session_channel", "_announce_room", "_room_back_link", "_open_rooms_for_new_projects",
     "_open_channel_action", "_finish_room_pick", "_room_hygiene_pass", "_bind_room_session",
-    "_colleague_command", "on_message",
+    "_colleague_command", "on_message", "_one_room_at_a_time", "_home_room", "_home_rooms_changed",
+    "_home_rooms_not_now",
 )
 REGEXES = ("_CONVERSATIONS_RE", "_VERSION_RE", "_ROUTING_RE", "_NAME_THREAD_RE", "_ROOM_VERB",
-           "_OPEN_CHANNEL_RE", "_RESUME_THREAD_RE", "ROOMS_OFF_TEXT")
+           "_OPEN_CHANNEL_RE", "_RESUME_THREAD_RE", "ROOMS_OFF_TEXT", "_ROOM_OPEN_LOCK")
 
 
 def _mode(tmp_path, profile: str) -> None:
@@ -216,6 +219,8 @@ def bot(tmp_path, monkeypatch):
         exec(compile(_stmt(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
     for name in BOT_FNS:
         exec(compile(_fn_body(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
+    # as the bot's own decorator wraps it: one room at a time, and Home told
+    ns["_open_project_channel"] = ns["_one_room_at_a_time"](ns["_open_project_channel"])
     fe.registry.event("message")(ns["on_message"])
     yield ns, fe, store, adopted, log
     fe.stop()
@@ -441,6 +446,81 @@ def test_rooms_from_a_turn_a_staged_file_and_the_picker(bot):
     card = fe.post("main", "picker", thread_ts=asked["thread_key"])
     ns["_finish_room_pick"](card, "lumen", {"c": "main", "t": asked["thread_key"]})
     assert sorted(c["id"] for c in fe.store.channels() if c["kind"] == "room") == ["r1", "r2"]
+
+
+class _Home:
+    """The web chat's Home as the bot's room paths see it: told when a room
+    opens, and the projects the owner said Not now to."""
+
+    def __init__(self, not_now=None):
+        self.told = 0
+        self.not_now = dict(not_now or {})
+
+    def changed(self):
+        self.told += 1
+
+    def rooms_not_now(self):
+        return dict(self.not_now)
+
+
+def test_homes_open_a_room_opens_the_room_once_and_tells_home(bot, tmp_path):
+    """Two taps at once (two devices) on Home's offer: one room, one opening
+    pack, one journal note, nothing posted in a chat, and Home told once. A
+    press after it names the room the project has."""
+    ns, fe, store, _adopted, log = bot
+    fe.home = home = _Home()
+    real_pack = ns["_project_opening_post"]
+
+    def slow_pack(pid):  # the first opening holds the lock while the second press arrives
+        time.sleep(0.2)
+        return real_pack(pid)
+    ns["_project_opening_post"] = slow_pack
+    start, got = threading.Barrier(2), []
+
+    def press():
+        start.wait()
+        got.append(ns["_home_room"]("atlas"))
+    taps = [threading.Thread(target=press) for _ in range(2)]
+    for t in taps:
+        t.start()
+    for t in taps:
+        t.join(10)
+    assert sorted(g["said"] for g in got) == [
+        "Atlas has a room already. It is in your list of rooms.",
+        "Opened a room for Atlas. It is in your list of rooms."], got
+    assert all(g["ok"] for g in got)
+    assert [c["id"] for c in fe.store.channels() if c["kind"] == "room"] == ["r1"]
+    assert _ea_channels.for_project("atlas") == ["r1"]
+    assert _bot_texts(fe, "r1") == ["PACK atlas"]
+    assert len([j for j in store.journal if "Room #ea-atlas opened" in str(j)]) == 1
+    assert _bot_texts(fe, "main") == [] and _bot_texts(fe, fe.dm_channel(fe.owner_id)) == []
+    assert home.told == 1
+    again = ns["_home_room"]("atlas")
+    assert again == {"ok": True, "said": "Atlas has a room already. It is in your list of rooms."}
+    assert home.told == 1
+    # a project gone or not open, and the assistant mode: nothing made
+    store.status["parked"] = "dormant"
+    for pid in ("nope", "", "parked"):
+        assert ns["_home_room"](pid) == {"ok": False,
+                                         "said": "This project is not open any more. Nothing was done."}, pid
+    _mode(tmp_path, "assistant")
+    assert ns["_home_room"]("lumen")["ok"] is False
+    assert _ea_channels.for_project("lumen") == []
+    assert not [m for lvl, m in log.lines if lvl == "error"], log.lines
+
+
+def test_a_new_project_the_owner_said_not_now_to_gets_no_room_from_its_turn(bot):
+    """The turn that made the project ends after the owner said Not now on
+    Home: the after-turn hook leaves it without a room, and the other new
+    project gets its room as before."""
+    ns, fe, store, *_ = bot
+    fe.home = _Home(not_now={"lumen": time.time()})
+    asked, _ = _command(ns, fe, "register the lumen survey and the atlas trial as projects")
+    store.created = [{"id": "lumen", "name": "Lumen", "status": "active"},
+                     {"id": "atlas", "name": "Atlas", "status": "active"}]
+    assert ns["_open_rooms_for_new_projects"]("main", asked["thread_key"], time.time(), "t") == 1
+    assert _ea_channels.for_project("lumen") == [] and _ea_channels.for_project("atlas") == ["r1"]
+    assert fe.home.told == 1
 
 
 def test_the_assistant_mode_opens_no_room_on_any_path(bot, tmp_path):
