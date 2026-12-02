@@ -1408,11 +1408,13 @@ const hm = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric',
 // them, and the words sit at the right of the day. The drift of clouds and snow stops while Home is off screen.
 const skySeen = window.IntersectionObserver ? new IntersectionObserver((seen) => seen.forEach((e) => e.target.classList.toggle('hid', !e.isIntersecting))) : null;
 const SCENE = { sky: '0 0 640 72', body: '0 0 16 16', land: '0 0 640 40', drift: '0 0 640 40', low: '0 -16 640 56' };
+// Each layer twice more on each side for a wide window (sky.css), the nearer copy mirrored, so every edge meets its own twin.
+const TILE = (i) => (i % 2 ? { transform: `matrix(-1 0 0 1 ${640 * i + 640} 0)` } : i ? { transform: `translate(${640 * i})` } : {});
 function skyScene(head, s) {
   head.classList.add('scene', `sc-${s.look || s.scenery}`, `b-${s.band}`, `c-${s.cover}`, `f-${s.fall || 'none'}`, ...(s.still ? ['still'] : []));
   ['x', 'h'].forEach((k) => head.style.setProperty(`--${k}`, s[k]));
-  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); [s[k]].flat().forEach((href) => art.append(svgEl('use', { href }))); return h('div', { class: `sc-${k}` }, art); };
-  head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer)));
+  const layer = ([k, box]) => { const art = svgEl('svg', { viewBox: box }); (k === 'body' ? [0] : [0, -1, 1, -2, 2]).forEach((i) => [s[k]].flat().forEach((href) => art.append(svgEl('use', { href, ...TILE(i) })))); return h('div', { class: `sc-${k}` }, art); };
+  head.prepend(h('div', { class: 'h-scene', 'aria-hidden': 'true' }, h('div', { class: 'h-stage' }, Object.entries(SCENE).filter(([k]) => s[k].length).map(layer))));
   head.append(h(s.ask ? 'button' : 'div', { type: s.ask ? 'button' : null, class: 'h-sky', role: s.ask ? null : 'img', 'aria-label': s.say,
     onclick: s.ask ? skyHere : null }, h('span', { class: 'sky-words' }, h('span', {}, s.temp ? h('b', {}, s.temp) : null,
     s.at ? `at ${s.at}` : s.label), h('span', { class: s.ask ? 'sky-ask' : null }, s.ask || s.line))));
@@ -1513,7 +1515,7 @@ function renderHome(box) {
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held)],
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
   if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }

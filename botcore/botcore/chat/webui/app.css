@@ -781,7 +781,7 @@ a.file-link .file-name { color: var(--accent); }
   body { --nav: clamp(180px, var(--nav-w, min(var(--nav-fit, 240px), 50% - 300px)), 50% - 260px);
     grid-template-columns: var(--nav) calc(50% - var(--nav)) minmax(0, 1fr); }
   #threads > .bar { padding-right: 20px; } /* 20px clear of the centre line, where a hinge would be */
-  #thread-list { padding-right: 8px; }
+  #thread-list { --list-r: 8px; padding-right: var(--list-r); } /* the sky reaches over it (sky.css) */
   #thread > .bar, #messages, #composer { padding-left: 20px; }
 }
 @media (horizontal-viewport-segments: 2) {
