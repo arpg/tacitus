@@ -39,6 +39,7 @@ from .base import (
     Limits,
     NotArchived,
     NotPermitted,
+    NotSupported,
     RoomNameTaken,
 )
 from .cards import CardAction, CardField, CardSelect, ConfirmationCard
@@ -1015,6 +1016,24 @@ class SlackFrontend(ChatFrontend):
             err = _err_text(e)
             if "not_archived" in err:
                 raise NotArchived(err) from e
+            raise ChatError(err) from e
+
+    def rename(self, channel: str, name: str) -> None:
+        """conversations.rename, which a private channel the bot created
+        allows with the groups:write scope that created it. A name Slack
+        cannot take (capitals, spaces) raises NotSupported in words the
+        owner reads."""
+        try:
+            self.client.conversations_rename(channel=channel, name=name)
+        except Exception as e:
+            err = _err_text(e)
+            if "name_taken" in err:
+                raise RoomNameTaken(err) from e
+            if "invalid_name" in err:
+                raise NotSupported("A Slack room name has only lowercase letters, digits, "
+                                   "dashes and underscores.") from e
+            if "missing_scope" in err or "not_authorized" in err:
+                raise NotPermitted(err) from e
             raise ChatError(err) from e
 
     def archived_map(self) -> dict[str, bool]:

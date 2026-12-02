@@ -2385,7 +2385,10 @@ with its `channel` event, and answers the row. Standalone, a rename then
 reaches the core as a `channel_rename` message from the owner, as a Slack
 rename does, so the registry's `name` and the owner room record's follow
 (`ea-chat-bot.py`, `on_message`) and the bot keeps serving the room under
-its id. The hygiene pass reads the flag through `archived_map()`: a room
+its id. For a project room the project's display name follows too
+(`preprocessor/project_rename.py`, docs/ARCHITECTURE.md, A project and its
+room rename together), and the bot renames a room itself, through
+`rename`, when the EA renames its project. The hygiene pass reads the flag through `archived_map()`: a room
 archived from the app is the owner's (`archived_by: user`) and stays
 archived while its project is active; one brought back is noted as
 reopened, and one brought back while its project is dormant or closed
@@ -2400,7 +2403,8 @@ hands the core the `channel_rename` from the primary's owner.
 `ChatFrontend.rename` raises `NotSupported`
 by default, in words the app shows ("Tacitus cannot rename a room in
 Slack. Rename it in Slack itself."), and the route answers 400 with them;
-the web front end implements it. A name the primary holds is a 409, and any other refusal a
+the web and Slack front ends implement it (Slack's `conversations.rename`,
+where a name with capitals or spaces is a 400 in plain words). A name the primary holds is a 409, and any other refusal a
 502 that leaves the room as it was. Archiving needs no new verb: every
 frontend archives.
 

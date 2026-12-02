@@ -1224,7 +1224,11 @@ rules, and where each is enforced:
   the owner and the bot (checked owner side, again after five minutes).
   The same check gates every room path: the opening and reopening pack,
   the back-link, and room hygiene's archive and unarchive (an unarchive
-  only of a room the pass itself archived, by the owner record). The
+  only of a room the pass itself archived, by the owner record). A
+  staged rename (`pending-rename.json`) renames a project's room only
+  when the owner record names it; the registry row alone renames
+  nothing, and the intent of a rename stays owner side
+  (`project-renames.json`). The
   first start with no record takes over each registered room whose
   members are exactly the owner and the bot, once, and logs every row it
   leaves out. A confirmation card goes only to the owner's DM; with no

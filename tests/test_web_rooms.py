@@ -94,6 +94,7 @@ class _Store(types.ModuleType):
         self.status = dict(status)
         self.created: list[dict] = []
         self.journal: list[tuple] = []
+        self.names: dict = {}
 
     def _get_db(self):
         store = self
@@ -108,7 +109,11 @@ class _Store(types.ModuleType):
     def _project(self, conn, pid):
         if pid not in self.status:
             return None
-        return {"id": pid, "name": pid.title(), "status": self.status[pid]}
+        return {"id": pid, "name": self.names.get(pid, pid.title()), "status": self.status[pid]}
+
+    def rename_project(self, conn, pid, name, old_name=""):
+        self.names[pid] = name
+        return {"changed": True, "old": old_name, "alias": ""}
 
     def _now(self):
         return "2026-01-01T00:00:00"
@@ -136,7 +141,7 @@ BOT_FNS = (
     "_open_session_channel", "_announce_room", "_room_back_link", "_open_rooms_for_new_projects",
     "_open_channel_action", "_finish_room_pick", "_room_hygiene_pass", "_bind_room_session",
     "_colleague_command", "on_message", "_one_room_at_a_time", "_home_room", "_home_rooms_changed",
-    "_home_rooms_not_now",
+    "_home_rooms_not_now", "_rename_project", "_project_renamed",
 )
 REGEXES = ("_CONVERSATIONS_RE", "_VERSION_RE", "_ROUTING_RE", "_NAME_THREAD_RE", "_ROOM_VERB",
            "_OPEN_CHANNEL_RE", "_RESUME_THREAD_RE", "ROOMS_OFF_TEXT", "_ROOM_OPEN_LOCK")
@@ -359,7 +364,7 @@ def test_the_hygiene_pass_archives_and_reopens_a_web_room(bot):
 def test_a_room_the_owner_renames_in_the_app_keeps_its_project(bot):
     """The app's Rename room: the store row, the registry's name and the
     owner room record follow, and the room is served as before."""
-    ns, fe, *_ = bot
+    ns, fe, store, *_ = bot
     _command(ns, fe, "open a channel for atlas")
     row, after = fe.web_rename("r1", "atlas 2027")
     assert row["name"] == "atlas 2027" and after is not None
@@ -367,6 +372,8 @@ def test_a_room_the_owner_renames_in_the_app_keeps_its_project(bot):
     assert _ea_channels.scope_of("r1")["name"] == "atlas 2027"
     assert _owner_rooms.get("r1")["name"] == "atlas 2027"
     assert ns["_channel_scope"]("r1")["project"] == "atlas"
+    # the project's name follows its room (project_rename.py, door 1)
+    assert store.names == {"atlas": "atlas 2027"}
     _Thread.started.clear()
     _say(fe, "r1", "what is still open here?")
     assert len(_Thread.started) == 1

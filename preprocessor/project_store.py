@@ -253,13 +253,84 @@ def projects_created_since(since_epoch: float, conn=None) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def alias_of(name: str) -> str:
+    """A name as an alias match_projects reads: its words, in their own
+    case, joined by spaces. No comma (aliases are comma-separated) and no
+    punctuation the matcher cannot see."""
+    return " ".join(w for w in re.split(r"\W+", name or "") if w)
+
+
+def rename_project(conn, pid: str, name: str, *, old_name: str = "") -> dict:
+    """Set a project's display name. The name it had (`old_name` when the
+    caller knows it better, as a rename finished after a stop does) stays as
+    an alias, so `match` still finds the project by it, and the journal
+    says what changed. The id never changes. A name the project has already
+    changes nothing. {"changed", "old", "alias"}; KeyError for no such
+    project, ValueError for an empty name."""
+    row = _project(conn, pid)
+    if not row:
+        raise KeyError(pid)
+    name = " ".join((name or "").split())
+    if not name:
+        raise ValueError("a project name cannot be empty")
+    current = row["name"] or ""
+    if current == name:
+        return {"changed": False, "old": current, "alias": ""}
+    old = " ".join((old_name or current).split())
+    aliases = [a.strip() for a in (row["aliases"] or "").split(",") if a.strip()]
+    alias = alias_of(old)
+    added = ""
+    if (alias and alias.lower() not in {a.lower() for a in aliases}
+            and alias.lower() != alias_of(name).lower()):
+        aliases.append(alias)
+        added = alias
+    now = _now()
+    conn.execute("UPDATE projects SET name=?, aliases=?, updated_at=? WHERE id=?",
+                 (name, ",".join(aliases), now, pid))
+    conn.execute("INSERT INTO project_events (project_id,ts,kind,text) VALUES (?,?,?,?)",
+                 (pid, now, "note", f"Renamed from {old} to {name}"))
+    conn.commit()
+    return {"changed": True, "old": old, "alias": added}
+
+
+# What update-project answers when it is asked to rename a project that has
+# a room: the project's name and its room's name change together, and only
+# the bot can rename a room (project_rename.py).
+RENAME_WITH_ROOM = (
+    "nothing changed: project {pid} has a room, and its name and the room's name "
+    "change together. Write ~/.ea/state/pending-rename.json with "
+    "{{\"project\": \"{pid}\", \"name\": \"<new name>\"}} (with your staging token "
+    "before .json when your instructions give you one); the bot renames the project "
+    "and its room after this turn and says so in the thread. Never ask the user to "
+    "rename the room himself.")
+
+
+def _has_room(pid: str) -> bool:
+    """The room registry names a project room for `pid`."""
+    try:
+        try:
+            import ea_channels as _ea_channels
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import ea_channels as _ea_channels
+        return bool(_ea_channels.for_project(pid))
+    except Exception:
+        return False
+
+
 def cmd_update_project(args) -> int:
     conn = _get_db()
     row = _project(conn, args.id)
     if not row:
         return _err(f"no project {args.id}")
+    new_name = " ".join((args.name or "").split()) if args.name is not None else None
+    if new_name == "":
+        return _err("a project name cannot be empty")
+    if new_name == row["name"]:
+        new_name = None
+    if new_name and _has_room(args.id):
+        return _err(RENAME_WITH_ROOM.format(pid=args.id))
     fields, vals = [], []
-    for col, val in (("name", args.name), ("domain", args.domain),
+    for col, val in (("domain", args.domain),
                      ("kind", args.kind), ("status", args.status),
                      ("horizon", getattr(args, "horizon", None)),
                      ("parent_id", args.parent), ("summary", args.summary),
@@ -271,12 +342,16 @@ def cmd_update_project(args) -> int:
                 return _err(f"domain must be one of {DOMAINS}")
             fields.append(f"{col}=?")
             vals.append(val)
-    if not fields:
+    if not fields and not new_name and args.name is None:
         return _err("nothing to update")
-    fields.append("updated_at=?")
-    vals += [_now(), args.id]
-    conn.execute(f"UPDATE projects SET {', '.join(fields)} WHERE id=?", vals)
-    conn.commit()
+    if fields:
+        fields.append("updated_at=?")
+        vals += [_now(), args.id]
+        conn.execute(f"UPDATE projects SET {', '.join(fields)} WHERE id=?", vals)
+        conn.commit()
+    if new_name:
+        # after --aliases, so the old name joins the aliases given here
+        rename_project(conn, args.id, new_name)
     return _out({"ok": True, "action": "updated", "id": args.id})
 
 

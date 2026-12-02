@@ -517,6 +517,23 @@ def test_s3_pending_channel_is_a_staged_action():
         assert not f.exists(), "pending file must be consumed"
 
 
+def test_s3_pending_rename_is_a_staged_action():
+    """A project rename rides the claim protocol: the bare file and a
+    conversation's tokened copy are each consumed, and the action names the
+    project and the new name."""
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td)
+        f = _stage(tmp, "pending-rename.json", {"project": "hbr-07", "name": "Harbor Survey"})
+        actions = _claimer(tmp)()
+        assert [(a["action"], a["project"], a["name"]) for a in actions] == [
+            ("rename_project", "hbr-07", "Harbor Survey")]
+        assert not f.exists(), "pending file must be consumed"
+        f = _stage(tmp, "pending-rename.5f0c2a9e.json", {"project": "hbr-07", "name": "Tide"})
+        actions = _claim_ns(tmp)["_claim_event_actions"](token="5f0c2a9e")
+        assert [(a["action"], a["name"]) for a in actions] == [("rename_project", "Tide")]
+        assert not f.exists()
+
+
 def test_s3_update_and_delete_files():
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)

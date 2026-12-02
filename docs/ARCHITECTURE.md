@@ -134,6 +134,47 @@ room answers itself, otherwise the thread text goes through the matcher
 and the ledger ids the EA named in backticks are followed to their
 projects; one clear winner opens, anything else is the picker.
 
+### A project and its room rename together
+
+A project has three names: its display name (the store's `name`), its
+room's name (the chat room's own, copied into the registry and the owner
+room record) and its id (the key of every project table, the registry,
+ledger links, sessions and folders, which never changes).
+`preprocessor/project_rename.py` changes the first two as one, in the
+bot, through two doors. Door 1 is the room menu: a `channel_rename` of a
+project room (the web app's room menu, or Slack) runs `_rename_project`
+with the room's new name, and the display name follows it
+(`display_name_from_room`: the `ea-` prefix dropped, a slug's dashes
+read as spaces with the case the current name gives each word, a name
+typed with spaces kept as typed, and a room name that is only the
+current name re-slugged keeps the name). Door 2 is chat: the model cannot
+rename a room, so it stages `pending-rename.json` (`{"project": "<id>",
+"name": "<new name>"}`), the `rename_project` kind of the claim protocol,
+swept with the room requests (`CHANNEL_ACTION_FILES`); after the turn
+`_rename_project_action` runs the rename and posts one line in the
+thread. `update-project --name` on a project with a room is refused and
+names that file; on a project with no room it renames the store alone.
+
+The room's name is the display name through `ea_channels.slug`, the rule
+that names every new project room (`project_rename.room_name_for`, which
+`_open_project_channel` uses too): "Harbor Survey 2027" gets
+`ea-harbor-survey-2027`, cut to the chat app's limit. Under the room lock
+(`_ROOM_OPEN_LOCK`) the rename checks the project, the name and that no
+other room holds the room name; writes its intent to the owner-private
+`project-renames.json`; renames the chat room (`ChatFrontend.rename`: the
+web chat's store, Slack's `conversations.rename`, the shadow
+composite's primary then its mirror), the registry, the owner room
+record and the store's name (the old name kept as an alias, a journal
+note), then sets the room's description; and drops the intent. Each step
+leaves alone what is right already, so the room hygiene loop
+(`_finish_project_renames`, at start and every tick) takes an intent a
+stop left to its end, and a second rename to the same name changes
+nothing. A name another room holds, and a chat app that refuses the
+rename, fail before the registry or the store change. Only a room the
+owner room record names is renamed. The owner's words name the project
+and the room, never the id; the room's opening post and description show
+the name only.
+
 ## The review interface
 
 Every draft the EA creates gets one :lock: block in the owner's DM. It
@@ -2093,7 +2134,8 @@ check, cross, ...).
   `chat/text.py:mrkdwn_to_markdown`, so the LLM writes Slack mrkdwn on
   every platform. A room rename from the app reaches the core as an
   `InboundMessage` with subtype `channel_rename`, so the core's
-  room-rename branch runs unchanged. The contract is `docs/webchat.md`.
+  room-rename branch runs unchanged (for a project room, the project
+  rename's door 1). The contract is `docs/webchat.md`.
 - `ShadowFrontend` (`chat/shadow_frontend.py`) drives a primary (Slack)
   and mirrors every post, update, card, status line, reaction and file
   into a shadow (the web front end) under the primary's ids, and takes
@@ -3134,6 +3176,7 @@ a room or a link (`STAGED_ACTION_FILES` in `ea-chat-bot.py`):
 | `event_delete` | `pending-event-delete.json` | `CALENDAR_ACTION_FILES` |
 | `schedule_send` | `pending-schedule-send.json` | `SCHEDULE_ACTION_FILES` |
 | `open_channel` | `pending-channel.json` | `CHANNEL_ACTION_FILES` |
+| `rename_project` | `pending-rename.json` | `CHANNEL_ACTION_FILES` |
 | `publish` | `pending-publish.json` | `PUBLISH_ACTION_FILES` |
 | `google_signin` | `pending-google-signin.json` | `GOOGLE_SIGNIN_ACTION_FILES` |
 

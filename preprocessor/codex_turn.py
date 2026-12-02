@@ -64,7 +64,8 @@ THREADS = f"{codex_ghost.STORE}/threads.json"
 TURN_TIMEOUT_S = 600
 ROOM_TIMEOUT_S = 1200
 STAGED_FILES = ("pending-event.json", "pending-event-update.json", "pending-event-delete.json",
-                "pending-schedule-send.json", "pending-channel.json", "pending-publish.json", "pending-browser.json")
+                "pending-schedule-send.json", "pending-channel.json", "pending-rename.json",
+                "pending-publish.json", "pending-browser.json")
 # A live turn's working directory: an empty folder of its own inside the
 # EA state, which a Claude turn may write too. A Claude turn runs in the
 # deployed tree, read-only to the resident; Codex cannot start there (its

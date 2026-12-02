@@ -159,7 +159,10 @@ EXTRACTABLE_SECTIONS = [
 MODULE_KEYWORDS: dict[str, set[str]] = {
     "projects": {"project store", "journal", "file this", "file that", "the pack",
                  "which project", "what project", "who is on", "add-person", "link-person",
-                 "milestone", "dormant", "horizon"},
+                 "milestone", "dormant", "horizon",
+                 # a rename of a project or its room is the store's (pending-rename.json)
+                 "rename the project", "rename this project", "rename the room",
+                 "rename this room", "rename the channel", "rename this channel"},
     "scheduling": {"schedule a meeting", "schedule the", "schedule a",
                    "scheduling availability", "my availability",
                    "propose times", "find time", "find a time", "free slot", "time slot",
