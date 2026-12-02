@@ -8436,6 +8436,62 @@ def _save_home_notes(data: dict) -> None:
         log.warning(f"home notes store failed: {e}")
 
 
+def _home_room(pid: str) -> dict:
+    """Home's Open a room on a new project's offer (room_offers): the room
+    `open a channel for <project>` opens (_open_project_channel), named by
+    the project's own id, so no near name stands in for it, with no post in
+    any chat. {"ok", "said"} in Home's words; a project whose room came
+    meanwhile answers that it has one."""
+    if not _rooms_on():
+        return {"ok": False, "said": "This Tacitus has no project rooms. Nothing was done."}
+    from preprocessor import project_store as _ps
+    try:
+        row = _ps._project(_ps._get_db(), pid) if pid else None
+    except Exception as e:
+        log.warning(f"home: the project for a room could not be read: {e}")
+        return {"ok": False, "said": "Tacitus could not read the project just now. Try again in a minute."}
+    if row is None or row["status"] != "active":
+        return {"ok": False, "said": "This project is not open any more. Nothing was done."}
+    name = str(row["name"] or pid)
+    res = _open_project_channel(CHANNEL_ID, "", "", pid)
+    if not res.get("ok") or not res.get("room") or res.get("picker"):
+        log.warning(f"home: no room opened for {pid}: {str(res.get('text') or '')[:160]}")
+        return {"ok": False, "said": "Tacitus could not open the room. Try again in a minute."}
+    how = "opened" if res.get("opened") else "reopened" if res.get("reopened") else "there already"
+    log.info(f"home: the room {res['room']} for {pid}: {how}")
+    if res.get("opened"):
+        return {"ok": True, "said": f"Opened a room for {name}. It is in your list of rooms."}
+    if res.get("reopened"):
+        return {"ok": True, "said": f"Opened the room for {name} again. It is in your list of rooms."}
+    return {"ok": True, "said": f"{name} has a room already. It is in your list of rooms."}
+
+
+def _home_rooms_changed() -> None:
+    """A project room opened: Home reads again at once, so its offer of a
+    room for that project goes (room_offers)."""
+    for web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
+        home = getattr(web, "home", None)
+        if home is not None and hasattr(home, "changed"):
+            try:
+                home.changed()
+            except Exception as e:
+                log.debug(f"home: the apps were not told of the room: {e}")
+
+
+def _home_rooms_not_now() -> set:
+    """The projects the owner said Not now to on Home's offer of a room
+    (Home.rooms_not_now): no room opens for them by itself."""
+    out: set = set()
+    for web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
+        home = getattr(web, "home", None)
+        if callable(getattr(home, "rooms_not_now", None)):
+            try:
+                out |= set(home.rooms_not_now())
+            except Exception as e:
+                log.warning(f"home: the Not now on rooms could not be read: {e}")
+    return out
+
+
 def _home_tell(ref: str) -> None:
     """Home changed for the item `ref`: every open app reads Home again, and
     one that shows the item open reads it again."""
@@ -8782,6 +8838,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _home_of.hooks.note = _home_note
         _home_of.hooks.notes = _home_notes
         _home_of.hooks.mail = _home_mail
+        _home_of.hooks.room = _home_room
 
 
 def _toggle_quoted(ev: "_chat.ActionEvent", show: bool):
@@ -14320,6 +14377,26 @@ def _rooms_on() -> bool:
         return False
 
 
+# One project room opens at a time: two taps on Home's offer (two devices),
+# a turn's end and a tap together, or the command twice. The first opens
+# the room; the next finds it registered and names it.
+_ROOM_OPEN_LOCK = threading.Lock()
+
+
+def _one_room_at_a_time(fn):
+    """`fn` (_open_project_channel) under _ROOM_OPEN_LOCK; a room it opened
+    or reopened tells Home at once, so Home's offer of a room for that
+    project goes (_home_rooms_changed, room_offers)."""
+    def run(*args, **kwargs):
+        with _ROOM_OPEN_LOCK:
+            res = fn(*args, **kwargs)
+        if isinstance(res, dict) and res.get("ok") and (res.get("opened") or res.get("reopened")):
+            _home_rooms_changed()
+        return res
+    run.__name__, run.__doc__ = fn.__name__, fn.__doc__
+    return run
+
+
 def _open_session_channel(session_id: str, model: str = "") -> dict:
     """Spawn #tmp-<id8>, a private room that mirrors one Claude session
     (a shell conversation, or a thread promoted to a room). Every
@@ -14526,6 +14603,7 @@ def _project_opening_post(project_id: str) -> str:
     return "\n".join(lines)
 
 
+@_one_room_at_a_time
 def _open_project_channel(channel: str, thread_ts: str, name: str,
                           project_query: str) -> dict:
     """Create a private room for a project (a Slack channel or a web chat
@@ -14586,7 +14664,7 @@ def _open_project_channel(channel: str, thread_ts: str, name: str,
             except Exception as e:
                 log.warning(f"reopening post in {cid} failed: {e}")
             _publish_home()
-            return {"ok": True, "room": cid,
+            return {"ok": True, "room": cid, "reopened": True,
                     "text": f":file_folder: Reopened {FRONTEND.mention(cid)} for *{pname}* with the current pack posted."}
         if _channel_scope(cid) is None:
             return {"ok": False, "text": _untrusted_room_text(cid)}
@@ -14642,7 +14720,7 @@ def _open_project_channel(channel: str, thread_ts: str, name: str,
     except Exception as e:
         log.warning(f"journal note for {pid} failed: {e}")
     _publish_home()  # the App Home card gains its #ea- badge now
-    return {"ok": True, "room": cid,
+    return {"ok": True, "room": cid, "opened": True,
             "text": (f":file_folder: Opened {FRONTEND.mention(cid)} for *{pname}*. Every thread "
                      f"there is its own conversation with the project in hand.")}
 
@@ -14971,10 +15049,11 @@ def _open_rooms_for_new_projects(channel: str, thread_ts: str | None,
 
     Idempotent: a project that already has a room is left alone, so a
     concurrent dispatch that sees the same new row cannot open a second
-    one. Attribution is by time (the store has no run id): the resident
-    lane is serial, and in the per-thread lane the worst case is the
-    announcement landing in a sibling thread while the room itself is
-    right. Returns the number of rooms opened. With rooms off (the
+    one. A project the owner said Not now to on Home's offer of a room
+    (room_offers) while the turn ran gets none. Attribution is by time
+    (the store has no run id): the resident lane is serial, and in the
+    per-thread lane the worst case is the announcement landing in a
+    sibling thread while the room itself is right. Returns the number of rooms opened. With rooms off (the
     assistant mode) the project is registered and no room opens."""
     if not run_started or not _rooms_on():
         return 0
@@ -14986,9 +15065,13 @@ def _open_rooms_for_new_projects(channel: str, thread_ts: str | None,
         log.warning(f"new-project room check failed ({label}): {e}")
         return 0
     opened = 0
+    not_now = _home_rooms_not_now() if rows else set()
     for row in rows:
         pid = row.get("id") or ""
         if not pid or row.get("status") != "active" or _ea_channels.for_project(pid):
+            continue
+        if pid in not_now:
+            log.info(f"no room for new project {pid} ({label}): the owner said Not now on Home")
             continue
         try:
             res = _open_project_channel(channel, thread_ts or "", "", pid)

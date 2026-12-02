@@ -67,6 +67,8 @@ HOME = {
     # one list: a close proposal's Not done, a "which one was it?" pick, and
     # the note box's one button (the owner's words to Tacitus)
     "not_done": "not_done", "which:{}": "answer", "note": "tell",
+    # a new project's "Open a room for it?": its own two answers
+    "room": "answer", "not_now": "answer",
 }
 # A work case's choices and buttons, by the answer after the kind's prefix.
 CASE = {

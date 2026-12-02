@@ -687,6 +687,7 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 | Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
 | The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
 | The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
+| A room for a new project | where the install opens rooms, each project made in the last `home.room_offer_days` days (14) with no room, read-only from the project store and the room registry (`room_offers.recent`), less those the owner said Not now to (Home's own store): one item of kind `room` in Left for you (A room for a new project, below) |
 | The briefing | the text the briefing lane handed to Home today (below) |
 
 **What each state shows.**
@@ -1419,8 +1420,8 @@ a `ref` (its `id`), which these routes take:
 | Route | What it does |
 |---|---|
 | `GET /api/home/item?ref=` | the item: `{ref, kind, label, kept, title, detail, version, row_version, brief, choices, deeper, goto?, pending?}`, and with one list `acts?` (its row's buttons), `note?` and `mail?` (The item unfolded, below); 404 `{ok: false, said}` when Home does not list it now |
-| `POST /api/home/act` `{ref, choice, arg?, version?}` | one choice: `{ok, said, undo?, undo_until?, goto?, item?}`; with one list, `note` with the owner's words as `arg` is the note |
-| `POST /api/home/undo` `{token}` | takes a Done, No reply needed, Waiting or Later back while its window runs |
+| `POST /api/home/act` `{ref, choice, arg?, version?}` | one choice: `{ok, said, undo?, undo_until?, goto?, item?, held?, gone?}` (`held` and `gone`: the item left Home, and the app shows its line alone for a moment); with one list, `note` with the owner's words as `arg` is the note |
+| `POST /api/home/undo` `{token}` | takes a Done, No reply needed, Waiting, Later or Not now back while its window runs |
 | `POST /api/home/deeper` `{ref}` | starts the deeper briefing (`home_deeper.start`) |
 
 **The quick briefing** is code alone, never a model, from the row, its
@@ -1459,6 +1460,7 @@ Draft, Draft with my words, an answer and Ask: The item unfolded, below):
 | request | Open it in Action requests | nothing: Send and Create stay there |
 | proposal (one list) | Done, Not done, Ask | the close card's Done (after the Undo window) and Not done |
 | which (one list) | its answers | the "Which one was it?" card's pick |
+| room | Open a room, Not now | Open a room: the room `open a channel for <project>` opens (`Hooks.room`); Not now: after the Undo window, kept in Home's store for good (A room for a new project, below) |
 | closed today | Not done | the web chat's Not done (reopen, then hold); with one list, a row Tacitus closed: the auto-close note's Not done |
 
 Done is the thread header's Done: a row Tacitus proposed is confirmed;
@@ -1555,6 +1557,60 @@ until you want it."
   you list, until the hold ends: the same ends as above, never a new
   message from Tacitus. His own message there is his work on it and ends
   the hold (docs/webchat-state.md, rules 1 and 5a).
+
+### A room for a new project
+
+A room opens by itself for a project made during a chat turn (Rooms,
+below). A project made anywhere else (the ea-bot shell, a development
+session that starts the resident's Claude, a cron lane, a plugin, a turn
+stopped or cut off before its end) has none, so Home asks the owner once
+(`preprocessor/room_offers.py`, `home_screen._rooms_left`,
+`home_items`):
+
+- **Which projects.** `room_offers.offers`, in code: status `active`,
+  horizon `project` (an area or a goal is not asked about), no room in the
+  registry (an archived one counts: the owner or the hygiene pass closed
+  it), a parent that is in the store and active where it names one, made
+  in the last `home.room_offer_days` days (a typed setting, 14 by default;
+  0 asks about none), and not one the owner said Not now to. The window
+  keeps the first day honest: a store holds older projects the owner runs
+  without a room on purpose, and Home never lists them in a flood; an
+  offer he leaves alone goes once the project is no longer new. Home reads
+  the projects (`Home.new_projects`) only where the install opens rooms
+  (the front end's `rooms_on`, the bot's `_rooms_on`): in the assistant
+  mode there is no offer.
+- **What Home shows.** One item per project in Left for you, kind `room`,
+  ref `room:<project id>`: the label "New project", the project's name as
+  its title (cut on a word at 60 characters), "Open a room for it?" under
+  it, and with one list two buttons on its row: Open a room and Not now
+  (without one list they are its choices). Calm, one minute
+  (`home.minutes.room`), a tap: it ranks with the questions and stays on
+  the short list after work. Unfolded, its quick briefing says it is a new
+  project with no room, when it was added, and what a room is; no deeper
+  briefing, no note box, and no model is asked.
+- **Open a room** runs the bot's `Hooks.room` (`_home_room`), the same
+  path as `open a channel for <project>` (`_open_project_channel`), by the
+  project's own id: the room is made, registered and gets its opening
+  pack, as from the chat; nothing is posted in Ask Tacitus or Action
+  requests, and no mail leaves. Room openings run one at a time
+  (`_one_room_at_a_time`), so two taps (two devices), or a tap as a turn
+  ends, make one room; the later one says "<name> has a room already."
+  The answer is "Opened a room for <name>. It is in your list of rooms."
+  with `gone`: the item shows that line alone for a moment, then leaves
+  Home, and the room's `channel` event puts it in the menu.
+- **Not now** waits for its Undo like a Done ("Not now. Tacitus will not
+  ask about this project again."), then is written to Home's own store
+  (`Home.room_not_now`, `room-offers` in the web chat's store, owner-side)
+  and kept for good. The work record keeps both choices with the project
+  (`item_work`, acts `opened_room` and `not_now`). A turn that made the
+  project and ends after the Not now is written opens no room for it.
+- **A room that comes another way** (the chat command, the after-turn
+  hook, the picker, a staged `pending-channel.json`) tells Home at once
+  (`_home_rooms_changed`), and the offer is gone on the next read; one
+  registered by hand goes with Home's next tick.
+- **Other devices.** The item reads like any Home item; its buttons follow
+  Action requests' rule: a device paired on the relay's origin below
+  "all" sees them locked, and the route refuses it.
 
 ### The item unfolded (one list)
 
@@ -2226,7 +2282,8 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |
 | Ask | Ask, Ask: X | Open in Ask Tacitus, Ask about it, Answer it, Start it with Tacitus, Start: X, Continue in a conversation |
 
-A question's own answers (Yes, No, the offered answers, a date) are its
+A question's own answers (Yes, No, the offered answers, a date, Open a
+room and Not now under a new project's "Open a room for it?") are its
 words, not verbs; so are a pick of a place (a room, a part), a link to a
 place (Open it in Action requests, Open in Outlook), One by one on a batch
 card, New Send card, Decline on a work case, Change the date and a
@@ -2290,9 +2347,11 @@ On the web chat alone a project room (`#ea-<project>`) or a session room
 (`#tmp-<id8>`) is a channel of kind `room` with the id `r<n>`. The bot
 makes one through `create_private_room` when the owner says `open a
 channel for <project>` (or `for session <uuid>`), when the picker's Open
-button or a staged `pending-channel.json` names a project, and when a
-turn creates a project; the row's `channel` event puts the room in an
-open app at once. The bot then names it in the owner room record
+button or a staged `pending-channel.json` names a project, when a
+turn creates a project, and when the owner taps Open a room on Home's
+offer for a project made outside a chat turn (A room for a new project,
+above); the row's `channel` event puts the room in an open app at once.
+The bot then names it in the owner room record
 (`owner_rooms`), registers it under `r<n>` in
 `~/.ea/config/ea-channels.json` (`ea_channels.CHANNEL_ID_RE` takes
 Slack's `C…`/`G…` and the web chat's `r<n>`), and

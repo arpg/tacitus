@@ -198,7 +198,9 @@ def test_add_project_names_the_room_step_for_the_mode():
         got = add("solo-chat-project")
         assert got["ok"] and got["room"].startswith("none: project rooms come with the collaborator mode")
         cfg.write_text(json.dumps({"profile": "collaborator", "profile_version": 2}))
-        assert add("room-project")["room"] == "the bot opens its room after this turn"
+        note = add("room-project")["room"]
+        assert note.startswith("the bot opens its room after this chat turn; made outside a chat turn it "
+                               "has none") and "Home asks" in note
     finally:
         ea_config.CONFIG_FILE = saved
 

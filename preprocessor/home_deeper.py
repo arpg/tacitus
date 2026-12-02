@@ -2119,8 +2119,8 @@ def prewarm(fe, left: list[dict] | None) -> int:
             return 0
         for x in (left or [])[:PREWARM_TOP]:
             ref = str(x.get("ref") or x.get("id") or "")
-            if not ref or x.get("kind") in ("request", "letter"):
-                continue  # a card's own block; a case's briefing is case_briefing's refresh
+            if not ref or x.get("kind") in ("request", "letter", "room"):
+                continue  # a card's own block; a case's briefing is case_briefing's; a room offer has none
             item = {"ref": ref, "kind": x.get("kind"), "title": x.get("title"), "kept": x.get("kept") or ""}
             got = start(fe, ref, item, prewarm=True)
             n += got.get("state") == "working"

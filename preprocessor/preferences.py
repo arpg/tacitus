@@ -592,6 +592,12 @@ SETTINGS: dict[str, Spec] = {
                                   "rough minutes a question for you takes"),
     "home.minutes.proposal": Spec("minutes", "home_screen", "MINUTES", "proposal",
                                   "rough minutes a \"Looks done\" check takes"),
+    "home.minutes.room": Spec("minutes", "home_screen", "MINUTES", "room",
+                              "rough minutes the question of a room for a new project takes"),
+    # A room for a new project (room_offers.py): how long Home asks about a
+    # project made with no room.
+    "home.room_offer_days": Spec("days", "room_offers", "OFFER_DAYS", "",
+                                 "days Home asks about a room for a new project that has none (0: never)"),
     # Home after work (home_screen.workday, the evening list): when the
     # owner's work day ends and when the next begins, and the most minutes
     # an item may take to stay on the short list.
