@@ -1809,7 +1809,8 @@ def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve
         out.append({"lead": "due_tomorrow", "due": len(soon), "what": word(soon[0])})
     if not after and md["kind"] != "vacation":
         out.extend(calendar_leads(src, evs))
-    if sky and sky.get("fall") and sky.get("line"):
+    # rain or snow now or on the way: the sky's line starts with what falls (sky.FALL_WORD)
+    if sky and sky.get("line") and str(sky["line"]).startswith(tuple(_sky.FALL_WORD.values())):
         out.append({"lead": "sky", "weather": str(sky["line"])})
     if shown:
         out.append({"lead": "first", "what": word(shown[0])})
@@ -2183,14 +2184,11 @@ def _line_calendar(ld: dict, f: dict, voice: str, key: str) -> list[str]:
 
 def _line_sky(ld: dict, f: dict, voice: str, key: str) -> list[str]:
     weather = str(ld.get("weather") or "").rstrip(".")
-    dress = " Dress for it." if voice == "breezy" else ""
-    out = [f"{weather}.{dress}"]
-    # the sky's own line said another way: "Snow from 5:00" as "Snow comes at 5:00"
-    m = re.fullmatch(r"(.+?) (from|until) (\d{1,2}:\d{2})", weather)
-    if m:
-        what = m.group(1)
-        out.append(f"{what} comes at {m.group(3)}.{dress}" if m.group(2) == "from"
-                   else f"The {what.lower()} stops at {m.group(3)}.")
+    out = [f"{weather}." + (" Dress for it." if voice == "breezy" else "")]
+    # the sky's own line ("Snow from 5 pm") said as a colleague would, for when the tile shows it
+    m = re.fullmatch(r".+? (from|until) (\d{1,2}(?::\d{2})?(?: [ap]m)?)", weather)
+    when = f" {'after' if m.group(1) == 'from' else 'before'} {m.group(2)}" if m else ""
+    out.append(f"Bring a coat if you head out{when}.")
     return out
 
 

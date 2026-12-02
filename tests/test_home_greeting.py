@@ -213,7 +213,19 @@ def test_the_order_of_leads_and_rain_or_snow_only_when_little_else_holds():
     # the sky tile shows that very line: the greeting says it another way
     sky = {}
     H.card_says(sky, "sky", "Snow from 5:00", {("weather", "Snow from 5:00")})
-    assert H.template({**f, "cards": sky}, "breezy", "k") == "Snow comes at 5:00. Dress for it."
+    assert H.template({**f, "cards": sky}, "breezy", "k") == "Bring a coat if you head out after 5:00."
+    # the sky's own clock ("5 pm"), and rain that falls now
+    for line, said in (("Snow from 5 pm", "Bring a coat if you head out after 5 pm."),
+                       ("Rain until 4:30 pm", "Bring a coat if you head out before 4:30 pm."),
+                       ("Heavy snow all day", "Bring a coat if you head out.")):
+        tile = {}
+        H.card_says(tile, "sky", line, {("weather", line)})
+        assert H.template({**f, "lead": {"lead": "sky", "weather": line}, "cards": tile}, "breezy", "k") == said
+    # only rain or snow leads: a dry day's line is the sky's to say
+    with F.on(WED):
+        dry = H.leads(src, shown=src.listed["shown"], morning=[], md=md, eve={"on": False}, after=False, evs=evs,
+                      gone=[], sky={"fall": "", "line": "Dry today, high 41°"})
+    assert "sky" not in [c["lead"] for c in dry]
     assert list(H.LEADS) == ["problem", "overdue", "due", "away", "evening", "news", "left", "due_tomorrow",
                              "calendar", "sky", "first"]
 

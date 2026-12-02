@@ -808,8 +808,9 @@ by a fixed order; the first that holds and that it can say leads:
    today.", "Your 2:00 is the last meeting today.", "Your last meeting
    today ends at 4:45.", "Your calendar is clear for the rest of the
    day.", late at night when it starts tomorrow.
-10. Rain or snow on the way, where the sky is on ("Snow comes at 3:00.
-    Dress for it.").
+10. Rain or snow now or on the way, where the sky is on (its line starts
+    with what falls): "Bring a coat if you head out after 3 pm." (the sky
+    shows "Snow from 3 pm" itself).
 11. What is first on the list, by its kind.
 
 When none of these holds, a line with no fact of its own: "Have a good
@@ -828,8 +829,8 @@ that card, word for word (difflib's ratio on the words, number words as
 digits); at 0.6 or more (`NEAR_REPEAT`) it is a near repeat. The lead then
 says it the next way it knows ("Since 9:40, Tacitus cleared 3 items from
 your list." under "Tacitus closed 3 items."; "All clear for tonight."
-under "Nothing needs you tonight."; "Snow comes at 3:00." under the sky's
-"Snow from 3:00"), says the part the card does not (the calendar under
+under "Nothing needs you tonight."; "Bring a coat if you head out after 3
+pm." under the sky's "Snow from 3 pm"), says the part the card does not (the calendar under
 the next gap: "Your 2:00 is the last meeting today." in place of "Nothing
 is on your calendar until 2:00."), or gives way to the next lead (in a
 meeting, under "You are busy until 3:00. After that your day is open.").
