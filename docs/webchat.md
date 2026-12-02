@@ -486,7 +486,10 @@ failed update (the briefing's update line) never pass through the gate.
 A reply in a conversation ends with a line that says which part of
 Tacitus wrote it, on which model, how long it took and how much of the
 plan it used (`---`, then `EA · opus: 11s · 10% session ...`, maybe a
-rate-limit warning under it: `claude_usage.format_usage_footer`). A
+rate-limit warning under it: `claude_usage.format_usage_footer`). The
+plan is that of the provider that ran the turn (`turn_usage.py`):
+Claude's for `opus` and `fable`, Codex's for `codex`, none for `local`,
+which shows its time alone. A
 reply that used the scheduling tools also ends with their trace (`─────`,
 then one `:calendar: propose-meeting (...) → 3 options /1.7s` line per
 call: `_format_scheduler_trace`). Most owners do not need them on every
@@ -549,7 +552,7 @@ sign-in), the condition carries that button instead.
 | Private mail check failed (the sealed-mail tripwire) | a notice | problem, pushes, until read |
 | A web safety check failed (an outbound review where a protection did not hold) | a notice | problem, pushes, until read |
 | A setting changed (the persistence watch) | a notice | warn, until read |
-| Plan limit reached / Plan nearly used (90%) | the saved rate-limit reading (`rate_limits.py`), when under 12 hours old and its window has not reset | problem, pushes / warn |
+| Claude plan limit reached / Claude plan nearly used (90%) | the saved rate-limit reading of the Claude plan (`rate_limits.py`), when under 12 hours old and its window has not reset | problem, pushes / warn |
 | Your own AI is not answering | `model_routing.local_status`, after 10 minutes | warn, with Open Models |
 | Away from home is down (the relay client not connected) | the relay client, after 10 minutes | warn |
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |

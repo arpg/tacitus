@@ -1,7 +1,8 @@
 ## Usage tracking
 
-The bot appends claude.ai plan usage (session % and weekly %) to every
-response footer. The user can also type "usage" or "quota" in chat for
+The bot appends the plan usage (session % and weekly %) of the provider
+that ran the turn to every response footer: Claude's below, Codex's under
+"Codex and the local model". The user can also type "usage" or "quota" in chat for
 a detailed report, answered by the bot without a model turn.
 
 The numbers come from the Claude runs the EA starts. Each
@@ -26,3 +27,20 @@ own Claude login is a different account with its own quota.
   age.
 - The long-lived `CLAUDE_CODE_OAUTH_TOKEN` (macOS) cannot read the usage
   endpoint. The saved readings work with it.
+
+### Codex and the local model
+
+A reply's footer shows the plan of the provider that ran its turn
+(`preprocessor/turn_usage.py`), never another's.
+
+- A Codex turn shows Codex's windows: the 5-hour window as "session" and
+  the weekly window as "weekly", with their reset times. They come from
+  the reading `codex_ghost.limits` saves in the owner-private dir, read
+  with no call. A reading older than 10 minutes, or none, starts one
+  `codex app-server` read in the background (at most once every 10
+  minutes), so a later reply has it; the reply never waits for it. The
+  age note follows the same rule as Claude's.
+- A turn on the local model shows its time alone: it has no plan.
+- With no reading, or a failed one, the footer shows the time alone.
+- The `usage` command adds Codex's windows under Claude's report where
+  some task runs on Codex.

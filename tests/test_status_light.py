@@ -226,10 +226,12 @@ def test_usage_near_and_at_the_limit_and_a_reading_that_says_nothing(ctx):
     assert L.src_usage(ctx) == []
     _usage(ctx, {"five_hour": {"percent_used": 93.0, "resets_at": later, "status": "allowed"}})
     [c] = L.src_usage(ctx)
-    assert (c.level, c.push, c.until) == ("warn", False, NOW + 3600)
+    assert (c.level, c.push, c.until, c.title) == ("warn", False, NOW + 3600, "Claude plan nearly used")
     _usage(ctx, {"seven_day": {"percent_used": 100.0, "resets_at": later, "status": "rejected"}})
     [c] = L.src_usage(ctx)
-    assert (c.level, c.push, c.title) == ("problem", True, "Plan limit reached")
+    assert (c.level, c.push, c.title) == ("problem", True, "Claude plan limit reached")
+    # The reading is Claude's plan, and the light names it.
+    assert "Claude plan" in c.line and c.detail.startswith("The Claude plan's reading")
     _usage(ctx, {"seven_day": {"percent_used": 100.0, "resets_at": iso(NOW - 60), "status": "rejected"}})
     assert L.src_usage(ctx) == []  # the window reset already
     _usage(ctx, {"five_hour": {"percent_used": 99.0, "resets_at": later}}, taken=NOW - 2 * 86400)

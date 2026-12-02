@@ -30,12 +30,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Usage tracking: the plan's windows each Claude run reports (rate_limits),
-# the usage endpoint last (claude_usage)
+# the usage endpoint last (claude_usage); a reply's footer shows the plan of
+# the provider that ran its turn (turn_usage)
 sys_path_entry = str(Path(__file__).parent / "preprocessor")
 if sys_path_entry not in sys.path:
     sys.path.insert(0, sys_path_entry)
-from claude_usage import (footer_usage, report_usage, format_usage_footer as _fmt_usage,
-                          format_usage_report)
+from claude_usage import report_usage, format_usage_report
+import turn_usage as _turn_usage
 import rate_limits as _rate_limits
 from preprocessor import model_tiers as _tiers
 from preprocessor import model_routing as _routing
@@ -1805,9 +1806,14 @@ def _usage_refresh_run() -> None:
 
 
 def _record_invocation(model: str, elapsed_sec: float, stderr_text: str,
-                       cost_usd: float = 0.0, usage: dict = None, label: str = "EA") -> str:
+                       cost_usd: float = 0.0, usage: dict = None, label: str = "EA",
+                       provider: str = "") -> str:
     """Record an invocation and return a usage footer for Slack; `label`
     opens the footer ("EA · fable" names the tier that wrote the reply).
+    `provider` is the harness whose plan the turn spent ('claude',
+    'codex'; model_routing.harness_of the tier): the footer shows that
+    plan's usage, and the elapsed time alone for '' (the local model, or
+    not known).
 
     Shows per-run cost and token counts. Only surfaces rate-limit warnings
     when the Claude CLI actually emits them (i.e. when near/at quota).
@@ -1842,13 +1848,9 @@ def _record_invocation(model: str, elapsed_sec: float, stderr_text: str,
 
     _save_usage(data)
 
-    # The plan usage line: the saved reading first, no API call per reply
-    # (claude_usage.footer_usage).
-    try:
-        usage_data = footer_usage()
-    except Exception:
-        usage_data = {"error": "fetch failed"}
-    footer = _fmt_usage(usage_data, elapsed_sec, label=label)
+    # The plan usage line of the provider that ran the turn, from its saved
+    # reading, with no API call per reply (turn_usage.turn_footer).
+    footer = _turn_usage.turn_footer(provider, elapsed_sec, label=label)
 
     if rate_warning:
         footer += f"\n_:warning: {rate_warning}_"
@@ -13818,13 +13820,9 @@ def _try_resident_dispatch(channel: str, thread_ts: str, msg_ts: str,
         log.info(f"style_guard: removed {n_fixed} em-dash(es) from "
                  f"resident reply")
 
-    # The same usage line as the per-thread lane: the resident runs on the
-    # same Claude account, whose saved reading footer_usage reads.
-    try:
-        footer = _fmt_usage(footer_usage(), elapsed, label="EA resident")
-    except Exception as e:
-        log.warning(f"resident usage footer failed: {e}")
-        footer = f"\n\n---\n_EA resident: {elapsed:.0f}s_"
+    # The same usage line as the per-thread lane: the resident is a Claude
+    # session on the resident's Claude account (turn_usage.turn_footer).
+    footer = _turn_usage.turn_footer("claude", elapsed, label="EA resident")
     response = reply + footer
     for chunk in _smart_chunk(response, FRONTEND.limits.message_chars):
         FRONTEND.post(channel=channel, thread_ts=thread_ts,
@@ -16075,9 +16073,12 @@ def handle_message_async(
     if user_msg.strip().lower() in ("usage", "quota", "limits"):
         try:
             # The saved reading, else a one-word refresh run, else the
-            # usage endpoint (claude_usage.report_usage).
+            # usage endpoint (claude_usage.report_usage); under it, the
+            # plan of each other harness some task runs on (Codex's).
             usage_data = report_usage(refresh=_usage_refresh_run)
             response = format_usage_report(usage_data)
+            for part in _turn_usage.more_reports():
+                response += "\n\n" + part
             FRONTEND.post(
                 channel=channel, thread_ts=thread_ts, text=response,
             )
@@ -17136,9 +17137,12 @@ Reminders:
         if live_cr is not None and codex_turn_rec is not None:
             tier_name = _tiers.tier_of_model(run_model)
         footer_backstop = (pipeline_turn or {}).get("backstop") if live_cr is not None else arm_backstop
+        # The footer shows the plan of the harness the tier ran on (Codex's
+        # for a Codex turn); the local model has none, so its time alone.
         usage_footer = _record_invocation(
             run_model, elapsed, cr.stderr, cost_usd=cr.cost_usd, usage=cr.usage,
-            label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")))
+            label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
+            provider=_routing.harness_of(tier_name))
         _note_answer(msg_ts, response)
         response += usage_footer
         _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),

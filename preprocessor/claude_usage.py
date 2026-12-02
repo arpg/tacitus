@@ -425,11 +425,11 @@ def format_age(seconds) -> str:
     return f"{s // 86400}d ago"
 
 
-def _relative_time(iso_str: str) -> str:
+def _relative_time(iso_str: str, now: datetime | None = None) -> str:
     """Convert ISO timestamp to relative string like '3h 12m' or '2d 4h'."""
     try:
         reset = datetime.fromisoformat(iso_str)
-        now = datetime.now(timezone.utc)
+        now = now or datetime.now(timezone.utc)
         delta = reset - now
         total_sec = int(delta.total_seconds())
 
@@ -452,12 +452,12 @@ def _relative_time(iso_str: str) -> str:
         return "unknown"
 
 
-def _absolute_time(iso_str: str) -> str:
+def _absolute_time(iso_str: str, now: datetime | None = None) -> str:
     """Convert ISO timestamp to local time like '6:30 PM' (with the weekday
     when it is not today)."""
     try:
         reset = datetime.fromisoformat(iso_str).astimezone()
-        today = datetime.now(reset.tzinfo).date()
+        today = (now.astimezone(reset.tzinfo) if now else datetime.now(reset.tzinfo)).date()
         clock = reset.strftime("%-I:%M %p")
         if reset.date() == today:
             return clock
@@ -473,9 +473,12 @@ def _window_label(name: str) -> str:
     return known.get(name) or name.replace("_", " ").capitalize()
 
 
-def format_usage_footer(usage: dict, elapsed_sec: float, label: str = "EA") -> str:
+def format_usage_footer(usage: dict, elapsed_sec: float, label: str = "EA",
+                        now: datetime | None = None) -> str:
     """Format usage into a chat footer line; `label` names the lane
-    ("EA resident" for the resident pane).
+    ("EA resident" for the resident pane). `usage` is this module's shape
+    for any provider (turn_usage.py gives Codex's in it); `now` pins the
+    clock the reset times count from.
 
     Returns e.g.:
       '\n\n---\n_EA: 45s · 10% session (resets in 3h 12m) · 12% weekly (resets in 2d 4h)_'
@@ -493,12 +496,12 @@ def format_usage_footer(usage: dict, elapsed_sec: float, label: str = "EA") -> s
     sess = usage.get("session_percent_used")
     if sess is not None:
         reset = usage.get("session_reset") or ""
-        parts.append(f"{sess:.0f}% session" + (f" (resets in {_relative_time(reset)})" if reset else ""))
+        parts.append(f"{sess:.0f}% session" + (f" (resets in {_relative_time(reset, now)})" if reset else ""))
 
     weekly = usage.get("daily_percent_used")
     if weekly is not None:
         reset = usage.get("daily_reset") or ""
-        parts.append(f"{weekly:.0f}% weekly" + (f" (resets in {_relative_time(reset)})" if reset else ""))
+        parts.append(f"{weekly:.0f}% weekly" + (f" (resets in {_relative_time(reset, now)})" if reset else ""))
 
     age = usage.get("age_s")
     if len(parts) > 1 and isinstance(age, (int, float)) and age > SHOW_AGE_AFTER_S:
@@ -507,10 +510,10 @@ def format_usage_footer(usage: dict, elapsed_sec: float, label: str = "EA") -> s
     return f"\n\n---\n_{' · '.join(parts)}_"
 
 
-def _report_window(name: str, pct, reset: str) -> str:
+def _report_window(name: str, pct, reset: str, now: datetime | None = None) -> str:
     line = f"*{_window_label(name)}:* {pct:.0f}% used"
     if reset:
-        line += f" · resets {_absolute_time(reset)} (in {_relative_time(reset)})"
+        line += f" · resets {_absolute_time(reset, now)} (in {_relative_time(reset, now)})"
     return line
 
 
