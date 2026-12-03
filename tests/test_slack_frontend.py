@@ -21,6 +21,7 @@ from chat import (  # noqa: E402
     ChatError,
     NotArchived,
     NotPermitted,
+    NotSupported,
     RoomNameTaken,
     load_frontend,
     prompt_strings_for_config,
@@ -584,6 +585,28 @@ def test_create_private_room_errors(code, exc):
     with pytest.raises(exc) as ei:
         fe.create_private_room("ea-proj")
     assert code in str(ei.value)
+
+
+def test_rename_a_room():
+    client = FakeClient()
+    cli_frontend(client).rename("C_NEW", "ea-harbor-survey")
+    assert client.calls == [("conversations_rename", {"channel": "C_NEW",
+                                                      "name": "ea-harbor-survey"})]
+
+
+@pytest.mark.parametrize("code,exc", [("name_taken", RoomNameTaken),
+                                      ("invalid_name_specials", NotSupported),
+                                      ("missing_scope", NotPermitted),
+                                      ("not_in_channel", ChatError)])
+def test_rename_errors(code, exc):
+    fe = cli_frontend(FakeClient(errors={"conversations_rename": SlackError(code)}))
+    with pytest.raises(exc) as ei:
+        fe.rename("C_NEW", "Harbor Survey")
+    if exc is NotSupported:
+        assert str(ei.value) == ("A Slack room name has only lowercase letters, digits, "
+                                 "dashes and underscores.")
+    else:
+        assert code in str(ei.value)
 
 
 def test_invite_and_set_description():

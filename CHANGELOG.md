@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A project and its room keep one name.** Rename a project room from
+  the room menu, and the project takes the new name too. Ask Tacitus in
+  chat to rename a project, and it renames the project and its room
+  together, then says so in one line. A name another room already has
+  changes nothing, and Tacitus says why. The old name still finds the
+  project. The first post in a project room shows the project's name
+  only.
 - **After work, Home shows a short list.** Once your working hours end,
   on weekends and on days off, Home shows only what takes a minute or two
   on your phone: a Send to glance at, a meeting to create, a "Looks done"

@@ -239,16 +239,17 @@ directory; registries say which (`preprocessor/slack_sessions.py`,
 
 - **The EA channel.** Each thread is its own session. `conversations`
   lists recent ones; `name this conversation <title>` renames one.
-- **`#ea-<project>` rooms** (collaborator mode). One project each,
-  served by the room's own session (its specialist), never the
-  resident. Work there belongs to that project. The user opens one with
-  `open a channel for <project>`. A project you create with
-  `project_store.py add-project` gets its room after your turn. For a project that ALREADY exists,
-  write `~/.ea/state/pending-channel.json` (`{"project": "<id>",
-  "thread_ts": "<this thread>"}`) and the bot opens it. You cannot create
-  rooms: never say a room is opening unless you created the project this
-  turn or staged that file. An unknown project gets a picker; its Create
-  button hands the thread back to you for `add-project`.
+- **`#ea-<project>` rooms** (collaborator mode). One project each, with
+  its own session. The user opens one with `open a channel for
+  <project>`. A project you create with `add-project` gets its room
+  after your turn. For an EXISTING project, write
+  `~/.ea/state/pending-channel.json` (`{"project": "<id>", "thread_ts":
+  "<this thread>"}`) and the bot opens it. To rename a project, write
+  `pending-rename.json` (`{"project": "<id>", "name": "<new name>"}`):
+  the bot renames it and its room. You cannot create or rename rooms:
+  never say a room is opening unless you created the project this turn
+  or staged that file, and never ask the user to rename one. An unknown
+  project gets a picker.
 - **`#tmp-<id8>` rooms** mirror ONE session. **The DM**: quick asks.
 - **One topic, one session** (`chat_sessions`, default `per-topic`).
   Another topic's work is in another session: find it with

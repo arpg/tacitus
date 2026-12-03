@@ -8467,8 +8467,8 @@ def _home_room(pid: str) -> dict:
 
 
 def _home_rooms_changed() -> None:
-    """A project room opened: Home reads again at once, so its offer of a
-    room for that project goes (room_offers)."""
+    """A project room opened or renamed: Home reads again at once, so its
+    offer of a room for that project goes (room_offers) and its names follow."""
     for web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         home = getattr(web, "home", None)
         if home is not None and hasattr(home, "changed"):
@@ -10162,6 +10162,10 @@ def _journal_room_note(pid: str, text: str) -> None:
 def _room_hygiene_loop():
     """Every ROOM_HYGIENE_INTERVAL_S: rooms follow their project's status."""
     while True:
+        try:
+            _finish_project_renames()
+        except Exception as e:
+            log.warning(f"unfinished project renames: {e}")
         try:
             for line in _room_hygiene_pass():
                 log.info(f"room hygiene: {line}")
@@ -12728,6 +12732,10 @@ STAGED_ACTION_FILES = (
     # A room for an EXISTING project, asked for in words: the model stages
     # {"project": "<id or name>", "thread_ts": ...}; the bot opens it.
     ("open_channel", "pending-channel.json"),
+    # A project renamed in words: the model stages {"project": "<id>",
+    # "name": "<new name>"}; the bot renames the project and its room
+    # together (_rename_project_action, project_rename.py).
+    ("rename_project", "pending-rename.json"),
     # A site publish or an Overleaf push of one commit (publish_gate.py):
     # {"site"|"overleaf": ..., "commit": "<sha>", "thread_ts": ...}.
     ("publish", "pending-publish.json"),
@@ -12770,7 +12778,7 @@ CALENDAR_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
 SCHEDULE_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
                               if f[0] == "schedule_send")
 CHANNEL_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
-                             if f[0] == "open_channel")
+                             if f[0] in ("open_channel", "rename_project"))
 PUBLISH_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
                              if f[0] == "publish")
 GOOGLE_SIGNIN_ACTION_FILES = tuple(f for f in STAGED_ACTION_FILES
@@ -13222,6 +13230,8 @@ def _post_staged_action(channel: str, thread_ts: str | None,
             _post_plugin_card(channel, thread_ts, kind, item)
     elif kind == "open_channel":
         _open_channel_action(channel, thread_ts, act)
+    elif kind == "rename_project":
+        _rename_project_action(channel, thread_ts, act)
     elif kind == "publish":
         _post_publish_card(channel, thread_ts, act)
     elif kind == "browser":
@@ -14580,8 +14590,8 @@ def _project_opening_post(project_id: str) -> str:
     except Exception:
         pass
     board = _dashboard_project_url(project_id)
-    lines = [f":file_folder: *{fields.get('name') or project_id}*  (`{project_id}`, "
-             f"{fields.get('domain') or 'project'})"
+    lines = [f":file_folder: *{fields.get('name') or project_id}*  "
+             f"({fields.get('domain') or 'project'})"
              + (f"  ·  <{board}|open on the board>" if board else "")]
     if fields.get("summary"):
         lines.append(fields["summary"][:600])
@@ -14670,11 +14680,11 @@ def _open_project_channel(channel: str, thread_ts: str, name: str,
             return {"ok": False, "text": _untrusted_room_text(cid)}
         return {"ok": True, "room": cid,
                 "text": f":file_folder: *{pname}* already has a channel: {FRONTEND.mention(cid)}."}
-    slack_name = _ea_channels.slug(name.lstrip("#") if name else pid,
-                                   max_len=FRONTEND.limits.room_name_chars)
+    from preprocessor import project_rename as _project_rename
+    slack_name = _project_rename.room_name_for(name.lstrip("#") if name else pid, FRONTEND)
     try:
         room = FRONTEND.create_private_room(
-            slack_name, f"EA project channel: {pname} ({pid})"[:250])
+            slack_name, f"EA project channel: {pname}"[:250])
     except _chat.NotPermitted as e:
         return {"ok": False, "text": _room_not_permitted_text(e)}
     except _chat.RoomNameTaken:
@@ -15038,6 +15048,60 @@ def _open_channel_action(channel: str, thread_ts: str | None, act: dict) -> None
     res = _open_project_channel(channel, thread_ts or "", str(act.get("channel_name") or ""), query)
     log.info(f"Staged room request for {query!r}: {'opened' if res.get('ok') else 'refused'}")
     _announce_room(channel, thread_ts, res)
+
+
+def _rename_project(project: str, name: str = "", *, room_name: str = "",
+                    channel: str = "", source: str = "chat") -> dict:
+    """The one rename of a project and its room (preprocessor/project_rename.py)
+    in this bot's chat app, under the room lock, for a room the owner room
+    record names (_owned_room). Door 1 is a room renamed in the chat app
+    (on_message, `source` "room"); door 2 is a staged pending-rename.json
+    (_rename_project_action). The scope cache, App Home and Home follow."""
+    from preprocessor import project_rename as _project_rename
+    res = _project_rename.rename(project, name, frontend=FRONTEND, room_name=room_name,
+                                 channel=channel, owned=_owned_room, source=source,
+                                 lock=_ROOM_OPEN_LOCK)
+    _project_renamed(res)
+    return res
+
+
+def _project_renamed(res: dict) -> None:
+    """What follows a rename: the room's cached scope, App Home and Home."""
+    if res.get("room"):
+        _CHANNEL_SCOPE_CACHE.pop(res["room"], None)
+    if res.get("changed"):
+        _publish_home()
+        _home_rooms_changed()
+
+
+def _rename_project_action(channel: str, thread_ts: str | None, act: dict) -> None:
+    """A staged rename (pending-rename.json, {"project": "<id>", "name":
+    "<new name>"}): the model cannot rename a room, so the bot renames the
+    project and its room together and says how it went in one line."""
+    project = str(act.get("project") or "").strip()
+    name = str(act.get("name") or "").strip()
+    if not project:
+        res = {"ok": False, "text": ":x: The rename named no project. Nothing changed."}
+    else:
+        res = _rename_project(project, name)
+    log.info(f"Staged rename of {project!r}: {'done' if res.get('ok') else 'refused'}: "
+             f"{res.get('text', '')[:160]}")
+    try:
+        FRONTEND.post(channel=channel, thread_ts=thread_ts or None, text=res.get("text", ""))
+    except Exception as e:
+        log.warning(f"rename answer failed: {e}")
+
+
+def _finish_project_renames() -> None:
+    """Take each rename a stop left unfinished to its end (the bot's start
+    and each room hygiene tick run this)."""
+    from preprocessor import project_rename as _project_rename
+    if not _project_rename.pending():
+        return
+    for res in _project_rename.finish_pending(frontend=FRONTEND, owned=_owned_room,
+                                              lock=_ROOM_OPEN_LOCK):
+        _project_renamed(res)
+        log.info(f"unfinished rename of {res.get('project') or '?'}: {res.get('text', '')[:160]}")
 
 
 def _open_rooms_for_new_projects(channel: str, thread_ts: str | None,
@@ -17589,13 +17653,22 @@ def on_message(msg: "_chat.InboundMessage"):
     text = msg.text
     if msg.subtype == "channel_rename" and _scope is not None:
         # The user renamed a project or session room (in Slack, or from
-        # the web app's room menu). Keep the registry's name, and so the
-        # board and App Home badges, in step, and the owner room record's.
+        # the web app's room menu). A project room's rename is the
+        # project's too (project_rename.py, door 1): the registry, the
+        # owner room record and the project's name follow it. A session
+        # room keeps the registry's name, and so the board and App Home
+        # badges, in step, and the owner room record's.
         # A rename is not a message: replying to it fails with
         # cannot_reply_to_message.
         try:
             from preprocessor import ea_channels as _ea_channels
             new_name = msg.new_name
+            if new_name and _scope.get("kind", "project") == "project" and _scope.get("project"):
+                res = _rename_project(_scope["project"], room_name=new_name, channel=channel,
+                                      source="room")
+                log.info(f"room {channel} renamed to #{new_name}; its project follows: "
+                         f"{res.get('text', '')}")
+                return
             if new_name and _ea_channels.rename(channel, new_name):
                 _CHANNEL_SCOPE_CACHE.pop(channel, None)
                 log.info(f"room {channel} renamed to #{new_name}; registry updated")

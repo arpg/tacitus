@@ -242,9 +242,10 @@ def set_archived(channel_id: str, archived: bool, path: Path | None = None,
 
 
 def rename(channel_id: str, name: str, path: Path | None = None) -> bool:
-    """The user renamed a registered room (in Slack, or from the web app's
-    room menu): keep the badge in step. False when the channel is not
-    registered."""
+    """A registered room has a new name (the owner renamed it in Slack or
+    from the web app's room menu, or the bot renamed a project's room with
+    its project, project_rename.py): keep the badge in step. False when the
+    channel is not registered."""
     name = (name or "").strip().lstrip("#")
     done = {"ok": False}
 

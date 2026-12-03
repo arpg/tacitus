@@ -37,6 +37,18 @@ about and who is in it".
   exists, stage the room: write `~/.ea/state/pending-channel.json` with
   `{"project": "<id>", "thread_ts": "<thread>"}` and the bot opens it
   after the turn. Never announce a room you did not stage.
+- A project's name and its room's name change together. To rename a
+  project, write `~/.ea/state/pending-rename.json` with `{"project":
+  "<id>", "name": "<new name>"}` (with your staging token before `.json`
+  when your instructions give you one). After the turn the bot renames
+  the project, keeps the old name as an alias so `match` still finds it,
+  renames its room to match (`ea-` and the name's words in lowercase with
+  dashes: "Harbor Survey 2027" gets `#ea-harbor-survey-2027`) and says so
+  in the thread. A name another room has changes nothing, and the bot
+  says why. The id never changes. `update-project --name` renames a
+  project with no room the same way and refuses one with a room. When
+  the user renames a project room in the chat app himself, the project's
+  name follows by itself. Never tell the user to rename a room by hand.
 - A room request naming no known project (`open a channel for
   harbor-survey` when no such row exists) gets a picker, not a refusal:
   Open buttons for the closest projects (`project_store.py suggest
@@ -69,7 +81,7 @@ about and who is in it".
   row's other links, records the move, and Home and the briefing then
   follow the link (with `none`, no room gets the row). When the cause is a project's
   words (a generic name, a loose alias), say so, and offer to change the
-  name or the aliases with `update-project`.
+  name (`pending-rename.json`, above) or the aliases (`update-project`).
 - Aliases place mail in a project's room and link ledger rows to it.
   Write a name, an acronym or a phrase as it is written (`Northwind`,
   `ORION`, `foundation repair`). One lowercase word (`foundation`) is a
