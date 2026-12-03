@@ -192,8 +192,8 @@ def test_nothing_small_left_says_so_and_when_the_rest_comes_back():
     assert p["left"] == [] and p["clear"] == {"head": "Nothing needs you tonight.",
                                               "line": "The rest waits for the morning."}
     assert p["fold"]["summary"] == "For the morning (4)"
-    assert p["greeting"]["text"] in ("All clear for tonight. Enjoy your evening.",
-                                     "Nothing needs you tonight. Enjoy your evening.")
+    # "Nothing needs you tonight." is the card's own head: the greeting says it its own way
+    assert p["greeting"]["text"] == "All clear for tonight. Enjoy your evening."
 
 
 def test_a_weekend_and_the_day_before_a_holiday_hold_until_the_next_work_day():
@@ -278,7 +278,7 @@ def test_on_a_trip_eight_hours_ahead_his_evening_is_the_evening_there():
         p = H.build(src)
     assert p["mode"]["kind"] == "travel" and p["mode"]["line"].startswith("You are in another time zone.")
     assert p["heads"]["left"] == "For tonight" and p["facts"]["when"] == "tonight"
-    assert p["greeting"]["text"].startswith("Evening. Safe travels.")
+    assert p["greeting"]["text"].startswith("Safe travels.") and "tonight" in p["greeting"]["text"]
     # his working hours are local hours there: the next work day begins at 8:00 in Paris tomorrow
     assert p["tomorrow"]["head"] == "Tomorrow" and "Your day starts at 8:00." not in p["tomorrow"]["line"]
     assert p["evening"]["key"] == f"{(WED + timedelta(days=1)).isoformat()}T08:00"
@@ -321,34 +321,39 @@ def test_the_check_in_and_the_calendar_read_his_day_there():
 
 # ── the words that change with the clock ─────────────────────────────
 
-# What the greeting may say at each time on a working day, after work on
-# and off: the template's lines for the fixture's day.
+# What the greeting says at each time on a working day, after work on and
+# off: the template's line for the fixture's day (the last check-in at
+# 8:12, so 6:00 and 0:30 are a first look). It leads with one thing and
+# never says how many things are left: the tally under it does.
 GREETINGS = {
-    (6, True): ("Morning. 2 things for now, if you have a minute. The rest waits until 8:00.",
-                "Morning. Just 2 things for now. The rest waits until 8:00."),
-    (6, False): ("Morning. 6 things on your list. Coffee first.", "Morning. 6 things on your list. None of them bite."),
-    (12, True): ("Afternoon. Tacitus already handled 3 things. 6 are yours.", "Afternoon. 3 down, 6 to go."),
-    (18, True): ("Evening. 2 things for tonight, if you have a minute. The rest waits for the morning.",
-                 "Evening. Just 2 things for tonight. The rest waits for the morning."),
-    (18, False): ("Evening. 6 things left. Most of it can wait for the morning.",),
-    (22, True): ("Late one. 2 things for tonight, if you have a minute. The rest waits for the morning.",
-                 "Late one. Just 2 things for tonight. The rest waits for the morning."),
-    (22, False): ("Late one. 6 things on your list. None of them bite.", "Late one. 6 things on your list. They will keep."),
-    (0, False): ("Late one. 6 things on your list. None of them bite.", "Late one. 6 things on your list. They will keep."),
+    (0, False): "Late one. 2 things are due today, a draft to send first.",
+    (6, False): "Morning. 2 things are due tomorrow, a draft to send first. Today is a good day for it.",
+    (6, True): "Morning. Only quick things are on the list for now. The rest waits until 8:00.",
+    (12, True): "Since this morning, Tacitus wrote a draft. It waits for your Send.",
+    (18, False): "Since this morning, Tacitus closed an item and wrote a draft. The list can wait for the morning.",
+    (18, True): "Only quick things are on the list for tonight. The rest waits for the morning.",
+    (22, False): "Since this morning, Tacitus closed an item and wrote a draft. The list can wait for the morning.",
+    (22, True): "Only quick things are on the list for tonight. The rest waits for the morning.",
 }
+# What nudges him toward the list: never after work, in the evening or at night.
+NUDGES = ("Start there", "Start with it", "a good day for it", "waits for your Send", "wait for your Send",
+          "stretch for the list")
 
 
 @pytest.mark.parametrize("hour,after", sorted(GREETINGS))
 def test_the_greeting_says_the_time_of_day(hour, after):
     p = build(WED, hour, 30 if hour == 0 else 0, evening=after)
-    assert p["greeting"]["text"] in GREETINGS[(hour, after)]
-    assert "Coffee first" not in p["greeting"]["text"] or hour < 12
-    assert "for you today" not in p["greeting"]["text"]
+    text = p["greeting"]["text"]
+    assert text == GREETINGS[(hour, after)]
+    assert str(len(p["left"])) not in text.replace("2 things are due", "")
+    if hour >= 17 or hour < 4 or p["shape"] == "evening":
+        assert not any(n in text for n in NUDGES), text
 
 
 def test_the_day_before_a_holiday_says_when_the_list_comes_back_even_with_the_whole_list():
     p = build(EVE, 18, holiday=True, evening=False)
-    assert p["greeting"]["text"] == "Evening. 6 things left. Most of it can wait for Monday morning."
+    assert p["greeting"]["text"].endswith("The list can wait for Monday morning.")
+    assert "6" not in p["greeting"]["text"]
 
 
 def test_since_names_the_day_of_the_last_check_in():
@@ -400,10 +405,12 @@ def test_every_new_word_is_plain():
                     plain(w)
 
 
-def test_the_models_evening_line_is_checked_against_the_evening_counts():
+def test_the_models_evening_line_is_checked_against_what_it_was_given():
     p = build(WED, 18, 30)
     f = p["facts"]
-    assert H.checked_line("Evening. 2 things for tonight, 4 can wait for the morning.", f)
+    assert H.checked_line("Evening. Only quick ones tonight, the rest waits for the morning.", f)
+    # the size of the short list is the tally's: a count of it is not the model's to say
+    assert not H.checked_line("Evening. 2 things for tonight, 4 can wait for the morning.", f)
     assert not H.checked_line("Evening. 6 things for tonight.", f)
     prompt = H.greeting_prompt(f, "breezy", [], [])
     assert "work day is over" in prompt and "waits for the morning" in prompt

@@ -248,23 +248,72 @@ FACTS = {"part_of_day": "afternoon", "weekday": "Thursday", "done_today": 7, "do
          "minutes_free": 50, "next_at": "2:00"}
 
 
+# One lead of each kind, as leads() writes them (made-up kinds and times).
+LEADS = [
+    {"lead": "problem"},
+    {"lead": "overdue", "overdue": 1, "what": "a reply"},
+    {"lead": "overdue", "overdue": 3, "what": "a letter"},
+    {"lead": "due", "due": 1, "what": "a draft to send"},
+    {"lead": "due", "due": 2, "what": "a task"},
+    {"lead": "away", "mode": "vacation", "what": ""},
+    {"lead": "away", "mode": "vacation", "what": "a reply"},
+    {"lead": "away", "mode": "travel", "what": "a meeting to set up"},
+    {"lead": "away", "mode": "travel", "what": "", "when": "tonight"},
+    {"lead": "evening", "when": "tonight", "quick": True, "back": "for the morning"},
+    {"lead": "evening", "when": "now", "quick": False, "back": "until 8:00"},
+    {"lead": "evening", "when": "tonight", "quick": True, "left": 1, "what": "a draft to send"},
+    {"lead": "evening", "when": "tonight", "quick": True, "left": 0, "back": "for Monday morning"},
+    {"lead": "news", "since": "Since 9:40", "closed": 3, "drafted": 0},
+    {"lead": "news", "since": "Overnight", "closed": 1, "drafted": 2},
+    {"lead": "news", "since": "Since this morning", "closed": 0, "drafted": 1},
+    {"lead": "left", "left": 0},
+    {"lead": "left", "left": 1, "what": "a question"},
+    {"lead": "due_tomorrow", "due": 1, "what": "a letter"},
+    {"lead": "calendar", "busy_until": "3:00", "open": True},
+    {"lead": "calendar", "next_at": "2:00", "long": False, "last": True},
+    {"lead": "calendar", "next_at": "4:00", "long": True, "last": False},
+    {"lead": "calendar", "open": True, "had": True},
+    {"lead": "calendar", "starts": "9:30", "tomorrow": True},
+    {"lead": "sky", "weather": "Snow from 3:00"},
+    {"lead": "first", "what": "a reply"},
+]
+
+
 @pytest.mark.parametrize("tone", H.TONES)
-@pytest.mark.parametrize("change", [{}, {"left": 0}, {"left": 1}, {"done_today": 0}, {"overdue": 2},
-                                    {"light": "problem"}, {"mode": "travel", "held": 3},
-                                    {"mode": "vacation", "left": 0, "held": 4}, {"part_of_day": "evening"},
-                                    {"part_of_day": "morning"}, {"part_of_day": "night"}])
-def test_every_template_line_is_plain_and_holds_only_the_facts_numbers(tone, change):
-    f = {**FACTS, **change}
+@pytest.mark.parametrize("ld", LEADS, ids=lambda ld: "-".join(str(v) for v in ld.values())[:40])
+@pytest.mark.parametrize("change", [{}, {"part_of_day": "morning", "first_look": True}, {"part_of_day": "evening"},
+                                    {"part_of_day": "night", "back": "for the morning"},
+                                    {"part_of_day": "evening", "shape": "evening", "when": "tonight",
+                                     "back": "for the morning", "held": 4}])
+def test_every_template_line_is_plain_true_to_its_lead_and_never_counts_what_is_left(tone, ld, change):
+    """Six things are left (FACTS): no template line says six, in digits or
+    words; a count it says is its lead's news, and checked_line, which
+    checks a line against what the model is given, keeps it."""
+    f = {**FACTS, **change, "lead": ld, "overdue": ld.get("overdue", 0)}
     for day in ("2026-01-01:a", "2026-01-02:b", "2026-01-03:c"):
         line = H.template(f, tone, day)
         plain(line)
         assert H.checked_line(line, f) == line, line
+        assert "6" not in line and "six" not in line.lower(), line
+
+
+def test_the_old_facts_with_no_lead_still_give_a_line_true_to_their_counts():
+    for change in ({}, {"left": 0}, {"left": 1}, {"overdue": 2}, {"light": "problem"}):
+        f = {**FACTS, **change}
+        for tone in H.TONES:
+            line = H.template(f, tone, "k")
+            assert H.checked_line(line, f) == line and "6" not in line, line
 
 
 def test_quiet_means_no_jokes_and_facts_only_never_asks_the_model():
-    assert H.template({**FACTS, "overdue": 2}, "breezy", "k") == "2 things are overdue. Start there."
-    assert H.template({**FACTS, "light": "problem"}, "dry", "k") == "Tacitus needs a look. 6 things wait for you."
-    assert H.template(FACTS, "facts", "k") == "7 done today. 6 wait for you."
+    f = {**FACTS, "first_look": True, "part_of_day": "morning"}
+    assert H.template({**f, "overdue": 2, "lead": {"lead": "overdue", "overdue": 2, "what": "a reply"}},
+                      "breezy", "k") == "2 things are overdue, a reply first. Start there."
+    assert H.template({**f, "light": "problem", "lead": {"lead": "problem"}}, "dry", "k") == \
+        "Tacitus needs a look. This page may be out of date."
+    cal = {**f, "lead": {"lead": "calendar", "next_at": "2:00", "long": False, "last": True}}
+    assert H.template(cal, "facts", "k") == "Your next meeting is at 2:00. It is the last one today."
+    assert H.template(cal, "breezy", "k") == "Morning. Your next meeting is at 2:00. It is the last one today."
     for state in ("red", "overdue"):
         assert F.payload(state)["greeting"]["plain"] is True
 
@@ -305,14 +354,15 @@ def test_the_overdue_and_held_counts_are_checked_where_a_line_says_them():
     assert H.checked_line("Tacitus holds 3 things for later.", f) == ""
 
 
-def test_the_prompt_holds_the_numbers_and_the_votes_never_a_name():
+def test_the_prompt_holds_the_lead_and_the_votes_never_a_name_or_the_list_size():
     p = F.payload()
     prompt = H.greeting_prompt(p["facts"], "breezy", ["Liked line."], ["Disliked line."])
-    assert json.dumps(p["facts"], sort_keys=True) in prompt
+    assert json.dumps(H.writer_facts(p["facts"]), sort_keys=True) in prompt
     for name in ("Pat", "Alex", "Sam", "Lab budget", "Seminar", "workshop"):
         assert name not in prompt
     assert "Liked line." in prompt and "Disliked line." in prompt
-    assert "What is left is 6 things in all. Speak of it as that whole, or stay general." in prompt
+    assert "Never say how many things are left or done today" in prompt
+    assert f"The point, in plain words: {H.template(p['facts'], 'facts', '')}" in prompt
 
 
 class FakeStore:
@@ -346,16 +396,19 @@ def _home(state="normal", model=None, calibrate=None, clock=None, sources=None):
 
 def test_the_models_line_replaces_the_template_once_it_answers_and_a_bad_one_never_does():
     asked = []
-    fe, home = _home(model=lambda prompt: asked.append(prompt) or "Afternoon. 6 left, then a quiet evening.")
+    line = "Tacitus closed an item and wrote a draft this morning. Quiet one."
+    fe, home = _home(model=lambda prompt: asked.append(prompt) or line)
     first = home.payload()
     assert first["greeting"]["by"] == "code"  # Home never waits: the model's line lands after it
     assert len(asked) == 1 and fe.changed == 1
     again = home.payload("", checkin=True)
-    assert again["greeting"] == {"text": "Afternoon. 6 left, then a quiet evening.", "by": "model",
-                                 "tone": "breezy", "plain": False}
-    fe, home = _home(model=lambda prompt: "You have 12 meetings today!")
-    home.payload()
-    assert home.payload("", checkin=True)["greeting"]["by"] == "code" and fe.changed == 0
+    assert again["greeting"] == {"text": line, "by": "model", "tone": "breezy", "plain": False}
+    # a line that counts what is left, or says a number it was not given, never shows
+    for bad in ("You have 12 meetings today!", "Afternoon. 6 left, then a quiet evening.",
+                "Six things to go. Tacitus closed an item."):
+        fe, home = _home(model=lambda prompt: bad)
+        home.payload()
+        assert home.payload("", checkin=True)["greeting"]["by"] == "code" and fe.changed == 0, bad
 
 
 def test_no_model_is_asked_for_the_plain_line_or_more_than_once_in_a_while():

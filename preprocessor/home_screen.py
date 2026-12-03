@@ -24,12 +24,22 @@ The sources (read-only):
   store      the web chat's own store: the check-ins, the briefing text the
              briefing lane handed to Home, the greeting cache
 
-The greeting: the owner's own model writes it when one is set up
+The greeting: one thing worth saying now, never the counts of what is
+left or done (the tally under it says them), and never a card's sentence
+again (near_repeat, repeats: it may share a card's fact, in its own
+words). Code picks the lead by a ranked rule (leads, choose: a red light,
+something overdue, something due today, a trip or a vacation, the short
+list after work, what Tacitus did since the last look, nothing or one
+thing left, something due tomorrow, the calendar, rain or snow, what is
+first), and a lead the owner saw on an earlier visit today gives way to
+the next. The owner's own model writes the line when one is set up
 (remote_llm, a tool-less call on the `chat-home` purpose, the bot's small
-jobs' breaker) from the numbers alone, never from mail; a line with a
-number the facts do not hold, or longer than a line, is dropped. Until it
-answers, and with no model, a line from the templates here shows. Facts
-only (the tone), a red light or anything overdue gives the plain line.
+jobs' breaker) from the lead's facts alone (writer_facts: kinds and
+times, never a title, a name or mail); a line with a number the facts do
+not hold, a count of what is left, a card's sentence again, or longer
+than a line, is dropped. Until it answers, and with no model, the
+template's line shows. Facts only (the tone), a red light or anything
+overdue gives the plain line.
 
 The briefing post: on the web chat, with Home on (the web block's
 `home.briefing`, "home" by default), the morning briefing and the
@@ -339,6 +349,9 @@ class Sources:
     # ({project id: when}).
     projects: list = field(default_factory=list)
     room_not_now: dict = field(default_factory=dict)
+    # The greeting's leads the owner saw on an earlier visit today (their
+    # lead_key; Home._seen): the greeting says something else where it can.
+    seen: list = field(default_factory=list)
 
 
 def _today(src: Sources) -> date:
@@ -634,7 +647,7 @@ def for_now(x: dict, nxt: float | None, ceiling: int) -> bool:
 
 def tomorrow(src: Sources, evs: list[dict], wd: dict | None, first: dict | None) -> dict | None:
     """What the next work day starts with, from code: {"head" (its day),
-    "line"}: the first event on its calendar where Home has that day's
+    "line", "says"}: the first event on its calendar where Home has that day's
     events (today's and tomorrow's), else when the day begins; and the top
     item the evening holds."""
     nxt = (wd or {}).get("next")
@@ -653,13 +666,17 @@ def tomorrow(src: Sources, evs: list[dict], wd: dict | None, first: dict | None)
     ran = _local_day(_ts((src.briefing or {}).get("generated_at")), src.zone) or today
     if ev:
         line = f"First on the calendar: {ev['title']} at {clock(ev['start'], zone)}."
+        says = [["tomorrow_at", clock(ev["start"], zone)]]
     elif d <= ran + timedelta(days=1):
         line = f"Nothing on the calendar. Your day starts at {clock(nxt, zone)}."
+        says = [["day_starts", clock(nxt, zone)]]
     else:
         line = f"Your day starts at {clock(nxt, zone)}."
+        says = [["day_starts", clock(nxt, zone)]]
     if first:
         line += f" First on your list: {str(first.get('title') or '').rstrip('.')}."
-    return {"head": head, "line": line}
+    # what the line states, typed (card_says); build keeps it out of the payload
+    return {"head": head, "line": line, "says": says}
 
 
 # ── mail kept from hosted models ──────────────────────────────────────
@@ -1426,41 +1443,46 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
 
 def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     """What changed since the visit before this one: {"at", "lines": [{"text",
-    "href"?}]}, None on a first visit or with nothing new."""
+    "href"?}], "says"}, None on a first visit or with nothing new. `says` is
+    what the lines state, as typed facts ([kind, value]: new_requests,
+    closed, finished, answers, report): the greeting says none of it."""
     prev = _ts((src.checkin or {}).get("prev"))
     if not prev or src.now - prev < 60:
         return None
-    lines: list[dict] = []
+    lines: list[tuple[dict, list]] = []
     new_reqs = [x for x in got if x["kind"] == "request"]
     reqs = (src.requests or {}).get("waiting") or []
     fresh = [r for r in reqs if isinstance(r, dict) and (_ts(r.get("posted_at")) or 0) > prev
              and not r.get("working")]
     if fresh:
         first = next((x for x in new_reqs if x.get("_rid") == str(fresh[0].get("id") or "")), None)
-        lines.append({"text": f"{_n(len(fresh), 'new request')} in Action requests.",
-                      **({"href": first["href"]} if first else {})})
+        lines.append(({"text": f"{_n(len(fresh), 'new request')} in Action requests.",
+                       **({"href": first["href"]} if first else {})}, ["new_requests", len(fresh)]))
     mine = [d for d in gone if d["kind"] == "closed" and d["by"] == "tacitus"]
     yours = [d for d in gone if d["by"] == "you"]
     if mine:
-        lines.append({"text": f"Tacitus closed {_n(len(mine), 'item')}."})
+        lines.append(({"text": f"Tacitus closed {_n(len(mine), 'item')}."}, ["closed", len(mine)]))
     if yours:
-        lines.append({"text": f"You finished {_n(len(yours), 'thing')}."})
+        lines.append(({"text": f"You finished {_n(len(yours), 'thing')}."}, ["finished", len(yours)]))
     answers = [t for t in src.recent or [] if isinstance(t, dict) and int(t.get("unread") or 0) > 0
                and (_ts(t.get("last_at")) or 0) > prev]
     if answers:
         from urllib.parse import quote
         t = answers[0]
-        lines.append({"text": f"{_n(len(answers), 'conversation')} {'has' if len(answers) == 1 else 'have'} "
-                              f"a new answer.",
-                      "href": f"#/{quote(str(t.get('channel')), safe='')}/"
-                              f"{quote(str(t.get('thread_key') or t.get('id')), safe='')}"})
+        lines.append(({"text": f"{_n(len(answers), 'conversation')} {'has' if len(answers) == 1 else 'have'} "
+                               f"a new answer.",
+                       "href": f"#/{quote(str(t.get('channel')), safe='')}/"
+                               f"{quote(str(t.get('thread_key') or t.get('id')), safe='')}"},
+                      ["answers", len(answers)]))
     for rep in sorted(src.reports or [], key=lambda r: float(r.get("at") or 0)):
         if rep.get("at") and float(rep["at"]) > prev and rep.get("kind") in REPORTS:
-            lines.append({"text": _report_arrived(rep, here(src)), "href": f"#/home/{rep['kind']}"})
+            lines.append(({"text": _report_arrived(rep, here(src)), "href": f"#/home/{rep['kind']}"},
+                          ["report", rep["kind"]]))
     if not lines:
         return None
+    kept = lines[:_setting("home.since_max", SINCE_MAX)]
     return {"at": prev, "day": _since_day(_local_day(prev, here(src)), _day(src)),
-            "lines": lines[:_setting("home.since_max", SINCE_MAX)]}
+            "lines": [line for line, _fact in kept], "says": [fact for _line, fact in kept]}
 
 
 def _since_day(d: date | None, today: date) -> str:
@@ -1514,31 +1536,44 @@ REST_HEAD = "The rest of today"
 LATE_HEAD = "Your calendar"
 
 
-def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
-    """The first free time before the next timed event today: {"head",
-    "line", "minutes", "event": {"title", "start", "end"}, "fits"}.
-    Meetings now and the ones that follow them with less than SHORT_GAP_MIN
-    between are one busy stretch, and the gap is the one after it; with
-    nothing left today, the first event tomorrow, under REST_HEAD."""
-    now, zone = src.now, here(src)
-    today = _day(src)
+def _stretch(src: Sources, evs: list[dict]) -> tuple[float, list[dict]]:
+    """When the busy stretch around now ends (now when there is none), and
+    the timed events that start once it has, by start. Meetings now and the
+    ones that follow them with less than SHORT_GAP_MIN between are one
+    stretch; a free or declined event is none."""
+    now = src.now
     timed = sorted((e for e in evs if not e["all_day"] and e["show"] != "free" and e["end"] > now),
                    key=lambda e: e["start"])
     free_from = now
     for e in timed:  # sorted by start: each one that begins before the stretch ends extends it
         if e["start"] <= free_from + SHORT_GAP_MIN * 60 and e["end"] > free_from:
             free_from = e["end"]
+    return free_from, [e for e in timed if e["start"] >= free_from]
+
+
+def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
+    """The first free time before the next timed event today: {"head",
+    "line", "minutes", "event": {"title", "start", "end"}, "fits", "says"}.
+    Meetings now and the ones that follow them with less than SHORT_GAP_MIN
+    between are one busy stretch, and the gap is the one after it; with
+    nothing left today, the first event tomorrow, under REST_HEAD. `says`
+    is what the line states, as typed facts ([kind, value]: busy_until,
+    next_at, day_open, tomorrow_at, starts, fits): the greeting says none
+    of it (card_says)."""
+    now, zone = src.now, here(src)
+    today = _day(src)
+    free_from, upcoming = _stretch(src, evs)
     busy = free_from > now + 60
-    upcoming = [e for e in timed if e["start"] >= free_from]
     later_today = [e for e in upcoming if _local_day(e["start"], zone) == today]
     until = f"You are busy until {clock(free_from, zone)}."
+    busy_says = [["busy_until", clock(free_from, zone)]] if busy else []
     if later_today:
         e = later_today[0]
         minutes = int((e["start"] - free_from) // 60)
         at = clock(e["start"], zone)
         if part_of_day(src) == "night" and not busy:
             return {"head": LATE_HEAD, "line": f"It is late. Your calendar starts at {at}.", "minutes": 0,
-                    "event": {k: e[k] for k in ("title", "start", "end")}, "fits": 0}
+                    "event": {k: e[k] for k in ("title", "start", "end")}, "fits": 0, "says": [["starts", at]]}
         if minutes >= LONG_GAP_MIN:
             head = (f"{until} Then nothing until your {at}." if busy
                     else f"Nothing is on your calendar until your {at}.")
@@ -1549,35 +1584,280 @@ def next_gap(src: Sources, evs: list[dict], todo: list[dict]) -> dict | None:
         n, words = _fit(todo, minutes)
         tail = f" That is enough for {words}." if n else (" Save the list for after it." if todo else "")
         return {"head": GAP_HEAD, "line": head + tail, "minutes": max(minutes, 0),
-                "event": {k: e[k] for k in ("title", "start", "end")}, "fits": n}
+                "event": {k: e[k] for k in ("title", "start", "end")}, "fits": n,
+                "says": busy_says + [["next_at", at]] + ([["fits", n]] if n else [])}
     if busy and _local_day(free_from - 1, zone) == today:
         return {"head": GAP_HEAD, "line": f"{until} After that your day is open.", "minutes": 0, "event": None,
-                "fits": 0}
+                "fits": 0, "says": busy_says + [["day_open", True]]}
     tomorrow = [e for e in upcoming if _local_day(e["start"], zone) == today + timedelta(days=1)]
     if tomorrow:
-        return {"head": REST_HEAD, "line": f"Nothing else is on your calendar today. Tomorrow starts at "
-                        f"{clock(tomorrow[0]['start'], zone)}.",
-                "minutes": 0, "event": {k: tomorrow[0][k] for k in ("title", "start", "end")}, "fits": 0}
+        at = clock(tomorrow[0]["start"], zone)
+        return {"head": REST_HEAD, "line": f"Nothing else is on your calendar today. Tomorrow starts at {at}.",
+                "minutes": 0, "event": {k: tomorrow[0][k] for k in ("title", "start", "end")}, "fits": 0,
+                "says": [["day_open", True], ["tomorrow_at", at]]}
     return {"head": REST_HEAD, "line": "Nothing else is on your calendar today.", "minutes": 0, "event": None,
-            "fits": 0}
+            "fits": 0, "says": [["day_open", True]]}
 
 
 # ── the greeting ─────────────────────────────────────────────────────
 
-def part_of_day(src: Sources) -> str:
-    h = datetime.fromtimestamp(src.now, here(src)).hour
-    if h < 4 or h >= 22:
+def _part(hour: int) -> str:
+    if hour < 4 or hour >= 22:
         return "night"
-    return "morning" if h < 12 else "afternoon" if h < 17 else "evening"
+    return "morning" if hour < 12 else "afternoon" if hour < 17 else "evening"
+
+
+def part_of_day(src: Sources) -> str:
+    return _part(datetime.fromtimestamp(src.now, here(src)).hour)
+
+
+# What the greeting talks about: one lead, chosen in code. Each lead that
+# holds now is a candidate (leads()), in this order, and the first leads:
+#   problem       the status light is red
+#   overdue       something on the list is overdue
+#   due           something on the list is due today
+#   away          a trip or a vacation: what cannot wait, or that nothing does
+#   evening       after work: what the short list holds, in kind, and when
+#                 the rest comes back
+#   news          what Tacitus did since the visit before this one: the
+#                 items it closed, the drafts it wrote
+#   left          on a normal day, nothing left or one thing left
+#   due_tomorrow  something due tomorrow
+#   calendar      the calendar: in meetings until, the next meeting, a clear
+#                 run, an open rest of the day
+#   sky           rain or snow on the way, where the sky is on
+#   first         what is first on the list, in kind
+#   hello         no fact of its own, only when no other lead holds
+# The line may lead with a fact a card on the page also shows, in its own
+# words, as a colleague would; it never repeats a card almost word for
+# word (near_repeat, repeats): a lead says it another way, says the part
+# the card does not (the calendar: the last meeting, when the meetings
+# end), or gives way to the next lead. A lead the owner saw on an earlier
+# visit today gives way to the next one that holds (Sources.seen,
+# choose()), so a second look says something new; a red light and
+# something overdue (STICKY) never give way. The line never counts what is
+# left: Home's tally says that right under it. A count shows only where it
+# is the news: nothing left, one thing left, what Tacitus did, how many
+# are overdue or due.
+LEADS = ("problem", "overdue", "due", "away", "evening", "news", "left", "due_tomorrow", "calendar", "sky",
+         "first")
+STICKY = frozenset({"problem", "overdue"})
+# The most leads Home keeps of what the owner saw today (Home._saw).
+SEEN_MAX = 24
+
+# An item in the greeting's words: its kind, from the typed fields it
+# carries (its kind, a request's card, a ledger row's type, a work case's
+# own label), never its title, its sender or its subject (kind_word).
+CARD_WORDS = {"send": "a draft to send", "bulk": "a batch of drafts", "schedule": "a draft to send later",
+              "event": "a meeting to set up", "event_update": "a meeting to move",
+              "event_delete": "a meeting to cancel", "invite": "an invite to answer", "room": "a room to open",
+              "close": "something that looks done", "closed": "something that looks done",
+              "replies": "replies to start"}
+KIND_WORDS = {"reply": "a reply", "question": "a question", "which": "a question", "conversation": "a conversation",
+              "proposal": "something that looks done", "room": "a new project", "letter": "a letter",
+              "request": "a request", "item": "a task", "case": "a piece of work"}
+ROW_WORDS = {"deadline": "a task", "task": "a task", "response_needed": "a reply", "follow_up": "a follow-up",
+             "scheduling": "a meeting to schedule", "reimbursement": "a reimbursement", "draft_pending": "a draft",
+             "dispute": "a dispute", "waiting": "a task"}
+CASE_WORDS = {"Letter": "a letter", "Review": "a review", "Form": "a form", "Report": "a report"}
+# The word for each part of the day on a first look.
+HI = {"morning": "Morning.", "afternoon": "Afternoon.", "evening": "Evening.", "night": "Late one."}
+
+
+def kind_word(x: dict, rows: dict | None = None) -> str:
+    """"a reply", "a draft to send", "a letter": what an item is, from its
+    typed fields alone."""
+    kind = str(x.get("kind") or "")
+    if kind == "request":
+        return CARD_WORDS.get(str(x.get("_card") or ""), "a request")
+    if kind == "item":
+        row = (rows or {}).get(str(x.get("_lid") or ""))
+        return ROW_WORDS.get(str(row.get("type") or ""), "a task") if isinstance(row, dict) else "a task"
+    if kind == "case":
+        label = str(x.get("label") or "")
+        return CASE_WORDS.get(label[:-len(" request")] if label.endswith(" request") else label, "a piece of work")
+    return KIND_WORDS.get(kind, "something")
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def first_look(src: Sources) -> bool:
+    """This visit is the owner's first today: no visit before it, or the one
+    before was on an earlier day (where he is)."""
+    prev = _ts((src.checkin or {}).get("prev"))
+    return not prev or prev >= src.now or _local_day(prev, here(src)) < _day(src)
+
+
+def _since_words(prev: float, src: Sources) -> str:
+    """When the visit before this one was, as the news says it: "Since 9:40"
+    in this part of the day, "Since this morning", "Since last night",
+    "Overnight" in the morning after an evening look, "Since yesterday",
+    "Since Friday", "Since November 20"."""
+    zone, today = here(src), _day(src)
+    d = _local_day(prev, zone)
+    then = _part(datetime.fromtimestamp(prev, zone).hour)
+    if d == today:
+        if then == part_of_day(src):
+            return f"Since {clock(prev, zone)}"
+        return "Since last night" if then == "night" else f"Since this {then}"
+    if d == today - timedelta(days=1):
+        return "Overnight" if part_of_day(src) == "morning" and then in ("evening", "night") else "Since yesterday"
+    if (today - d).days < 7:
+        return f"Since {d.strftime('%A')}"
+    return f"Since {d.strftime('%B')} {d.day}"
+
+
+def calendar_leads(src: Sources, evs: list[dict]) -> list[dict]:
+    """The calendar as the greeting may say it, each shape a lead
+    {"lead": "calendar", ...}, in the order it would say them:
+    "busy_until" (in meetings until then; "open" when nothing follows
+    today), "next_at" (the next meeting today; "long" when nothing comes
+    before it for LONG_GAP_MIN or more, "last" when it is today's last),
+    "last_starts_at" (the next meeting is today's last, and starts then),
+    "meetings_end_at" (when today's last meeting ends), "open" alone
+    (nothing more today; "had" when there was something earlier), and late
+    at night "starts" (when the calendar starts, "tomorrow" when that is
+    tomorrow). Times only, never a title. The first shape that is not a
+    near repeat of the next gap's line leads (build); the others never do."""
+    zone, today = here(src), _day(src)
+    free_from, upcoming = _stretch(src, evs)
+    busy = free_from > src.now + 60
+    later = [e for e in upcoming if _local_day(e["start"], zone) == today]
+    out: list[dict] = []
+    if part_of_day(src) == "night" and not busy:
+        if later:
+            out.append({"starts": clock(later[0]["start"], zone)})
+        else:
+            nxt = [e for e in upcoming if _local_day(e["start"], zone) == today + timedelta(days=1)]
+            if nxt:
+                out.append({"starts": clock(nxt[0]["start"], zone), "tomorrow": True})
+    else:
+        if busy and _local_day(free_from - 1, zone) == today:
+            out.append({"busy_until": clock(free_from, zone), "open": not later})
+        if later:
+            at = clock(later[0]["start"], zone)
+            out.append({"next_at": at, "long": (later[0]["start"] - free_from) // 60 >= LONG_GAP_MIN,
+                        "last": len(later) == 1})
+            out.append({"last_starts_at": at} if len(later) == 1 else
+                       {"meetings_end_at": clock(max(e["end"] for e in later), zone)})
+        elif not busy:
+            had = any(not e["all_day"] and e["show"] != "free" and e["day"] == today.isoformat() for e in evs)
+            out.append({"open": True, "had": had})
+    return [{"lead": "calendar", **shape} for shape in out]
+
+
+def calendar_lead(src: Sources, evs: list[dict]) -> dict | None:
+    """The calendar's first shape (calendar_leads), or None."""
+    got = calendar_leads(src, evs)
+    return got[0] if got else None
+
+
+def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve: dict, after: bool,
+          evs: list[dict], gone: list[dict], sky: dict | None = None) -> list[dict]:
+    """Every lead that holds now, in LEADS order: {"lead", and its facts}.
+    Kinds, times and the counts that are news only: never a title, a name
+    or mail. `shown` is the list as Home draws it, `morning` what the
+    evening holds for the morning, `gone` what got done since the visit
+    before this one (done()), `sky` the sky's tile."""
+    rows, out = src.rows or {}, []
+    today = _today(src)
+
+    def word(x: dict) -> str:
+        return kind_word(x, rows)
+
+    def due_on(pool: list[dict], d: date) -> list[dict]:
+        # a due date is the home clock's, as the ledger keeps it
+        return [x for x in pool if x.get("urgency") != "overdue" and x.get("due") is not None
+                and _local_day(x["due"], src.zone) == d]
+    if (src.light or "ok") == "problem":
+        out.append({"lead": "problem"})
+    over = [x for x in shown if x.get("urgency") == "overdue"]
+    if over:
+        out.append({"lead": "overdue", "overdue": len(over), "what": word(over[0])})
+    due = due_on(shown, today)
+    if due:
+        out.append({"lead": "due", "due": len(due), "what": word(due[0])})
+    if md["kind"] in ("travel", "vacation"):
+        out.append({"lead": "away", "mode": md["kind"], "what": word(shown[0]) if shown else "",
+                    **({"when": eve["when"]} if after else {})})
+    elif after:
+        ceiling = _setting("home.evening_minutes", EVENING_MINUTES)
+        ev = {"lead": "evening", "when": eve["when"],
+              "quick": all(step(x) in EVENING_STEPS and int(x.get("mins") or 0) <= ceiling for x in shown)}
+        if len(shown) <= 1:
+            ev["left"] = len(shown)
+        if len(shown) == 1:
+            ev["what"] = word(shown[0])
+        if morning:
+            ev["back"] = eve["back"]
+        out.append(ev)
+    prev = _ts((src.checkin or {}).get("prev"))
+    if prev and prev < src.now - 60:
+        closed = sum(1 for d in gone if d.get("kind") == "closed" and d.get("by") == "tacitus")
+        drafted = sum(1 for r in (src.requests or {}).get("waiting") or []
+                      if isinstance(r, dict) and r.get("waiting", True) and not r.get("working")
+                      and str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")
+                      in DRAFT_KINDS and (_ts(r.get("posted_at")) or 0) > prev)
+        if closed or drafted:
+            out.append({"lead": "news", "since": _since_words(prev, src), "closed": closed, "drafted": drafted})
+    if md["kind"] == "normal" and not after and len(shown) <= 1:
+        out.append({"lead": "left", "left": len(shown), **({"what": word(shown[0])} if shown else {})})
+    soon = due_on(shown + morning, today + timedelta(days=1))
+    if soon:
+        out.append({"lead": "due_tomorrow", "due": len(soon), "what": word(soon[0])})
+    if not after and md["kind"] != "vacation":
+        out.extend(calendar_leads(src, evs))
+    # rain or snow now or on the way: the sky's line starts with what falls (sky.FALL_WORD)
+    if sky and sky.get("line") and str(sky["line"]).startswith(tuple(_sky.FALL_WORD.values())):
+        out.append({"lead": "sky", "weather": str(sky["line"])})
+    if shown:
+        out.append({"lead": "first", "what": word(shown[0])})
+    return out
+
+
+def lead_key(ld: dict) -> str:
+    """A lead and its facts as one text: two looks with the same key said
+    the same thing."""
+    return json.dumps(ld, sort_keys=True, default=str)
+
+
+def choose(cands: list[dict], seen) -> dict:
+    """The lead: the first candidate the owner did not see on an earlier
+    visit today (`seen`, lead keys), a STICKY one whatever he saw; the
+    first of all when he saw them all."""
+    seen = set(seen or ())
+    for c in cands:
+        if c["lead"] in STICKY or lead_key(c) not in seen:
+            return c
+    return cands[0] if cands else {"lead": "hello"}
+
+
+def usable(cands: list[dict], f: dict, tone: str, day_key: str) -> list[dict]:
+    """The candidates the template can say in the tone and plainly without
+    nearly repeating a card (say, with `f["cards"]`), the calendar's first
+    such shape alone; the no-fact line when none is left."""
+    out: list[dict] = []
+    for c in cands:
+        if c["lead"] == "calendar" and any(x["lead"] == "calendar" for x in out):
+            continue
+        g = {**f, "lead": c}
+        if say(g, tone, day_key) and say(g, "facts", day_key):
+            out.append(c)
+    return out or [{"lead": "hello"}]
 
 
 def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict | None,
-          shown: list[dict], eve: dict | None = None) -> dict:
-    """The numbers the greeting may use, and nothing else: no name, no
-    subject, no mail. After work (`eve`, evening()) also its shape
-    ("evening"), the words for now ("tonight" or "now") and when the rest
-    comes back ("for the morning", "until 8:00"); with the work day known,
-    `back` on any day."""
+          shown: list[dict], eve: dict | None = None, lead: dict | None = None) -> dict:
+    """What Home knows for the greeting: the counts (the tally's, the checks'
+    and quiet()'s), the part of the day, the weekday, the mode, the light,
+    a first look or not, and the lead (leads(), choose()). After work
+    (`eve`, evening()) also its shape ("evening"), the words for now
+    ("tonight" or "now") and when the rest comes back ("for the morning",
+    "until 8:00"); with the work day known, `back` on any day. The model
+    reads only writer_facts() of it: no name, no subject, no mail, and not
+    the size of the list."""
     overdue = sum(1 for x in todo if x["urgency"] == "overdue")
     out = {"part_of_day": part_of_day(src), "weekday": datetime.fromtimestamp(src.now, here(src)).strftime("%A"),
            "done_today": len(got), "done_by_tacitus": sum(1 for d in got if d["by"] == "tacitus"),
@@ -1587,12 +1867,14 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
            "todos": sum(1 for x in shown if x["kind"] == "item"),
            "questions": sum(1 for x in shown if x["kind"] == "question"),
            "mode": md["kind"], "held": len(todo) - len(shown),
-           "light": src.light or "ok"}
+           "light": src.light or "ok", "first_look": first_look(src)}
     if eve and eve.get("on"):
         out.update(shape="evening", when=eve["when"], back=eve["back"])
     if gap and gap.get("minutes"):
         out["minutes_free"] = gap["minutes"]
         out["next_at"] = clock(gap["event"]["start"], here(src)) if gap.get("event") else ""
+    if lead:
+        out["lead"] = dict(lead)
     return out
 
 
@@ -1606,84 +1888,335 @@ def _pick(options: list[str], key: str) -> str:
     return options[int(hashlib.sha1(key.encode()).hexdigest(), 16) % len(options)]
 
 
-def template(f: dict, tone: str, day_key: str) -> str:
-    """The code-built greeting: plain when quiet() holds or the tone is
-    facts, else in the tone. Every number comes from `f`."""
-    left_n, got, part = f["left"], f["done_today"], f["part_of_day"]
-    hi = {"morning": "Morning.", "afternoon": "Afternoon.", "evening": "Evening.", "night": "Late one."}[part]
-    if f["light"] == "problem":
-        if not left_n:
-            return "Tacitus needs a look. Nothing else waits for you."
-        return f"Tacitus needs a look. {_n(left_n, 'thing')} {'waits' if left_n == 1 else 'wait'} for you."
-    if f["overdue"]:
-        return f"{_n(f['overdue'], 'thing')} {'is' if f['overdue'] == 1 else 'are'} overdue. Start there."
-    if f["mode"] == "vacation":
-        if left_n:
-            return f"{_n(left_n, 'thing')} cannot wait. Tacitus holds the rest."
-        if tone == "facts":
-            return f"Nothing is on fire. {f['held']} held until you are back."
-        return _pick(["Nothing is on fire. Go enjoy your time off.",
-                      "Nothing is on fire. Close the app and go."], day_key)
-    if f["mode"] == "travel" and f.get("shape") == "evening":
-        # a trip's evening, on the clock where he is
-        when = f["when"]
-        if tone == "facts":
-            return f"{_n(left_n, 'thing')} for {when}. {f['held']} held for later."
-        if not left_n:
-            return f"{hi} Safe travels. Nothing needs you {when}."
-        return f"{hi} Safe travels. {_n(left_n, 'thing')} for {when}. Tacitus holds the rest."
-    if f["mode"] == "travel":
-        if tone == "facts":
-            return f"{_n(left_n, 'thing')} cannot wait. {f['held']} held until you are back."
-        if not left_n:
-            return "Safe travels. Nothing here needs you on the road."
-        return f"Safe travels. {_n(left_n, 'thing')} cannot wait. Tacitus holds the rest."
+def _lead_of(f: dict) -> dict:
+    """The facts' lead; for facts from before leads (none in them), the one
+    their counts give."""
+    if isinstance(f.get("lead"), dict) and f["lead"].get("lead"):
+        return f["lead"]
+    if f.get("light") == "problem":
+        return {"lead": "problem"}
+    if f.get("overdue"):
+        return {"lead": "overdue", "overdue": f["overdue"]}
+    if int(f.get("left") or 0) <= 1:
+        return {"lead": "left", "left": int(f.get("left") or 0)}
+    return {"lead": "first"}
+
+
+def writer_facts(f: dict) -> dict:
+    """What the owner's model may write the line from: the lead and its facts
+    (kinds, times, and a count only where the count is the news), the part
+    of the day, the weekday, a first look or not, the mode and, after work,
+    when the rest comes back. Never the size of the list, the day's done
+    count or its parts: Home's tally says them right under the line."""
+    out = dict(_lead_of(f))
+    for k in ("part_of_day", "weekday", "first_look", "mode"):
+        if k in f:
+            out[k] = f[k]
     if f.get("shape") == "evening":
-        return _evening_line(f, tone, day_key, hi)
-    if not left_n:
-        if tone == "facts":
-            return "Nothing waits for you."
-        if tone == "dry":
-            return _pick(["Nothing left. Enjoy it while it lasts.", "Nothing left. Suspicious, but true."], day_key)
-        return _pick(["All clear. Go do something fun.", "You are done for today. Really.",
-                      "Nothing left for you. Close the app."], day_key)
-    if tone == "facts":
-        return f"{got} done today. {left_n} {'waits' if left_n == 1 else 'wait'} for you."
-    if tone == "dry":
-        return _pick([f"{got} handled. {left_n} left.",
-                      f"{_n(left_n, 'thing')} for you. Tacitus did {got}."], day_key)
-    if got and part in ("morning", "afternoon"):
-        return _pick([f"{hi} Tacitus already handled {_n(got, 'thing')}. {left_n} {'is' if left_n == 1 else 'are'} yours.",
-                      f"{hi} {got} down, {left_n} to go."], day_key)
-    if part == "evening":
-        return f"{hi} {_n(left_n, 'thing')} left. Most of it can wait {f.get('back') or 'for the morning'}."
-    if part == "night":
-        return _pick([f"{hi} {_n(left_n, 'thing')} on your list. None of them bite.",
-                      f"{hi} {_n(left_n, 'thing')} on your list. They will keep."], day_key)
-    # the list holds more than today's: it is "on your list", never "for you today"
-    return _pick([f"{hi} {_n(left_n, 'thing')} on your list. Coffee first." if part == "morning"
-                  else f"{hi} {_n(left_n, 'thing')} on your list. One at a time.",
-                  f"{hi} {_n(left_n, 'thing')} on your list. None of them bite."], day_key)
+        out["shape"] = "evening"
+        out.setdefault("when", f.get("when", ""))
+    if f.get("back"):
+        out.setdefault("back", f["back"])
+    return out
 
 
-def _evening_line(f: dict, tone: str, day_key: str, hi: str) -> str:
-    """The greeting after work: what is on the short list for now, and when
-    the rest comes back. Every number comes from `f`."""
-    left_n, got, held, when, back = f["left"], f["done_today"], f["held"], f["when"], f["back"]
-    rest = f" The rest waits {back}." if held else ""
-    if tone == "facts":
-        return (f"{got} done today. {left_n} for {when}." if left_n else f"{got} done today. Nothing for {when}.") \
-            + (f" {held} {'waits' if held == 1 else 'wait'} {back}." if held else "")
-    if not left_n:
-        if tone == "dry":
-            return f"Nothing for {when}.{rest}"
+# ── the greeting against the cards: a colleague's headline, never the card again
+
+# The red light's row, as the app draws it (app.js, renderHome): the one
+# card whose words are the app's, not the bot's.
+ALERT_LINE = "Something needs a look before the rest."
+# A sentence of the greeting nearly repeats a sentence of a card when their
+# words match this much (difflib's ratio, 0 to 1, on their words, number
+# words as digits): "Nothing is on your calendar until 2:00." over "Nothing
+# is on your calendar until your 2:00." is 0.93, "The rest waits for the
+# morning." over "These wait for the morning." 0.55. The owner's rule: the
+# greeting never repeats a card almost word for word.
+NEAR_REPEAT = 0.6
+_WORD_RE = re.compile(r"\d{1,2}:\d{2}|[a-z0-9']+")
+_SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _words(sentence: str) -> list[str]:
+    return [str(_NUMBER_WORDS[w]) if w in _NUMBER_WORDS else w for w in _WORD_RE.findall(sentence.lower())]
+
+
+def near_repeat(line: str, card: str) -> bool:
+    """Whether a sentence of `line` nearly repeats a sentence of `card`
+    (NEAR_REPEAT), each of three words or more: a two-word heading ("For
+    tonight") is a name, not a sentence to repeat."""
+    import difflib
+    theirs = [w for w in (_words(s) for s in _SENTENCE_RE.split(card or "")) if len(w) >= 3]
+    for s in _SENTENCE_RE.split(line or ""):
+        mine = _words(s)
+        if len(mine) < 3:
+            continue
+        for other in theirs:
+            if difflib.SequenceMatcher(None, mine, other, autojunk=False).ratio() >= NEAR_REPEAT:
+                return True
+    return False
+
+
+def card_says(cards: dict, name: str, text: str, says) -> None:
+    """Keep one card of the payload in `cards`: its text and the facts it
+    states, typed ([kind, value])."""
+    if text:
+        cards[name] = {"text": str(text), "says": sorted(([k, v] for k, v in says), key=lambda c: json.dumps(c))}
+
+
+def lead_says(ld: dict, f: dict | None = None) -> set[tuple]:
+    """The facts a lead states, typed as the cards' are: a card that states
+    one of them gets the wording check (repeats)."""
+    kind, f = ld.get("lead"), f or {}
+    out: set[tuple] = set()
+    if kind == "problem":
+        out.add(("problem", True))
+    elif kind == "overdue":
+        out.add(("overdue", ld.get("overdue")))
+    elif kind in ("due", "due_tomorrow"):
+        out.add((kind, ld.get("due")))
+    elif kind == "away":
+        out.add(("mode", ld.get("mode")))
+        if ld.get("what"):
+            out.add(("cannot_wait", True))
+        if ld.get("when"):
+            out.add(("when", ld["when"]))
+    elif kind == "evening":
+        out.add(("when", ld.get("when")))
+        if "left" in ld:
+            out.add(("left", ld["left"]))
+        if ld.get("back"):
+            out.add(("back", ld["back"]))
+    elif kind == "news":
+        out |= {(k, ld[k]) for k in ("closed", "drafted") if ld.get(k)}
+    elif kind == "left":
+        out.add(("left", ld.get("left")))
+    elif kind == "calendar":
+        if ld.get("starts"):
+            out.add(("tomorrow_at" if ld.get("tomorrow") else "starts", ld["starts"]))
+        out |= {(k, ld[k]) for k in ("busy_until", "next_at", "last_starts_at", "meetings_end_at") if ld.get(k)}
+        if ld.get("open") and (ld.get("busy_until") or not ld.get("next_at")):
+            out.add(("day_open", True))
+    elif kind == "sky":
+        out.add(("weather", ld.get("weather")))
+    if kind in ("overdue", "due", "due_tomorrow") and _rest(f):
+        out.add(("back", f.get("back")))
+    return out
+
+
+def repeats(line: str, ld: dict, cards: dict | None, f: dict | None = None, every: bool = False) -> str:
+    """The card a line nearly repeats, or "": a template line is checked
+    against the cards that state one of the lead's facts (lead_says, with
+    `f` for the evening's tail); sharing a fact is allowed, sharing the
+    sentence is not. A model's line (`every`) may say anything, so every
+    card is checked."""
+    said = lead_says(ld, f)
+    for name, card in (cards or {}).items():
+        if (every or said & {tuple(x) for x in card.get("says") or []}) and near_repeat(line, card.get("text", "")):
+            return name
+    return ""
+
+
+def _lines(f: dict, tone: str, day_key: str) -> list[str]:
+    """Every way the template may say the lead, the one it prefers first: the
+    part of the day first on the first look of the day, and the evening's
+    "The list can wait" with the whole list."""
+    ld = _lead_of(f)
+    voice = "facts" if tone == "facts" or quiet(f) else tone
+    out = []
+    for line in _LINES.get(ld["lead"], _line_first)(ld, f, voice, f"{day_key}:{ld['lead']}"):
+        if f.get("part_of_day") in ("evening", "night") and f.get("shape") != "evening" and f.get("back") \
+                and ld["lead"] in WAIT_LEADS and int(f.get("left") or 0) > 1:
+            line += f" The list can wait {f['back']}."
+        if voice != "facts" and f.get("first_look") and f.get("part_of_day") in HI:
+            line = f"{HI[f['part_of_day']]} {line}"
+        out.append(line)
+    return out
+
+
+def say(f: dict, tone: str, day_key: str) -> str:
+    """The lead's line: the first way to say it that nearly repeats no card
+    stating the same fact (repeats, `f["cards"]`); "" when each does."""
+    ld = _lead_of(f)
+    return next((line for line in _lines(f, tone, day_key) if not repeats(line, ld, f.get("cards"), f)), "")
+
+
+def template(f: dict, tone: str, day_key: str) -> str:
+    """The code-built greeting: the lead in plain words (the facts tone, and
+    any time quiet() holds), else in the tone, said in a way no card on the
+    page says it (say). Every number comes from `f`, and none is the size
+    of the list."""
+    return say(f, tone, day_key) or _lines(f, tone, day_key)[0]
+
+
+# The leads after which, in the evening or at night with the whole list
+# (no short list after work), the line says when the list comes back.
+WAIT_LEADS = frozenset({"news", "due_tomorrow", "calendar", "sky", "first"})
+
+
+def _working(f: dict) -> bool:
+    """A time to nudge him toward the list: the morning or the afternoon,
+    never after work, in the evening or at night."""
+    return f.get("part_of_day") in ("morning", "afternoon") and f.get("shape") != "evening"
+
+
+def _rest(f: dict) -> str:
+    """After work, with something held for later: when it comes back."""
+    if f.get("shape") == "evening" and f.get("held") and f.get("back"):
+        return f" The rest waits {f['back']}."
+    return ""
+
+
+# Each lead's ways to say it, the one it prefers first; a later one says
+# the same lead another way, for when the first nearly repeats a card.
+
+def _line_problem(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    return ["Tacitus needs a look. This page may be out of date.",
+            "Something is wrong on Tacitus's side. This page may be out of date."]
+
+
+def _line_overdue(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    n, what = int(ld.get("overdue") or 1), ld.get("what") or ""
+    head = f"{_cap(what or 'something')} is overdue." if n == 1 else \
+        f"{n} things are overdue{f', {what} first' if what else ''}."
+    if f.get("shape") == "evening":
+        return [head + _rest(f), head]
+    return [head + (" Start there." if _working(f) else "")]
+
+
+def _line_due(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    n, what = int(ld.get("due") or 1), ld.get("what") or ""
+    day = "tomorrow" if ld["lead"] == "due_tomorrow" else "today"
+    head = f"{_cap(what or 'something')} is due {day}." if n == 1 else \
+        f"{n} things are due {day}{f', {what} first' if what else ''}."
+    if f.get("shape") == "evening":
+        return [head + _rest(f), head]
+    if voice != "breezy" or not _working(f):
+        return [head]
+    return [head + (" Start with it if you can." if day == "today" else " Today is a good day for it.")]
+
+
+def _line_away(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    what, when = ld.get("what") or "", ld.get("when") or ""
+    if ld.get("mode") == "vacation":
+        if what:
+            return [f"{_cap(what)} cannot wait. Tacitus holds the rest.", f"{_cap(what)} cannot wait."]
+        if voice == "facts":
+            return ["Nothing is on fire."]
+        if voice == "dry":
+            return ["Nothing is on fire. You are off."]
+        return [_pick(["Nothing is on fire. Go enjoy your time off.", "Nothing is on fire. Close the app and go."],
+                      key)]
+    hi = "" if voice == "facts" else "Safe travels. "
+    if when:
+        return [hi + (f"{_cap(what)} is on the list for {when}." if what else f"Nothing needs you {when}.")]
+    if what:
+        return [f"{hi}{_cap(what)} cannot wait. Tacitus holds the rest.", f"{hi}{_cap(what)} cannot wait."]
+    return [hi + "Nothing here needs you on the road."]
+
+
+def _line_evening(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    when, back = ld.get("when") or "now", ld.get("back") or ""
+    rest = f" The rest waits {back}." if back else ""
+    if ld.get("left") == 0:
+        if voice == "facts":
+            return [f"Nothing needs you {when}.{rest}", f"All clear for {when}."]
+        if voice == "dry":
+            return [f"Nothing for {when}.{rest}", f"Nothing for {when}."]
         # the card under it says when the rest comes back
-        bye = {"evening": "Enjoy your evening.", "night": "Get some rest."}.get(f["part_of_day"], "Close the app.")
-        return _pick([f"Nothing needs you {when}. {bye}", f"All clear for {when}. {bye}"], day_key)
-    if tone == "dry":
-        return f"{_n(left_n, 'thing')} for {when}.{rest or ' That is all.'}"
-    return _pick([f"{hi} {_n(left_n, 'thing')} for {when}, if you have a minute.{rest}",
-                  f"{hi} Just {_n(left_n, 'thing')} for {when}.{rest}"], day_key)
+        bye = {"evening": " Enjoy your evening.", "night": " Get some rest."}.get(f.get("part_of_day"), "")
+        first = _pick([f"Nothing needs you {when}.", f"All clear for {when}."], key)
+        other = f"All clear for {when}." if first.startswith("Nothing") else f"Nothing needs you {when}."
+        return [first + bye, other + bye]
+    if ld.get("left") == 1:
+        quick = "quick thing" if ld.get("quick") else "thing"
+        head = f"{'Just one' if voice == 'breezy' else 'One'} {quick} for {when}: {ld.get('what') or 'something'}."
+    elif ld.get("quick"):
+        head = f"Only quick things are on the list for {when}."
+    else:
+        head = f"Only what cannot wait is on the list for {when}."
+    return [head + rest, head]
+
+
+def _line_news(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    closed, drafted = int(ld.get("closed") or 0), int(ld.get("drafted") or 0)
+    since = ld.get("since") or "Since you last looked"
+    wrote = ("wrote a draft" if drafted == 1 else f"wrote {drafted} drafts") if drafted else ""
+    send = (" It waits for your Send." if drafted == 1 else " They wait for your Send.") \
+        if drafted and voice != "facts" and _working(f) else ""
+    out = []
+    for verb, noun in (("closed", ""), ("cleared", " from your list")):
+        did = [f"{verb} an item{noun}" if closed == 1 else f"{verb} {closed} items{noun}"] if closed else []
+        out.append(f"{since}, Tacitus {' and '.join(did + ([wrote] if wrote else []))}.{send}")
+    return list(dict.fromkeys(out))
+
+
+def _line_left(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    if ld.get("left"):
+        what = f": {ld['what']}" if ld.get("what") else ""
+        return [f"Just one thing left{what}." if voice == "breezy" else f"One thing left{what}."]
+    if voice == "facts":
+        return ["Nothing waits for you.", "All clear."]
+    options = (["Nothing left. Enjoy it.", "Nothing left for you."] if voice == "dry" else
+               ["All clear. Go do something fun.", "You are done for today. Really.",
+                "Nothing left for you. Enjoy the quiet."])
+    first = _pick(options, key)
+    return [first] + [o for o in options if o != first]
+
+
+def _line_calendar(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    if ld.get("starts"):
+        return [f"Your calendar starts at {ld['starts']}{' tomorrow' if ld.get('tomorrow') else ''}."]
+    if ld.get("busy_until"):
+        head = f"You are in meetings until {ld['busy_until']}."
+        return [head + " Then your day is open.", head] if ld.get("open") else [head]
+    if ld.get("next_at"):
+        if ld.get("long"):
+            return [f"Nothing is on your calendar until {ld['next_at']}." + (
+                " That is a good stretch for the list." if voice == "breezy" and _working(f) else "")]
+        return [f"Your next meeting is at {ld['next_at']}." + (" It is the last one today." if ld.get("last") else "")]
+    if ld.get("last_starts_at"):
+        return [f"Your {ld['last_starts_at']} is the last meeting today."]
+    if ld.get("meetings_end_at"):
+        return [f"Your last meeting today ends at {ld['meetings_end_at']}."]
+    return ["Your calendar is clear for the rest of the day." if ld.get("had")
+            else "Nothing is on your calendar today."]
+
+
+def _line_sky(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    weather = str(ld.get("weather") or "").rstrip(".")
+    out = [f"{weather}." + (" Dress for it." if voice == "breezy" else "")]
+    # the sky's own line ("Snow from 5 pm") said as a colleague would, for when the tile shows it
+    m = re.fullmatch(r".+? (from|until) (\d{1,2}(?::\d{2})?(?: [ap]m)?)", weather)
+    when = f" {'after' if m.group(1) == 'from' else 'before'} {m.group(2)}" if m else ""
+    out.append(f"Bring a coat if you head out{when}.")
+    return out
+
+
+def _line_first(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    what = ld.get("what") or ""
+    if not what:
+        return ["Start at the top of your list."]
+    if voice == "facts":
+        return [f"First on your list: {what}."]
+    return [_pick([f"First up is {what}.", f"{_cap(what)} is first on your list."], key)]
+
+
+def _line_hello(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    # the last fallback, when no other lead holds: no fact of its own
+    if voice == "facts":
+        return ["Nothing else to report."]
+    part = f.get("part_of_day")
+    if part == "night":
+        return ["Get some rest."]
+    if f.get("shape") == "evening" or part == "evening":
+        return ["Enjoy your evening." if part == "evening" else "Take it easy."]
+    return ["Have a good day." if part == "morning" else "Have a good rest of the day."]
+
+
+_LINES = {"problem": _line_problem, "overdue": _line_overdue, "due": _line_due, "due_tomorrow": _line_due,
+          "away": _line_away, "evening": _line_evening, "news": _line_news, "left": _line_left,
+          "calendar": _line_calendar, "sky": _line_sky, "first": _line_first, "hello": _line_hello}
+assert set(_LINES) == set(LEADS) | {"hello"}
 
 
 _BAD_LINE = re.compile(r"[\u2014\u2013\n\r\"*#`<>\[\]{}]|https?:|@")
@@ -1692,8 +2225,8 @@ _BAD_LINE = re.compile(r"[\u2014\u2013\n\r\"*#`<>\[\]{}]|https?:|@")
 # How a line counts items: a number (a digit or a word, "a" for one) before
 # a noun for items, maybe with a word or two between ("two quick replies").
 # The noun says which part of the list it counts; "things", "items" and a
-# bare "6 left" are the whole of it. A vague count ("a few replies") cannot
-# be checked.
+# bare "6 left" are the whole of it; "drafts" are the drafts Tacitus wrote.
+# A vague count ("a few replies") cannot be checked.
 _NUMBER_WORDS = {w: i for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty".split())}
@@ -1708,6 +2241,7 @@ _PART = {"reply": "replies", "replies": "replies", "answer": "replies", "answers
          "todos": "todos", "chore": "todos", "chores": "todos",
          "question": "questions", "questions": "questions", "decision": "questions",
          "decisions": "questions",
+         "draft": "drafted", "drafts": "drafted",
          "thing": "left", "things": "left", "item": "left", "items": "left",
          # a bare count of what is left: "6 left", "6 to go", "6 are yours"
          "left": "left", "to go": "left", "remain": "left", "remaining": "left", "waiting": "left",
@@ -1716,38 +2250,62 @@ _COUNT_RE = re.compile(
     r"\b(" + "|".join(sorted(map(re.escape, _VAGUE), key=len, reverse=True)) + r"|\d+|"
     + "|".join(sorted(_COUNT_WORDS, key=len, reverse=True)) + r")\s+(?:[a-z]+\s+){0,2}?("
     + "|".join(sorted(map(re.escape, _PART), key=len, reverse=True)) + r")\b", re.I)
-# What a clause says its count is: done, overdue or held; else what is left.
+# What a clause says its count is: done, drafted, overdue, due or held;
+# else what is left. A verb before the count says done or drafted, the
+# nearer one winning ("closed 3 items and wrote 2 drafts").
 _DONE_RE = re.compile(r"\b(handled|done|did|finished|closed|cleared|sorted|answered|sent|took care|"
                       r"taken care|wrapped|knocked out|behind you)\b", re.I)
+_DRAFTED_RE = re.compile(r"\b(drafted|wrote|written|drafts?)\b", re.I)
 _OVERDUE_RE = re.compile(r"\b(overdue|late|past due)\b", re.I)
+_DUE_RE = re.compile(r"\bdue\b", re.I)
 _HELD_RE = re.compile(r"\b(hold|holds|held|until you are back|when you are back|for later)\b", re.I)
 _CLAUSE_RE = re.compile(r"[.;:!?,]|\bbut\b|\bwhile\b", re.I)
 
 
+def _last(rx: re.Pattern, text: str) -> int:
+    """Where the last match of `rx` in `text` starts, -1 for none."""
+    found = [m.start() for m in rx.finditer(text)]
+    return found[-1] if found else -1
+
+
 def counts_ok(line: str, f: dict) -> bool:
     """Whether every count of items in `line` is true to the facts, so a line
-    never makes the list sound smaller or bigger than it is. A count in a
-    clause about what got done is the day's done count (or Tacitus's part);
-    about what is overdue, the overdue count; about what is held, the held
-    count. Of what is left, a part (replies, taps, to-dos) is that part's own
-    count, and the line names the whole ("6 things") or parts that add up to
-    it. A vague count is refused."""
+    never makes the list sound smaller or bigger than it is. The item the
+    lead names (its `what`, "a reply") is a name, not a count. A count after
+    a verb of doing is the day's done count, Tacitus's part or what it
+    closed since the last visit; after a verb of drafting, or of drafts,
+    the drafts it wrote; in a clause about what is overdue, due or held,
+    that count. Of what is left, a part (replies, taps, to-dos) is that
+    part's own count, and the line names the whole ("6 things") or parts
+    that add up to it. A vague count is refused."""
     left = int(f.get("left") or 0)
     parts_true = {"replies": f.get("replies"), "taps": f.get("taps"), "todos": f.get("todos"),
                   "questions": f.get("questions")}
+    done_true = {f.get(k) for k in ("done_today", "done_by_tacitus", "closed")} - {None}
+    what = str(f.get("what") or "")
+    if what:
+        line = re.sub(rf"\b{re.escape(what)}\b", "it", line, flags=re.I)
     whole, parts = [], []
     for clause in _CLAUSE_RE.split(line):
-        done, overdue, held = _DONE_RE.search(clause), _OVERDUE_RE.search(clause), _HELD_RE.search(clause)
+        overdue, due, held = _OVERDUE_RE.search(clause), _DUE_RE.search(clause), _HELD_RE.search(clause)
         for m in _COUNT_RE.finditer(clause):
             word, part = m.group(1).lower(), _PART[m.group(2).lower()]
             if word in _VAGUE:
                 return False
             n = int(word) if word.isdigit() else _COUNT_WORDS[word]
-            if done and done.start() < m.start():
-                if n not in (f.get("done_today"), f.get("done_by_tacitus")):
+            before = clause[:m.start()]
+            did, drafted = _last(_DONE_RE, before), _last(_DRAFTED_RE, before)
+            if part == "drafted" or drafted > did:
+                if n != f.get("drafted"):
+                    return False
+            elif did >= 0:
+                if n not in done_true:
                     return False
             elif overdue:
                 if n != f.get("overdue"):
+                    return False
+            elif due:
+                if n != f.get("due"):
                     return False
             elif held:
                 if n != f.get("held"):
@@ -1766,7 +2324,12 @@ def counts_ok(line: str, f: dict) -> bool:
 def checked_line(text: str, f: dict) -> str:
     """The model's line, or "" when it is not one line, too long, holds a
     number the facts do not (a time's digits count; so does a number in
-    words), or counts the list in a way the facts do not (counts_ok)."""
+    words), or counts the list in a way the facts do not (counts_ok). With
+    a lead in `f` (Home's facts), the line is checked against what the
+    model was given (writer_facts): a count of what is left, or of the
+    day's done, is not in them."""
+    if isinstance(f.get("lead"), dict):
+        f = writer_facts(f)
     raw = str(text or "").strip().strip("\"'")
     line = " ".join(raw.split())
     if not line or "\n" in raw or len(line) > GREETING_MAX or _BAD_LINE.search(line):
@@ -1782,18 +2345,23 @@ def checked_line(text: str, f: dict) -> str:
 
 
 def greeting_prompt(f: dict, tone: str, liked: list[str], disliked: list[str]) -> str:
+    """The prompt for the owner's model: the lead in plain words (the facts
+    tone's line) and writer_facts(), never the size of the list."""
     voice = {"breezy": "friendly and light, a little cheeky, like a good assistant you run into at "
                        "the water cooler",
              "dry": "deadpan and short, a dry wit"}[tone]
+    say = writer_facts(f) if isinstance(f.get("lead"), dict) else f
     lines = [
         "Write the one line that greets the owner on the Home screen of their assistant app.",
         f"Tone: {voice}. Encouraging, never pushy.",
+        "Say one thing: the point below, the way a good assistant mentions it in passing.",
+        f"The point, in plain words: {template(f, 'facts', '')}",
         "Facts (the only things you may say; every number you write must be one of these):",
-        json.dumps(f, sort_keys=True),
+        json.dumps(say, sort_keys=True),
+        "Right under your line the screen shows how many things are done and how many are left, and the "
+        "list itself. Never say how many things are left or done today, and do not list them.",
         "Rules: one line, at most 90 characters, plain words, no names, no emoji, no quotes, "
         "no dash between clauses. Do not invent a number, a meeting or a task.",
-        f"What is left is {f.get('left', 0)} things in all. Speak of it as that whole, or stay general. "
-        "Never count only a part of it (the replies, the taps, the to-dos) as if it were all there is.",
     ]
     if f.get("shape") == "evening":
         lines.append(f"The owner's work day is over: what is left is only what he can do in a minute or two "
@@ -1865,12 +2433,58 @@ def build(src: Sources) -> dict:
                   "shown": shown, "away": away, "morning": morning, "mode": md["kind"],
                   "shape": "evening" if after else "day"}
     gap = None if after else next_gap(src, evs, shown)
+    # The gap is for fitting the list in: none with nothing left, or on vacation.
+    nxt = gap if (gap and shown and md["kind"] != "vacation") else None
+    # what got done since the visit before this one: Since you last checked in
+    gone = done(src, _ts((src.checkin or {}).get("prev")) or src.now)
+    since_ = since(src, todo, gone)
+    sky = _sky.tile(src, md)
+    when = eve["when"] if after else ""
+    back = _back(wd["next"], src) if wd is not None else ""
+    clear_ = clear(md, after, when, back, bool(shown), bool(morning))
+    # After work, in place of the gap: what the next work day starts with.
+    tmr = tomorrow(src, evs, wd, (morning + away)[0] if morning + away else None) if after else None
+    tmr_says = tmr.pop("says", []) if tmr else []
+    fold_ = fold(md, back, after, len(morning), len(away), len(mine))
+    words = (f"for {when}" if after else "left for you")
+    tally = {"done": len(got), "left": len(shown), "say": f"{'thing' if len(shown) == 1 else 'things'} {words}",
+             "label": f"{len(got)} done today, {len(shown)} {words}"}
+    # What each card on the page says, and the facts it states, typed: the
+    # greeting may share a card's fact, never its sentence (repeats).
+    cards: dict = {}
+    card_says(cards, "tally", tally["label"], {("left", len(shown)), ("done", len(got))}
+              | ({("when", when)} if after else set()))
+    if clear_:
+        card_says(cards, "clear", f"{clear_['head']} {clear_['line']}",
+                  {("left", 0)} | ({("when", when), ("back", back)} if after and morning else set()))
+    if nxt:
+        card_says(cards, "next", nxt["line"], {tuple(x) for x in nxt.get("says") or []})
+    if since_:
+        card_says(cards, "since", " ".join(x["text"] for x in since_["lines"]),
+                  {tuple(x) for x in since_.get("says") or []})
+    if md["kind"] != "normal":
+        card_says(cards, "mode", mode_out["line"],
+                  {("mode", md["kind"])} | ({("held", len(away))} if away else set())
+                  | ({("cannot_wait", True)} if md["kind"] == "travel" or shown else set()))
+    if (src.light or "ok") == "problem":
+        card_says(cards, "alert", ALERT_LINE, {("problem", True)})
+    if sky and sky.get("line"):
+        card_says(cards, "sky", sky["line"], {("weather", str(sky["line"]))})
+    if after:
+        card_says(cards, "heading", f"For {when}", {("when", when)})
+    if fold_ and fold_.get("line"):
+        card_says(cards, "fold", fold_["line"], {("back", back)} if after and morning else set())
+    if tmr:
+        card_says(cards, "tomorrow", tmr["line"], {tuple(x) for x in tmr_says})
+    tone = src.tone if src.tone in TONES else DEFAULT_TONE
     f = facts(src, todo, got, md, gap, shown, eve if after else None)
     if wd is not None and "back" not in f:
-        f["back"] = _back(wd["next"], src)
-    tone = src.tone if src.tone in TONES else DEFAULT_TONE
-    plain = quiet(f) or tone == "facts"
+        f["back"] = back
+    f["cards"] = cards
     day_key = f"{local.isoformat()}:{f['part_of_day']}"
+    cands = leads(src, shown=shown, morning=morning, md=md, eve=eve, after=after, evs=evs, gone=gone, sky=sky)
+    f["lead"] = dict(choose(usable(cands, f, tone, day_key), src.seen))
+    plain = quiet(f) or tone == "facts"
     q = question(src)
     if (md["kind"] != "normal" or after) and q:
         q = None  # a question waits for a normal day, and for the work day
@@ -1880,8 +2494,6 @@ def build(src: Sources) -> dict:
         items = _items()
         for x in shown + held:
             x["_acts"] = items.row_acts(src, x)
-    when = f.get("when", "")
-    say = (f"for {when}" if after else "left for you")
     out = {
         "as_of": src.now,
         # when what this says stops being true: the next part of the day,
@@ -1895,36 +2507,32 @@ def build(src: Sources) -> dict:
         "greeting": {"text": template(f, tone, day_key), "by": "code", "tone": tone, "plain": plain},
         "facts": f,
         "mode": mode_out,
-        "tally": {"done": len(got), "left": len(shown),
-                  "say": f"{'thing' if len(shown) == 1 else 'things'} {say}",
-                  "label": f"{len(got)} done today, {len(shown)} {say}"},
+        "tally": tally,
         "heads": {"left": f"For {when}" if after else "Left for you"},
         "left": [_public(x) for x in shown],
         "held": [_public(x) for x in held],
-        "fold": fold(md, f.get("back", ""), after, len(morning), len(away), len(mine)),
+        "fold": fold_,
         "done": [_public(d) for d in got],
-        # The gap is for fitting the list in: none with nothing left, or on vacation.
-        "next": gap if (gap and shown and md["kind"] != "vacation") else None,
-        # After work, in its place: what the next work day starts with.
-        "tomorrow": tomorrow(src, evs, wd, (morning + away)[0] if morning + away else None) if after else None,
+        "next": nxt,
+        "tomorrow": tmr,
         # After work: the way to the whole list this evening and back
         # (the app keeps the key for this evening only).
         "evening": {"key": eve["key"], "full": eve["full"],
                     "button": "Show the short list" if eve["full"] else "Show the whole list"}
         if eve["on"] else None,
-        "since": since(src, todo, done(src, _ts((src.checkin or {}).get("prev")) or src.now)),
+        "since": since_,
         "calendar": [{**{k: e[k] for k in ("title", "start", "end", "all_day")}, "past": e["end"] <= src.now}
                      for e in evs if e["day"] == local.isoformat()],
         "question": q,
         "reports": [{"kind": r["kind"], "title": REPORTS[r["kind"]], "text": r["text"], "at": r["at"]}
                     for r in reps],
-        "clear": clear(md, after, when, f.get("back", ""), bool(shown), bool(morning)),
+        "clear": clear_,
         # The post's own line when its pre-send review did not run.
         "unchecked": next((v["review"]["note"] for v in views(src)
                            if (v.get("review") or {}).get("note")), ""),
         "light": src.light or "ok",
         # The sky where the owner is, ready to draw (sky.py), or None.
-        "sky": _sky.tile(src, md),
+        "sky": sky,
         # The commute card, ready to draw (commute.card), or None.
         "commute": commute_card(src, md, wd),
     }
@@ -2004,7 +2612,7 @@ def mode_line(md: dict, shown: int, held: int, today: date) -> str:
     back = f" until {until}" if until and until != "today" else ""
     keep = f" Tacitus holds {_n(held, 'other thing')} for when you are back." if held else ""
     if md["kind"] == "vacation":
-        if not shown:  # the greeting says nothing is on fire
+        if not shown:  # the tally says nothing is left
             return f"You are off{back}." + keep
         return f"You are off{back}. Only what cannot wait shows here." + keep
     where = "away" if md.get("why") != "time zone" else "in another time zone"
@@ -2315,14 +2923,45 @@ class Home:
         src.evening = bool(src.evening and self.settings.get("evening", True))
         src.full = full
         src.commute = self.commute_card(src.now)
+        src.seen = self._seen(src)
         p = build(src)
         if not key and not full and self.settings.get("registry") == "shadow":
             self._registry_src = src
         if not key and not full:
             self._listed_src = src
+        if key or checkin:  # a device reads it: the owner sees this lead
+            try:
+                self._saw(p)
+            except Exception as e:
+                log.warning("home: the greeting's lead was not kept: %s", e)
         self._greet(p)
         self._cache[ckey] = (now, p)
         return p
+
+    def _seen(self, src: Sources) -> list[str]:
+        """The greeting's leads the owner saw on an earlier visit today: the
+        ones _saw kept before this visit began (the check-in's `last`)."""
+        got = self._meta("seen")
+        if got.get("day") != _day(src).isoformat():
+            return []
+        start = _ts((src.checkin or {}).get("last")) or src.now
+        return [str(x[0]) for x in got.get("leads") or [] if isinstance(x, (list, tuple)) and len(x) == 2
+                and isinstance(x[1], (int, float)) and x[1] < start]
+
+    def _saw(self, p: dict) -> None:
+        """Keep the lead of the greeting a device was shown, once each time
+        it changes, for today (SEEN_MAX at most)."""
+        ld = (p.get("facts") or {}).get("lead")
+        if not isinstance(ld, dict):
+            return
+        k = lead_key(ld)
+        with self._lock:
+            got = self._meta("seen")
+            kept = [x for x in got.get("leads") or [] if isinstance(x, (list, tuple)) and len(x) == 2] \
+                if got.get("day") == p.get("date") else []
+            if kept and kept[-1][0] == k:
+                return
+            self._meta_set("seen", {"day": p.get("date"), "leads": (kept + [[k, self.clock()]])[-SEEN_MAX:]})
 
     def _greet(self, p: dict) -> None:
         """Put the model's line in where it has one for these facts; else ask
@@ -2332,8 +2971,11 @@ class Home:
             return
         key = self._greeting_key(p)
         cached = self._meta("greeting")
+        lead_, cards = _lead_of(p["facts"]), p["facts"].get("cards")
         if cached.get("key") == key and cached.get("text"):
-            g.update(text=cached["text"], by="model")
+            # a card that came since may say it now
+            if not repeats(cached["text"], lead_, cards, p["facts"], every=True):
+                g.update(text=cached["text"], by="model")
             return
         if self._model is None and not _local_ready():
             return
@@ -2349,6 +2991,8 @@ class Home:
                 liked, disliked = _votes()
                 text = (self._model or _local_model)(greeting_prompt(facts_, tone, liked, disliked))
                 line = checked_line(text or "", facts_)
+                if line and repeats(line, _lead_of(facts_), facts_.get("cards"), facts_, every=True):
+                    line = ""  # a card on the page says it almost word for word
                 if line:
                     self._meta_set("greeting", {"key": key, "text": line, "at": self.clock()})
                     self._cache.clear()
@@ -2366,11 +3010,11 @@ class Home:
 
     @staticmethod
     def _greeting_key(p: dict) -> str:
-        f = p["facts"]
-        return hashlib.sha1(json.dumps([p["date"], f["part_of_day"], p["greeting"]["tone"], f["mode"],
-                                        f["done_today"], f["left"], f["overdue"], f.get("next_at", ""),
-                                        f.get("shape", ""), f.get("held", 0)],
-                                       sort_keys=True).encode()).hexdigest()[:16]
+        """What the model's line was written for: the day, the tone and what
+        the model was given (writer_facts). The size of the list is not in
+        it: a line outlives a count it never says."""
+        return hashlib.sha1(json.dumps([p["date"], p["greeting"]["tone"], writer_facts(p["facts"])],
+                                       sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     # the tick and the event
 

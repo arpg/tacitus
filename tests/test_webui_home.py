@@ -128,7 +128,7 @@ def test_the_thumbs_record_a_vote_once_and_a_plain_line_has_none(app):
     expect(page.locator(".h-vote [role='status']")).to_have_text("Thanks. Noted.")
     expect(page.locator(".h-vote-btn").first).to_be_disabled()
     stub.set_home(home("overdue"))
-    expect(page.locator(".h-greet")).to_have_text("1 thing is overdue. Start there.")
+    expect(page.locator(".h-greet")).to_have_text("A task is overdue. Start there.")
     expect(page.locator(".h-vote")).to_have_count(0)
     assert not errors, errors
 
@@ -151,7 +151,7 @@ def test_a_red_light_says_so_first_and_opens_the_status_sheet(app):
         {"id": "sentinel:mail_sign_in", "level": "problem", "title": "Mail sign-in needs you",
          "line": "Tacitus is signed out of Outlook.", "todo": "", "since": time.time(), "read": False}]}
     page, stub, errors = home_app(app, "red", status=red)
-    expect(page.locator(".h-greet")).to_have_text("Tacitus needs a look. 6 things wait for you.")
+    expect(page.locator(".h-greet")).to_have_text("Tacitus needs a look. This page may be out of date.")
     page.click(".h-alert .btn")
     expect(page.locator("#status")).to_be_visible()
     assert not errors, errors
