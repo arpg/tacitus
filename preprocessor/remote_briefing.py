@@ -795,25 +795,38 @@ def acknowledgement_brief(cand: dict, reply_must_say: str) -> str:
               "message back to them. Two short sentences at most.")
 
 
-def rail(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> str:
-    """'' or why this reply is a decision for the user, not a draft."""
+# The rails' words, by their typed name (ledger.REPLY_RAILS); `outside`
+# says the institution's own phrase.
+RAIL_WORDS = {"dean": "a dean or a program officer", "money": "money, a contract or a legal matter",
+              "decline": "a decline", "copied": "you are only copied"}
+
+
+def rail_kind(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> str:
+    """'' or which rail makes this reply a decision for the user, not a
+    draft (ledger.REPLY_RAILS)."""
     text = " ".join([cand.get("title") or "", cand.get("summary") or "", cand.get("ask") or ""])
     roles = " ".join(f"{p.get('role', '')} {p.get('name', '')}" for p in cand.get("people") or []
                      if isinstance(p, dict))
     if _ROLES.search(roles) or _ROLES.search(cand.get("who") or ""):
-        return "a dean or a program officer"
+        return "dean"
     if _MONEY.search(text) or _MONEY.search(reply_must_say):
-        return "money, a contract or a legal matter"
+        return "money"
     if _DECLINE.search(reply_must_say):
-        return "a decline"
+        return "decline"
     if cand.get("cc_only"):
-        return "you are only copied"
+        return "copied"
     addr = (cand.get("from") or "").lower()
     rail = _institution.safety_rail_domain()
     inside = bool(rail) and (addr.endswith("@" + rail) or addr.endswith("." + rail))
     if addr and not inside and not wrote_before(addr):
-        return _institution.safety_rail_phrase()
+        return "outside"
     return ""
+
+
+def rail(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> str:
+    """'' or why this reply is a decision for the user, not a draft."""
+    kind = rail_kind(cand, reply_must_say, wrote_before=wrote_before)
+    return (_institution.safety_rail_phrase() if kind == "outside" else RAIL_WORDS.get(kind, "")) if kind else ""
 
 
 def _own_addresses() -> set[str]:
@@ -827,7 +840,8 @@ def _own_addresses() -> set[str]:
 
 def gate(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> dict | None:
     """None when this run may draft `reply_must_say` for `cand`; else the
-    decision it becomes, {"rule", "why", "line", "choices"}. The owner's
+    decision it becomes, {"rule", "why", "line", "choices"} (and a rail's
+    typed `rail`, kept on the row's reply_queue record). The owner's
     own word on the thread comes first (a follow-up on a thread he said
     gets no reply is one quiet question), and a thread kept below Summary
     (keep_gate) is his with no draft written, then the rails, then
@@ -837,9 +851,10 @@ def gate(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> d
     found = draft_gate.check(cand, reply_must_say, own=_own_addresses())
     if found and found["rule"] in ("no_reply", "kept", "non_email", "letter"):
         return found
-    why = rail(cand, reply_must_say, wrote_before=wrote_before)
-    if why:
-        return {"rule": "rail", "why": why, "choices": [],
+    kind = rail_kind(cand, reply_must_say, wrote_before=wrote_before)
+    if kind:
+        why = _institution.safety_rail_phrase() if kind == "outside" else RAIL_WORDS[kind]
+        return {"rule": "rail", "rail": kind, "why": why, "choices": [],
                 "line": f"Reply needs you ({why}): {_clean(reply_must_say, 120)}"}
     if found:
         return dict(found, line=f"Reply needs you ({found['why']}): {found['line']}")
@@ -1145,18 +1160,19 @@ def backlog_choices(choices) -> list[str]:
 
 
 def mark_queued(ledger_id: str, inbound: str, outcome: str, *, now: datetime,
-                draft_id: str = "", note: str = "", choices=()) -> bool:
+                draft_id: str = "", note: str = "", choices=(), rail: str = "") -> bool:
     """Record on the row what a run did about the reply it owes:
     `reply_queue` = the message it was about (`inbound`, when that message
     came), the outcome (drafted, decision, left, escalated), the text and
-    a decision's `choices`. ledger.reply_backlog hands it back as `queued`
+    a decision's `choices` and the `rail` its gate held it for.
+    ledger.reply_backlog hands it back as `queued`
     until a newer message comes, and no run works the row again while it
     stands."""
     if not ledger_id or not inbound:
         return False
     try:
         return bool(_ledger.note_reply(ledger_id, outcome, draft_id=draft_id, note=_clean(note, 300),
-                                       choices=choices, inbound=inbound,
+                                       choices=choices, inbound=inbound, rail=rail,
                                        at=now.isoformat(timespec="seconds")))
     except Exception as e:
         print(f"remote_briefing: reply_queue not recorded on {ledger_id}: {str(e)[:160]}",
@@ -1197,8 +1213,9 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
         if not dry_run:
             mark(c["ledger_id"], c["since"], outcome, now=now, **kw)
 
-    def decide(ref: str, text: str, choices=(), line: bool = False) -> None:
-        """A question for the owner. `line`: code wrote it (gate), whole."""
+    def decide(ref: str, text: str, choices=(), line: bool = False, rail: str = "") -> None:
+        """A question for the owner. `line`: code wrote it (gate), whole;
+        `rail`: the gate's typed rail, kept on the row."""
         c = cands[ref]
         if stats["decisions"] >= MAX_BACKLOG_DECISIONS:
             stats["deferred"] += 1
@@ -1207,7 +1224,7 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
         out.append({"ref": ref, "ok": False, "backlog": True,
                     "decision": f"{_clean(text, 240 if line else 170)} ({c['age_days']}d)"})
         picks = backlog_choices(choices)
-        record(c, "decision", note=text, **({"choices": picks} if picks else {}))
+        record(c, "decision", note=text, **({"choices": picks} if picks else {}), **({"rail": rail} if rail else {}))
 
     for ref in refs:
         p, c = picks.get(ref), cands[ref]
@@ -1223,7 +1240,7 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
             continue
         held = gate(c, text)
         if held:
-            decide(ref, held["line"], held["choices"], line=True)
+            decide(ref, held["line"], held["choices"], line=True, rail=held.get("rail") or "")
             continue
         says, ack = text, False
         if asks_for_facts(c):
@@ -1265,11 +1282,11 @@ def note_plan(cands: dict[str, dict], plan: dict, drafts: list[dict], escalated:
     queue = [c for c in cands.values() if c.get("kind") == "backlog"]
     done = [(d["ref"], "" if d.get("failed") else "drafted" if d.get("ok") else "decision",
              d.get("says") or d.get("decision") or "", d.get("draft_id") or "",
-             d.get("choices") or ()) for d in drafts]
-    done += [(p["ref"], "decision", p.get("decision") or "", "", ()) for p in plan.get("needs_you") or []]
-    done += [(e["ref"], "escalated", e.get("why") or "", "", ()) for e in escalated]
+             d.get("choices") or (), d.get("rail") or "") for d in drafts]
+    done += [(p["ref"], "decision", p.get("decision") or "", "", (), "") for p in plan.get("needs_you") or []]
+    done += [(e["ref"], "escalated", e.get("why") or "", "", (), "") for e in escalated]
     taken: set[str] = set()
-    for ref, outcome, note, draft_id, choices in done:
+    for ref, outcome, note, draft_id, choices, rail_ in done:
         c = cands[ref]
         keys = _thread_keys(c)
         taken |= keys
@@ -1278,7 +1295,7 @@ def note_plan(cands: dict[str, dict], plan: dict, drafts: list[dict], escalated:
             continue
         since = (row or {}).get("since") or (c.get("brief") or {}).get("last_inbound") or ""
         mark((row or c).get("ledger_id") or "", since, outcome, now=now, draft_id=draft_id, note=note,
-             **({"choices": list(choices)} if choices else {}))
+             **({"choices": list(choices)} if choices else {}), **({"rail": rail_} if rail_ else {}))
     return taken
 
 
@@ -2090,7 +2107,7 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
                 # not asked again for the same message.
                 if not (held["rule"] == "no_reply" and c.get("asked")):
                     drafts.append({"ref": p["ref"], "ok": False, "decision": held["line"],
-                                   "choices": held["choices"]})
+                                   "choices": held["choices"], **({"rail": held["rail"]} if held.get("rail") else {})})
                 continue
             says, ack = p.get("reply_must_say") or "", False
             if asks_for_facts(c):

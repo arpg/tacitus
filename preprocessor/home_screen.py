@@ -112,9 +112,9 @@ DEFAULT_BRIEFING = "home"
 REGISTRY_MODES = ("off", "shadow")
 DEFAULT_REGISTRY = "off"
 # The commute (commute.py): "off" runs nothing but the once-a-day sweep of
-# a file an earlier morning made and he never sent; "shadow" picks the work
-# once a morning and logs it hashed; "on" also keeps the day's batches,
-# makes their files ahead and draws the commute card. Set in the web
+# a text an earlier morning made; "shadow" picks the work once a morning
+# and logs it hashed; "on" also keeps the day's batches, makes their texts
+# ahead (a document's reading first) and draws the commute card. Set in the web
 # block's `home` by hand, read again at each use (Home.commute_mode), so a
 # change needs no restart; Settings keeps it.
 COMMUTE_MODES = ("off", "shadow", "on")
@@ -3043,11 +3043,12 @@ class Home:
     def _commute(self, p: dict) -> None:
         """The commute's morning work with the web block's `home.commute`
         "shadow" or "on": once a morning in its window, after the morning
-        briefing arrived, the pick (commute.tick); with "on" its files made
-        ahead and kept current (commute.ready), on a thread of its own when
-        Home runs in the background. Otherwise only, once a day, the files
-        an earlier morning made and he never sent leave the web store
-        (commute.sweep)."""
+        briefing arrived, the pick (commute.tick); with "on" its texts made
+        ahead and kept current (commute.ready: a document's reading by the
+        owner's local model first), on a thread of its own when Home runs
+        in the background, so drawing Home never waits on a model.
+        Otherwise only, once a day, the texts an earlier morning made leave
+        the web store (commute.sweep)."""
         mode = self.commute_mode()
         now = self.clock()
         today = datetime.fromtimestamp(now, _home_zone()).date()
@@ -3090,9 +3091,9 @@ class Home:
         return (fe.dm_channel(fe.owner_id) if hasattr(fe, "dm_channel") else "") or ""
 
     def commute(self, act: str, n: int) -> dict:
-        """POST /api/home/commute: `prepare` today's batch `n` as its file
-        for the Send to Claude share at his tap, when none was ready
-        (commute.prepare: the file goes into the web store, and one made
+        """POST /api/home/commute: `prepare` today's batch `n` as its text
+        for Copy for Claude at his tap, when none was ready
+        (commute.prepare: the text goes into the web store, and one made
         meanwhile is the one he gets), `start` it, or `not_today`; Home is
         read again after it. Only with the web block's `home.commute`
         "on"."""

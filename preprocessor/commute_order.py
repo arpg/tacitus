@@ -15,14 +15,26 @@ The shape (parse), strict:
     TACITUS RETURN
     commute: <commute id>  code: <its code>
     ITEM L1
-    DECISION: <one line>          FOR THE TEXT:  (then "- " lines)
-    AVOID: <one line>             ANSWERS:       ("- question | answer")
-    DO: <a word from DO_WORDS>    TO-DOS:        ("- task | YYYY-MM-DD or none")
+    DECISION: <one line>          ANSWERS:         ("- question | answer")
+    WHY: <his reason, one line>   TO-DOS:          ("- task | YYYY-MM-DD or none")
+    DO: <a word from DO_WORDS>    FOR THE LETTER:  ("- a point or a story", a letter)
+                                  POINTS:          ("- point | decision | reason", a document)
+                                  FEEDBACK:        ("- a point for the author", a document)
     ITEM L2 ...
     PROJECT
     NEXT: <action> | <date or none>   DECISION: <one line>   TO-DOS: ...
     OPEN: ("- " lines)
     END
+
+The conversation records his decisions and his reasons, never wording:
+DECISION is what the draft says (the writer's SAY), WHY guides it and is
+not stated in it unless the decision says so (KNOW). A letter's content
+is his own stories, so a letter keeps a list of them (FOR THE LETTER). An
+order in the earlier shape still reads: its AVOID goes with the item, its
+FOR THE TEXT is a letter's points, and on any other item is listed back
+(a reply's words come from the writer). An order may hold only some of
+its commute's items (the talk ended early): those it holds are carried
+out, and the summary names the rest, which stay on his list.
 
 A code fence around it is allowed. The id and the code must match a
 commute Tacitus prepared in the last ORDER_DAYS (commute.ORDER_DAYS) and
@@ -100,8 +112,8 @@ MAX_CHARS = 20_000
 MAX_LINE = 600
 MAX_ITEMS = 12
 MAX_LIST = 20
-ITEM_ONE = ("DECISION", "AVOID", "DO")
-ITEM_LISTS = ("FOR THE TEXT", "ANSWERS", "TO-DOS")
+ITEM_ONE = ("DECISION", "WHY", "DO", "AVOID")
+ITEM_LISTS = ("ANSWERS", "TO-DOS", "FOR THE LETTER", "POINTS", "FEEDBACK", "FOR THE TEXT")
 PROJECT_ONE = ("NEXT", "DECISION")
 PROJECT_LISTS = ("TO-DOS",)
 DO_WORDS = ("draft", "yes", "answer", "plan", "done", "no reply", "decline", "nothing")
@@ -116,6 +128,12 @@ _WAIT = re.compile(r"^wait until (\d{4}-\d{2}-\d{2})$")
 _PASS = re.compile(r"^pass to (.{1,80})$")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FENCE = re.compile(r"^`{3,}\w*$")
+# A value that is the shape's own placeholder, or a list line made of them.
+_PLACEHOLDER = re.compile(r"<[^<>]*>(?:\s*\|\s*<[^<>]*>)*")
+# The commute text itself (commute.TEXT_HEAD, its first words) pasted back
+# instead of Claude's work order.
+TEXT_REFUSED = ("That is the text Tacitus made for Claude, not Claude's work order. Nothing was done. Copy the "
+                "work order from the chat with Claude and paste it here.")
 
 # Every item turn's prompt starts with this line (the run mark).
 TURN_HEAD = ("[Commute work order: the owner sent this from his own app. Claude, in another app, "
@@ -194,8 +212,12 @@ def is_order(text: str) -> bool:
 
 
 def _none(v: str) -> str:
+    """The value, or '' for none and for the shape's own placeholder
+    (`<what he decided>`, the text's words left unfilled)."""
     v = " ".join(str(v or "").split())
-    return "" if v.lower().rstrip(".") in ("", "none", "n/a", "nothing") else v
+    if v.lower().rstrip(".") in ("", "none", "n/a", "nothing") or _PLACEHOLDER.fullmatch(v):
+        return ""
+    return v
 
 
 def _do(value: str) -> tuple[str, str, str]:
@@ -243,6 +265,8 @@ def parse(text: str) -> Order:
         raise OrderError("The work order is too long. Nothing was done.")
     got = extract(raw)
     block, around = got if got is not None else (raw, "")
+    if any(ln.strip().startswith(_c.TEXT_HEAD) for ln in around.splitlines()):
+        raise OrderError(TEXT_REFUSED)
     ls = _lines(block)
     if not ls or ls[0] != HEAD:
         raise OrderError("That is not a work order: it must start with TACITUS RETURN. Nothing was done.")
@@ -311,6 +335,10 @@ def parse(text: str) -> Order:
         cur = None
         o.listed.append(f"Not done: \"{_c._one(line, 80)}\" is outside the work order's shape"
                         + (f" in {where}." if where else "."))
+    # the shape as the text gives it, nothing filled in: the text itself, not an order
+    if o.items and not any(v for it in o.items.values() for v in it.values()) \
+            and not any(o.project.values()) and not o.open:
+        raise OrderError(TEXT_REFUSED)
     if around:
         o.listed.append("Your own words beside the work order were not acted on: tell Tacitus on the item.")
     for label, it in o.items.items():
@@ -365,8 +393,14 @@ def plan(o: Order, c: dict) -> list[dict]:
         do = f.get("do") or ""
         base = {"label": label, "key": key, "kind": kind, "title": title, "letter": letter,
                 "lead": it.get("lead") or "", "project": it.get("project") or ""}
-        text = [x for x in f.get("FOR THE TEXT") or []]
+        older = list(f.get("FOR THE TEXT") or [])  # the earlier shape's list: a letter's points only
+        points = list(f.get("FOR THE LETTER") or []) + (older if letter else [])
+        talk = list(f.get("POINTS") or []) + list(f.get("FEEDBACK") or [])
+        text = points + talk
         answers = [x for x in f.get("ANSWERS") or []]
+        if older and not letter:
+            steps.append({**base, "how": "listed", "said": f"Not used for {label}: a work order carries your "
+                                                            "decisions, not wording. Tacitus words the reply."})
         if do in WAITS:
             if kk in ("conv", "row") and base["lead"]:
                 steps.append({**base, "how": "wait", "act": "propose", "do": do,
@@ -387,8 +421,9 @@ def plan(o: Order, c: dict) -> list[dict]:
                        else "case_answers" if kk == "case" and do == "answer" else "case_work" if kk == "case"
                        and do == "draft" else "pass_on" if do == "pass" else "reply_draft")
                 steps.append({**base, "how": "turn", "act": act, "do": do, "to": f.get("to") or "",
-                              "fields": {k: f[k] for k in ("DECISION", "AVOID") if f.get(k)} |
-                              {"FOR THE TEXT": text, "ANSWERS": answers}})
+                              "fields": {k: f[k] for k in ("DECISION", "WHY", "AVOID") if f.get(k)} |
+                              {"FOR THE LETTER": points, "POINTS": list(f.get("POINTS") or []),
+                               "FEEDBACK": list(f.get("FEEDBACK") or []), "ANSWERS": answers}})
         elif do == "wait":
             if kk in ("conv", "row") and base["lead"]:
                 steps.append({**base, "how": "code", "act": "waiting", "day": f["when"],
@@ -402,8 +437,9 @@ def plan(o: Order, c: dict) -> list[dict]:
                           "said": f"Kept, not used, for {label}: the points and answers go with draft, yes "
                                   "or answer."})
         if f.get("DECISION") and base["project"] and do not in WAITS:
+            why = f" Why: {f['WHY']}" if f.get("WHY") else ""
             steps.append({**base, "how": "code", "act": "journal", "pid": base["project"],
-                          "text": f"{title}: {f['DECISION']}", "said": f"Decision noted on {title}."})
+                          "text": f"{title}: {f['DECISION']}{why}", "said": f"Decision noted on {title}."})
         if do not in WAITS:
             for todo in f.get("TO-DOS") or []:
                 t, when, why = _dated(todo)
@@ -474,12 +510,21 @@ def turn_prompt(step: dict, day: str) -> str:
         lead = step.get("lead") or ""
         lines.append(f"The item: {step['title']}" + (f" (ledger item {lead}" if lead else "")
                      + (f", conversation id {key[5:]})" if kk == "conv" else ")" if lead else "") + ".")
-    lines += ["", "What the order says for this item (data, as Claude wrote it down):"]
+    lines += ["", "What the order says for this item (data, as Claude wrote it down from what he said):"]
     if f.get("DECISION"):
-        lines.append("DECISION " + _quote(f["DECISION"]))
-    if f.get("FOR THE TEXT"):
-        lines.append("FOR THE TEXT:")
-        lines += [_quote(x) for x in f["FOR THE TEXT"]]
+        lines.append("DECISION (his decision: what the draft says) " + _quote(f["DECISION"]))
+    if f.get("WHY"):
+        lines.append("WHY (his reason: it guides the draft and is not stated in it unless the decision says "
+                     "to state it) " + _quote(f["WHY"]))
+    if f.get("FOR THE LETTER"):
+        lines.append("FOR THE LETTER (his points and stories, as facts):")
+        lines += [_quote(x) for x in f["FOR THE LETTER"]]
+    if f.get("POINTS"):
+        lines.append("POINTS (an open point in the document | his decision | his reason):")
+        lines += [_quote(x) for x in f["POINTS"]]
+    if f.get("FEEDBACK"):
+        lines.append("FEEDBACK (his decisions for the author, as points):")
+        lines += [_quote(x) for x in f["FEEDBACK"]]
     if f.get("AVOID"):
         lines.append("AVOID " + _quote(f["AVOID"]))
     if f.get("ANSWERS"):
@@ -496,9 +541,10 @@ def turn_prompt(step: dict, day: str) -> str:
                   f"2. Record each answer above that matches a form or rating question in the status: "
                   f"{lw} answered --case {case} --dest <D> --question <Q> --value <the answer> "
                   f"--owner-said {said.format('<the answer>')}.",
-                  "3. Write the points, the story and what to avoid, word for word, to a notes file in the case "
-                  f"folder, headed \"From the commute on {day}, as Claude wrote it down\", then {lw} brief --case "
-                  f"{case} --notes-file <that file> --owner-said {said.format('draft the letter')}.",
+                  "3. Write his decision, his points and stories and what to avoid, word for word, to a notes file "
+                  f"in the case folder, headed \"From the commute on {day}, as Claude wrote it down\", with his "
+                  "reason under \"What guides the letter (not a sentence for it)\", then "
+                  f"{lw} brief --case {case} --notes-file <that file> --owner-said {said.format('draft the letter')}.",
                   "4. Give the brief to the email-author subagent in the foreground, then check the draft with "
                   f"{lw} check --case {case} --file <the draft> --record, and render it with {lw} render.",
                   "5. Name the PDF's full path in your reply. Follow docs/ea/letters.md."]
@@ -518,13 +564,16 @@ def turn_prompt(step: dict, day: str) -> str:
                   "delivered."]
     elif act == "pass_on":
         lines += [f"Draft a short note that passes this on to {_c._one(step.get('to'), 80)}, from what the item "
-                  "and its thread hold. Take the address from the thread's own people or the records; never "
-                  "guess one, and if there is none, say so and stop. Create it as a draft: its Send card goes "
-                  "to his Action requests."]
+                  "and its thread hold, with the writer: SAY from the DECISION, KNOW from the WHY. Take the "
+                  "address from the thread's own people or the records; never guess one, and if there is none, "
+                  "say so and stop. Create it as a draft: its Send card goes to his Action requests."]
     else:
         lead = step.get("lead") or ""
-        lines += ["Write the reply that says what the lines above say, in his voice (the writer, with SAY from "
-                  "these lines), and create it as a draft on the thread"
+        lines += ["Write the reply in his voice with the writer (email_writer.py). The brief's SAY is his "
+                  "DECISION, with each FEEDBACK point and each decision in POINTS, and the ANSWERS; its KNOW is "
+                  "his WHY and the reasons in POINTS: they guide the reply and are not stated in it unless the "
+                  "DECISION says to state them. None of these lines is the reply's wording: the writer words "
+                  "it. Create it as a draft on the thread"
                   + (f" with --ledger-id {lead}" if lead else "") + ": its Send card goes to his Action "
                   "requests." + (f" Then record it: ledger.py note-reply --id {lead} --outcome drafted "
                                  "--draft-id <the draft id>." if lead else ""),
@@ -697,7 +746,10 @@ def run(text: str, *, apply: bool = False, now: float | None = None, where=None)
             return False
         x["state"] = "back"
         x["back_at"] = int(now)
-        x["order"] = {"sha": o.sha, "where": where_, "open": o.open[:_LIST_KEEP], "steps": [], "turns": {}}
+        # the items the talk did not reach (an order may hold only some)
+        missing = [i.get("title") or i["label"] for i in c.get("items") or [] if i["label"] not in o.items]
+        x["order"] = {"sha": o.sha, "where": where_, "open": o.open[:_LIST_KEEP], "missing": missing,
+                      "steps": [], "turns": {}}
         return True
     # The claim comes first, so a second paste does nothing at all.
     if not _c.update_record(claim):
@@ -936,6 +988,10 @@ def summary_text(x: dict) -> str:
     if failed:
         lines.append(f"Did not finish: {_c._join(failed)}. Ask again on its item.")
     lines += [s["said"] for s in steps if s.get("how") == "listed"]
+    missing = [str(m) for m in order.get("missing") or [] if m]
+    if missing:
+        lines.append(f"Not in the work order: {_c._join(missing)}. "
+                     + ("It stays on your list." if len(missing) == 1 else "They stay on your list."))
     bad = [s for s in steps if s.get("how") == "code" and not s.get("ok")]
     if bad:
         lines.append(f"Could not write {_c._n(len(bad), 'line')} of the order: " +

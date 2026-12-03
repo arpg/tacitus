@@ -1,9 +1,11 @@
 """commute_order.py: the work order read strictly (well-formed, malformed,
 replayed and forged orders, an unknown label, lines outside its shape, an
-order that asks to send or approve), the split between what runs at once
+order that asks to send or approve, an order in the earlier shape, an
+order that holds only some items), the split between what runs at once
 and what waits for the owner's tap, nothing sent, one turn per item in
-its own conversation with the order's lines as data, the summary's
-words, and the run mark. Made-up data, fakes for every write."""
+its own conversation with the order's lines as data (his decision as
+the writer's SAY, his reason as its KNOW), the summary's words, and the
+run mark. Made-up data, fakes for every write."""
 from __future__ import annotations
 
 import sys
@@ -36,14 +38,16 @@ TACITUS RETURN
 commute: {CID}  code: {CODE}
 ITEM L1
 DECISION: yes, by Dec 15
-FOR THE TEXT:
+WHY: Dana is the strongest student in the lab this year
+FOR THE LETTER:
 - Dana ran the field trial's data pipeline for a whole season.
 - The story of the flooded test site and the backup plan.
-AVOID: grades
 ANSWERS:
 - Rank among students you have taught | top 5%
 DO: draft
 ITEM L2
+DECISION: Thursday works for the seminar
+WHY: Tuesday is the review panel
 ANSWERS:
 - Which day works for the seminar? | Thursday
 DO: answer
@@ -96,7 +100,8 @@ def _record() -> dict:
 def test_a_well_formed_order_reads_each_field(world):
     o = CO.parse(ORDER)
     assert (o.commute, o.code) == (CID, CODE)
-    assert o.items["L1"]["FOR THE TEXT"][0].startswith("Dana ran the field trial")
+    assert o.items["L1"]["FOR THE LETTER"][0].startswith("Dana ran the field trial")
+    assert o.items["L1"]["WHY"] == "Dana is the strongest student in the lab this year"
     assert o.items["L1"]["ANSWERS"] == ["Rank among students you have taught | top 5%"]
     assert (o.items["L1"]["do"], o.items["L4"]["do"]) == ("draft", "decline")
     assert o.project["NEXT"] == "Book the field site | 2026-12-10"
@@ -191,14 +196,15 @@ def test_the_split_between_what_runs_and_what_waits(world):
     assert ("L4", "wait", "case_tap") in by                           # a decline waits for his tap
     assert ("PROJECT", "code", "next") in by and ("PROJECT", "code", "journal") in by
     assert sum(1 for s in steps if s.get("act") == "lodge") == 2
-    assert ("L2", "code", "journal") not in by                        # no DECISION on L2
+    journal = next(s for s in steps if s.get("label") == "L2" and s.get("act") == "journal")
+    assert journal["text"] == "Seminar date: Thursday works for the seminar Why: Tuesday is the review panel"
 
 
 def test_carrying_it_out_writes_code_steps_starts_one_turn_per_item_and_sends_nothing(world):
     got = CO.run(ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
     assert got["ok"] and got["said"] == "Tacitus has your work order. It is working on it."
     acts = sorted(n for n, _s in world["writes"])
-    assert acts == ["journal", "lodge", "lodge", "next", "propose"]
+    assert acts == ["journal", "journal", "lodge", "lodge", "next", "propose"]
     proposed = next(s for n, s in world["writes"] if n == "propose")
     assert proposed["lead"] == "task-budget" and proposed["do"] == "done"
     assert [t["label"] for t in world["turns"]] == ["L1", "L2"]
@@ -281,6 +287,122 @@ def test_an_order_with_no_item_turn_posts_its_summary_at_once(world):
                                        "until its date and 2 wait for your OK.")
     assert "Kept, not used, for L1: the points and answers go with draft, yes or answer." in summary
     assert _record()["state"] == "done"
+
+
+def test_his_decision_is_the_writers_say_and_his_reason_its_know(world):
+    CO.run(ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
+    l1, l2 = world["turns"]
+    assert "DECISION (his decision: what the draft says) | Thursday works for the seminar" in l2["prompt"]
+    assert ("WHY (his reason: it guides the draft and is not stated in it unless the decision says to state it) "
+            "| Tuesday is the review panel") in l2["prompt"]
+    assert "The brief's SAY is his DECISION" in l2["prompt"] and "its KNOW is his WHY" in l2["prompt"]
+    assert "None of these lines is the reply's wording: the writer words it." in l2["prompt"]
+    # a letter's content is his own stories: they go to its notes, his reason as what guides it
+    assert "FOR THE LETTER (his points and stories, as facts):" in l1["prompt"]
+    assert "| Dana ran the field trial's data pipeline for a whole season." in l1["prompt"]
+    assert "What guides the letter (not a sentence for it)" in l1["prompt"]
+
+
+OLD_ORDER = f"""TACITUS RETURN
+commute: {CID}  code: {CODE}
+ITEM L1
+DECISION: yes, by Dec 15
+FOR THE TEXT:
+- Dana ran the field trial's data pipeline for a whole season.
+AVOID: grades
+DO: draft
+ITEM L2
+FOR THE TEXT:
+- Say Thursday works, and thank them for asking.
+DO: draft
+END"""
+
+
+def test_an_order_in_the_earlier_shape_still_reads(world):
+    """An order pasted from a conversation that started from an earlier
+    commute: its letter points go to the letter, its AVOID with the
+    item; wording for a reply is listed back and never used."""
+    got = CO.run(OLD_ORDER, apply=True, now=NOW, where=("C-ask", "t-1"))
+    assert got["ok"]
+    l1, l2 = world["turns"]
+    assert "FOR THE LETTER (his points and stories, as facts):" in l1["prompt"]
+    assert "| Dana ran the field trial's data pipeline for a whole season." in l1["prompt"]
+    assert "AVOID | grades" in l1["prompt"]
+    assert "Say Thursday works" not in l2["prompt"]
+    listed = [s["said"] for s in got["steps"] if s["how"] == "listed"]
+    assert ("Not used for L2: a work order carries your decisions, not wording. Tacitus words the reply."
+            in listed)
+
+
+def test_an_order_that_holds_only_some_items_does_those_and_names_the_rest(world):
+    text = f"TACITUS RETURN\ncommute: {CID}  code: {CODE}\nITEM L3\nDECISION: drop it\nWHY: the form is "\
+           "no longer needed\nDO: done\nOPEN:\n- Whether the lab still needs the old form.\nEND"
+    got = CO.run(text, apply=True, now=NOW, where=("C-ask", "t-1"))
+    assert got["ok"] and world["turns"] == []
+    (where, summary), = world["posts"]
+    lines = summary.splitlines()
+    assert lines[0] == "From your commute: 1 waits for your OK."
+    assert "Not in the work order: Dana Reyes, Seminar date and Lee Park. They stay on your list." in lines
+    assert "Still open: Whether the lab still needs the old form." in lines and lines[-1] == "Nothing was sent."
+    # nothing at all reached: still read, nothing done, every item named
+    C.update_record(lambda r: r["commutes"][CID].update(state="prepared", order={}))
+    empty = CO.run(f"TACITUS RETURN\ncommute: {CID}  code: {CODE}\nEND", apply=True, now=NOW)
+    assert empty["ok"] and "Not in the work order: Dana Reyes, Seminar date, Budget form and Lee Park." in \
+        world["posts"][-1][1]
+
+
+def test_a_documents_points_and_feedback_go_to_the_reply_as_his_decisions(world):
+    def add(r):
+        r["commutes"][CID]["items"].append({"label": "L5", "key": "conv:paper", "kind": "talk_through",
+                                            "title": "Rover planning paper draft", "level": "full",
+                                            "lead": "response-paper", "case_kind": "", "project": ""})
+    C.update_record(add)
+    text = f"""TACITUS RETURN
+commute: {CID}  code: {CODE}
+ITEM L5
+DECISION: Submit to the workshop after two fixes
+WHY: The idea is sound and the deadline is the right venue for early work
+POINTS:
+- Whether the baseline is fair | Retune the baseline on sand | One tuning per method is the fair test
+- Whether four runs are enough | Say so as a limit, do not claim more | A second field day is in January
+FEEDBACK:
+- Retune the baseline on sand before the comparison.
+- State the four-run limit in the abstract.
+DO: draft
+TO-DOS:
+- Read the revised draft | 2026-12-09
+END"""
+    got = CO.run(text, apply=True, now=NOW, where=("C-ask", "t-1"))
+    assert got["ok"]
+    (spec,) = world["turns"]
+    assert spec["act"] == "reply_draft" and spec["label"] == "L5"
+    prompt = spec["prompt"]
+    assert "POINTS (an open point in the document | his decision | his reason):" in prompt
+    assert "| Whether the baseline is fair | Retune the baseline on sand | One tuning per method is the fair test" \
+        in prompt
+    assert "FEEDBACK (his decisions for the author, as points):" in prompt
+    assert "| State the four-run limit in the abstract." in prompt
+    assert "with each FEEDBACK point and each decision in POINTS" in prompt and "the reasons in POINTS" in prompt
+    assert [n for n, s in world["writes"] if n == "lodge"] == ["lodge"]
+
+
+def test_the_commute_text_pasted_back_does_nothing(world, env):
+    """The clipboard still holds the text made for Claude when he forgot to
+    copy Claude's order: pasted into Tacitus, it is known by its first
+    words, or by its shape left unfilled, and refused; the commute waits
+    for the real order."""
+    import test_commute as TC
+    things = [C.Thing(key="conv:seminar", title="Seminar date", reply=True, level="full", unknown=("The room.",))]
+    c = TC._stored([{"label": "L1", "key": "conv:seminar", "kind": "reply_lines", "level": "full"}], cid=CID,
+                   code=CODE)
+    text, _m = C.brief(c, TC._snap(things), contexts=lambda keys: {})
+    assert CO.is_order(text)                                         # it reads as one, so code must refuse it
+    got = CO.run(text, apply=True, now=NOW)
+    assert got["ok"] is False and got["said"] == CO.TEXT_REFUSED
+    shape = text[text.index("TACITUS RETURN"):text.index("END\n```") + 3]
+    assert CO.run(shape, apply=True, now=NOW)["said"] == CO.TEXT_REFUSED
+    assert world["writes"] == [] and world["turns"] == [] and _record()["state"] == "prepared"
+    assert CO.run(ORDER, apply=True, now=NOW)["ok"] is True          # the real order still goes
 
 
 def test_a_dry_run_says_what_each_item_would_do_and_does_nothing(world):

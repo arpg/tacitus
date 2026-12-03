@@ -1,0 +1,1 @@
++40  the commute card copies its text for the Claude app inside the tap (a clipboard item that waits on a text made at the tap), Copy again after a copy, and a sheet with the text selected and Copy where the phone refuses; less the share and its leave-the-page start

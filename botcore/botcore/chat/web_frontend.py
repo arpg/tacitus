@@ -456,7 +456,7 @@ LIGHT_DETAILS_REFUSED = "Details show only in Tacitus on your own network."
 # briefing lane handed over), the key of its tick's mark, and how often the
 # tick runs.
 HOME_KEY_PREFIX = "home:"
-# A file whose id starts so (a commute file for the Claude app) is served
+# A file whose id starts so (a commute's text for the Claude app) is served
 # only to a request that may act on a card (WebHandler._file).
 OWNER_FILE_PREFIX = "owner-"
 HOME_TICK_KEY = "home_tick"
@@ -2495,8 +2495,8 @@ class WebStore:
 
     def remove_file(self, fid: str) -> bool:
         """Take a file out: its record and its bytes; True when there was
-        one. Only code that made the file calls it (a commute file the
-        owner never sent, commute.sweep)."""
+        one. Only code that made the file calls it (a commute's text once
+        its window closed, commute.sweep)."""
         with self._lock:
             row = self.file(fid)
             if row is None:
@@ -5863,8 +5863,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         card, as `GET /api/home/commute` answers it; a request that may not
         open its file (_file) gets neither. `POST /api/home/commute` with
         {"act": "prepare" | "start" | "not_today", "batch": n} prepares
-        today's batch n as its file in the web store for the Send to Claude
-        share when none was ready (the answer carries the file's id, name,
+        today's batch n as its text in the web store for Copy for Claude
+        when none was ready (the answer carries the text's id, name,
         type and size), marks it started, or hides the card for the day;
         under the rule of a choice."""
         home = self.fe.home
@@ -6626,7 +6626,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _file(self, fid: str) -> None:
         """`GET /api/files/{id}`. A file whose id starts with
-        OWNER_FILE_PREFIX (a commute file, which may hold kept mail) goes
+        OWNER_FILE_PREFIX (a commute's text, which may hold kept mail's facts) goes
         only where a choice on Home may be made: never to a device paired
         on the relay's origin or the hosted copy below "all", whose code
         the bot does not serve (its id is random too)."""

@@ -5153,6 +5153,11 @@ def _carry_owner_decisions(conn, entry_id: str) -> list[dict]:
 # this run could not write it, why in `note` (the next run may try again).
 REPLY_OUTCOMES = ("drafted", "decision", "left", "escalated", "blocked")
 REPLY_CHOICES_MAX, REPLY_CHOICE_CHARS = 3, 48
+# Why a reply's gate held it for the user (remote_briefing.rail), as a
+# decision's typed `rail`: a dean or a program officer, money, a contract
+# or a legal matter, a decline, a thread he is only copied on, a first
+# mail outside his institution.
+REPLY_RAILS = ("dean", "money", "decline", "copied", "outside")
 
 
 def reply_choices(choices) -> list[str]:
@@ -5170,16 +5175,17 @@ def reply_choices(choices) -> list[str]:
 
 
 def note_reply(entry_id: str, outcome: str, *, draft_id: str = "", note: str = "",
-               choices=(), inbound: str = "", at: str = "",
+               choices=(), inbound: str = "", at: str = "", rail: str = "",
                db_path: Path | None = None, actor: str = "", surface: str = "") -> dict | None:
     """Record what a run did about the reply a row owes, as the row's
     `reply_queue`: the message it was about (`inbound`, when the other
     side's last message came; read from the row when not given), the
     outcome (REPLY_OUTCOMES), and the draft id or the line shown to the
     user. A decision may carry `choices`, the answers the user can pick
-    from (reply_choices). reply_backlog hands the record back as `queued`
-    until a newer message comes. None when the row is missing or names no
-    message."""
+    from (reply_choices), and the `rail` its gate held it for
+    (REPLY_RAILS; another value is not kept). reply_backlog hands the
+    record back as `queued` until a newer message comes. None when the row
+    is missing or names no message."""
     if outcome not in REPLY_OUTCOMES:
         raise ValueError(f"outcome must be one of {', '.join(REPLY_OUTCOMES)}")
     if not inbound:
@@ -5195,6 +5201,8 @@ def note_reply(entry_id: str, outcome: str, *, draft_id: str = "", note: str = "
     picks = reply_choices(choices) if outcome == "decision" else []
     if picks:
         rec["choices"] = picks
+    if outcome == "decision" and rail in REPLY_RAILS:
+        rec["rail"] = rail
     return rec if _merge_meta(entry_id, db_path, {"reply_queue": rec}, actor=actor, surface=surface,
                               verb="note-reply") else None
 

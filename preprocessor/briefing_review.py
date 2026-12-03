@@ -1744,12 +1744,12 @@ class PendingDrafts:
         return (self.items.get(_key(c)) or {}).get("body") or ""
 
     def wrap(self, base):
-        def mark(ledger_id, inbound, outcome, *, now, draft_id="", note="", choices=()):
+        def mark(ledger_id, inbound, outcome, *, now, draft_id="", note="", choices=(), **kw):
             if outcome == "drafted" and not draft_id:
                 self.marks.append((ledger_id, inbound, now, note))
                 return True
             return base(ledger_id, inbound, outcome, now=now, draft_id=draft_id, note=note,
-                        choices=choices)
+                        choices=choices, **kw)
         return mark
 
 

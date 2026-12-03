@@ -536,11 +536,9 @@ function renderFile(f) {
 // hands it to the share sheet, where the owner picks Claude. The file is
 // fetched when the button shows, once per file, since iOS shares only while
 // a tap is fresh; where the page cannot share a file, the button saves it.
-// `label` is the button's word once the file is in; `sent(away)` runs once it went: when the share answers, and at
-// once (`away`) when the page goes (iOS leaves for Claude) while the share is open, since its answer may never come.
 const HANDOFF_FILE = /.\.claude\.md$/i;
 const handoffs = new Map(); // file id -> the fetch of its bytes
-function claudeButton(f, label = 'Send to Claude', sent = () => {}) {
+function claudeButton(f) {
   const btn = h('button', { type: 'button', class: 'btn primary small to-claude-file', disabled: true }, 'Getting the file\u2026');
   let got = handoffs.get(f.id);
   if (!got) {
@@ -551,16 +549,8 @@ function claudeButton(f, label = 'Send to Claude', sent = () => {}) {
   got.then((file) => {
     btn.disabled = false;
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      btn.textContent = label;
-      btn.onclick = () => {
-        const open = navigator.share({ files: [file] }); // first, inside the tap: nothing is awaited before it
-        let gone = false;
-        const away = (e) => { if (!gone && (e.type === 'pagehide' || document.visibilityState === 'hidden')) { gone = true; sent(true); } };
-        const stop = () => { removeEventListener('pagehide', away); document.removeEventListener('visibilitychange', away); };
-        addEventListener('pagehide', away);
-        document.addEventListener('visibilitychange', away);
-        open.then(() => { stop(); sent(false); }, (e) => { stop(); if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`); });
-      };
+      btn.textContent = 'Send to Claude';
+      btn.onclick = () => navigator.share({ files: [file] }).catch((e) => { if (e.name !== 'AbortError') toast(`Not shared: ${e.message}`); });
       return;
     }
     btn.textContent = 'Save for Claude';
@@ -570,7 +560,6 @@ function claudeButton(f, label = 'Send to Claude', sent = () => {}) {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(u), 60000);
-      sent();
     };
   }).catch((e) => {
     btn.textContent = 'Could not get the file';
@@ -1437,19 +1426,69 @@ const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurr
 const skyHere = () => located((c) => call('POST', '/home/here', { lat: c.latitude, lon: c.longitude, tz: homeZone() })
   .then((r) => { toast(r.said || 'Saved.'); loadHome(); }, (e) => toast(`Not saved: ${e.message}`)));
 
-// The commute card (docs/webchat.md, The commute), every word the bot's: a choice whose file is ready shares it on the
-// tap itself, its bytes fetched when the card drew (iOS refuses a share a slow fetch came before); one with no file
-// asks the bot to make it, says so while it waits, and ends in a second tap on the bot's "Ready: open in Claude".
+// The commute card (docs/webchat.md, The commute), every word the bot's. A choice's text, fetched when the card draws,
+// is copied inside the tap (a phone lets a page write the clipboard only there); one with no text yet is made at the
+// tap, the copy waiting on it as a clipboard item that holds a promise. Where the phone refuses, a sheet shows the
+// text with Copy. A copy that went through records the start, sent so it ends though he leaves for the Claude app.
 const commuteAct = (act, n) => call('POST', '/home/commute', { act, batch: n }).then((r) => { if (!r.ok || act === 'not_today') toast(r.said); }, (e) => toast(e.message)).then(() => loadHome());
-// A start sent as the page goes is not waited on; the share's own answer, if it comes, starts it again (a no-op).
-const commuteStart = (n, away) => (away ? T.api('POST', '/home/commute', { act: 'start', batch: n }, true).catch(() => {}) : commuteAct('start', n));
-const commuteMake = (n) => { S.commuteWait = n; renderThreads(); commuteAct('prepare', n).then(() => { S.commuteWait = 0; renderThreads(); }); };
+const commuteStart = (n) => T.api('POST', '/home/commute', { act: 'start', batch: n }, true).catch(() => {}).then(() => loadHome());
+const commuteTexts = new Map(); // text id -> { got: the fetch of its words, text: the words once in }
+function commuteText(f) {
+  let x = commuteTexts.get(f.id);
+  if (!x) {
+    x = { got: T.api('GET', `/files/${enc(f.id)}`).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); }) };
+    x.got.then((t) => { x.text = t; }, () => commuteTexts.delete(f.id));
+    commuteTexts.set(f.id, x);
+  }
+  return x;
+}
+function commuteCopy(c, n, f) {
+  const x = f && commuteText(f);
+  const got = x ? x.got : call('POST', '/home/commute', { act: 'prepare', batch: n })
+    .then((r) => (r.ok && r.file ? commuteText(r.file).got : Promise.reject(new Error(r.said || c.wait))));
+  let write; // first, inside the tap: nothing is awaited before it
+  try {
+    write = x && x.text != null ? navigator.clipboard.writeText(x.text)
+      : navigator.clipboard.write([new ClipboardItem({ 'text/plain': got.then((t) => new Blob([t], { type: 'text/plain' })) })]);
+  } catch (e) { write = Promise.reject(e); }
+  const done = () => { toast(c.copied); commuteStart(n); };
+  if (!x) { S.commuteWait = n; renderThreads(); }
+  write.then(done, () => got.then((t) => commuteSheet(c, t, done), (e) => toast(e.message)))
+    .finally(() => { if (S.commuteWait === n) { S.commuteWait = 0; renderThreads(); } });
+}
+// Where the phone refuses the copy: the text, selected, with Copy (a tap of its own) and Close.
+function commuteSheet(c, text, done) {
+  let dlg = $('commute-sheet');
+  if (!dlg) {
+    dlg = h('dialog', { id: 'commute-sheet', 'aria-label': c.title });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    document.body.append(dlg);
+  }
+  const box = h('textarea', { readonly: true, rows: 10, 'aria-label': c.title });
+  box.value = text;
+  const copied = () => { dlg.close(); done(); };
+  const copy = () => {
+    box.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { /* the clipboard below */ }
+    if (ok) return copied();
+    try { navigator.clipboard.writeText(text).then(copied, () => box.select()); } catch { box.select(); }
+  };
+  dlg.replaceChildren(h('div', { class: 'sheet' }, h('p', {}, c.sheet.line), box, h('div', { class: 'dialog-actions' },
+    h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, c.sheet.close),
+    h('button', { type: 'button', class: 'btn primary', onclick: copy }, c.sheet.copy))));
+  if (!dlg.open) dlg.showModal();
+  box.focus();
+  box.select();
+}
 function commuteCard(c) {
+  const copy = (n, f, label, cls) => { if (f) commuteText(f); return h('button', { type: 'button', class: cls, onclick: () => commuteCopy(c, n, f) }, label); };
   const line = (l) => h('li', { role: 'group', 'aria-labelledby': `cm-${l.n}` }, h('p', { id: `cm-${l.n}` }, l.line),
-    l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null, S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait)
-      : l.file ? claudeButton(l.file, l.button, (away) => commuteStart(l.n, away)) : h('button', { type: 'button', class: 'btn primary', onclick: () => commuteMake(l.n) }, l.button));
+    l.left_out ? h('p', { class: 'h-detail' }, l.left_out) : null,
+    S.commuteWait === l.n ? h('p', { class: 'h-detail', role: 'status' }, c.wait) : copy(l.n, l.file, l.button, 'btn primary'));
   return h('section', { class: 'h-card h-commute' }, h('h2', {}, c.title), c.under ? h('p', {}, c.under) : null,
     c.lines.length ? h('ul', {}, c.lines.map(line)) : null, ...c.said.map((t, i) => h('p', { class: i ? null : 'h-said' }, t)),
+    c.again ? copy(c.again.n, c.again.file, c.again.button, 'btn') : null,
     c.not_today ? h('button', { type: 'button', class: 'btn plain', onclick: () => commuteAct('not_today', 0) }, c.not_today) : null);
 }
 

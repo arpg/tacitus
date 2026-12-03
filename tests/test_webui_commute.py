@@ -1,13 +1,15 @@
 """The commute card on Home in the web app, as a person sees it
 (docs/webchat.md, The commute): nothing when the bot says it does not show;
 three choices under the greeting and the sky and above Left for you, each
-with its control; a ready file handed to the share sheet inside the tap
-itself (iOS refuses a share that a slow request came before); a choice with
-no file ready made at the tap, a plain waiting line, and a second tap on
-"Ready: open in Claude"; Not today; the line after a send that says where
-the work order goes; and the card at a folded and an open phone's widths in
-both themes. Every word is the bot's own (commute.card over a made-up
-record, tests/test_commute.py)."""
+with its control; a ready text copied to the clipboard inside the tap
+itself (a phone lets a page write the clipboard only there), then the
+bot's "Copied" line and the start; a choice with no text ready made at the
+tap, the copy waiting on it within the same tap; a copy the phone refuses
+showing a sheet with the text and Copy; Not today; the lines after a copy
+that say where to paste and where the work order goes, with Copy again;
+and the card at a folded and an open phone's widths in both themes. Every
+word is the bot's own (commute.card over a made-up record,
+tests/test_commute.py)."""
 from __future__ import annotations
 
 import re
@@ -33,18 +35,24 @@ LINES = ("Your points for 2 letters: Dana Reyes and Lee Park. About 10 minutes."
          "3 answers people are waiting for. About 6 minutes.",
          "You have moved Budget form 2 times. Do it, pass it on, or drop it?")
 KINDS = ("letter_points", "answers", "put_off")
-BODY = "# Commute: Your points for 2 letters\n\n## For Claude: how to run this conversation\n"
+BODY = "TACITUS COMMUTE for Robin, Tue Dec 1: 3 answers people are waiting for.\n\nFOR CLAUDE: HOW TO RUN THIS TALK\n"
 CFG = {"days": C.DAYS, "from": "05:00", "until": "11:00", "minutes": 15}
-# The share sheet, stubbed: each share records whether it ran inside the
+# The clipboard, stubbed: each write records whether it began inside the
 # tap (a capture listener on the window sets the mark before the button's
-# own handler, a bubble listener clears it after) and the files it took.
-SHARE = ("window.__shared = []; window.__tap = false;"
-         "addEventListener('click', () => { window.__tap = true; }, true);"
-         "addEventListener('click', () => { window.__tap = false; });"
-         "Object.defineProperty(navigator, 'canShare', { value: (d) => Boolean(d && d.files), configurable: true });"
-         "Object.defineProperty(navigator, 'share', { value: (d) => {"
-         " window.__shared.push({ tap: window.__tap, files: d.files.map((f) => [f.name, f.size]) });"
-         " return Promise.resolve(); }, configurable: true });")
+# own handler, a bubble listener clears it after) and the text it took,
+# from a string or from a clipboard item that waits on one. `refuse`
+# makes every write fail, as a phone that does not let the page copy.
+CLIP = ("window.__copied = []; window.__tap = false; window.__exec = 0;"
+        "addEventListener('click', () => { window.__tap = true; }, true);"
+        "addEventListener('click', () => { window.__tap = false; });"
+        "window.ClipboardItem = class { constructor(d) { this.d = d; } getType(t) { return Promise.resolve(this.d[t]); } };"
+        "const took = (tap, p) => p.then((t) => { window.__copied.push({ tap, text: t }); });"
+        "Object.defineProperty(navigator, 'clipboard', { value: {"
+        " writeText: (t) => (window.__refuse ? Promise.reject(new DOMException('no', 'NotAllowedError')) : took(window.__tap, Promise.resolve(t))),"
+        " write: (items) => (window.__refuse ? Promise.reject(new DOMException('no', 'NotAllowedError'))"
+        "   : took(window.__tap, items[0].getType('text/plain').then((b) => b.text()))) }, configurable: true });"
+        "document.execCommand = () => { window.__exec += 1; return true; };")
+REFUSE = CLIP + "window.__refuse = true;"
 
 
 @pytest.fixture(autouse=True)
@@ -62,16 +70,16 @@ def fid(n: int) -> str:
     return f"owner-commute-made-up-file-{n}"
 
 
-def card(states=("prepared",) * 3, files=(True, True, True), at_tap=(False,) * 3, now=None) -> dict:
+def card(states=("prepared",) * 3, files=(True, True, True), now=None) -> dict:
     """The card as commute.card draws it over a made-up record of today's
     three choices."""
     commutes = {}
-    for n, (st, f, tap) in enumerate(zip(states, files, at_tap), 1):
+    for n, (st, f) in enumerate(zip(states, files), 1):
         cid = f"commute-{DAY.isoformat()}-{n}"
         commutes[cid] = {"id": cid, "day": DAY.isoformat(), "kind": KINDS[n - 1], "line": LINES[n - 1],
-                         "state": st, "items": [], "at_tap": tap,
-                         **({"file": {"id": fid(n), "name": f"commute-{KINDS[n - 1]}-{DAY}.claude.md",
-                                      "mimetype": "text/markdown", "size": len(BODY)}} if f else {})}
+                         "state": st, "items": [],
+                         **({"file": {"id": fid(n), "name": f"commute-{KINDS[n - 1]}-{DAY}.txt",
+                                      "mimetype": "text/plain; charset=utf-8", "size": len(BODY)}} if f else {})}
     rec = {"days": {DAY.isoformat(): {"batches": list(commutes)}}, "commutes": commutes}
     return C.card(at(7, 30) if now is None else now, rec, CFG)
 
@@ -92,10 +100,10 @@ def home(commute=None, now=None) -> dict:
 
 def served(stub) -> None:
     for n in (1, 2, 3):
-        stub.files[fid(n)] = (f"commute-{KINDS[n - 1]}-{DAY}.claude.md", "text/markdown", BODY.encode())
+        stub.files[fid(n)] = (f"commute-{KINDS[n - 1]}-{DAY}.txt", "text/plain; charset=utf-8", BODY.encode())
 
 
-def open_home(app, payload, width=390, scheme="light", init=SHARE):
+def open_home(app, payload, width=390, scheme="light", init=CLIP):
     page, stub, errors = app(home=payload, viewport={"width": width, "height": 900},
                              context={**PHONE_CTX, "color_scheme": scheme}, init=init)
     served(stub)
@@ -124,7 +132,7 @@ def test_three_choices_sit_under_the_greeting_and_the_sky_and_above_left_for_you
     for i, text in enumerate(LINES):
         li = box.locator("li").nth(i)
         expect(li.locator("p").first).to_have_text(text)
-        expect(li.get_by_role("button")).to_have_text("Send to Claude")
+        expect(li.get_by_role("button")).to_have_text("Copy for Claude")
     expect(box.get_by_role("button", name="Not today")).to_be_visible()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
     left = page.locator(".h-card", has=page.locator("h2", has_text=re.compile(r"^Left for you")))
@@ -133,49 +141,84 @@ def test_three_choices_sit_under_the_greeting_and_the_sky_and_above_left_for_you
     assert not errors, errors
 
 
-def test_a_ready_file_goes_to_the_share_sheet_inside_the_tap(app):
+def _started(stub, n):
+    """The bot's answer to a start: the card as it is once that choice went."""
+    states = tuple("started" if i == n else "prepared" for i in (1, 2, 3))
+    return lambda body: (stub.set_home(home(card(states=states))) if body["act"] == "start" else None,
+                         {"ok": True, "said": f"On your commute: {LINES[n - 1]}"})[1]
+
+
+def test_a_ready_text_is_copied_inside_the_tap_then_the_start_is_recorded(app):
     from playwright.sync_api import expect
     page, stub, errors = open_home(app, home(card()))
-    started = card(states=("prepared", "started", "prepared"))
-    stub.commute_answer = lambda body: (stub.set_home(home(started)), {"ok": True, "said": "On your commute: x"})[1]
+    stub.commute_answer = _started(stub, 2)
     btn = page.locator(".h-commute li").nth(1).get_by_role("button")
-    expect(btn).to_have_text("Send to Claude")
+    expect(btn).to_have_text("Copy for Claude")
+    page.wait_for_timeout(200)                               # the text came when the card drew
     btn.click()
-    wait_for(lambda: page.evaluate("window.__shared.length"))
-    wait_for(lambda: page.evaluate("window.__shared"), equals=[{"tap": True, "files": [[f"commute-answers-{DAY}.claude.md",
-                                                                          len(BODY)]]}])
-    wait_for(lambda: stub.commute_posts)
-    assert stub.commute_posts == [{"act": "start", "batch": 2}]  # recorded after the share, never before it
-    expect(page.locator(".h-commute .h-said")).to_have_text(f"On your commute: {LINES[1]}")
+    wait_for(lambda: page.evaluate("window.__copied"), equals=[{"tap": True, "text": BODY}])
+    expect(page.locator("#toast")).to_have_text("Copied. Open Claude, paste it, then start voice.")
+    wait_for(lambda: stub.commute_posts, equals=[{"act": "start", "batch": 2}])  # after the copy, never before
+    box = page.locator(".h-commute")
+    expect(box.locator("p")).to_have_text([f"On your commute: {LINES[1]}", "Open Claude, paste it, then start voice.",
+                                           "When you arrive, copy Claude's work order and paste it into Ask Tacitus."])
+    again = box.get_by_role("button", name="Copy again")
+    expect(again).to_be_visible()
+    again.click()                                            # pasted nothing? the same text, again
+    wait_for(lambda: page.evaluate("window.__copied"), equals=[{"tap": True, "text": BODY}] * 2)
+    wait_for(lambda: len(stub.commute_posts) == 2)           # the bot's second start changes nothing
     assert not errors, errors
 
 
-def test_with_no_file_ready_the_tap_waits_then_a_second_tap_shares(app):
+def test_with_no_text_ready_the_tap_makes_it_and_copies_it_in_the_same_tap(app):
     from playwright.sync_api import expect
     page, stub, errors = open_home(app, home(card(files=(True, False, True))))
-    made = card(files=(True, True, True), at_tap=(False, True, False))
+    made = card(files=(True, True, True))
     stub.commute_delay = 0.8
 
     def answer(body):
         if body["act"] == "prepare":
-            stub.set_home(home(made))
             return {"ok": True, "file": made["lines"][1]["file"]}
+        stub.set_home(home(card(states=("prepared", "started", "prepared"))))
         return {"ok": True}
     stub.commute_answer = answer
     li = page.locator(".h-commute li").nth(1)
-    expect(li.get_by_role("button")).to_have_text("Send to Claude")
+    expect(li.get_by_role("button")).to_have_text("Copy for Claude")
     li.get_by_role("button").click()
     expect(li.get_by_role("status")).to_have_text("Getting it ready. This takes a few seconds.")
-    expect(li.get_by_role("button")).to_have_count(0)
-    wait_for(lambda: stub.commute_posts, equals=[{"act": "prepare", "batch": 2}])
-    ready = li.get_by_role("button")
-    expect(ready).to_have_text("Ready: open in Claude")
-    wait_for(lambda: page.evaluate("window.__shared"), equals=[])  # no share iOS would refuse after the wait
-    ready.click()
-    wait_for(lambda: page.evaluate("window.__shared.length"))
-    wait_for(lambda: page.evaluate("window.__shared")[0]["tap"] is True)
-    wait_for(lambda: len(stub.commute_posts) == 2)
-    assert stub.commute_posts[1] == {"act": "start", "batch": 2}
+    wait_for(lambda: page.evaluate("window.__copied"), equals=[{"tap": True, "text": BODY}])  # begun in the tap
+    wait_for(lambda: stub.commute_posts, equals=[{"act": "prepare", "batch": 2}, {"act": "start", "batch": 2}])
+    expect(page.locator("#toast")).to_have_text("Copied. Open Claude, paste it, then start voice.")
+    assert not errors, errors
+
+
+def test_a_copy_the_phone_refuses_shows_the_text_with_copy(app):
+    from playwright.sync_api import expect
+    page, stub, errors = open_home(app, home(card()), init=REFUSE)
+    stub.commute_answer = _started(stub, 1)
+    page.wait_for_timeout(200)
+    page.locator(".h-commute li").nth(0).get_by_role("button").click()
+    sheet = page.locator("#commute-sheet")
+    expect(sheet).to_be_visible()
+    expect(sheet.locator("p")).to_have_text("Your phone did not let Tacitus copy it. Tap Copy, or hold on the text "
+                                            "and copy it.")
+    wait_for(lambda: sheet.locator("textarea").input_value(), equals=BODY)
+    wait_for(lambda: page.evaluate("() => { const t = document.querySelector('#commute-sheet textarea');"
+                                   " return t.selectionEnd - t.selectionStart; }"), equals=len(BODY))
+    wait_for(lambda: stub.commute_posts, equals=[])          # nothing copied yet: no start
+    sheet.get_by_role("button", name="Copy").click()
+    expect(sheet).to_be_hidden()
+    wait_for(lambda: page.evaluate("window.__exec"), equals=1)
+    wait_for(lambda: stub.commute_posts, equals=[{"act": "start", "batch": 1}])
+    expect(page.locator("#toast")).to_have_text("Copied. Open Claude, paste it, then start voice.")
+    # Close leaves it as it was
+    page.evaluate("window.__exec = 0")
+    page.locator(".h-commute").get_by_role("button", name="Copy again").click()
+    expect(sheet).to_be_visible()
+    sheet.get_by_role("button", name="Close").click()
+    expect(sheet).to_be_hidden()
+    page.wait_for_timeout(200)
+    wait_for(lambda: (page.evaluate("window.__exec"), len(stub.commute_posts)), equals=(0, 1))
     assert not errors, errors
 
 
@@ -188,83 +231,41 @@ def test_not_today_hides_the_card(app):
     expect(page.locator(".h-commute")).to_have_count(0)
     expect(page.locator("#toast")).to_have_text("Not today. The list comes back tomorrow.")
     wait_for(lambda: stub.commute_posts, equals=[{"act": "not_today", "batch": 0}])
-    wait_for(lambda: page.evaluate("window.__shared"), equals=[])
+    wait_for(lambda: page.evaluate("window.__copied"), equals=[])
     assert not errors, errors
 
 
-def test_once_sent_the_card_says_where_the_work_order_goes(app):
+def test_once_copied_the_card_says_where_to_paste_and_where_the_work_order_goes(app):
     from playwright.sync_api import expect
     page, stub, errors = open_home(app, home(card(states=("started", "prepared", "prepared"), now=at(8, 0)),
                                              now=at(8, 0)))
     box = page.locator(".h-commute")
-    expect(box.locator("p")).to_have_text([f"On your commute: {LINES[0]}",
+    expect(box.locator("p")).to_have_text([f"On your commute: {LINES[0]}", "Open Claude, paste it, then start voice.",
                                            "When you arrive, copy Claude's work order and paste it into Ask Tacitus."])
-    expect(box.get_by_role("button")).to_have_count(0)
+    expect(box.get_by_role("button")).to_have_text(["Copy again"])
     assert not errors, errors
 
 
-# The share sheet held open: the test answers it (window.__answer), or the
-# page goes away first, as when iOS leaves for the Claude app.
-HELD = ("window.__shared = []; window.__tap = false;"
-        "addEventListener('click', () => { window.__tap = true; }, true);"
-        "addEventListener('click', () => { window.__tap = false; });"
-        "Object.defineProperty(navigator, 'canShare', { value: (d) => Boolean(d && d.files), configurable: true });"
-        "Object.defineProperty(navigator, 'share', { value: (d) => new Promise((res, rej) => {"
-        " window.__shared.push({ tap: window.__tap }); window.__answer = { res, rej }; }), configurable: true });")
-HIDE = ("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });"
-        " document.dispatchEvent(new Event('visibilitychange')); }")
-LEAVE = "() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }))"
-CANCEL = "() => window.__answer.rej(new DOMException('Share canceled', 'AbortError'))"
-START = {"act": "start", "batch": 1}
-
-
-@pytest.mark.parametrize("how, starts", [
-    ("resolve", 1),        # the share answers: the start, once
-    ("cancel", 0),         # he cancels the sheet, the page still in view: nothing
-    ("hidden", 1),         # the phone leaves for Claude, the share never answers: sent as the page goes
-    ("pagehide", 1),       # the page is put away while the share is open: the same
-    ("both", 2),           # it goes, then the share answers too: sent twice, the bot's second a no-op
-])
-def test_the_start_is_recorded_when_the_share_answers_or_the_page_leaves_for_claude(app, how, starts):
-    from playwright.sync_api import expect
-    page, stub, errors = open_home(app, home(card()), init=HELD)
-    btn = page.locator(".h-commute li").nth(0).get_by_role("button")
-    expect(btn).to_have_text("Send to Claude")
-    btn.click()
-    wait_for(lambda: page.evaluate("window.__shared.length"))
-    wait_for(lambda: page.evaluate("window.__shared"), equals=[{"tap": True}])
-    page.wait_for_timeout(200)
-    assert stub.commute_posts == []                         # nothing before the share answers or the page goes
-    if how in ("hidden", "both"):
-        page.evaluate(HIDE)
-    if how == "pagehide":
-        page.evaluate(LEAVE)
-    if how in ("resolve", "both"):
-        page.evaluate("() => window.__answer.res()")
-    if how == "cancel":
-        page.evaluate(CANCEL)
-    if starts:
-        wait_for(lambda: len(stub.commute_posts) == starts)
-    page.wait_for_timeout(300)
-    assert stub.commute_posts == [START] * starts
-    if how == "cancel":
-        expect(page.locator("#toast")).to_be_hidden()       # a cancel is not a failure
-    assert not errors, errors
-
-
-SIZES = """() => [...document.querySelectorAll('.h-commute button')]
-  .filter((b) => b.getBoundingClientRect().height < 44).map((b) => b.textContent)"""
+SIZES = """() => [...document.querySelectorAll('.h-commute button, #commute-sheet button')]
+  .filter((b) => b.getClientRects().length && b.getBoundingClientRect().height < 44).map((b) => b.textContent)"""
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("width", [382, 390, 669, 951])
-def test_the_card_holds_at_every_width_in_both_themes(app, width, scheme):
+def test_the_card_and_its_sheet_hold_at_every_width_in_both_themes(app, width, scheme):
     from playwright.sync_api import expect
-    page, stub, errors = open_home(app, home(card(files=(True, False, True))), width=width, scheme=scheme)
+    page, stub, errors = open_home(app, home(card(files=(True, False, True))), width=width, scheme=scheme,
+                                   init=REFUSE)
     box = page.locator(".h-commute")
-    expect(box.locator("li").nth(0).get_by_role("button")).to_have_text("Send to Claude")
+    expect(box.locator("li").nth(0).get_by_role("button")).to_have_text("Copy for Claude")
     wait_for(lambda: (b := box.bounding_box())["x"] >= 0 and b["x"] + b["width"] <= width)
     wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    wait_for(lambda: page.evaluate(SIZES), equals=[])
+    page.wait_for_timeout(200)
+    box.locator("li").nth(0).get_by_role("button").click()
+    sheet = page.locator("#commute-sheet")
+    expect(sheet).to_be_visible()
+    wait_for(lambda: (b := sheet.bounding_box())["x"] >= 0 and b["x"] + b["width"] <= width)
     wait_for(lambda: page.evaluate(SIZES), equals=[])
     assert not errors, errors
 

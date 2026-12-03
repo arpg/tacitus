@@ -1379,45 +1379,57 @@ commute"). Three steps, each code's:
    `<private dir>/commute/shadow.jsonl`; `on` keeps the day's batches in
    the owner-private `<private dir>/commute/record.json` with labels (L1,
    L2), keys, levels and a random code per commute.
-2. The file (`brief`): rendered by code from `item_context.for_item` with
-   the `commute` purpose, which is a hosted reader on its own, and whose
-   PURPOSES entry names the owner-side `handoff_reads`
-   (`item_context.purpose_full`): at `full` every part reads at full and a
-   case's materials go in as text through doc_text, and item_context's
-   `mail_text` part (`mail_part`, built only where its view is full)
-   carries each item's thread as text from the owner's own read
-   (`commute.read_thread`: graph_actions get-conversation or the Gmail
-   thread, quotes cut, attached documents downloaded to the owner-private
-   commute folder, read through doc_text and removed); otherwise each keep
-   level's view and no mail is read. The file's own text stays within
-   12,000 characters (shedding the project's other titles, the gists, the
-   decisions, then the last item); the mail and files beside it within
-   the `commute.*` character settings. `prepare` puts it in the web store
-   (`store.add_file`) under a random `owner-commute-` id, never in the
-   resident's space; `GET /api/files/{id}` serves an `owner-` file only to
-   a request that may act on a card. The record keeps its manifest (per
-   item the level, views, material and mail sizes, what was left out)
-   and each item's `version` (its state, step, words, dates, case and
-   letter, and per row its status, last change and newest inbound mail).
-   `ready`, from Home's tick with the switch `on`, makes each choice's
-   file right after the pick, so a tap shares at once, and checks the
-   files every `commute.check_minutes` until he sends one: first `stamps`,
-   one read-only read by key of each file's rows, cases and projects (the
-   `targets` its items rest on); only a moved stamp reads the snapshot,
-   where a changed version makes the file again, the stale one first out
-   of the web store (`WebStore.remove_file`), and an item no longer its
-   choice's work leaves it. The stamp kept is the one read before that
-   snapshot. His marks are for one commute: `act` start clears those of
-   the items it sent, and the pick (`settle_marks`) those whose item closed
-   or is no longer commute work.
-   A tap with no file ready prepares it then. `sweep` takes the files he
-   never sent out of the web store once the window closes. `card` is the
-   Home card, ready to draw, in Home's payload (`home_screen.commute_card`
-   places it: a normal day, before his work day ended).
+2. The text (`brief`): plain text rendered by code within
+   `TEXT_CHARS` (4,000) for a paste into the Claude app and a voice talk:
+   the rules for Claude, the work order's shape, then the items, each
+   from `item_context.for_item` with the `commute` purpose, which is a
+   hosted reader on its own, and whose PURPOSES entry names the
+   owner-side `handoff_reads` (`item_context.purpose_full`: at `full`
+   every part reads at full). Per item it takes the thread record's ask,
+   the sender's name, the offered choices, the deeper briefing's
+   unknowns, a case's places, notes and questions, never a mail's text, a
+   link or a draft's words; it sheds optional lines, then the last items.
+   A `talk_through` item (a review with a document) carries a reading
+   instead: `make_reading` asks the owner's local model (remote_llm,
+   purpose `commute-reading`) on this machine, from item_context's
+   `mail_text` part for the local reader, which the owner's own read
+   fills (`commute.read_thread`: graph_actions get-conversation or the
+   Gmail thread, quotes cut, attached documents downloaded to the
+   owner-private commute folder, read whole through doc_text and
+   removed), and keeps it in the record by item and version
+   (`ensure_readings`, from `ready` and the shell, never from a tap); it
+   goes into the text only where the item's view is full (`readable`).
+   `prepare` puts the text in the web store (`store.add_file`) under a
+   random `owner-commute-` id, never in the resident's space; `GET
+   /api/files/{id}` serves an `owner-` file only to a request that may
+   act on a card, and the card's Copy for Claude fetches it and writes it
+   to the clipboard inside the tap. The record keeps its manifest (per
+   item the level, views, reading, what was left out) and each item's
+   `version` (its state, step, words, dates, documents, case and letter,
+   per row its status, last change and newest inbound mail, and a
+   document's reading once made). `ready`, from Home's tick with the
+   switch `on`, makes each choice's readings and then its text right
+   after the pick, so a tap copies at once, and checks the texts every
+   `commute.check_minutes` until he copies one: first `stamps`, one
+   read-only read by key of each text's rows, cases and projects (the
+   `targets` its items rest on); only a moved stamp, or a document still
+   waiting for its reading, reads the snapshot, where a changed version
+   makes the text again, the stale one first out of the web store
+   (`WebStore.remove_file`), and an item no longer its choice's work
+   leaves it. The stamp kept is the one read before that snapshot. His
+   marks are for one commute: `act` start clears those of the items it
+   sent, and the pick (`settle_marks`) those whose item closed or is no
+   longer commute work. A tap with no text ready prepares it then, from
+   the readings already made. `sweep` takes every text out of the web
+   store once its window closes. `card` is the Home card, ready to draw,
+   in Home's payload (`home_screen.commute_card` places it: a normal day,
+   before his work day ended).
 3. The order (`commute_order`): the bot hands a pasted message that holds
    a commute's block (a `TACITUS RETURN` line, then `commute: <id>  code:
    <code>`) to `receive` before any turn; no model reads it. `parse` reads
-   the fixed shape, `check` joins it to its commute (id, code, state, age),
+   the fixed shape (per item DECISION, WHY, DO and its kind's lists; an
+   order in the earlier shape too, and one that holds only some items),
+   `check` joins it to its commute (id, code, state, age),
    `plan` splits each item into a turn (letter draft, reply draft, a case's
    yes or answers, pass on), code's own writes (to-dos through
    `ledger.lodge`, the project's next action and decisions, waiting until
@@ -1425,7 +1437,8 @@ commute"). Three steps, each code's:
    `closure.propose`, never promoted; a case's own No). The item turns run
    in each item's own conversation (the bot's `_item_conversation`), on a
    prompt that starts with `TURN_HEAD` and quotes the order's lines as
-   data. The bot keeps each as a work order's run with no words of his
+   data, his DECISION as the writer's SAY and his WHY as its KNOW. The
+   bot keeps each as a work order's run with no words of his
    (`_TURN_WORDS`, the registry's `work_order`; `order_run` reads it), so
    the letter verbs record its answers as the order's and refuse an
    approval or a decline on its words (turn_reads.py said). When the
@@ -1433,7 +1446,7 @@ commute"). Three steps, each code's:
    summary goes where the order was pasted.
 
 The work record (item_work, when on) keeps the pick (`commute_pick`), the
-file (`commute_brief`, its text as input) and the order (a `verdict` per
+text (`commute_brief`, its text as input) and the order (a `verdict` per
 line, its text as output): the pairs for tuning the owner's own model.
 
 ## People: the shadow
