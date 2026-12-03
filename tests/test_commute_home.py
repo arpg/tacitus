@@ -1,8 +1,8 @@
 """The commute's place in Home and the web chat: the web block's
 `home.commute` switch (off by default, kept through a Settings save and
 never shown there), Home's tick handing the morning pick to commute.tick,
-the server call that prepares a batch's file for the Send to Claude share
-(and its refusal for a device below "all"), and item_context's `commute`
+the server call that prepares a batch's text for Copy for Claude (and
+its refusal for a device below "all"), and item_context's `commute`
 purpose: the keep level's view, or every part at full by the owner-side
 `handoff_reads`, never by a caller's word."""
 from __future__ import annotations
@@ -29,10 +29,11 @@ from test_web_frontend import call, make, owner  # noqa: E402
 CARD = {"show": True, "title": "For your commute",
         "under": "About 15 minutes with Claude. Pick one. Tacitus does the work after.",
         "lines": [{"n": 1, "line": "Your points for 2 letters: Dana Reyes and Lee Park. About 10 minutes.",
-                   "state": "prepared", "left_out": "", "button": "Send to Claude",
-                   "file": {"id": "owner-commute-x", "name": "commute-letter-points-2026-12-01.claude.md",
-                            "mimetype": "text/markdown", "size": 900}}],
-        "said": [], "wait": "Getting it ready. This takes a few seconds.", "not_today": "Not today", "started": ""}
+                   "state": "prepared", "left_out": "", "button": "Copy for Claude",
+                   "file": {"id": "owner-commute-x", "name": "commute-letter-points-2026-12-01.txt",
+                            "mimetype": "text/plain; charset=utf-8", "size": 900}}],
+        "said": [], "again": None, "wait": "Getting it ready. This takes a few seconds.",
+        "copied": "Copied. Open Claude, paste it, then start voice.", "not_today": "Not today", "started": ""}
 
 
 def test_the_switch_is_off_by_default_and_never_on_the_settings_page():
@@ -71,8 +72,8 @@ class FakeCommute:
 
     def prepare(self, n, **kw):
         self.calls.append(("prepare", n, kw.get("channel"), kw.get("tap")))
-        return {"ok": True, "file": {"id": "f3", "name": "commute-answers-2026-12-01.claude.md",
-                                     "mimetype": "text/markdown", "size": 10}}
+        return {"ok": True, "file": {"id": "f3", "name": "commute-answers-2026-12-01.txt",
+                                     "mimetype": "text/plain; charset=utf-8", "size": 10}}
 
     def act(self, n, what, **kw):
         self.calls.append((what, n))
@@ -134,7 +135,7 @@ def test_the_server_call_prepares_starts_and_hides_only_when_on(monkeypatch):
     assert home.commute("prepare", 1) == {"ok": False, "said": "The commute is not turned on."}
     assert home.commute_card() == {"show": False, "lines": []}
     home.settings["commute"] = "on"
-    assert home.commute("prepare", 1)["file"]["name"].endswith(".claude.md")
+    assert home.commute("prepare", 1)["file"]["name"].endswith(".txt")
     assert home.commute("not_today", 0)["ok"]
     assert cm.calls == [("prepare", 1, "D-owner", True), ("not_today", 0)]
     assert fe.changed == 2                                  # Home is read again after each
@@ -152,8 +153,8 @@ class RouteHome:
 
     def commute(self, act, n):
         self.calls.append((act, n))
-        return {"ok": True, "commute": "commute-x", "file": {"id": "f9", "name": "c.claude.md",
-                                                            "mimetype": "text/markdown", "size": 5}}
+        return {"ok": True, "commute": "commute-x", "file": {"id": "f9", "name": "c.txt",
+                                                            "mimetype": "text/plain; charset=utf-8", "size": 5}}
 
     def commute_card(self):
         return dict(CARD)
@@ -168,12 +169,12 @@ def served(tmp_path):
     f.stop()
 
 
-def test_the_endpoint_answers_with_the_file_for_the_share(served):
+def test_the_endpoint_answers_with_the_text_for_the_copy(served):
     status, _h, raw = owner(served, "GET", "/api/home/commute")
     assert status == 200 and json.loads(raw)["title"] == "For your commute"
     status, _h, raw = owner(served, "POST", "/api/home/commute", {"act": "prepare", "batch": 2})
     got = json.loads(raw)
-    assert status == 200 and got["file"] == {"id": "f9", "name": "c.claude.md", "mimetype": "text/markdown",
+    assert status == 200 and got["file"] == {"id": "f9", "name": "c.txt", "mimetype": "text/plain; charset=utf-8",
                                               "size": 5}
     assert served.home.calls == [("prepare", 2)]
     for bad in ({"act": "send", "batch": 1}, {"act": "prepare", "batch": "1"}, {"act": "prepare", "batch": 99},
@@ -185,15 +186,15 @@ def test_the_endpoint_answers_with_the_file_for_the_share(served):
     assert served.home.calls == [("prepare", 2)]
 
 
-def test_a_commute_file_opens_only_where_a_choice_on_home_may_be_made(served):
+def test_a_commute_text_opens_only_where_a_choice_on_home_may_be_made(served):
     """Every reader of /api/files is signed in as the owner (his tailnet
     login or the pair cookie); the relay client adds that cookie for every
     approved device, and a device paired on the relay's origin or the
-    hosted copy runs code the bot does not serve. A commute file goes to
+    hosted copy runs code the bot does not serve. A commute text goes to
     none of those below "all"; any other file is as before."""
     store = served.store
-    commute = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-answers-2026-12-01.claude.md",
-                             b"# Commute", "text/markdown")
+    commute = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-answers-2026-12-01.txt",
+                             b"TACITUS COMMUTE", "text/plain; charset=utf-8")
     plain = store.add_file(None, "D", "notes.md", b"# Notes", "text/markdown")
     deny = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "deny"}
     allow = {"X-Tacitus-Relay": "0123456789abcdef", "X-Tacitus-Relay-Cards": "allow"}
@@ -201,7 +202,7 @@ def test_a_commute_file_opens_only_where_a_choice_on_home_may_be_made(served):
     assert owner(served, "GET", url)[0] == 200
     assert owner(served, "GET", url, headers=allow)[0] == 200
     status, _h, raw = owner(served, "GET", url, headers=deny)
-    assert status == 403 and b"Commute" not in raw
+    assert status == 403 and b"COMMUTE" not in raw
     assert owner(served, "GET", f"/api/files/{plain['id']}", headers=deny)[0] == 200
     assert call(served, "GET", url)[0] == 401                         # not signed in as the owner
 
@@ -269,8 +270,8 @@ def test_a_device_that_may_not_open_the_file_gets_no_card(served):
 
 def test_the_web_store_takes_a_file_out_with_its_bytes(served):
     store = served.store
-    row = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-plan-2026-12-01.claude.md",
-                         b"# Commute", "text/markdown")
+    row = store.add_file("owner-commute-Zq8vYtqk3e0_x7Rr1pPf2a9b", "D", "commute-plan-2026-12-01.txt",
+                         b"TACITUS COMMUTE", "text/plain; charset=utf-8")
     disk = Path(row["path"])
     assert disk.exists() and store.remove_file(row["id"]) is True
     assert store.file(row["id"]) is None and not disk.exists()

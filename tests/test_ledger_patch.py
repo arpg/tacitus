@@ -315,6 +315,12 @@ def test_set_last_action_and_note_reply(led):
     assert rec == {"inbound": SINCE, "at": NOW, "outcome": "drafted", "draft_id": "d-1"}
     assert snap("response-s2") == expect(before, last_action="2026-11-20: the invite is staged",
                                          updated_at=NOW, metadata={"reply_queue": rec})
+    # a decision keeps the rail its gate held it for, by its typed name only
+    held = ledger.note_reply("response-s2", "decision", note="Reply needs you", inbound=SINCE, at=NOW, rail="money")
+    assert held["rail"] == "money"
+    assert "rail" not in ledger.note_reply("response-s2", "decision", inbound=SINCE, at=NOW, rail="a guess")
+    assert "rail" not in ledger.note_reply("response-s2", "drafted", draft_id="d-2", inbound=SINCE, at=NOW,
+                                           rail="money")
 
 
 def test_hold_and_unhold(led, monkeypatch, capsys):

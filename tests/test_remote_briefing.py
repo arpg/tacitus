@@ -178,6 +178,12 @@ def test_the_rails(tmp_path, monkeypatch):
     ext = dict(base, **{"from": "someone@uni.example"})
     assert "outside" in rb.rail(ext, "Thanks!", wrote_before=lambda a: False)
     assert rb.rail(ext, "Thanks!", wrote_before=lambda a: True) == ""
+    # the same rails by their typed names, as a decision keeps them (ledger.REPLY_RAILS)
+    assert rb.rail_kind(dict(base, summary="The invoice for $400"), "Paid.") == "money"
+    assert rb.rail_kind(dict(base, cc_only=True), "ok") == "copied"
+    assert rb.rail_kind(ext, "Thanks!", wrote_before=lambda a: False) == "outside"
+    held = rb.gate(dict(base, summary="The contract for the lab space"), "Yes, we sign.")
+    assert held["rule"] == "rail" and held["rail"] == "money"
 
 
 def test_a_question_only_he_can_answer_gets_thanks_and_a_follow_up(priv):
@@ -940,13 +946,15 @@ def _models(plan, replies):
 
 
 def _marks():
-    def mark(ledger_id, inbound, outcome, *, now, draft_id="", note="", choices=()):
+    def mark(ledger_id, inbound, outcome, *, now, draft_id="", note="", choices=(), rail=""):
         mark.seen.append((ledger_id, outcome, draft_id or note))
         mark.inbound[ledger_id] = inbound
         if choices:
             mark.choices[ledger_id] = list(choices)
+        if rail:
+            mark.rails[ledger_id] = rail
         return True
-    mark.seen, mark.inbound, mark.choices = [], {}, {}
+    mark.seen, mark.inbound, mark.choices, mark.rails = [], {}, {}, {}
     return mark
 
 
@@ -1006,6 +1014,7 @@ def test_the_plans_own_work_is_recorded_on_its_queue_row_and_not_done_twice(moun
     assert _queue_text(text) == (":inbox_tray: *Replies owed*: 3, the oldest for 4 days. "
                                  "1 has a draft ready for Send.")
     assert rec["backlog"]["asked"] == 0 and rec["decisions_from_rails"] == 1
+    assert mark.rails == {"row-dean": "dean"}                              # the rail kept as a typed field
 
 
 def test_the_afternoon_update_carries_the_queues_drafts(mountain, priv):

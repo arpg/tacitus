@@ -44,7 +44,8 @@ The parts (Part), each with its source, the time its source last changed
   mail_text   the item's threads as text, oldest first, quotes stripped,
               with the attachments the work needs as text (mail_part):
               built only where its view is full, from a read the caller
-              hands in (the commute file with handoff_reads `full`)
+              hands in (a commute document's reading, for the local
+              reader)
 
 The other parts the design names (history, work, outcomes, rules,
 conversation, digest) are not built yet: a Context lists them under
@@ -105,7 +106,7 @@ asks the mediator through turn_reads.py). Rows and entries a lane on its
 own is handed in bulk read through rows_for_lane (the open-claims audit,
 the scheduling backstop) and briefing_view (the preprocessor's file in the
 resident's space, briefing_copy.py); block's Context says what it sent
-(sent_parts, the work record's item descriptor). The commute file
+(sent_parts, the work record's item descriptor). The commute text
 (purpose `commute`, commute.py) is a lane on its own: the keep level's
 view, unless the owner-side `handoff_reads` is `full` (purpose_full), his
 choice for his own install, which reads every part at full.
@@ -224,7 +225,7 @@ PURPOSES = {
     "backstop": {"reader": "hosted", "turn": False}, "case": {"reader": "local", "turn": False},
     "thread_state": {"reader": "hosted", "turn": False}, "intake": {"reader": "local", "turn": False},
     "screen_item": {"reader": "screen", "turn": False}, "screen_line": {"reader": "screen", "turn": False},
-    # The commute file (commute.py): built by code for the Claude app, a
+    # The commute text (commute.py): built by code for the Claude app, a
     # lane on its own; the owner-side `handoff_reads` at `full` (his choice
     # for his own install) reads every part at full (purpose_full).
     "commute": {"reader": "hosted", "turn": False, "full_by": "handoff_reads"},
@@ -1080,7 +1081,7 @@ def read_level(level: str, *, started: bool, chat_reads: str) -> str:
 def purpose_full(purpose: str) -> bool:
     """Whether the owner-side setting the purpose names (PURPOSES
     `full_by`) is `full`: read from the owner-private remote-llm.json in an
-    owner process only, never from a caller. Only the commute file names
+    owner process only, never from a caller. Only the commute text names
     one (`handoff_reads`); off when the file says anything else or the
     config does not carry the setting."""
     name = PURPOSES.get(purpose, {}).get("full_by")
@@ -1687,10 +1688,11 @@ def _level(rows: list[dict], key: str, records) -> str:
 # message's own words (the reader strips the quoted history), with the
 # attachments its work needs as text (doc_text, never an image), within
 # per-message, per-attachment and per-item bounds the caller passes. It is
-# built only where its view is full (view: a turn the owner started at
-# full, the draft brief, or a purpose whose owner-side setting reads at
-# full: the commute file with handoff_reads `full`), so no mail is read
-# for a reader that would not get it.
+# built only where its view is full (view: the local reader on this
+# machine, a turn the owner started at full, the draft brief, or a purpose
+# whose owner-side setting reads at full), so no mail is read for a reader
+# that would not get it. The commute reads it for its local model only,
+# to make a document's reading (commute.make_reading).
 
 MAIL_LIMITS = {"message": 3000, "attachment": 3000, "total": 40000}
 _MAIL_STUB = None

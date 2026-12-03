@@ -623,6 +623,8 @@ SETTINGS: dict[str, Spec] = {
                                              "rough minutes the open questions of one letter take"),
     "commute.minutes.answers": Spec("minutes", "commute", "MINUTES", "answers",
                                     "rough minutes one answer someone waits for takes"),
+    "commute.minutes.talk_through": Spec("minutes", "commute", "MINUTES", "talk_through",
+                                         "rough minutes talking one document through takes"),
     "commute.minutes.reply_lines": Spec("minutes", "commute", "MINUTES", "reply_lines",
                                         "rough minutes the line one reply needs takes"),
     "commute.minutes.plan": Spec("minutes", "commute", "MINUTES", "plan", "rough minutes a plan for one thing takes"),
@@ -643,19 +645,14 @@ SETTINGS: dict[str, Spec] = {
     "commute.rest_after": Spec("count", "commute", "REST", "after",
                                "how often a thing is offered and passed over before it rests"),
     "commute.rest_days": Spec("days", "commute", "REST", "days", "days a thing passed over that often rests"),
-    "commute.mail_chars": Spec("chars", "commute", "FILE_LIMITS", "mail",
-                               "the most characters of mail and files one commute file holds, when it "
-                               "holds everything"),
-    "commute.message_chars": Spec("chars", "commute", "FILE_LIMITS", "message",
-                                  "the most characters of one message in a commute file"),
-    "commute.attachment_chars": Spec("chars", "commute", "FILE_LIMITS", "attachment",
-                                     "the most characters of one attached file or material in a commute file"),
     "commute.weight.letter_points": Spec("weight", "commute", "WEIGHTS", "letter_points",
                                          "how much your record favours points for letters"),
     "commute.weight.letter_questions": Spec("weight", "commute", "WEIGHTS", "letter_questions",
                                             "how much your record favours a letter's open questions"),
     "commute.weight.answers": Spec("weight", "commute", "WEIGHTS", "answers",
                                    "how much your record favours answers people wait for"),
+    "commute.weight.talk_through": Spec("weight", "commute", "WEIGHTS", "talk_through",
+                                        "how much your record favours talking a document through"),
     "commute.weight.reply_lines": Spec("weight", "commute", "WEIGHTS", "reply_lines",
                                        "how much your record favours the lines replies need"),
     "commute.weight.plan": Spec("weight", "commute", "WEIGHTS", "plan", "how much your record favours a plan"),
@@ -663,9 +660,9 @@ SETTINGS: dict[str, Spec] = {
                                    "how much your record favours things you keep moving"),
     "commute.ready_before": Spec("minutes_ahead", "commute", "READY", "before",
                                  "minutes before the commute's work shows that Home picks it and gets its "
-                                 "files ready for Claude"),
+                                 "text ready for Claude"),
     "commute.check_minutes": Spec("minutes", "commute", "READY", "check",
-                                  "how often Home checks a ready commute file against its work, and makes it "
+                                  "how often Home checks a ready commute text against its work, and makes it "
                                   "again when the work changed"),
     # Holds on the times an offer promised (offer_holds.py).
     "offer_holds.days": Spec("days", "offer_holds", "HOLD_DAYS", "",

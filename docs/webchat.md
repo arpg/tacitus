@@ -277,7 +277,7 @@ subset and escapes everything else; it never injects HTML from text.
 | PATCH | `/api/messages/{ch}/{id}` | `{"text"}` → the message JSON with the new text, the old one kept in `edits`, `updated_at` raised and an `update` event; the owner's own text message only (403 for the bot's, 400 for a card or a file), in its first 15 minutes (409 after, with a plain error), 409 for a removed one |
 | DELETE | `/api/messages/{ch}/{id}` | → the message JSON, `deleted` true, text "" (`edits` and `owner_reactions` dropped), with an `update` event; the same rules as PATCH; a removed message answers as it is |
 | POST | `/api/channels/{ch}/files` | multipart `file` (one part, or up to 10 parts in order), optional `text`, `thread_key`, `nonce` → the stored `file` message of the first file, which carries the text; each other file is a `file` message of its own after it in the same thread (the stream brings them); dispatches one `InboundMessage` with `files=[FileRef, ...]`, every file in order. A `nonce` the browser sent before answers the same row and dispatches nothing, as for a message; 400 for more than 10 files |
-| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute file) only to a request that may act on a card, 403 to a device below "all" |
+| GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute's text for Copy for Claude, The commute) only to a request that may act on a card, 403 to a device below "all" |
 | POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `: ping` comment every 20 s |
 | POST | `/api/pair` | `{"token"}` → sets the cookie |
@@ -297,7 +297,7 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
 | GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "briefing"}`; 404 for a page the host did not register |
 | POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
-| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "wait", "not_today", "started"} \| null}` (the commute card, The commute: null where it does not show, and for a device that may not open its file); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
+| GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
 | GET | `/api/status/{id}` | `{"id", "detail", "log": [...], "log_from"}`: one condition's technical detail and the log lines of its part, bounded and masked (Status light); 404 for an id the light does not show; 403 "Details show only in Tacitus on your own network." for a relayed request |
@@ -1832,90 +1832,124 @@ its request has not changed.
 The owner has about fifteen minutes on his way in each workday morning in
 which he can talk and not type. The commute uses that time for work: Home
 offers a few pieces of work that a spoken conversation can finish, he
-sends one to the Claude app with the existing Send to Claude, talks it
+copies one as text into the Claude app (Copy for Claude), talks it
 through there by voice, and pastes Claude's work order back into
 Tacitus, which then does the work. Nothing is sent, approved, uploaded or
 submitted from a work order: those stay his taps.
 
+The conversation is with a coworker who has read the items: for each one
+Claude says what is open, gives its own read where the facts support
+one, and asks what he decides and why. It records his decisions and his
+reasons, never wording: Claude never writes or reads out a draft, never
+reads mail back to him and never asks him to approve one. The writer
+words the drafts afterwards, from his decisions.
+
 What gets offered (`preprocessor/commute.py`, code only, no model): his
 points for letters he said yes to and that have no draft yet, the open
 questions on a letter, answers people wait for (a new request's yes or
-no, a case's question, a reply with offered answers), the line a reply
-needs when Tacitus cannot write it alone, a plan for something dated in
-the next month or for a project with no next action, and things he keeps
-moving or leaving on Home. Each choice is one kind of work, about fifteen
-minutes of it, at most one plan per project, three choices a morning. An
+no, a case's question, a reply with offered answers), a document to talk
+through (a review asked of him, with the document on this machine), the
+line a reply needs when Tacitus cannot write it alone, a plan for
+something dated in the next month or for a project with no next action,
+and things he keeps moving or leaving on Home. Each choice is one kind of
+work, about fifteen minutes of it (a document is one choice on its own,
+about ten), at most one plan per project, three choices a morning. An
 item passed over three times rests for two weeks. What it learns from
 what he picks and finishes changes how often each kind comes first; a
 weight he sets himself is never moved.
+
+Left out, from typed fields only: a reply its gate held for money, a
+contract or a legal matter (the reply record's `rail`, `money`); for the
+reply kinds, a thread where nothing can be answered yet (the local
+model's record of the newest message says it asks nothing of him, he
+waits on them, or it needs no reply and nothing else); a review with no
+document on this machine. The `rail` is kept on a decision the briefing
+records from now on; a decision recorded earlier carries none until new
+mail comes on its thread.
 
 When and how much are his settings (`preferences.py settings`, the
 `commute.*` keys): the days (Monday to Friday), the morning window (from
 05:00, until 11:00, never after noon), the minutes of a commute and of
 each kind, how many choices, the planning window and the rest rule, how
-many minutes before the window the pick and its files run
-(`commute.ready_before`, none by default) and how often a ready file is
+many minutes before the window the pick and its texts are made
+(`commute.ready_before`, none by default) and how often a ready text is
 checked against its work (`commute.check_minutes`, 2).
 
 The switch is the web block's `home.commute` (in chat.json, set by hand
 and read again at each Home tick, so a change needs no restart; Settings
 keeps it and never shows it): `off` (the default) runs nothing but, once
-a day, the sweep of files below; `shadow` picks once a morning, after the
+a day, the sweep of texts below; `shadow` picks once a morning, after the
 morning briefing arrived, and writes only hashed keys, kinds and scores to
 `<private dir>/commute/shadow.jsonl`, for the owner to judge with
 `commute.py show` before he turns it on; `on` also keeps the day's
-choices, makes their files ahead and shows the card.
+choices, makes their texts ahead and shows the card.
 
-The file. Code builds each choice's file (`commute.prepare`), within
-12,000 characters, and puts it in the web store, the store the Send to
-Claude share reads, named `commute-<kind>-<day>.claude.md`, so the app
-offers the share on it unchanged. Its first line says
-what it holds. With the owner-side `handoff_reads` at `full` (his choice
-for his own install; remote-llm.json) it holds every item at full, kept
-mail too: each item's thread as text, oldest first, each message's own
-words with the quoted history cut, the documents attached to it and a
-letter's CV and statement as text (doc_text), within the settings
-`commute.mail_chars` (the whole file's mail and files, 40,000),
-`commute.message_chars` (one message, 3,000) and
-`commute.attachment_chars` (one file, 3,000); past them it halves each
-message and file, then drops the files, then the older messages.
-Otherwise each item at its keep level, a kept one named in fixed words
-and left out, and no mail is read. The file's id in the web store is
-random and starts with `owner-`: only a request that may act on a card
-gets it (`GET /api/files/{id}` answers 403 to a device paired on the
-relay's origin or the hosted copy below "all", whose code the bot does
-not serve). The
-file tells Claude how to run a spoken conversation on a commute (short
-turns, one question at a time, nothing that needs the screen, a spoken
-summary near the end) and the exact work order to end with, with the
-commute's id and a code only Tacitus's record holds.
+The text. Code builds each choice's text (`commute.prepare`), plain text
+within 4,000 characters, for a paste and a voice talk: about 650 words,
+room for five short items or one document beside the rules and the work
+order's shape. In order: the rules for Claude; the work order's shape,
+before the items, so a paste cut short still has it; then the items. Per
+item: what it is and from whom with its date, the ask as the owner's own
+model read it, the choices when the ask has them, and what Tacitus does
+not know; a letter's places, notes and form questions; a project's next
+action. Never a mail's text, a link, an attached file's text or a
+draft's words. Each item is read at its keep level (item_context's
+`commute` purpose, the view of a lane on its own), or at full with the
+owner-side `handoff_reads` at `full` (his choice for his own install;
+remote-llm.json); a kept item is named in fixed words. Past the budget it
+sheds the optional lines, then the last items (they move to another day).
 
-Made ahead. Reading a thread and its files at full takes seconds, and on
-an iPhone a share must start inside the tap, so the files are made before
-he looks (`commute.ready`, in the bot, from Home's tick, on a thread of
-its own): right after the morning's pick, each choice's file. Until he
-sends one or says Not today, the tick checks the files against their work
-every `commute.check_minutes`. The check first reads, by key in one
-read-only pass, a stamp of each file's rows (status, last change and the
-metadata where the newest mail on the thread, his holds and his answers
-live), cases (state, decision, newest event, places and answered
-questions) and projects (next action, newest decision): a few
-milliseconds on a ledger of thousands of rows. Only a file whose stamp
-moved reads the whole picture, where each item carries a version (its
-state and step, its words and dates, its case and letter, and per row its
-status, its last change and the newest mail on its thread), and a file
-whose items changed (one closed, held or answered, new mail on a thread) is
-taken off the card and out of the web store at once and made again; an
-item that is no longer its choice's work (done, answered, now a tap, its
-kind changed) leaves the choice, which keeps its other items, their
-labels and a line that counts them; a choice left with nothing leaves the
-card, and the others keep their numbers. If his tap finds no file ready,
-the server call makes it then (`POST /api/home/commute` with `{"act":
-"prepare", "batch": n}`; a file made meanwhile for the same work is the
-one he gets), and the answer carries the file's id, name, type and size.
-The files he never sent leave the web store once the window closes (any
-earlier day's at the next tick), since they may hold mail at full; the
-one he sent stays.
+A document to talk through carries its reading instead: what it is and
+claims, its main parts, and its open points, the author's own doubts and
+asks first, then the gaps a careful reader finds, each with what the
+document offers on it. The owner's local model (remote-llm.json) makes
+it on this machine before the text is built, from the thread's own
+messages and its documents read whole (the owner's own read of the
+thread, its files through doc_text); a reading is kept for the item as
+it is now and made again when its thread changes. Only an item at full
+(or with `handoff_reads` at `full`) gets one: below full its files stay
+on the machine, and the text says it cannot be talked through by voice.
+With no local model, or a reading that failed (tried again after half an
+hour), the item keeps the short form and says the document was not read.
+
+The text goes into the web store under a random id that starts with
+`owner-`: only a request that may act on a card gets it (`GET
+/api/files/{id}` answers 403 to a device paired on the relay's origin or
+the hosted copy below "all", whose code the bot does not serve). Its
+rules tell Claude how to run a spoken conversation on a commute (short
+turns, one question at a time, nothing that needs the screen, the open
+question and a read of its own first, the decision said back in a
+sentence) and the exact work order to end with, written from what was
+said even when only some items were reached, with the commute's id and a
+code only Tacitus's record holds.
+
+Made ahead. A document's reading takes the local model a minute or more,
+and on an iPhone a copy must start inside the tap, so the texts are made
+before he looks (`commute.ready`, in the bot, from Home's tick, on a
+thread of its own): right after the morning's pick, each choice's
+readings and then its text. Until he copies one or says Not today, the
+tick checks the texts against their work every `commute.check_minutes`.
+The check first reads, by key in one read-only pass, a stamp of each
+text's rows (status, last change and the metadata where the newest mail
+on the thread, his holds and his answers live), cases (state, decision,
+newest event, places and answered questions) and projects (next action,
+newest decision): a few milliseconds on a ledger of thousands of rows.
+Only a text whose stamp moved, or whose document still waits for its
+reading, reads the whole picture, where each item carries a version (its
+state and step, its words and dates, its documents, its case and letter,
+and per row its status, its last change and the newest mail on its
+thread, and a document's reading once made), and a text whose items
+changed is taken off the card and out of the web store at once and made
+again; an item that is no longer its choice's work (done, answered, now
+a tap, its kind changed) leaves the choice, which keeps its other items,
+their labels and a line that counts them; a choice left with nothing
+leaves the card, and the others keep their numbers. If his tap finds no
+text ready, the server call makes it then from what is there, never
+waiting on a model (`POST /api/home/commute` with `{"act": "prepare",
+"batch": n}`; a text made meanwhile for the same work is the one he
+gets), and the answer carries its id, name, type and size. Every text
+leaves the web store once its window closes (any earlier day's at the
+next tick), the copied one too.
 
 The card. Home's payload carries it as `commute`, ready to draw
 (`commute.card`; `GET /api/home/commute` answers the same), placed under
@@ -1923,38 +1957,56 @@ the greeting, the sky and the next gap and above Left for you. It shows on
 his days inside the window, on a normal day (never on a trip or a
 vacation), not once his work day has ended, and not after Not today; the
 hours before his work day begins are when it is meant for. A device that
-may not open its file gets none. Each choice is one line with a control:
-"Send to Claude" hands the file, its bytes fetched when the card drew, to
-the share sheet within the tap; with no file ready the tap shows "Getting
-it ready. This takes a few seconds." and ends in a second tap on "Ready:
-open in Claude", never a share iOS would refuse after the wait. A share
-that went through records the start (`{"act": "start"}`). Taking the file,
-the phone leaves for the Claude app and may drop the page before the share
-answers, so a page that goes while the share is open sends the start at
-once (a request kept alive past the page); a share cancelled with the
-page still in view sends nothing, and a start that comes twice changes
-nothing the second time. `{"act":
-"not_today"}` hides the card for the day. Once he sent one the card says
-"On your commute: <the line>" and "When you arrive, copy Claude's work
-order and paste it into Ask Tacitus.", then "Tacitus has your work order.
-It is working on it." and "Tacitus did the work from your commute." as
-the order comes back and is done; it leaves with the window. Both acts
-follow the rule of a choice on Home: never from a device paired on the
-relay's origin below "all".
+may not open its text gets none. Each choice is one line with "Copy for
+Claude": the app fetches the text when the card draws and writes it to
+the clipboard inside the tap; with no text ready the tap shows "Getting
+it ready. This takes a few seconds." and the copy, begun inside the same
+tap, waits on the text being made (a clipboard item that holds a
+promise). Once the copy went through the app says "Copied. Open Claude,
+paste it, then start voice." and records the start (`{"act": "start"}`,
+sent so it ends though the page goes); a start that comes twice changes
+nothing the second time. Where the phone refuses the copy, a sheet shows
+the text selected, with Copy (a tap of its own) and Close, and the words
+"Your phone did not let Tacitus copy it. Tap Copy, or hold on the text
+and copy it." `{"act": "not_today"}` hides the card for the day. Once he
+copied one the card says "On your commute: <the line>", "Open Claude,
+paste it, then start voice." and "When you arrive, copy Claude's work
+order and paste it into Ask Tacitus.", with Copy again, then "Tacitus has
+your work order. It is working on it." and "Tacitus did the work from
+your commute." as the order comes back and is done; it leaves with the
+window. Both acts follow the rule of a choice on Home: never from a
+device paired on the relay's origin below "all". The text is offered as
+a copy only, not as a share of text to another app: one plain action, and
+the paste shows him what Claude got.
 
 The way back. He pastes the work order into any conversation. Code reads
 it (`preprocessor/commute_order.py`), strictly: the id and code must
 match a commute Tacitus prepared in the last week and did not carry out
 already; anything it cannot place, an unknown item, or a word like send
-or approve is listed back to him and not done. Then:
+or approve is listed back to him and not done. The text itself pasted
+back (the clipboard still holds it when he forgot to copy Claude's
+order) is known by its first words, or by its shape left unfilled, and
+refused with a plain line; the commute waits for the real order. Per
+item it reads his
+DECISION and WHY, the DO word, and the lists a kind needs: ANSWERS,
+TO-DOS, FOR THE LETTER (a letter's content is his own stories: his
+points and stories, as facts), POINTS (a document's open point, his
+decision and his reason) and FEEDBACK (his decisions for the author, as
+points); OPEN for what is still open. The decision is what the draft
+says (the writer's SAY); the reason guides it and is not stated in it
+unless the decision says so (KNOW). An order may hold only some items:
+those it holds are done, and the summary names the rest, which stay on
+his list. An order in the earlier shape still reads: its letter points
+go to the letter, its AVOID with the item, and wording for a reply is
+listed back unused. Then:
 
 | The order says | What Tacitus does | When |
 |---|---|---|
-| draft (a letter) | his yes if still needed, the form answers, his points as the letter's notes, the writer, the check and the PDF | at once, one turn in the letter's conversation |
-| draft or answer (a reply) | the reply's draft with its Send card | at once, in the item's conversation |
+| draft (a letter) | his yes if still needed, the form answers, his points and stories as the letter's notes with his reason as what guides it, the writer, the check and the PDF | at once, one turn in the letter's conversation |
+| draft or answer (a reply, a document) | the reply's draft from his decision and feedback, with its Send card | at once, in the item's conversation |
 | yes, answer (a case) | his yes and the answers recorded | at once |
 | pass to someone | a draft that passes it on, with its Send card | at once |
-| to-dos, next action, a decision | added to his list, set on the project, noted on the project | at once, by code |
+| to-dos, next action, a decision | added to his list, set on the project, noted on the project with his reason | at once, by code |
 | wait until a date | waiting on them until then | at once, by code |
 | done, no reply | a "looks done" on Home for his tap | waits for his tap |
 | decline | the letter's or case's No on Home | waits for his tap |
@@ -1962,17 +2014,18 @@ or approve is listed back to him and not done. Then:
 One message reports it all in the conversation where he pasted it, once
 the item turns end: "From your commute: 2 letters drafted, 1 answer ready
 to send, 3 to-dos added and 1 waits for your OK.", the lines that wait,
-anything not done, and "Nothing was sent."
+anything not done, the items not in the work order, and "Nothing was
+sent."
 
 From the command line, as the owner: `commute.py show` prints today's
 choices with their titles, `commute.py brief --batch N --out <file>`
-writes choice N's file, `commute.py run-order --file <order>` prints what
-each line of an order would do (`--apply` carries it out; its item turns
-start at the bot's next Home tick while the commute is on), `commute.py mark --key <item key>`
-puts an item on the next commute (the mark goes once its item went out in
-a file he sent, or at a morning's pick once the item closed or is no
-longer commute work), and `commute.py report` counts the
-shadow.
+writes choice N's text (a document's reading made first), `commute.py
+run-order --file <order>` prints what each line of an order would do
+(`--apply` carries it out; its item turns start at the bot's next Home
+tick while the commute is on), `commute.py mark --key <item key>` puts an
+item on the next commute (the mark goes once its item went out in a text
+he copied, or at a morning's pick once the item closed or is no longer
+commute work), and `commute.py report` counts the shadow.
 
 ## Unread
 
