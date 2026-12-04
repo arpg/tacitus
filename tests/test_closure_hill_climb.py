@@ -184,7 +184,9 @@ def test_a_signal_the_owner_keeps_confirming_is_promoted_at_the_bar(ea):
     _confirms(conn, "llm:reconcile-lapsed", 14)
     now = T0 + timedelta(days=5)
     ds = cp.decisions(conn, now=now)
-    assert cp.judge(ds, None, _iso(now))["state"] == ""          # 14 is below the floor
+    # 14 is below the promotion floor and over the quiet one
+    assert cp.judge(ds, None, _iso(now))["state"] == cp.QUIET
+    assert cp.judge(ds[:9], None, _iso(now))["state"] == ""
     _confirms(conn, "llm:reconcile-lapsed", 15)
     ds = cp.decisions(conn, now=now)
     rec = cp.judge([d for d in ds if d.entry.endswith(tuple(f"-{i}" for i in range(15)))],
@@ -197,7 +199,7 @@ def test_one_still_open_in_the_last_ten_holds_the_promotion(ea):
     conn = _db(ea)
     _confirms(conn, "llm:reconcile", 30, reject_at=(25,))        # 29 of 30 right
     ds = cp.decisions(conn, now=T0 + timedelta(days=5))
-    assert cp.judge(ds, None, "2026-09-10T00:00:00Z")["state"] == ""
+    assert cp.judge(ds, None, "2026-09-10T00:00:00Z")["state"] == cp.QUIET
     # the same record with the "Still open" ten decisions back promotes
     conn.execute("DELETE FROM ledger_events")
     _confirms(conn, "llm:reconcile", 30, reject_at=(19,))

@@ -516,6 +516,8 @@ class Type(NamedTuple):
     calendar_match   the calendar-match signal may close it
     waiting          someone else owes it; off the user's list (a guard)
     on_user          counted as work on the user (project dashboard)
+    high_stakes      a wrong close costs more than a card: a quiet signal
+                     still asks (closure.high_stakes)
     """
     meaning: str
     closes_on_reply: bool = False
@@ -524,6 +526,7 @@ class Type(NamedTuple):
     calendar_match: bool = False
     waiting: bool = False
     on_user: bool = False
+    high_stakes: bool = False
 
 
 TYPES = {
@@ -536,10 +539,11 @@ TYPES = {
     "task": Type("work the user owes: a document, form, purchase, introduction, decision",
                  deliverable=True, on_user=True),
     "deadline": Type("a dated submission, registration or report",
-                     deliverable=True, on_user=True),
+                     deliverable=True, on_user=True, high_stakes=True),
     "waiting": Type("someone else owes the user a deliverable", waiting=True),
-    "reimbursement": Type("receipts and reimbursement paperwork", deliverable=True),
-    "dispute": Type("a billing or refund dispute"),
+    "reimbursement": Type("receipts and reimbursement paperwork", deliverable=True,
+                          high_stakes=True),
+    "dispute": Type("a billing or refund dispute", high_stakes=True),
     "draft_pending": Type("a staged draft waiting for the user to send it",
                           closes_on_reply=True, deliverable=True),
     # Every trait off: a rule keyed on a type set never reaches an item.
@@ -726,6 +730,7 @@ REPLY_TYPES = types_with("closes_on_reply")
 REPLY_SHAPED_TYPES = types_with("reply_shaped")
 DELIVERABLE_TYPES = types_with("deliverable")
 CALENDAR_MATCH_TYPES = types_with("calendar_match")
+HIGH_STAKES_TYPES = types_with("high_stakes")
 WAITING_TYPES = types_with("waiting")
 ON_USER_TYPES = types_with("on_user")
 
@@ -4812,6 +4817,12 @@ def sched_held(rows: list[dict]) -> set[str]:
     return out
 
 
+def _move_fresh(entry: dict, brief: dict) -> bool:
+    move = entry.get("move")
+    return isinstance(move, dict) and bool(move.get("verdict")) \
+        and str(move.get("asof") or "") >= str(brief.get("latest") or "")
+
+
 def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
                   cap: int = REPLY_BACKLOG_CAP, min_days: int | None = None) -> list[dict]:
     """The open rows that have owed a reply for `min_days` or more (the
@@ -4878,6 +4889,11 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
             "last_action": str(o.get("last_action") or "")[:200],
             "has_draft": None if drafts is None else bool(conv) and conv in drafts,
             "queued": queued, "kept": kept,
+            # The local model's reading of whose move it is (whose_move.py),
+            # when the row has one of the thread as it stands.
+            **({"move": {k: str(o["move"].get(k) or "") for k in
+                         ("verdict", "owner_last_act", "since_then")}}
+               if _move_fresh(o, brief) else {}),
             # What the owner already decided on this thread (owner_decisions),
             # when a caller read it (with_owner_decisions): a reply that goes
             # against it is never drafted (draft_gate).

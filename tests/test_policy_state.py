@@ -222,8 +222,9 @@ def test_the_adoption_keeps_only_what_the_climb_could_have_written(tree, monkeyp
 
 def test_the_adoption_moves_only_toward_proposing(tree, monkeypatch):
     """The record read as the nightly run reads it: a reopened promoted
-    close takes the promotion back at adoption; a demoted signal stays
-    demoted, though its record would let it close at once again."""
+    close takes the promotion back at adoption (to quiet: 16 of 17 right);
+    a demoted signal stays demoted, though its record would let it close
+    at once again."""
     conn = _db(tree["ea"])
     _confirms(conn, SIG, 16, start=T0 - timedelta(days=6))
     since = _iso(T0 - timedelta(days=4))
@@ -241,7 +242,7 @@ def test_the_adoption_moves_only_toward_proposing(tree, monkeypatch):
                                                        "since": _iso(T0 - timedelta(days=30))}}})
     _as_owner(monkeypatch, cp)
     data = cp.adopt(now=T0)
-    assert data["signals"][SIG]["state"] == ""
+    assert data["signals"][SIG]["state"] == cp.QUIET
     assert "reopened" in data["signals"][SIG]["why"]
     assert data["signals"]["user_archived"]["state"] == cp.DEMOTED
 

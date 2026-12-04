@@ -12,6 +12,18 @@ one click. This module learns from those clicks which signals may move:
             the last PROMOTE_CLEAN. Its proposals close at once instead
             (closure tier `promoted`), do-and-tell: the bot archives the
             mail and posts one line in the DM with a Not done button.
+  quiet     a signal short of a promotion that is right about nine times
+            in ten: at least QUIET_MIN decisions, precision at or above
+            QUIET_PRECISION over the last WINDOW, at most one kept open in
+            the last QUIET_CLEAN. Its proposals close at once on rows
+            where a wrong close costs little (closure.high_stakes rows
+            still get a card), listed with Not done like a promoted
+            close. One reopen does not move it: it proposes again when
+            its closes and proposals since it began fall under
+            QUIET_FAIL_PRECISION or QUIET_FAIL_WRONG of the last
+            QUIET_FAIL_LAST were wrong. A signal in SEEDED, and the
+            `+renewed` key of one in SEEDED_RENEWED, starts quiet on its
+            backtest, before the owner has a record with it (recorded()).
   demoted   a signal that closes at once whose closes the owner reopened:
             precision under DEMOTE_PRECISION over the last WINDOW, or a
             reopen in the last DEMOTE_REOPEN. A promoted signal goes back
@@ -130,22 +142,43 @@ CACHE_S = 300
 CHANGES_KEEP = 50
 BACKTEST_DAYS = 30
 
+# The quiet bar: the owner takes about one wrong close in ten, listed with
+# Not done, for the cards it saves.
+QUIET_MIN = 10
+QUIET_PRECISION = 0.85
+QUIET_CLEAN = 10
+QUIET_FAIL_PRECISION = 0.80
+QUIET_FAIL_LAST = 5
+QUIET_FAIL_WRONG = 2
+
 PROMOTED = _closure.PROMOTED
 DEMOTED = _closure.DEMOTED
-STATES = (PROMOTED, DEMOTED)
+QUIET = _closure.QUIET
+AT_ONCE = _closure.AT_ONCE
+STATES = (PROMOTED, QUIET, DEMOTED)
+# Signals that start quiet: each was right on at least 85 in 100 of the
+# reopened rows of a backtest over the owner's own mail, so it asks
+# nothing until its record here says otherwise.
+SEEDED = _closure.RENEWAL_SIGNALS
+# Evidence that closes a row at once, which only proposes on a row a new
+# message reopened (closure.tier). Since the event log began the owner
+# confirmed 43 of 48 such proposals for his reply and his archive, so
+# their `+renewed` keys start quiet too.
+SEEDED_RENEWED = frozenset(_closure.REPLY_SIGNALS | _closure.ARCHIVE_SIGNALS
+                           | _closure.MAIL_DONE_SIGNALS)
 # The owner's own acts and the bookkeeping that loses no obligation: they
 # close, always, and the loop never reads them.
 NEVER = frozenset(_closure.USER_SIGNALS | _closure.LINKED_SIGNALS
                   | _closure.STRUCTURAL_SIGNALS | {"user_confirmed", "send_reply_row"})
 # Model signals an owner process makes. A resident lane's model (llm:chat,
 # llm:<cron lane>) proposes, always.
-LLM_LOOP = frozenset({"llm:reconcile", "llm:reconcile-lapsed", "llm:reconcile-duplicate",
+LLM_LOOP = frozenset({"llm:whose-move", "llm:reconcile", "llm:reconcile-lapsed", "llm:reconcile-duplicate",
                       "llm:reconcile-no-ask",
                       "llm:open-claims-audit", "llm:mail-tick"})
 _SIGNAL_RE = re.compile(r"[a-z][a-z0-9_:+.-]{0,60}")
 # The populations: rows where the signal proposes by closure.tier, and rows
 # where it closes.
-PROPOSING = ("proposal", PROMOTED)
+PROPOSING = ("proposal", PROMOTED, QUIET)
 CLOSING = ("decisive", DEMOTED)
 
 
@@ -167,12 +200,15 @@ def _parse(ts) -> datetime | None:
 
 # A signal's name on the rows that are not detector rows
 # (closure.policy_key): one record, and one state, per kind of row.
+RENEWED_SUFFIX = _closure.RENEWED_SUFFIX
 ORIGIN_SUFFIXES = tuple(f"+{o}" for o in (_ledger.ORIGIN_MAIL_WORK, _ledger.ORIGIN_WORK))
 
 
 def base_signal(key: str) -> str:
     """The signal a policy key names: the key less its kind of row."""
     s = str(key or "")
+    if s.endswith(RENEWED_SUFFIX):
+        s = s[:-len(RENEWED_SUFFIX)]
     for suffix in ORIGIN_SUFFIXES:
         if s.endswith(suffix):
             return s[:-len(suffix)]
@@ -231,6 +267,9 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
         return []
     proposals: dict[str, dict[str, tuple[str, str]]] = {}
     closes: dict[str, tuple[str, str, str]] = {}
+    # Rows a new message reopened that the owner has not judged since:
+    # their decisions belong to the `+renewed` keys (closure.is_renewed).
+    renewed: set[str] = set()
     out: list[Decision] = []
     for e in evs:
         eid, kind, raw, ts = e["entry_id"], e["kind"], str(e["signal"] or ""), str(e["ts"])
@@ -238,7 +277,7 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
             continue
         # Each decision is filed under the signal's key for this row's
         # kind; the owner's own signals keep their names (never in the loop).
-        sig = _closure.policy_key(raw, eid) if in_loop(raw) else raw
+        sig = _closure.policy_key(raw, eid, renewed=eid in renewed) if in_loop(raw) else raw
         if kind == "propose":
             if in_loop(sig):
                 track = DEMOTED if e["tier"] == DEMOTED else "proposal"
@@ -247,22 +286,29 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
             right = kind == "confirm"
             held = proposals.pop(eid, {})
             named = _evidence(e["evidence"]).get("signals") if not right else None
-            also = {_closure.policy_key(x, eid) for x in (named or [raw])
+            also = {_closure.policy_key(x, eid, renewed=eid in renewed) for x in (named or [raw])
                     if isinstance(x, str) and in_loop(x)}
+            if not right:
+                renewed.discard(eid)
             for s in set(held) | also:
                 if in_loop(s):
                     track, first = held.get(s, ("proposal", ts))
                     out.append(Decision(s, track, right, ts, ts, first, eid))
         elif kind == "close":
+            renewed.discard(eid)
             held = proposals.pop(eid, {})
             if sig in _closure.USER_SIGNALS:
                 # The owner closed the row in words while it looked done:
                 # the proposal was right.
                 for s, (track, first) in held.items():
                     out.append(Decision(s, track, True, ts, ts, first, eid))
-            elif in_loop(sig) and e["tier"] in (_closure.DECISIVE, PROMOTED):
-                closes[eid] = (sig, PROMOTED if e["tier"] == PROMOTED else "decisive", ts)
+            elif in_loop(sig) and e["tier"] in (_closure.DECISIVE, *AT_ONCE):
+                closes[eid] = (sig, e["tier"] if e["tier"] in AT_ONCE else "decisive", ts)
         elif kind in ("reopen", "renew"):
+            if _closure.is_renewal(kind, e["actor"]):
+                renewed.add(eid)
+            else:
+                renewed.discard(eid)
             pending = closes.pop(eid, None)
             if pending is None:
                 continue
@@ -306,24 +352,48 @@ def _fails(ds: list[Decision]) -> bool:
     return p < DEMOTE_PRECISION or any(not d.right for d in last[-DEMOTE_REOPEN:])
 
 
+def _earns_quiet(ds: list[Decision]) -> bool:
+    last = ds[-WINDOW:]
+    if len(last) < QUIET_MIN:
+        return False
+    p = sum(1 for d in last if d.right) / len(last)
+    return p >= QUIET_PRECISION and sum(1 for d in last[-QUIET_CLEAN:] if not d.right) <= 1
+
+
+def _fails_quiet(ds: list[Decision]) -> bool:
+    last = ds[-WINDOW:]
+    if sum(1 for d in last[-QUIET_FAIL_LAST:] if not d.right) >= QUIET_FAIL_WRONG:
+        return True
+    return (len(last) >= QUIET_FAIL_LAST
+            and sum(1 for d in last if d.right) / len(last) < QUIET_FAIL_PRECISION)
+
+
+def seeded(signal: str) -> bool:
+    """Whether this signal (or policy key) starts quiet."""
+    base = base_signal(signal)
+    if not in_loop(base):
+        return False
+    return base in SEEDED or (str(signal).endswith(RENEWED_SUFFIX) and base in SEEDED_RENEWED)
+
+
 def _say(n: dict, what: str) -> str:
     if not n.get("n"):
         return f"no {what} yet"
     return f"{n['right']} of {n['n']} {what} right"
 
 
-def judge(ds: list[Decision], prev: dict | None, now: str) -> dict:
+def judge(ds: list[Decision], prev: dict | None, now: str, *, seed: bool = False) -> dict:
     """The signal's next state from its decisions (oldest first) and its
     previous record ({"state", "since"}). Returns {"state", "since",
     "why", "numbers"}; the state is "" when the signal does what
-    closure.tier says."""
+    closure.tier says. `seed`: a signal with no record yet starts quiet."""
     prev = prev or {}
     state = prev.get("state") if prev.get("state") in STATES else ""
     since = str(prev.get("since") or "")
     pop = {k: [d for d in ds if d.track in k] for k in (PROPOSING, CLOSING)}
     after = [d for d in ds if d.at > since] if since else list(ds)
     numbers = {"proposing": _numbers(pop[PROPOSING]), "closing": _numbers(pop[CLOSING]),
-               "at_once": _numbers([d for d in after if d.track in ("decisive", PROMOTED)])}
+               "at_once": _numbers([d for d in after if d.track in ("decisive", *AT_ONCE)])}
     keep = {"state": state, "since": since, "numbers": numbers,
             "why": str(prev.get("why") or "")}
 
@@ -340,12 +410,27 @@ def judge(ds: list[Decision], prev: dict | None, now: str) -> dict:
     if state == PROMOTED:
         promoted_after = [d for d in after if d.track == PROMOTED]
         if _fails(promoted_after):
+            if _earns_quiet(pop[PROPOSING]):
+                return move(QUIET, _say(numbers["proposing"], "decisions")
+                            + "; a close was reopened, so it closes quietly and asks on "
+                              "high-stakes rows")
             return move("", _say(_numbers(promoted_after), "closes")
                         + "; a close was reopened, so it proposes again")
         return keep
     if any(d.track == "proposal" for d in pop[PROPOSING]) and _earns(pop[PROPOSING]):
         return move(PROMOTED, _say(numbers["proposing"], "proposals")
                     + f"; none kept open in the last {PROMOTE_CLEAN}")
+    if state == QUIET:
+        quiet_after = [d for d in after if d.track in PROPOSING]
+        if _fails_quiet(quiet_after):
+            return move("", _say(_numbers(quiet_after), "decisions")
+                        + "; too many were kept open, so it proposes again")
+        return keep
+    if _earns_quiet(pop[PROPOSING]):
+        return move(QUIET, _say(numbers["proposing"], "decisions")
+                    + f"; at most one kept open in the last {QUIET_CLEAN}")
+    if seed and not since and not _fails_quiet(pop[PROPOSING]):
+        return move(QUIET, "it starts quiet: its backtest was right at least 85 times in 100")
     return keep
 
 
@@ -362,7 +447,7 @@ def step(policy: dict, ds: list[Decision], now: str) -> tuple[dict, list[dict]]:
     changes: list[dict] = []
     for sig in sorted(set(by) | {s for s in old if in_loop(s)}):
         prev = old.get(sig) if isinstance(old.get(sig), dict) else {}
-        rec = judge(by.get(sig, []), prev, now)
+        rec = judge(by.get(sig, []), prev, now, seed=seeded(sig))
         if frozen and rec["state"] != (prev.get("state") or ""):
             rec = {**rec, "state": prev.get("state") or "", "since": prev.get("since") or "",
                    "why": prev.get("why") or ""}
@@ -479,7 +564,7 @@ def load(path: Path | None = None) -> dict:
 
 # How far toward proposing each state is: an adoption keeps a move the
 # record makes only in this direction.
-_RANK = {PROMOTED: 0, "": 1, DEMOTED: 2}
+_RANK = {PROMOTED: 0, QUIET: 1, "": 2, DEMOTED: 3}
 
 
 def _stamp(value, now: datetime) -> str:
@@ -528,6 +613,10 @@ def bounded(raw, ds: list[Decision], now: datetime) -> dict:
             pre = [d for d in sds if d.track in PROPOSING and since and d.known <= since]
             if not (any(d.track == "proposal" for d in pre) and _earns(pre)):
                 st, since, why = "", stamp, "the owner's record does not hold this promotion"
+        elif st == QUIET and not seeded(sig):
+            pre = [d for d in sds if d.track in PROPOSING and since and d.known <= since]
+            if not _earns_quiet(pre):
+                st, since, why = "", stamp, "the owner's record does not hold this quiet state"
         since = since or stamp
         judged = judge(sds, {"state": st, "since": since, "why": why}, stamp)
         out = judged if _RANK[judged["state"]] > _RANK[st] else \
@@ -547,7 +636,7 @@ def bounded(raw, ds: list[Decision], now: datetime) -> dict:
                          "why": _text(c.get("why")), "posted": True})
     return {"version": VERSION,
             "frozen": bool(data.get("frozen"))
-            and not any(r["state"] == PROMOTED for r in signals.values()),
+            and not any(r["state"] in AT_ONCE for r in signals.values()),
             "signals": signals, "changes": (told + changes)[-CHANGES_KEEP:],
             "updated_at": _stamp(data.get("updated_at"), now),
             "renewals_repaired": _stamp(data.get("renewals_repaired"), now),
@@ -642,9 +731,13 @@ def recorded(signal: str) -> str:
     got = _cached()
     if not got["on"]:
         return ""
-    rec = (got["data"].get("signals") or {}).get(signal) or {}
-    st = rec.get("state") if isinstance(rec, dict) else ""
-    if st == PROMOTED and not got["buttons"]:
+    rec = (got["data"].get("signals") or {}).get(signal)
+    if not isinstance(rec, dict):
+        # No record yet: a seeded signal starts quiet once the hill climb
+        # has a file (the nightly run records it with its first decision).
+        rec = {"state": QUIET} if got["data"] and seeded(signal) else {}
+    st = rec.get("state")
+    if st in AT_ONCE and not got["buttons"]:
         return ""
     return st if st in STATES else ""
 
@@ -654,7 +747,7 @@ def state(signal: str) -> str:
     promotion holds only in an owner process: any other reads the
     resident's copy, which the resident can write."""
     st = recorded(signal)
-    if st == PROMOTED and not _CACHE["owner"]:
+    if st in AT_ONCE and not _CACHE["owner"]:
         return ""
     return st
 
@@ -708,7 +801,9 @@ def _base(data: dict) -> dict:
 def thresholds() -> dict:
     return {"promote_min": PROMOTE_MIN, "promote_precision": PROMOTE_PRECISION,
             "promote_clean": PROMOTE_CLEAN, "demote_precision": DEMOTE_PRECISION,
-            "demote_reopen": DEMOTE_REOPEN, "window": WINDOW, "settle_days": SETTLE_DAYS}
+            "demote_reopen": DEMOTE_REOPEN, "window": WINDOW, "settle_days": SETTLE_DAYS,
+            "quiet_min": QUIET_MIN, "quiet_precision": QUIET_PRECISION,
+            "quiet_fail_precision": QUIET_FAIL_PRECISION}
 
 
 def demote_now(signal: str, how: str, *, entry_id: str = "") -> bool:
@@ -717,7 +812,7 @@ def demote_now(signal: str, how: str, *, entry_id: str = "") -> bool:
     back). The nightly run posts the change. False when nothing moved.
     With no policy file yet the hill climb has not started, and the nightly
     run reads the reopen from the events."""
-    if not in_loop(signal) or not enabled() or how not in (_closure.DECISIVE, PROMOTED):
+    if not in_loop(signal) or not enabled() or how not in (_closure.DECISIVE, *AT_ONCE):
         return False
     if not load():
         return False
@@ -730,6 +825,8 @@ def demote_now(signal: str, how: str, *, entry_id: str = "") -> bool:
             return data
         rec = dict(data["signals"].get(signal) or {})
         old = rec.get("state") or ""
+        if old == QUIET:
+            return data  # one reopen is in the rate the owner accepted; the nightly run counts
         new = "" if old == PROMOTED else (DEMOTED if old == "" and how == _closure.DECISIVE
                                           else old)
         if new == old:
@@ -755,19 +852,28 @@ def label(key: str) -> str:
     """A policy key in words: the signal, and the kind of row when it is
     not a detector row."""
     s = str(key or "")
-    for suffix, words in _ORIGIN_WORDS.items():
+    again = s.endswith(RENEWED_SUFFIX)
+    if again:
+        s = s[:-len(RENEWED_SUFFIX)]
+    kinds = [words for suffix, words in _ORIGIN_WORDS.items() if s.endswith(suffix)]
+    for suffix in _ORIGIN_WORDS:
         if s.endswith(suffix):
-            return f"{s[:-len(suffix)]} ({words})"
-    return s
+            s = s[:-len(suffix)]
+    if again:
+        kinds.append("after a new message reopened the row")
+    return f"{s} ({', '.join(kinds)})" if kinds else s
 
 
 def _health_line(ch: dict) -> str:
     sig, to = label(ch.get("signal")), ch.get("to") or ""
     if to == PROMOTED:
         head = f"Closure policy: {sig} now closes at once. You get a note with a Not done button."
+    elif to == QUIET:
+        head = (f"Closure policy: {sig} now closes without a card, but for high-stakes rows. "
+                "Each close is listed with Not done.")
     elif to == DEMOTED:
         head = f"Closure policy: {sig} now proposes. You confirm each one on a card."
-    elif ch.get("from") == PROMOTED:
+    elif ch.get("from") in AT_ONCE:
         head = f"Closure policy: {sig} proposes again. You confirm each one on a card."
     else:
         head = f"Closure policy: {sig} closes at once again."
@@ -892,7 +998,8 @@ def _nights(start: datetime, end: datetime) -> list[datetime]:
     return out
 
 
-def replay(ds: list[Decision], *, start: datetime, end: datetime) -> dict:
+def replay(ds: list[Decision], *, start: datetime, end: datetime,
+           stakes: frozenset | set = frozenset()) -> dict:
     """The decisions since `start` replayed with the loop on: a nightly
     step (08:45 UTC, the 01:45 run) over the decisions known by then, a
     reopen's move at once, and each decision taken in the state its signal
@@ -900,7 +1007,9 @@ def replay(ds: list[Decision], *, start: datetime, end: datetime) -> dict:
     proposal the owner would have confirmed), wrong closes made (a
     promoted proposal the owner kept open), clicks added (a demoted close
     that stood) and wrong closes avoided (a demoted close the owner
-    reopened)."""
+    reopened). A quiet signal closes at once too, but for the rows in
+    `stakes` (ids of high-stakes rows), and its wrong close moves nothing
+    at once."""
     s0 = _iso(start)
     history = [d for d in ds if d.acted < s0]
     window = sorted((d for d in ds if s0 <= d.acted <= _iso(end)), key=lambda d: d.acted)
@@ -935,13 +1044,19 @@ def replay(ds: list[Decision], *, start: datetime, end: datetime) -> dict:
         row = per[d.signal]
         row["decisions"] += 1
         nd = d
-        if d.track == "proposal" and st == PROMOTED:
-            nd = replace(d, track=PROMOTED)
+        # A quiet `+renewed` key closes only evidence that is decisive
+        # without the renewal, which a decision does not record: the
+        # renewals line counts those.
+        if d.track == "proposal" and (st == PROMOTED or (
+                st == QUIET and d.entry not in stakes
+                and not d.signal.endswith(RENEWED_SUFFIX))):
+            nd = replace(d, track=st)
             if d.right:
                 row["clicks_saved"] += 1
             else:
                 row["wrong_closes"] += 1
-                moves.append((d.at, d.signal, ""))
+                if st == PROMOTED:
+                    moves.append((d.at, d.signal, ""))
         elif d.track == "decisive" and st == DEMOTED:
             nd = replace(d, track=DEMOTED)
             if d.right:
@@ -1011,9 +1126,12 @@ def backtest(*, days: int = BACKTEST_DAYS, db_path: Path | None = None,
     try:
         ds = decisions(conn, since=_iso(start - timedelta(days=LOOKBACK_DAYS)), now=now)
         renew = renewal_backtest(conn, since=_iso(start))
+        conn.row_factory = sqlite3.Row
+        stakes = {r["id"] for r in conn.execute("SELECT * FROM ledger")
+                  if _closure.high_stakes(_ledger._row_to_dict(r), today=_iso(start)[:10])}
     finally:
         conn.close()
-    out = replay(ds, start=start, end=now)
+    out = replay(ds, start=start, end=now, stakes=stakes)
     out.update(days=days, thresholds=thresholds(), renewals=renew)
     return out
 
@@ -1041,7 +1159,8 @@ def render_backtest(rep: dict) -> str:
         f"Closure hill climb, last {rep['days']} days (promote: {th['promote_min']}+ decisions, "
         f"precision >= {th['promote_precision']}, none kept open in the last "
         f"{th['promote_clean']}; demote: precision < {th['demote_precision']} or a reopen in "
-        f"the last {th['demote_reopen']}).",
+        f"the last {th['demote_reopen']}; quiet: {th['quiet_min']}+ decisions, precision >= "
+        f"{th['quiet_precision']}, no high-stakes row).",
         "saved = clicks the owner would not have made; wrong = closes he would have reopened;",
         "added = clicks a demotion asks for; avoided = wrong closes a demotion holds back.", "",
         _table(rows), "",

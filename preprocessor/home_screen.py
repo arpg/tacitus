@@ -1380,7 +1380,7 @@ def question(src: Sources) -> dict | None:
 
 # ── what is done ─────────────────────────────────────────────────────
 
-def _closed_by(row: dict) -> str:
+def _close_record(row: dict) -> dict:
     meta = row.get("metadata")
     if isinstance(meta, str):
         try:
@@ -1388,7 +1388,20 @@ def _closed_by(row: dict) -> str:
         except ValueError:
             meta = {}
     cb = (meta or {}).get("closed_by") if isinstance(meta, dict) else None
-    cb = cb if isinstance(cb, dict) else {}
+    return cb if isinstance(cb, dict) else {}
+
+
+# A close Tacitus made without a card (closure.AT_ONCE) stays listed with
+# its Not done this long, so one made late in the day is seen the next.
+UNASKED_S = 86400
+
+
+def _unasked(row: dict) -> bool:
+    return _close_record(row).get("tier") in ("promoted", "quiet")
+
+
+def _closed_by(row: dict) -> str:
+    cb = _close_record(row)
     sig, actor = str(cb.get("signal") or ""), str(cb.get("actor") or "")
     if sig in OWNER_SIGNALS or actor.startswith("user") or (sig == "" and "owner" in actor):
         return "you"
@@ -1400,14 +1413,17 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
     closed (one per mail conversation; `by` says whose doing it was) and the
     requests answered in Action requests. A draft that waits for the
     owner's Send is not done: it is left for him (a `request` item) until
-    he sends it, and the send is his answer.
-    Each is {"id", "kind", "by", "title", "at", "href"?}."""
+    he sends it, and the send is his answer. A row Tacitus closed without
+    asking (`unasked`) is listed for a day longer (`earlier`: not today's).
+    Each is {"id", "kind", "by", "title", "at", "href"?, "unasked"?}."""
     start = since if since is not None else datetime.combine(_day(src), datetime.min.time(), here(src)).timestamp()
     out: list[dict] = []
     convs: set = set()
     for row in src.closed or []:
         at = _ts(row.get("closed_at"))
-        if at is None or at < start or at > src.now + 60:
+        unasked = _unasked(row)
+        first = start - UNASKED_S if unasked and since is None else start
+        if at is None or at < first or at > src.now + 60:
             continue
         conv = str(row.get("conversation_id") or "")
         if conv and conv in convs:
@@ -1415,6 +1431,8 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
         if conv:
             convs.add(conv)
         out.append({"id": f"closed:{row.get('id')}", "kind": "closed", "by": _closed_by(row),
+                    **({"unasked": True} if unasked else {}),
+                    **({"earlier": True} if at < start else {}),
                     "title": kept_name() if is_kept(row.get("keep_level"))
                     else _plain(row.get("description"), 120) or "An item", "at": at,
                     **({"kept": row["keep_level"]} if is_kept(row.get("keep_level")) else {}),
@@ -1861,7 +1879,8 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
     the size of the list."""
     overdue = sum(1 for x in todo if x["urgency"] == "overdue")
     out = {"part_of_day": part_of_day(src), "weekday": datetime.fromtimestamp(src.now, here(src)).strftime("%A"),
-           "done_today": len(got), "done_by_tacitus": sum(1 for d in got if d["by"] == "tacitus"),
+           "done_today": sum(1 for d in got if not d.get("earlier")),
+           "done_by_tacitus": sum(1 for d in got if d["by"] == "tacitus" and not d.get("earlier")),
            "left": len(shown), "overdue": overdue,
            "replies": sum(1 for x in shown if x["kind"] == "reply"),
            "taps": sum(1 for x in shown if x["kind"] == "request"),

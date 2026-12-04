@@ -43,6 +43,12 @@ with a Reopen button), a `demoted` signal's closes become proposals. Only
 an owner process's evidence is promoted, never a row the user kept open
 or one that waits on someone else.
 
+Between proposing and promoted is `quiet`: a signal right about nine
+times in ten closes at once too, without a card, on rows where a wrong
+close costs little (never high_stakes()). The close is listed with Not
+done like a promoted one, and one reopen does not move the signal: the
+owner accepts that rate for the cards it saves.
+
 Every transition (close, reopen, renew, propose, confirm, reject)
 appends a row to `ledger_events` with its signal, actor and evidence, so
 `report()` counts, per signal, the closes later reopened (false closes),
@@ -90,6 +96,11 @@ PROPOSAL = "proposal"
 # closed at once, and decisive evidence that proposed instead.
 PROMOTED = "promoted"
 DEMOTED = "demoted"
+# A proposal that closed at once on a record short of a promotion, on a
+# row where a wrong close costs little (high_stakes).
+QUIET = "quiet"
+# The tiers of a close made at once on the owner's record with a signal.
+AT_ONCE = (PROMOTED, QUIET)
 
 # The user acted on this row: a statement in chat, a click on a card or the
 # dashboard, a standing rule they wrote that says such mail is no work.
@@ -219,8 +230,9 @@ def is_plugin_row(entry: dict) -> bool:
     return not _ledger.is_core_row(entry)
 
 
-def tier(signal: str, entry: dict) -> str:
-    """What `signal` may do to `entry`: DECISIVE closes, PROPOSAL proposes."""
+def tier(signal: str, entry: dict, *, plain: bool = False) -> str:
+    """What `signal` may do to `entry`: DECISIVE closes, PROPOSAL proposes.
+    `plain`: as if no new message had reopened the row."""
     if is_plugin_row(entry):
         # A plugin owns its rows' lifecycle (docs/plugin-architecture.md);
         # its close is recorded, not second-guessed.
@@ -245,7 +257,7 @@ def tier(signal: str, entry: dict) -> str:
         return PROPOSAL if mail_completion.non_email_work(entry) else DECISIVE
     if signal == NEW_ASK_REPLY and not kept_open_at(entry):
         return DECISIVE if _ledger.closes_on_reply(entry) else PROPOSAL
-    if kept_open_at(entry) or renewed_at(entry):
+    if kept_open_at(entry) or (renewed_at(entry) and not plain):
         # The user judged this row open after evidence of this kind looked
         # like an answer, or a new message reopened it (an active thread,
         # where a reply or an archive ends the work less often): their word
@@ -274,6 +286,22 @@ def tier(signal: str, entry: dict) -> str:
     return PROPOSAL
 
 
+def high_stakes(entry: dict, today: str = "") -> bool:
+    """A wrong close of this row would cost the owner more than a card
+    does, so a quiet signal still asks: a date he owes that has not
+    passed, money or a dispute, work delivered somewhere else than by
+    mail (a submission, a form, a document), a row declared to close on a
+    submission, or mail from a sender he marked as a priority."""
+    if str(entry.get("type") or "") in _ledger.HIGH_STAKES_TYPES:
+        return True
+    if str(entry.get("id") or "").startswith("priority-"):
+        return True
+    if _ledger.closes_on(entry) == "submission" or mail_completion.non_email_work(entry):
+        return True
+    due = str(entry.get("deadline") or "")[:10]
+    return bool(due) and due >= (today or _now()[:10])
+
+
 def _mail_done_closes(entry: dict) -> bool:
     """A reply followed by an archive, or a reply with a file, finishes
     this row: intake made it from that mail, and its work is not a
@@ -283,15 +311,50 @@ def _mail_done_closes(entry: dict) -> bool:
     return mail_completion.response_mode(entry) not in ("submission", "form")
 
 
-def policy_key(signal: str, entry_id: str) -> str:
+RENEWED_SUFFIX = "+renewed"
+# Signals that are about a reopened row by nature: the new mail asks the
+# owner nothing (the nightly judge on gists, the local model on the full
+# text), or the thread has been quiet a week.
+RENEWAL_SIGNALS = frozenset({"llm:reconcile-no-ask", "llm:whose-move", "quiet_week"})
+
+
+def policy_key(signal: str, entry_id: str, *, renewed: bool = False) -> str:
     """The hill climb's name for `signal` on this row (closure_policy.py):
     the signal on a detector row, `<signal>+task` on intake's other mail
     rows and `<signal>+work` on a row the EA or the owner wrote. The
     owner's record with a signal on one kind of row says little about the
     others: a reply in a thread answers the mail that asked for it far
-    more often than it finishes work linked to that thread."""
+    more often than it finishes work linked to that thread. A row a new
+    message reopened (`renewed`) is one more kind, `<key>+renewed`: its
+    thread is active, and the same evidence ends its work less often."""
     origin = _ledger.row_origin(entry_id)
-    return signal if origin == _ledger.ORIGIN_DETECTOR else f"{signal}+{origin}"
+    key = signal if origin == _ledger.ORIGIN_DETECTOR else f"{signal}+{origin}"
+    return key + RENEWED_SUFFIX if renewed else key
+
+
+def is_renewed(entry: dict) -> bool:
+    """A new message reopened this row and the user has not judged it
+    since: the rows of the `+renewed` policy keys."""
+    return bool(renewed_at(entry)) and not kept_open_at(entry)
+
+
+def move_says(entry: dict) -> str:
+    """The local model's reading of whose move it is on this row's thread
+    (whose_move.read, the row's `move`): "asks", "no_ask" or "unsure", or
+    "" when the row has none or a message came after the one it read."""
+    move = entry.get("move")
+    if not isinstance(move, dict):
+        return ""
+    brief = entry.get("thread_brief")
+    latest = str(brief.get("latest") or "") if isinstance(brief, dict) else ""
+    if latest and str(move.get("asof") or "") < latest:
+        return ""
+    return str(move.get("verdict") or "")
+
+
+def hill_key(signal: str, entry: dict) -> str:
+    """The policy key of `signal` on this row as it is now."""
+    return policy_key(signal, entry.get("id") or "", renewed=is_renewed(entry))
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -446,7 +509,7 @@ SWEEP_SIGNALS = (USER_SIGNALS - {"user_declined"}) | REPLY_SIGNALS | {"user_conf
 
 def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
                evidence_ts: str, tier_: str, sweep: bool | None = None,
-               why: str = "", lead: dict | None = None) -> list[str]:
+               why: str = "", lead: dict | None = None, key: str = "") -> list[str]:
     """Write the close and its event (ledger.write_close, the ledger's door
     for a close; `lead` an event that goes just before it); sweep the
     detector siblings the same evidence answers. Returns the ids closed
@@ -457,8 +520,10 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
 
     def closing(meta: dict) -> dict:
         meta["closed_by"] = {"signal": signal, "actor": actor, "tier": tier_, "at": now}
-        if tier_ == PROMOTED:
+        if tier_ in AT_ONCE:
             meta["closed_by"]["why"] = (why or note or "")[:300]
+            if key:
+                meta["closed_by"]["key"] = key
         meta.pop("close_proposal", None)
         meta.pop(CLAIM_KEY, None)
         meta.pop(REJECT_CLAIM_KEY, None)
@@ -565,10 +630,11 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
     if move == DEMOTED:
         return propose(conn, entry_id, signal=signal, actor=actor, note=why or note,
                        evidence=evidence, evidence_ts=evidence_ts, _row=row, _tier=DEMOTED)
-    if t == DECISIVE or move == PROMOTED:
+    if t == DECISIVE or move in AT_ONCE:
         t = move or t
         ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
-                         evidence_ts=evidence_ts, tier_=t, sweep=sweep, why=why)
+                         evidence_ts=evidence_ts, tier_=t, sweep=sweep, why=why,
+                         key=hill_key(signal, entry) if move in AT_ONCE else "")
         if not ids:
             return already_closed(conn, entry_id)
         out = {"action": "closed", "tier": t, "signal": signal, "ids": ids}
@@ -700,12 +766,14 @@ def resident_actor(actor: str) -> bool:
 
 def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     """The hill climb's move for this signal on this row (closure_policy.py):
-    PROMOTED when a proposal closes at once, DEMOTED when decisive evidence
-    proposes instead, else "". The policy holds one state per signal and
-    kind of row (policy_key). A plugin row, a resident's request, a row
-    the user kept open and a row that waits on someone else are never
-    promoted, but for the user's archive of a waiting detector row's own
-    mail."""
+    PROMOTED or QUIET when a proposal closes at once, DEMOTED when decisive
+    evidence proposes instead, else "". The policy holds one state per
+    signal and kind of row (policy_key). A plugin row, a resident's
+    request, a row the user kept open and a row that waits on someone else
+    are never promoted, but for the user's archive of a waiting detector
+    row's own mail. A quiet signal closes no high-stakes row, and on a row
+    a new message reopened only evidence that would close the row without
+    that message."""
     if is_plugin_row(entry) or cases.is_case_row(entry):
         return ""
     if (mail_completion.non_email_work(entry)
@@ -716,7 +784,7 @@ def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
         from preprocessor import closure_policy as _policy
     try:
-        state = _policy.state(policy_key(signal, entry.get("id") or ""))
+        state = _policy.state(hill_key(signal, entry))
     except Exception:
         return ""
     if base == DECISIVE and state == DEMOTED:
@@ -725,9 +793,13 @@ def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     # detector row's mail is his judgment of that mail, whoever owes what.
     waits = _ledger.is_waiting(entry) and not (
         signal in ARCHIVE_SIGNALS and _ledger.is_detector_row(entry.get("id") or ""))
-    if (base == PROPOSAL and state == PROMOTED and not resident_actor(actor)
+    if (base == PROPOSAL and state in AT_ONCE and not resident_actor(actor)
             and not waits and not kept_open_at(entry)):
-        return PROMOTED
+        if state == QUIET and (high_stakes(entry) or (
+                is_renewed(entry) and signal not in RENEWAL_SIGNALS
+                and tier(signal, entry, plain=True) != DECISIVE)):
+            return ""
+        return state
     return ""
 
 
@@ -746,13 +818,15 @@ def propose_or_promote(conn: sqlite3.Connection, entry_id: str, *, signal: str, 
             return {"action": "skipped", "why": cases.refusal(entry)}
         if _ledger.is_item(entry) and not cases.is_case_row(entry):
             return {"action": "skipped", "why": _ledger.ITEM_REFUSAL}
-        if (not vetoed(entry, signal, evidence_ts)
-                and hill_move(signal, entry, actor, PROPOSAL) == PROMOTED):
+        move = "" if vetoed(entry, signal, evidence_ts) else hill_move(signal, entry, actor,
+                                                                       PROPOSAL)
+        if move in AT_ONCE:
             ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
-                             evidence_ts=evidence_ts, tier_=PROMOTED, why=note)
+                             evidence_ts=evidence_ts, tier_=move, why=note,
+                             key=hill_key(signal, entry))
             if not ids:
                 return already_closed(conn, entry_id)
-            return {"action": "closed", "tier": PROMOTED, "signal": signal, "ids": ids}
+            return {"action": "closed", "tier": move, "signal": signal, "ids": ids}
     return propose(conn, entry_id, signal=signal, actor=actor, note=note, evidence=evidence,
                    evidence_ts=evidence_ts, _row=row)
 
@@ -1195,14 +1269,15 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
                  evidence={"closed_by": closed_by}, note=(note or row["last_action"] or "")[:400],
                  ts=now)
     how = closed_by.get("tier") or ""
-    if demote and signal and how in (DECISIVE, PROMOTED) \
+    if demote and signal and how in (DECISIVE, *AT_ONCE) \
             and not is_plugin_row(_ledger._row_to_dict(row)):
         try:
             import closure_policy as _policy
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import closure_policy as _policy
         try:
-            _policy.demote_now(policy_key(signal, row["id"]), how, entry_id=row["id"])
+            _policy.demote_now(closed_by.get("key") or policy_key(signal, row["id"]), how,
+                               entry_id=row["id"])
         except Exception:
             pass
     return meta
@@ -1291,7 +1366,7 @@ def report(conn: sqlite3.Connection, since: str = "") -> dict:
         k, sig, eid = e["kind"], e["signal"] or "", e["entry_id"]
         if k == "close" and sig != "user_confirmed":
             slot(sig)["closed"] += 1
-            if e["tier"] == PROMOTED:
+            if e["tier"] in AT_ONCE:
                 slot(sig)["promoted"] += 1
             last_close[eid] = sig
         elif k in ("reopen", "renew") and eid in last_close:
@@ -1363,10 +1438,11 @@ def promoted_closes(conn: sqlite3.Connection) -> list[dict]:
     conn.row_factory = sqlite3.Row
     out = []
     for r in conn.execute("SELECT * FROM ledger WHERE status = 'completed' "
-                          "AND metadata LIKE '%\"promoted\"%'").fetchall():
+                          "AND (metadata LIKE '%\"promoted\"%' "
+                          "OR metadata LIKE '%\"quiet\"%')").fetchall():
         d = _ledger._row_to_dict(r)
         cb = d.get("closed_by") if isinstance(d.get("closed_by"), dict) else {}
-        if cb.get("tier") == PROMOTED and not cb.get("noted"):
+        if cb.get("tier") in AT_ONCE and not cb.get("noted"):
             out.append(d)
     out.sort(key=lambda d: d.get("closed_at") or "")
     return out
@@ -1381,7 +1457,7 @@ def mark_noted(conn: sqlite3.Connection, entry_id: str, at: str = "", *, actor: 
     told = []
 
     def noted(cb):
-        if not isinstance(cb, dict) or cb.get("tier") != PROMOTED:
+        if not isinstance(cb, dict) or cb.get("tier") not in AT_ONCE:
             return _ledger.DROP if cb is None else cb
         told.append(True)
         return {**cb, "noted": stamp}

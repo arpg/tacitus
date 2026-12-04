@@ -502,6 +502,13 @@ def _local_day(ts: str) -> str:
     return f"{dt:%b} {dt.day}"
 
 
+_ACT_WORDS = {"thanks_or_acknowledges": "a thank-you or an acknowledgement",
+              "status_or_fyi": "a status note", "talks_to_others": "other people talking",
+              "answers_his_question": "an answer to you",
+              "delivers_what_he_requested": "what you asked for",
+              "picks_or_discusses_time": "talk about a time"}
+
+
 def proposal_why(signal: str, reason: str) -> str:
     """The proposal's line for the user, from a fired signal's reason."""
     kv = {k: v.strip("'") for k, v in _REASON_KV_RE.findall(reason or "")}
@@ -522,8 +529,12 @@ def proposal_why(signal: str, reason: str) -> str:
         "project_member_completion": f"{who} wrote: {subject}",
         "meeting_response_sent": "you answered the invite it asks about",
         "identifier_siblings_closed": "every manuscript or proposal id it names was closed elsewhere",
+        "llm:whose-move": f"the mail since your last message there is "
+                          f"{_ACT_WORDS.get(kv.get('since', ''), 'nothing put to you')}, "
+                          "and nothing in it falls to you",
+        QUIET_WEEK_SIGNAL: f"nobody has written in its thread for {kv.get('quiet_days', '7')} days",
     }
-    return lines.get(family) or reason
+    return lines.get(signal) or lines.get(family) or reason
 
 
 _EVIDENCE_TS_RE = re.compile(r"\b(?:sent|ts|at)=(\d{4}-\d\d-\d\dT[\d:]+Z?)")
@@ -563,6 +574,18 @@ def _settle_entry(entry_id: str, signal: str, reason: str,
         return res["action"]
     finally:
         conn.close()
+
+
+def _store_move(entry_id: str, move: dict, db_path: Path | None = None) -> bool:
+    """Keep the local model's reading of the thread on the row (`move`),
+    so the thread is read once per latest message."""
+    try:
+        ledger_mod.patch(entry_id, meta={"move": dict(move)},
+                         actor="code:closure_scrubber", verb="move", touch=False,
+                         db_path=db_path)
+        return True
+    except Exception:
+        return False
 
 
 def _append_jsonl(path: Path, records: list[dict]) -> None:
@@ -819,6 +842,64 @@ def answers_new_ask(entry: dict, msgs: list | None, mine: set[str], *,
     if own:
         return max(own)
     return _utc_now() if sent_now else ""
+
+
+# A row a new message reopened, with nothing more from anyone: the owner
+# answers half of such messages within eight hours and nine in ten within
+# four days; of 61 still quiet after a week he answered 4.
+QUIET_WEEK_SIGNAL = "quiet_week"
+QUIET_WEEK_DAYS = 7
+
+
+def _quiet_hours(entry: dict, now: datetime | None = None) -> float | None:
+    """How long the thread of a reopened reply row has been quiet, in
+    hours, or None when the row is not one (closure.is_renewed, a row a
+    reply settles), the owner wrote after the thread's latest message, or
+    its brief has no time to read."""
+    if not closure.is_renewed(entry) or not ledger_mod.closes_on_reply(entry):
+        return None
+    brief = entry.get("thread_brief")
+    if not isinstance(brief, dict) or brief.get("user_replied_after_latest"):
+        return None
+    latest = closure._parse(brief.get("latest"))
+    renewed = closure._parse(closure.renewed_at(entry))
+    if latest is None or renewed is None:
+        return None
+    now = now or datetime.now(timezone.utc)
+    return (now - max(latest, renewed)).total_seconds() / 3600
+
+
+def _whose_move(entry: dict, move_read, moves: dict, now: datetime | None = None) -> tuple[bool, str]:
+    """`llm:whose-move`: the local model read the reopened row's thread
+    (whose_move.read) and nothing falls to the owner. The thread is read
+    once per latest message, after whose_move.QUIET_H quiet hours; a new
+    reading goes to `moves` (row id -> move) for the caller to store."""
+    import whose_move
+    quiet = _quiet_hours(entry, now)
+    if quiet is None or quiet < whose_move.QUIET_H:
+        return False, ""
+    latest = str((entry.get("thread_brief") or {}).get("latest") or "")
+    move = entry.get("move") if isinstance(entry.get("move"), dict) else None
+    if not move or str(move.get("asof") or "") < latest:
+        if move_read is None:
+            return False, ""
+        move = move_read(entry.get("conversation_id") or "")
+        if not move:
+            return False, ""
+        moves[entry.get("id") or ""] = move
+    if move.get("verdict") != "no_ask":
+        return False, ""
+    return True, (f"{whose_move.SIGNAL} (his_last={move.get('owner_last_act')}, "
+                  f"since={move.get('since_then')}, at={move.get('asof')})")
+
+
+def _quiet_week(entry: dict, now: datetime | None = None) -> tuple[bool, str]:
+    """`quiet_week`: a new message reopened the row, and for QUIET_WEEK_DAYS
+    days nobody has written in its thread, the owner included."""
+    quiet = _quiet_hours(entry, now)
+    if quiet is None or quiet < QUIET_WEEK_DAYS * 24:
+        return False, ""
+    return True, f"{QUIET_WEEK_SIGNAL} (quiet_days={int(quiet // 24)})"
 
 
 def _replied_with_file(entry: dict, msgs: list, entry_date: str) -> bool:
@@ -2163,7 +2244,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
                    dry_run: bool = False,
                    db_path: Path | None = None,
                    veto_store_path: Path | None = None,
-                   outlook_thread_fetch=None) -> dict:
+                   outlook_thread_fetch=None, move_read=None) -> dict:
     """Run the closure pass. Returns a summary dict.
 
     All inputs are optional; missing inputs cause the corresponding
@@ -2172,7 +2253,10 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
 
     `outlook_thread_fetch` (conversation id -> the thread's messages from
     every folder, or None) is read only for a row a new message reopened
-    that the user has since written in (answers_new_ask).
+    that the user has since written in (answers_new_ask). `move_read`
+    (conversation id -> whose_move.read's answer, or None) reads a reopened
+    row's thread on the local model once it has been quiet two days; with
+    none, only a move the row already holds is used.
 
     `outlook_archive` is optional and additive: it feeds the two
     conversation-id-free signals only (see `_split_archive`). The
@@ -2267,6 +2351,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
             return None
 
     closures: list[dict] = []
+    moves: dict[str, dict] = {}
     checked = 0
     for entry in open_entries:
         checked += 1
@@ -2343,6 +2428,11 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
                 vetoed=vetoes.is_vetoed(entry_id, "identifier_siblings_closed"),
                 near_misses=near_misses,
             )
+            # Signals 11 and 12, for a row a new message reopened: nothing
+            # in the thread falls to the owner (the local model's reading),
+            # or the thread has been quiet for a week.
+            yield _whose_move(entry, move_read, moves)
+            yield _quiet_week(entry)
 
         # The first signal that fires and that the user has not refused for
         # this row (closure.vetoed: "Still open" or a reopen, at or after
@@ -2358,6 +2448,8 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
                 continue
             signal, reason = sig, why
             break
+        if entry_id in moves and not dry_run:
+            _store_move(entry_id, moves[entry_id], db_path)
         if not signal:
             continue
 
@@ -2618,6 +2710,14 @@ def thread_reader(graph):
     return fetch
 
 
+def _move_reader(graph):
+    try:
+        import whose_move
+        return whose_move.reader(graph)
+    except Exception:
+        return None
+
+
 def _load_user_gmail_accounts() -> list[str]:
     """Read gmail_accounts from ~/.ea/config/user-profile.json. Returns []
     on any error.
@@ -2677,6 +2777,7 @@ def cmd_check(args) -> int:
         gmail_accounts=gmail_accounts,
         dry_run=args.dry_run,
         outlook_thread_fetch=thread_reader(graph),
+        move_read=_move_reader(graph),
     )
 
     if args.json:

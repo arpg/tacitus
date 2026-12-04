@@ -4274,7 +4274,17 @@ proposals he confirmed (15 decisions or more, precision 0.92 or more, none
 kept open in the last 10) is promoted and closes at once, do-and-tell (the
 bot archives the mail and posts a note with a Not done button that waits on
 nobody); a signal whose at-once closes he reopened (one in the last 5, or
-precision under 0.85) is demoted and proposes. The owner's word and
+precision under 0.85) is demoted and proposes. Between proposing and
+promoted is `quiet`: a signal right about nine times in ten (10 decisions
+or more, precision 0.85 or more, at most one kept open in the last 10)
+closes at once too, with no card, but never a high-stakes row
+(`closure.high_stakes`: a date still ahead, money or a dispute, work
+delivered somewhere else than by mail, a priority sender's mail), which
+still gets its card. A quiet close is listed like a promoted one, with
+Not done, and Home keeps it listed a day longer than other closes. One
+reopen does not move a quiet signal; it proposes again when two of its
+last five decisions were wrong or its precision since it began falls
+under 0.80. The owner's word and
 clicks, a duplicate, a standing rule and a send that names the row stay
 decisive and out of the loop. The state steers owner processes, so it is
 the owner's: `~/.ea-private/closure-policy.json`, read and written only by
@@ -4296,7 +4306,21 @@ record asks nothing, or only for an acknowledgement
 reads each reopened row's thread for the rest: a `no_ask` verdict (the
 messages since the close thank, confirm, report or discuss, and ask him
 nothing) proposes the close under `llm:reconcile-no-ask` once the thread
-has been quiet for two days (`ledger_reconcile.no_ask_holds`). A waiting row is never
+has been quiet for two days (`ledger_reconcile.no_ask_holds`). A reopened
+row is one more kind of row for the hill climb (`<key>+renewed`,
+`closure.is_renewed`), with its own record. Four kinds of evidence start
+quiet there, on a backtest over one mailbox, until the install's own
+record says otherwise (`closure_policy.SEEDED`, `SEEDED_RENEWED`): the
+owner's reply or archive after the new message, where it closes the row
+without that message; the nightly `no_ask`; `llm:whose-move`, the local
+model's reading of the thread's full text, on this machine, once the
+thread has been quiet two days (`preprocessor/whose_move.py`: what his
+own last message did, what the mail since does, whether anything falls
+to him; kept on the row as `move`, read once per latest message); and
+`quiet_week`, seven days in which nobody wrote in the thread. A reading
+that finds an ask keeps the nightly `no_ask` off the row: it stays a
+reply he owes, in the reply queue, until he answers or the week passes.
+A waiting row is never
 promoted, but for the user's archive of a waiting detector row's own mail.
 
 Proposals of one hour share one card; "One by one" posts the row cards in
