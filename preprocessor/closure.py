@@ -28,7 +28,9 @@ A new message on a closed row's thread opens the row again (intake,
 note_renew()). That is a new ask, not the user's judgment: the close
 stood, and no signal is refused for it. Evidence from before the new
 message is refused; evidence after it proposes, since a reply or an
-archive ends an active thread's work less often than a first ask's. A
+archive ends an active thread's work less often than a first ask's. One
+reply closes: his answer to the one person who wrote since the close
+(replied_to_new_ask), a two-sided exchange. A
 message that asks nothing new (a thank-you, an acknowledgement) opens
 nothing (ledger.record_courtesy_only).
 
@@ -102,8 +104,12 @@ LINKED_SIGNALS = frozenset({"linked_send", "linked_event", "linked_scheduled_sen
 # on a reply row (ledger.closes_on_reply); on any other row a reply in its
 # thread can be about something else, so it proposes.
 REPLY_SIGNALS = frozenset({
-    "user_replied_outlook", "user_replied_gmail", "send_reply_row",
+    "user_replied_outlook", "user_replied_gmail", "send_reply_row", "replied_to_new_ask",
 })
+# The reply that answers the one person who wrote after a row's close
+# (closure_scrubber.answers_new_ask). On a row a new message reopened it
+# is the answer to the new ask, where any other reply only proposes.
+NEW_ASK_REPLY = "replied_to_new_ask"
 # The user moved the row's own mail out of the inbox. Decisive only on a
 # detector row, the one row whose whole content is that mail.
 ARCHIVE_SIGNALS = frozenset({"user_archived"})
@@ -237,6 +243,8 @@ def tier(signal: str, entry: dict) -> str:
         return PROPOSAL
     if signal in LINKED_SIGNALS:
         return PROPOSAL if mail_completion.non_email_work(entry) else DECISIVE
+    if signal == NEW_ASK_REPLY and not kept_open_at(entry):
+        return DECISIVE if _ledger.closes_on_reply(entry) else PROPOSAL
     if kept_open_at(entry) or renewed_at(entry):
         # The user judged this row open after evidence of this kind looked
         # like an answer, or a new message reopened it (an active thread,

@@ -4189,6 +4189,7 @@ or put in front of the user. Every closer names a signal and calls
 | The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
 | A sent draft, scheduled send or event that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
+| On a row a new message reopened: the user's answer to the one person who wrote since the close (`replied_to_new_ask`; the scrubber, and the bot at a send, read the thread) | a reply row the user has not kept open | proposal |
 | The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
 | The user's message in the thread and his archive of the mail (`replied_and_archived`, `ledger_sync`); his reply with a file (`replied_with_document`, the scrubber) | a row intake made from that mail, unless its work is a submission or a form | proposal |
 | A submission acknowledgement in the row's thread; the user's answer to the invite | a row declared `closes_on: submission` / `event` | proposal |
@@ -4291,7 +4292,11 @@ message on a closed row's thread reopens it as a `renew`: the close stood
 newer evidence proposes, since on the owner's record a reply or an
 archive ends an active thread's work less often. A new message whose
 record asks nothing, or only for an acknowledgement
-(`ledger.record_courtesy_only`), reopens nothing. A waiting row is never
+(`ledger.record_courtesy_only`), reopens nothing. The nightly reconcile
+reads each reopened row's thread for the rest: a `no_ask` verdict (the
+messages since the close thank, confirm, report or discuss, and ask him
+nothing) proposes the close under `llm:reconcile-no-ask` once the thread
+has been quiet for two days (`ledger_reconcile.no_ask_holds`). A waiting row is never
 promoted, but for the user's archive of a waiting detector row's own mail.
 
 Proposals of one hour share one card; "One by one" posts the row cards in

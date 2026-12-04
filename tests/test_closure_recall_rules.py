@@ -13,6 +13,10 @@ climb's record per kind of row.
   4. A new message reopens a closed row only when it asks something; after
      a reopen, a reply or an archive proposes until the record promotes it.
   5. The archive of a waiting detector row's own mail may be promoted.
+  6. On a row a new message reopened, his answer to the one person who
+     wrote since closes it; with two people writing it proposes.
+  7. The nightly reconcile may say a reopened row asks nothing new, and
+     puts that to him only after two quiet days.
 """
 import json
 import sqlite3
@@ -255,3 +259,108 @@ def test_the_archive_of_a_waiting_detector_rows_mail_may_be_promoted(ea):
     _policy(ea, {"user_archived": cp.PROMOTED, "user_replied_outlook": cp.PROMOTED})
     assert _settle(conn, "response-w2", "user_replied_outlook") == "proposed"
     assert _settle(conn, "response-w2", "user_archived") == "closed"
+
+
+# ── 6. the answer to the new message ──────────────────────────────────
+
+MINE = {"me@example.edu"}
+RENEWED = {"id": "response-a", "close_vetoes": {closure.NEW_ASK: "2026-09-02T09:59:59Z"}}
+
+
+def _mail(frm, at, to=()):
+    return {"from": {"emailAddress": {"address": frm}}, "receivedDateTime": at,
+            "sentDateTime": at, "toRecipients": [{"emailAddress": {"address": a}} for a in to]}
+
+
+def test_his_answer_to_the_one_person_who_wrote_since_the_close():
+    ask = _mail("pat@example.org", "2026-09-02T10:00:00Z", ["me@example.edu"])
+    old = _mail("me@example.edu", "2026-09-01T08:00:00Z", ["pat@example.org"])
+    answer = _mail("me@example.edu", "2026-09-02T11:00:00Z", ["pat@example.org"])
+    f = closure_scrubber.answers_new_ask
+    assert f(RENEWED, [old, ask, answer], MINE) == "2026-09-02T11:00:00Z"
+    # more from the same person after his answer changes nothing
+    more = _mail("pat@example.org", "2026-09-02T11:05:00Z", ["me@example.edu"])
+    assert f(RENEWED, [old, ask, answer, more], MINE) == "2026-09-02T11:00:00Z"
+    # no answer yet; an answer to someone else; a second person writing
+    assert f(RENEWED, [old, ask], MINE) == ""
+    assert f(RENEWED, [ask, _mail("me@example.edu", "2026-09-02T11:00:00Z", ["sam@example.org"])],
+             MINE) == ""
+    other = _mail("sam@example.org", "2026-09-02T10:30:00Z", ["me@example.edu"])
+    assert f(RENEWED, [ask, other, answer], MINE) == ""
+    # a row no new message reopened, and a thread Graph could not give
+    assert f({"id": "response-b"}, [ask, answer], MINE) == ""
+    assert f(RENEWED, None, MINE) == ""
+    # the Send button: the reply left a moment ago and is not listed yet
+    assert f(RENEWED, [ask], MINE, sent_now=True) and not f(RENEWED, [ask, other], MINE, sent_now=True)
+
+
+def test_the_scrubber_names_that_answer_only_with_the_thread():
+    entry = dict(RENEWED, type="response_needed", conversation_id="c1",
+                 from_email="pat@example.org", date_identified="2026-09-01T00:00:00Z")
+    thread = [_mail("pat@example.org", "2026-09-02T10:00:00Z", ["me@example.edu"]),
+              _mail("me@example.edu", "2026-09-02T11:00:00Z", ["pat@example.org"])]
+    times = {"c1": "2026-09-02T11:00:00Z"}
+    import unittest.mock as mock
+    with mock.patch.object(closure_scrubber, "_user_addresses", lambda: MINE):
+        got = closure_scrubber._user_replied_outlook(entry, times, sent_by_conv={"c1": []},
+                                                     thread_fetch=lambda cid: thread)
+        assert got == (True, "replied_to_new_ask (sent=2026-09-02T11:00:00Z)")
+        plain = closure_scrubber._user_replied_outlook(entry, times, sent_by_conv={"c1": []})
+        assert plain[1].startswith("user_replied_outlook ")
+
+
+def test_that_answer_closes_a_reopened_reply_row_and_no_other(ea):
+    conn = _db(ea)
+    renewed = {"close_vetoes": {closure.NEW_ASK: "2026-09-02T09:59:59Z"}}
+    _add(conn, "response-a", type_="response_needed", meta=renewed)
+    _add(conn, "response-b", type_="response_needed", meta=renewed)
+    _add(conn, "response-c", type_="response_needed",
+         meta={"close_vetoes": {closure.NEW_ASK: "2026-09-02T09:59:59Z",
+                                closure.KEPT_OPEN: "2026-09-02T10:30:00Z"}})
+    _add(conn, MAIL_TASK, meta=renewed)
+    conn.execute("UPDATE ledger SET conversation_id = 'conv-' || id")  # no sweep between them
+    at = "2026-09-02T11:00:00Z"
+    assert _settle(conn, "response-a", "user_replied_outlook", evidence_ts=at) == "proposed"
+    assert _settle(conn, "response-b", closure.NEW_ASK_REPLY, evidence_ts=at) == "closed"
+    assert _settle(conn, "response-c", closure.NEW_ASK_REPLY, evidence_ts=at) == "proposed"
+    assert _settle(conn, MAIL_TASK, closure.NEW_ASK_REPLY, evidence_ts=at) == "proposed"
+    assert closure.NEW_ASK_REPLY in closure.REPLY_SIGNALS and cp.in_loop(closure.NEW_ASK_REPLY)
+
+
+# ── 7. the nightly reading of a reopened row ──────────────────────────
+
+def test_no_ask_is_put_to_him_only_on_a_quiet_reopened_reply_row():
+    import ledger_reconcile as rec
+    now = datetime(2026, 9, 5, 8, 0, tzinfo=timezone.utc)
+    row = {"id": "response-a", "type": "response_needed",
+           "close_vetoes": {closure.NEW_ASK: "2026-09-02T09:59:59Z"}}
+    quiet = {"latest": "2026-09-02T10:00:00Z", "user_replied_after_latest": False}
+    assert rec.no_ask_holds(row, quiet, now)
+    assert not rec.no_ask_holds(row, dict(quiet, latest="2026-09-04T10:00:00Z"), now)   # too soon
+    assert not rec.no_ask_holds(row, dict(quiet, user_replied_after_latest=True), now)  # he wrote
+    assert not rec.no_ask_holds({"id": "response-b", "type": "response_needed"}, quiet, now)
+    assert not rec.no_ask_holds(dict(row, type="waiting"), quiet, now)
+    assert not rec.no_ask_holds(row, None, now)
+    assert rec.PROPOSING["no_ask"] == rec.NO_ASK_SIGNAL and cp.in_loop(rec.NO_ASK_SIGNAL)
+    assert "reopened_by_new_message" in rec.SYSTEM
+
+
+def test_a_no_ask_verdict_too_soon_leaves_the_row_open():
+    import ledger_reconcile as rec
+    now = datetime(2026, 9, 5, 8, 0, tzinfo=timezone.utc)
+    rows = [{"id": "response-a", "type": "response_needed",
+             "close_vetoes": {closure.NEW_ASK: "2026-09-02T09:59:59Z"}},
+            {"id": "response-b", "type": "response_needed",
+             "close_vetoes": {closure.NEW_ASK: "2026-09-04T09:59:59Z"}}]
+    items = [{"ref": "R1", "thread": {"latest": "2026-09-02T10:00:00Z"}},
+             {"ref": "R2", "thread": {"latest": "2026-09-04T10:00:00Z"}}]
+    verdicts = [{"ref": r, "verdict": "no_ask", "of": "", "thread": "", "note": "",
+                 "why": "Sep 2, pat: thanks only"} for r in ("R1", "R2")]
+    asked, kept = [], {}
+    out = rec.apply({"rows": rows, "label": "loose"}, items, {}, verdicts, now=now, dry_run=False,
+                    propose=lambda rid, **kw: asked.append((rid, kw["signal"])) or {"action": "proposed"},
+                    set_meta=lambda rid, **kw: kept.update({rid: kw["reconcile"]}),
+                    append_action=lambda *a: None, set_conv=lambda *a: None)
+    assert asked == [("response-a", rec.NO_ASK_SIGNAL)]
+    assert [p["id"] for p in out["proposed"]] == ["response-a"]
+    assert kept["response-b"]["verdict"] == "open"

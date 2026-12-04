@@ -4160,10 +4160,31 @@ def _close_ledger_for_conversation(channel: str, thread_ts: str,
             left_out.extend(left)
     if reply is None:
         return False
+    if signal == "send_reply_row" and (reply.get("close_vetoes") or {}).get("+"):
+        # A new message reopened this row, where a send only proposes: it
+        # closes when it answers the one person who wrote since.
+        signal = _new_ask_reply_signal(reply["id"]) or signal
     _close_ledger_row(channel, thread_ts, reply, note, skip_archive=skip_archive,
                       announced=announced,
                       signal=signal)
     return True
+
+
+def _new_ask_reply_signal(entry_id: str) -> str:
+    """`replied_to_new_ask` when the send just made in this row's thread
+    answers the message that reopened the row (closure_scrubber.py
+    new-ask-reply), else "". A failure costs a log line and the send
+    proposes as before."""
+    import subprocess as sp
+    try:
+        r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "closure_scrubber.py"),
+                    "new-ask-reply", "--id", entry_id, "--sent-now"],
+                   capture_output=True, text=True, timeout=30, cwd=str(SCRIPT_DIR))
+        out = r.stdout or ""
+        return str(json.loads(out[out.rfind("{"):]).get("signal") or "") if "{" in out else ""
+    except Exception as e:
+        log.warning(f"new-ask check of {entry_id} failed: {e}")
+        return ""
 
 
 def _file_admissions_after_send(conversation_id: str) -> int:

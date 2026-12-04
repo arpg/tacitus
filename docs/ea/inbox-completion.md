@@ -33,8 +33,11 @@ moves a snoozed email back and then archives it, the item closes.
 
 A new message in a closed row's thread opens the row again (a `renew`
 event). The close was right; the new message is a new ask. Evidence
-after it proposes the close, and the user confirms on the card. A message
-that asks nothing new (a thank-you, an acknowledgement) opens nothing.
+after it proposes the close, and the user confirms on the card. One
+reply closes the row: the user's answer to the one person who wrote since
+the close. A message that asks nothing new (a thank-you, an
+acknowledgement) opens nothing, and the nightly reconcile proposes a
+reopened row whose new messages ask nothing after two quiet days.
 
 ## Closes the user no longer clicks
 

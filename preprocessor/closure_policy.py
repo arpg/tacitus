@@ -140,6 +140,7 @@ NEVER = frozenset(_closure.USER_SIGNALS | _closure.LINKED_SIGNALS
 # Model signals an owner process makes. A resident lane's model (llm:chat,
 # llm:<cron lane>) proposes, always.
 LLM_LOOP = frozenset({"llm:reconcile", "llm:reconcile-lapsed", "llm:reconcile-duplicate",
+                      "llm:reconcile-no-ask",
                       "llm:open-claims-audit", "llm:mail-tick"})
 _SIGNAL_RE = re.compile(r"[a-z][a-z0-9_:+.-]{0,60}")
 # The populations: rows where the signal proposes by closure.tier, and rows

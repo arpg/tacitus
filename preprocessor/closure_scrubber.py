@@ -512,6 +512,7 @@ def proposal_why(signal: str, reason: str) -> str:
         "user_replied_outlook": f"you replied in its thread on {sent}",
         "user_replied_gmail": f"you replied in its Gmail thread on {sent}",
         "replied_with_document": f"you answered in its thread with a file on {sent}",
+        "replied_to_new_ask": f"you answered the new message in its thread on {sent}",
         "inbound_ack": f"the latest message in its thread, from {who}, reads as "
                        f"{(label or 'an acknowledgement').replace('-', ' ')}",
         "confirmation_email": f"a confirmation came from {who}: {subject}",
@@ -603,6 +604,7 @@ _VETOABLE_SIGNALS: set[str] = {
     "calendar_event_match", "sender_reply_match", "closed_sibling",
     "project_member_completion",
     "user_replied_outlook", "user_replied_gmail",
+    "replied_to_new_ask", "replied_with_document",
     "meeting_response_sent", "identifier_siblings_closed",
 }
 
@@ -732,6 +734,7 @@ def _forward_only_reason(entry: dict, msgs: list, entry_date: str) -> str:
 def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
                           sent_by_conv: dict[str, list] | None = None,
                           near_misses: list[dict] | None = None,
+                          thread_fetch=None,
                           ) -> tuple[bool, str]:
     """Did the user send a reply in the same Outlook conversation after
     the ledger entry was created (or last reopened)? A row waiting on
@@ -741,7 +744,10 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     With `sent_by_conv` the sent messages are checked for the entry's
     correspondent among their recipients (`_forward_only_reason`); a
     forward of the request to third parties holds the entry open and is
-    recorded in `near_misses`; a reply that carries a file, on any row but
+    recorded in `near_misses`; with `thread_fetch` (the thread's messages
+    from every folder, by conversation id) a reply on a row a new message
+    reopened fires as `replied_to_new_ask` when it answers the one person
+    who wrote since (answers_new_ask); a reply that carries a file, on any row but
     a detector row, fires as `replied_with_document`. Without it (the missed-closure autopsy,
     older callers) the time index alone decides, as before.
     """
@@ -770,7 +776,49 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
             return (False, "")
         if _replied_with_file(entry, sent_by_conv.get(cid) or [], entry_date):
             return (True, f"replied_with_document (sent={last_sent})")
+    if thread_fetch is not None and closure.renewed_at(entry):
+        answered = answers_new_ask(entry, thread_fetch(cid), _user_addresses())
+        if answered:
+            return (True, f"replied_to_new_ask (sent={answered})")
     return (True, f"user_replied_outlook (sent={last_sent})")
+
+
+def answers_new_ask(entry: dict, msgs: list | None, mine: set[str], *,
+                    sent_now: bool = False) -> str:
+    """When the user answered the one person who wrote after this row's
+    close, or "". A new message reopened the row (closure.renewed_at).
+    Since then exactly one other person has written in the thread, and the
+    user wrote after them, to them: a two-sided exchange, where his reply
+    is the answer. With two or more people writing, a reply can answer one
+    of them and leave the other's ask open, so nothing is claimed.
+    `msgs` are the thread's messages from every folder (Graph fields
+    from, toRecipients, ccRecipients, receivedDateTime, sentDateTime).
+    `sent_now` is the Send button's case: his reply to the thread's
+    latest message left a moment ago and may not be in `msgs` yet; with
+    one person writing since the close, that message is theirs, so the
+    reply is to them."""
+    since = closure.renewed_at(entry)
+    if not since or not msgs or not mine:
+        return ""
+
+    def who(m):
+        return (((m.get("from") or {}).get("emailAddress") or {}).get("address") or "").strip().lower()
+
+    def when(m):
+        # The arrival is the renewal's own clock (closure.note_renew); a
+        # sender's clock can read a few seconds before it.
+        return m.get("receivedDateTime") or m.get("sentDateTime") or ""
+    later = [m for m in msgs if not m.get("isDraft") and when(m) > since]
+    inbound = [m for m in later if who(m) and who(m) not in mine]
+    askers = {who(m) for m in inbound}
+    if len(askers) != 1:
+        return ""
+    asker, first = next(iter(askers)), min(when(m) for m in inbound)
+    own = [when(m) for m in later
+           if who(m) in mine and when(m) > first and asker in _msg_recipients(m)]
+    if own:
+        return max(own)
+    return _utc_now() if sent_now else ""
 
 
 def _replied_with_file(entry: dict, msgs: list, entry_date: str) -> bool:
@@ -2114,12 +2162,17 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
                    gmail_threads: dict[str, dict[str, list]] | None = None,
                    dry_run: bool = False,
                    db_path: Path | None = None,
-                   veto_store_path: Path | None = None) -> dict:
+                   veto_store_path: Path | None = None,
+                   outlook_thread_fetch=None) -> dict:
     """Run the closure pass. Returns a summary dict.
 
     All inputs are optional; missing inputs cause the corresponding
     signal to be skipped (the function never raises on missing data,
     only on programmer errors).
+
+    `outlook_thread_fetch` (conversation id -> the thread's messages from
+    every folder, or None) is read only for a row a new message reopened
+    that the user has since written in (answers_new_ask).
 
     `outlook_archive` is optional and additive: it feeds the two
     conversation-id-free signals only (see `_split_archive`). The
@@ -2230,7 +2283,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
             if not vetoes.is_vetoed(entry_id, "user_replied_outlook"):
                 yield _user_replied_outlook(
                     entry, sent_conv_times, sent_by_conv=sent_by_conv,
-                    near_misses=near_misses)
+                    near_misses=near_misses, thread_fetch=outlook_thread_fetch)
             if not vetoes.is_vetoed(entry_id, "user_replied_gmail"):
                 # Signal 2: Gmail reply (same thread)
                 yield _user_replied_gmail(entry, gmail_sent_indices,
@@ -2542,6 +2595,29 @@ def read_graph(graph, open_entries: list[dict], *,
 
 # ── CLI ────────────────────────────────────────────────────────────────
 
+THREAD_FIELDS = "from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft"
+
+
+def thread_reader(graph):
+    """conversation id -> that thread's messages from every folder, read
+    once per run; None for a thread Graph cannot give, and for every
+    thread with no Graph."""
+    if graph is None:
+        return None
+    seen: dict[str, list | None] = {}
+
+    def fetch(conv_id: str):
+        if conv_id not in seen:
+            try:
+                seen[conv_id] = None if "'" in conv_id else (graph.graph_get("/me/messages", {
+                    "$filter": f"conversationId eq '{conv_id}'",
+                    "$select": THREAD_FIELDS, "$top": 50}).get("value") or [])
+            except Exception:
+                seen[conv_id] = None
+        return seen[conv_id]
+    return fetch
+
+
 def _load_user_gmail_accounts() -> list[str]:
     """Read gmail_accounts from ~/.ea/config/user-profile.json. Returns []
     on any error.
@@ -2553,6 +2629,28 @@ def _load_user_gmail_accounts() -> list[str]:
         return [a for a in accts if isinstance(a, str)]
     except Exception:
         return []
+
+
+def cmd_new_ask_reply(args) -> int:
+    """Print {"signal": ...} for a send in one row's thread: the signal
+    `replied_to_new_ask` when the row was reopened by a new message and
+    the send answers the one person who wrote since, else "". The bot asks
+    before it settles a send on the thread's reply row."""
+    out = {"signal": ""}
+    entry = ledger_mod.get_entry(args.id) or {}
+    conv = (entry.get("conversation_id") or "").strip()
+    if conv and closure.renewed_at(entry):
+        try:
+            import graph_client as graph
+        except Exception:
+            graph = None
+        fetch = thread_reader(graph)
+        msgs = fetch(conv) if fetch else None
+        at = answers_new_ask(entry, msgs, _user_addresses(), sent_now=args.sent_now)
+        if at:
+            out = {"signal": closure.NEW_ASK_REPLY, "sent": at}
+    print(json.dumps(out))
+    return 0
 
 
 def cmd_check(args) -> int:
@@ -2578,6 +2676,7 @@ def cmd_check(args) -> int:
         calendar_events=reads.get("calendar") or [],
         gmail_accounts=gmail_accounts,
         dry_run=args.dry_run,
+        outlook_thread_fetch=thread_reader(graph),
     )
 
     if args.json:
@@ -2602,9 +2701,16 @@ def main() -> int:
                          help="Skip the Gmail reply signal (Outlook + ack only)")
     p_check.add_argument("--json", action="store_true",
                          help="Emit JSON instead of human-readable")
+    p_new = sub.add_parser("new-ask-reply",
+                           help="Does a send in this row's thread answer the message that reopened it?")
+    p_new.add_argument("--id", required=True, help="The ledger row")
+    p_new.add_argument("--sent-now", action="store_true",
+                       help="The reply left a moment ago and may not be listed yet")
     args = parser.parse_args()
     if args.command == "check":
         return cmd_check(args)
+    if args.command == "new-ask-reply":
+        return cmd_new_ask_reply(args)
     parser.print_help()
     return 1
 
