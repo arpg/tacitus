@@ -416,7 +416,7 @@ def test_an_archive_closes_one_row_and_the_policy_sweep_keeps_the_source():
     stays inside the closer's source."""
     src = Path(ledger_sync.__file__).read_text()
     assert "co-closed with" not in src and "UPDATE ledger SET status" not in src
-    assert 'signal="user_archived"' in src and "sweep=False" in src
+    assert '"user_archived"' in src and "signal=signal" in src and "sweep=False" in src
     import closure
     sweep = Path(closure.__file__).read_text()
     sweep = sweep[sweep.index("def _sweep_siblings"):]
@@ -554,3 +554,74 @@ def test_archive_closes_only_detector_prefixes():
                ("response-AAq=", "priority-AAq=", "sched-AAq=", "thread-AAq="))
     assert not any(ledger_sync.archive_closes(i) for i in
                    ("survey-paper-outline-0928", "needs-response-x", "reopen-colleague-coffee"))
+
+
+# ── intake's rows for mail that owes work ──────────────────────────────
+
+SENT_ID = "FOLDER-SENT"
+WORK_ROW = "task-AbCdEfGhIjK="
+
+
+class ThreadGraph(TimedGraph):
+    """TimedGraph that knows the Sent Items folder."""
+
+    def graph_get(self, endpoint, params=None):
+        if endpoint == "/me/mailFolders/sentitems":
+            return {"id": SENT_ID}
+        return super().graph_get(endpoint, params)
+
+
+def _work_row(monkeypatch, thread):
+    monkeypatch.setattr(ledger_sync, "_SENT_FOLDER", [])
+    _add_row(WORK_ROW, msg_id="M-W", conv_id="CONV-W")
+    db = ledger_mod._get_db()
+    db.execute("UPDATE ledger SET type = 'task' WHERE id = ?", (WORK_ROW,))
+    db.commit()
+    db.close()
+    _use(monkeypatch, ThreadGraph(messages={"M-W": ARCHIVE_ID},
+                                  modified={"M-W": "2099-01-01T00:00:00Z"},
+                                  conversations={"CONV-W": thread}))
+
+
+def _proposal_of(entry_id) -> dict:
+    return _metadata_of(entry_id).get("close_proposal") or {}
+
+
+def test_a_reply_and_then_an_archive_close_a_row_for_mail_that_owes_work(monkeypatch, capsys):
+    """He answered in the thread and archived the mail: the pair is his
+    answer, where the archive alone would be a question."""
+    _work_row(monkeypatch, [
+        _msg("M-W", ARCHIVE_ID, received="2026-08-20T10:00:00Z"),
+        dict(_msg("M-OWN", SENT_ID, received="2026-08-20T11:00:00Z"),
+             sentDateTime="2026-08-20T11:00:00Z")])
+    out = _run_check(capsys)
+    assert out["closed"] == 1 and "held_ea_rows" not in out, out
+    assert _status(WORK_ROW) == "completed"
+    assert _metadata_of(WORK_ROW)["closed_by"]["signal"] == "replied_and_archived"
+
+
+def test_an_archive_alone_is_put_to_him_on_a_row_for_mail_that_owes_work(monkeypatch, capsys):
+    _work_row(monkeypatch, [_msg("M-W", ARCHIVE_ID, received="2026-08-20T10:00:00Z")])
+    out = _run_check(capsys)
+    assert out["closed"] == 0 and out["proposed"] == [WORK_ROW], out
+    assert _status(WORK_ROW) == "open"
+    prop = _proposal_of(WORK_ROW)
+    assert prop["signal"] == "user_archived" and prop["why"] == "you archived its mail"
+
+
+def test_a_message_he_wrote_before_the_mail_came_is_no_reply_to_it(monkeypatch, capsys):
+    _work_row(monkeypatch, [
+        dict(_msg("M-OWN", SENT_ID, received="2026-08-20T09:00:00Z"),
+             sentDateTime="2026-08-20T09:00:00Z"),
+        _msg("M-W", ARCHIVE_ID, received="2026-08-20T10:00:00Z")])
+    out = _run_check(capsys)
+    assert out["closed"] == 0 and out["proposed"] == [WORK_ROW], out
+    assert _proposal_of(WORK_ROW)["signal"] == "user_archived"
+
+
+def test_archive_is_heard_on_intakes_rows_and_never_on_a_row_the_ea_named():
+    assert all(ledger_sync.archive_heard(i) for i in
+               ("response-AAq=", WORK_ROW, "deadline-AbCdEfGhIjK=", "kept-AbCdEfGhIjK="))
+    assert not any(ledger_sync.archive_heard(i) for i in
+                   ("task-journal-manuscript-first-pass", "survey-paper-outline-0928",
+                    "deadline-short"))

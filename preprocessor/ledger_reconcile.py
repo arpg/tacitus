@@ -21,13 +21,14 @@ composes each thread into a brief, and Claude judges the briefs.
        the one project the words name. The rest form a loose bucket,
        chunked.
     3. One tool-less Claude call per group judges the briefs: open, done,
-       duplicate or lapsed (a chance that ended, such as a vote or an
-       RSVP), a thread for a row that has none, and one line on
-       what changed. Refs it invents are dropped. A kept thread (a
+       duplicate, lapsed (a chance that ended, such as a vote or an
+       RSVP) or no_ask (a new message reopened the row and asks him
+       nothing new; put to him only after two quiet days, no_ask_holds),
+       a thread for a row that has none, and one line on what changed. Refs it invents are dropped. A kept thread (a
        keep_from_frontier sender) reaches it as counts and dates only,
        and a row kept below Summary (keep_gate) as its title and dates,
        with no note or last action.
-    4. Code writes: a `done`, `duplicate` or `lapsed` verdict is a close PROPOSAL
+    4. Code writes: a `done`, `duplicate`, `lapsed` or `no_ask` verdict is a close PROPOSAL
        (closure.propose_or_promote; the morning briefing's "Looks done?"
        line and the DM card carry it, one click closes; a signal the hill
        climb promoted closes at once, with the bot's note and its Not done
@@ -77,9 +78,15 @@ DUP_SIGNAL = "llm:reconcile-duplicate"
 LAPSE_SIGNAL = "llm:reconcile-lapsed"
 ACTOR = "reconcile"
 MODEL = "opus"
-VERDICTS = ("open", "done", "duplicate", "lapsed")
+NO_ASK_SIGNAL = "llm:reconcile-no-ask"
+VERDICTS = ("open", "done", "duplicate", "lapsed", "no_ask")
 # A verdict that proposes a close, and the signal it proposes under.
-PROPOSING = {"done": SIGNAL, "duplicate": DUP_SIGNAL, "lapsed": LAPSE_SIGNAL}
+PROPOSING = {"done": SIGNAL, "duplicate": DUP_SIGNAL, "lapsed": LAPSE_SIGNAL,
+             "no_ask": NO_ASK_SIGNAL}
+# A row a new message reopened is put to the user as asking nothing new
+# only after the thread has been quiet this long: when such a message did
+# want an answer, he wrote it well inside two days.
+NO_ASK_QUIET_H = 48
 
 GROUP_CAP = 14          # rows per Claude call
 LOOSE_LABEL = "loose"
@@ -450,6 +457,10 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
         wait = _ledger.waiting_on_reply(row, now.astimezone().date())
         if wait:
             item["waiting_on_user_question"] = wait
+        if closure.renewed_at(row):
+            # The row was closed, and a new message on its thread opened
+            # it again (intake's renew): the judge may find it asks nothing.
+            item["reopened_by_new_message"] = closure.renewed_at(row)[:10]
         if row.get("owner_said"):
             # His word when he closed a row of this thread: a follow-up
             # that asks the same again is not new work on its own.
@@ -493,11 +504,12 @@ You get one group of open ledger rows ({group}) and, for each, what the mail sho
 
 For every row, by its ref, answer:
 - verdict: "done" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); "duplicate" when another row in this group (give `of`) carries the same work; "lapsed" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else "open". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.
+- "no_ask" is only for a row with `reopened_by_new_message`: his matter on that thread was settled, then a message came on that day and opened the row again. Two days have passed and he has not written. Decide whose move it is, in this order. First find the user's own last message in the thread and what it did: asked a question, requested something (a file, details, input), promised an action (to send, schedule, invite, check, update or follow up), offered times or a meeting, or answered or informed with nothing left hanging. Then read the messages after it. Say "no_ask" only when his last message left nothing hanging and the later messages put nothing to him: they thank him, acknowledge, confirm in a way that closes the matter with no detail left open, report status, or carry on among other people. Keep the row "open" when the later messages answer a question he asked, hand over what he requested or send something for his review (he asked because he means to act on it), accept, decline or counter a time when he is the one who places the meeting, or when a promise of his shows no sign that he kept it. A question put to him, a request, a decision, or work or a date he owes keeps the row "open", and so does any doubt. An `ask` that only says to acknowledge, to thank or to confirm receipt is no ask.
 - thread: for a row with candidate threads, the T ref that is the row's own thread, or "" when none is. A thread that merely mentions the topic is not the row's thread.
 - A submission, document, or form is completed by delivering the work, never by an acknowledgement or promise in email. A row with closes_on=submission needs submission evidence or the owner's explicit completion statement. Keep it open while it is only drafted or promised.
 - owner_said, when a row has it, is what the user already decided on its thread: his words in quotes, else what he did. Never write a note that goes against it.
 - note: one sentence, at most {note_chars} characters, on what the mail shows that the row's last_action does not: a reply arrived, the date moved, the thing was sent, who now owns it. Empty when nothing new happened, when the last_action already says it, or when the thread is kept (counts only); never write "nothing new" or that content is not visible. Plain words, no em-dash, no advice.
-- why: one short sentence for a done, duplicate or lapsed verdict, naming the message (date and who) that shows it.
+- why: one short sentence for a done, duplicate, lapsed or no_ask verdict, naming the message (date and who) that shows it.
 
 Answer with a JSON array of objects {{"ref", "verdict", "of", "thread", "note", "why"}}, one per row, no other text.
 
@@ -647,6 +659,11 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
                 out["threaded"].append({"id": row["id"], "conversation_id": conv,
                                         "on_row": not _ledger.closes_on_reply(row)})
                 touched = True
+        if v["verdict"] == "no_ask" and not no_ask_holds(row, by_ref[v["ref"]].get("thread"), now):
+            # Too soon, or not a row a message alone can settle: it stays
+            # open, and a later night may say it again.
+            v = {**v, "verdict": "open", "why": ""}
+            rec.update(verdict="open", why="")
         if v["verdict"] == "lapsed" and date_rule_ends(row, now):
             # Code closes this row on its date before the briefing
             # (ledger.close_lapsed): a proposal now would put a card up
@@ -680,6 +697,24 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
             _log(f"[reconcile] {row['id']} {v['verdict']}"
                  f"{' thread' if v['thread'] else ''}{' note' if v['note'] else ''}")
     return out
+
+
+def no_ask_holds(row: dict, view: dict | None, now: datetime) -> bool:
+    """A "no_ask" verdict may be put to the user: a new message reopened
+    the row, the row is one a reply settles (never work, a wait or a work
+    case), he has not written since the thread's latest message, and that
+    message is at least NO_ASK_QUIET_H old."""
+    if not closure.renewed_at(row) or not _ledger.closes_on_reply(row):
+        return False
+    if not isinstance(view, dict) or view.get("user_replied_after_latest"):
+        return False
+    try:
+        latest = datetime.fromisoformat(str(view.get("latest") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if latest.tzinfo is None:
+        latest = latest.replace(tzinfo=timezone.utc)
+    return now - latest >= timedelta(hours=NO_ASK_QUIET_H)
 
 
 def date_rule_ends(row: dict, now: datetime) -> bool:

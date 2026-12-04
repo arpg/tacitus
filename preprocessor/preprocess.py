@@ -2252,7 +2252,9 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     the new message arrived after the close, the row opens again on it:
     the new source id, the new ask, and closure's renew record (the close
     stood; evidence from before the new message does not close it again,
-    and evidence after it proposes the close)."""
+    and evidence after it proposes the close). A message
+    whose record asks nothing, or only for an acknowledgement
+    (ledger.record_courtesy_only), opens nothing."""
     row = _ledger_mod.get_entry(entry_id)
     if not row or row.get("status") not in ("completed", "closed"):
         return False
@@ -2265,6 +2267,11 @@ def _reopen_mail_row_if_newer(entry_id: str, item: dict, kind: dict) -> bool:
     closed_at = row.get("closed_at") or row.get("updated_at") or ""
     received = item.get("received", "") or ""
     if not received or received <= closed_at:
+        return False
+    if _ledger_mod.record_courtesy_only(item.get("remote_record")):
+        # A thank-you or an acknowledgement after the close asks nothing
+        # new: the close stands, and so does the reply that made it.
+        print(f"  {entry_id} stays closed: the new message asks nothing", file=sys.stderr)
         return False
     try:
         now = _ledger_mod._now()

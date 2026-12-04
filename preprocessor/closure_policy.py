@@ -31,6 +31,12 @@ read from `ledger_events`:
             the close (a renewal, closure.note_renew) is a new ask, and the
             close stood.
 
+A signal has one record per kind of row (closure.policy_key): its own
+name on detector rows, `<signal>+task` on intake's other mail rows and
+`<signal>+work` on rows the EA or the owner wrote. A reply in a thread
+answers the mail that asked for it far more often than it finishes work
+linked to that thread, so a wrong close on one kind never moves the other.
+
 Each decision belongs to the population of rows it was made on. Rows where
 the signal proposes by closure.tier hold its `proposal` decisions and, once
 it is promoted, its `promoted` closes; rows where it closes hold its
@@ -134,6 +140,7 @@ NEVER = frozenset(_closure.USER_SIGNALS | _closure.LINKED_SIGNALS
 # Model signals an owner process makes. A resident lane's model (llm:chat,
 # llm:<cron lane>) proposes, always.
 LLM_LOOP = frozenset({"llm:reconcile", "llm:reconcile-lapsed", "llm:reconcile-duplicate",
+                      "llm:reconcile-no-ask",
                       "llm:open-claims-audit", "llm:mail-tick"})
 _SIGNAL_RE = re.compile(r"[a-z][a-z0-9_:+.-]{0,60}")
 # The populations: rows where the signal proposes by closure.tier, and rows
@@ -158,9 +165,23 @@ def _parse(ts) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+# A signal's name on the rows that are not detector rows
+# (closure.policy_key): one record, and one state, per kind of row.
+ORIGIN_SUFFIXES = tuple(f"+{o}" for o in (_ledger.ORIGIN_MAIL_WORK, _ledger.ORIGIN_WORK))
+
+
+def base_signal(key: str) -> str:
+    """The signal a policy key names: the key less its kind of row."""
+    s = str(key or "")
+    for suffix in ORIGIN_SUFFIXES:
+        if s.endswith(suffix):
+            return s[:-len(suffix)]
+    return s
+
+
 def in_loop(signal: str) -> bool:
-    """Whether the hill climb may move this signal."""
-    s = str(signal or "")
+    """Whether the hill climb may move this signal (or policy key)."""
+    s = base_signal(signal)
     if not s or s in NEVER or not _SIGNAL_RE.fullmatch(s):
         return False
     return s in LLM_LOOP if s.startswith("llm:") else True
@@ -212,9 +233,12 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
     closes: dict[str, tuple[str, str, str]] = {}
     out: list[Decision] = []
     for e in evs:
-        eid, kind, sig, ts = e["entry_id"], e["kind"], str(e["signal"] or ""), str(e["ts"])
+        eid, kind, raw, ts = e["entry_id"], e["kind"], str(e["signal"] or ""), str(e["ts"])
         if eid in plugin_ids:
             continue
+        # Each decision is filed under the signal's key for this row's
+        # kind; the owner's own signals keep their names (never in the loop).
+        sig = _closure.policy_key(raw, eid) if in_loop(raw) else raw
         if kind == "propose":
             if in_loop(sig):
                 track = DEMOTED if e["tier"] == DEMOTED else "proposal"
@@ -223,7 +247,9 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
             right = kind == "confirm"
             held = proposals.pop(eid, {})
             named = _evidence(e["evidence"]).get("signals") if not right else None
-            for s in set(held) | {x for x in (named or [sig]) if isinstance(x, str)}:
+            also = {_closure.policy_key(x, eid) for x in (named or [raw])
+                    if isinstance(x, str) and in_loop(x)}
+            for s in set(held) | also:
                 if in_loop(s):
                     track, first = held.get(s, ("proposal", ts))
                     out.append(Decision(s, track, right, ts, ts, first, eid))
@@ -721,8 +747,22 @@ def demote_now(signal: str, how: str, *, entry_id: str = "") -> bool:
     return bool(moved)
 
 
+_ORIGIN_WORDS = {"+" + _ledger.ORIGIN_MAIL_WORK: "on mail that asks for work",
+                 "+" + _ledger.ORIGIN_WORK: "on rows Tacitus tracks"}
+
+
+def label(key: str) -> str:
+    """A policy key in words: the signal, and the kind of row when it is
+    not a detector row."""
+    s = str(key or "")
+    for suffix, words in _ORIGIN_WORDS.items():
+        if s.endswith(suffix):
+            return f"{s[:-len(suffix)]} ({words})"
+    return s
+
+
 def _health_line(ch: dict) -> str:
-    sig, to = ch.get("signal"), ch.get("to") or ""
+    sig, to = label(ch.get("signal")), ch.get("to") or ""
     if to == PROMOTED:
         head = f"Closure policy: {sig} now closes at once. You get a note with a Not done button."
     elif to == DEMOTED:

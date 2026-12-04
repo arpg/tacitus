@@ -471,6 +471,35 @@ def is_detector_row(entry_id: str) -> bool:
     return str(entry_id).startswith(DETECTOR_PREFIXES)
 
 
+# The other ids intake makes from one mail (preprocess.mail_row_kind, the
+# kept-mail rows): the mail owes work or carries a date, so the row tracks
+# that work. Intake's id is the prefix and the last 12 characters of the
+# conversation id; a row the EA names itself ("task-journal-first-pass")
+# has another shape.
+MAIL_WORK_PREFIXES = ("deadline-", "task-", "kept-")
+_INTAKE_ID = re.compile(r"(?:%s)[A-Za-z0-9_+/=-]{12}" % "|".join(
+    re.escape(p) for p in MAIL_WORK_PREFIXES))
+
+# Where a row came from, for the closure policy: evidence in a thread says
+# more about a row intake made from that thread's mail than about work the
+# EA tracks and linked to the thread.
+ORIGIN_DETECTOR = "detector"   # one row per mail that asks for a reply
+ORIGIN_MAIL_WORK = "task"      # intake's row for mail that owes work or a date
+ORIGIN_WORK = "work"           # a row the EA or the owner wrote
+
+
+def row_origin(entry_id: str) -> str:
+    """ORIGIN_DETECTOR, ORIGIN_MAIL_WORK or ORIGIN_WORK, read from the id."""
+    eid = str(entry_id or "")
+    if is_detector_row(eid):
+        return ORIGIN_DETECTOR
+    return ORIGIN_MAIL_WORK if _INTAKE_ID.fullmatch(eid) else ORIGIN_WORK
+
+
+def is_mail_work_row(entry_id: str) -> bool:
+    return row_origin(entry_id) == ORIGIN_MAIL_WORK
+
+
 # ── Vocabulary ──────────────────────────────────────────────────────────
 # One word for each kind of row a reader acts on. Writers fold the other
 # spellings in TYPE_ALIASES into these, and a main-EA row of any other type
@@ -4183,6 +4212,39 @@ def record_asks_nothing(rec: dict | None) -> bool:
     reply: its date can only be a chance or an event, never a debt."""
     return isinstance(rec, dict) and bool(rec) and not rec.get("needs_reply") \
         and not str(rec.get("ask") or "").strip()
+
+
+# An ask that is only a courtesy: the local model is told to invent no
+# acknowledgement as the ask, and still writes "Acknowledge receipt of the
+# CV" for a message that asks nothing. Such an ask names no second act.
+_COURTESY_ASK = re.compile(
+    r"\s*(?:(?:send|write|reply with)\s+(?:a|an)\s+(?:brief|short|quick)?\s*"
+    r"(?:note\s+|reply\s+|message\s+)?(?:of\s+)?(?:acknowledg\w+|thank\w*)"
+    r"|acknowledg\w+|thank\w*)\b", re.I)
+_SECOND_ACT = re.compile(
+    r"\b(?:and|then|also|,)\s+(?:to\s+)?(?:confirm|answer|address|decide|provide|send|share|"
+    r"review|clarify|schedule|propose|let|tell|give|reply|respond|ask|explain|choose|"
+    r"approve|sign|submit|complete|update|check|offer|suggest|indicate|state|say)\w*\b|\?",
+    re.I)
+
+
+def record_courtesy_only(rec: dict | None) -> bool:
+    """A single message's record owes the user nothing new: it asks
+    nothing (record_asks_nothing), or its whole ask is to acknowledge or
+    thank. A message
+    with work or a decision is never read this way (the date the model
+    notes on a courtesy is a meeting's or a mention, no debt); with no
+    record nothing is known and the answer is False."""
+    if not isinstance(rec, dict) or not rec:
+        return False
+    if rec.get("state") in ("todo", "decide"):
+        return False
+    if _mail_completion.non_email_work(rec):
+        return False
+    ask = str(rec.get("ask") or "").strip()
+    if not ask:
+        return not rec.get("needs_reply")
+    return bool(_COURTESY_ASK.match(ask)) and not _SECOND_ACT.search(ask)
 
 
 def lapses(entry: dict) -> bool:

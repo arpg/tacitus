@@ -105,7 +105,7 @@ def _add(conn, rid, *, type_="task"):
 def _confirms(conn, sig, n, *, start):
     """n proposals of `sig` on fresh rows, each confirmed a minute later."""
     for i in range(n):
-        eid = f"{sig.replace(':', '-')}-{i}"
+        eid = f"response-{sig.replace(':', '-')}-{i}"
         at = start + timedelta(hours=i)
         closure.record_event(conn, eid, "propose", tier=closure.PROPOSAL, signal=sig,
                              actor="reconcile", ts=_iso(at))
@@ -133,7 +133,7 @@ def test_a_forged_promotion_is_not_adopted_and_a_later_edit_changes_nothing(tree
     why, and the owner's file, once it exists, is all an owner process
     reads, whatever the copy says next."""
     conn = _db(tree["ea"])
-    _add(conn, "t1")
+    _add(conn, "response-t1")
     conn.commit()
     _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": _iso(T0 - timedelta(days=1)),
                                            "numbers": {"proposing": {"n": 99, "right": 99}}}}})
@@ -148,7 +148,7 @@ def test_a_forged_promotion_is_not_adopted_and_a_later_edit_changes_nothing(tree
     # The resident writes its copy again: an owner process reads its own file.
     _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": _iso(T0)}}})
     assert cp.state(SIG) == "" and cp.load()["signals"][SIG]["state"] == ""
-    out = closure.propose_or_promote(conn, "t1", signal=SIG, actor="reconcile", note="looks done")
+    out = closure.propose_or_promote(conn, "response-t1", signal=SIG, actor="reconcile", note="looks done")
     assert out["action"] == "proposed"
 
 
@@ -158,7 +158,7 @@ def test_a_promotion_the_owners_record_earned_is_adopted(tree, monkeypatch):
     once on it. A resident process reading the same copy does not."""
     conn = _db(tree["ea"])
     _confirms(conn, SIG, 16, start=T0 - timedelta(days=5))
-    _add(conn, "t1")
+    _add(conn, "response-t1")
     conn.commit()
     since = _iso(T0 - timedelta(days=1))
     _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": since, "why": "earned"}}})
@@ -228,12 +228,12 @@ def test_the_adoption_moves_only_toward_proposing(tree, monkeypatch):
     _confirms(conn, SIG, 16, start=T0 - timedelta(days=6))
     since = _iso(T0 - timedelta(days=4))
     at = T0 - timedelta(days=3)
-    closure.record_event(conn, "p1", "close", tier=cp.PROMOTED, signal=SIG, actor="reconcile",
+    closure.record_event(conn, "response-p1", "close", tier=cp.PROMOTED, signal=SIG, actor="reconcile",
                          ts=_iso(at))
-    closure.record_event(conn, "p1", "reopen", signal=SIG, actor="cli:owner",
+    closure.record_event(conn, "response-p1", "reopen", signal=SIG, actor="cli:owner",
                          ts=_iso(at + timedelta(hours=1)))
     for i in range(16):
-        closure.record_event(conn, f"a{i}", "close", tier=closure.DECISIVE, signal="user_archived",
+        closure.record_event(conn, f"response-a{i}", "close", tier=closure.DECISIVE, signal="user_archived",
                              actor="ledger_sync", ts=_iso(T0 - timedelta(days=20, hours=-i)))
     conn.commit()
     _mirror(tree["ea"], {"signals": {SIG: {"state": cp.PROMOTED, "since": since},
@@ -252,7 +252,7 @@ def test_a_resident_process_takes_a_demotion_from_its_copy_and_writes_nothing(tr
     hill climb's writes are the owner's."""
     conn = _db(tree["ea"])
     _add(conn, "response-a", type_="response_needed")
-    _add(conn, "t1")
+    _add(conn, "response-t1")
     conn.commit()
     p = _mirror(tree["ea"], {"signals": {"user_replied_outlook": {"state": cp.DEMOTED},
                                          "calendar_event_match": {"state": cp.PROMOTED}}})
@@ -260,7 +260,7 @@ def test_a_resident_process_takes_a_demotion_from_its_copy_and_writes_nothing(tr
     res = closure.settle(conn, "response-a", signal="user_replied_outlook", actor="ledger_sync",
                          note="replied")
     assert res["action"] == "proposed"
-    res = closure.settle(conn, "t1", signal="calendar_event_match", actor="closure_scrubber",
+    res = closure.settle(conn, "response-t1", signal="calendar_event_match", actor="closure_scrubber",
                          note="on the calendar")
     assert res["action"] == "proposed"
     assert cp.freeze() == {"refused": cp.NOT_OWNER} and cp.reset() == {"refused": cp.NOT_OWNER}
