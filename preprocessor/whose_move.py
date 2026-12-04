@@ -38,6 +38,11 @@ LAST = 8
 MSG_CHARS = 6000
 TIMEOUT_S = 180
 VERDICTS = ("asks", "no_ask", "unsure")
+# The two readings a "no_ask" needs, as the prompt has it: his last act
+# left nothing hanging, and the later mail puts nothing to him. The text
+# is untrusted mail, so code holds the model to its own steps.
+NO_ASK_AFTER = frozenset({"answered_or_informed", "none"})
+NO_ASK_SINCE = frozenset({"thanks_or_acknowledges", "status_or_fyi", "talks_to_others"})
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -121,9 +126,16 @@ def read(graph, conversation_id: str, *, chat=None, fetch=None, now: datetime | 
         return None
     if not isinstance(obj, dict) or obj.get("verdict") not in VERDICTS:
         return None
+    last, since = str(obj.get("owner_last_act") or ""), str(obj.get("since_then") or "")
+    props = SCHEMA["properties"]
+    if last not in props["owner_last_act"]["enum"] or since not in props["since_then"]["enum"]:
+        return None
+    verdict = obj["verdict"]
+    if verdict == "no_ask" and not (last in NO_ASK_AFTER and since in NO_ASK_SINCE):
+        verdict = "unsure"
     stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {"verdict": obj["verdict"], "owner_last_act": str(obj.get("owner_last_act") or ""),
-            "since_then": str(obj.get("since_then") or ""), "asof": _when(msgs[-1]), "at": stamp}
+    return {"verdict": verdict, "owner_last_act": last, "since_then": since,
+            "asof": _when(msgs[-1]), "at": stamp}
 
 
 def reader(graph):

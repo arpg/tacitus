@@ -4280,7 +4280,10 @@ or more, precision 0.85 or more, at most one kept open in the last 10)
 closes at once too, with no card, but never a high-stakes row
 (`closure.high_stakes`: a date still ahead, money or a dispute, work
 delivered somewhere else than by mail, a priority sender's mail), which
-still gets its card. A quiet close is listed like a promoted one, with
+still gets its card. A quiet close also leaves a high-stakes sibling in
+its thread open, and a quiet signal is promoted only on the proposals the
+owner answered, never on quiet closes nobody reopened. A frozen policy
+and a reset one (`unseeded`) start no signal quiet. A quiet close is listed like a promoted one, with
 Not done, and Home keeps it listed a day longer than other closes. One
 reopen does not move a quiet signal; it proposes again when two of its
 last five decisions were wrong or its precision since it began falls
@@ -4318,8 +4321,13 @@ thread has been quiet two days (`preprocessor/whose_move.py`: what his
 own last message did, what the mail since does, whether anything falls
 to him; kept on the row as `move`, read once per latest message); and
 `quiet_week`, seven days in which nobody wrote in the thread. A reading
-that finds an ask keeps the nightly `no_ask` off the row: it stays a
-reply he owes, in the reply queue, until he answers or the week passes.
+that finds an ask keeps the nightly `no_ask` and `quiet_week` off the
+row: it stays a reply he owes, in the reply queue, until he answers. Code
+holds a `no_ask` to the reading's own two steps (his last act left
+nothing open, the later mail puts nothing to him); any other pair is
+`unsure`. Both signals read quiet from the row's brief, so they wait for
+a run that read the inbox and sent mail and saw nothing later in the
+thread, and one run reads at most `MOVE_READS_PER_RUN` threads.
 A waiting row is never
 promoted, but for the user's archive of a waiting detector row's own mail.
 

@@ -298,8 +298,17 @@ def high_stakes(entry: dict, today: str = "") -> bool:
         return True
     if _ledger.closes_on(entry) == "submission" or mail_completion.non_email_work(entry):
         return True
-    due = str(entry.get("deadline") or "")[:10]
-    return bool(due) and due >= (today or _now()[:10])
+    due = _ledger.row_date(entry)
+    return bool(due) and due >= (today or _user_today())
+
+
+def _user_today() -> str:
+    """Today's date on the owner's clock (UTC when the zone is unknown)."""
+    try:
+        import user_tz
+        return datetime.now(timezone.utc).astimezone(user_tz.zone()).date().isoformat()
+    except Exception:
+        return _now()[:10]
 
 
 def _mail_done_closes(entry: dict) -> bool:
@@ -515,15 +524,16 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
     detector siblings the same evidence answers. Returns the ids closed
     (the row first), or [] when another process closed the row since it was
     read: nothing is written then (already_closed says how it was). A
-    promoted close keeps `why`, the line the bot's note gives the user."""
+    promoted close keeps `why`, the line the bot's note gives the user;
+    `key` is the policy key the close was made under, for a reopen."""
     now = _now()
 
     def closing(meta: dict) -> dict:
         meta["closed_by"] = {"signal": signal, "actor": actor, "tier": tier_, "at": now}
         if tier_ in AT_ONCE:
             meta["closed_by"]["why"] = (why or note or "")[:300]
-            if key:
-                meta["closed_by"]["key"] = key
+        if key:
+            meta["closed_by"]["key"] = key
         meta.pop("close_proposal", None)
         meta.pop(CLAIM_KEY, None)
         meta.pop(REJECT_CLAIM_KEY, None)
@@ -535,16 +545,18 @@ def _close_row(conn, row, *, signal: str, actor: str, note: str, evidence,
     closed = [row["id"]]
     if sweep if sweep is not None else signal in SWEEP_SIGNALS:
         closed += _sweep_siblings(conn, row, note=note, actor=actor,
-                                  evidence_ts=evidence_ts or now, now=now)
+                                  evidence_ts=evidence_ts or now, now=now,
+                                  quiet=tier_ == QUIET)
     return closed
 
 
 def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
-                    now: str) -> list[str]:
+                    now: str, quiet: bool = False) -> list[str]:
     """Close the open detector rows on the same conversation, within the
     closer's own source, whose mail came no later than the evidence: a reply
     or a statement answers the asks that came before it, and a mail that
-    arrived after it is a new ask."""
+    arrived after it is a new ask. A quiet close (`quiet`) leaves a
+    high-stakes sibling open: that row gets its own card."""
     conv = (row["conversation_id"] or "").strip()
     if not conv:
         return []
@@ -564,6 +576,8 @@ def _sweep_siblings(conn, row, *, note: str, actor: str, evidence_ts: str,
             continue
         if cases.is_case_row(_ledger._row_to_dict(sib)):
             continue  # a reply or a word about the thread never delivers a case's work
+        if quiet and high_stakes(_ledger._row_to_dict(sib)):
+            continue
         born = _parse(sib["date_identified"] or sib["created_at"])
         if cutoff is not None and born is not None and born > cutoff + timedelta(minutes=2):
             continue
@@ -634,7 +648,8 @@ def settle(conn: sqlite3.Connection, entry_id: str, *, signal: str, actor: str,
         t = move or t
         ids = _close_row(conn, row, signal=signal, actor=actor, note=note, evidence=evidence,
                          evidence_ts=evidence_ts, tier_=t, sweep=sweep, why=why,
-                         key=hill_key(signal, entry) if move in AT_ONCE else "")
+                         key=hill_key(signal, entry)
+                         if move in AT_ONCE or is_renewed(entry) else "")
         if not ids:
             return already_closed(conn, entry_id)
         out = {"action": "closed", "tier": t, "signal": signal, "ids": ids}

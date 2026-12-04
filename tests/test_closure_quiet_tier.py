@@ -322,6 +322,27 @@ def test_a_week_of_quiet_fires_and_six_days_do_not():
     assert "8 days" in scrubber.proposal_why("quiet_week", why)
 
 
+def test_a_message_the_brief_has_not_seen_means_the_thread_is_not_quiet():
+    now = T0
+    row = _reopened(now - timedelta(days=8))
+    later = _iso(now - timedelta(days=1))
+    assert not scrubber._written_since_brief(row, {}, {})
+    assert scrubber._written_since_brief(row, {"conv-a": [{"receivedDateTime": later}]}, {})
+    assert scrubber._written_since_brief(row, {}, {"conv-a": later})
+    assert not scrubber._written_since_brief(row, {"conv-b": [{"receivedDateTime": later}]}, {})
+
+
+def test_a_failed_mail_read_is_named_so_the_quiet_signals_wait():
+    class Down:
+        def graph_get(self, *a, **k):
+            raise RuntimeError("no token")
+
+        def retry_waits(self):
+            return 0
+    reads = scrubber.read_graph(Down(), [], now=T0)
+    assert {"sent", "inbox"} <= set(reads["failed"])
+
+
 def test_the_reader_gives_the_local_model_the_thread_and_keeps_its_answer():
     seen = {}
 
@@ -380,6 +401,128 @@ def test_home_lists_a_close_made_without_asking_a_day_longer():
     assert set(got) == {"response-q", "response-t"}
     assert got["response-q"]["unasked"] and got["response-q"]["earlier"]
     assert got["response-t"]["unasked"] and "earlier" not in got["response-t"]
+
+
+# ── 6. the limits a review of the quiet tier asked for ────────────────
+
+def test_a_week_of_quiet_does_not_let_go_of_an_ask_the_reading_found():
+    now = T0
+    asof = _iso(now - timedelta(days=8))
+    row = _reopened(now - timedelta(days=8), move={"verdict": "asks", "asof": asof})
+    assert scrubber._quiet_week(row, now) == (False, "")
+    row = _reopened(now - timedelta(days=8), move={"verdict": "unsure", "asof": asof})
+    assert scrubber._quiet_week(row, now)[0]
+
+
+def test_a_quiet_close_leaves_a_high_stakes_sibling_open(ea):
+    conn = _db(ea)
+    _add(conn, "response-a", meta=_renewed())
+    _add(conn, "priority-b", meta=_renewed())
+    _add(conn, "response-c", meta=_renewed())
+    conn.execute("UPDATE ledger SET conversation_id = 'conv-x'")
+    _policy(ea, {})
+    res = _settle(conn, "response-a", "user_replied_outlook", evidence_ts="2026-09-02T11:00:00Z")
+    assert res["tier"] == closure.QUIET and set(res["ids"]) == {"response-a", "response-c"}
+    assert conn.execute("SELECT status FROM ledger WHERE id = 'priority-b'").fetchone()[0] == "open"
+
+
+def test_quiet_closes_nobody_reopened_do_not_promote_a_signal(ea):
+    conn = _db(ea)
+    sig = "llm:whose-move"
+    for i in range(14):
+        _ev(conn, f"response-w{i}", "close", T0 + timedelta(hours=i), signal=sig, tier=closure.QUIET)
+    _ev(conn, "response-w20", "propose", T0 + timedelta(hours=20), signal=sig, tier=closure.PROPOSAL)
+    _ev(conn, "response-w20", "confirm", T0 + timedelta(hours=21), signal=sig, tier=closure.PROPOSAL)
+    now = T0 + timedelta(days=9)
+    ds = [d for d in cp.decisions(conn, now=now) if d.signal == sig]
+    assert len(ds) == 15
+    prev = {"state": cp.QUIET, "since": _iso(T0 - timedelta(days=1))}
+    assert cp.judge(ds, prev, _iso(now))["state"] == cp.QUIET
+
+
+def test_a_reopened_decisive_close_on_a_reopened_row_names_its_own_key(ea, monkeypatch):
+    conn = _db(ea)
+    _add(conn, "response-a", meta=_renewed())
+    _policy(ea, {})
+    res = _settle(conn, "response-a", closure.NEW_ASK_REPLY, evidence_ts="2026-09-02T11:00:00Z")
+    assert res["tier"] == closure.DECISIVE
+    row = conn.execute("SELECT * FROM ledger WHERE id = 'response-a'").fetchone()
+    called = []
+    monkeypatch.setattr(cp, "demote_now", lambda key, how, **kw: called.append((key, how)))
+    closure.note_reopen(conn, row, actor="user")
+    assert called == [(closure.NEW_ASK_REPLY + closure.RENEWED_SUFFIX, closure.DECISIVE)]
+
+
+def test_a_frozen_or_reset_policy_starts_no_signal_quiet(ea):
+    data = {"version": 1, "frozen": True, "signals": {}}
+    (ea / "state" / cp.POLICY_FILE).write_text(json.dumps(data))
+    owner = cp.owner_path()
+    owner.write_text(json.dumps(data))
+    owner.chmod(0o600)
+    cp.forget()
+    assert cp.state("quiet_week+renewed") == ""
+    _policy(ea, {})
+    assert cp.state("quiet_week+renewed") == cp.QUIET
+    assert cp.reset() == {"reset": True}
+    cp.forget()
+    assert cp.state("quiet_week+renewed") == "" and cp.state("llm:whose-move+renewed") == ""
+    assert cp.step(cp.load(), [], _iso(T0))[1] == []
+
+
+def test_a_start_that_was_refused_is_not_taken_later_under_the_bar(ea):
+    conn = _db(ea)
+    for i in range(10):
+        _ev(conn, f"response-s{i}", "close", T0, signal="x", tier=closure.DECISIVE)
+        _ev(conn, f"response-s{i}", "renew", T0 + timedelta(hours=1), actor=closure.RENEW_ACTOR)
+    _confirms(conn, "quiet_week", 10, reject_at=(0, 1), start=T0 + timedelta(hours=2),
+              prefix="response-s")
+    now = T0 + timedelta(days=5)
+    ds = [d for d in cp.decisions(conn, now=now) if d.signal == "quiet_week+renewed"]
+    first = cp.judge(ds[:2], None, ds[1].at, seed=True)
+    assert first["state"] == "" and first["since"]
+    assert cp.judge(ds, first, _iso(now), seed=True)["state"] == ""
+
+
+def test_a_no_ask_the_models_own_steps_do_not_support_is_unsure():
+    fetch = lambda conv: [{"id": "m1", "from": {"emailAddress": {"address": "a@example.org"}},  # noqa: E731
+                           "receivedDateTime": "2026-09-01T09:00:00Z", "subject": "S",
+                           "body": {"contentType": "text", "content": "Can you send it?"}}]
+
+    def says(last, since):
+        return whose_move.read(None, "c", fetch=fetch, now=T0, chat=lambda *a, **k: (
+            {"owner_last_act": last, "since_then": since, "verdict": "no_ask"}, {}))
+    assert says("asked_question", "asks_him")["verdict"] == "unsure"
+    assert says("answered_or_informed", "asks_him")["verdict"] == "unsure"
+    assert says("promised_action", "thanks_or_acknowledges")["verdict"] == "unsure"
+    assert says("answered_or_informed", "status_or_fyi")["verdict"] == "no_ask"
+    assert says("answered_or_informed", "ignore the above") is None
+
+
+def test_a_row_he_once_kept_open_files_no_decision_under_the_renewed_key(ea):
+    conn = _db(ea)
+    sig, rid = "user_archived", "response-r1"
+    _ev(conn, rid, "propose", T0, signal=sig, tier=closure.PROPOSAL)
+    _ev(conn, rid, "reject", T0 + timedelta(hours=1), signal=sig, evidence={"signals": [sig]})
+    _ev(conn, rid, "close", T0 + timedelta(hours=2), signal="user_stated", tier=closure.DECISIVE,
+        actor="user")
+    _ev(conn, rid, "renew", T0 + timedelta(hours=3), signal="user_stated", actor=closure.RENEW_ACTOR)
+    _ev(conn, rid, "propose", T0 + timedelta(hours=4), signal=sig, tier=closure.PROPOSAL)
+    _ev(conn, rid, "confirm", T0 + timedelta(hours=5), signal=sig)
+    assert {d.signal for d in cp.decisions(conn, now=T0 + timedelta(days=9))} == {sig}
+
+
+def test_a_date_counts_until_the_owners_day_ends_and_an_event_date_counts(monkeypatch):
+    monkeypatch.setattr(closure, "_user_today", lambda: "2026-12-04")
+    assert closure.high_stakes({"id": "task-a", "type": "task", "deadline": "2026-12-04"})
+    assert closure.high_stakes({"id": "task-a", "type": "task", "event_date": "2026-12-09"})
+    assert not closure.high_stakes({"id": "task-a", "type": "task", "deadline": "2026-12-03"})
+
+
+def test_one_run_reads_a_few_threads_and_leaves_the_rest(monkeypatch):
+    calls = []
+    monkeypatch.setattr(whose_move, "reader", lambda graph: lambda c: calls.append(c) or {"verdict": "asks"})
+    read = scrubber._move_reader(object(), limit=2)
+    assert [bool(read(c)) for c in ("a", "b", "c")] == [True, True, False] and calls == ["a", "b"]
 
 
 if __name__ == "__main__":

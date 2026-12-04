@@ -269,7 +269,9 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
     closes: dict[str, tuple[str, str, str]] = {}
     # Rows a new message reopened that the owner has not judged since:
     # their decisions belong to the `+renewed` keys (closure.is_renewed).
+    # A row he kept open stays out of them, as closure.is_renewed has it.
     renewed: set[str] = set()
+    kept: set[str] = set()
     out: list[Decision] = []
     for e in evs:
         eid, kind, raw, ts = e["entry_id"], e["kind"], str(e["signal"] or ""), str(e["ts"])
@@ -277,7 +279,8 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
             continue
         # Each decision is filed under the signal's key for this row's
         # kind; the owner's own signals keep their names (never in the loop).
-        sig = _closure.policy_key(raw, eid, renewed=eid in renewed) if in_loop(raw) else raw
+        again = eid in renewed and eid not in kept
+        sig = _closure.policy_key(raw, eid, renewed=again) if in_loop(raw) else raw
         if kind == "propose":
             if in_loop(sig):
                 track = DEMOTED if e["tier"] == DEMOTED else "proposal"
@@ -286,10 +289,11 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
             right = kind == "confirm"
             held = proposals.pop(eid, {})
             named = _evidence(e["evidence"]).get("signals") if not right else None
-            also = {_closure.policy_key(x, eid, renewed=eid in renewed) for x in (named or [raw])
+            also = {_closure.policy_key(x, eid, renewed=again) for x in (named or [raw])
                     if isinstance(x, str) and in_loop(x)}
             if not right:
                 renewed.discard(eid)
+                kept.add(eid)
             for s in set(held) | also:
                 if in_loop(s):
                     track, first = held.get(s, ("proposal", ts))
@@ -309,6 +313,7 @@ def decisions(conn: sqlite3.Connection, *, since: str = "", now: datetime | None
                 renewed.add(eid)
             else:
                 renewed.discard(eid)
+                kept.add(eid)
             pending = closes.pop(eid, None)
             if pending is None:
                 continue
@@ -417,8 +422,9 @@ def judge(ds: list[Decision], prev: dict | None, now: str, *, seed: bool = False
             return move("", _say(_numbers(promoted_after), "closes")
                         + "; a close was reopened, so it proposes again")
         return keep
-    if any(d.track == "proposal" for d in pop[PROPOSING]) and _earns(pop[PROPOSING]):
-        return move(PROMOTED, _say(numbers["proposing"], "proposals")
+    asked = [d for d in pop[PROPOSING] if d.track != QUIET]
+    if any(d.track == "proposal" for d in asked) and _earns(asked):
+        return move(PROMOTED, _say(_numbers(asked), "proposals")
                     + f"; none kept open in the last {PROMOTE_CLEAN}")
     if state == QUIET:
         quiet_after = [d for d in after if d.track in PROPOSING]
@@ -429,7 +435,10 @@ def judge(ds: list[Decision], prev: dict | None, now: str, *, seed: bool = False
     if _earns_quiet(pop[PROPOSING]):
         return move(QUIET, _say(numbers["proposing"], "decisions")
                     + f"; at most one kept open in the last {QUIET_CLEAN}")
-    if seed and not since and not _fails_quiet(pop[PROPOSING]):
+    if seed and not since:
+        if _fails_quiet(pop[PROPOSING]):
+            return move("", _say(numbers["proposing"], "decisions")
+                        + "; its first closes were kept open, so it does not start quiet")
         return move(QUIET, "it starts quiet: its backtest was right at least 85 times in 100")
     return keep
 
@@ -447,7 +456,8 @@ def step(policy: dict, ds: list[Decision], now: str) -> tuple[dict, list[dict]]:
     changes: list[dict] = []
     for sig in sorted(set(by) | {s for s in old if in_loop(s)}):
         prev = old.get(sig) if isinstance(old.get(sig), dict) else {}
-        rec = judge(by.get(sig, []), prev, now, seed=seeded(sig))
+        rec = judge(by.get(sig, []), prev, now,
+                    seed=seeded(sig) and not policy.get("unseeded"))
         if frozen and rec["state"] != (prev.get("state") or ""):
             rec = {**rec, "state": prev.get("state") or "", "since": prev.get("since") or "",
                    "why": prev.get("why") or ""}
@@ -734,8 +744,10 @@ def recorded(signal: str) -> str:
     rec = (got["data"].get("signals") or {}).get(signal)
     if not isinstance(rec, dict):
         # No record yet: a seeded signal starts quiet once the hill climb
-        # has a file (the nightly run records it with its first decision).
-        rec = {"state": QUIET} if got["data"] and seeded(signal) else {}
+        # has a file (the nightly run records it with its first decision),
+        # unless the policy is frozen or was reset.
+        rec = ({"state": QUIET} if got["data"] and seeded(signal)
+               and not got["data"].get("frozen") and not got["data"].get("unseeded") else {})
     st = rec.get("state")
     if st in AT_ONCE and not got["buttons"]:
         return ""
@@ -793,8 +805,9 @@ def _base(data: dict) -> dict:
            "updated_at": data.get("updated_at") or "",
            "renewals_repaired": data.get("renewals_repaired") or "",
            "thresholds": thresholds()}
-    if data.get("adopted_at"):
-        out["adopted_at"] = data["adopted_at"]
+    for key in ("adopted_at", "unseeded"):
+        if data.get(key):
+            out[key] = data[key]
     return out
 
 
@@ -969,7 +982,9 @@ def freeze(on: bool = True) -> dict:
 
 
 def reset() -> dict:
-    """Every signal back to what closure.tier says; the history stays."""
+    """Every signal back to what closure.tier says; the history stays. No
+    signal starts quiet after it (`unseeded`): each earns quiet from its
+    decisions."""
     def fn(cur: dict) -> dict:
         data = _base(cur)
         now = _iso(_now_dt())
@@ -979,6 +994,7 @@ def reset() -> dict:
                                         "why": "the policy was reset", "posted": False})
         data["changes"] = data["changes"][-CHANGES_KEEP:]
         data["signals"] = {}
+        data["unseeded"] = now
         return data
     if not _write(fn):
         return {"refused": NOT_OWNER if not _owner() else "the policy file was not written"}

@@ -893,11 +893,26 @@ def _whose_move(entry: dict, move_read, moves: dict, now: datetime | None = None
                   f"since={move.get('since_then')}, at={move.get('asof')})")
 
 
+def _written_since_brief(entry: dict, inbox_by_conv: dict, sent_conv_times: dict) -> bool:
+    """This run's mail reads hold a message in the row's thread that is
+    later than the brief's latest: the brief is behind, so the thread is
+    not known to be quiet."""
+    cid = entry.get("conversation_id") or ""
+    latest = closure._parse((entry.get("thread_brief") or {}).get("latest"))
+    if not cid or latest is None:
+        return False
+    seen = [m.get("receivedDateTime") or "" for m in inbox_by_conv.get(cid) or []]
+    seen.append(sent_conv_times.get(cid) or "")
+    return any(t is not None and t > latest for t in map(closure._parse, seen))
+
+
 def _quiet_week(entry: dict, now: datetime | None = None) -> tuple[bool, str]:
     """`quiet_week`: a new message reopened the row, and for QUIET_WEEK_DAYS
-    days nobody has written in its thread, the owner included."""
+    days nobody has written in its thread, the owner included. A row
+    whose thread the local model read as an ask to the owner stays a reply
+    he owes (ledger.reply_backlog)."""
     quiet = _quiet_hours(entry, now)
-    if quiet is None or quiet < QUIET_WEEK_DAYS * 24:
+    if quiet is None or quiet < QUIET_WEEK_DAYS * 24 or closure.move_says(entry) == "asks":
         return False, ""
     return True, f"{QUIET_WEEK_SIGNAL} (quiet_days={int(quiet // 24)})"
 
@@ -2244,7 +2259,8 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
                    dry_run: bool = False,
                    db_path: Path | None = None,
                    veto_store_path: Path | None = None,
-                   outlook_thread_fetch=None, move_read=None) -> dict:
+                   outlook_thread_fetch=None, move_read=None,
+                   mail_read: bool = True) -> dict:
     """Run the closure pass. Returns a summary dict.
 
     All inputs are optional; missing inputs cause the corresponding
@@ -2256,7 +2272,9 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     that the user has since written in (answers_new_ask). `move_read`
     (conversation id -> whose_move.read's answer, or None) reads a reopened
     row's thread on the local model once it has been quiet two days; with
-    none, only a move the row already holds is used.
+    none, only a move the row already holds is used. `mail_read` False
+    says this run could not read the mail: the two signals that close a
+    reopened row on a quiet thread do not fire.
 
     `outlook_archive` is optional and additive: it feeds the two
     conversation-id-free signals only (see `_split_archive`). The
@@ -2431,8 +2449,11 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
             # Signals 11 and 12, for a row a new message reopened: nothing
             # in the thread falls to the owner (the local model's reading),
             # or the thread has been quiet for a week.
-            yield _whose_move(entry, move_read, moves)
-            yield _quiet_week(entry)
+            # Quiet is read from the row's brief, so both wait for a run
+            # that read the mail and saw nothing later in the thread.
+            if mail_read and not _written_since_brief(entry, inbox_by_conv, sent_conv_times):
+                yield _whose_move(entry, move_read, moves)
+                yield _quiet_week(entry)
 
         # The first signal that fires and that the user has not refused for
         # this row (closure.vetoed: "Still open" or a reopen, at or after
@@ -2590,6 +2611,7 @@ class GraphReads:
         self.ladder_spent = False
         self.calls = 0
         self.stopped = ""
+        self.failed: list[str] = []
 
     def _waits(self) -> int:
         try:
@@ -2620,6 +2642,7 @@ class GraphReads:
                 data = self.graph.graph_get(link, query, **kw)
             except Exception as e:
                 print(f"  WARNING: Outlook {name} read failed: {e}", file=sys.stderr)
+                self.failed.append(name)
                 if _circuit_open(e):
                     self.stopped = f"the {name} read met an open circuit breaker"
                 elif _transient(e) and single:
@@ -2641,7 +2664,8 @@ def read_graph(graph, open_entries: list[dict], *,
                deadline_s: float = READ_DEADLINE_S) -> dict:
     """The Graph evidence of one live check: {"sent", "inbox", "archive",
     "calendar"} lists, "calls" (graph_get calls, one a page, each with any
-    retries it made) and "stopped" (why the reads ended early, or "").
+    retries it made), "stopped" (why the reads ended early, or "") and
+    "failed" (the reads a call failed in or that were never made).
     Reads that ended early log one line."""
     now = now or datetime.now(timezone.utc)
     reads = GraphReads(graph, deadline_s=deadline_s, clock=clock)
@@ -2682,6 +2706,7 @@ def read_graph(graph, open_entries: list[dict], *,
               "again", file=sys.stderr)
     out["calls"] = reads.calls
     out["stopped"] = reads.stopped
+    out["failed"] = sorted(set(reads.failed) | set(unread))
     return out
 
 
@@ -2710,12 +2735,27 @@ def thread_reader(graph):
     return fetch
 
 
-def _move_reader(graph):
+# Threads one run gives the local model: each read can take minutes, and
+# the rest wait for the next run.
+MOVE_READS_PER_RUN = 4
+
+
+def _move_reader(graph, limit: int = MOVE_READS_PER_RUN):
     try:
         import whose_move
-        return whose_move.reader(graph)
+        read = whose_move.reader(graph)
     except Exception:
         return None
+    if read is None:
+        return None
+    left = [limit]
+
+    def capped(conversation_id: str):
+        if left[0] <= 0:
+            return None
+        left[0] -= 1
+        return read(conversation_id)
+    return capped
 
 
 def _load_user_gmail_accounts() -> list[str]:
@@ -2778,6 +2818,7 @@ def cmd_check(args) -> int:
         dry_run=args.dry_run,
         outlook_thread_fetch=thread_reader(graph),
         move_read=_move_reader(graph),
+        mail_read=graph is not None and not ({"sent", "inbox"} & set(reads.get("failed") or [])),
     )
 
     if args.json:

@@ -5993,7 +5993,7 @@ def handle_reopen_closed(ev: "_chat.ActionEvent"):
         return
     ok = _reopen_closed(rid)
     _replace_buttons_with_status(ev.card.channel, ev.card.id,
-                                 f":leftwards_arrow_with_hook: {HOLD_SAID} Next time I ask first." if ok
+                                 f":leftwards_arrow_with_hook: {HOLD_SAID}" if ok
                                  else ":information_source: It changed since the card. Nothing was done.")
 
 

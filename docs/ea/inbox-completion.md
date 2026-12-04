@@ -40,7 +40,9 @@ acknowledgement) opens nothing, and the nightly reconcile proposes a
 reopened row whose new messages ask nothing after two quiet days. The
 hourly scrubber also has the local model read such a thread's full text
 after two quiet days (`llm:whose-move`, the row's `move`), and closes a
-reopened row nobody wrote in for seven days (`quiet_week`).
+reopened row nobody wrote in for seven days (`quiet_week`), unless that
+reading found an ask to the user. Neither fires in a run that could not
+read the mail.
 
 ## Closes the user no longer clicks
 

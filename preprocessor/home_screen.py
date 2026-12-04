@@ -2467,12 +2467,14 @@ def build(src: Sources) -> dict:
     tmr_says = tmr.pop("says", []) if tmr else []
     fold_ = fold(md, back, after, len(morning), len(away), len(mine))
     words = (f"for {when}" if after else "left for you")
-    tally = {"done": len(got), "left": len(shown), "say": f"{'thing' if len(shown) == 1 else 'things'} {words}",
-             "label": f"{len(got)} done today, {len(shown)} {words}"}
+    # A close made without asking stays listed a day longer; today's count leaves it out.
+    did = sum(1 for g in got if not g.get("earlier"))
+    tally = {"done": did, "left": len(shown), "say": f"{'thing' if len(shown) == 1 else 'things'} {words}",
+             "label": f"{did} done today, {len(shown)} {words}"}
     # What each card on the page says, and the facts it states, typed: the
     # greeting may share a card's fact, never its sentence (repeats).
     cards: dict = {}
-    card_says(cards, "tally", tally["label"], {("left", len(shown)), ("done", len(got))}
+    card_says(cards, "tally", tally["label"], {("left", len(shown)), ("done", did)}
               | ({("when", when)} if after else set()))
     if clear_:
         card_says(cards, "clear", f"{clear_['head']} {clear_['line']}",
