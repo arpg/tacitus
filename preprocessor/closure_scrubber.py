@@ -511,6 +511,7 @@ def proposal_why(signal: str, reason: str) -> str:
     lines = {
         "user_replied_outlook": f"you replied in its thread on {sent}",
         "user_replied_gmail": f"you replied in its Gmail thread on {sent}",
+        "replied_with_document": f"you answered in its thread with a file on {sent}",
         "inbound_ack": f"the latest message in its thread, from {who}, reads as "
                        f"{(label or 'an acknowledgement').replace('-', ' ')}",
         "confirmation_email": f"a confirmation came from {who}: {subject}",
@@ -740,7 +741,8 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
     With `sent_by_conv` the sent messages are checked for the entry's
     correspondent among their recipients (`_forward_only_reason`); a
     forward of the request to third parties holds the entry open and is
-    recorded in `near_misses`. Without it (the missed-closure autopsy,
+    recorded in `near_misses`; a reply that carries a file, on any row but
+    a detector row, fires as `replied_with_document`. Without it (the missed-closure autopsy,
     older callers) the time index alone decides, as before.
     """
     cid = entry.get("conversation_id") or ""
@@ -766,7 +768,31 @@ def _user_replied_outlook(entry: dict, sent_conv_times: dict[str, str],
                     "ts": _utc_now(),
                 })
             return (False, "")
+        if _replied_with_file(entry, sent_by_conv.get(cid) or [], entry_date):
+            return (True, f"replied_with_document (sent={last_sent})")
     return (True, f"user_replied_outlook (sent={last_sent})")
+
+
+def _replied_with_file(entry: dict, msgs: list, entry_date: str) -> bool:
+    """The user answered in this row's thread with a file: one of his
+    messages there after the row began carries an attachment (Graph's
+    hasAttachments, which leaves out inline images) and goes to the person
+    who asked. On a row intake made for mail that owes work the work went
+    back with the reply, and the policy closes the row where a bare reply
+    only proposes (closure.MAIL_DONE_SIGNALS); on a row the EA tracks it
+    proposes, and is heard after a bare reply was refused. A detector row
+    closes on any reply, so nothing is read for it."""
+    if ledger_mod.is_detector_row(entry.get("id") or ""):
+        return False
+    addr = (entry.get("from_email") or "").strip().lower()
+    for m in msgs:
+        ts = m.get("sentDateTime") or m.get("receivedDateTime") or ""
+        if not m.get("hasAttachments") or (entry_date and ts and ts <= entry_date):
+            continue
+        rcpts = _msg_recipients(m)
+        if not addr or not rcpts or addr in rcpts:
+            return True
+    return False
 
 
 def _thread_has_inbound_before(msgs: list, account: str,
@@ -2344,7 +2370,7 @@ PAGE_SIZE = 100
 MAIL_CAP = 500
 CALENDAR_CAP = 300
 SENT_FIELDS = ("subject,from,toRecipients,ccRecipients,sentDateTime,"
-               "receivedDateTime,conversationId")
+               "receivedDateTime,conversationId,hasAttachments")
 INBOX_FIELDS = "subject,from,receivedDateTime,bodyPreview,conversationId"
 ARCHIVE_FIELDS = ("subject,from,toRecipients,ccRecipients,sentDateTime,"
                   "receivedDateTime")

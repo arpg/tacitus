@@ -438,6 +438,25 @@ def test_repair_ids(led, monkeypatch, capsys):
 
 # ── intake (preprocess.py) ─────────────────────────────────────────────
 
+def test_intake_keeps_a_closed_row_closed_on_a_message_that_asks_nothing(led):
+    """A thank-you after the close asks nothing new: the row stays closed
+    and the reply that closed it stands. A message with a real ask opens it."""
+    put("response-p9", type="response_needed", status="completed", closed_at=CLOSED,
+        conversation_id="conv-p9", source_message_id="m-old", email_archived=1,
+        metadata={"closed_by": {"signal": "user_replied_outlook", "tier": "decisive", "at": CLOSED}})
+    before = snap("response-p9")
+    kind = {"description": "Needs response: the CV", "notes": "Here is my CV, thanks!"}
+    thanks = {"message_id": "m-new", "received": "2026-11-19T10:00:00Z",
+              "remote_record": {"needs_reply": True, "state": "needs-reply",
+                                "ask": "Acknowledge receipt of the CV."}}
+    assert preprocess._reopen_mail_row_if_newer("response-p9", thanks, kind) is False
+    assert snap("response-p9") == before and not events("response-p9", "renew")
+    ask = dict(thanks, remote_record={"needs_reply": True, "state": "needs-reply",
+                                      "ask": "Confirm whether the letter can go out Friday."})
+    assert preprocess._reopen_mail_row_if_newer("response-p9", ask, kind) is True
+    assert snap("response-p9")["status"] == "open"
+
+
 def test_intake_reopens_a_closed_row_on_a_newer_message(led):
     put("response-p1", type="response_needed", status="completed", closed_at=CLOSED,
         conversation_id="conv-p1", source_message_id="m-old", email_archived=1,

@@ -6,8 +6,10 @@ row that is done should close. The policy splits the evidence in two.
   decisive   evidence tied to this row that means its work happened: the
              user said so or clicked; a draft, event or scheduled send that
              names the row went out; the user's own reply to the person a
-             reply row owes; the user's archive of a detector row's mail; a
-             duplicate folded into a row that stays open. It closes.
+             reply row owes; the user's archive of a detector row's mail; on
+             any row intake made from one mail, the user's message in its
+             thread followed by his archive of it, or his reply with a
+             file; a duplicate folded into a row that stays open. It closes.
   proposal   everything else that suggests the row is done: a calendar
              match, an acknowledgement, a reply in a thread that carries
              other work, a model's reading of the thread. It never changes
@@ -26,10 +28,14 @@ A new message on a closed row's thread opens the row again (intake,
 note_renew()). That is a new ask, not the user's judgment: the close
 stood, and no signal is refused for it. Evidence from before the new
 message is refused; evidence after it proposes, since a reply or an
-archive ends an active thread's work less often than a first ask's.
+archive ends an active thread's work less often than a first ask's. A
+message that asks nothing new (a thank-you, an acknowledgement) opens
+nothing (ledger.record_courtesy_only).
 
 The hill climb (closure_policy.py) moves whole signals between the two
-tiers by the user's record with them: a `promoted` signal's proposals
+tiers by the user's record with them, one record per signal and kind of
+row (policy_key: a detector row, intake's other mail rows, a row the EA
+wrote): a `promoted` signal's proposals
 close at once (do-and-tell: the bot archives the mail and posts one line
 with a Reopen button), a `demoted` signal's closes become proposals. Only
 an owner process's evidence is promoted, never a row the user kept open
@@ -101,6 +107,15 @@ REPLY_SIGNALS = frozenset({
 # The user moved the row's own mail out of the inbox. Decisive only on a
 # detector row, the one row whose whole content is that mail.
 ARCHIVE_SIGNALS = frozenset({"user_archived"})
+# The user finished with a row's mail in a way that names its work: wrote
+# in its thread and then moved the mail out of the inbox, or answered with
+# a file. Decisive on any row intake made from that mail (tier()).
+MAIL_DONE_SIGNALS = frozenset({"replied_and_archived", "replied_with_document"})
+# Every signal that reads the user's own message in the row's thread. On a
+# row a reply never finishes by itself, one of these the user refused is
+# not asked again when he writes in the thread once more (vetoed()).
+THREAD_REPLY_SIGNALS = REPLY_SIGNALS | frozenset({
+    "reply_in_thread", "user_wrote_in_thread", "handled_in_thread"})
 # Bookkeeping that loses no obligation: a duplicate folded into a row that
 # stays open, a detector sibling answered by the same evidence, and an
 # item that follows its parts (ledger.roll_up: every part done, every part
@@ -229,6 +244,8 @@ def tier(signal: str, entry: dict) -> str:
         # or a send that names the row decides, other evidence proposes,
         # and the hill climb may promote a signal the user confirms here.
         return PROPOSAL
+    if signal in MAIL_DONE_SIGNALS:
+        return DECISIVE if _mail_done_closes(entry) else PROPOSAL
     if signal in REPLY_SIGNALS:
         return DECISIVE if _ledger.closes_on_reply(entry) else PROPOSAL
     if signal in ARCHIVE_SIGNALS:
@@ -247,6 +264,26 @@ def tier(signal: str, entry: dict) -> str:
     if how == "event" and signal in EVENT_SIGNALS:
         return DECISIVE
     return PROPOSAL
+
+
+def _mail_done_closes(entry: dict) -> bool:
+    """A reply followed by an archive, or a reply with a file, finishes
+    this row: intake made it from that mail, and its work is not a
+    submission or a form somewhere else, which no email delivers."""
+    if _ledger.row_origin(entry.get("id") or "") == _ledger.ORIGIN_WORK:
+        return False
+    return mail_completion.response_mode(entry) not in ("submission", "form")
+
+
+def policy_key(signal: str, entry_id: str) -> str:
+    """The hill climb's name for `signal` on this row (closure_policy.py):
+    the signal on a detector row, `<signal>+task` on intake's other mail
+    rows and `<signal>+work` on a row the EA or the owner wrote. The
+    owner's record with a signal on one kind of row says little about the
+    others: a reply in a thread answers the mail that asked for it far
+    more often than it finishes work linked to that thread."""
+    origin = _ledger.row_origin(entry_id)
+    return signal if origin == _ledger.ORIGIN_DETECTOR else f"{signal}+{origin}"
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -343,7 +380,10 @@ def vetoed(entry: dict, signal: str, evidence_ts: str = "", now: datetime | None
     evidence (a later reply, a later archive) is new information and is
     heard. A model signal has no evidence clock; a refusal silences it for
     LLM_VETO_DAYS. A new ask (NEW_ASK) refuses evidence with a clock no
-    newer than the new message; evidence with no clock is heard."""
+    newer than the new message; evidence with no clock is heard. On a row
+    a reply does not finish by itself (ledger.closes_on_reply), a refused
+    reply signal refuses every later one: only his word, a send that names
+    the row or evidence of another kind is heard."""
     vetoes = entry.get("close_vetoes") or {}
     if not isinstance(vetoes, dict):
         return False
@@ -358,6 +398,12 @@ def vetoed(entry: dict, signal: str, evidence_ts: str = "", now: datetime | None
     if renewed is not None and ev is not None and ev <= renewed:
         return True
     kept = vetoes.get(KEPT_OPEN)
+    if kept and signal in THREAD_REPLY_SIGNALS and not _ledger.closes_on_reply(entry) \
+            and any(s in vetoes for s in THREAD_REPLY_SIGNALS):
+        # A reply in the thread was a guess about this row, and the user
+        # said the guess was wrong. The next message he writes there is the
+        # same guess again, so it is not put to him twice.
+        return True
     return bool(kept) and _refuses(kept, family, ev, now, same_signal=False)
 
 
@@ -647,9 +693,11 @@ def resident_actor(actor: str) -> bool:
 def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     """The hill climb's move for this signal on this row (closure_policy.py):
     PROMOTED when a proposal closes at once, DEMOTED when decisive evidence
-    proposes instead, else "". A plugin row, a resident's request, a row
-    that waits on someone else and a row the user kept open are never
-    promoted."""
+    proposes instead, else "". The policy holds one state per signal and
+    kind of row (policy_key). A plugin row, a resident's request, a row
+    the user kept open and a row that waits on someone else are never
+    promoted, but for the user's archive of a waiting detector row's own
+    mail."""
     if is_plugin_row(entry) or cases.is_case_row(entry):
         return ""
     if (mail_completion.non_email_work(entry)
@@ -660,13 +708,17 @@ def hill_move(signal: str, entry: dict, actor: str, base: str) -> str:
     except ModuleNotFoundError:  # imported as preprocessor.<mod>
         from preprocessor import closure_policy as _policy
     try:
-        state = _policy.state(signal)
+        state = _policy.state(policy_key(signal, entry.get("id") or ""))
     except Exception:
         return ""
     if base == DECISIVE and state == DEMOTED:
         return DEMOTED
+    # A waiting row never closes on the user's own send. His archive of a
+    # detector row's mail is his judgment of that mail, whoever owes what.
+    waits = _ledger.is_waiting(entry) and not (
+        signal in ARCHIVE_SIGNALS and _ledger.is_detector_row(entry.get("id") or ""))
     if (base == PROPOSAL and state == PROMOTED and not resident_actor(actor)
-            and not _ledger.is_waiting(entry) and not kept_open_at(entry)):
+            and not waits and not kept_open_at(entry)):
         return PROMOTED
     return ""
 
@@ -1142,7 +1194,7 @@ def note_reopen(conn: sqlite3.Connection, row, *, actor: str = "", meta: dict | 
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
             from preprocessor import closure_policy as _policy
         try:
-            _policy.demote_now(signal, how, entry_id=row["id"])
+            _policy.demote_now(policy_key(signal, row["id"]), how, entry_id=row["id"])
         except Exception:
             pass
     return meta

@@ -22,14 +22,18 @@ Arbitration, three outcomes per row (only the first one closes):
             re-resolved, or Graph errored -> defer and report. A row the
             sync cannot adjudicate is never closed.
 
-An archive closes only the rows the inbox detectors write (ids starting
+An archive closes the rows the inbox detectors write (ids starting
 response-, priority-, sched-, thread-: one row per mail that asks for
-something), where archiving the mail is the user's answer. Every other row
-is work the EA tracks (a task from a conversation, a follow-up), linked to
-its thread as evidence; the user archives that mail once he has handed it
-over, so an archive never closes such a row. Evidence (closure_scrubber)
-or the user does. Such rows are still checked, to heal their message ids,
-and reported as held.
+something), where archiving the mail is the user's answer. Intake's other
+mail rows (task-, deadline-, kept-: mail that owes work or carries a date)
+are read with the thread: when the user wrote in it after the mail came
+and then archived it, that pair closes the row (signal
+replied_and_archived); the archive alone is put to him as a proposal. Every
+other row is work the EA tracks (a task from a conversation, a follow-up),
+linked to its thread as evidence; the user archives that mail once he has
+handed it over, so an archive says nothing about such a row. Evidence
+(closure_scrubber) or the user closes it. Such rows are still checked, to
+heal their message ids, and reported as held.
 
 Among detector rows, an archive closes a row only when it can be the
 user's answer to that row. A row the sync has never seen with its mail in the inbox, whose
@@ -351,6 +355,57 @@ def archive_closes(entry_id: str) -> bool:
 PREDATE_MARGIN_S = 120
 
 
+def archive_heard(entry_id: str) -> bool:
+    """An archive of this row's mail is evidence about the row: intake made
+    the row from that mail (a detector row, or a task-, deadline- or kept-
+    row). Never a row the EA or the owner wrote and linked to a thread."""
+    return ledger_mod.row_origin(entry_id) != ledger_mod.ORIGIN_WORK
+
+
+_SENT_FOLDER: list = []
+
+
+def _sent_folder_id() -> str:
+    if not _SENT_FOLDER:
+        try:
+            _SENT_FOLDER.append(_graph().graph_get("/me/mailFolders/sentitems",
+                                                   {"$select": "id"}).get("id") or "")
+        except Exception:
+            return ""
+    return _SENT_FOLDER[0]
+
+
+def _user_wrote_after(message_id: str, conversation_id: str, created_at) -> str:
+    """When the user last wrote in this row's thread after the row's mail
+    arrived (a reply, a forward to whoever does the work), or "". The mail's
+    own arrival is the clock, so a reply sent before intake made the row
+    counts; when the mail cannot be found among the thread's messages the
+    row's creation is. "" also when Graph cannot say."""
+    if not conversation_id or "'" in conversation_id:
+        return ""
+    sent_id = _sent_folder_id()
+    if not sent_id:
+        return ""
+    try:
+        data = _graph().graph_get("/me/messages", {
+            "$filter": f"conversationId eq '{conversation_id}'",
+            "$select": "id,parentFolderId,isDraft,receivedDateTime,sentDateTime",
+            "$top": 50,
+        })
+    except Exception:
+        return ""
+    msgs = [m for m in (data.get("value") or []) if not m.get("isDraft")]
+    since = next((m.get("receivedDateTime") or "" for m in msgs if m.get("id") == message_id), "")
+    if not since:
+        created = _parse_ts(created_at)
+        since = created.strftime("%Y-%m-%dT%H:%M:%SZ") if created else ""
+    if not since:
+        return ""
+    own = [m.get("sentDateTime") or "" for m in msgs
+           if m.get("parentFolderId") == sent_id and (m.get("sentDateTime") or "") > since]
+    return max(own) if own else ""
+
+
 def _metadata(raw) -> dict:
     try:
         data = json.loads(raw or "{}")
@@ -536,7 +591,7 @@ def cmd_check(args):
             _clear_ea_move(row[0], msg_id, live_id, row[5], row[6] if len(row) > 6 else None)
             continue
 
-        if state == ARCHIVED and not archive_closes(row[0]):
+        if state == ARCHIVED and not archive_heard(row[0]):
             # Work the EA tracks: the archive is not the answer to it.
             held.append(row[0])
             continue
@@ -563,15 +618,27 @@ def cmd_check(args):
             entry_id = row[0]
             description = row[1]
             prev_action = row[3] or ""
+            signal, what, why, wrote = "user_archived", "email archived from inbox by user", \
+                "you archived its mail", ""
+            if not archive_closes(entry_id):
+                # Mail that owes work: the archive counts with the user's
+                # own message in the thread, and is a question without one.
+                wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5])
+                if wrote:
+                    signal = "replied_and_archived"
+                    what = "user wrote in the thread and archived its mail"
+                    why = f"you wrote in its thread on {wrote[:10]} and archived its mail"
             close_note = (
                 f"{datetime.now().strftime('%Y-%m-%d')}: "
-                f"Auto-closed: email archived from inbox by user. "
+                f"Auto-closed: {what}. "
                 f"Previous: {prev_action}"
             )
             db = ledger_mod._get_db()
-            res = closure.settle(db, entry_id, signal="user_archived", actor="ledger_sync",
-                                 note=close_note, evidence={"message_id": live_id or msg_id},
-                                 sweep=False)
+            res = closure.settle(db, entry_id, signal=signal, actor="ledger_sync",
+                                 note=close_note, why=why,
+                                 evidence={"message_id": live_id or msg_id,
+                                           **({"sent": wrote} if wrote else {})},
+                                 evidence_ts=wrote, sweep=False)
             if res["action"] == "closed":
                 ledger_mod._mark_archived(db, entry_id)
                 closed.append(description)

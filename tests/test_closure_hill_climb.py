@@ -109,7 +109,7 @@ def _confirms(conn, sig, n, *, start=T0, reject_at=()):
     """n proposals of `sig` on fresh rows, each settled a minute later:
     confirmed, or kept open for the indices in reject_at."""
     for i in range(n):
-        eid = f"{sig.replace(':', '-')}-{i}"
+        eid = f"response-{sig.replace(':', '-')}-{i}"
         at = start + timedelta(hours=i)
         _ev(conn, eid, "propose", at, signal=sig, tier=closure.PROPOSAL)
         _ev(conn, eid, "reject" if i in reject_at else "confirm", at + timedelta(minutes=1),
@@ -121,13 +121,13 @@ def _confirms(conn, sig, n, *, start=T0, reject_at=()):
 
 def test_a_confirm_credits_every_signal_on_the_proposal_and_a_reject_names_them(ea):
     conn = _db(ea)
-    _ev(conn, "t1", "propose", T0, signal="calendar_event_match", tier="proposal")
-    _ev(conn, "t1", "propose", T0 + timedelta(minutes=5), signal="llm:reconcile",
+    _ev(conn, "response-t1", "propose", T0, signal="calendar_event_match", tier="proposal")
+    _ev(conn, "response-t1", "propose", T0 + timedelta(minutes=5), signal="llm:reconcile",
         tier="proposal")
-    _ev(conn, "t1", "confirm", T0 + timedelta(hours=1), signal="llm:reconcile",
+    _ev(conn, "response-t1", "confirm", T0 + timedelta(hours=1), signal="llm:reconcile",
         tier="decisive")
-    _ev(conn, "t2", "propose", T0, signal="user_replied_outlook", tier="proposal")
-    _ev(conn, "t2", "reject", T0 + timedelta(hours=1), signal="user_replied_outlook",
+    _ev(conn, "response-t2", "propose", T0, signal="user_replied_outlook", tier="proposal")
+    _ev(conn, "response-t2", "reject", T0 + timedelta(hours=1), signal="user_replied_outlook",
         evidence={"signals": ["user_replied_outlook"]})
     ds = cp.decisions(conn, now=T0 + timedelta(days=30))
     got = sorted((d.signal, d.track, d.right, d.acted) for d in ds)
@@ -138,8 +138,8 @@ def test_a_confirm_credits_every_signal_on_the_proposal_and_a_reject_names_them(
 
 def test_the_owners_word_while_a_proposal_stood_confirms_it(ea):
     conn = _db(ea)
-    _ev(conn, "t1", "propose", T0, signal="llm:open-claims-audit", tier="proposal")
-    _ev(conn, "t1", "close", T0 + timedelta(hours=2), signal="user_stated", tier="decisive")
+    _ev(conn, "response-t1", "propose", T0, signal="llm:open-claims-audit", tier="proposal")
+    _ev(conn, "response-t1", "close", T0 + timedelta(hours=2), signal="user_stated", tier="decisive")
     (d,) = cp.decisions(conn, now=T0 + timedelta(days=30))
     assert (d.signal, d.track, d.right) == ("llm:open-claims-audit", "proposal", True)
 
@@ -252,7 +252,7 @@ def test_a_frozen_policy_keeps_its_states(ea):
 def test_a_promoted_signal_closes_at_once_and_keeps_the_line_for_the_note(ea):
     conn = _db(ea)
     _add(conn, "t1", conv="c1")
-    _policy(ea, {"calendar_event_match": cp.PROMOTED})
+    _policy(ea, {"calendar_event_match+work": cp.PROMOTED})
     res = closure.settle(conn, "t1", signal="calendar_event_match", actor="closure_scrubber",
                          note="Auto-closed", why="the meeting is on your calendar")
     assert res["action"] == "closed" and res["tier"] == closure.PROMOTED
@@ -270,7 +270,7 @@ def test_promotion_never_reaches_a_resident_a_kept_open_row_or_a_wait(ea):
     _add(conn, "t1")
     _add(conn, "t2", meta={"close_vetoes": {closure.KEPT_OPEN: "2026-08-02T00:00:00Z"}})
     _add(conn, "w1", type_="waiting")
-    _policy(ea, {"llm:reconcile": cp.PROMOTED})
+    _policy(ea, {"llm:reconcile+work": cp.PROMOTED})
     assert closure.settle(conn, "t1", signal="llm:reconcile", actor="cli:chat",
                           note="n")["action"] == "proposed"
     assert closure.settle(conn, "t2", signal="llm:reconcile", actor="reconcile",
@@ -302,15 +302,15 @@ def test_no_file_the_switch_off_or_no_buttons_is_todays_behaviour(ea, monkeypatc
     (ea / "config" / "ea-config.json").write_text(json.dumps({"closure": {"hill_climb": False}}))
     import ea_config
     monkeypatch.setattr(ea_config, "CONFIG_FILE", ea / "config" / "ea-config.json")
-    _policy(ea, {"calendar_event_match": cp.PROMOTED})
+    _policy(ea, {"calendar_event_match+work": cp.PROMOTED})
     assert closure.settle(conn, "t2", signal="calendar_event_match", actor="s",
                           note="n")["action"] == "proposed"
     (ea / "config" / "ea-config.json").write_text(json.dumps({"profile": "email"}))
     cp.forget()
-    assert cp.state("calendar_event_match") == ""
+    assert cp.state("calendar_event_match+work") == ""
     (ea / "config" / "ea-config.json").write_text(json.dumps({}))
     cp.forget()
-    assert cp.state("calendar_event_match") == cp.PROMOTED
+    assert cp.state("calendar_event_match+work") == cp.PROMOTED
     assert closure.settle(conn, "t3", signal="calendar_event_match", actor="s",
                           note="n")["action"] == "closed"
 
@@ -324,12 +324,12 @@ def test_a_file_cannot_promote_the_owners_acts_or_a_residents_model(ea):
 def test_a_reopen_of_an_at_once_close_moves_the_signal_at_once(ea):
     conn = _db(ea)
     _add(conn, "t1")
-    _policy(ea, {"calendar_event_match": cp.PROMOTED})
+    _policy(ea, {"calendar_event_match+work": cp.PROMOTED})
     closure.settle(conn, "t1", signal="calendar_event_match", actor="s", note="n")
     row = conn.execute("SELECT * FROM ledger WHERE id = 't1'").fetchone()
     closure.note_reopen(conn, row, actor="cli:cli")
     cp.forget()
-    assert cp.state("calendar_event_match") == ""
+    assert cp.state("calendar_event_match+work") == ""
     (change,) = cp.load()["changes"]
     assert (change["from"], change["to"], change["posted"]) == (cp.PROMOTED, "", False)
 

@@ -201,9 +201,14 @@ def test_still_open_refuses_the_same_send_under_every_signal_name(tmp_path):
                           note="n")["action"] == "vetoed"
     assert not closure.pending_proposals(conn)
     assert [k for k, _ in _events(conn, "kept-slides")] == ["propose", "reject"]
-    # The slides going out later is new evidence, and it is heard.
+    # A reply never finishes this row by itself, and he refused that guess:
+    # his next message in the thread is not put to him again.
     newer = _ts(datetime.now(timezone.utc) + timedelta(hours=1))
-    later = closure.settle(conn, "kept-slides", signal="user_replied_outlook", actor="t",
+    for signal in ("user_replied_outlook", "reply_in_thread"):
+        assert closure.settle(conn, "kept-slides", signal=signal, actor="t", note="n",
+                              evidence_ts=newer)["action"] == "vetoed", signal
+    # The slides going out later is new evidence about the row, and it is heard.
+    later = closure.settle(conn, "kept-slides", signal="replied_with_document", actor="t",
                            note="n", evidence_ts=newer)
     assert later["action"] == "proposed"
 

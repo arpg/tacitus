@@ -4189,7 +4189,8 @@ or put in front of the user. Every closer names a signal and calls
 | The user's word (`close --user-said`), a click (No reply needed, Done: I sent it, the dashboard, item feedback, a confirmed proposal), a standing rule (`--user-rule <rule id>`) | every row | |
 | A sent draft, scheduled send or event that names the row (`--ledger-id`, as the owner's record of the draft has it) | every row but a wait | proposal |
 | The user's reply to the correspondent (`user_replied_*`, the Send button's reply row) | a reply row: detector, `response_needed`, `follow_up`, `draft_pending`, or `closes_on: reply` | proposal |
-| The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal |
+| The user's archive of the row's own mail (`ledger_sync`) | a detector row | proposal on intake's other mail rows (`task-`, `deadline-`, `kept-`); nothing on a row the EA wrote |
+| The user's message in the thread and his archive of the mail (`replied_and_archived`, `ledger_sync`); his reply with a file (`replied_with_document`, the scrubber) | a row intake made from that mail, unless its work is a submission or a form | proposal |
 | A submission acknowledgement in the row's thread; the user's answer to the invite | a row declared `closes_on: submission` / `event` | proposal |
 | A duplicate folded into a row that stays open (`--duplicate-of`) | every row (from a model lane: a row on the same thread or work case) | proposal |
 | An owner-set rule applied by owner code (`admissions_filter`); a plugin's own close of its row (`plugin_closed`) | every row; the plugin's row | |
@@ -4238,7 +4239,10 @@ Outlook send reaches the bot as `reply_in_thread`, the scrubber as
 `user_replied_outlook` and the mail tick as `user_wrote_in_thread`, so a
 refusal keyed on the signal name alone carded the same send twice. Newer
 evidence is heard; on a row the user kept open it proposes, and only the
-user's word, a duplicate or a send that names the row closes it. A model
+user's word, a duplicate or a send that names the row closes it. On a row
+a reply does not finish by itself, a refused reply signal is refused for
+good: his next message in the thread is the same guess, and only a reply
+with a file, evidence of another kind or his word is heard. A model
 signal has no evidence clock, so a refusal silences it for 14 days. The
 scrubber moves past a refused signal to the next one, so stale evidence
 does not hide newer evidence of another kind. Plugin rows keep their own
@@ -4260,7 +4264,11 @@ unhold`, or any status `update` sets). `ledger.py list` marks a held row
 
 The table is where each signal starts. The closure hill climb
 (`preprocessor/closure_policy.py`) moves whole signals by the owner's
-record with them, read nightly from `ledger_events`: a signal whose
+record with them, read nightly from `ledger_events`, one record per signal
+and kind of row (`closure.policy_key`: the signal's name on detector rows,
+`<signal>+task` on intake's other mail rows, `<signal>+work` on rows the EA
+or the owner wrote), so a wrong close on a tracked row never moves the
+signal on mail rows: a signal whose
 proposals he confirmed (15 decisions or more, precision 0.92 or more, none
 kept open in the last 10) is promoted and closes at once, do-and-tell (the
 bot archives the mail and posts a note with a Not done button that waits on
@@ -4281,7 +4289,10 @@ may be on. A new
 message on a closed row's thread reopens it as a `renew`: the close stood
 (no false close, no veto on its signal), older evidence is refused, and
 newer evidence proposes, since on the owner's record a reply or an
-archive ends an active thread's work less often.
+archive ends an active thread's work less often. A new message whose
+record asks nothing, or only for an acknowledgement
+(`ledger.record_courtesy_only`), reopens nothing. A waiting row is never
+promoted, but for the user's archive of a waiting detector row's own mail.
 
 Proposals of one hour share one card; "One by one" posts the row cards in
 that card's thread. Each row shows its thread: the batch card the newest

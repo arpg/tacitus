@@ -7,8 +7,11 @@ that mail ("needs a reply") is closed by `ledger_sync.py` (runs every
 it themselves). Each row is judged by its own mail, and a move the EA
 made itself (a snooze, a close's thread archive, the admissions filter,
 the list digest) never counts: graph_client records every EA move
-(`ea_moves.py`). A row the EA tracks (a task, a deadline) is not closed
-by an archive; the user's word, a draft or event that names it, or a
+(`ea_moves.py`). A row intake made for mail that owes work or carries a
+date (`task-`, `deadline-`, `kept-`) closes when the user wrote in the
+thread and archived the mail, or answered with a file; the archive alone
+is a proposal. A row the EA wrote and linked to a thread is not closed by
+an archive; the user's word, a draft or event that names it, or a
 confirmed proposal closes it (`preprocessor/closure.py`).
 
 When the user asks to mark a message read, flip the flag in place:
@@ -30,7 +33,8 @@ moves a snoozed email back and then archives it, the item closes.
 
 A new message in a closed row's thread opens the row again (a `renew`
 event). The close was right; the new message is a new ask. Evidence
-after it proposes the close, and the user confirms on the card.
+after it proposes the close, and the user confirms on the card. A message
+that asks nothing new (a thank-you, an acknowledgement) opens nothing.
 
 ## Closes the user no longer clicks
 

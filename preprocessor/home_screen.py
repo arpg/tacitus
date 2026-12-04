@@ -192,7 +192,7 @@ TRAVEL_WORDS = ("travel", "trip", "flight", "conference", "retreat", "away", "of
 OWNER_SIGNALS = frozenset({
     "user_stated", "user_confirmed", "user_dashboard", "user_handled", "user_sent_myself",
     "user_feedback", "user_archived", "user_replied_outlook", "user_replied", "linked_send",
-    "send_reply_row", "meeting_response_sent"})
+    "send_reply_row", "meeting_response_sent", "replied_and_archived", "replied_with_document"})
 # A request card kind that is a draft Tacitus made.
 DRAFT_KINDS = frozenset({"send", "bulk", "schedule"})
 _NUM_RE = re.compile(r"\d+")
