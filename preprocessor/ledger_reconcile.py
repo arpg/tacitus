@@ -703,8 +703,13 @@ def no_ask_holds(row: dict, view: dict | None, now: datetime) -> bool:
     """A "no_ask" verdict may be put to the user: a new message reopened
     the row, the row is one a reply settles (never work, a wait or a work
     case), he has not written since the thread's latest message, and that
-    message is at least NO_ASK_QUIET_H old."""
+    message is at least NO_ASK_QUIET_H old. The local model's reading of
+    the thread's full text outranks this one of its gists: when it says
+    something falls to him (closure.move_says), the row stays a reply he
+    owes, in the reply queue, and no card asks whether it is done."""
     if not closure.renewed_at(row) or not _ledger.closes_on_reply(row):
+        return False
+    if closure.move_says(row) == "asks":
         return False
     if not isinstance(view, dict) or view.get("user_replied_after_latest"):
         return False

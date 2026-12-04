@@ -5786,7 +5786,8 @@ def _promoted_note_card(row: dict) -> "_chat.ConfirmationCard":
     desc = inert((row.get("description") or row.get("id") or "").strip(), 110)
     why = inert((row.get("why") or "").strip(), 140)
     title = (f":white_check_mark: *Done:* {desc}" + (f" ({why})" if why else "")
-             + "\nYou say Done to ones like this, so it is off your list. Tap Not done if it still needs you.")
+             + "\nItems like this are done about nine times in ten, so it is off your list. "
+               "Tap Not done if it still needs you.")
     return _chat.ConfirmationCard(
         kind="closed", title=title,
         actions=[_chat.CardAction("reopen_closed", ":leftwards_arrow_with_hook: Not done",
@@ -5992,7 +5993,7 @@ def handle_reopen_closed(ev: "_chat.ActionEvent"):
         return
     ok = _reopen_closed(rid)
     _replace_buttons_with_status(ev.card.channel, ev.card.id,
-                                 f":leftwards_arrow_with_hook: {HOLD_SAID} Next time I ask first." if ok
+                                 f":leftwards_arrow_with_hook: {HOLD_SAID}" if ok
                                  else ":information_source: It changed since the card. Nothing was done.")
 
 

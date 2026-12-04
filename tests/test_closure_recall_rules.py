@@ -225,10 +225,11 @@ def test_a_courtesy_asks_nothing_new(rec, courtesy):
     assert ledger_mod.record_courtesy_only(rec) is courtesy
 
 
-def test_a_reply_after_the_new_message_is_a_question_until_the_record_promotes_it(ea):
-    """On the owner's record a reply after a new message was wrong about two
-    times in nineteen, so it proposes; the detector rows' own record, kept
-    apart from the tracked rows', is what promotes it."""
+def test_a_reply_after_the_new_message_has_its_own_record_and_starts_quiet(ea):
+    """A reopened row is its own kind of row (`+renewed`): the record of
+    the same signal on rows no message reopened does not move it. With no
+    record of its own it starts quiet once the hill climb has a file, for
+    evidence that closes the row without the new message."""
     conn = _db(ea)
     _add(conn, "response-a", type_="response_needed")
     closure.settle(conn, "response-a", signal="user_replied_outlook", actor="s", note="n",
@@ -241,12 +242,15 @@ def test_a_reply_after_the_new_message_is_a_question_until_the_record_promotes_i
                    evidence_ts="2026-09-02T09:00:00Z") == "vetoed"
     assert _settle(conn, "response-a", "user_replied_outlook",
                    evidence_ts="2026-09-02T11:00:00Z") == "proposed"
-    _policy(ea, {"user_replied_outlook+work": cp.PROMOTED})
+    _policy(ea, {"user_replied_outlook": cp.PROMOTED, "user_replied_outlook+renewed": ""})
     assert _settle(conn, "response-a", "user_replied_outlook",
                    evidence_ts="2026-09-02T11:00:00Z") == "proposed"
-    _policy(ea, {"user_replied_outlook": cp.PROMOTED})
-    assert _settle(conn, "response-a", "user_replied_outlook",
-                   evidence_ts="2026-09-02T11:00:00Z") == "closed"
+    _policy(ea, {"user_replied_outlook": ""})
+    res = closure.settle(conn, "response-a", signal="user_replied_outlook", actor="ledger_sync",
+                         note="n", evidence_ts="2026-09-02T11:00:00Z")
+    assert (res["action"], res["tier"]) == ("closed", closure.QUIET)
+    row = conn.execute("SELECT metadata FROM ledger WHERE id = 'response-a'").fetchone()
+    assert json.loads(row[0])["closed_by"]["key"] == "user_replied_outlook+renewed"
 
 
 # ── 5. a waiting detector row ─────────────────────────────────────────

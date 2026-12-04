@@ -37,19 +37,27 @@ after it proposes the close, and the user confirms on the card. One
 reply closes the row: the user's answer to the one person who wrote since
 the close. A message that asks nothing new (a thank-you, an
 acknowledgement) opens nothing, and the nightly reconcile proposes a
-reopened row whose new messages ask nothing after two quiet days.
+reopened row whose new messages ask nothing after two quiet days. The
+hourly scrubber also has the local model read such a thread's full text
+after two quiet days (`llm:whose-move`, the row's `move`), and closes a
+reopened row nobody wrote in for seven days (`quiet_week`), unless that
+reading found an ask to the user. Neither fires in a run that could not
+read the mail.
 
 ## Closes the user no longer clicks
 
 Some signals close at once, because the user confirmed their proposals
 each time (the hill climb, `preprocessor/closure_policy.py`). Such a row
-is `completed` with `closed_by.tier` `promoted`. The bot archives its
+is `completed` with `closed_by.tier` `promoted`, or `quiet` for a signal
+that is right about nine times in ten (never on a high-stakes row: a date
+still ahead, money, a submission, a priority sender). The bot archives its
 mail and posts one note in the DM with a Not done button. The row is
 closed: never brief it as open, and never as a proposal. When the user
 says it is not done, reopen it: `python3
 /home/ea-bot/ea-system/preprocessor/ledger.py update --id <id> --status
 open --last-action "<date>: reopened, the user said <their words>"`. A
-reopen makes that signal ask the user first again.
+reopen makes a promoted signal ask the user first again; a quiet one
+asks again after two reopens in five.
 
 A send through the card closes the rows it settles and archives their
 mail, so the user does not archive it by hand. A close proposal card

@@ -247,7 +247,8 @@ def test_a_close_the_hill_climb_promoted_keeps_its_why(led, monkeypatch):
     assert changed(before, rows()) == {"sched-b1": {
         "closed_at": (None, NOW), "last_action": ("first seen", "the meeting is on the calendar"),
         "metadata": ({}, {"closed_by": _closed_by("llm:reconcile", "lane:reconcile", tier="promoted",
-                                                  why="the meeting is on the calendar")}),
+                                                  why="the meeting is on the calendar",
+                                                  key="llm:reconcile")}),
         "status": ("open", "completed"), "updated_at": (SINCE, NOW)}}
     assert events() == [("sched-b1", "close", "promoted", "llm:reconcile", "lane:reconcile",
                          {"event": "ev-1"}, "the meeting is on the calendar", NOW)]
