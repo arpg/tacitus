@@ -2007,9 +2007,10 @@ DASH_FALLBACK_FILE = "dashboard-bind-fallback.json"
 
 def check_dashboard_bind():
     """The dashboard leaves DASH_FALLBACK_FILE in the private dir while it
-    serves 127.0.0.1 in place of the address it was asked for, because no
-    EA_DASH_TOKEN was set (preprocessor/project_dashboard.py). Silent when
-    the file is absent."""
+    serves 127.0.0.1 in place of the address the owner asked for
+    (EA_DASH_BIND), because no EA_DASH_TOKEN was set
+    (preprocessor/project_dashboard.py). Silent when the file is absent:
+    with no EA_DASH_BIND and no token, this machine only is the default."""
     ot = _owner_trust()
     path = _private_dir() / DASH_FALLBACK_FILE
     try:
@@ -2024,9 +2025,9 @@ def check_dashboard_bind():
     warn("dashboard: loopback fallback",
          f"asked for {wanted} with no EA_DASH_TOKEN; serving 127.0.0.1 only"
          + (f" since {doc['since']}" if doc.get("since") else ""),
-         "scripts/set-secret.sh EA_DASH_TOKEN (a long random value), then "
-         "restart the ea-dashboard service; or EA_DASH_BIND=127.0.0.1 to mean loopback "
-         "(docs/SETUP.md 'Project dashboard')")
+         "scripts/set-secret.sh EA_DASH_TOKEN && systemctl --user restart ea-dashboard "
+         "(type a long random value at the hidden prompt); or remove EA_DASH_BIND to serve "
+         "this machine only (docs/SETUP.md 'Project dashboard')")
 
 
 def check_profile_name(ea_dir: Path, asked: str | None, ci: bool) -> None:

@@ -561,6 +561,7 @@ def test_the_light_tag_clears_everywhere_when_the_sheet_is_seen(served, monkeypa
 ROUTES = {  # docs/webchat.md, Status light: each alert kind on the web chat with debug mode off
     "sentinel": "light", "boundary": "light", "plugin-integrity": "light",
     "tripwire": "light with read", "persistence": "light with read", "outbound": "light with read",
+    "outbound-check": "light with read",
 }
 POSTERS = {
     "preprocessor/sentinel.py": "sentinel", "scripts/boundary-audit.py": "boundary",

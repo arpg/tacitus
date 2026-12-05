@@ -6,13 +6,19 @@ repository that preceded it.
 
 ## Unreleased
 
-- **A draft you send from Outlook or Gmail settles its card by itself.**
-  Send a draft from your mail program, or delete it there, and its Send
-  card says so within about a minute, with the same effect on your list as
-  the Send button. The card no longer has a "Done: I sent it" button where
-  Tacitus can see the send. A record of each send keeps no text, only
-  numbers: how the draft went out, and whether you changed its words
-  first (`send_record.py report`).
+- **The daily web check tells you what it found.** A check that found
+  requests to look at (a blocked fetch, a long or encoded address, an
+  unusual number of requests) now reaches you: the status light shows "Web
+  requests to check" until you tap Got it. Before, it posted only with
+  Debug mode on. The weather requests for the sky and Google's font files
+  no longer count as findings.
+- **A passkey for Send (with the Graph gate).** Settings, "Passkey for
+  Send" makes a passkey on your phone or computer; one command with sudo
+  turns it on. After that, each send asks the device to confirm it is you
+  (a face, a finger, the device's code), and the gate checks the device's
+  signature before the mail leaves. A process on your computer can no
+  longer send by writing a confirmation. See docs/SECURITY.md, "The
+  owner's passkey".
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's

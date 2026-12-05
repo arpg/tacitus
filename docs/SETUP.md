@@ -1457,12 +1457,13 @@ systemctl --user restart ea-dashboard
 
 The dashboard reads `EA_DASH_TOKEN` from its environment, else from the
 private `secrets.env`. Open the board once as `http://<address>:8377/?t=<token>`.
-Without a token, a non-loopback address makes the dashboard serve
-127.0.0.1 only: it does not exit (so a `Restart=on-failure` unit does
-not loop), the journal shows a `WARNING` line, and the doctor shows
-`dashboard: loopback fallback` until the token is set and the service
-restarts. `EA_DASH_BIND=127.0.0.1` keeps it on loopback on purpose, with
-no token and no warning.
+With no token and no `EA_DASH_BIND`, the dashboard serves 127.0.0.1
+only, with no warning: the Tailscale address is its own default, not
+something you asked for. With `EA_DASH_BIND` set to an address other than
+loopback and no token, it also serves 127.0.0.1 only, and says so: it does
+not exit (so a `Restart=on-failure` unit does not loop), the journal
+shows a `WARNING` line, and the doctor shows `dashboard: loopback
+fallback` until the token is set and the service restarts.
 
 ## Advanced: your own model
 

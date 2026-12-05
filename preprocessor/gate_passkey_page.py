@@ -1,0 +1,176 @@
+"""Settings, "Passkey for Send" (/api/settings/passkey; docs/SECURITY.md,
+The Graph gate, "The owner's passkey").
+
+The web app makes a passkey on the owner's device and posts its public
+half here. This page does not turn it on: it keeps the public half in the
+owner-private directory as a request, with a short code. The owner then
+runs `sudo bash deploy/enable-graph-gate.sh --passkey`, sees the same
+code, and says yes; only that step, as root, installs the key for the
+gate. A process of the owner's user can write a request and cannot
+install one.
+
+GET   {"gate": the gate is installed, "passkeys": how many keys the gate
+       has, "pending": {"code", "at"} or None, "challenge", "user",
+       "command"}
+POST  {"id", "public_key", "alg", "client_data_json", "rp_id"} from
+      navigator.credentials.create: kept as the request; the answer is
+      GET's.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+from datetime import datetime
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+try:
+    import atomic_io
+    import graph_gate_client as gate
+    import graph_gate_passkey as passkey
+    import owner_trust
+except ModuleNotFoundError:  # imported as preprocessor.gate_passkey_page
+    from preprocessor import atomic_io, owner_trust
+    from preprocessor import graph_gate_client as gate
+    from preprocessor import graph_gate_passkey as passkey
+
+PENDING = "gate-passkey-pending.json"
+COMMAND = "sudo bash deploy/enable-graph-gate.sh --passkey"
+ES256 = -7
+
+
+def pending_path():
+    return owner_trust.private_dir() / PENDING
+
+
+def read_pending() -> dict | None:
+    try:
+        doc = json.loads(pending_path().read_text())
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and passkey.clean_key(doc) else None
+
+
+def request_from(body: Any, now: float) -> dict:
+    """The request to keep for what the browser posted, or ValueError in
+    plain words."""
+    if not isinstance(body, dict):
+        raise ValueError("No passkey was sent.")
+    if body.get("alg") != ES256:
+        raise ValueError("This device made a kind of passkey the gate does not read. Try another device.")
+    try:
+        client = json.loads(passkey.un_b64u(body.get("client_data_json")))
+        passkey.un_b64u(body.get("id"))
+        spki = passkey.un_b64u(body.get("public_key"))
+    except (passkey.ProofError, ValueError):
+        raise ValueError("The passkey did not arrive whole. Try again.") from None
+    if not isinstance(client, dict) or client.get("type") != "webauthn.create":
+        raise ValueError("The passkey did not arrive whole. Try again.")
+    origin = str(client.get("origin") or "")
+    host = urlsplit(origin).hostname or ""
+    rp_id = str(body.get("rp_id") or "")
+    if not origin.startswith("https://") or not host or rp_id != host:
+        raise ValueError("A passkey is made on the app's own https address.")
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        key = serialization.load_der_public_key(spki)
+        if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+            raise ValueError
+    except ImportError:
+        pass        # the installer and the gate check the key again
+    except Exception:
+        raise ValueError("This device made a kind of passkey the gate does not read. Try another device.") from None
+    return {"id": body["id"], "public_key": body["public_key"], "rp_id": rp_id, "origin": origin,
+            "name": f"made {time.strftime('%Y-%m-%d', time.localtime(now))} on {host}", "at": int(now)}
+
+
+# -- a tap on Send --------------------------------------------------------------
+def items_for(action_id: str, value, card_id, confirms: dict, batches: dict) -> tuple[list, float | None]:
+    """(the Outlook drafts a tap on this button would send, each with the
+    fingerprint its card showed; the send time of a scheduled send).
+    `confirms` is the bot's record of its Send cards by draft id, `batches`
+    its "send all" cards. Empty for every other button, for Gmail, and for
+    a draft with no live card of this id: the bot's handler then answers
+    the tap as it always did (it sends nothing for those)."""
+
+    def item(draft_id, card=None):
+        entry = confirms.get(draft_id or "") or {}
+        if entry.get("status") != "live" or not entry.get("fingerprint"):
+            return None
+        if (entry.get("email_system") or "outlook") != "outlook":
+            return None
+        if card is not None and str(entry.get("message_ts") or "") != str(card or ""):
+            return None
+        return {"id": draft_id, "fingerprint": entry["fingerprint"]}
+
+    val = value if isinstance(value, dict) else {}
+    if action_id == "approve_send":
+        if val.get("email_system", "outlook") != "outlook":
+            return [], None
+        one = item(val.get("draft_id"), card_id)
+        return ([one] if one else []), None
+    if action_id == "approve_schedule_send":
+        try:
+            after = datetime.fromisoformat(str(val.get("send_after") or "")).timestamp()
+        except ValueError:
+            return [], None
+        one = item(val.get("draft_id"), card_id)
+        return ([one] if one else []), after
+    if action_id == "approve_bulk_send":
+        batch = batches.get(value if isinstance(value, str) else "") or {}
+        listed = batch.get("fingerprints") or {}
+        items = [it for it in (item(d) for d in batch.get("ids") or [])
+                 if it and listed.get(it["id"]) == it["fingerprint"]]
+        return items, None
+    return [], None
+
+
+def tap(action_id: str, value, card_id, answer, *, confirms: Callable[[], dict],
+        batches: Callable[[], dict]) -> dict | None:
+    """One tap on a card in the web chat. With no `answer`: the request the
+    owner's device must sign, or None when this tap needs none (no gate, no
+    passkey installed, not a send). With the device's `answer`
+    ({"challenge", "assertion"}): hand it to the gate, which keeps a
+    ticket for each draft. A refusal is a ValueError in plain words."""
+    if not gate.needs_proof():
+        return None
+    try:
+        if isinstance(answer, dict):
+            gate.approve(str(answer.get("challenge") or ""), answer.get("assertion"))
+            return None
+        items, after = items_for(action_id, value, card_id, confirms(), batches())
+        if not items:
+            return None
+        got = gate.challenge(items, after)
+        return {"challenge": got["challenge"], "timeout_s": got.get("timeout_s", 300),
+                "keys": got.get("keys") or []}
+    except gate.GateRefused as e:
+        raise ValueError(str(e)) from None
+    except Exception as e:
+        raise ValueError(f"The Graph gate did not answer: {str(e)[:120]}") from None
+
+
+class PasskeySettings:
+    def __init__(self, fe) -> None:
+        self.fe = fe
+
+    def get(self) -> dict:
+        on = gate.on()
+        info = gate.info(fresh=True) if on else {}
+        held = read_pending()
+        owner = str(getattr(self.fe, "owner_id", "") or "owner")
+        return {"gate": on, "passkeys": int(info.get("passkeys") or 0),
+                "pending": {"code": passkey.code_of(held["public_key"]), "at": held.get("at")} if held else None,
+                "challenge": passkey.b64u(os.urandom(32)),
+                "user": {"id": passkey.b64u(hashlib.sha256(owner.encode()).digest()[:16]), "name": owner[:64]},
+                "command": COMMAND}
+
+    def save(self, body: Any, who: dict | None = None) -> dict:
+        if not gate.on():
+            raise ValueError("The Graph gate is not installed on this machine.")
+        doc = request_from(body, time.time())
+        atomic_io.write_json(pending_path(), doc, mode=0o600)
+        return self.get()

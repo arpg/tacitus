@@ -559,6 +559,16 @@ class Stub:
         self.events: list[tuple[int, str, dict]] = []
         self.files: dict[str, tuple[str, str, bytes]] = {}
         self.clicks: list[dict] = []
+        # The passkey for Send: `passkey` is /api/settings/passkey's answer (a
+        # test names "passkey" in `settings` too) and `passkey_posts` what the
+        # app posted to it; with `proof_ask` set, a press with no `proof` is
+        # answered 428 with it, as the bot answers a send that needs the
+        # owner's device.
+        self.passkey: dict = {"gate": True, "passkeys": 0, "pending": None, "challenge": "c3R1Yi1jaGFsbGVuZ2U",
+                              "user": {"id": "b3duZXI", "name": "owner"},
+                              "command": "sudo bash deploy/enable-graph-gate.sh --passkey"}
+        self.passkey_posts: list[dict] = []
+        self.proof_ask: dict | None = None
         # Each press the bot refused, as web_action refuses one: (action id, its body, the words). A day out of a
         # date action's range is refused, as the bot's check does; `click_refusals[action id]` refuses any other.
         self.refused_clicks: list[tuple] = []
@@ -1591,6 +1601,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.home_settings)
         if parts == ["settings", "sky"] and s.sky is not None:
             return self._json(200, s.sky)
+        if parts == ["settings", "passkey"] and "passkey" in s.settings:
+            return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
             s.home_gets.append({"tz": q.get("tz", [""])[0], "dev": q.get("dev", [""])[0], "checkin": q.get("checkin", [""])[0] == "1",
                                 **({"full": q["full"][0]} if q.get("full") else {})})
@@ -1759,6 +1771,11 @@ class Handler(BaseHTTPRequestHandler):
             s.commute_posts.append(body)
             time.sleep(s.commute_delay)
             return self._json(200, s.commute_answer(body) if s.commute_answer else {"ok": True})
+        if parts == ["settings", "passkey"] and "passkey" in s.settings:
+            body = json.loads(self._body() or b"{}")
+            s.passkey_posts.append(body)
+            s.passkey = {**s.passkey, "pending": {"code": "1A2B-3C4D", "at": 0}}
+            return self._json(200, s.passkey)
         if parts == ["settings", "sky"] and s.sky is not None:
             body = json.loads(self._body() or b"{}")
             s.sky_posts.append(body)
@@ -1943,6 +1960,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if len(parts) == 4 and parts[0] == "cards" and parts[3] == "actions":
             body = json.loads(self._body() or b"{}")
+            if s.proof_ask is not None and "proof" not in body:
+                return self._json(428, {"error": "Confirm this send on your device.", "proof": s.proof_ask})
             got = s.click(parts[1], parts[2], body)
             if isinstance(got, str):
                 return self._json(400, {"error": got})
