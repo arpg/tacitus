@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A product can give Tacitus its own name.** An install's brand (the
+  product's name, the assistant's name, "Powered by Tacitus") sets the
+  app's title and Home Screen name, the label on the assistant's
+  messages, Ask and every line that names it. With no brand set, nothing
+  changes. See docs/brand.md.
 - **The installer says what it is and what is yours to do.** `./install.sh`
   opens with the TACITVS inscription and the name of what it sets up. It
   says in plain words what the computer already has and what is missing,
