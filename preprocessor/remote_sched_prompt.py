@@ -93,10 +93,16 @@ def fill(instructions: str) -> str:
             .replace("{video_platform}", video_platform_label()))
 
 
+def instructions_text() -> str:
+    """The compact instructions as compose() puts them in the prompt, with
+    this install's zone and video platform."""
+    return fill(REMOTE_FILE.read_text())
+
+
 def compose(profile_text: str, user_rules: str, request: str, *, instructions: str | None = None,
             today: str = "") -> str:
     """The compact prompt: instructions, profile, rules, request."""
-    instructions = fill(instructions if instructions is not None else REMOTE_FILE.read_text())
+    instructions = fill(instructions) if instructions is not None else instructions_text()
     parts = [instructions.strip()]
     if today:
         parts.append(f"Today is {today}.")

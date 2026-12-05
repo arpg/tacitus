@@ -14,6 +14,7 @@ Usage:
     python3 dispatch_log.py redundant [--days <n>]
     python3 dispatch_log.py gaps [--days <n>]
     python3 dispatch_log.py recent [--limit <n>]
+    python3 prompt_size.py report [--days <n>]   (the prompt_parts column)
 
 Programmatic API:
     from preprocessor.dispatch_log import log_claude, log_correction
@@ -73,7 +74,13 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     user_correction       INTEGER DEFAULT 0,
 
     -- Classification
-    category              TEXT
+    category              TEXT,
+
+    -- The prompt's size by part (prompt_size.measure): names and bytes,
+    -- never text
+    lane                  TEXT,
+    prompt_bytes          INTEGER,
+    prompt_parts          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_dispatch_timestamp ON dispatch_log(timestamp);
@@ -81,6 +88,10 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_path ON dispatch_log(path);
 CREATE INDEX IF NOT EXISTS idx_dispatch_hash ON dispatch_log(message_hash);
 CREATE INDEX IF NOT EXISTS idx_dispatch_category ON dispatch_log(category);
 """
+
+# Columns added after the table first shipped: a database made before them
+# gets each on its first open (_migrate).
+ADDED_COLUMNS = (("lane", "TEXT"), ("prompt_bytes", "INTEGER"), ("prompt_parts", "TEXT"))
 
 # ── DB helpers ──────────────────────────────────────────────────────────
 
@@ -94,7 +105,22 @@ def _get_db() -> sqlite3.Connection:
     conn = _ledger.guarded_connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add each of ADDED_COLUMNS the table lacks. Two processes may race
+    here; the loser's duplicate-column error is the winner's column."""
+    have = {r[1] for r in conn.execute("PRAGMA table_info(dispatch_log)")}
+    for name, decl in ADDED_COLUMNS:
+        if name not in have:
+            try:
+                conn.execute(f"ALTER TABLE dispatch_log ADD COLUMN {name} {decl}")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e).lower():
+                    raise
+    conn.commit()
 
 
 def _msg_hash(msg: str) -> str:
@@ -112,8 +138,12 @@ def log_claude(msg: str, path: str, tool_calls: list[dict],
                duration_ms: int = 0, cost_usd: float = 0.0,
                num_turns: int = 0, produced_draft: bool = False,
                produced_event: bool = False,
-               produced_ledger_op: bool = False) -> int:
-    """Log a Claude invocation with tool call analysis. Returns the row ID."""
+               produced_ledger_op: bool = False,
+               prompt_size: dict | None = None) -> int:
+    """Log a Claude invocation with tool call analysis. Returns the row ID.
+    `prompt_size` is the turn's prompt record (prompt_size.measure): its
+    lane, total bytes and parts go into lane, prompt_bytes and
+    prompt_parts."""
     redundant, used_preloaded = analyze_tool_calls(tool_calls, briefing_ids, entities)
 
     # Auto-classify
@@ -129,6 +159,11 @@ def log_claude(msg: str, path: str, tool_calls: list[dict],
     else:
         category = "claude-efficient"
 
+    size = (None, None, None)
+    if isinstance(prompt_size, dict):
+        size = (str(prompt_size.get("lane") or ""), int(prompt_size.get("total") or 0),
+                json.dumps(prompt_size, sort_keys=True))
+
     db = _get_db()
     try:
         cur = db.execute(
@@ -137,14 +172,15 @@ def log_claude(msg: str, path: str, tool_calls: list[dict],
                 entities_extracted, briefing_ids_injected,
                 tool_calls, tool_call_count, redundant_searches,
                 used_preloaded_ids, duration_ms, cost_usd, num_turns,
-                produced_draft, produced_event, produced_ledger_op, category)
-               VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                produced_draft, produced_event, produced_ledger_op, category,
+                lane, prompt_bytes, prompt_parts)
+               VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (_now_iso(), _msg_hash(msg), msg[:120], path,
              json.dumps(entities), json.dumps(briefing_ids),
              json.dumps(tool_calls), len(tool_calls), redundant,
              used_preloaded, duration_ms, cost_usd, num_turns,
              int(produced_draft), int(produced_event),
-             int(produced_ledger_op), category),
+             int(produced_ledger_op), category, *size),
         )
         db.commit()
         return cur.lastrowid
@@ -294,6 +330,31 @@ def query_preload_gaps(days: int = 7) -> list[dict]:
         return [dict(r) for r in rows]
     finally:
         db.close()
+
+
+def prompt_records(days: int = 7) -> list[dict]:
+    """The prompt size records (prompt_size.measure) of the turns in the
+    last `days` days, oldest first; a row without one, or with one that
+    does not parse, is left out."""
+    db = _get_db()
+    try:
+        rows = db.execute(
+            """SELECT prompt_parts FROM dispatch_log
+               WHERE timestamp > ? AND prompt_parts IS NOT NULL
+               ORDER BY id""",
+            (_cutoff(days),),
+        ).fetchall()
+    finally:
+        db.close()
+    out = []
+    for r in rows:
+        try:
+            rec = json.loads(r["prompt_parts"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
 
 
 def query_recent(limit: int = 20) -> list[dict]:

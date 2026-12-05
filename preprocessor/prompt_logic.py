@@ -86,9 +86,11 @@ TOPIC_FILES = {
 }
 
 
-def topic_text(needed_modules, topic_dir: Path | None = None) -> str:
+def topic_text(needed_modules, topic_dir: Path | None = None, named: list | None = None) -> str:
     """The topic guides for the needed modules, in TOPIC_FILES order,
-    each marked with its file name. Missing files are skipped."""
+    each marked with its file name. Missing files are skipped. `named`, a
+    list, gets ("guide:<file>", text) for each guide included (the prompt's
+    size record, prompt_size.py)."""
     topic_dir = topic_dir or TOPIC_DIR
     parts, seen = [], set()
     for module, files in TOPIC_FILES.items():
@@ -104,6 +106,8 @@ def topic_text(needed_modules, topic_dir: Path | None = None) -> str:
                 continue
             if text:
                 parts.append(f"<!-- topic guide: docs/ea/{name} -->\n{text}\n")
+                if named is not None:
+                    named.append((f"guide:{name}", text))
     return "\n".join(parts)
 
 
@@ -493,7 +497,7 @@ def _append(text: str, part: str) -> str:
 def build_claude_md(needed_modules: set[str], full_text: str,
                     topic_dir: Path | None = None,
                     overlay: str | None = None,
-                    discovered=()) -> str:
+                    discovered=(), named: list | None = None) -> str:
     """Assemble the operating instructions for one message: the CLAUDE.md
     core, the install overlay, then the topic guides for the needed modules.
 
@@ -507,6 +511,10 @@ def build_claude_md(needed_modules: set[str], full_text: str,
     directory by itself (claude_cli.discovered_memory). With "CLAUDE.md"
     in it the core is left out, with "CLAUDE.local.md" the overlay, so a
     run in the deployed tree gets only the topic guides here.
+
+    `named`, a list, gets (name, text) for each part included:
+    "operating_file", "install_overlay" and "guide:<file>" (the prompt's
+    size record, prompt_size.py).
     """
     discovered = set(discovered or ())
     result = ""
@@ -524,11 +532,15 @@ def build_claude_md(needed_modules: set[str], full_text: str,
             if end_idx == -1:
                 continue
             result = result[:start_idx] + replacement + result[end_idx:]
+        if named is not None:
+            named.append(("operating_file", result))
     if "CLAUDE.local.md" not in discovered:
         install_facts = _install_overlay_text() if overlay is None else overlay
         if install_facts:
             result = _append(result, install_facts.strip() + "\n")
-    extra = topic_text(needed_modules, topic_dir)
+            if named is not None:
+                named.append(("install_overlay", install_facts))
+    extra = topic_text(needed_modules, topic_dir, named=named)
     if extra:
         result = _append(result, extra)
     return result

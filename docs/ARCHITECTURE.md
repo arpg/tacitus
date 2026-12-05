@@ -3672,6 +3672,10 @@ decides what to promote/intercept/pre-fetch.
     - used_preloaded_ids (Claude referenced pre-injected Message IDs)
     - outcome: draft, event, ledger op, user correction
     - auto-classified category
+    - the prompt's size by part (prompt_size.py): lane, total bytes,
+      and each part's bytes (operating file, overlay, each guide and
+      skill, user rules, indexes, thread history, briefing, tools,
+      wrapper); names and sizes only, never text
 ```
 
 **Categories:**
@@ -3690,7 +3694,18 @@ python3 preprocessor/dispatch_log.py stats           # Precision by category/pat
 python3 preprocessor/dispatch_log.py redundant       # What Claude searched unnecessarily
 python3 preprocessor/dispatch_log.py gaps            # What we should pre-load
 python3 preprocessor/dispatch_log.py recent          # Last 20 dispatches
+python3 preprocessor/prompt_size.py report           # Prompt bytes per lane: median, p90, heaviest parts
 ```
+
+The bot measures each chat turn's prompt where it assembles it
+(`handle_message_async`): every lane names the parts its prompt carries,
+and the text no part claims is the wrapper, so the parts sum to the
+prompt. A fresh run in the deployed tree also counts the memory files
+the harness loads by itself (`CLAUDE.md`, `CLAUDE.local.md`); a resumed
+turn counts only the continuation it sends. The same record rides on the
+turn's work record (`item_work.py`, meta `prompt_size`) and in one log
+line per turn. The cron lanes assemble their prompts in `run-agent.sh`
+and are not measured here.
 
 **DB:** `~/.ea/state/dispatch-log.db` (SQLite, retained indefinitely)
 
@@ -4072,6 +4087,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
 | `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
+| `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
