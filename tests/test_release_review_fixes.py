@@ -615,7 +615,7 @@ def _edit(tmp_path, monkeypatch, registry: dict):
     """Save an edit opened on card 1.1 of draft d1 with `registry` as the
     Send card registry: (cards redrawn, cards posted, cards retired, notes)."""
     import subprocess
-    out = {"updated": [], "posted": [], "retired": [], "notes": [], "built": []}
+    out = {"updated": [], "posted": [], "retired": [], "notes": [], "built": [], "marks": []}
     monkeypatch.setattr(subprocess, "run",
                         lambda cmd, **kw: types.SimpleNamespace(stdout="{}", returncode=0, stderr=""))
     ns = {"FRONTEND": types.SimpleNamespace(post=lambda **k: out["notes"].append(k.get("text")),
@@ -627,8 +627,9 @@ def _edit(tmp_path, monkeypatch, registry: dict):
           or (types.SimpleNamespace(content_fingerprint="f"), None),
           "_load_draft_confirms": lambda: registry, "_draft_confirmation_state": _state_fn(registry),
           "_card_ref": lambda ch, ts: (ch, ts), "_card_summary": lambda c: {},
-          "_set_draft_fingerprint": lambda *a: None,
-          "_post_send_confirmation": lambda *a, **k: out["posted"].append(a[2]) or ("dm", "3.3"),
+          "_set_draft_fingerprint": lambda *a, **k: out["marks"].append(k),
+          "_post_send_confirmation": lambda *a, **k: (out["posted"].append(a[2]), out["marks"].append(k))
+          and ("dm", "3.3"),
           "_replace_buttons_with_status": lambda ch, ts, text: out["retired"].append((ch, ts, text)),
           "_replaced_card_line": lambda head, where: f"{head} new card at {where[1]}",
           "log": types.SimpleNamespace(info=lambda *a: None, error=lambda *a: None,
@@ -649,12 +650,15 @@ def test_an_edit_window_redraws_the_drafts_live_card_not_the_one_it_was_opened_f
     # Its buttons keep answering to the conversation of the live card.
     assert out["built"] == [("room", "t2")]
     assert out["notes"] == [":pencil2: Draft revised in chat; the Send block shows the new text."]
+    # His text is not the assistant's: the send record keeps the drafted body.
+    assert out["marks"] == [{"edited_in_card": True}]
 
 
 def test_an_edit_with_no_live_card_posts_a_new_one(tmp_path, monkeypatch):
     out = _edit(tmp_path, monkeypatch,
                 {"d1": {"status": "retired", "channel": "dm", "message_ts": "1.1", "posted_at": NOW}})
     assert out["updated"] == [] and out["posted"] == ["d1"] and out["retired"] == []
+    assert out["marks"][0]["edited_in_card"] is True
 
 
 def test_an_edit_on_a_card_past_its_window_posts_a_new_card_and_points_the_old_one_at_it(

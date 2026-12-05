@@ -431,7 +431,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
                                        warning=lambda *a, **k: None)}
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
-    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": []}
+    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": []}
 
     def graph_json(*argv):
         rec["reads"].append(argv)
@@ -468,6 +468,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
         "_load_draft_confirms": lambda: confirms, "_claim_settled_draft": claim,
         "_replace_buttons_with_status": lambda ch, ts, text: rec["lines"].append((ts, text)),
         "_close_ledger_for_draft": close,
+        "_note_draft_sent": lambda d, path, text, at: rec["sent"].append((d, path, text, at)),
         "_file_admissions_after_send": lambda conv: rec["filed"].append(conv),
         "_hold_offered_times": lambda conv, **k: rec["held"].append((conv, k)),
         "_retire_empty_bulk_cards": lambda: None,
@@ -506,6 +507,8 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert rec["closed"] == [("cSent", "outlook_send", LATER)]
     assert rec["filed"] == ["cSent"] and [c for c, _k in rec["held"]] == ["cSent"]
     assert rec["moved"] == [("DM", "1")]
+    # The send record gets the words that went, against the drafted body.
+    assert rec["sent"] == [("dSent", "mail_program", "Thanks, Nico.", LATER)]
     assert confirms["dSent"]["status"] == "consumed" and confirms["dGone"]["status"] == "live"
     # The deleted one settles once it has been gone for the grace.
     rec["lines"].clear()
@@ -513,6 +516,7 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert ns["_reconcile_vanished_drafts"](now=t0 + ns["VANISHED_DELETE_GRACE_S"] + 1) == 1
     assert rec["lines"] == [("2", ":wastebasket: Deleted in Outlook; not sent.")]
     assert rec["closed"] == [("cSent", "outlook_send", LATER)], "a deleted draft closes nothing"
+    assert [d for d, *_ in rec["sent"]] == ["dSent"], "a deleted draft is no send"
     assert confirms["dLive"]["status"] == confirms["dDown"]["status"] == "live"
     asked = [a for a in rec["reads"] if a[0] == "draft-states"]
     assert all("dDone" not in a for a in asked)

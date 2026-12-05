@@ -3605,7 +3605,10 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
                              gmail_email: str = "",
                              fingerprint: str = "",
                              sendable: bool = True,
-                             summary: dict | None = None) -> None:
+                             summary: dict | None = None,
+                             drafted_body: str | None = None,
+                             keep_drafted: bool = False,
+                             edited_in_card: bool = False) -> None:
     """Record that a :lock: block with live buttons now exists for a draft.
 
     email_system/gmail_email are stored so a later send that does not
@@ -3615,11 +3618,18 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
     A block with no Send button (`sendable` False: a body the card cannot
     show in full) is not offered to the Send-all card. `summary` is the
     recipients and subject the block shows (_card_summary), which the
-    Send-all card lists."""
+    Send-all card lists.
+
+    `drafted_body` is the body the block shows. The row keeps it as the
+    drafted body of the send record (send_record.hold, hashes only) when
+    it is the assistant's text; `keep_drafted` (the owner's edit in the
+    card, `edited_in_card`, or a change made outside the card) and a body
+    with the fingerprint of his edit keep the drafted body the row had."""
     if not draft_id or not confirm_ts:
         return
     with _draft_confirm_lock:
         data = _load_draft_confirms()
+        prior = data.get(draft_id) or {}
         data[draft_id] = {
             "status": "live", "channel": confirm_channel,
             "message_ts": confirm_ts, "ea_channel": ea_channel,
@@ -3633,6 +3643,8 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
             # has them when the card goes up (_ledger_rows_for_draft).
             "rows": _owner_draft_rows(draft_id),
         }
+        _hold_drafted(data[draft_id], prior, drafted_body, fingerprint,
+                      keep=keep_drafted or edited_in_card, edited_in_card=edited_in_card)
         _save_draft_confirms(data)
     try:
         _reply_draft_carded(draft_id, confirm_channel, confirm_ts)
@@ -3646,11 +3658,35 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
         log.debug(f"bulk card queue failed: {e}")
 
 
+def _hold_drafted(row: dict, prior: dict, body, fingerprint: str, *, keep: bool,
+                  edited_in_card: bool = False) -> None:
+    """Set a registry row's drafted body for the send record: the hold of
+    `body` (send_record.hold) when it is the assistant's text, else the
+    hold `prior` had: `keep`, no body given, or a body with the fingerprint
+    of the owner's own edit (a redraw of his text). The owner's edit in the
+    card marks the row (`edited_in_card`) and names his text's fingerprint
+    (`owner_fp`)."""
+    held = prior.get("drafted")
+    if body is not None and not keep and not (fingerprint and fingerprint == prior.get("owner_fp")):
+        from preprocessor import send_record as _send_record
+        held = _send_record.hold(body)
+    owner_fp = fingerprint if edited_in_card else prior.get("owner_fp")
+    for key, val in (("drafted", held), ("owner_fp", owner_fp),
+                     ("edited_in_card", bool(edited_in_card or prior.get("edited_in_card")))):
+        if val:
+            row[key] = val
+        else:
+            row.pop(key, None)
+
+
 def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
-                           summary: dict | None = None) -> None:
+                           summary: dict | None = None, *,
+                           drafted_body: str | None = None,
+                           edited_in_card: bool = False) -> None:
     """A live block was re-rendered in place: record the fingerprint of the
     content it shows now, and its recipients and subject. Only the row of
-    that same block changes."""
+    that same block changes. `drafted_body` and `edited_in_card` are as
+    for _note_draft_confirmation."""
     if not draft_id or not message_ts:
         return
     with _draft_confirm_lock:
@@ -3661,6 +3697,9 @@ def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
         entry["fingerprint"] = fingerprint or ""
         entry["summary"] = dict(summary or {})
         entry["rows"] = _owner_draft_rows(draft_id)
+        if drafted_body is not None or edited_in_card:
+            _hold_drafted(entry, dict(entry), drafted_body, fingerprint or "",
+                          keep=edited_in_card, edited_in_card=edited_in_card)
         _save_draft_confirms(data)
 
 
@@ -3718,6 +3757,29 @@ def _claim_settled_draft(draft_id: str) -> bool:
         entry["status_at"] = time.time()
         _save_draft_confirms(data)
         return True
+
+
+def _note_draft_sent(draft_id: str, path: str, sent_text: str | None = None,
+                     sent_at: str = "") -> None:
+    """One line in the send record (send_record.note) for a draft that went
+    out by `path` (button, mail_program, told): its card's post time, the
+    send time, and how far `sent_text` (the words that went, None when
+    unread) moved from the drafted body its registry row held. The hold
+    leaves the row here. A failure costs a log line, never the send."""
+    try:
+        from preprocessor import send_record as _send_record
+        with _draft_confirm_lock:
+            data = _load_draft_confirms()
+            entry = data.get(draft_id) or {}
+            held = entry.pop("drafted", None)
+            if held is not None:
+                _save_draft_confirms(data)
+        _send_record.note(draft_id, provider=entry.get("email_system") or "outlook", path=path,
+                          posted_at=entry.get("posted_at"), sent_at=sent_at or None,
+                          held=held, sent_text=sent_text,
+                          edited_in_card=bool(entry.get("edited_in_card")))
+    except Exception as e:
+        log.warning(f"send record for ...{str(draft_id)[-12:]} not written: {e}")
 
 
 def _send_error_is_missing(error) -> bool:
@@ -4431,9 +4493,12 @@ def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
                 channel, thread_ts, draft_id, schedule.get("send_after", ""),
                 schedule.get("description", ""), schedule.get("ledger_id", ""))
         else:
+            # Changed outside the card: the send record keeps the
+            # assistant's last text as the drafted body.
             _post_send_confirmation(channel, thread_ts, draft_id, email_system=email_system,
                                     gmail_email=gmail_email,
-                                    what="The new Send card for the changed draft")
+                                    what="The new Send card for the changed draft",
+                                    keep_drafted=True)
     except Exception as e:
         log.error(f"posting the new card for ...{draft_id[-12:]} failed: {e}")
     return False
@@ -4578,6 +4643,10 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
             # Terminal: the mail left. A later `updated` record for this id
             # must NOT resurrect a Send button.
             _mark_draft_confirmation(draft_id, "consumed")
+            try:
+                _note_draft_sent(draft_id, "button", current.get("body", ""))
+            except Exception as e:
+                log.warning(f"send record after a send failed: {e}")
             if email_system != "gmail":
                 try:
                     from preprocessor import draft_ab as _draft_ab
@@ -5253,6 +5322,11 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
     # Terminal: the user says the mail went out by hand, so a later
     # `updated` record must not repost a Send button.
     _mark_draft_confirmation(draft_id, "consumed")
+    if not still_draft:
+        try:
+            _note_draft_sent(draft_id, "told", None, sent_at)
+        except Exception as e:
+            log.warning(f"send record after Done: I sent it failed: {e}")
     # Close the rows the draft finishes, exactly as the Send button does;
     # the card names them, so nothing more lands in the thread.
     closed: list = []
@@ -9139,7 +9213,7 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
                 FRONTEND.update_card(_card_ref(live["channel"], live["message_ts"]), card)
                 _set_draft_fingerprint(draft_id, live["message_ts"],
                                        getattr(card, "content_fingerprint", "") or "",
-                                       _card_summary(card))
+                                       _card_summary(card), edited_in_card=True)
         elif state in ("consumed", "sending"):
             note = (":pencil2: The edit is saved in your Drafts. This draft was already sent "
                     "or marked sent, so it gets no new Send card." if state == "consumed" else
@@ -9147,7 +9221,8 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
                     "its card says how it went.")
         else:
             where = _post_send_confirmation(ea_channel, thread_ts, draft_id,
-                                            email_system=system, gmail_email=acct)
+                                            email_system=system, gmail_email=acct,
+                                            edited_in_card=True)
             if not where:
                 note = ""   # the post said why there is no card
             elif live.get("status") == "live" and live.get("channel") and live.get("message_ts") \
@@ -11535,7 +11610,9 @@ def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,
 def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                             email_system: str = "outlook",
                             gmail_email: str = "",
-                            what: str = "The Send button for this draft"):
+                            what: str = "The Send button for this draft",
+                            keep_drafted: bool = False,
+                            edited_in_card: bool = False):
     """Post the :lock: confirmation block as a DM to the owner.
 
     Sending confirmations as DMs keeps them visible and out of the way
@@ -11544,6 +11621,8 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
 
     email_system: "outlook" or "gmail"
     gmail_email: required for Gmail (e.g., "you@gmail.com")
+    keep_drafted, edited_in_card: the card shows text that is not the
+    assistant's (_note_draft_confirmation).
     """
     card, err = _build_send_confirmation(
         channel, thread_ts, draft_id, email_system, gmail_email)
@@ -11568,7 +11647,9 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                              email_system=email_system, gmail_email=gmail_email,
                              fingerprint=getattr(card, "content_fingerprint", "") or "",
                              sendable=any(a.id == "approve_send" for a in card.actions),
-                             summary=_card_summary(card))
+                             summary=_card_summary(card),
+                             drafted_body=getattr(card, "body", None),
+                             keep_drafted=keep_drafted, edited_in_card=edited_in_card)
     _note_run_post("send")
     if dm_channel:
         _post_dm_breadcrumb(channel, thread_ts, dm_channel, confirm_ts, what)
@@ -11608,7 +11689,7 @@ def _refresh_send_confirmation(draft_id: str) -> bool:
     # The block now shows the new content, so its buttons send that.
     _set_draft_fingerprint(draft_id, entry["message_ts"],
                            getattr(card, "content_fingerprint", "") or "",
-                           _card_summary(card))
+                           _card_summary(card), drafted_body=getattr(card, "body", None))
     log.info(f"Refreshed the :lock: block for ...{draft_id[-12:]} after a "
              f"draft rewrite")
     return True
@@ -11697,7 +11778,8 @@ def _post_schedule_send_confirmation(channel: str, thread_ts: str | None,
     _note_draft_confirmation(draft_id, confirm_channel, confirm_ts,
                              channel, thread_ts,
                              fingerprint=draft.get("fingerprint", "") or "",
-                             sendable=False, summary=_card_summary(card))
+                             sendable=False, summary=_card_summary(card),
+                             drafted_body=getattr(card, "body", None))
 
 
 def _resolve_dm_channel() -> str | None:
@@ -14163,8 +14245,10 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
     finished (an atomic claim, so a Send click in the same moment and this
     pass never both act), and a sent one gets what the Send button does
     afterwards: the rows its draft names close as on a send, the
-    applicant thread is filed and the times it offered are held. Outlook
-    and Gmail (VANISHED_SYSTEMS). Returns the count settled."""
+    applicant thread is filed, the times it offered are held, and the
+    send record gets its line (_note_draft_sent, the sent text against
+    the drafted body). Outlook and Gmail (VANISHED_SYSTEMS). Returns the
+    count settled."""
     now = time.time() if now is None else now
     fresh_due = force or now - _LAST_VANISHED_CHECK[0] >= VANISHED_DRAFT_CHECK_S
     stale_due = force or now - _LAST_VANISHED_CHECK[1] >= VANISHED_STALE_CHECK_S
@@ -14217,6 +14301,7 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
         closed: list = []
         ea_channel = entry.get("ea_channel") or CHANNEL_ID
         if outcome == "sent":
+            _note_draft_sent(draft_id, "mail_program", sent.get("text"), sent.get("sent_at", ""))
             try:
                 _close_ledger_for_draft(ea_channel, entry.get("thread_ts") or "", conv, draft_id,
                                         how="gmail_send" if system == "gmail" else "outlook_send",

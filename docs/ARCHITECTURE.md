@@ -2514,6 +2514,22 @@ send. The row moves from live to consumed in one claim, so a Send click
 in the same moment and the check never both act. A send from the mail
 program settles its card about a minute after it leaves Drafts.
 
+**The send record** (`preprocessor/send_record.py`) keeps one line per
+draft that goes out, in the owner-private `draft-sends.jsonl` (0600):
+an opaque id (a hash of the draft id), the mail system, the path (the
+Send button, the mail program as the check above found it, or "Done: I
+sent it"), when the card was posted and when the mail went, and how far
+the words that went moved from the words drafted: edited or not, the
+similarity ratio, and the words added and removed. No text, subject or
+recipient. The drafted body is the assistant's last text on the card: its
+revisions replace it, while the owner's edit in the card's Edit window
+(which also sets `edited_in_card`) and a change made outside the card do
+not. While the card is open the registry row holds that body as salted
+word hashes (`send_record.hold`), never words, and the row loses it when
+the card settles. `send_record.py report [--weeks N] [--json]` gives, by
+week, the share sent by each path, the share edited before sending
+(overall and by path) and the median edit size.
+
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
 preprocessor finds each mail named in `~/.ea/config/list-digests.json`
@@ -4016,6 +4032,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/draft_capture.py` | EA draft bodies retained one month; paired against sent mail so the monthly harvest can learn from the user's edits |
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |
+| `preprocessor/send_record.py` | One line per draft that goes out (owner-only, numbers only): the path, the card and send times, and how far the sent words moved from the drafted ones; `report` by week |
 | `preprocessor/voice_eval.py` | Blind test of the writer's voice: held-out real emails, back-translated briefs, one draft per arm, a judge and the user's vote |
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |

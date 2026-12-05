@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A draft you send from Outlook or Gmail settles its card by itself.**
+  Send a draft from your mail program, or delete it there, and its Send
+  card says so within about a minute, with the same effect on your list as
+  the Send button. The card no longer has a "Done: I sent it" button where
+  Tacitus can see the send. A record of each send keeps no text, only
+  numbers: how the draft went out, and whether you changed its words
+  first (`send_record.py report`).
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
