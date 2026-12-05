@@ -6,7 +6,7 @@
 <title>Tacitus</title>
 <meta name="description" content="Tacitus is an executive assistant you run yourself. Write to it from your phone as you would to a colleague. It drafts replies in your voice, finds meeting times and fills in forms, and nothing goes out until you tap.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..600&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,300..600&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
 /* Layout: a night-shift ledger. A sticky bar of sections at the top, a rail of
    claims on the left of each section, real chat threads on the right that rise
@@ -32,6 +32,7 @@
   --display: "Fraunces", "Iowan Old Style", Georgia, serif;
   --body: "Source Sans 3", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --mark: "Cinzel", "Trajan Pro", "Times New Roman", serif;
   --bar: 54px;
   color-scheme: dark;
 }
@@ -73,7 +74,7 @@ p { margin: 0; }
   border-bottom: 1px solid var(--line);
 }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; height: var(--bar); }
-.brand { font-family: var(--mono); font-weight: 600; letter-spacing: 0.22em; font-size: 14px; color: var(--fg); text-decoration: none; flex: none; }
+.brand { font-family: var(--mark); font-weight: 600; letter-spacing: 0.24em; font-size: 16px; color: var(--fg); text-decoration: none; flex: none; }
 .top nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .top nav::-webkit-scrollbar { display: none; }
 .top nav a { color: var(--fg-2); text-decoration: none; font-size: 14px; white-space: nowrap; padding: 6px 9px; border-radius: 6px; }
@@ -236,6 +237,15 @@ pre.sh .c { color: var(--muted); }
 .parts p { margin-top: 8px; color: var(--fg-2); font-size: 15.5px; }
 .parts .more { margin-top: 10px; font-size: 14.5px; }
 
+/* The name: a closing band with the engraving, the two meanings and the motto. */
+.name { padding-block: 72px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
+.name .wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 36px; align-items: center; max-width: 880px; }
+.name .bust { width: 132px; height: 132px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg-3) url(data:image/jpeg;base64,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) center/cover no-repeat; filter: sepia(0.35); flex: none; }
+.name h2 { font-size: clamp(28px, 3.4vw, 40px); line-height: 1.1; margin-top: 10px; }
+.name p.say { margin-top: 16px; color: var(--fg-2); font-size: 18px; max-width: 36em; }
+.name .motto, footer .motto { font-family: var(--mark); letter-spacing: 0.2em; color: var(--accent); font-size: 13px; }
+.name .motto { display: block; margin-top: 20px; }
+@media (max-width: 640px) { .name .wrap { grid-template-columns: minmax(0, 1fr); } .name .bust { width: 96px; height: 96px; } }
 footer { padding-block: 28px 40px; color: var(--muted); font-size: 14px; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 28px; justify-content: space-between; }
 
@@ -270,7 +280,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 28px; justify-content: 
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#top">TACITUS</a>
+    <a class="brand" href="#top" aria-label="Tacitus">TACITVS</a>
     <nav aria-label="Sections">
       <a href="#install">Install</a>
       <a href="#phone">Phone</a>
@@ -446,7 +456,7 @@ cd ea-system &amp;&amp; ./install.sh
     <aside class="rail">
       <p class="eyebrow">Your approval</p>
       <h2>Nothing goes out <em>until you tap.</em></h2>
-      <p class="thesis">A good assistant prepares, and you decide. Tacitus works the same way. Every email and every invite waits on a card with its button: Send, Create, Reschedule. You read it, change it if you want, and tap.</p>
+      <p class="thesis">A good assistant prepares, and you decide. Tacitus works the same way. Every email and every invite waits on a card with its button: Send, Create, Reschedule. You read it, change it if you want, and tap. A Roman letter was the secretary's work until its sender pressed a ring into the wax. Your tap is that seal.</p>
       <ul>
         <li>Your tap makes a one-time code. It works once, for 30 minutes. The model has no way to press the button or make the code.</li>
         <li>The model runs as its own user on your computer and holds no key to your mailbox. A small program that runs as you does the reading, and it refuses to send.</li>
@@ -822,10 +832,23 @@ cd ea-system &amp;&amp; ./install.sh
   </div>
 </section>
 
+<section class="name" id="name">
+  <div class="wrap">
+    <div class="bust" role="img" aria-label="An engraving of a bust of the Roman historian Cornelius Tacitus"></div>
+    <div>
+      <p class="eyebrow">The name</p>
+      <h2>Silent, <em>and it keeps the record.</em></h2>
+      <p class="say"><i>Tacitus</i> is Latin for silent. It was also the name of the Roman historian who wrote down what the people in power did, and who opened his Annals with a promise to do it without anger or favour. This assistant takes both from him. It works quietly, mostly while you sleep. It keeps an exact record of what you owe to whom. It takes no side, and nothing leaves in your name without your seal.</p>
+      <span class="motto" lang="la">SINE IRA ET STVDIO</span>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer>
   <div class="wrap">
+    <span class="motto" aria-hidden="true">TACITVS</span>
     <span>Tacitus is free software under AGPL-3.0-only. Research software from a university robotics lab, one maintainer, built in a moment of desperation in March 2026.</span>
     <span><a href="https://github.com/arpg/tacitus">Code</a> &middot; <a href="https://github.com/arpg/tacitus/blob/main/docs/INSTALL.md">Install guide</a> &middot; <a href="https://github.com/arpg/tacitus/discussions">Discussions</a> &middot; <a href="https://github.com/arpg/tacitus/blob/main/docs/SECURITY.md">Threat model</a></span>
   </div>
