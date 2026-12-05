@@ -73,7 +73,7 @@ def test_three_failures_in_a_row_light_the_light_and_one_clean_run_clears_it(pri
     assert "TypeError: Object of type Match is not JSON serializable" in c.detail
     assert c.since == NOW - 5400
     for words in (c.title, c.line, c.todo):
-        assert not JARGON.search(words) and "—" not in words, words
+        assert not JARGON.search(words) and "\u2014" not in words, words
     R.record("priority-check", 0, now=NOW)
     assert L.src_scheduled(ctx) == []
     assert R.load()["priority-check"]["fails"] == 0
