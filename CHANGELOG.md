@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The name, explained.** The README and the short tour now say why
+  it is called Tacitus: the Latin word for silent, and the historian who
+  kept the record *sine ira et studio*, without anger or favour. The tour
+  sets the wordmark in inscription capitals, closes with the engraving
+  and the motto, and calls your tap what it is: the seal on the letter.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each
