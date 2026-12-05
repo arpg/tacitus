@@ -132,7 +132,7 @@ echo "For detailed instructions, see docs/SETUP.md"
 echo ""
 
 # 1. Python deps
-echo "Installing Python dependencies (why: the EA's scripts import them)..."
+echo "Installing Python dependencies (why: Tacitus's scripts import them)..."
 # The pip of the python3 the scripts run, not whichever `pip` is first on
 # PATH (on macOS the Homebrew python has no bare `pip`).
 # An externally managed interpreter (PEP 668: Debian, Ubuntu, Homebrew)
@@ -266,7 +266,7 @@ fi
 # 4. Graph API authentication
 echo ""
 echo "=== Microsoft Graph API Authentication ==="
-echo "Why: the EA reads your Outlook mail and calendar only after this sign-in."
+echo "Why: Tacitus reads your Outlook mail and calendar only after this sign-in."
 # The sign-in command: the confidential client aligns its scopes as it
 # signs in (docs/SETUP.md 'Microsoft Graph app registration').
 GRAPH_SIGNIN="python3 $SCRIPT_DIR/preprocessor/graph_client.py"
@@ -321,7 +321,7 @@ fi
 # drive_accounts (the drive phase of user_init.py writes them).
 echo ""
 echo "=== Google Drive (read only) ==="
-echo "Why: a Google Docs link in your mail is private to your account. The EA opens it"
+echo "Why: a Google Docs link in your mail is private to your account. Tacitus opens it"
 echo "only with this sign-in, which reads files and cannot change, share or delete one."
 echo ""
 DRIVE_ACCOUNTS="$("$OWNER_IO" read "$EA_DIR/config/user-profile.json" 2>/dev/null | python3 -c '
@@ -727,7 +727,7 @@ fi
 if [[ "$HAS_SLACK" == 1 ]]; then
 echo ""
 echo "=== Chat bot service ==="
-echo "Why: the bot connects the chat to the EA, and as a service it comes back after a restart."
+echo "Why: the bot connects the chat to Tacitus, and as a service it comes back after a restart."
 if [[ "$(uname -s)" == Darwin ]]; then
     echo "The bot runs as a LaunchDaemon. After the chat platform is configured:"
     echo "  sudo bash $SCRIPT_DIR/deploy/macos/install-services.sh"
@@ -748,21 +748,21 @@ echo "=== Setup Complete ==="
 echo ""
 echo "Next steps, each with why it matters:"
 echo "  1. Edit $EA_DIR/config/user-profile.json with your details."
-echo "     Why: the EA signs, sorts and drafts under these facts."
+echo "     Why: Tacitus signs, sorts and drafts under these facts."
 echo "  2. Edit $EA_DIR/config/scheduling-preferences.json with your calendars."
 echo "     Why: an event on a listed calendar makes you busy, so no time is offered over it."
 echo "  3. Edit $EA_DIR/config/vip_senders.txt with your VIP contacts."
 echo "     Why: a VIP's mail is flagged at once and gets more meeting times."
 echo "  4. Add your projects: python3 $SCRIPT_DIR/preprocessor/project_store.py add --help"
-echo "     Why: the EA files mail and decisions by project, so it knows each one's context."
+echo "     Why: Tacitus files mail and decisions by project, so it knows each one's context."
 echo "  5. Sign in Google Drive for the accounts your mail's Docs links belong to: say"
-echo "     'connect Google Drive <account>' in the EA chat, or in a terminal run"
+echo "     'connect Google Drive <account>' in the chat, or in a terminal run"
 echo "     python3 $SCRIPT_DIR/preprocessor/drive_client.py setup --email <account>"
 echo "     Why: a private Google Docs link opens only with this read-only sign-in"
 echo "     (docs/SETUP.md 'Google Drive')."
 echo "  6. Optional, with a browser login of ea-bot only: the claude.ai connectors"
 echo "     (docs/SETUP.md 'Claude Code connectors')."
-echo "     Why: a fallback; the EA's own clients already read Gmail, Calendar and Drive."
+echo "     Why: a fallback; Tacitus's own clients already read Gmail, Calendar and Drive."
 echo "  7. Check: python3 $SCRIPT_DIR/scripts/ea-doctor.py --profile $PROFILE"
 echo "     Why: it proves each part works and prints the fix for each part that does not."
 echo "  8. Test with: ./run-agent.sh morning-briefing --now   (--now skips the 4 AM gate)"
