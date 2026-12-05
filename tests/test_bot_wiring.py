@@ -650,14 +650,16 @@ def test_per_topic_sessions_keep_chat_off_the_resident():
 
 
 def test_review_interface_and_cron_drafts():
-    """Every Send block carries Edit, Handled and Sent-myself next to Send
-    and Cancel; several blocks in one run get a Send-all card; a cron
-    agent's drafts are labelled and swept to the channel root; a staged
-    attendee list reaches the command line as a string."""
+    """Every Send block carries Edit and Handled next to Send and Cancel,
+    and Sent-myself only where the router's check cannot see a send from
+    the mail program; several blocks in one run get a Send-all card; a
+    cron agent's drafts are labelled and swept to the channel root; a
+    staged attendee list reaches the command line as a string."""
     assert "_send_card(" in _fn_body("_build_send_confirmation")
     card = _fn_body("_send_card")
     for action in ("approve_send", "cancel_send", "edit_draft", "draft_handled", "sent_myself"):
         assert f'_chat.CardAction("{action}"' in card, action
+    assert card.index("if not _sends_seen(email_system, gmail_email):") < card.index('"sent_myself"')
     for reg in ('@app.action("edit_draft")', '@app.view("edit_draft_modal")',
                 '@app.action("draft_handled")', '@app.action("approve_bulk_send")',
                 '@app.action("dismiss_bulk_send")'):

@@ -1190,13 +1190,27 @@ def _draft_sendable(card: "_chat.ConfirmationCard") -> bool:
     return any(a.id in ("approve_send", "approve_schedule_send") for a in card.actions)
 
 
+# The mail systems whose drafts the router's check reads
+# (_reconcile_vanished_drafts): a send from the mail program settles such a
+# card by itself, so it carries no "Done: I sent it". A Gmail card needs its
+# account for that read; a card the check cannot read keeps the button.
+_SENT_SEEN_SYSTEMS = ("outlook", "gmail")
+
+
+def _sends_seen(email_system: str, gmail_email: str = "") -> bool:
+    """True when the router's check sees this card's draft leave Drafts."""
+    return email_system in _SENT_SEEN_SYSTEMS and (email_system != "gmail" or bool(gmail_email))
+
+
 def _send_card(channel: str, thread_ts: str, draft_id: str, draft: dict,
                sched_warning: str = "", email_system: str = "outlook",
                gmail_email: str = "") -> "_chat.ConfirmationCard":
     """The :lock: Send card. `draft` is _fetch_draft_body's result and
     `sched_warning` the warning lines (scheduling preflight, redirect
-    links). Five buttons share one value,
+    links). The buttons share one value,
     which carries the original channel so results go back to the thread.
+    "Done: I sent it" is only on a card whose send from the mail program
+    the router's check cannot see (_sends_seen).
     The card carries the whole body: the authored part, then the quoted
     thread, which the frontend shows collapsed. A draft that does not fit
     in one card gets no Send button and no default action: a thumbs up or a
@@ -1225,9 +1239,10 @@ def _send_card(channel: str, thread_ts: str, draft_id: str, draft: dict,
     cancel = _chat.CardAction("cancel_send", "Cancel", value, "danger", "cancel")
     edit = _chat.CardAction("edit_draft", ":pencil2: Edit", value, "", "edit")
     rest = [_chat.CardAction("draft_handled", ":white_check_mark: No reply needed", value, "",
-                             "handled"),
-            _chat.CardAction("sent_myself", ":incoming_envelope: Done: I sent it", value, "",
-                             "sent")]
+                             "handled")]
+    if not _sends_seen(email_system, gmail_email):
+        rest.append(_chat.CardAction("sent_myself", ":incoming_envelope: Done: I sent it", value,
+                                     "", "sent"))
     card = _chat.ConfirmationCard(
         kind="send", title=title, fields=fields,
         lines=lines,
@@ -14006,9 +14021,9 @@ VANISHED_STALE_CHECK_S = 300
 # Sent Items can trail the send, so it counts as deleted only once it has
 # been gone this long, never on the first pass that misses it.
 VANISHED_DELETE_GRACE_S = 180
-# The mail systems whose drafts this check reads. A Send card for any other
-# keeps its "Done: I sent it" button.
-VANISHED_SYSTEMS = ("outlook", "gmail")
+# The mail systems whose drafts this check reads, the ones whose Send card
+# carries no "Done: I sent it" (_sends_seen).
+VANISHED_SYSTEMS = _SENT_SEEN_SYSTEMS
 # The most text of a sent message the check reads back.
 SENT_TEXT_CHARS = 50000
 _LAST_VANISHED_CHECK = [0.0, 0.0]   # the last pass over open cards, over older rows

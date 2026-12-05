@@ -257,6 +257,31 @@ def test_post_card_kwargs_match_golden(name):
     assert ref.id == CONFIRM_TS and ref.posted_at == float(CONFIRM_TS)
 
 
+def test_done_i_sent_it_is_only_on_a_card_the_check_cannot_read():
+    """A card whose send from the mail program the router's check sees
+    (Outlook; Gmail with its account) settles by itself and carries no
+    "Done: I sent it". A Gmail card with no account, or a mail system the
+    check does not read, keeps it. The check reads the same systems."""
+    draft = golden("build_send_confirmation__basic.json")["inputs"]["stubs"]["draft"]
+
+    def actions(system, account=""):
+        card = send_card("C_MAIN", "1700000000.000100", "AAMkDRAFT1", dict(draft), "",
+                         system, account)
+        return [a.id for a in card.actions]
+
+    assert actions("outlook") == ["approve_send", "cancel_send", "edit_draft", "draft_handled"]
+    assert "sent_myself" not in actions("gmail", "jo.ambrose4@example.com")
+    assert actions("gmail")[-1] == "sent_myself"
+    assert actions("imap")[-1] == "sent_myself"
+    long = dict(draft, body="x " * 100000)
+    card = send_card("C_MAIN", "1700000000.000100", "AAMkDRAFT1", long, "", "outlook", "")
+    assert [a.id for a in card.actions] == ["edit_draft", "cancel_send", "draft_handled"], \
+        "a card with no Send button settles by itself too"
+    assert "\nVANISHED_SYSTEMS = _SENT_SEEN_SYSTEMS\n" in BOT_SRC
+    # The handler stays for a card posted before, which still shows the button.
+    assert '@app.action("sent_myself")' in BOT_SRC
+
+
 def test_update_card_sends_blocks():
     g = golden("build_send_confirmation__basic.json")
     card = card_for("build_send_confirmation__basic.json", g)

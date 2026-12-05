@@ -193,8 +193,12 @@ lane passes the owner's words as `--owner-allows` when he said the time is
 fine anyway. A staged invite's Create card names what its time overlaps
 (`offer_check.event_check`), and an invite that would give someone outside
 such a time gets no card: the thread gets the reason and one turn is told
-it, unless the staged event carries `owner_allows`. It has five
-buttons: Send (mints the token and sends), Edit (opens the body in
+it, unless the staged event carries `owner_allows`. It has four
+buttons, five on a card whose send from the mail program the router's
+check cannot see (`_sends_seen`: a Gmail card with no account, or a mail
+system the check does not read); an Outlook or Gmail card settles by
+itself when its draft leaves Drafts (`_reconcile_vanished_drafts`, below).
+The buttons: Send (mints the token and sends), Edit (opens the body in
 a modal; Save runs `update-draft` and redraws the draft's live block, the
 one the registry names, so the reviewed text is the sent text; a draft
 whose card is retired or past the click window gets a new card, and a sent
@@ -202,7 +206,8 @@ one or one a send has claimed gets none), No reply needed (deletes the
 draft, archives the source thread and closes the ledger row: the owner
 dealt with it or no reply is owed; when the delete fails or a send holds
 the draft's lock, it archives and closes nothing and says so), Done: I sent
-it (closes and archives, the mail went out from Outlook; while a read shows
+it (on such a card, and on a card posted before the check covered its
+system: closes and archives, the mail went out from Outlook; while a read shows
 the draft still in Drafts and its thread has no mail of the owner's since
 the card, it closes nothing, the card keeps its buttons and a line under it
 says so) and Cancel (keeps the draft, asks what to do instead). When two

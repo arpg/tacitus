@@ -425,6 +425,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
     ns = {"json": json, "time": __import__("time"), "datetime": datetime,
           "timezone": timezone, "CHANNEL_ID": "stream:4", "_USER_EMAIL": OWNER,
           "_GMAIL_ACCOUNT": "", "MAX_CONFIRM_AGE_HOURS": 48, "_mail_links": mail_links,
+          "_SENT_SEEN_SYSTEMS": ("outlook", "gmail"),
           "_mail_client_name": lambda s: "Gmail" if s == "gmail" else "Outlook",
           "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                        warning=lambda *a, **k: None)}
