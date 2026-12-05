@@ -177,6 +177,19 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .row.fail { background: var(--bad-soft); }
 .row.fail .mark { color: var(--bad); }
 
+/* The first-run questions, and the link to the full list. */
+.more { margin: 0 0 .75rem; }
+.link {
+  background: none;
+  border: 0;
+  padding: .25rem 0;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.later { color: var(--muted); font-size: .9rem; font-style: italic; }
+
 .steps { padding-left: 1.25rem; }
 .steps li { margin: 0 0 1.25rem; }
 .steps p { margin: 0 0 .4rem; color: var(--muted); }

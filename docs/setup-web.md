@@ -78,6 +78,22 @@ as green, amber and red rows, with each fix, and the commands that are
 left. The page is phone first, follows the system's dark or light theme,
 and is three files: `setup_web/index.html`, `setup.js`, `setup.css`.
 
+The page opens on the first run: only the questions the install cannot
+work without (`first_run` in `setup_questions.py`): the mode and the
+notice, the name and the work address, the time zone, the chat and its
+address, and the Outlook sign-in's values, in `profile`, `identity`,
+`scheduling`, `chat` and `auth`. Each other question carries `later`,
+where it is asked instead: a first-week question
+(`config/onboarding-questions.json`), its first use, or on request
+("settings"), and the page shows that line under it. A first-run screen
+posts its first-run answers; the later ones take their defaults. When the
+last screen runs `state`, each later phase that was not posted and whose
+file is still the template's (or absent) gets its question defaults
+(`user_init.write_later_defaults`): the values Enter on each question
+gives. A file written since stays as it is. "More questions" on every
+screen opens the full list in the order above; the terminal's
+`user_init.py --all` asks the same full list.
+
 The `profile` phase is new and also on the terminal
 (`user_init.py --phase profile`, keys `profile`, `acknowledged`, and for
 `reviewer` `drafting` and `reports`). It records `"profile"` with

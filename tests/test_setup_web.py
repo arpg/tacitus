@@ -588,47 +588,70 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator('[data-key="full-name"] .why')).to_contain_text("signs drafts and letters")
     page.click("#next")
     expect(page.locator("#f-full-name-err")).to_have_text("An answer is required.")
+    # The first run asks only what the install needs; the rest keep their defaults.
+    expect(page.locator('[data-key="role-description"]')).to_have_count(0)
+    expect(page.locator("#more")).to_contain_text("More questions: the full list")
     page.fill("#f-full-name", "Pat Example")
     page.fill("#f-work-email", "pat@uni.example")
     page.click("#next")
     expect(page.locator("#title")).to_have_text("Scheduling")
     expect(page.locator("#f-timezone")).to_have_value("America/Denver")
+    expect(page.locator('[data-key="cluster-meetings"]')).to_have_count(0)
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Inbox")
-    page.uncheck("input[name=f-inbox-zero]")
-    expect(page.locator('[data-key="archive-as-completion"]')).to_be_hidden()
-    page.check("input[name=f-inbox-zero]")
-    expect(page.locator('[data-key="archive-as-completion"]')).to_be_visible()
-    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style",
-                  "Outlook and chat"):
-        page.click("#next")
-        expect(page.locator("#title")).to_have_text(title)
+    expect(page.locator("#title")).to_have_text("Outlook and chat")
+    page.click("#prev")
+    expect(page.locator("#title")).to_have_text("Scheduling")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("Outlook and chat")
     page.check("input[name=f-graph-auth-method][value=skip]")
     expect(page.locator('[data-key="graph-client-id"]')).to_be_hidden()
     expect(page.locator('[data-key="slack-bot-token"]')).to_have_count(0)
-    page.click("#next")
-    expect(page.locator("#title")).to_have_text("Google Drive")
-    expect(page.locator('[data-key="google-drive-now"]')).to_have_count(0)
-    page.fill("#f-drive-accounts", "pat@uni.example")
-    for title in ("Reimbursement", "VIP senders", "Phone push"):
-        page.click("#next")
-        expect(page.locator("#title")).to_have_text(title)
-    page.click("#prev")
-    expect(page.locator("#title")).to_have_text("VIP senders")
-    page.click("#next")
     expect(page.locator("#next")).to_have_text("Finish")
     page.click("#next")
     expect(page.locator("#finish h1")).to_be_visible()
     expect(page.locator("#rows li.row.ok").first).to_be_visible(timeout=60000)
     expect(page.locator("#steps")).to_contain_text("./scripts/install/setup.sh --profile reviewer")
-    expect(page.locator("#steps")).to_contain_text("drive_client.py setup --email pat@uni.example")
     expect(page.locator("#steps li .why").first).to_contain_text("Why:")
     from webui_browser import wait_for
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
     expect(page.locator("body")).to_have_css("background-color", "rgb(21, 23, 27)")
     assert (tmp_path / "web" / "state" / "obligations-ledger.json").exists()
-    profile = json.loads((tmp_path / "web" / "config" / "user-profile.json").read_text())
+    cfg = tmp_path / "web" / "config"
+    profile = json.loads((cfg / "user-profile.json").read_text())
     assert profile["name"] == "Pat Example" and profile["institution"]["domains"] == ["uni.example"]
+    # The later phases nobody answered got the defaults Enter would give.
+    assert json.loads((cfg / "preprocessor-config.json").read_text())["stale_thread_days"] == 3
+    tiers = json.loads((cfg / "autonomy-tiers.json").read_text())["task_tiers"]
+    assert tiers["draft_email_response"]["tier"] == "ask-first"
+    assert json.loads((cfg / "group-senders.json").read_text()) == {}
+    # More questions opens the full list, each later question saying where it
+    # is asked otherwise.
+    page.click("#more")
+    expect(page.locator("#title")).to_have_text("Inbox")
+    expect(page.locator('[data-key="inbox-zero"] .later')).to_contain_text("Its default stands")
+    page.uncheck("input[name=f-inbox-zero]")
+    expect(page.locator('[data-key="archive-as-completion"]')).to_be_hidden()
+    page.check("input[name=f-inbox-zero]")
+    expect(page.locator('[data-key="archive-as-completion"]')).to_be_visible()
+    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Outlook and chat"):
+        page.click("#next")
+        expect(page.locator("#title")).to_have_text(title)
+    page.check("input[name=f-graph-auth-method][value=skip]")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("Google Drive")
+    expect(page.locator('[data-key="drive-accounts"] .later')).to_contain_text("connect Google Drive")
+    expect(page.locator('[data-key="google-drive-now"]')).to_have_count(0)
+    page.fill("#f-drive-accounts", "pat@uni.example")
+    for title in ("Reimbursement", "VIP senders"):
+        page.click("#next")
+        expect(page.locator("#title")).to_have_text(title)
+    expect(page.locator('[data-key="vip-addresses"] .later')).to_contain_text("first week")
+    page.click("#next")
+    expect(page.locator("#title")).to_have_text("Phone push")
+    page.click("#next")
+    expect(page.locator("#finish h1")).to_be_visible()
+    expect(page.locator("#steps")).to_contain_text("drive_client.py setup --email pat@uni.example")
+    profile = json.loads((cfg / "user-profile.json").read_text())
     assert profile["drive_accounts"] == ["pat@uni.example"]
     page.click("#next")
     expect(page.locator("#bye")).to_be_visible()
@@ -683,3 +706,124 @@ def test_the_setup_skill_says_why_in_every_section():
     for sec in sections:
         assert "**Why:**" in sec, sec.splitlines()[0]
     assert "setup_questions.py" in text and "WHY" in text
+
+
+# -- the first run and the full list ------------------------------------------
+
+def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tmp_path):
+    """The first run keeps what the install cannot work without; every other
+    question names where it is asked instead, and the full list keeps all."""
+    first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
+    assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
+                     "timezone", "chat-platform", "web-chat-host", "web-chat-login",
+                     "graph-auth-method", "graph-client-id", "graph-tenant-id",
+                     "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
+                     "google-calendar-now", "slack-bot-token", "slack-app-token",
+                     "slack-channel-id", "slack-channel-name-env", "slack-owner-id"]
+    import json as _json
+    bank = {row["id"] for row in _json.loads(Q.ONBOARDING_BANK.read_text())["questions"]}
+    keys = {q["key"] for q in Q._all_questions()}
+    assert set(Q.LATER) <= keys
+    for key, where in Q.LATER.items():
+        assert where in ("settings", "first-use") or where.split(":", 1)[1] in bank, key
+        assert where != "first-use" or key in Q.FIRST_USE, key
+    user_init.use_ea_dir(tmp_path / "ea")
+    ctx = user_init.context(chat="web", tz="America/Denver", load=False)
+    for ph in Q.describe(ctx):
+        for q in ph["questions"]:
+            assert bool(q.get("later")) == (q["key"] in Q.LATER), q["key"]
+            if q.get("later"):
+                assert q["later"]["text"] and chr(0x2014) not in q["later"]["text"], q["key"]
+        assert ph["first_run"] == any(not q.get("later") for q in ph["questions"])
+    shown = {q["key"] for ph in Q.describe(ctx) for q in ph["questions"]}
+    assert shown >= {"inbox-zero", "style-student", "vip-addresses", "drive-accounts"}, \
+        "the full list is still the page's"
+    asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
+             if not q.get("later") and not q.get("when")]
+    assert asked == ["profile", "acknowledged", "full-name", "work-email", "timezone",
+                     "chat-platform", "graph-auth-method"], asked
+
+
+def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):
+    """Posting the first-run questions alone, then finishing, writes every
+    file the full walk writes, the later answers at their defaults; a later
+    file someone has written stays as it is."""
+    c, srv, _ = start()
+    assert c.post("profile", {"profile": "assistant", "acknowledged": True})[0] == 200
+    assert c.post("identity", {"full-name": "Robin Vale", "work-email": "robin@uni.example"})[0] == 200
+    assert c.post("scheduling", {"timezone": "Europe/Berlin"})[0] == 200
+    assert c.post("chat", {"chat-platform": "web", "web-chat-host": "host.tail0000.ts.net",
+                           "web-chat-login": "robin@uni.example"})[0] == 200
+    assert c.post("auth", {"graph-auth-method": "skip"})[0] == 200
+    cfg = tmp_path / "web" / "config"
+    (cfg / "deadline-senders.json").write_text('{"example.org": "grants"}\n')
+    status, doc = c.post("state", {})
+    assert status == 200, doc
+    profile = json.loads((cfg / "user-profile.json").read_text())
+    assert (profile["name"], profile["email"]) == ("Robin Vale", "robin@uni.example")
+    assert profile["institution"]["domains"] == ["uni.example"]
+    assert profile["institution"]["safety_rail_domain"] == "uni.example"
+    assert profile["institution"]["video"]["platform"] == "Zoom"
+    assert "role_description" in profile and "bio_blurb" in profile
+    sched = json.loads((cfg / "scheduling-preferences.json").read_text())
+    assert sched["timezone"] == "Europe/Berlin"
+    assert sched["slot_selection"]["preferred_duration_minutes"] == 30
+    assert sched["response_style"]["student"] == "Warm, brief."
+    pre = json.loads((cfg / "preprocessor-config.json").read_text())
+    assert pre["stale_thread_days"] == 3 and pre["inbox_philosophy"]["mode"] == "inbox_zero"
+    tiers = json.loads((cfg / "autonomy-tiers.json").read_text())
+    assert tiers["task_tiers"]["upload_letter_of_recommendation"]["tier"] == "ask-first"
+    assert tiers["inbox_as_completion"]["enabled"] is True
+    assert json.loads((cfg / "group-senders.json").read_text()) == {}
+    assert json.loads((cfg / "deadline-senders.json").read_text()) == {"example.org": "grants"}, \
+        "a file written since the template is kept"
+    chat = json.loads((cfg / "ea-config.json").read_text())["chat"]
+    assert chat["web"]["public_url"] == "https://host.tail0000.ts.net:8444/chat"
+    _s, doc, _ = c.call("GET", "/api/phases")
+    assert [s["id"] for s in doc["finish"] if s["owner"]][:2] == ["outlook", "google-signin"]
+
+
+def test_a_later_phase_answered_on_the_page_is_not_overwritten(start, tmp_path):
+    c, srv, _ = start()
+    assert c.post("profile", {"profile": "reviewer", "acknowledged": True})[0] == 200
+    assert c.post("inbox", {"inbox-zero": False, "stale-thread-days": 9})[0] == 200
+    assert c.post("state", {})[0] == 200
+    pre = json.loads((tmp_path / "web" / "config" / "preprocessor-config.json").read_text())
+    assert pre["stale_thread_days"] == 9 and pre["inbox_philosophy"]["mode"] == "relaxed"
+    tiers = json.loads((tmp_path / "web" / "config" / "autonomy-tiers.json").read_text())
+    assert tiers["inbox_as_completion"]["enabled"] is False, "the autonomy defaults follow it"
+
+
+def test_the_terminal_asks_the_first_run_questions_and_all_with_a_flag(monkeypatch, tmp_path, capsys):
+    import builtins
+    asked = []
+
+    def fake_input(p=""):
+        asked.append(p)
+        for key, val in (("Full name", "Robin Vale"), ("Primary work email", "robin@uni.example"),
+                         ("Graph auth method", "4")):
+            if key in p:
+                return val
+        return ""
+    monkeypatch.setattr(builtins, "input", fake_input)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
+    monkeypatch.setattr(user_init, "detect_system_timezone", lambda: "America/Denver")
+    for flag in ([], ["--all"]):
+        asked.clear()
+        ea = tmp_path / ("all" if flag else "first")
+        monkeypatch.setattr(sys, "argv", ["user_init.py", "--ea-dir", str(ea), "--chat", "web", *flag])
+        user_init.main()
+        prompts = " ".join(asked)
+        if flag:
+            assert "Role description" in prompts and "Use Inbox Zero" in prompts
+            continue
+        assert "Full name" in prompts and "Timezone" in prompts
+        for later in ("Role description", "Use Inbox Zero", "Style for students", "VIP email",
+                      "Run writing style analysis"):
+            assert later not in prompts, later
+        out = capsys.readouterr().out
+        assert "More questions: python3 scripts/install/user_init.py --all" in out
+        cfg = ea / "config"
+        assert json.loads((cfg / "preprocessor-config.json").read_text())["stale_thread_days"] == 3
+        assert json.loads((cfg / "user-profile.json").read_text())["institution"]["domains"] == \
+            ["uni.example"]

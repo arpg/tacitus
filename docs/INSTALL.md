@@ -113,12 +113,20 @@ The page writes the same files as the terminal and signs in to nothing;
 setup goes on from where the page stops. Or answer in the terminal, one
 question at a time.
 
+The first run asks about eight questions: the mode and the notice, your
+name and work address, your time zone, the chat and its address, and
+how Outlook signs in. Every other question keeps its default and is
+asked later: in the first week (your sign-off and tone, whose mail must
+never be buried), the first time you need it (Google Drive), or when you
+ask. The page's "More questions" link, or
+`python3 scripts/install/user_init.py --all`, shows the full list now.
+
 1. **Mode.** `reviewer`, `assistant` or `collaborator`, and the "Your
    responsibility" notice from the README. A reviewer also picks when its
    reports come and whether it leaves drafts.
-2. **You and your institution.** Name, work address, role; your
-   institution's mail domains and video platform. A first email to
-   anyone outside those domains always waits for your approval.
+2. **You and your institution.** Name, work address and time zone. Your
+   institution's mail domains start as your address's domain. A first
+   email to anyone outside those domains always waits for your approval.
 3. **Outlook.** The ids from your IT group, then a sign-in in the
    browser. If IT has not answered yet, setup fills in the request for
    you and stops. Run `claude "/setup"` in the checkout when IT answers;

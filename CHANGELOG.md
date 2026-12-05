@@ -6,6 +6,12 @@ repository that preceded it.
 
 ## Unreleased
 
+- **Setup asks about eight questions first.** The setup page and
+  `user_init.py` ask the mode and the notice, your name and work address,
+  your time zone, the chat and how Outlook signs in. The other questions
+  keep their defaults and say where they are asked later: in the first
+  week, at first use, or when you ask. "More questions" (or
+  `user_init.py --all`) shows the full list.
 - **One root step on Linux.** `sudo bash deploy/apply-host.sh` now does
   every install step that needs your password: the service account, its
   Claude login, the web chat's address on your tailnet, the hardening

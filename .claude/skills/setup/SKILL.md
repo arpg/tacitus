@@ -85,10 +85,10 @@ keyboard fails there (Python's `input()` ends in EOFError). So:
   page, run `python3 scripts/install/setup_web.py` with
   `run_in_background` (`--bind <tailscale ip -4>` for a phone or laptop
   on their tailnet) and give the user the printed address with its `#t=`
-  token, to them only. It asks sections 1, 2, 2b, 3's app values, 4's
-  calendars and Drive accounts, 6's platform and the push, writes the same files and signs
-  in to nothing (docs/setup-web.md). After they press Done, run section
-  0 and go on.
+  token, to them only. It asks the first-run questions of sections 1, 2,
+  3 and 6, writes every other question's default, and shows the full list
+  under More questions; it writes the same files and signs in to nothing
+  (docs/setup-web.md). After they press Done, run section 0 and go on.
 
 ## 0. Resume
 
@@ -166,49 +166,37 @@ prints what the mode turns on. The table is docs/SETUP.md "Choose a mode".
 ## 2. Identity (all modes)
 
 **Why:** the EA signs, sorts and drafts under this name, in this zone.
-Ask, one at a time: full name, work email, and role and department (one
-sentence, the way they would introduce themselves). Each is an "Other"
-answer. Then the home timezone: offer the machine's zone (`timedatectl
-show -p Timezone --value`, or `readlink /etc/localtime` on macOS) and
-"Other". Working hours are asked once, in section 4, where they are
-used. One `identity` phase writes sections 2 and 2b together, after 2b.
-The keys of every config file are in docs/SETUP.md "Config files".
+Ask, one at a time: full name and work email (each an "Other" answer),
+then the home timezone: offer the machine's zone (`timedatectl show -p
+Timezone --value`, or `readlink /etc/localtime` on macOS) and "Other".
+These are the first-run questions; every other identity and scheduling
+question keeps its default and is asked later (`LATER` in
+`scripts/install/setup_questions.py` says where). Working hours are
+asked once, in section 4, where they are used. Write `full-name` and
+`work-email` to `answers-identity.json` and run the `identity` phase,
+then `timezone` to `answers-scheduling.json` and the `scheduling` phase.
+Check: `python3 tests/validate_config.py` names no placeholder in
+`user-profile.json`. The keys of every config file are in docs/SETUP.md
+"Config files".
 
 ## 2b. Institution (all modes)
 
 **Why:** these facts say which mail is internal and where a first email
-never goes on its own. CLAUDE.md names no institution; the `institution` block of
-`user-profile.json` carries it (`preprocessor/institution.py` documents
-every key). Ask these one at a time:
-
-1. The institution's name.
-2. The mail domains that count as internal. Offer the domain of their
-   work email as the first one, and ask whether the institution uses
-   others.
-3. The safety-rail domain: the EA never sends a first email to an
-   address outside it on its own. It is the work email's domain unless
-   the user says otherwise: ask only to confirm it.
-4. The video-meeting platform they use (Zoom, Google Meet, or another).
-5. Their personal meeting link on that platform.
-
-Write sections 2 and 2b to `answers-identity.json` (`full-name`,
-`work-email`, `role-description`, `department`, `university`,
-`institution-name`, `institution-domains`, `institution-safety-rail-domain`,
-`video-platform`, `video-link`) and run the `identity` phase. It writes the
-block as `name`, `domains`, `safety_rail_domain`, `video.platform` and
-`video.link`, and the same link as the top-level `zoom_link`, which the
-Create button reads when it adds the meeting link to an event. Then write
-`timezone` to `answers-scheduling.json` and run the `scheduling` phase.
-Check: `python3 tests/validate_config.py` names no placeholder in
-`user-profile.json`. Leave `related_domains`, `boilerplate_tokens`,
-`boilerplate_phrases` and `letterhead` as the template has them unless the
-user names values. For an install at the worked example's institution,
-`config/examples/cu-boulder/user-profile.json` holds a complete block to
-start from.
-
-The overlay render and install at the end of section 5 carry these
-facts into every Claude session. They need the service account, so they
-wait until then.
+never goes on its own. CLAUDE.md names no institution; the `institution`
+block of `user-profile.json` carries it (`preprocessor/institution.py`
+documents every key). The identity phase writes it with its defaults:
+the work email's domain as the internal domain and the safety-rail
+domain (the EA never sends a first email outside it on its own), Zoom,
+no meeting link. Say so in one line. Only when the user wants to change
+one, add `institution-name`, `institution-domains`,
+`institution-safety-rail-domain`, `video-platform` or `video-link` to
+`answers-identity.json` and run the phase again. It writes `name`,
+`domains`, `safety_rail_domain`, `video.platform` and `video.link`, and
+the link again as the top-level `zoom_link`, which the Create button
+reads. For an install at the worked example's institution,
+`config/examples/cu-boulder/user-profile.json` holds a complete block.
+The root step (section 8; section 5 on macOS) carries these facts into
+every Claude session through the install overlay.
 
 ## 3. Outlook (all modes)
 
@@ -272,13 +260,14 @@ them add one recurring `wh Working Hours` event there; without it the
 solver has no rule store and no place to hold time. It is required on
 `assistant` and `collaborator` and optional on `reviewer`.
 
-Then Google Drive (docs/SETUP.md "Google Drive"): ask which Google accounts
-hold the documents their mail links to ("Other"; empty is fine), write them
-as `drive-accounts` in `answers-drive.json` with
-`"google-drive-now": false`, and run the `drive` phase. In a chat mode the
-sign-in waits for the chat (section 8): the user says
-`connect Google Drive <account>` there and follows the link, with no
-terminal. Elsewhere it is a step they type in the second terminal:
+Google Drive (docs/SETUP.md "Google Drive") is not a first-run
+question: say in one line that a Google Docs link in their mail opens
+once they sign in, later. In a chat mode the user says
+`connect Google Drive <account>` in the chat and follows the link, with
+no terminal. Only when the user names accounts now, write them as
+`drive-accounts` in `answers-drive.json` with `"google-drive-now": false`
+and run the `drive` phase; on `reviewer` the sign-in is then a step they
+type in the second terminal:
 `python3 preprocessor/drive_client.py setup --email <account>`. Check:
 `python3 preprocessor/drive_client.py test`. Say that the scope is read
 only. An "access blocked" answer means the Workspace administrator must

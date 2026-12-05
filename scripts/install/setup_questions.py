@@ -50,6 +50,9 @@ Each question is a dict:
     notice     the README's "Your responsibility" paragraph goes before it
     terminal_only  only the terminal asks it (it acts at once: a sign-in,
                a scan, a loop)
+    later      set from LATER: where the question is asked instead of the
+               first run (first-week:<id>, first-use or settings); the
+               first run gives it its default
 
 Text a person reads (a label, a note, an intro, a why) says `{assistant}`
 where the assistant's name goes; `named` puts in the name from the
@@ -868,10 +871,94 @@ def _all_questions() -> list[dict]:
     return out
 
 
+# First run and later. The first run asks only what the install cannot
+# work without: the mode and the notice, who you are, the Outlook sign-in,
+# the chat choice and the time zone (working hours are the `wh` event on
+# the EA-Managed calendar, not a question here). Every other question
+# keeps its default on the first run and names where it is asked instead:
+#   first-week:<id>  the first-week question of config/onboarding-questions.json
+#   first-use        the first time the feature is used
+#   settings         later, on request: ask the assistant, or "More questions"
+#                    (the page's full list; `user_init.py --all` or --phase)
+# A question with no entry is a first-run question.
+_SETTINGS = ("role-description", "department", "university", "office", "slack-channel-name",
+             "bio-blurb", "calendar-accounts", "institution-name", "institution-domains",
+             "institution-related-domains", "institution-safety-rail-domain", "video-platform",
+             "video-link", "cluster-meetings", "default-duration-minutes", "vip-end-time",
+             "google-calendars", "inbox-zero", "archive-as-completion", "stale-thread-days",
+             "conservative-defaults", "auto-promote-threshold", "groups-configure", "group-name",
+             "group-addresses", "group-add-another", "deadlines-configure", "deadline-domain",
+             "deadline-category", "deadline-add-another", "reimbursement-configure",
+             "reimbursement-first-name", "reimbursement-last-name", "reimbursement-email",
+             "reimbursement-affiliation", "reimbursement-form-url", "push-configure",
+             "push-ntfy-url", "push-topic", "push-include-text", "push-click",
+             *("tier-" + task.replace("_", "-") for task, _d, _t in TASK_TYPES))
+LATER: dict[str, str] = {
+    **{key: "settings" for key in _SETTINGS},
+    **{key: "first-week:sign-off" for key in ("style-default", "style-internal",
+                                               "style-external-academic", "style-student")},
+    "vip-addresses": "first-week:vip-senders",
+    "drive-accounts": "first-use", "google-drive-now": "first-use",
+    "style-analysis-now": "first-use",
+}
+# What each first-use question waits for, in words.
+FIRST_USE = {
+    "drive-accounts": "the first Google Docs link you want read: say connect Google Drive "
+                      "<account> in the chat",
+    "google-drive-now": "the first Google Docs link you want read: say connect Google Drive "
+                        "<account> in the chat",
+    "style-analysis-now": "the writing-style step in the list after these questions",
+}
+ONBOARDING_BANK = README.parent / "config" / "onboarding-questions.json"
+
+
 for _ph in PHASES:
     _ph["why"] = PHASE_WHY.get(_ph["id"], "")
 for _qq in _all_questions():
     _qq["why"] = WHY.get(_qq["key"], "")
+    if _qq["key"] in LATER:
+        _qq["later"] = LATER[_qq["key"]]
+
+
+def first_run(q: dict) -> bool:
+    """True for a question the first run asks."""
+    return not q.get("later")
+
+
+def first_run_phase(pid: str, front: str = "terminal") -> bool:
+    """True when the first run asks at least one of the phase's questions."""
+    return any(first_run(q) for q in questions(pid, front))
+
+
+def _onboarding_question(qid: str) -> str:
+    """The text of a first-week question, "" when the bank lacks it."""
+    import json
+    try:
+        bank = json.loads(ONBOARDING_BANK.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    rows = bank.get("questions") if isinstance(bank, dict) else bank
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("id") == qid:
+            return str(row.get("question") or row.get("text") or "")
+    return ""
+
+
+def later_text(q: dict, pid: str = "", name: str | None = None) -> str:
+    """Where a later question is asked instead, in words ("" for a
+    first-run question)."""
+    where = q.get("later") or ""
+    if not where:
+        return ""
+    if where.startswith("first-week:"):
+        asked = named(_onboarding_question(where.split(":", 1)[1]), name)
+        return ("Asked in the first week, one question a day after the briefing"
+                + (f": \"{asked}\"" if asked else "."))
+    if where == "first-use":
+        return f"Asked when you first need it: {FIRST_USE.get(q['key'], 'the first time it is used')}."
+    phase_hint = f" (python3 scripts/install/user_init.py --phase {pid})" if pid else ""
+    return named(f"Its default stands. Change it later: ask {ASSISTANT}, or answer it under More "
+                 f"questions{phase_hint}.", name)
 
 
 _BY_ID = {p["id"]: p for p in PHASES}
@@ -1275,6 +1362,8 @@ def describe(ctx: dict) -> list[dict]:
                 row["must"] = True
             if q.get("notice"):
                 row["notice"] = notice_text()
+            if q.get("later"):
+                row["later"] = {"where": q["later"], "text": later_text(q, ph["id"], name)}
             qs.append(row)
         if not qs:
             continue
@@ -1283,7 +1372,8 @@ def describe(ctx: dict) -> list[dict]:
         if ph["id"] == "vip" and ctx.get("vips"):
             intro.append(f"  Current VIPs: {', '.join(ctx['vips'])}. They stay; add more here.")
         out.append({"id": ph["id"], "title": ph["title"], "intro": paragraphs(intro),
-                    "why": named(ph.get("why") or "", name), "questions": qs})
+                    "why": named(ph.get("why") or "", name), "questions": qs,
+                    "first_run": any(not q.get("later") for q in qs)})
     return out
 
 
