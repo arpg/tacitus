@@ -1,0 +1,3 @@
+# The menu's rooms as rows, and a phone's bar under the list.
+
++15  a phone's bar under the list (Home, Needs you with its count, Find, New message) and the rooms as rows under their own name

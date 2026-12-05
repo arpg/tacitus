@@ -64,6 +64,12 @@
     <button type="button" id="new-thread" class="btn small">New conversation</button>
   </header>
   <div id="thread-list" class="scroll"></div>
+  <nav id="tabs" aria-label="Shortcuts">
+    <a id="tab-home" href="#/home" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/></svg>Home</a>
+    <a id="tab-needs" href="#/needs" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h12l-2 4 2 4H5"/></svg>Needs you<span id="tab-count" class="badge needs" hidden></span></a>
+    <button type="button" id="tab-find" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>Find</button>
+    <button type="button" id="tab-new" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>New message</button>
+  </nav>
 </section>
 
 <main id="thread" aria-label="Conversation">

@@ -358,8 +358,8 @@ body.resizing, body.resizing * { cursor: col-resize; -webkit-user-select: none; 
 #needs-link { margin-top: 8px; }
 #needs-link svg, #home-link svg { width: 18px; height: 18px; vertical-align: -3px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 /* New message and New room: a row under the menu's header, above Search; the status light keeps the header. */
-.new-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 8px 0; }
-.new-row .btn { flex: 1 1 auto; min-height: 36px; padding-inline: 12px; } /* side by side while both fit, else stacked */
+.new-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 8px 0; }
+.new-row .btn { flex: 1 1 auto; min-height: 36px; padding-inline: 8px; font-size: 13px; } /* side by side while both fit, else stacked */
 @media (pointer: coarse) { .new-row .btn { min-height: 44px; } }
 #home-link { margin-top: 8px; }
 #home-link + #search-open { margin-top: 4px; }
@@ -902,19 +902,22 @@ body.no-composer #composer, body.no-composer #new-thread { display: none; }
 @media (hover: hover) { .sheet-item:hover { background: var(--hover); } }
 @media (pointer: coarse) { .room-more { display: none; } .chan-row > .chan { padding-right: 10px; } } /* a long press opens the menu */
 
-/* Rooms (docs/webchat.md, Rooms): each a card outlined in its own color, with no fill, last in the menu under a rule.
-   The open room has a short bar in its color beside its card and a bold name; its name in the list's header sits
-   in the same outline. The right padding stays the row's, clear of the menu button. */
-.rooms-rule { margin: 8px 16px; border: 0; border-top: 1px solid var(--border); }
-.chan.room { position: relative; margin: 6px 8px; padding-block: 8px; padding-left: 13px;
-  border: 1px solid var(--room-color, var(--border)); border-radius: var(--r-l); background: transparent; }
-.chan.room.active { background: transparent; }
-.chan.room.active::before { content: ""; position: absolute; left: -7px; top: 22%; bottom: 22%; width: 3px;
-  border-radius: 2px; background: var(--room-color, var(--accent)); }
-@media (hover: hover) { .chan.room:hover { background: transparent; } }
+/* Rooms (docs/webchat.md, Rooms): each a row like any place, with a square in its own color where a place has its
+   mark, last in the menu under their name. The room's name in the list's header carries the same square. */
+.chan.room::before, .bar h1.room-title::before { content: ""; flex: none; width: 10px; height: 10px; margin: 0 5px; border-radius: 3px;
+  background: var(--room-color, var(--border-strong)); }
 .archived .chan.room { opacity: .7; }
-.bar h1.room-title { flex: 0 1 auto; margin-right: auto; padding: 5px 13px; border: 1px solid var(--room-color, var(--border));
-  border-radius: var(--r-l); }
+.bar h1.room-title { display: flex; align-items: center; gap: 6px; } .bar h1.room-title::before { margin-left: 0; }
+/* A phone's bar under the list (the places a thumb reaches, Find or ask, a new message); wider screens show the menu. */
+#tabs { display: none; }
+@media (max-width: 599px) {
+  #tabs { display: flex; flex: none; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--panel); }
+  #tabs > * { position: relative; flex: 1 1 0; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 2px; padding: 0 2px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600; text-decoration: none; cursor: pointer; }
+  #tabs > [hidden] { display: none; } #tabs > .active { color: var(--accent); }
+  #tabs svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #tabs .badge { position: absolute; top: 6px; left: calc(50% + 6px); }
+}
 /* A room's colors in its menu: the grid of six columns, the one in use ringed. */
 .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 0 0 8px; }
 .swatch { aspect-ratio: 3 / 2; min-height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
