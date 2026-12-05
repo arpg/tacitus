@@ -2177,6 +2177,29 @@ so a conversation begun on one device is at hand on another
   carry them too (`title`, a search hit's `thread_title`): the cards and
   the header use the same name.
 
+## A passkey for Send
+
+Where the Graph gate holds the mail sign-in (docs/SECURITY.md, The Graph
+gate), Settings shows "Passkey for Send". A tap makes a passkey on this
+device and posts its public half to `/api/settings/passkey`; the row then
+shows a code and the one command that installs it
+(`sudo bash deploy/enable-graph-gate.sh --passkey`). Nothing is on until
+that command ran.
+
+With a passkey installed, a tap on Send, Schedule or Send all is answered
+`428` with `proof`: `{"challenge", "timeout_s", "keys": [{"id", "rp_id",
+"origin"}]}`. The app asks the device to sign (`navigator.credentials.get`,
+user verification required) and posts the same action again with `proof`:
+`{"challenge", "assertion": {"id", "authenticator_data",
+"client_data_json", "signature"}}`, each part base64url. A refused
+signature is `403` with the gate's words. A device that wants a fresh tap
+for its prompt keeps the request, says "Tap again to confirm on this
+device", and signs on that tap.
+
+A passkey belongs to the address it was made on. The app on another
+address (the relay's, the hosted copy) says so and sends nothing; make a
+passkey there too, or send from the first address.
+
 ## Action requests
 
 The DM (kind `dm`, id `dm`) is "Action requests" in the app: the one
