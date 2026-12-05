@@ -6,6 +6,12 @@ repository that preceded it.
 
 ## Unreleased
 
+- **One root step on Linux.** `sudo bash deploy/apply-host.sh` now does
+  every install step that needs your password: the service account, its
+  Claude login, the web chat's address on your tailnet, the hardening
+  and the scheduled jobs, then the audit's root scripts. It shows every
+  value on one screen first and runs only what is missing. A new
+  `assistant` install has seven steps of yours, not twelve.
 - **The installer takes Codex in place of Claude Code.** With Codex on
   the machine and no Claude Code, `./install.sh` installs no Claude Code,
   says setup will use Codex, and opens the setup page in your browser.

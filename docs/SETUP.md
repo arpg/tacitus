@@ -6,7 +6,7 @@ repository, installs the Python packages and opens Claude Code on
 questions, one at a time, and runs every command; it offers the
 [setup page in a browser](#setup-in-the-browser) first. It stops only
 for what needs you: on Linux, a fresh `assistant` install with the
-[web chat](#web-chat) comes to twelve steps of yours, which INSTALL.md
+[web chat](#web-chat) comes to seven steps of yours, which INSTALL.md
 "[Your steps](INSTALL.md#your-steps)" lists. This file is what to
 read when a step needs background: the appendices below are named, not
 numbered, and the skill and the doctor's fix texts point into them by
@@ -1158,12 +1158,31 @@ Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 
 ## Hardening
 
-`sudo bash /opt/ea-system/deploy/apply-host.sh` runs every step below that
-the boundary audit finds missing, in order, and checks again; run it
-after setup and after every update. On macOS it runs mail mediation only
-and prints the other steps as not available (they are Linux-only; the
-macOS root step is `deploy/macos/install-services.sh`). The sections below
-say what each step does.
+`sudo bash deploy/apply-host.sh` is the one root step on Linux. On a new
+install, from your checkout, it first takes the install's own root steps,
+in order and each only when its check finds it missing: the service
+account (`scripts/install/setup-ea-user.sh`), the install overlay,
+ea-bot's year-long Claude login (`scripts/install/ea-bot-token.sh`), the
+web chat's `tailscale serve` line, the hardening below, the private
+settings for a value new since the hardening, and the cron lines
+(`scripts/install/setup.sh --install-cron`). Before the first change it
+shows every value it will use on one screen (`owner_trust.py confirm`,
+run as you): the Slack owner id, the web chat's address, port, login and
+pairing token file and the EA-Managed calendar id are typed back, since
+a wrong one would hand ea-bot your Send button or a credential; the
+platform, the calendar's account and your poll name take one yes. The
+hardening seed then takes those values (`--confirmed`) and asks nothing.
+Each step says what it does and why before it runs, and each script also
+runs on its own, with every check it makes.
+
+Then, and on every run after setup and after every update
+(`sudo bash /opt/ea-system/deploy/apply-host.sh`), it runs every step
+below that the boundary audit finds missing, in order, and checks again.
+On an install where the install's own steps are done it says so in one
+line and asks nothing. On macOS it runs mail mediation only and prints
+the other steps as not available (they are Linux-only; the macOS root
+step is `deploy/macos/install-services.sh`). The sections below say what
+each step does.
 
 The bot and the mail mediator run as you, but by default they load their
 environment and run their code from ea-bot's home, which ea-bot can

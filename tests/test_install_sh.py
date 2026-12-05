@@ -427,7 +427,8 @@ def test_the_summary_is_the_owner_steps_source(copy_with_stubs):
         assert owner_steps.summary(mode, plat) in r.stdout, mode
         steps = [s for s in owner_steps.owner_steps(mode, plat) if s["id"] != "installer"]
         password = sum(1 for s in steps if s["password"])
-        assert f"{len(steps)} more steps need you: {password} ask for your password" \
+        assert f"{len(steps)} more steps need you: {password} " \
+               f"{'asks' if password == 1 else 'ask'} for your password" \
             in " ".join(r.stdout.split()), mode
     # A copy without the source (and a python3 that prints nothing) skips it.
     copy, path, _log = copy_with_stubs

@@ -288,33 +288,31 @@ allow the app: say so in one line and go on.
 
 **Why:** a message that tricks the EA must not reach the user's files,
 tokens or Send button. `./scripts/install/setup.sh --profile <name>` ran in section 1; run it again only if the
-mode changed. Then the service account, a step the user types in the
-second terminal: `sudo ./scripts/install/setup-ea-user.sh` (Linux) or
-`sudo ./scripts/install/setup-ea-user-macos.sh`.
-It creates `ea-bot`, moves `~/.ea` into ea-bot's home, installs ea-bot's
-own Claude Code and the sudoers rule, and on Linux turns mail mediation
-on. Check: `id ea-bot && test -L ~/.ea && sudo -n -u ea-bot true`.
-After this script `~/.ea/config` belongs to `ea-bot`, and a later
-`./scripts/install/setup.sh` run writes it as `ea-bot` through that sudoers rule. What
+mode changed. On Linux the service account, the install overlay and
+ea-bot's Claude login are part of the one root step (section 8), which
+comes after the chat answers of section 6: nothing to type here. What
 each script does, and the sudoers rule, are docs/SETUP.md "The service
 account". Do not weaken a permission to get past an error.
 
-Then ea-bot's Claude login, a step the user types in the second terminal (a
-full-screen program): `sudo -u ea-bot env HOME=/home/ea-bot claude`, then
-`/login`, then Ctrl+C. Check:
-`sudo -n -u ea-bot test -e /home/ea-bot/.claude/.credentials.json`. On macOS
-ea-bot has no keychain: the step is
-`cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude setup-token`
-and the token goes in ea-bot's settings (docs/macos-claude-binary.md); the
-doctor's `ea-bot: Claude login` line is the check. A token login
-(`scripts/install/ea-bot-token.sh` on Linux) loads no claude.ai connector;
-the EA's own Google clients need none (section 7). On a Linux desktop
-session, `newgrp ea` (or a new login) gives their shell the `ea` group.
+On macOS the service account is a step the user types in the second
+terminal: `sudo ./scripts/install/setup-ea-user-macos.sh`. It creates
+`ea-bot`, moves `~/.ea` into ea-bot's home and installs ea-bot's own
+Claude Code and the sudoers rule. Check: `id ea-bot && test -L ~/.ea &&
+sudo -n -u ea-bot true`. After it `~/.ea/config` belongs to `ea-bot`,
+and a later `./scripts/install/setup.sh` run writes it as `ea-bot`
+through that rule. Then ea-bot's login, in the second terminal:
+`cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude setup-token`;
+ea-bot has no keychain, so the token goes in ea-bot's settings
+(docs/macos-claude-binary.md); the doctor's `ea-bot: Claude login` line
+is the check. A token login (on Linux the root step runs
+`scripts/install/ea-bot-token.sh`) loads no claude.ai connector; the
+EA's own Google clients need none (section 7).
 
-Then the install overlay (docs/SETUP.md "The install overlay"): `render`, as
-`ea-bot`, turns the config into `~/.ea/config/CLAUDE.install.md`;
-`install`, as the invoking user who owns the deployed tree, copies it
-there as `CLAUDE.local.md`, which every Claude session loads. On Linux:
+Then, on macOS, the install overlay (docs/SETUP.md "The install
+overlay"): `render`, as `ea-bot`, turns the config into
+`~/.ea/config/CLAUDE.install.md`; `install`, as the invoking user who
+owns the deployed tree, copies it there as `CLAUDE.local.md`, which
+every Claude session loads. The Linux form, which the root step runs:
 
 ```bash
 sudo -u ea-bot /usr/bin/python3 /home/ea-bot/ea-system/preprocessor/install_overlay.py render
@@ -334,19 +332,18 @@ to `user-profile.json`.
 is always set up (ea-bot's login above). Ask only when the user has the
 Codex CLI (`command -v codex` prints a path), and not on macOS, where the
 Codex step does not run yet; otherwise ask nothing, say in one line that
-Claude does the work, and go on. `install.sh` records the program setup
-started on in `~/.local/share/ea-system/harness` (`claude` or `codex`;
-`python3 scripts/install/owner_steps.py list` reads it): start from it.
-Ask "Which AI should do the work?" with these two answers, word for word;
-recommend Claude, or Codex when the recorded pick is `codex`:
+Claude does the work, and go on. Ask "Which AI should do the work?" with
+these two answers, word for word; recommend Claude, or Codex when
+`~/.local/share/ea-system/harness` (install.sh's pick) says `codex`:
 
 - `Claude`: Claude does the work, on the Claude plan ea-bot signed in with.
 - `Codex`: Codex does the work, on your ChatGPT plan. Reading your mail and writing replies stay on Claude.
 
 Ask nothing else about models: no task by task choice, no preset, no
 model of their own (7b). Claude: run
-`python3 preprocessor/model_routing.py set-hosted claude`. Codex: a step
-the user types here, which prints a link and a code for any browser:
+`python3 preprocessor/model_routing.py set-hosted claude`. Codex needs
+ea-bot, so on a first install its step waits until the root step in
+section 8 is done: a step the user types here, a link and a code for any browser:
 `! bash deploy/enable-codex-ghost.sh` (it copies their Codex to ea-bot,
 signs ea-bot in and probes); on its OK run `set-hosted codex`, else say
 so in one line and run `set-hosted claude`. Check: `model_routing.py show`
@@ -371,12 +368,14 @@ and their phone. Offer this machine's tailnet name (`Self.DNSName` in
 (`tailscale whois <this machine's tailnet IP>`), each with "Other", as
 `web-chat-host` and `web-chat-login` in the same file, then run the
 phase. It writes the `web` block: port 8470, base path `/chat`,
-`public_url` `https://<name>:8444/chat`, `tailscale_login`. Then a step the user
-types in the second terminal:
+`public_url` `https://<name>:8444/chat`, `tailscale_login`. On Linux the
+root step in section 8 publishes it with `tailscale serve`; on macOS it
+is a step the user types in the second terminal:
 `sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat`.
-Check: `tailscale serve status` lists `/chat`. The hardening step in
-section 8 has them type each web value back as it copies the block to
-`~/.ea-private/chat.json`; the doctor's `web chat:` rows then pass.
+Check: `tailscale serve status` lists `/chat`. The root step (on macOS
+the services step) has them type the address, the port and the login
+back as it copies the block to `~/.ea-private/chat.json`; the doctor's
+`web chat:` rows then pass.
 
 For Slack, run the phase first, then docs/SETUP.md "Slack" end to end: the
 app and its scopes, its icon (`assets/tacitus-avatar.png`, uploaded by
@@ -396,14 +395,12 @@ hardens the install (docs/SETUP.md "Services"); `scripts/install/setup.sh` write
 ## 7. Claude Code connectors (optional)
 
 **Why:** a fallback only: the EA's own clients read Gmail, Calendar and
-Drive. The claude.ai connectors (and Slack on a Slack install) come with
-ea-bot's Claude account, and only under a browser login; a setup-token
-login loads none, and then this section does not apply. Otherwise ask
-the user to enable them in claude.ai Settings > Connectors
-(claude.ai/customize/connectors) as the account ea-bot logged in with in
-section 5, and to finish each one's sign-in there. Check, as ea-bot:
+Drive. The claude.ai connectors come only with a browser login of
+ea-bot's Claude account; a token login (section 8 on Linux, section 5
+on macOS) loads none, and then this section does not apply. Under a
+browser login the user enables them in claude.ai Settings > Connectors
+as that account. Check, as ea-bot:
 `sudo -n -u ea-bot env HOME=/home/ea-bot /home/ea-bot/.local/bin/claude mcp list`
-lists `claude.ai Gmail` and `claude.ai Google Calendar` as connected
 (docs/SETUP.md "Claude Code connectors").
 
 ## 7b. Advanced: a model of their own (skipped by default)
@@ -422,19 +419,26 @@ writer", `docs/llm-lanes.md`).
 ## 8. Acceptance
 
 **Why:** the services move to a tree the EA cannot change, and the doctor
-proves each part works. On Linux the hardening step, a `sudo` step the user types in the second
-terminal: `sudo bash deploy/harden-permissions.sh` (docs/SETUP.md "Hardening"). It
-seeds the owner-owned code tree at `/opt/ea-system` and the owner-private
-files, and moves the services off the ea-bot tree so a prompt-injected
-EA cannot reach the owner account. It says which bot unit it found: in
-a chat mode it writes and starts the bot's system unit (docs/SETUP.md
-"Services"); on `reviewer`, which has no chat platform, it says the
-bot-unit steps are skipped, which is expected. When a service does not stay up,
-it ends with a WARNING and that service's last log lines; a bot line
-`the chat setting <NAME> is not set` sends you back to section 6. Check:
-`test -f /opt/ea-system/.deployed-commit`, and in a chat mode
-`systemctl is-active ea-chat-bot`. Mail mediation is already on:
-`scripts/install/setup-ea-user.sh` ran `deploy/enable-mail-mediation.sh`.
+proves each part works. On Linux this is the one root step, which the
+user types in the second terminal: `sudo bash deploy/apply-host.sh`. In
+order, and only where its check finds a step missing, it creates the
+service account (`scripts/install/setup-ea-user.sh`, which turns mail
+mediation on), renders the install overlay, signs ea-bot in to Claude
+with a year-long token (it prints a link to approve, then asks for the
+code and the token), publishes the web chat, hardens the install
+(`deploy/harden-permissions.sh`: the owner-owned tree at
+`/opt/ea-system`, the owner-private files, the bot's system unit in a
+chat mode), installs the cron lines and runs each root script the
+boundary audit finds missing (docs/SETUP.md "Hardening"). Before the
+first change it shows every value on one screen: the user types back
+the ones that decide who can press Send and answers yes for the rest.
+Each step says what it does and why; a failed step names its own script,
+which also runs alone. A bot line `the chat setting <NAME> is not set`
+sends you back to section 6. Check: `id ea-bot && test -L ~/.ea`,
+`test -f /opt/ea-system/.deployed-commit`, in a chat mode `systemctl
+is-active ea-chat-bot`, and `python3
+/opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL. Then
+the Codex step, when the user picked Codex (5b).
 
 On macOS, in every mode, two `sudo` steps the user types in the second
 terminal instead: `sudo bash deploy/macos/install-services.sh` (the
@@ -444,16 +448,9 @@ the mediator always, the bot only with a chat platform), then
 (docs/SETUP.md "launchd"). Check: the doctor's `service:` line for the
 mediator passes, and
 `sudo -n -u ea-bot test -r /Users/ea-bot/.ea/auth/msal_token_cache.json`
-fails (ea-bot can no longer read the Outlook token).
-
-Then install the cron lines, pointed at `/opt/ea-system`:
+fails (ea-bot can no longer read the Outlook token). Then the cron lines:
 `./scripts/install/setup.sh --profile <name> --install-cron`. Check: `crontab -l`
 shows the `run-agent.sh morning-briefing` line under `/opt/ea-system`.
-On Linux the user then types the remaining root steps in the second
-terminal: `sudo bash /opt/ea-system/deploy/apply-host.sh` runs each root
-script the boundary audit still finds missing, then audits again
-(docs/SETUP.md "Hardening"). Check: `python3
-/opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL.
 
 Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every
 FAIL it prints, using the fix text next to each; each fix names the

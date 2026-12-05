@@ -1009,3 +1009,96 @@ def test_the_macos_installer_never_prompts_and_passes_the_values_through(owner, 
     assert r.returncode == 0, r.stdout + r.stderr
     assert json.loads((owner.priv / "calendars.json").read_text())["ea_managed_account"] \
         == "hale.stavros17@example.com"
+
+
+# ── the root step's one screen (deploy/apply-host.sh) ─────────────────
+
+def _slack_and_calendar_tree(owner, dotenv_owner="U_MINE"):
+    _chat_tree(owner, dotenv_owner=dotenv_owner)
+    _write(owner.tree / "config" / "scheduling-preferences.json", json.dumps(
+        {"ea_managed_calendar": {"calendar_id": "cal-1", "email": "me@example.test"}}), 0o644)
+    _write(owner.tree / "config" / "user-profile.json", json.dumps({"name": "Robin Vale"}), 0o644)
+
+
+def test_the_one_screen_types_back_only_what_hands_over_a_send_path(owner, monkeypatch, capsys):
+    """The Slack owner id (who may press Send) and the EA-Managed calendar id
+    (the one calendar written without a button) are typed back; the
+    platform, the calendar's account and the poll name take one yes."""
+    _slack_and_calendar_tree(owner, dotenv_owner="U_PLANTED")
+    plan = ot.seed_plan(owner.priv, owner.tree)
+    assert [m[0] for m in plan["must"]] == ["frontend", "owner_user_id", "ea_managed_calendar_id",
+                                            "ea_managed_account", "name"]
+    asked = []
+    answers = iter(["U_MINE", "cal-1", "yes"])
+
+    def prompt(q):
+        asked.append(q)
+        return next(answers)
+    monkeypatch.setattr(ot, "_interactive", lambda: True)
+    monkeypatch.setattr(ot, "_prompt", prompt)
+    out = ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(owner.priv / "c.json"),
+                   "--show", "your account=robin"])
+    assert out == 1, "the planted owner id is not what was typed"
+    assert "NOT confirmed: owner_user_id" in capsys.readouterr().err
+    assert not (owner.priv / "c.json").exists()
+    _write(owner.tree / ".env", "EA_SLACK_OWNER_ID=U_MINE\n", 0o640)
+    asked.clear()
+    answers = iter(["U_MINE", "cal-1", "yes"])
+    assert ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(owner.priv / "c.json"),
+                    "--show", "your account=robin"]) == 0
+    assert [q.split("type the value of ")[-1].split(" ")[0] for q in asked[:2]] == \
+        ["owner_user_id", "ea_managed_calendar_id"]
+    assert "Type yes" in asked[2] and len(asked) == 3
+    screen = capsys.readouterr().out
+    assert "your account = robin" in screen and "name = Robin Vale" in screen
+    doc = json.loads((owner.priv / "c.json").read_text())
+    assert stat.S_IMODE((owner.priv / "c.json").stat().st_mode) == 0o600
+    assert doc["given"] == {"frontend": "slack", "owner_user_id": "U_MINE",
+                            "ea_managed_calendar_id": "cal-1",
+                            "ea_managed_account": "me@example.test", "name": "Robin Vale"}
+    # The seed takes the file and asks nothing; a flag wins over it.
+    monkeypatch.setattr(ot, "_prompt", lambda q: pytest.fail(f"prompted: {q}"))
+    assert _seed(owner, "--confirmed", str(owner.priv / "c.json"), "--profile-name", "R. Vale") == 0
+    assert json.loads((owner.priv / "chat.json").read_text())["slack"]["owner_user_id"] == "U_MINE"
+    assert json.loads((owner.priv / "calendars.json").read_text())["ea_managed_calendar_id"] == "cal-1"
+    assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "R. Vale"}
+    assert ot.seed_plan(owner.priv, owner.tree)["must"] == [], "nothing left to confirm"
+    assert ot.TYPE_BACK >= {key for key, _, _ in ot.CHAT_WEB}
+
+
+def test_a_confirmed_file_must_be_the_owners_and_in_the_private_dir(owner, monkeypatch, capsys):
+    _slack_and_calendar_tree(owner)
+    other = _write(owner.tmp / "elsewhere" / "c.json", json.dumps({"given": {"name": "X"}}), 0o644)
+    assert _seed(owner, "--profile", "--confirmed", str(other)) == 1
+    assert "--confirmed" in capsys.readouterr().err
+    assert not (owner.priv / "profile.json").exists()
+    monkeypatch.setattr(ot, "_interactive", lambda: True)
+    monkeypatch.setattr(ot, "_prompt", lambda q: "yes")
+    assert ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(other)]) == 1
+
+
+def test_the_serve_values_come_from_the_confirmed_address_only():
+    good = {"frontend": "web", "web": {"public_url": "https://h.tail0000.ts.net:8444/chat",
+                                       "port": 8470}}
+    assert ot.serve_values(good) == {"https_port": 8444, "path": "/chat", "port": 8470}
+    assert ot.serve_args(ot.serve_values(good)) == \
+        "--bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat"
+    for web in ({"public_url": "http://h.tail0000.ts.net:8444/chat"},
+                {"public_url": "https://h.tail0000.ts.net:8444/chat x"},
+                {"public_url": "https://h.tail0000.ts.net:8444/a;b"},
+                {"public_url": "https://h.tail0000.ts.net:8444/chat", "port": "80; x"},
+                {"public_url": ""}):
+        assert ot.serve_values({"frontend": "web", "web": web}) is None, web
+    assert ot.serve_values({"frontend": "slack"}) is None
+
+
+def test_a_mode_without_a_chat_seeds_no_chat_json(owner, monkeypatch, capsys):
+    """A reviewer's bare seed had to type back an empty Slack owner id and
+    always failed; it now writes no chat.json and goes on."""
+    _write(owner.tree / "config" / "ea-config.json", json.dumps(
+        {"profile": "reviewer", "chat": {"frontend": "slack"}}), 0o644)
+    monkeypatch.setattr(ot, "_interactive", lambda: False)
+    assert _seed(owner, "--chat") == 0
+    assert "the reviewer mode has no chat" in capsys.readouterr().out
+    assert not (owner.priv / "chat.json").exists()
+    assert ot.seed_plan(owner.priv, owner.tree)["must"] == []

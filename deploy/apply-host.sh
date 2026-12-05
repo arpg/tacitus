@@ -205,7 +205,7 @@ unit_done(){
 unit_run(){
   case "$1" in
     service-account)
-      bash "$CODE/scripts/install/setup-ea-user.sh" || return 1
+      EA_APPLY_HOST=1 bash "$CODE/scripts/install/setup-ea-user.sh" || return 1
       EA_BOT_HOME="$(bot_home)" ;;
     overlay)
       as_bot /usr/bin/python3 "$EA_BOT_HOME/ea-system/preprocessor/install_overlay.py" render \

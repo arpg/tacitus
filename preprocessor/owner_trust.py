@@ -891,9 +891,12 @@ def _confirm(what: str, shown: list[tuple[str, str]],
     not confirmed."""
     name = _assistant()
     print(f"  {what}: these values were copied from the config of {name}, which {name}")
-    print("  can edit. Your processes will trust them from now on, so check that each")
-    print("  is yours. Type a value back exactly to confirm it; press Enter to stop")
-    print("  without writing anything.")
+    if all(given.get(key) is not None for key, _, _ in must):
+        print("  can edit. Each one below was confirmed before this step.")
+    else:
+        print("  can edit. Your processes will trust them from now on, so check that each")
+        print("  is yours. Type a value back exactly to confirm it; press Enter to stop")
+        print("  without writing anything.")
     for key, val in shown:
         print(f"    {key} = {val}")
     out: dict = {}

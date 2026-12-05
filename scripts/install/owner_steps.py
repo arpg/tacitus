@@ -162,73 +162,78 @@ STEPS: list[dict] = [
           "A draft that matches your greetings, sign-offs and tone needs fewer edits.",
           "Reads 90 days of sent mail, once Outlook is signed in.",
           ["python3 scripts/install/user_init.py --style-only"], when={"drafting": True}),
-    _step("service-account", "Create the service account",
-          "The EA runs as its own user, so a message that tricks it cannot reach your "
-          "files, your tokens or your Send button.",
-          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
-          "the sudoers rule. After it, this page can no longer write the config.",
-          {"linux": ["sudo ./scripts/install/setup-ea-user.sh"],
-           "macos": ["sudo ./scripts/install/setup-ea-user-macos.sh"]},
-          owner=True, where=SECOND, password=True),
-    _step("bot-login", "Log ea-bot's Claude Code in",
-          "The EA works through its own Claude login, kept apart from your own Claude "
-          "Code sessions.",
-          {"linux": "Then type /login, and Ctrl+C when it is done.",
-           "macos": "ea-bot has no keychain: the token goes in ea-bot's settings "
-                    "(docs/macos-claude-binary.md)."},
-          {"linux": ["sudo -u ea-bot env HOME={home} claude"],
-           "macos": ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude "
-                     "setup-token"]},
-          owner=True, where=SECOND, browser=True),
+    _step("slack-app", "Set up the Slack app",
+          "{assistant} talks to you in this chat, and the bot needs its settings to connect.",
+          "docs/SETUP.md 'Slack': the app, its scopes, Socket Mode and the private channel. "
+          "The tokens and ids you gave above are saved; the root step below starts the bot.",
+          owner=True, where="Slack's app settings, in a browser",
+          when={"chat": True, "chat_platform": "slack"}, browser=True),
+    # Linux: every step that needs your password is this one command, which
+    # runs only what its checks find missing (deploy/apply-host.sh): the
+    # service account, the install overlay, ea-bot's token login, the web
+    # chat's tailscale serve line, the hardening, the cron lines, then the
+    # root scripts the boundary audit names.
+    _step("root", "Run the one root step",
+          "One command does each step that needs your password, in order, and only the "
+          "ones still missing: {assistant}'s own account, its Claude login, the web chat's "
+          "address on your tailnet, the hardened services and the scheduled jobs.",
+          "It shows every value it will use on one screen and has you type back the ones "
+          "that decide who can press Send. Then each step says what it does and why before "
+          "it runs; the Claude login prints a link for your browser. Run it again after "
+          "every update (docs/SETUP.md 'Hardening').",
+          ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
+          when={"platform": "linux"}, password=True, browser=True),
     _step("codex", "Sign ea-bot in to Codex",
           "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
           "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
-          "probes it; on its OK the second line makes Codex do the work (docs/SETUP.md "
-          "'Claude or Codex').",
+          "probes it; on its OK the second line makes Codex do the work "
+          "(docs/SETUP.md 'Claude or Codex').",
           ["bash deploy/enable-codex-ghost.sh",
            "python3 preprocessor/model_routing.py set-hosted codex"],
           check=["python3 preprocessor/model_routing.py show"],
           owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
           browser=True),
+    # macOS keeps its separate root steps: no ordering script there creates
+    # the account or installs the services.
+    _step("service-account", "Create the service account",
+          "{assistant} runs as its own user, so a message that tricks it cannot reach your "
+          "files, your tokens or your Send button.",
+          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
+          "the sudoers rule. After it, this page can no longer write the config.",
+          ["sudo ./scripts/install/setup-ea-user-macos.sh"],
+          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
+    _step("bot-login", "Log ea-bot's Claude Code in",
+          "{assistant} works through its own Claude login, kept apart from your own Claude "
+          "Code sessions.",
+          "ea-bot has no keychain: the token goes in ea-bot's settings "
+          "(docs/macos-claude-binary.md).",
+          ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude setup-token"],
+          owner=True, where=SECOND, when={"platform": "macos"}, browser=True),
     _step("overlay", "Render the install overlay",
           "Every Claude session reads your institution's facts from this one file.",
           "Carries your institution's facts into every Claude session. Run both again "
           "after a change to user-profile.json.",
           ["sudo -u ea-bot {py} {home}/ea-system/preprocessor/install_overlay.py render",
-           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"]),
+           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"],
+          when={"platform": "macos"}),
     _step("web-serve", "Publish the web chat on your tailnet",
           "Your phone reaches the chat through this route, on your tailnet only.",
           "Publishes the web chat on your tailnet, on an HTTPS port of its own "
-          "(docs/SETUP.md 'Web chat'). The hardening step below asks you to type its "
+          "(docs/SETUP.md 'Web chat'). The services step below asks you to type its "
           "settings back, then starts the bot; open the chat's address on your phone and "
           "add it to the Home Screen.",
           ["{serve}"], owner=True, where=SECOND,
-          when={"chat": True, "chat_platform": "web"}, password=True),
-    _step("slack-app", "Set up the Slack app",
-          "The EA talks to you in this chat, and the bot needs its settings to connect.",
-          "docs/SETUP.md 'Slack': the app, its scopes, Socket Mode and the private channel. "
-          "The tokens and ids you gave above are saved; the hardening step below starts "
-          "the bot.",
-          owner=True, where="Slack's app settings, in a browser",
-          when={"chat": True, "chat_platform": "slack"}, browser=True),
-    # A setup-token login (macOS) loads no claude.ai connector.
-    _step("connectors", "Turn on the connectors",
-          "A fallback only: the EA's own clients read Gmail, Calendar and Drive.",
-          "As the account ea-bot logged in with: Gmail and Google Calendar under Settings > "
-          "Connectors (docs/SETUP.md 'Claude Code connectors').",
-          owner=True, page=False, where="claude.ai, in a browser",
-          when={"google": True, "platform": "linux"}, browser=True),
+          when={"chat": True, "chat_platform": "web", "platform": "macos"}, password=True),
     _step("harden", "Harden and start the services",
-          "The services then run from a code tree the EA cannot change, so a tricked EA "
-          "cannot change what runs as you.",
+          "The services then run from a code tree {assistant} cannot change, so a tricked "
+          "{assistant} cannot change what runs as you.",
           "The owner-owned code tree, the owner-private files and the services.",
-          {"linux": ["sudo bash deploy/harden-permissions.sh"],
-           "macos": ["sudo bash deploy/macos/install-services.sh"]},
-          owner=True, where=SECOND, password=True),
+          ["sudo bash deploy/macos/install-services.sh"],
+          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
     # macOS: the root step after the services; mediation is on before the
-    # cron lines (on Linux the service account turned it on).
+    # cron lines.
     _step("mediation", "Turn on mail mediation",
-          "The mail tokens stay yours: the EA reads and drafts mail only through your "
+          "The mail tokens stay yours: {assistant} reads and drafts mail only through your "
           "mediator.",
           "The mediator holds the tokens from here on (docs/SETUP.md 'launchd').",
           ["sudo bash deploy/enable-mail-mediation.sh"], owner=True, where=SECOND,
@@ -236,15 +241,8 @@ STEPS: list[dict] = [
     _step("cron", "Install the cron lines",
           "The briefings and the ledger upkeep then run on their own schedule.",
           "Installs them, pointed at the deployed tree.",
-          ["./scripts/install/setup.sh --profile {profile} --install-cron"]),
-    # Linux: after the cron lines, so the boundary audit it runs finds them.
-    _step("apply-host", "Run the remaining root steps",
-          "One command runs each root step the boundary audit still finds missing: the "
-          "token folder's pin, the network policy, ssh and the process view.",
-          "Runs the boundary audit, then each root script it finds missing, and checks "
-          "again (docs/SETUP.md 'Hardening'). Run it again after every update.",
-          ["sudo bash /opt/ea-system/deploy/apply-host.sh"], owner=True, where=SECOND,
-          when={"platform": "linux"}, password=True),
+          ["./scripts/install/setup.sh --profile {profile} --install-cron"],
+          when={"platform": "macos"}),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "
           "not. The briefing shows the whole path once.",
@@ -292,7 +290,7 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
              "google": google, "codex": codex, "drive": drive, "drafting": drafting}
     accounts = [a for a in accounts if a] or ["<account>"]
     fill = {"profile": mode, "repo": str(repo), "home": HOME[plat], "py": PY[plat],
-            "serve": WEB_SERVE_LINE, "account": accounts[0]}
+            "serve": WEB_SERVE_LINE, "account": accounts[0], "assistant": Q.assistant_name()}
     out = []
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
@@ -305,7 +303,8 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
             names = accounts if "{account}" in cmd else accounts[:1]
             lines += [cmd.format(**{**fill, "account": a}) for a in names]
         where = TERMINAL if harness == "codex" and s["where"] == HERE_PROMPT else s["where"]
-        out.append({"id": s["id"], "title": s["title"], "why": s["why"],
+        out.append({"id": s["id"], "title": s["title"].format(**fill),
+                    "why": s["why"].format(**fill),
                     "text": text.format(**fill), "where": where, "commands": lines,
                     "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
                     "page": s["page"], **{f: s[f] for f in FLAGS}})
