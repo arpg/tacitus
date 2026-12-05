@@ -1001,7 +1001,10 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 */15 * * * *       python3 /opt/ea-system/preprocessor/quiet_hours.py flush >> ~/.ea-private/logs/quiet-hours.log 2>&1
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
-# without a completed run.
+# without a completed run. The same tick rotates the owner's logs
+# (preprocessor/log_rotate.py): an append log past 10 MB is copied to
+# <name>.log.1.gz and truncated in place (four copies kept), and per-run
+# logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
 
 # ---- with drafting on (every mode, unless "drafting": false) ----

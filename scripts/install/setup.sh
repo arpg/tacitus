@@ -520,7 +520,8 @@ ${REPORT_ENTRIES}
 
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions (settings, memory, config, plugins, shell and Python start-up
-# files) goes to the health channel; ea-doctor.py fails after 36 hours without a run
+# files) goes to the health channel; ea-doctor.py fails after 36 hours without a run.
+# The same tick rotates the logs in $OWNER_LOG_DIR (preprocessor/log_rotate.py)
 40 6 * * *         python3 $CODE_DIR/scripts/persistence-digest.py >> $OWNER_LOG_DIR/persistence-digest.log 2>&1
 
 # Standing-rule digest: each new or changed rule in preferences.json
