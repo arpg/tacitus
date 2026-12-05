@@ -74,18 +74,20 @@ curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash
 ```
 
 `install.sh` checks git, curl, Python and sudo, and names the command for
-anything missing. It installs Claude Code if it is not on your PATH,
+anything missing. It says how many of the later steps are yours and how
+many ask for your password. It installs Claude Code if it is not on your PATH,
 clones the repository to `~/ea-system` when you are not already in a
 checkout, installs the Python packages, and opens Claude Code on the
 `/setup` skill. Running it again says what is already done and moves on.
 
 | Option | Effect |
 |---|---|
-| `./install.sh --check` | Print the prerequisite table only |
+| `./install.sh --check` | Print what the computer has and how many steps are yours; install nothing |
 | `./install.sh --no-launch` | Install, then print the two commands to start setup by hand (`cd ~/ea-system`, then `claude "/setup"`) |
 | `EA_SRC=<dir>` | Clone somewhere other than `~/ea-system` |
 | `EA_REPO=<url>` | Clone from another URL, for example your fork |
 | `EA_PYTHON=<path>` | Use this Python when the first one on PATH is too old or too new |
+| `EA_BRAND_FILE=<file>` | Show the product name in this JSON file's `product` key (default: `config/brand.json` when it exists, else Tacitus) |
 
 ### Keep a second terminal open
 
@@ -135,7 +137,10 @@ question at a time.
 Setup cannot type your password, sign in for you in a browser, or hold
 your phone. These are the steps it hands to you, in install order, for
 a fresh `assistant` install with the web chat on Linux. Each line says
-where you do it and what it does.
+where you do it and what it does. The list comes from
+`scripts/install/owner_steps.py`, which the installer, setup and the
+setup page also read; `python3 scripts/install/owner_steps.py list --mode
+<name>` prints it for your machine and mode, with what each step needs.
 
 1. **Start the installer.** In a terminal on the machine:
    `./install.sh` (section 3). It installs Claude Code and the Python
@@ -166,7 +171,7 @@ where you do it and what it does.
    "Web chat").
 9. **Turn on the connectors.** On claude.ai, as the account ea-bot
    logged in with: Gmail and Google Calendar under Settings > Connectors.
-10. **Harden and start the bot.** In the second terminal:
+10. **Harden and start the services.** In the second terminal:
     `sudo bash deploy/harden-permissions.sh` moves the services to
     `/opt/ea-system`, has you type back the web chat's address and your
     login as it copies the chat settings into your private directory,
@@ -180,13 +185,22 @@ where you do it and what it does.
 The count leaves out the IT request, which comes before the install,
 and the questions you answer, since setup writes the files. Picking
 Codex adds one step: in Claude Code, `! bash deploy/enable-codex-ghost.sh`
-signs ea-bot in to Codex with a code in your browser. A `reviewer`
-install without Google skips steps 3, 4, 5, 8, 9 and 12. A
-`collaborator` install has the same twelve steps as `assistant`. On macOS, step
-6 is `sudo ./scripts/install/setup-ea-user-macos.sh`, step 7 is
-`claude setup-token` (SETUP.md "macOS notes"), and steps 10 and 11 are
-`sudo bash deploy/macos/install-services.sh` and
-`sudo bash deploy/enable-mail-mediation.sh` (SETUP.md "launchd").
+signs ea-bot in to Codex with a code in your browser. Naming Google
+Drive accounts adds one: the Drive sign-in, which you start in the chat
+(`connect Google Drive <account>`), or on `reviewer` in the second
+terminal with `python3 preprocessor/drive_client.py setup --email <account>`.
+A `reviewer` install skips steps 8 and 12; without Google it also skips
+steps 3, 4, 5 and 9. A `collaborator` install has the same twelve steps
+as `assistant`. With Slack in place of the web chat, step 8 is the Slack
+app (SETUP.md "Slack") and there is no step 12.
+
+On macOS, step 6 is `sudo ./scripts/install/setup-ea-user-macos.sh`, step
+7 is `cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude setup-token`
+(SETUP.md "macOS notes"), step 9 does not apply (a setup-token login loads
+no claude.ai connector), step 10 is
+`sudo bash deploy/macos/install-services.sh` and step 11 is
+`sudo bash deploy/enable-mail-mediation.sh` (SETUP.md "launchd"): eleven
+steps for `assistant`.
 
 ### Use Tacitus on your other devices
 
