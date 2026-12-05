@@ -2541,6 +2541,13 @@ format rule markdown, confirm location "the Send button is on the card in
 Action requests", which the model never writes itself: the bot's pointer
 says it). `llm_tool_grants()` returns "".
 
+`post` drops a repeat: a text the bot already posted in the same thread
+within `REPEAT_WINDOW_S` (15 minutes), with no message of the owner's
+since, is not stored again. The caller gets the earlier message's ref,
+and the log names that message (`a repeat of w123 ... was not posted`),
+not its words. A post that opens a thread, a card and a file are never
+held back.
+
 Mirror entry points for shadow mode, all idempotent on `(channel, id)`:
 `mirror_channel(id, name, kind, archived)`, `mirror_post(ref, text, author)`,
 `mirror_update(ref, text)`, `mirror_card(ref, card)`, `mirror_card_status(ref, text)`,

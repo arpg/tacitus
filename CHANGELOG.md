@@ -18,6 +18,10 @@ repository that preceded it.
   tools. The line under a reply that names the model, the time and the
   plan's use, and the scheduling tool lines, still show only while
   Settings, "Show agent and model details" is on (off for a new install).
+- **No message twice in a row.** When Tacitus is about to post, in the
+  same conversation, the exact words it posted there in the last 15
+  minutes, and you have not written since, the second copy is left out.
+  Cards and files always arrive.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each

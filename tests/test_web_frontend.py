@@ -198,6 +198,53 @@ def test_post_opens_a_thread_and_a_reply_stays_in_it(tmp_path):
         f.stop()
 
 
+def test_a_repeat_post_to_the_same_thread_is_dropped(tmp_path, monkeypatch, caplog):
+    """The bot posted the exact text of one of its own messages again in the
+    same thread within minutes. The second copy is dropped and logged, and
+    its caller gets the first one's ref; a text in another thread, after
+    the owner wrote, or after the window posts as before, and a card or a
+    file is never held back."""
+    f = make(tmp_path)
+    f.start()
+    try:
+        first = f.post("main", "opening")
+        line = "The Send button for this draft is in Action requests."
+        a = f.post("main", line, thread_ts=first.thread_key)
+        with caplog.at_level("INFO", logger="chat.web"):
+            again = f.post("main", line, thread_ts=first.thread_key)
+        assert (again.channel, again.id, again.thread_key) == (a.channel, a.id, a.thread_key)
+        assert [m.text for m in f.thread_replies("main", first.thread_key)] == ["opening", line]
+        assert any("was not posted" in r.getMessage() for r in caplog.records)
+        assert line not in caplog.text, "the log names the message, not its words"
+        # a card and a file in that thread pass, the same file twice too, and
+        # the guard still holds after them
+        f.post_card("main", card(), thread_ts=first.thread_key)
+        src = tmp_path / "plan.pdf"
+        src.write_bytes(b"%PDF-1.4 x")
+        for _ in range(2):
+            f.upload("main", str(src), thread_ts=first.thread_key, filename="plan.pdf", title="plan.pdf")
+        assert f.post("main", line, thread_ts=first.thread_key).id == a.id
+        kinds = [m["kind"] for m in f.store.thread("main", first.thread_key)]
+        assert kinds == ["message", "message", "card", "file", "file"]
+        # another thread, and a top-level post, are their own
+        other = f.post("main", "another opening")
+        assert f.post("main", line, thread_ts=other.thread_key).id != a.id
+        assert f.post("main", "opening").id != first.id
+        # the owner wrote since: the same words are an answer to him
+        f.store.add_message("main", mid=None, thread_key=first.thread_key, author="owner",
+                            kind="message", text="try again")
+        b = f.post("main", line, thread_ts=first.thread_key)
+        assert b.id != a.id
+        assert f.post("main", line, thread_ts=first.thread_key).id == b.id
+        # past the window it posts again
+        later = time.time() + wf.REPEAT_WINDOW_S + 1
+        monkeypatch.setattr(wf.time, "time", lambda: later)
+        assert f.post("main", line, thread_ts=first.thread_key).id not in (a.id, b.id)
+    finally:
+        monkeypatch.undo()
+        f.stop()
+
+
 def test_recent_messages_are_thread_openers_after_a_time_or_an_id(tmp_path):
     f = make(tmp_path)
     f.start()
