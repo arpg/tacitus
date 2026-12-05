@@ -14,6 +14,8 @@
 #     sudo bash deploy/enable-graph-gate.sh --observe    # back to observe mode
 #     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again
 #     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate
+#     sudo bash deploy/enable-graph-gate.sh --passkey    # install the passkey you made in the web app (Settings)
+#     sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE|all   # a lost device: take its passkey out
 #     sudo bash deploy/enable-graph-gate.sh --status     # show the state (no sudo needed)
 #     sudo bash deploy/enable-graph-gate.sh --rollback   # give the sign-in back to the owner
 #
@@ -54,6 +56,10 @@ GATE_TREE=/opt/ea-gate
 GATE_ETC=/etc/ea-gate
 GATE_ENV="$GATE_ETC/gate.env"
 MARKER="$GATE_ETC/enabled"
+# The public halves of the owner's passkeys: root writes the file, the gate
+# reads it, and no other user can do either.
+PASSKEYS="$GATE_ETC/passkeys.json"
+PENDING="$REAL_HOME/.ea-private/gate-passkey-pending.json"
 GATE_LOG_DIR=/var/log/ea-gate
 SOCKET=/run/ea-gate/gate.sock
 UNIT=/etc/systemd/system/ea-graph-gate.service
@@ -94,6 +100,7 @@ status(){
     say "  mode:       $(info_field "$got" mode)"
     say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
+    say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
     local left
     left="$( (tc_enter "$AUTH" && for t in $TOKENS; do [ -e "./$t" ] && printf ' %s' "$t"; done) 2>/dev/null)"
     say "  token files still the owner's:${left:- none}"
@@ -118,6 +125,17 @@ preflight(){
     fi
     sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
         || die "$SRC has no committed preprocessor/graph_gate.py. Run this from the repo's main checkout."
+}
+
+preflight_passkey(){
+    # The signature check of a passkey is the system's cryptography package.
+    if ! "$PY" -I -c 'import cryptography' 2>/dev/null; then
+        command -v apt-get >/dev/null && apt-get install -y python3-cryptography >/dev/null
+        "$PY" -I -c 'import cryptography' 2>/dev/null \
+            || die "The system Python has no cryptography package. Install it for all users, then run this again."
+    fi
+    [ -f "$GATE_TREE/preprocessor/graph_gate_passkey.py" ] \
+        || die "The installed gate is older than the passkey. Run first: sudo bash deploy/enable-graph-gate.sh --update"
 }
 
 make_user(){
@@ -344,6 +362,81 @@ print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "T
     grn "The gate has the new sign-in."
 }
 
+passkey_edit(){
+    # $1: add | remove; stdin (add): the request the web app kept; $2
+    # (remove): a code or "all". Root reads and writes the key file; the
+    # request is data only. Prints the codes now installed.
+    "$PY" -I -c '
+import json, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import graph_gate_passkey as pk
+path, verb = sys.argv[2], sys.argv[3]
+try:
+    doc = json.load(open(path))
+    keys = pk.load_keys(json.dumps(doc))
+except (OSError, ValueError):
+    keys = []
+if verb == "add":
+    new = pk.clean_key(json.loads(sys.stdin.read()))
+    if new is None:
+        sys.exit("the request is not a passkey")
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key = serialization.load_der_public_key(pk.un_b64u(new["public_key"]))
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+        sys.exit("the request is not a passkey the gate reads")
+    if sys.argv[4] == "show":
+        print(pk.code_of(new["public_key"]), new["origin"], sep="\t")
+        sys.exit(0)
+    keys = [k for k in keys if k["id"] != new["id"]] + [new]
+elif verb == "remove":
+    want = sys.argv[4].upper()
+    left = [k for k in keys if want != "ALL" and pk.code_of(k["public_key"]) != want]
+    if len(left) == len(keys):
+        sys.exit("no installed passkey has that code")
+    keys = left
+if verb != "list":
+    tmp = path + ".new"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o640), "w") as f:
+        json.dump({"keys": keys}, f, indent=1)
+    os.replace(tmp, path)
+for k in keys:
+    print("  ", pk.code_of(k["public_key"]), k["origin"], k["name"])
+' "$GATE_TREE/preprocessor" "$PASSKEYS" "$@"
+}
+
+passkey_add(){
+    need_root; preflight_passkey
+    [ -e "$MARKER" ] || die "The Graph gate is not installed."
+    local req shown ans
+    req="$(sudo -u "$REAL_USER" cat "$PENDING" 2>/dev/null)" \
+        || die "No passkey waits to be installed. Make one first: the web app, Settings, Passkey for Send."
+    shown="$(printf '%s' "$req" | passkey_edit add show)" || die "The request is not a passkey; nothing was installed."
+    say "A passkey waits to be installed:"
+    say "  code:    $(printf '%s' "$shown" | cut -f1)"
+    say "  address: $(printf '%s' "$shown" | cut -f2)"
+    say "The web app shows a code under Settings, Passkey for Send. Install this passkey only if the two codes are the same."
+    read -r -p "Are the codes the same? [y/N] " ans </dev/tty || ans=""
+    case "$ans" in y|Y|yes|Yes) ;; *) die "Nothing was installed." ;; esac
+    say "Installed passkeys:"
+    printf '%s' "$req" | passkey_edit add install || die "The passkey was not installed."
+    chown root:"$GATE_USER" "$PASSKEYS"; chmod 640 "$PASSKEYS"
+    sudo -u "$REAL_USER" rm -f "$PENDING"
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "From now on, a send needs your device to confirm it is you."
+    say "A lost device: sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE (or all)."
+}
+
+passkey_remove(){
+    need_root
+    [ -n "${1:-}" ] || die "Name the code of the passkey to remove, or all."
+    say "Installed passkeys now:"
+    passkey_edit remove "$1" || die "Nothing was removed."
+    [ -e "$PASSKEYS" ] && { chown root:"$GATE_USER" "$PASSKEYS"; chmod 640 "$PASSKEYS"; }
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "Removed. With no passkey installed, a send needs only the Send button, as before."
+}
+
 rollback(){
     need_root
     systemctl stop ea-graph-gate 2>/dev/null
@@ -363,7 +456,9 @@ case "${1:-}" in
     --observe)   if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
     --update)    update ;;
     --sign-in)   sign_in ;;
+    --passkey)   passkey_add ;;
+    --passkey-remove) passkey_remove "${2:-}" ;;
     --status)    status ;;
     --rollback)  rollback ;;
-    *)           sed -n '2,37p' "$0"; exit 2 ;;
+    *)           sed -n '2,39p' "$0"; exit 2 ;;
 esac
