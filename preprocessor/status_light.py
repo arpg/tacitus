@@ -31,6 +31,9 @@ The sources:
   drive       the Drive accounts user-profile.json lists with no sign-in
   review      the briefing's pre-send check (briefing_review's state file):
               failed on several days in a row
+  scheduled   the record of scheduled runs (scheduled_runs.py, written by
+              run-agent.sh on each run's way out): a job that failed three
+              times in a row
 
 Noise never colours the light: the crontab-versus-master drift, the
 resident pane (chat turns do not use it), a tuning or tool model's own
@@ -640,11 +643,58 @@ def src_review(ctx: Ctx) -> list[Condition]:
                       f"at {_plain((last or {}).get('at'), 40) or '?'} (remote-llm/{briefing_review.REVIEW_LOG}).")]
 
 
+# ── scheduled jobs that keep failing ─────────────────────────────────
+# The plain name of each job run-agent.sh runs, and of the jobs that
+# record themselves (scheduled_runs.py); another job is "a scheduled job".
+
+JOB_NAMES = {
+    "morning-briefing": "morning briefing",
+    "afternoon-catchup": "afternoon update",
+    "weekly-audit": "weekly review",
+    "scheduling-check": "check for meeting requests",
+    "priority-check": "check for urgent mail",
+    "intake-check": "check for new mail that needs you",
+    "list-digest": "mailing-list digest",
+    "admissions-digest": "admissions digest",
+}
+
+
+def src_scheduled(ctx: Ctx) -> list[Condition]:
+    """Each scheduled job whose last scheduled_runs.FAIL_RUNS runs all
+    failed (the record run-agent.sh keeps); its next clean run clears it."""
+    try:
+        import scheduled_runs
+    except ModuleNotFoundError:
+        from preprocessor import scheduled_runs
+    doc = _owner_json(ctx.private / scheduled_runs.FILE_NAME) or {}
+    out = []
+    for job, e in sorted(scheduled_runs.failing(doc).items()):
+        n = int(e.get("fails") or 0)
+        name = JOB_NAMES.get(job, "")
+        what = f"{_brand.assistant()}'s {name}" if name else f"One of {_brand.assistant()}'s scheduled jobs"
+        # A service that does not answer (Outlook's outage, a limit) asks
+        # nothing of the owner, as the breakers' own condition says.
+        service = _error_kind(e.get("error")) != "another error"
+        out.append(Condition(
+            f"scheduled:{job}", "warn" if service else "problem", "A scheduled job keeps failing",
+            f"{what} failed {n} times in a row, so it does not do its work.",
+            "Nothing to do. A service it uses is not answering, and it tries again on its next run."
+            if service else
+            "It clears by itself once a run works. If it does not, it needs a look on "
+            f"{_brand.product()}'s computer. " + ASK, "",
+            f"Job {job}: {n} failed runs in a row since {_iso(_ts(e.get('since')))}; the last at "
+            f"{_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
+            f"Its last error line: {_plain(e.get('error'), scheduled_runs.ERROR_CHARS) or 'none kept'}\n"
+            f"Each run's log: {job}-<date>-<time>.log in the owner's log folder.",
+            since=_ts(e.get("since"))))
+    return out
+
+
 SOURCES: list[tuple[str, Callable[[Ctx], list[Condition]]]] = [
     ("sentinel", src_sentinel), ("breakers", src_breakers), ("boundary", src_boundary),
     ("plugins", src_plugins), ("notices", src_notices), ("usage", src_usage),
     ("local", src_local), ("relay", src_relay), ("update", src_update), ("drive", src_drive),
-    ("review", src_review),
+    ("review", src_review), ("scheduled", src_scheduled),
 ]
 
 
