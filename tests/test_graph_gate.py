@@ -255,6 +255,10 @@ needs_peer_cred = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
 def sock_path():
     """A socket path every platform accepts: macOS allows 104 bytes for one,
     and a test's own temporary directory there is longer than that."""
+    if not hasattr(socket, "SO_PEERCRED"):
+        # every test that opens a gate socket takes its path from here, so a
+        # new one needs no mark of its own to stay off the other platforms
+        pytest.skip("the gate reads its caller's uid with SO_PEERCRED (Linux)")
     d = tempfile.mkdtemp(prefix="gate-", dir="/tmp")
     path = os.path.join(d, "g.sock")
     assert len(path.encode()) < 100, path
