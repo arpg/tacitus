@@ -379,3 +379,260 @@ def test_no_test_sees_the_machines_gate():
     test on a machine with the gate installed never asks the live gate."""
     assert os.environ["EA_GRAPH_GATE_MARKER"] != client.MARKER
     assert not os.path.exists(os.environ["EA_GRAPH_GATE_MARKER"]) and not client.on()
+
+
+# -- the owner's passkey -----------------------------------------------------------
+import hashlib  # noqa: E402
+
+import graph_gate_passkey as pk  # noqa: E402
+
+ORIGIN, RP = "https://chat.example.org:8444", "chat.example.org"
+
+
+class Device:
+    """A phone with one passkey, made up: signs what a browser would."""
+
+    def __init__(self, origin=ORIGIN, rp=RP):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self._key = ec.generate_private_key(ec.SECP256R1())
+        spki = self._key.public_key().public_bytes(serialization.Encoding.DER,
+                                                   serialization.PublicFormat.SubjectPublicKeyInfo)
+        self.origin, self.rp = origin, rp
+        self.entry = {"id": pk.b64u(os.urandom(16)), "public_key": pk.b64u(spki),
+                      "rp_id": rp, "origin": origin, "name": "a phone"}
+
+    def sign(self, challenge, *, flags=0x05, origin=None, kind="webauthn.get", rp=None):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        client = json.dumps({"type": kind, "challenge": challenge, "origin": origin or self.origin}).encode()
+        auth = hashlib.sha256((rp or self.rp).encode()).digest() + bytes([flags]) + (7).to_bytes(4, "big")
+        sig = self._key.sign(auth + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+        return {"id": self.entry["id"], "authenticator_data": pk.b64u(auth),
+                "client_data_json": pk.b64u(client), "signature": pk.b64u(sig)}
+
+
+def test_a_passkey_proof_is_checked_part_by_part():
+    phone, other = Device(), Device()
+    keys = pk.load_keys(json.dumps({"keys": [phone.entry, {"id": "x"}, "junk"]}))
+    assert [k["id"] for k in keys] == [phone.entry["id"]]
+    ch = pk.b64u(os.urandom(32))
+    assert pk.verify(phone.sign(ch), ch, keys)["name"] == "a phone"
+    bad = {
+        "another request": phone.sign(pk.b64u(os.urandom(32))),
+        "another address than": phone.sign(ch, origin="https://evil.example.net"),
+        "for another address": phone.sign(ch, rp="evil.example.net"),
+        "did not check": phone.sign(ch, flags=0x01),          # present, not verified
+        "not an answer": phone.sign(ch, kind="webauthn.create"),
+        "not installed": other.sign(ch),
+    }
+    for words, assertion in bad.items():
+        with pytest.raises(pk.ProofError, match=words):
+            pk.verify(assertion, ch, keys)
+    forged = dict(phone.sign(ch), signature=other.sign(ch)["signature"])
+    with pytest.raises(pk.ProofError, match="signature"):
+        pk.verify(forged, ch, keys)
+    with pytest.raises(pk.ProofError):
+        pk.verify(None, ch, keys)
+    assert re_code(pk.code_of(phone.entry["public_key"]))
+
+
+def re_code(code):
+    import re
+    return re.fullmatch(r"[0-9A-F]{4}-[0-9A-F]{4}", code)
+
+
+def proofed(tmp_path=None, mode=gate_mod.ENFORCE, clock=None):
+    phone = Device()
+    up, lines = Upstream(), []
+    g = gate_mod.Gate(token_for=lambda kind: "tok", send=up, api_base=lambda: G, log=lines.append,
+                      mode=mode, passkeys=lambda: pk.load_keys(json.dumps({"keys": [phone.entry]})),
+                      tickets_path=str(tmp_path / "tickets.json") if tmp_path else None,
+                      **({"clock": clock} if clock else {}))
+    return g, up, lines, phone
+
+
+SEND = f"{G}/me/messages/AAA=/send"
+WORD = {"action": "send", "id": "AAA=", "fingerprint": "f1"}    # the caller's word alone
+
+
+def tap(g, phone, items, **kw):
+    ch = g.handle({"op": "challenge", "items": items, **kw}, (1000, 1))
+    assert ch["ok"], ch
+    return g.handle({"op": "approve", "challenge": ch["challenge"],
+                     "assertion": phone.sign(ch["challenge"])}, (1000, 1))
+
+
+def test_with_a_passkey_the_callers_word_does_not_send():
+    g, up, lines, phone = proofed()
+    assert g.handle({"op": "info"}, (1000, 1))["passkeys"] == 1
+    got = ask(g, "POST", SEND, json={}, confirm=WORD)
+    assert got["refused"] and "passkey" in got["why"] and up.calls == []
+    assert tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}])["ok"]
+    up.answers[("POST", SEND)] = (202, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+    assert [l for l in lines if l.get("verdict") == "proof"][0]["drafts"] == 1
+    assert next(l for l in lines if l.get("verdict") == "confirm")["proof"] == "passkey"
+    # one tap, one send
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["refused"]
+
+
+def test_a_ticket_is_for_one_draft_and_one_content():
+    g, up, _, phone = proofed()
+    tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}])
+    assert ask(g, "POST", SEND, json={}, confirm=dict(WORD, fingerprint="f2"))["refused"]     # edited after the tap
+    other = f"{G}/me/messages/BBB=/send"
+    assert ask(g, "POST", other, json={}, confirm={"action": "send", "id": "BBB=", "fingerprint": "f1"})["refused"]
+    assert [c for c in up.calls if c["method"] == "POST"] == []
+
+
+def test_a_failed_send_keeps_its_ticket_for_the_retry():
+    g, up, _, phone = proofed()
+    tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}])
+    up.answers[("POST", SEND)] = (503, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 503
+    up.answers[("POST", SEND)] = (202, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+
+
+def test_a_challenge_is_used_once_and_dies_in_five_minutes():
+    now = [1000.0]
+    g, _up, lines, phone = proofed(clock=lambda: now[0])
+    items = [{"id": "AAA=", "fingerprint": "f1"}]
+    ch = g.handle({"op": "challenge", "items": items}, (1000, 1))["challenge"]
+    wrong = Device().sign(ch)
+    assert g.handle({"op": "approve", "challenge": ch, "assertion": wrong}, (1000, 1))["refused"]
+    assert lines[-1]["verdict"] == "refused" and lines[-1]["op"] == "approve"
+    assert g.handle({"op": "approve", "challenge": ch, "assertion": phone.sign(ch)}, (1000, 1))["refused"]   # spent
+    ch = g.handle({"op": "challenge", "items": items}, (1000, 1))["challenge"]
+    now[0] += gate_mod.CHALLENGE_FOR_S + 1
+    assert g.handle({"op": "approve", "challenge": ch, "assertion": phone.sign(ch)}, (1000, 1))["refused"]
+    assert g.handle({"op": "challenge", "items": []}, (1000, 1))["refused"]
+    assert g.handle({"op": "challenge", "items": [{"id": "A"}]}, (1000, 1))["refused"]
+
+
+def test_a_ticket_dies_and_a_scheduled_one_waits_for_its_time(tmp_path):
+    now = [1000.0]
+    g, up, _, phone = proofed(tmp_path, clock=lambda: now[0])
+    up.answers[("POST", SEND)] = (202, {})
+    tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}])
+    now[0] += gate_mod.TICKET_FOR_S + 1
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["refused"]
+    tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}], send_after=now[0] + 3600)
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["refused"]            # not yet
+    now[0] += 3600
+    # the gate started again in between: the ticket is in its file
+    g2 = gate_mod.Gate(token_for=lambda k: "tok", send=up, api_base=lambda: G, log=lambda l: None,
+                       passkeys=lambda: [phone.entry], tickets_path=str(tmp_path / "tickets.json"),
+                       clock=lambda: now[0])
+    assert ask(g2, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+    assert json.loads((tmp_path / "tickets.json").read_text()) == {}
+
+
+def test_one_tap_covers_each_draft_of_a_send_all_card():
+    g, up, _, phone = proofed()
+    assert tap(g, phone, [{"id": "AAA=", "fingerprint": "f1"}, {"id": "BBB=", "fingerprint": "f9"}])["drafts"] == 2
+    for mid, fp in (("AAA=", "f1"), ("BBB=", "f9")):
+        url = f"{G}/me/messages/{mid}/send"
+        up.answers[("POST", url)] = (202, {})
+        assert ask(g, "POST", url, json={}, confirm={"action": "send", "id": mid, "fingerprint": fp})["status"] == 202
+
+
+def test_no_passkey_installed_keeps_the_callers_word():
+    g, up, lines = make()
+    assert g.handle({"op": "challenge", "items": [{"id": "A", "fingerprint": "f"}]}, (1000, 1))["refused"]
+    up.answers[("POST", SEND)] = (202, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+    assert "proof" not in next(l for l in lines if l.get("verdict") == "confirm")
+
+
+def test_observe_mode_marks_a_send_with_no_proof():
+    g, up, lines, _phone = proofed(mode=gate_mod.OBSERVE)
+    up.answers[("POST", SEND)] = (202, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+    assert next(l for l in lines if l.get("verdict") == "observed")["proof"] == "none"
+
+
+def test_the_client_carries_a_tap_to_the_gate(served):
+    g, up, _lines = served
+    phone = Device()
+    g._passkeys = lambda: [phone.entry]
+    client._info.update(at=0.0, value=None)
+    assert client.needs_proof()
+    ch = client.challenge([{"id": "AAA=", "fingerprint": "f1"}])
+    assert ch["keys"][0]["rp_id"] == RP
+    with pytest.raises(client.GateRefused, match="did not accept"):
+        client.approve(ch["challenge"], Device().sign(ch["challenge"]))
+    ch = client.challenge([{"id": "AAA=", "fingerprint": "f1"}])
+    assert client.approve(ch["challenge"], phone.sign(ch["challenge"]))["drafts"] == 1
+    up.answers[("POST", SEND)] = (202, {})
+    with client.confirming("send", "AAA=", "f1"):
+        assert client.request("POST", SEND, json={}).status_code == 202
+
+
+# -- a tap in the web chat, and the settings page ------------------------------------
+import gate_passkey_page as page_mod  # noqa: E402
+
+
+def test_the_drafts_a_tap_stands_for():
+    confirms = {
+        "D1": {"status": "live", "fingerprint": "f1", "message_ts": "w10"},
+        "D2": {"status": "live", "fingerprint": "f2", "message_ts": "w11", "email_system": "gmail"},
+        "D3": {"status": "consumed", "fingerprint": "f3", "message_ts": "w12"},
+        "D4": {"status": "live", "fingerprint": "f4", "message_ts": "w13"},
+    }
+    batches = {"b1": {"ids": ["D1", "D2", "D3", "D4"], "fingerprints": {"D1": "f1", "D4": "changed"}}}
+    f = lambda aid, value, card="w10": page_mod.items_for(aid, value, card, confirms, batches)  # noqa: E731
+    assert f("approve_send", {"draft_id": "D1"}) == ([{"id": "D1", "fingerprint": "f1"}], None)
+    assert f("approve_send", {"draft_id": "D1"}, card="w99") == ([], None)       # an older card of the draft
+    assert f("approve_send", {"draft_id": "D2", "email_system": "gmail"}, card="w11") == ([], None)
+    assert f("approve_send", {"draft_id": "D3"}, card="w12") == ([], None)       # already sent
+    items, after = f("approve_schedule_send", {"draft_id": "D1", "send_after": "2031-05-06T09:00:00+00:00"})
+    from datetime import datetime, timezone
+    assert items == [{"id": "D1", "fingerprint": "f1"}]
+    assert after == datetime(2031, 5, 6, 9, tzinfo=timezone.utc).timestamp()
+    assert f("approve_schedule_send", {"draft_id": "D1", "send_after": "soon"}) == ([], None)
+    assert f("approve_bulk_send", "b1") == ([{"id": "D1", "fingerprint": "f1"}], None)   # only what the card listed, unchanged
+    assert f("cancel_send", {"draft_id": "D1"}) == ([], None)
+    assert f("approve_event", {"e": 1}) == ([], None)
+
+
+def test_a_tap_asks_the_gate_and_hands_the_answer_on(served):
+    g, up, _lines = served
+    phone = Device()
+    confirms = lambda: {"AAA=": {"status": "live", "fingerprint": "f1", "message_ts": "w1"}}  # noqa: E731
+    tap = lambda answer=None, aid="approve_send": page_mod.tap(  # noqa: E731
+        aid, {"draft_id": "AAA="}, "w1", answer, confirms=confirms, batches=dict)
+    assert tap() is None                      # no passkey installed: the tap goes on as before
+    g._passkeys = lambda: [phone.entry]
+    client._info.update(at=0.0, value=None)
+    assert tap(aid="cancel_send") is None     # not a send
+    ask_ = tap()
+    assert ask_["keys"][0]["origin"] == ORIGIN and ask_["timeout_s"] == 300
+    with pytest.raises(ValueError, match="did not accept"):
+        tap({"challenge": ask_["challenge"], "assertion": Device().sign(ask_["challenge"])})
+    ask_ = tap()
+    assert tap({"challenge": ask_["challenge"], "assertion": phone.sign(ask_["challenge"])}) is None
+    up.answers[("POST", SEND)] = (202, {})
+    with client.confirming("send", "AAA=", "f1"):
+        assert client.request("POST", SEND, json={}).status_code == 202
+
+
+def test_the_settings_page_keeps_a_request_and_installs_nothing(served, tmp_path, monkeypatch):
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path))
+    phone = Device()
+    fe = type("FE", (), {"owner_id": "owner"})()
+    page = page_mod.PasskeySettings(fe)
+    got = page.get()
+    assert got["gate"] is True and got["passkeys"] == 0 and got["pending"] is None and got["command"].startswith("sudo ")
+    client_data = pk.b64u(json.dumps({"type": "webauthn.create", "challenge": got["challenge"], "origin": ORIGIN}).encode())
+    body = {"id": phone.entry["id"], "public_key": phone.entry["public_key"], "alg": -7,
+            "client_data_json": client_data, "rp_id": RP}
+    out = page.save(body)
+    assert out["pending"]["code"] == pk.code_of(phone.entry["public_key"]) and out["passkeys"] == 0
+    held = json.loads((tmp_path / page_mod.PENDING).read_text())
+    assert pk.clean_key(held)["origin"] == ORIGIN and (tmp_path / page_mod.PENDING).stat().st_mode & 0o777 == 0o600
+    for wrong in ({**body, "alg": -257}, {**body, "rp_id": "evil.example.net"}, {**body, "public_key": pk.b64u(b"junk")},
+                  {**body, "client_data_json": pk.b64u(b'{"type":"webauthn.get","origin":"%s"}' % ORIGIN.encode())}, "x"):
+        with pytest.raises(ValueError):
+            page.save(wrong)
