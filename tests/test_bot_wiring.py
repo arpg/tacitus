@@ -1154,7 +1154,7 @@ def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
     for words in ("recipient and subject", "draft id", "message id", "update-draft",
                   "preflight", "script name"):
         assert words in rule, words
-    assert "—" not in rule
+    assert "\u2014" not in rule and "\u2013" not in rule
     turn = _fn_body("handle_message_async")
     assert turn.count("{OWNER_TEXT_RULE}") == 4
     for prompt in ('prompt = f"""{_read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")}',
