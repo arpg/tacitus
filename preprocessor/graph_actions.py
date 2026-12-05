@@ -2511,7 +2511,7 @@ def cmd_attach_file(args):
         body = graph._pascalize(body)
         body["@odata.type"] = "#Microsoft.OutlookServices.FileAttachment"
 
-    resp = req.post(url, headers=graph._headers(), json=body)
+    resp = graph._http("POST", url, headers=graph._headers(), json=body)
     if resp.ok:
         # A changed draft: the bot re-renders its live Send card.
         _draft_events.record("updated", args.message_id, verb="attach-file")
@@ -2678,10 +2678,9 @@ def cmd_get_teams_chats(args):
 def cmd_resolve_contact(args):
     """Resolve a person's name to their email via the People API."""
     import requests
-    token = graph.authenticate()
-    resp = requests.get("https://graph.microsoft.com/v1.0/me/people",
+    resp = graph._http("GET", "https://graph.microsoft.com/v1.0/me/people",
         params={"$search": f'"{args.name}"', "$top": args.top},
-        headers={"Authorization": f"Bearer {token}"})
+        headers=graph._headers())
     if not resp.ok:
         print(json.dumps({"error": f"People API failed: {resp.status_code}"}))
         return

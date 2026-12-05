@@ -38,6 +38,10 @@ claims that metadata can show, so drift shows the day it happens:
   resident units  ea-bot's systemd user units (its unit files and what
              runs in its user manager) are the distribution's baseline or
              the EA's deck scopes, and it lingers only for the deck builder
+  graph gate on an install with the Graph gate (deploy/enable-graph-gate.sh):
+             the Microsoft sign-in is out of the owner's reach, the gate's
+             tree is root's alone and holds the committed list, and the gate
+             enforces and answers
   netpolicy  the resident's network policy (deploy/enable-resident-netpolicy.sh)
              is loaded at boot and matches this host, and probes made as the
              resident show that this host and local networks refuse it while
@@ -609,6 +613,85 @@ def check_code_trees(ctx: Ctx) -> list[dict]:
             out.append(res("PASS", lanes_name, "no entry the resident can change (the tree sits "
                            "in the resident's home, by design)"))
     return out
+
+
+GATE_MARKER = Path("/etc/ea-gate/enabled")
+GATE_TREE = Path("/opt/ea-gate")
+GATE_HOME = Path("/var/lib/ea-keys")
+GATE_ENV = Path("/etc/ea-gate/gate.env")
+# The gate's own code: a change to one of these in the repo reaches the gate
+# only by the installer's --update, run with sudo.
+GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py")
+GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
+MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
+
+
+def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TREE,
+                     home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None) -> list[dict]:
+    """The Graph gate (docs/SECURITY.md, The Graph gate), on an install that
+    has it: the Microsoft sign-in is out of the owner's reach, the gate's
+    tree is root's alone and holds the committed list, the gate enforces,
+    and it answers. An install without the gate gets no line."""
+    if not marker.exists():
+        return []
+    out = []
+    name = "graph gate: the Microsoft sign-in is the gate's alone"
+    problems = []
+    if os.access(home, os.R_OK) or os.access(home, os.X_OK):
+        problems.append(f"this user can open {home}")
+    left = [n for n in MICROSOFT_TOKENS if (ctx.ea_dir / "auth" / n).exists()]
+    if left:
+        problems.append(f"{', '.join(left)} still in {ctx.ea_dir / 'auth'}")
+    out.append(res("FAIL", name, "; ".join(problems), GATE_FIX) if problems else
+               res("PASS", name, f"{home} is closed to this user; no Microsoft token file in the EA tree"))
+
+    name = "graph gate: its code is root's alone"
+    problems = []
+    for d in _prefixes(str(tree)):
+        st = _lstat(d)
+        if st is None or st.st_uid != 0 or st.st_mode & 0o022:
+            problems.append(f"{d} is not root's alone")
+    for dirpath, dirs, files in os.walk(tree):
+        for n in dirs + files:
+            st = _lstat(os.path.join(dirpath, n))
+            if st is None or st.st_uid != 0 or (st.st_mode & 0o022 and not stat.S_ISLNK(st.st_mode)):
+                problems.append(os.path.join(dirpath, n))
+    out.append(res("FAIL", name, f"{len(problems)} entr(ies), the first: {problems[0]}", GATE_FIX)
+               if problems else res("PASS", name, f"{tree}: every entry is root's, none writable by another user"))
+
+    name = "graph gate: its list is the committed one"
+    stale = []
+    for rel in GATE_FILES:
+        want = _git(ctx, "show", f"HEAD:{rel}")
+        have = _read_owner_tree(tree / rel)
+        if want is None or want.returncode != 0 or have is None or want.stdout != have:
+            stale.append(rel.rsplit("/", 1)[-1])
+    out.append(res("WARN", name, f"{', '.join(stale)} differ(s) from the repo's HEAD; the gate runs "
+                   "the installed one until you update it", GATE_FIX + " --update")
+               if stale else res("PASS", name, "the installed gate and list match HEAD"))
+
+    name = "graph gate: it enforces and it answers"
+    text = (_read_owner_tree(env_file) or b"").decode(errors="replace")
+    mode = next((ln.split("=", 1)[1].strip() for ln in text.splitlines()
+                 if ln.startswith("EA_GATE_MODE=")), "enforce")
+    if info is None:
+        try:
+            import graph_gate_client
+            info = graph_gate_client.info(fresh=True)
+        except Exception:
+            info = {}
+    if not info.get("ok"):
+        out.append(res("FAIL", name, "the gate does not answer; no process has mail",
+                       "systemctl status ea-graph-gate; " + GATE_FIX))
+    elif not info.get("signed_in"):
+        out.append(res("FAIL", name, "the gate has no Microsoft sign-in", GATE_FIX + " --sign-in"))
+    elif mode != "enforce" or info.get("mode") != "enforce":
+        out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
+                       "marks the log line", GATE_FIX + " --enforce"))
+    else:
+        out.append(res("PASS", name, "enforce mode, signed in"))
+    return out
+
 
 
 def _exec_paths(unit: str) -> list[str]:
@@ -1479,7 +1562,7 @@ def check_auth_pinned(ctx: Ctx, ismount=_is_mount, system=None) -> list[dict]:
 CHECKS = [check_doctor, check_tokens, check_auth_custody, check_auth_pinned, check_private_reach, check_code_trees,
           check_units, check_deny_lists, check_claude_settings, check_mediation, check_mediator_argv,
           check_sudo, check_proc, check_cron, check_env_secrets, check_netpolicy, check_ssh,
-          check_resident_cron, check_resident_units]
+          check_resident_cron, check_resident_units, check_graph_gate]
 
 
 def run_checks(ctx: Ctx, checks=None) -> list[dict]:

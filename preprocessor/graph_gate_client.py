@@ -1,0 +1,145 @@
+"""The owner's side of the Graph gate (graph_gate.py; docs/SECURITY.md, The
+Graph gate): when the gate is installed, graph_client sends each Microsoft
+request here in place of the network, and holds no token.
+
+on()          the gate is installed on this machine (a marker only root
+              writes), and this process is not the gate itself
+request()     one request through the gate; the answer is a
+              requests.Response, so the callers' status, JSON and retry
+              code runs unchanged
+confirming()  names the confirmation the requests inside it carry: a send,
+              an event with guests, a delete. graph_client opens it only
+              after its own token check passed
+info()        what the gate says of its sign-in (the API base, the account)
+"""
+from __future__ import annotations
+
+import base64
+import contextlib
+import json as _json
+import os
+import socket
+import threading
+import time
+from typing import Optional
+
+import requests
+
+try:
+    import graph_gate as _wire
+except ModuleNotFoundError:  # imported as preprocessor.graph_gate_client
+    from preprocessor import graph_gate as _wire
+
+MARKER = "/etc/ea-gate/enabled"
+_INFO_FOR_S = 60.0
+
+_local = threading.local()
+_info: dict = {"at": 0.0, "value": None}
+
+
+class GateRefused(requests.exceptions.HTTPError):
+    """The gate did not send the request. The message is the gate's reason
+    in plain words."""
+
+
+def _marker() -> str:
+    return os.environ.get("EA_GRAPH_GATE_MARKER") or MARKER
+
+
+def _socket_path() -> str:
+    return os.environ.get("EA_GRAPH_GATE_SOCKET") or _wire.SOCKET_PATH
+
+
+def on() -> bool:
+    """True when this process must ask the gate."""
+    if os.environ.get("EA_GRAPH_GATE") == "server":
+        return False
+    return os.path.exists(_marker())
+
+
+@contextlib.contextmanager
+def confirming(action: str, identifier: str = "", fingerprint: str = ""):
+    """The requests made inside carry this confirmation."""
+    before = getattr(_local, "confirm", None)
+    _local.confirm = {"action": action, "id": identifier or "", "fingerprint": fingerprint or ""}
+    try:
+        yield
+    finally:
+        _local.confirm = before
+
+
+def _ask(message: dict, timeout: float) -> dict:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(_socket_path())
+            _wire.write_message(sock, message)
+            answer = _wire.read_message(sock)
+    except socket.timeout as e:
+        raise requests.exceptions.Timeout(f"the Graph gate did not answer in time: {e}") from None
+    except OSError as e:
+        raise requests.exceptions.ConnectionError(f"the Graph gate does not answer: {e}") from None
+    if answer is None:
+        raise requests.exceptions.ConnectionError("the Graph gate closed the connection")
+    return answer
+
+
+def _response(method: str, url: str, status: int, headers: dict, content: bytes,
+              params=None) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status
+    resp._content = content
+    resp.headers = requests.structures.CaseInsensitiveDict(headers or {})
+    resp.url = url
+    resp.reason = requests.status_codes._codes.get(status, [""])[0].replace("_", " ").title()
+    resp.encoding = "utf-8"
+    try:
+        resp.request = requests.Request(method, url, params=params).prepare()
+    except Exception:
+        pass
+    return resp
+
+
+def request(method: str, url: str, *, headers: Optional[dict] = None, params=None,
+            json=None, data=None, timeout: float = 30, kind: str = "mail") -> requests.Response:
+    """One Microsoft request through the gate."""
+    message = {"op": "request", "method": method.upper(), "url": url, "kind": kind,
+               "timeout": timeout}
+    if headers:
+        message["headers"] = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+    if params:
+        message["params"] = params
+    if json is not None:
+        message["json"] = json
+    elif data is not None:
+        raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+        message["data_b64"] = base64.b64encode(raw).decode("ascii")
+    confirm = getattr(_local, "confirm", None)
+    if confirm:
+        message["confirm"] = confirm
+    answer = _ask(message, float(timeout) + 45)
+    if answer.get("ok"):
+        return _response(method, url, int(answer["status"]), answer.get("headers") or {},
+                         base64.b64decode(answer.get("body_b64") or ""), params)
+    status = int(answer.get("status") or 502)
+    why = str(answer.get("why") or "the Graph gate failed")
+    resp = _response(method, url, status, {"X-EA-Gate": "refused"},
+                     _json.dumps({"error": {"code": "GraphGate", "message": why}}).encode("utf-8"),
+                     params)
+    if answer.get("refused"):
+        raise GateRefused(why, response=resp, request=resp.request)
+    return resp
+
+
+def info(*, fresh: bool = False) -> dict:
+    """The gate's account of itself, kept for a minute. {} when it does not
+    answer."""
+    now = time.monotonic()
+    if not fresh and _info["value"] is not None and now - _info["at"] < _INFO_FOR_S:
+        return _info["value"]
+    try:
+        got = _ask({"op": "info"}, 30)
+    except requests.exceptions.RequestException:
+        got = {}
+    _info["at"], _info["value"] = now, got if isinstance(got, dict) else {}
+    return _info["value"]

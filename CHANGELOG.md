@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The Graph gate (optional, Linux).** `sudo bash
+  deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
+  its own. After that no process of yours holds a Microsoft token: each
+  request goes through a small gate that checks it against a fixed list,
+  keeps a record you cannot change, and limits how many sends an hour.
+  A deploy needs no sudo; only a change to the gate does. It starts in
+  observe mode. See docs/SECURITY.md, "The Graph gate".
 - **A project and its room keep one name.** Rename a project room from
   the room menu, and the project takes the new name too. Ask Tacitus in
   chat to rename a project, and it renames the project and its room
