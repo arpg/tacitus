@@ -411,7 +411,8 @@ def _features() -> dict:
 
 class CallLog:
     """The owner-side call log: one JSON line per call, no content. Opened
-    once, before the first call; a call it cannot record is not made."""
+    once, before the first call; a result it cannot record is withheld,
+    and every call after a failed write is refused."""
 
     def __init__(self, path: Path | None = None):
         self.path = path or _log_paths.owner_log(LOG_FILE)
@@ -545,7 +546,8 @@ def wrapped(data, *, error: bool = False) -> dict:
 
 
 def refusal(say: str) -> dict:
-    """A refusal in this server's own fixed words (no caller or mail text)."""
+    """A refusal in this server's own words. It carries no mail text, only
+    at most a piece of the caller's own argument."""
     return {"content": [{"type": "text", "text": say}], "isError": True}
 
 

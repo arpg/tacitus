@@ -324,11 +324,11 @@ def stage_reply(args: dict, client: str) -> dict:
                                   "only the owner answers it")
         msg, conv = str(row.get("source_message_id") or ""), str(row.get("conversation_id") or "")
         thread = str(row.get("gmail_thread_id") or "")
-        if msg:
+        if thread and not conv:
+            verb, argv = "create-reply", ["--provider=gmail", f"--thread-id={thread}"]
+        elif msg:
             verb, argv = "create-reply", ["--provider=outlook", f"--message-id={msg}"] + (
                 [f"--conversation-id={conv}"] if conv else [])
-        elif thread:
-            verb, argv = "create-reply", ["--provider=gmail", f"--thread-id={thread}"]
         else:
             raise Refusal("no_thread", "this item has no mail thread; give to and subject "
                                        "for a new message")
