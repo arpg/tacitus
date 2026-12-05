@@ -258,6 +258,7 @@ covers prompt construction, data flow and the approval gates.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): rooms, prompts, data flow, approval gates
 - [docs/llm-harness.md](docs/llm-harness.md): the resident session and how context is chosen
 - [docs/plugins.md](docs/plugins.md): writing a plugin
+- [docs/mcp.md](docs/mcp.md): the MCP server, for your other AI tools on the same machine
 - [docs/EVAL.md](docs/EVAL.md): evaluation and quality tracking
 - [CONTRIBUTING.md](CONTRIBUTING.md): the code layout, the tests, and how to make a change
 - [CHANGELOG.md](CHANGELOG.md): what each release contains

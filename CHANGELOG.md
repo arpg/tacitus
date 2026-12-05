@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **Your other AI tools can work with Tacitus (optional, off by
+  default).** Run `tacitus-mcp.py enable`, then add it to Claude Code or
+  the Claude app as an MCP server. A tool on this machine can then read
+  what you owe and are owed, a project's context and free times, add an
+  item to your ledger, and hand you a draft or a meeting as the usual
+  card. It sends nothing, and it listens on no network port. See
+  docs/mcp.md.
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
