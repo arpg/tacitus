@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# EA System Setup & Installation
+# Tacitus setup and installation
 #
 # The install starts with ./install.sh, which opens Claude Code on the
 # setup skill (.claude/skills/setup/SKILL.md); the skill runs this script.
@@ -123,7 +123,9 @@ if [[ -f "$EA_DIR/.env" || -f "$EA_DIR/.env.secrets" ]]; then
     unset _env_key _env_val
 fi
 
-echo "=== EA System Setup ==="
+# The product name from the brand file (scripts/install/product_name.py).
+PRODUCT="$(python3 "$SCRIPT_DIR/scripts/install/product_name.py" 2>/dev/null)" || PRODUCT=""
+echo "=== ${PRODUCT:-Tacitus} setup ==="
 echo "Install location: $EA_DIR"
 echo "Profile: $PROFILE"
 [[ -n "$PROFILE_NOTE" ]] && echo "  Note: $PROFILE_NOTE"

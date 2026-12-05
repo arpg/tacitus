@@ -90,7 +90,9 @@ changes none.
 
 ## What stays on the terminal
 
-The page lists these at the end, with the commands:
+The page lists these at the end, with the commands, from
+`scripts/install/owner_steps.py` (the list the installer,
+docs/INSTALL.md "Your steps" and `/setup` read):
 
 - `./scripts/install/setup.sh --profile <name>`: the Python packages, the
   config templates the page did not write, the saved cron lines;
@@ -99,8 +101,9 @@ The page lists these at the end, with the commands:
 - the service account, ea-bot's Claude login, the install overlay, the
   chat platform's own step on `assistant` and `collaborator` (the `tailscale serve` line for
   the web chat, or the Slack app), the hardening and
-  services, the cron install, the doctor, the first briefing, the
-  first-week questions.
+  services (on macOS, then mail mediation), the cron install, on Linux
+  the remaining root steps (`deploy/apply-host.sh`), the doctor, the
+  first briefing, the first-week questions.
 
 Also terminal only: more than one group list or deadline domain per
 run, `--style-only`, and the one model question, Claude or Codex, which
