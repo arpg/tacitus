@@ -1,0 +1,199 @@
+"""A hosted scheduling turn may carry the rules digest in place of the
+full rules file (ea-config.json `scheduling_digest`, off by default).
+
+The digest is prompts/CLAUDE-scheduling-remote.md, the on-prem arm's
+compact prompt, less the lines marked on-prem only. A stamp line names
+the rules text it was last checked against; a digest whose stamp names
+another version (an older one) or none is refused, and the turn carries
+the full file. The arm's own prompt does not change. The texts here are
+made up.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-sched-digest-"))
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "preprocessor"))
+
+import ea_config  # noqa: E402
+import prompt_size  # noqa: E402
+import remote_sched_prompt as rsp  # noqa: E402
+
+BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+
+RULES = "# Scheduling Rules\n\nRule one: propose three times.\nRule two: never decline.\n" + "Long rule text. " * 400
+DIGEST = """<!-- A note for whoever edits this file. -->
+<!-- on-prem only -->
+# Scheduling Assistant (on-prem arm)
+
+You are the arm. Nothing else.
+<!-- end on-prem only -->
+
+## The tools
+
+Free times: propose-meeting, one call. Times in {local_zone}.
+
+## What you must not do
+
+- Do not send anything.
+<!-- on-prem only -->
+- Do not change the ledger.
+<!-- end on-prem only -->
+- Online meetings use {video_platform}.
+"""
+MODEL_PATH = "/srv/ea-system/skills/scheduling-rules.md"
+
+
+# ── the setting ────────────────────────────────────────────────────────
+
+def test_the_setting_is_off_unless_a_literal_true(tmp_path):
+    cfg = tmp_path / "ea-config.json"
+    assert ea_config.scheduling_digest_enabled(cfg) is False          # no file
+    assert ea_config.DEFAULTS["scheduling_digest"] == {"enabled": False}
+    for val, on in (({"enabled": True}, True), ({"enabled": "true"}, False), ({}, False), (True, False)):
+        cfg.write_text(json.dumps({"scheduling_digest": val}))
+        assert ea_config.scheduling_digest_enabled(cfg) is on, val
+    template = json.loads((REPO / "config" / "ea-config.json").read_text())
+    assert template["scheduling_digest"] == {"enabled": False} and "scheduling_digest_note" in template
+
+
+# ── the digest and its stamp ───────────────────────────────────────────
+
+def test_a_current_digest_is_carried_with_the_line_that_names_the_full_file():
+    digest = rsp.stamp_digest(DIGEST, RULES)
+    assert rsp.digest_stamp(digest) == rsp.rules_sha(RULES)
+    pick = rsp.hosted_rules(RULES, digest, model_path=MODEL_PATH)
+    assert pick["mode"] == "digest"
+    text = pick["text"]
+    assert text.startswith("SCHEDULING RULES (a digest of the full rules; where it differs from your "
+                           "operating instructions, they win):\n## The tools")
+    assert text.endswith(f"The full scheduling rules are in {MODEL_PATH}: Read that file when a rule "
+                         "question comes up that this digest does not settle.")
+    # the hosted view: no on-prem lines, no comments, placeholders filled
+    for gone in ("on-prem arm", "You are the arm", "Do not change the ledger", "<!--", "{local_zone}",
+                 "{video_platform}", "Rule one"):
+        assert gone not in text, gone
+    assert "- Do not send anything.\n- Online meetings use " in text
+    assert pick["digest"] in text
+
+
+def test_a_digest_older_than_the_rules_file_is_refused():
+    old = rsp.stamp_digest(DIGEST, RULES.replace("never decline", "never decline a request"))
+    pick = rsp.hosted_rules(RULES, old, model_path=MODEL_PATH)
+    assert pick == {"mode": "full", "why": "the digest is older than the rules file (its stamp names "
+                                           "another version)"}
+    assert rsp.hosted_rules(RULES, DIGEST, model_path=MODEL_PATH) == {
+        "mode": "full", "why": "the digest has no stamp"}
+    assert rsp.hosted_rules(RULES, "", model_path=MODEL_PATH)["why"] == "the digest is missing"
+
+
+def test_stamping_twice_replaces_the_stamp():
+    once = rsp.stamp_digest(DIGEST, "rules v1")
+    twice = rsp.stamp_digest(once, "rules v2")
+    assert twice.count("scheduling-rules.md sha256:") == 1
+    assert rsp.digest_stamp(twice) == rsp.rules_sha("rules v2")
+
+
+def test_the_arm_keeps_every_line_and_loses_only_the_comments():
+    stamped = rsp.stamp_digest(DIGEST, RULES)
+    arm = rsp.fill(stamped)
+    assert "<!--" not in arm
+    assert arm.startswith("# Scheduling Assistant (on-prem arm)\n\nYou are the arm.")
+    assert "- Do not send anything.\n- Do not change the ledger.\n- Online meetings use " in arm
+    p = rsp.compose('{"name": "Kit"}', "", "The user posted this NEW message:\n\n> find time",
+                    instructions=stamped)
+    assert p.startswith("# Scheduling Assistant (on-prem arm)") and "<!--" not in p
+
+
+def test_the_repo_digest_marks_its_on_prem_lines():
+    text = rsp.REMOTE_FILE.read_text()
+    assert text.count("<!-- on-prem only -->") == text.count("<!-- end on-prem only -->") >= 3
+    assert "<!--" not in rsp.instructions_text()
+    assert rsp.instructions_text().startswith("# Scheduling Assistant (on-prem arm)")
+    hosted = rsp.hosted_digest(text)
+    assert hosted.startswith("## The tools")
+    for gone in ("on-prem arm", "Budget: six tool calls", "Do not change the ledger", "never **double**", "<!--"):
+        assert gone not in hosted, gone
+    assert "propose-meeting" in hosted and "pending-event.json" in hosted
+    assert len(hosted) < len(rsp.RULES_FILE.read_text()) / 4
+
+
+# ── the bot's scheduling context in both modes ─────────────────────────
+
+def _bot(tmp_path: Path, *, on: bool, digest: str):
+    tree = tmp_path / "tree"
+    (tree / "skills").mkdir(parents=True)
+    (tree / "prompts").mkdir()
+    (tree / "skills" / "scheduling-rules.md").write_text(RULES)
+    (tree / "prompts" / "CLAUDE-scheduling-remote.md").write_text(digest)
+    start = BOT_SRC.index("# The reasons a hosted turn did not take the scheduling digest")
+    end = BOT_SRC.index("\ndef _needs_mcp(")
+    warnings: list[str] = []
+    ns = {"Path": Path, "SCRIPT_DIR": tree, "EA_DIR": tmp_path / "ea",
+          "EA_BOT_SCRIPT_DIR": Path("/srv/ea-system"),
+          "_read_file_safe": lambda p: Path(p).read_text() if Path(p).exists() else f"(not found: {p})",
+          "_resident_text": lambda p: '{"timezone": "America/Denver"}',
+          "log": types.SimpleNamespace(warning=warnings.append, info=lambda *a: None)}
+    exec(compile(BOT_SRC[start:end], "bot[scheduling-context]", "exec"), ns)
+    ns["_scheduling_digest_on"] = lambda: on
+    return ns, warnings
+
+
+def test_off_the_turn_carries_the_full_rules(tmp_path):
+    ns, warnings = _bot(tmp_path, on=False, digest=rsp.stamp_digest(DIGEST, RULES))
+    named: list = []
+    ctx = ns["_build_scheduling_context"]({"scheduling"}, named=named)
+    assert ctx == ("SCHEDULING RULES (authoritative source):\n" + RULES
+                   + '\n\nScheduling preferences (JSON):\n{"timezone": "America/Denver"}')
+    assert [n for n, _t in named] == ["skill:scheduling-rules.md", "scheduling_preferences"]
+    assert warnings == []
+    assert ns["_build_scheduling_context"]({"drafting"}) == ""
+
+
+def test_on_with_a_current_digest_the_turn_carries_the_digest(tmp_path):
+    ns, warnings = _bot(tmp_path, on=True, digest=rsp.stamp_digest(DIGEST, RULES))
+    named: list = []
+    ctx = ns["_build_scheduling_context"]({"scheduling"}, named=named)
+    pick = rsp.hosted_rules(RULES, rsp.stamp_digest(DIGEST, RULES), model_path=MODEL_PATH)
+    assert ctx == pick["text"] + '\n\nScheduling preferences (JSON):\n{"timezone": "America/Denver"}'
+    assert "Rule one" not in ctx and MODEL_PATH in ctx
+    assert [n for n, _t in named] == ["scheduling_digest", "scheduling_preferences"]
+    assert warnings == []
+    # The size record of a prompt with it: the digest, no rules file.
+    rec = prompt_size.measure("HEAD\n\n" + ctx + "\n\nTAIL", named)
+    assert rec["unplaced"] == [] and "skill:scheduling-rules.md" not in rec["parts"]
+    full_ns, _ = _bot(tmp_path / "full", on=False, digest=DIGEST)
+    full = full_ns["_build_scheduling_context"]({"scheduling"})
+    assert len(ctx) < len(full) / 3
+
+
+def test_on_with_an_older_digest_the_turn_falls_back_to_the_full_file(tmp_path):
+    older = rsp.stamp_digest(DIGEST, "an earlier version of the rules")
+    ns, warnings = _bot(tmp_path, on=True, digest=older)
+    named: list = []
+    ctx = ns["_build_scheduling_context"]({"scheduling"}, named=named)
+    assert ctx.startswith("SCHEDULING RULES (authoritative source):\n" + RULES)
+    assert [n for n, _t in named][0] == "skill:scheduling-rules.md"
+    assert len(warnings) == 1 and "older than the rules file" in warnings[0]
+    ns["_build_scheduling_context"]({"scheduling"})
+    assert len(warnings) == 1                     # logged once per process
+
+
+def test_the_on_prem_arm_keeps_the_full_rules_with_the_setting_on(tmp_path):
+    ns, warnings = _bot(tmp_path, on=True, digest=rsp.stamp_digest(DIGEST, RULES))
+    ctx = ns["_build_scheduling_context"]({"scheduling"}, hosted=False)
+    assert ctx.startswith("SCHEDULING RULES (authoritative source):\n" + RULES) and warnings == []
+
+
+def test_both_lanes_ask_for_the_hosted_view_only_off_the_arm():
+    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):]
+    assert body.count('scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,\n'
+                      '                                                           hosted=arm != "remote")') == 2

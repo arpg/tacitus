@@ -3081,16 +3081,51 @@ def _project_pack_for(msg: str, msg_id: str = "") -> str:
         return ""
 
 
-def _build_scheduling_context(needed_modules: set[str], named: list | None = None) -> str:
+# The reasons a hosted turn did not take the scheduling digest, each logged
+# once per process.
+_DIGEST_REFUSED: set = set()
+
+
+def _scheduling_digest_on() -> bool:
+    """ea-config.json `scheduling_digest`; off when it cannot be read."""
+    try:
+        from preprocessor import ea_config as _ea_config
+        return _ea_config.scheduling_digest_enabled()
+    except Exception:
+        return False
+
+
+def _build_scheduling_context(needed_modules: set[str], named: list | None = None,
+                              hosted: bool = True) -> str:
     """Return scheduling rules + preferences if the scheduling module is
-    needed. `named`, a list, gets ("skill:scheduling-rules.md", text) and
-    ("scheduling_preferences", text) (the prompt's size record)."""
+    needed. With the digest setting on, a hosted turn's rules are the
+    digest and a line naming the full file (remote_sched_prompt.hosted_rules),
+    while the digest's stamp matches the rules file; the full file
+    otherwise. `named`, a list, gets ("skill:scheduling-rules.md", text) or
+    ("scheduling_digest", text), and ("scheduling_preferences", text) (the
+    prompt's size record)."""
     if "scheduling" not in needed_modules:
         return ""
     sched_rules = _read_file_safe(SCRIPT_DIR / "skills" / "scheduling-rules.md")
     sched_prefs = _resident_text(EA_DIR / "config" / "scheduling-preferences.json") or ""
     parts = []
-    if sched_rules:
+    pick = {"mode": "full"}
+    if sched_rules and hosted and _scheduling_digest_on():
+        try:
+            from preprocessor import remote_sched_prompt as _rsp
+            pick = _rsp.hosted_rules(
+                sched_rules, _read_file_safe(SCRIPT_DIR / "prompts" / "CLAUDE-scheduling-remote.md"),
+                model_path=str(EA_BOT_SCRIPT_DIR / "skills" / "scheduling-rules.md"))
+        except Exception as e:
+            pick = {"mode": "full", "why": f"the digest could not be read ({e})"}
+        if pick["mode"] != "digest" and pick.get("why") not in _DIGEST_REFUSED:
+            _DIGEST_REFUSED.add(pick.get("why"))
+            log.warning(f"scheduling digest not used, the turn carries the full rules: {pick.get('why')}")
+    if pick["mode"] == "digest":
+        parts.append(pick["text"])
+        if named is not None:
+            named.append(("scheduling_digest", pick["digest"]))
+    elif sched_rules:
         parts.append(f"SCHEDULING RULES (authoritative source):\n{sched_rules}")
         if named is not None:
             named.append(("skill:scheduling-rules.md", sched_rules))
@@ -16622,7 +16657,8 @@ actually want.
             log.info("Using the scheduling prompt (prompts/CLAUDE-scheduling.md)")
             briefing_ids = []
             sched_named: list = []
-            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named)
+            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
+                                                           hosted=arm != "remote")
             staged_guide = _read_file_safe(SCRIPT_DIR / "docs" / "ea" / "scheduling.md")
             try:
                 from preprocessor import preferences as _prefs
@@ -16747,7 +16783,8 @@ The user's message:
             if arm == "remote":
                 redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))
             sched_named = []
-            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named)
+            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
+                                                           hosted=arm != "remote")
             briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
             prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
