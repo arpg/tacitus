@@ -47,6 +47,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 # The bot imports `preprocessor.<module>` from the repo root (as it runs).
 sys.path.insert(1, str(ROOT))
 
+import brand as _brand  # noqa: E402
 import chat as _chat  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 from chat.slack_frontend import render_card  # noqa: E402
@@ -341,6 +342,7 @@ def _poster_ns(draft=None, dm="D-OWNER"):
     ns = {
         "re": re, "json": json, "datetime": _dt,
         "_chat": _chat,
+        "_brand": _brand,
         "FRONTEND": slack.frontend,
         "_CARDS": _chat.CardRegistry(Path(tempfile.mkdtemp()) / "cards.json"),
         "log": types.SimpleNamespace(warning=lambda *a, **k: None,
@@ -606,7 +608,7 @@ def test_cancel_runs_on_an_action_event():
     for the follow-up question."""
     frontend = MemoryFrontend()
     replaced = []
-    ns = {"json": json, "_chat": _chat, "FRONTEND": frontend,
+    ns = {"json": json, "_chat": _chat, "_brand": _brand, "FRONTEND": frontend,
           "app": frontend.registry,
           "_verify_button_user": lambda ev: ev.user_id == "U_OWNER",
           "_replace_buttons_with_status": lambda ch, ts, txt: replaced.append((ch, ts, txt))}

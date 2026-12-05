@@ -61,8 +61,10 @@ from contextlib import contextmanager
 from pathlib import Path
 
 try:
+    import brand as _brand
     import safe_git as _sg
 except ModuleNotFoundError:  # imported as preprocessor.doc_review
+    from preprocessor import brand as _brand
     from preprocessor import safe_git as _sg
 
 BASE_BRANCH = "main"
@@ -600,9 +602,10 @@ def cmd_open(gh: GitHub, file: str, title: str, slug: str = "", thread: str = ""
     if _git("ls-remote", "--heads", remote_url(), branch).strip():
         raise ReviewError(f"branch {branch} already exists; pass another --slug")
     _commit_and_push(branch, f"origin/{BASE_BRANCH}", path, text, f"Add {title} for review")
-    body = ("Working document from the EA, one sentence per line.\n\n"
+    name = _brand.assistant()
+    body = (f"Working document from {name}, one sentence per line.\n\n"
             "- Comment on any line, or use a suggested change for exact wording.\n"
-            "- Use **Start a review**, then **Submit review** when a batch is ready. The EA "
+            f"- Use **Start a review**, then **Submit review** when a batch is ready. {name} "
             "makes the changes in one commit, replies on each thread and resolves it.\n"
             "- Merge when the document is final. The merged file is the finished Markdown.")
     if project:

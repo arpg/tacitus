@@ -60,7 +60,7 @@ OLD_EA_DIR="$REAL_HOME/.ea"
 EA_GID=499      # hidden-service GID (< 500 → not on login window)
 EA_BOT_UID=499
 
-echo "=== EA Bot Workspace Isolation (macOS) ==="
+echo "=== Tacitus workspace isolation: the ea-bot user (macOS) ==="
 echo "Real user:        $REAL_USER"
 echo "Real home:        $REAL_HOME"
 echo "Dev source:       $SCRIPT_DIR"

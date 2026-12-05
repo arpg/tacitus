@@ -17,7 +17,7 @@ pass keeps those mirrors in sync with reality:
     several calendars.
   - A one-off mirror stays after its meeting ends; only a meeting that is
     cancelled or moved while still ahead changes its mirror, and those
-    routine changes post nothing. A one-off already covered by a
+    routine changes are left to the run report. A one-off already covered by a
     hand-placed token of the same or higher priority gets no mirror.
   - A level written on the source event (source_label: "p0 ..." or
     "[note]") is the mirror's level and relevels it when it changes.
@@ -1203,10 +1203,10 @@ def _write_gap_warned(keys: list) -> None:
 
 
 def suppress_known_gaps(results: list) -> list:
-    """instance_gap warnings post to Slack ONCE per (series, day), not every
-    30 minutes until a human intervenes. Only the Slack copy is deduped: the
-    full gap list stays in the run report. A gap that heals drops out of the
-    state file, so the same occurrence warns afresh if it ever re-opens."""
+    """An instance_gap line goes to the log ONCE per (series, day), not every
+    30 minutes until a human intervenes. Only the line is deduped: the full
+    gap list stays in the run report. A gap that heals drops out of the
+    state file, so the same occurrence is logged afresh if it ever re-opens."""
     def _gap_key(r):
         return f"{r['key']}|{r['when'][:10]}"
 
@@ -1221,45 +1221,66 @@ def suppress_known_gaps(results: list) -> list:
             if r["op"] != "instance_gap" or _gap_key(r) in fresh]
 
 
-def notify(results: list) -> None:
-    """One chat post per run, only for what may need a look: a
-    protection-reducing action (_LOUD_OPS) or a failed one. A routine
-    create is the system working and posts nothing; the run report keeps
-    it. So is a one-off meeting moved or cancelled (one_off): meetings
-    move every week. The post goes to the calendar target (the scheduling channel when
-    configured), never the main EA channel when a better one exists.
-    Quiet hours apply (no bypass): a 3am change can wait for morning."""
+# What each action did, in the log's words.
+_CHANGE_WORDS = {
+    "create": "protected",
+    "retime": "moved with its source",
+    "relevel": "relabelled from its source",
+    "remove": "unprotected (source gone)",
+    "release": "released by you (kept as a [note])",
+    "cancel_instance": "occurrence released (source cancelled)",
+    "retime_instance": "occurrence moved with its source",
+    "move_instance": "occurrence re-protected at its rescheduled time",
+    "instance_gap": "occurrence unprotected (source instance restored?)",
+}
+# A failed action leaves a file of this name in the owner's log directory:
+# the sentinel's recent-failures check counts it for a day, and the status
+# light then shows "A scheduled job failed".
+FAILED_ATTEMPT_PREFIX = "calendar-reconciler-failed-attempt-"
+
+
+def _failed_attempt_dir() -> Path:
+    """Where the sentinel looks for failed-attempt files: the owner's log
+    directory in an owner process (this cron), the EA tree's logs in any
+    other (a test on a scratch tree)."""
+    if _owner_trust.is_owner_process():
+        import log_paths  # noqa: PLC0415  (SCRIPT_DIR is on sys.path)
+        return log_paths.owner_log_dir()
+    return EA_DIR / "logs"
+
+
+def log_changes(results: list) -> list[str]:
+    """Record what may need a look, with no chat post: a protection-reducing
+    action (_LOUD_OPS) or a failed one, one line each in this run's output,
+    which the cron appends to calendar-reconciler.log. A routine create is
+    the system working and is left to the run report, and so is a one-off
+    meeting moved or cancelled (one_off): meetings move every week. A
+    failed action also writes its lines to a failed-attempt file
+    (FAILED_ATTEMPT_PREFIX), so the status light shows it. Returns the
+    lines."""
     results = [r for r in results or []
                if (r["op"] in _LOUD_OPS and not r.get("one_off"))
                or r["status"] not in ("ok", "reported")]
-    if not results:
-        return
-    try:
-        import slack_notifier  # noqa: PLC0415  (SCRIPT_DIR is on sys.path)
-    except ImportError:
-        from preprocessor import slack_notifier  # noqa: PLC0415
-    lines = [":warning: *Calendar protection changed*"]
+    lines = []
     for r in results:
         name = (r.get("info", {}).get("summary")
                 or r.get("summary") or r["key"])
         when = f" ({r['when'][:10]})" if r.get("when") else ""
-        verb = {
-            "create": "protected",
-            "retime": "moved with its source",
-            "relevel": "relabelled from its source",
-            "remove": "unprotected (source gone)",
-            "release": "released by you (kept as a [note])",
-            "cancel_instance": "occurrence released (source cancelled)",
-            "retime_instance": "occurrence moved with its source",
-            "move_instance": "occurrence re-protected at its rescheduled "
-                             "time",
-            "instance_gap": "occurrence unprotected; needs a look "
-                            "(source instance restored?)",
-        }[r["op"]]
         mark = ("" if r["status"] in ("ok", "reported")
                 else f" [FAILED: {r.get('error')}]")
-        lines.append(f"- *{name}*{when}: {verb}{mark}")
-    slack_notifier.post_to_slack(slack_notifier.calendar_channel_key(), "\n".join(lines))
+        lines.append(f"[calendar protection] {name}{when}: {_CHANGE_WORDS[r['op']]}{mark}")
+    for line in lines:
+        print(line, file=sys.stderr)
+    failed = [ln for ln, r in zip(lines, results) if r["status"] not in ("ok", "reported")]
+    if failed:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = _failed_attempt_dir() / f"{FAILED_ATTEMPT_PREFIX}{stamp}.txt"
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _atomic.write_text(path, "\n".join(failed) + "\n", mode=0o600)
+        except OSError as e:
+            print(f"WARNING: the failed-attempt file was not written: {e}", file=sys.stderr)
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1476,11 +1497,11 @@ def _live_run(apply: bool, horizon_days: int) -> dict:
     if apply and actions:
         results = apply_actions(actions, ea_service, ea)
         try:
-            notify(suppress_known_gaps(results))
+            log_changes(suppress_known_gaps(results))
         except Exception as e:
-            # A Slack hiccup must never make a completed apply look like
-            # a failed run; the report below is the record either way.
-            print(f"WARNING: notification failed: {e}", file=sys.stderr)
+            # A log hiccup must never make a completed apply look like a
+            # failed run; the report below is the record either way.
+            print(f"WARNING: the change lines were not written: {e}", file=sys.stderr)
         report["applied"] = True
         report["results"] = results
     return report

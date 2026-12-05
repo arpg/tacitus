@@ -552,7 +552,7 @@ def _exec_cards(ns: dict) -> dict:
     import dataclasses
     ns.setdefault("_chat", _chat)
     ns.setdefault("dataclasses", dataclasses)
-    exec(compile(_bot_block("def _draft_fallback(", "\ndef _bulk_card("),
+    exec(compile(_bot_block("def _draft_fallback(", "\ndef _card_summary("),
                  "ea-chat-bot.py[cards]", "exec"), ns)
     return ns
 
@@ -645,10 +645,6 @@ def test_the_card_and_the_registry_carry_the_fingerprint():
     handler = BOT_SRC[BOT_SRC.index('@app.action("approve_send")'):]
     handler = handler[:handler.index("\n@app.action(", 1)]
     assert "fingerprint=fingerprint" in handler and 'claimed.get("fingerprint")' in handler
-    bulk = BOT_SRC[BOT_SRC.index('@app.action("approve_bulk_send")'):]
-    bulk = bulk[:bulk.index("\n@app.", 1)]
-    # the Send-all card sends a draft only with the fingerprint it listed
-    assert 'listed.get(draft_id) != fingerprint' in bulk and "fingerprint=fingerprint" in bulk
     # the schedule click reads the registry row and checks it first
     sched = _fn_src("_execute_schedule_send")
     assert sched.index('get("fingerprint")') < sched.index('"request-confirm"')
@@ -667,7 +663,6 @@ def test_the_registry_stores_and_updates_the_fingerprint():
         ns = {"json": json, "os": os, "time": time, "_atomic": _atomic,
               "threading": threading, "EA_DIR": tmp, "MAX_CONFIRM_AGE_HOURS": 48,
               "_private_state": lambda name: tmp / "state" / name,
-              "_queue_bulk_candidate": lambda *a, **k: None,
               "log": types.SimpleNamespace(info=lambda *a, **k: None,
                                            debug=lambda *a, **k: None,
                                            warning=lambda *a, **k: None)}

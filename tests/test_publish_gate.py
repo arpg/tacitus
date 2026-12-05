@@ -173,7 +173,7 @@ def test_the_card_names_the_files_and_the_scan():
     text = G._ct.strip_inert("\n".join(r["lines"]))
     assert G._ct.strip_inert(r["title"]) == ":lock: *Publish to Workshop*"
     assert "GitHub reports o/workshop public, so anyone on the internet reads it" in text
-    assert "github.json, which the EA can edit" in text
+    assert "github.json, which Tacitus can edit" in text
     assert "Commit `aaaaaaa` on top of `bbbbbbb`: Agenda" in text
     assert "index.html (modified)" in text
     assert G._ct.inert("Agenda", 200) in "\n".join(r["lines"])

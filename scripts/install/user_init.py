@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EA System – User Initialization Script
+Tacitus: user initialization
 
 Interactive setup for new users. Captures preferences, authenticates
 with email/calendar services, and optionally analyzes writing style
@@ -42,6 +42,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_steps  # noqa: E402
+import product_name  # noqa: E402
 import setup_questions as Q  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -531,10 +533,11 @@ def recorded_graph_method() -> str:
 
 
 def print_why(text: str, indent: str = "  ") -> None:
-    """A step's or a question's why (setup_questions.WHY), wrapped."""
+    """A step's or a question's why (setup_questions.WHY), wrapped, with
+    the assistant's name in it."""
     import textwrap
     if text:
-        print(textwrap.fill(text, width=72, initial_indent=f"{indent}Why: ",
+        print(textwrap.fill(Q.named(text), width=72, initial_indent=f"{indent}Why: ",
                             subsequent_indent=indent + "     "))
 
 
@@ -544,7 +547,7 @@ def print_intro(pid: str, ctx: dict) -> None:
     for line in ph.get("intro") or []:
         if "{private_dir}" in line:
             line = line.replace("{private_dir}", str(ctx.get("private_dir") or private_dir()))
-        print(line)
+        print(Q.named(line))
     if ph.get("why"):
         print_why(ph["why"])
         print()
@@ -564,7 +567,7 @@ def ask_phase(pid: str, ctx: dict) -> dict:
     its notes, default and check."""
     def answer(q, default, values):
         for line in q.get("note") or []:
-            print(line)
+            print(Q.named(line))
         if q.get("notice"):
             print_notice()
         if ANSWERS is None:
@@ -595,7 +598,8 @@ def ask_phase(pid: str, ctx: dict) -> dict:
     if spec and ANSWERS is None:
         # An answers file gives one entry: the loop's questions share their keys.
         def again(values):
-            return prompt_yn(spec["label"], default=Q.default_of(spec, values, ctx), key=spec["key"])
+            return prompt_yn(Q.label_of(spec, values), default=Q.default_of(spec, values, ctx),
+                             key=spec["key"])
     return Q.walk(pid, ctx, answer, "terminal", again)
 
 
@@ -962,8 +966,7 @@ def google_sign_in() -> None:
         print("  You can set this up later.")
 
 
-WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
-                  f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
+WEB_SERVE_LINE = owner_steps.WEB_SERVE_LINE
 
 
 def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
@@ -1081,7 +1084,7 @@ def write_drive(values: dict, ctx: dict, sign_in: bool = False) -> dict:
     merged["drive_accounts"] = accounts
     save_config(Q.PROFILE_FILE, merged)
     if not accounts:
-        print("  No Drive accounts: the EA asks you to paste a Google Doc's text instead.")
+        print(f"  No Drive accounts: {Q.assistant_name()} asks you to paste a Google Doc's text instead.")
     elif sign_in and values.get("google-drive-now"):
         drive_sign_in(accounts)
     else:
@@ -1144,7 +1147,7 @@ def write_vip(values: dict, ctx: dict | None = None) -> list[str]:
     existing = read_vips()
     addresses = values["vip-addresses"]
     if not (addresses or existing):
-        print("  No VIPs configured. The EA will learn them over time.")
+        print(f"  No VIPs configured. {Q.assistant_name()} learns them over time.")
         return []
     all_vips = sorted(set(existing + addresses))
     lines = [
@@ -1665,7 +1668,7 @@ def main():
     global ANSWERS
 
     parser = argparse.ArgumentParser(
-        description="EA System User Initialization",
+        description=f"{product_name.product_name()} user initialization",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -1701,7 +1704,7 @@ def main():
     )
     parser.add_argument(
         "--chat", choices=["web", "slack"], default=None,
-        help="Chat platform the EA talks to you on: web (the chat the bot serves "
+        help=f"Chat platform {Q.assistant_name()} talks to you on: web (the chat the bot serves "
              "itself, recommended) or slack (default: the chat block in "
              "ea-config.json, else the chat phase asks)",
     )
@@ -1737,11 +1740,11 @@ def main():
     # Safety check
     profile_path = CONFIG_DIR / "user-profile.json"
     if profile_path.exists() and not args.update and not args.force and not args.style_only and not args.phase:
-        print(f"ERROR: An EA system is already configured at {EA_DIR}/")
+        print(f"ERROR: A configuration already exists at {EA_DIR}/")
         print()
         print("  To update the existing configuration:  python3 scripts/install/user_init.py --update")
         print("  To overwrite without prompting:        python3 scripts/install/user_init.py --force")
-        print("  To set up a new EA for a different user:")
+        print("  To set up another install for a different user:")
         print(f"    EA_DIR=/path/to/new/.ea python3 scripts/install/user_init.py")
         sys.exit(1)
 
@@ -1786,12 +1789,12 @@ def main():
     # Full setup
     print()
     print("=" * 60)
-    print("  EA System – User Initialization")
+    print(f"  {product_name.product_name()}: user initialization")
     print("=" * 60)
     print()
     print(f"  EA directory: {EA_DIR}")
     print()
-    print("  This wizard will walk you through configuring the EA system.")
+    print("  This wizard walks you through the configuration.")
     print("  Each section explains what it controls and why it matters.")
     print("  Press Enter to accept defaults shown in [brackets].")
     print()

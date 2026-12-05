@@ -403,6 +403,10 @@ OWNER_REACTIONS = {"+1": "\U0001f44d", "white_check_mark": "✅", "heart": "❤�
                    "eyes": "\U0001f440", "joy": "\U0001f602"}
 # Seconds after posting in which the owner may edit or remove a message.
 EDIT_WINDOW_S = 15 * 60
+# A bot message whose exact text the bot posted in the same thread this
+# long ago or less, with no message of the owner's since, is not posted
+# again (WebFrontend.post). Cards and files are not messages here.
+REPEAT_WINDOW_S = 15 * 60
 NONCE_TTL_S = 15 * 60
 # A window (a modal) a card button opens (WEB_TRIGGER): the app waits up to
 # MODAL_WAIT_S for the view and may save it within MODAL_TTL_S; a typed value
@@ -2950,6 +2954,19 @@ class WebStore:
                                    (endpoint, float(now)))
         return ""
 
+    def bot_repeat(self, channel: str, thread_key: str, text: str,
+                   since: float) -> dict | None:
+        """The bot's newest message in the thread whose text is exactly
+        `text`, posted at or after `since` and after the owner's newest
+        message there and not removed; None when there is none."""
+        row = self._one(
+            "SELECT * FROM messages WHERE channel=? AND thread_key=? AND author=? "
+            "AND kind='message' AND text=? AND posted_at>=? AND deleted_at IS NULL "
+            "AND seq > COALESCE((SELECT MAX(seq) FROM messages WHERE channel=? "
+            "AND thread_key=? AND author=?), 0) ORDER BY seq DESC LIMIT 1",
+            (channel, thread_key, BOT, text, float(since), channel, thread_key, OWNER))
+        return self._msg_json(row) if row else None
+
     def owner_turn(self, channel: str, thread_key: str,
                    before_seq: int) -> tuple[int | None, list[dict]]:
         """(the seq of the owner's newest message in the thread before
@@ -3130,6 +3147,8 @@ class WebFrontend(ChatFrontend):
         self._push: web_push.Pusher | None = None
         self._life_lock = threading.Lock()
         self._dispatch_lock = threading.Lock()
+        # The repeat check and the insert of a bot post, as one step (post).
+        self._post_lock = threading.Lock()
         # trigger -> {"at", "view", "ready"}: the windows card buttons opened
         self._modals: dict[str, dict] = {}
         self._modals_lock = threading.Lock()
@@ -4517,12 +4536,28 @@ class WebFrontend(ChatFrontend):
              unfurl: bool = True, origin: str = "") -> MessageRef:
         """Post as the bot. `origin`, a notifier's channel key (chat_notify),
         is recorded for the thread the post opens before the push policy
-        reads it (store.note_origin)."""
+        reads it (store.note_origin).
+
+        A text the bot already posted in the same thread within
+        REPEAT_WINDOW_S, with no message of the owner's since, is dropped
+        and logged; the earlier message's ref is returned, so a caller that
+        reacts to it or edits it acts on the copy the owner sees. Every
+        post to a thread passes here; cards (post_card) and files (upload)
+        do not."""
         channel = self._canon(channel)
         self._channel_or_raise(channel)
-        row = self.store.add_message(channel, mid=None,
-                                     thread_key=self._thread_for(channel, thread_ts),
-                                     author=BOT, kind="message", text=self._out(text))
+        out = self._out(text)
+        thread_key = self._thread_for(channel, thread_ts)
+        with self._post_lock:
+            earlier = (self.store.bot_repeat(channel, thread_key, out,
+                                             time.time() - REPEAT_WINDOW_S)
+                       if thread_key else None)
+            if earlier is not None:
+                log.info("web chat: a repeat of %s in %s/%s was not posted (%d characters)",
+                         earlier["id"], channel, thread_key, len(out))
+                return self._ref(earlier)
+            row = self.store.add_message(channel, mid=None, thread_key=thread_key,
+                                         author=BOT, kind="message", text=out)
         if origin:
             self.store.note_origin(channel, row["thread_key"], origin)
         self._push_message(row)

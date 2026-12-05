@@ -939,7 +939,7 @@ one-click confirm (closure.py):
 
 :grey_question: *Looks done?* (1) Done or Not done on each one's card in your DM: NSF annual report (submitted Friday in Research.gov).
 
-:envelope: *Drafts ready* (2): Send, Edit or No reply needed on each card in your DM; one Send-all card when several are ready
+:envelope: *Drafts ready* (2): Send, Edit or No reply needed on each card in your DM
 - *Slides for Thursday's review* (Pat Rivera): Yes, the final slides go out tonight.
 - *Reviews for the robotics workshop* (Ana Diaz): Yes, both reviews will be in by October 23.
 
@@ -1747,6 +1747,18 @@ changes answer those:
   lane prompt. `compose()` builds it in the bot; `from_lane_prompt()`
   rebuilds it from a recorded lane prompt for the replay
   (`arm_backtest.py run --prompt short`).
+- *The digest on a hosted turn* (ea-config.json `"scheduling_digest":
+  {"enabled": true}`, off by default). A scheduling turn on Claude or
+  Codex, in the scheduling channel or in a thread, carries the compact
+  prompt less its on-prem-only lines (`remote_sched_prompt.hosted_rules`:
+  about 6 KB) and one line naming `skills/scheduling-rules.md` for the
+  model to Read when a rule question comes up, in place of that whole
+  file (about 39 KB). The compact prompt is written by hand; its stamp
+  line names the rules text it was last checked against, and a turn
+  takes it only while the rules file has that hash
+  (`remote_sched_prompt.py check`; `stamp` after the check). Otherwise
+  the turn carries the full file and the bot logs why once. The arm's
+  own prompt is the same text with every line kept.
 - *Id handles* (`preprocessor/id_handles.py`). Within a run (EA_RUN_ID)
   every id a read verb prints gets a short handle beside it (`"ref":
   "m3"`, `"conversation_ref": "c2"`, an event's `"ref": "e4"`), kept

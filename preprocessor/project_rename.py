@@ -55,8 +55,9 @@ import unicodedata
 from pathlib import Path
 
 try:
-    from . import ea_channels, owner_rooms, owner_trust
+    from . import brand, ea_channels, owner_rooms, owner_trust
 except ImportError:  # run from preprocessor/
+    import brand
     import ea_channels
     import owner_rooms
     import owner_trust
@@ -329,7 +330,7 @@ def rename(project: str, name: str = "", *, frontend, room_name: str = "", chann
                            room_name=target)
         if cid and (todo_room or todo_store):
             try:
-                frontend.set_description(cid, f"EA project channel: {name}"[:250])
+                frontend.set_description(cid, f"{brand.assistant()} project channel: {name}"[:250])
             except Exception:
                 pass
         _drop_intent(project)

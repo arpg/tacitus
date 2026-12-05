@@ -29,7 +29,7 @@
           "type": "mrkdwn"
         },
         {
-          "text": "*Hold:* tentative, tagged EA Hold; the EA may clear it later without asking",
+          "text": "*Hold:* tentative, tagged EA Hold; Tacitus may clear it later without asking",
           "type": "mrkdwn"
         }
       ],
@@ -100,7 +100,7 @@
                 "type": "mrkdwn"
               },
               {
-                "text": "*Hold:* tentative, tagged EA Hold; the EA may clear it later without asking",
+                "text": "*Hold:* tentative, tagged EA Hold; Tacitus may clear it later without asking",
                 "type": "mrkdwn"
               }
             ],
@@ -208,7 +208,7 @@
             "type": "mrkdwn"
           },
           {
-            "text": "*Hold:* tentative, tagged EA Hold; the EA may clear it later without asking",
+            "text": "*Hold:* tentative, tagged EA Hold; Tacitus may clear it later without asking",
             "type": "mrkdwn"
           }
         ],
