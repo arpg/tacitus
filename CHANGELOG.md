@@ -13,13 +13,6 @@ repository that preceded it.
   signature before the mail leaves. A process on your computer can no
   longer send by writing a confirmation. See docs/SECURITY.md, "The
   owner's passkey".
-- **Home says how closing went last week.** The first time you open Home
-  in a new week, "Since you last checked in" starts with one line, such
-  as "Last week 31 of 40 finished items closed without you having to tell
-  Tacitus, 9 of them with a yes on a card, and 2 came back." It is
-  counted in code from what Tacitus already records; no model reads
-  anything for it. `closure_scorecard.py weeks` prints the weeks behind
-  it, and every new to-do now records how it will close.
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
@@ -31,17 +24,6 @@ repository that preceded it.
   tip waited while an onboarding question stayed open, and an open
   question comes back each morning; now only the morning a question is
   new holds the tip back.
-- **The installer says what it is and what is yours to do.** `./install.sh`
-  opens with the TACITVS inscription and the name of what it sets up. It
-  says in plain words what the computer already has and what is missing,
-  with the command for each; before each step, what it does and that it
-  needs no password; and at the end, what happens next. After the check it
-  counts the steps that are yours in your mode and how many ask for your
-  password, from the one list the setup page, docs/INSTALL.md and setup now
-  read (`scripts/install/owner_steps.py`). On Linux, setup and the setup
-  page now give you the remaining root steps (`deploy/apply-host.sh`), as
-  docs/INSTALL.md already did. The health check and the setup headings
-  name the product.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each
