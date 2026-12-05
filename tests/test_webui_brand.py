@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import app, browser, drawer_drawn, settled, stub_factory, wait_for  # noqa: E402,F401
 import webui_stub_server as W  # noqa: E402
 
 MARLOW = {"product": "Marlow", "assistant": "Marlow", "engine": "Tacitus",
@@ -41,7 +41,10 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     expect(page).to_have_title(re.compile(r"(^|\) )Marlow$"))
     expect(page.locator("#welcome")).to_have_attribute("aria-label", "Welcome to Marlow")
     expect(page.locator("#welcome .w-hello")).to_have_text("Welcome to Marlow")
-    page.keyboard.press("Escape")
+    # The welcome covers the app until it is closed: its own button closes it
+    # once the page listens, where a key pressed too early is lost.
+    page.click("#welcome-skip")
+    expect(page.locator("#welcome")).to_be_hidden()
     page.wait_for_selector(".thread-item")
     expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
     expect(page.locator("a.brand span")).to_have_text("Marlow")
@@ -53,7 +56,8 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     named = "fetch(document.querySelector('link[rel=manifest]').href).then((r) => r.json())"
     wait_for(lambda: [page.evaluate(named)[k] for k in ("name", "short_name")], equals=["Marlow", "Marlow"])
     # The assistant's messages and the composer of a new conversation.
-    page.click(".thread-item")
+    drawer_drawn(page)
+    page.locator(".thread-item").first.click()
     page.wait_for_selector("#messages .msg")
     expect(page.locator("#messages .msg:not(.own) .who").first).to_have_text("Marlow")
     page.goto(page.url.split("#")[0] + f"#/{W.MAIN}/+")
