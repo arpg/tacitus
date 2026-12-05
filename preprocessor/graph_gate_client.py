@@ -143,3 +143,34 @@ def info(*, fresh: bool = False) -> dict:
         got = {}
     _info["at"], _info["value"] = now, got if isinstance(got, dict) else {}
     return _info["value"]
+
+
+def _said(answer: dict, method: str = "POST") -> dict:
+    """The gate's answer to a passkey step, or GateRefused with its words."""
+    if answer.get("ok"):
+        return answer
+    why = str(answer.get("why") or "the Graph gate failed")
+    raise GateRefused(why, response=_response(method, "https://graph.microsoft.com/v1.0/", int(answer.get("status") or 502),
+                                              {"X-EA-Gate": "refused"}, why.encode("utf-8")))
+
+
+def needs_proof() -> bool:
+    """True when the gate is installed here and has a passkey: a send then
+    needs the owner's device to sign for it (graph_gate_passkey.py)."""
+    return on() and int(info().get("passkeys") or 0) > 0
+
+
+def challenge(items: list, send_after: Optional[float] = None) -> dict:
+    """A challenge for the owner's device, for these drafts: `items` is
+    [{"id": draft id, "fingerprint": the reviewed content's}]. The answer
+    has "challenge", "timeout_s" and the installed "keys"."""
+    message = {"op": "challenge", "items": items}
+    if send_after:
+        message["send_after"] = send_after
+    return _said(_ask(message, 30))
+
+
+def approve(challenge_text: str, assertion: dict) -> dict:
+    """Hand the device's signature to the gate. On a yes the gate holds a
+    ticket for each draft of the challenge; the send that follows uses it."""
+    return _said(_ask({"op": "approve", "challenge": challenge_text, "assertion": assertion}, 30))

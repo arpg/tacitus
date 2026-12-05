@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A passkey for Send (with the Graph gate).** Settings, "Passkey for
+  Send" makes a passkey on your phone or computer; one command with sudo
+  turns it on. After that, each send asks the device to confirm it is you
+  (a face, a finger, the device's code), and the gate checks the device's
+  signature before the mail leaves. A process on your computer can no
+  longer send by writing a confirmation. See docs/SECURITY.md, "The
+  owner's passkey".
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's

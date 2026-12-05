@@ -959,8 +959,51 @@ It is optional and Linux-only: `sudo bash deploy/enable-graph-gate.sh`.
   its own token check passed. The gate cannot see the owner's tap: a
   process of the owner that is set on it can write a confirmation. The
   gate checks that it names this message, and for a send the fingerprint
-  of the reviewed content, and writes it down. What the gate adds is that
-  such a send is no accident, is on the record, and is limited in number.
+  of the reviewed content, and writes it down. With no passkey installed,
+  what the gate adds is that such a send is no accident, is on the record,
+  and is limited in number.
+- **The owner's passkey.** With a passkey installed, the caller's word no
+  longer sends: the owner's device must sign for each send
+  (`graph_gate_passkey.py`).
+  - *Making one.* Settings, "Passkey for Send" in the web app makes a
+    passkey on the device (WebAuthn, ES256, user verification required)
+    and posts its public half, which the bot keeps as a request in the
+    owner-private directory. `sudo bash deploy/enable-graph-gate.sh
+    --passkey` shows the request's code and address, asks the owner to
+    compare the code with the one the app shows, and writes the public
+    half to `/etc/ea-gate/passkeys.json` (root's, read by the gate). No
+    process of the owner's user can write that file, and none has the
+    private half, which never leaves the device.
+  - *A send.* A tap on Send, Schedule or Send all in the web app is first
+    answered 428 with a challenge the gate made for exactly the drafts of
+    that card and the content fingerprints the card showed. The device
+    signs it (a face, a finger, the device's code), the app sends the tap
+    again with the signature, and the gate checks it: an installed key,
+    this challenge, the address the key was made on, a person present and
+    verified, a valid signature. On a yes the gate keeps a ticket for each
+    draft and fingerprint; the send that follows spends it. A challenge
+    lives five minutes and is used once; a ticket lives fifteen minutes
+    and sends once. A draft changed after the tap has another fingerprint
+    and no ticket.
+  - *A scheduled send.* The tap on Schedule signs for the draft, its
+    content and its send time. The gate keeps that ticket in its own
+    home, across restarts, valid from the send time for seven days.
+  - *Send all.* One tap, one signature, one ticket for each draft the card
+    listed with unchanged content.
+  - *Slack.* A Slack button cannot ask a device to sign. On an install
+    with a passkey, a send from Slack is refused by the gate with a line
+    that says to use the web app. An install that sends from Slack
+    installs no passkey and keeps the confirmation above.
+  - *A lost device.* `sudo bash deploy/enable-graph-gate.sh
+    --passkey-remove CODE` (or `all`) takes a key out; with none left,
+    the gate is back to the confirmation above. Only root can do this.
+  - *What it covers.* Sends from Outlook. An event with guests, a delete
+    of mail and a Gmail send keep the confirmation above.
+  - *What it does not prove.* The device signs a challenge, and the page
+    that shows the draft comes from the bot, a process of the owner's
+    user. A process of that user set on it could show one draft and ask
+    the device to sign for another. It cannot send with no tap at all:
+    each send costs one check of the owner by the device.
 - **The record.** `/var/log/ea-gate/gate.log` has one line for every write
   before it leaves: the caller's uid and pid, the request, the verdict, and
   for a send the people and the subject (the gate reads the draft itself).
@@ -1809,6 +1852,8 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/mail_mediator.py` | owner-side service: holds tokens, re-validates, executes SAFE verbs |
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
 | `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
+| `preprocessor/graph_gate_passkey.py` | The check of the owner's passkey signature for a send (WebAuthn, ES256), pure |
+| `preprocessor/gate_passkey_page.py` | Settings, Passkey for Send: keeps a new passkey as a request for the root step; the drafts a tap on Send stands for |
 | `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
