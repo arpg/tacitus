@@ -188,7 +188,9 @@ def _namespace(template: ast.JoinedStr) -> dict:
     and the composite blocks built from named markers as the bot builds
     them."""
     ns = {"_PS": _Strings(), "EA_DIR": "/srv/ea", "EA_BOT_SCRIPT_DIR": "/srv/ea-system",
-          "thread_ts": "1700000000.000100", "EA_CHANNEL_LABEL": "#ea", "stopped_block": ""}
+          "thread_ts": "1700000000.000100", "EA_CHANNEL_LABEL": "#ea", "stopped_block": "",
+          # a constant of the bot's own words: wrapper text, not a content part
+          "OWNER_TEXT_RULE": "Name a draft by its recipient and subject."}
     for node in ast.walk(template):
         if isinstance(node, ast.Name) and node.id not in ns:
             ns[node.id] = f"«{node.id}»"
