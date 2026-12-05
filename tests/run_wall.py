@@ -136,11 +136,15 @@ _PRINT = threading.Lock()
 def _test_env() -> dict:
     """The environment for a test file: this one without git's repository
     variables (a hook exports GIT_DIR, GIT_INDEX_FILE and similar, and a
-    fixture's git would otherwise act on the real repository), in the zone
+    fixture's git would otherwise act on the real repository), without the
+    machine's Graph gate, in the zone
     the suite states its clocks in (conftest.SUITE_TZ) whatever TZ the
     shell names, or the one WALL_TZ names on purpose."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["TZ"] = env.get("WALL_TZ") or SUITE_ZONE
+    # No test file asks the machine's own Graph gate (conftest.py says why);
+    # set here too for a file that runs without pytest.
+    env["EA_GRAPH_GATE_MARKER"] = "/nonexistent/ea-test-no-graph-gate"
     return env
 
 

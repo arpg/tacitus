@@ -359,3 +359,10 @@ def test_the_tree_the_installer_copies_holds_every_import(tmp_path):
                          capture_output=True, text=True, cwd="/", env=env, timeout=60)
     assert got.returncode == 0, got.stderr[-800:]
     assert got.stdout.strip().startswith(str(tree))
+
+
+def test_no_test_sees_the_machines_gate():
+    """conftest.py points the marker at a path that does not exist, so a
+    test on a machine with the gate installed never asks the live gate."""
+    assert os.environ["EA_GRAPH_GATE_MARKER"] != client.MARKER
+    assert not os.path.exists(os.environ["EA_GRAPH_GATE_MARKER"]) and not client.on()

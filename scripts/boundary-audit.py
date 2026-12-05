@@ -40,8 +40,9 @@ claims that metadata can show, so drift shows the day it happens:
              the EA's deck scopes, and it lingers only for the deck builder
   graph gate on an install with the Graph gate (deploy/enable-graph-gate.sh):
              the Microsoft sign-in is out of the owner's reach, the gate's
-             tree is root's alone and holds the committed list, and the gate
-             enforces and answers
+             tree is root's alone and holds the committed list, the gate
+             enforces and answers, and its log holds no refused request
+             from the last day
   netpolicy  the resident's network policy (deploy/enable-resident-netpolicy.sh)
              is loaded at boot and matches this host, and probes made as the
              resident show that this host and local networks refuse it while
@@ -619,6 +620,7 @@ GATE_MARKER = Path("/etc/ea-gate/enabled")
 GATE_TREE = Path("/opt/ea-gate")
 GATE_HOME = Path("/var/lib/ea-keys")
 GATE_ENV = Path("/etc/ea-gate/gate.env")
+GATE_LOG = Path("/var/log/ea-gate/gate.log")
 # The gate's own code: a change to one of these in the repo reaches the gate
 # only by the installer's --update, run with sudo.
 GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py")
@@ -627,7 +629,8 @@ MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
 
 def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TREE,
-                     home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None) -> list[dict]:
+                     home: Path = GATE_HOME, env_file: Path = GATE_ENV, info=None,
+                     log: Path | None = None, now: float | None = None) -> list[dict]:
     """The Graph gate (docs/SECURITY.md, The Graph gate), on an install that
     has it: the Microsoft sign-in is out of the owner's reach, the gate's
     tree is root's alone and holds the committed list, the gate enforces,
@@ -685,12 +688,44 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
                        "systemctl status ea-graph-gate; " + GATE_FIX))
     elif not info.get("signed_in"):
         out.append(res("FAIL", name, "the gate has no Microsoft sign-in", GATE_FIX + " --sign-in"))
-    elif mode != "enforce" or info.get("mode") != "enforce":
+    elif info.get("mode") != "enforce" or (text and mode != "enforce"):
         out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
                        "marks the log line", GATE_FIX + " --enforce"))
     else:
         out.append(res("PASS", name, "enforce mode, signed in"))
+    out.append(_gate_refusals(log if log is not None else GATE_LOG, now if now is not None else time.time()))
     return out
+
+
+def _gate_refusals(log: Path, now: float) -> dict:
+    """The gate's log for the last day: a request it refused, or one it
+    sent on in observe mode that its list would refuse, is a call Tacitus
+    made and the list does not have, or a call nothing of Tacitus makes.
+    Both need the owner's eye. The line names the kind of request only."""
+    name = "graph gate: nothing refused in the last day"
+    raw = _read_owner_tree(log)
+    if raw is None:
+        return res("WARN", name, f"{log} cannot be read", GATE_FIX + " --status")
+    kinds: dict[str, int] = {}
+    writes = 0
+    for line in raw.decode(errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or "verdict" not in d or now - float(d.get("at") or 0) > 86400:
+            continue
+        writes += 1
+        if d["verdict"] in ("refused", "observed"):
+            kind = f"{d['verdict']}: {d.get('method', '?')}, {d.get('why', '?')}"
+            kinds[kind] = kinds.get(kind, 0) + 1
+    if not kinds:
+        return res("PASS", name, f"{writes} write(s) logged, none refused")
+    top = sorted(kinds.items(), key=lambda kv: -kv[1])[:4]
+    return res("WARN", name, f"{sum(kinds.values())} of {writes} write(s): "
+               + "; ".join(f"{n} x {k}" for k, n in top),
+               f"read {log}. A call Tacitus needs: add it to preprocessor/graph_gate_policy.py, then "
+               + GATE_FIX + " --update. A call nothing of yours made: find the process by its pid in the line")
 
 
 
