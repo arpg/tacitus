@@ -98,10 +98,11 @@ def test_the_bot_carries_and_shows_optional_attendees():
 
     import dataclasses
 
+    import brand
     import chat
     src = (ROOT / "ea-chat-bot.py").read_text()
     start = src.index("# ── Confirmation cards")
-    ns.update(json=json, _chat=chat, dataclasses=dataclasses, FRONTEND=types.SimpleNamespace())
+    ns.update(json=json, _chat=chat, _brand=brand, dataclasses=dataclasses, FRONTEND=types.SimpleNamespace())
     exec(src[start:src.index("# ── End confirmation cards", start)], ns)
     value = json.dumps({"payload_ref": "k"})
     card = ns["_event_card"]("C", "T", "Sync", "s", "e", "morgan.vasquez41@example.edu", "", "",

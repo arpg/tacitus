@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT))
 
+import brand as _brand  # noqa: E402
 import card_text as CT  # noqa: E402
 import mail_links as ML  # noqa: E402
 from chat import slack_frontend as S  # noqa: E402
@@ -156,7 +157,7 @@ def test_verified_quote_start_needs_text_that_ends_an_earlier_message():
 def _cards_ns(fits=True):
     from preprocessor import chat as _chat
     import dataclasses
-    ns = {"json": json, "_chat": _chat, "dataclasses": dataclasses,
+    ns = {"json": json, "_chat": _chat, "dataclasses": dataclasses, "_brand": _brand,
           "FRONTEND": types.SimpleNamespace(card_fits=lambda card: fits)}
     exec(compile(_block("# ── Confirmation cards", "# ── End confirmation cards"),
                  "bot[cards]", "exec"), ns)
@@ -301,7 +302,7 @@ def test_a_plugin_card_with_a_cut_value_offers_no_approval():
     spec = norm["capabilities"]["cards"][0]
     LP = namedtuple("LP", ["name"])
     cards = []
-    ns = {"_chat": _chat, "log": QUIET,
+    ns = {"_chat": _chat, "_brand": _brand, "log": QUIET,
           "_plugin_card_entry": lambda action_type: (LP("example-notes"), spec),
           "FRONTEND": types.SimpleNamespace(post=lambda **k: None),
           "_deliver_confirmation": lambda ch, th, card, noun, kind: cards.append(card)}
