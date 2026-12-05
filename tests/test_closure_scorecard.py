@@ -287,10 +287,13 @@ def test_the_cli_prints_the_table_and_the_json(tmp_path, monkeypatch, capsys):
     assert sc.main(["weeks", "--weeks", "3", "--db", str(path), "--log", str(log)]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0].split()[:3] == ["week", "done", "evid"]
-    assert "caught / finished" in out
+    assert "caught / finished" in out and out.rstrip().splitlines()[-1].startswith("Open now: 1.")
     assert sc.main(["weeks", "--weeks", "3", "--json", "--db", str(path), "--log", str(log)]) == 0
-    rows = json.loads(capsys.readouterr().out)
+    got = json.loads(capsys.readouterr().out)
+    rows = got["weeks"]
     assert len(rows) == 3 and sum(r["finished"] for r in rows) == 1
+    # the made-up row is still open in the table (only its event closes it)
+    assert got["open_now"] == {"open": 1, "declared": {}, "derived": {"manual": 1}, "unstored": 1}
     assert sc.main(["line", "--json", "--db", str(path), "--log", str(log)]) == 0
     assert set(json.loads(capsys.readouterr().out)) == {"week", "line", "finished", "caught", "came_back"}
 
@@ -301,6 +304,19 @@ def test_read_missed_skips_what_it_cannot_read(tmp_path):
                               json.dumps(["x"])]) + "\n")
     assert sc.read_missed(log) == [(MON, "a")]
     assert sc.read_missed(tmp_path / "none.log") == []
+
+
+def test_open_now_counts_the_open_rows_by_how_they_close():
+    b = Book().row("response-aaaaaaaaaaaa").row("t1").row("t2", meta={"closes_on_derived": "manual"})
+    b.row("s1", meta={"closes_on": "submission"}).row("p1", source="plugin:demo")
+    b.conn.execute("UPDATE ledger SET status = 'completed' WHERE id = 't2'")
+    b.conn.execute("UPDATE ledger SET type = 'waiting' WHERE id = 't1'")
+    b.conn.commit()
+    got = sc.open_now(b.conn)
+    assert got == {"open": 3, "declared": {"submission": 1}, "derived": {"reply": 1, "manual": 1},
+                   "unstored": 2}
+    assert sc.open_line(got) == ("Open now: 3. How they close, declared: submission 1; derived from "
+                                 "their kind: manual 1, reply 1 (2 not yet stored).")
 
 
 @pytest.mark.parametrize("signal,tier,logged,path", [

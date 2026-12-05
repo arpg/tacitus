@@ -77,6 +77,11 @@ Blind spots:
   - The history starts when `ledger_events` was created; a week before it
     has no events.
 
+Under the table, `open_now` counts the open rows by how they close
+(ledger.how_it_closes): the word their writer declared, or the one their
+kind gives. A `manual` row closes only on the owner's word or a draft,
+event or send that names it.
+
 Usage:
     python3 preprocessor/closure_scorecard.py weeks [--weeks 6] [--json]
     python3 preprocessor/closure_scorecard.py line [--json]
@@ -353,6 +358,41 @@ def scorecard(conn: sqlite3.Connection, missed: list[tuple[str, str]], *, zone: 
     return rows
 
 
+def open_now(conn: sqlite3.Connection) -> dict:
+    """The open core rows by how they close (ledger.how_it_closes): {"open",
+    "declared": {word: n}, "derived": {word: n}, "unstored": n}. `manual`
+    rows close only on the owner's word or a draft, event or send that names
+    them: the backlog recall cannot see. `unstored` counts the rows that
+    carry no word at all (written before lodge derived one; `ledger.py
+    backfill` gives them theirs)."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    out = {"open": 0, "declared": {}, "derived": {}, "unstored": 0}
+    sql = (f"SELECT id, type, source, metadata FROM ledger WHERE status IN "
+           f"({', '.join('?' * len(_ledger.OPEN_STATUSES))}) AND {_ledger.CORE_ROW_SQL} "
+           f"AND NOT {_ledger.MADE_ITEM_SQL}")
+    for r in cur.execute(sql, _ledger.OPEN_STATUSES):
+        try:
+            meta = json.loads(r["metadata"] or "{}")
+        except ValueError:
+            meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+        word, how = _ledger.how_it_closes({**meta, "id": r["id"], "type": r["type"], "source": r["source"]})
+        out["open"] += 1
+        out[how][word] = out[how].get(word, 0) + 1
+        if how == "derived" and not meta.get(_ledger.DERIVED_CLOSES_ON):
+            out["unstored"] += 1
+    return out
+
+
+def open_line(o: dict) -> str:
+    """open_now as one line under the table."""
+    def words(d: dict) -> str:
+        return ", ".join(f"{k} {v}" for k, v in sorted(d.items(), key=lambda kv: (-kv[1], kv[0]))) or "none"
+    return (f"Open now: {o['open']}. How they close, declared: {words(o['declared'])}; "
+            f"derived from their kind: {words(o['derived'])} ({o['unstored']} not yet stored).")
+
+
 # ── the weekly line ──────────────────────────────────────────────────
 
 def _items(n: int) -> str:
@@ -480,9 +520,13 @@ def main(argv=None) -> int:
             print(json.dumps(got, indent=2) if args.json else (got["line"] or "Nothing finished last week."))
             return 0
         rows = scorecard(conn, missed, zone=zone, today=today, weeks=max(1, args.weeks))
+        now = open_now(conn)
     finally:
         conn.close()
-    print(json.dumps(rows, indent=2) if args.json else table(rows))
+    if args.json:
+        print(json.dumps({"weeks": rows, "open_now": now}, indent=2))
+    else:
+        print(table(rows) + "\n\n" + open_line(now))
     return 0
 
 

@@ -22,6 +22,7 @@ Usage:
     python3 ledger.py dump [--status open]
     python3 ledger.py types
     python3 ledger.py normalize [--apply]
+    python3 ledger.py backfill [--apply] [--all]   (closes_on_derived for rows written before it)
 
 Closing follows closure.py: the user's word, a standing rule, a duplicate
 or decisive evidence closes; any other close is recorded as a proposal the
@@ -747,10 +748,62 @@ ON_USER_TYPES = types_with("on_user")
 # type close on a reply; everything else needs the user or a link.
 CLOSES_ON = ("reply", "submission", "event", "manual", "lapse")
 
+# How a row closes when its writer declared nothing, by its kind: the rule
+# the closure policy applies to such a row (closes_on_reply's fallback),
+# written down. lodge stores it under DERIVED_CLOSES_ON, beside the
+# declared `closes_on` and never in it, so every new row says how it
+# closes and the add event records that the word was derived. No closing
+# decision reads it: closes_on() returns the declared word alone, and the
+# policy reads the row's kind as it always did. how_it_closes() reads the
+# declared word, else this one.
+#   a plugin's row                                  manual  the plugin ends its own rows
+#   a waiting row                                   manual  his own send never finishes it
+#   a detector row (response-, priority-,           reply   the row for mail that asks a reply
+#     sched-, thread-)
+#   by type, below                                  the rest
+# "manual" is: his word, or a draft, event or send that names the row;
+# other evidence proposes. A dated row intake made from mail still lapses
+# when its thread asks nothing (lapses() reads the thread, not this word),
+# and a row whose mail asks for work done elsewhere (a submission, a form)
+# is declared by intake.
+DERIVED_CLOSES_ON = "closes_on_derived"
+DERIVED_BY_TYPE = {
+    "response_needed": "reply",
+    "follow_up": "reply",
+    "draft_pending": "reply",
+    "scheduling": "manual",
+    "task": "manual",
+    "deadline": "manual",
+    "waiting": "manual",
+    "reimbursement": "manual",
+    "dispute": "manual",
+    ITEM: "manual",
+}
+
 
 def closes_on(entry: dict) -> str:
     how = str(entry.get("closes_on") or "").strip().lower()
     return how if how in CLOSES_ON else ""
+
+
+def derive_closes_on(entry: dict) -> str:
+    """The word DERIVED_BY_TYPE and the rules above give a row of this id,
+    type and source."""
+    if not is_core_row(entry):
+        return "manual"
+    t = canonical_type(entry.get("type"))
+    if t in WAITING_TYPES:
+        return "manual"
+    if is_detector_row(entry.get("id") or ""):
+        return "reply"
+    return DERIVED_BY_TYPE.get(t, "manual")
+
+
+def how_it_closes(entry: dict) -> tuple[str, str]:
+    """(the word, "declared" or "derived"): the writer's own `closes_on`,
+    else the one the row's kind gives (derive_closes_on)."""
+    how = closes_on(entry)
+    return (how, "declared") if how else (derive_closes_on(entry), "derived")
 
 
 def closes_on_reply(entry: dict) -> bool:
@@ -1829,6 +1882,13 @@ def lodge(fields: dict, *, by: str, surface: str = "", verb: str = "lodge",
             retyped = told.pop("type", fields["type"])
             if fields["type"] not in CODE_TYPES:
                 fields["type"] = retyped
+        # Every row says how it closes: the word its writer declared, else
+        # the one its kind gives, recorded as derived (DERIVED_CLOSES_ON).
+        if meta.get("closes_on"):
+            meta.pop(DERIVED_CLOSES_ON, None)
+        else:
+            meta[DERIVED_CLOSES_ON] = derive_closes_on(
+                {"id": entry_id, "type": fields["type"], "source": fields.get("source")})
 
         # The people step: links worked out (and, in an owner process,
         # resolved in the people store) before the insert, so no store is
@@ -2417,6 +2477,14 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
         new["type"] = implied
     if "type" in new:
         new["type"] = checked_type(new["type"], cur.get("source"))
+    # How the row closes: a declared word replaces the derived one; the
+    # derived one follows the row's type, and comes back when the declared
+    # word is taken off. A quiet write changes nothing but its own key.
+    if m.get("closes_on"):
+        m.pop(DERIVED_CLOSES_ON, None)
+    elif not quiet and (DERIVED_CLOSES_ON in m or prior.get("closes_on")):
+        m[DERIVED_CLOSES_ON] = derive_closes_on(
+            {"id": entry_id, "type": new.get("type", cur.get("type")), "source": cur.get("source")})
     if "date_identified" in new:
         new["date_identified"] = iso_utc(new["date_identified"])
     if "source" in new and str(new["source"] or "").strip() != str(cur.get("source") or "").strip():
@@ -5828,6 +5896,48 @@ def cmd_normalize(args) -> int:
     return 0
 
 
+def backfill_closes_on(conn, *, every: bool = False) -> list[dict]:
+    """The rows that say nothing of how they close (no declared closes_on,
+    no derived word), open rows only unless `every`, each with the word its
+    kind gives: [{"id", "type", "status", "closes_on_derived"}]."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    where = "" if every else f" WHERE status IN ({', '.join('?' * len(OPEN_STATUSES))})"
+    out = []
+    for r in cur.execute(f"SELECT id, type, status, source, metadata FROM ledger{where} ORDER BY id",
+                         () if every else OPEN_STATUSES):
+        meta = _meta_of(r)
+        if closes_on(meta) or meta.get(DERIVED_CLOSES_ON):
+            continue
+        out.append({"id": r["id"], "type": r["type"], "status": r["status"],
+                    DERIVED_CLOSES_ON: derive_closes_on(dict(r))})
+    return out
+
+
+def cmd_backfill(args) -> int:
+    """Give each row that says nothing of how it closes the word its kind
+    gives (closes_on_derived), as lodge gives a new row. A dry run that
+    prints what it would set; --apply writes it (patch: one update event
+    per row, updated_at kept). Open rows only; --all takes every row."""
+    path = args.db and Path(args.db) or DB_PATH
+    conn = guarded_connect(path, read_only=not args.apply)
+    conn.row_factory = sqlite3.Row
+    try:
+        todo = backfill_closes_on(conn, every=args.all)
+        if args.apply:
+            for r in todo:
+                patch(r["id"], meta={DERIVED_CLOSES_ON: r[DERIVED_CLOSES_ON]}, actor="code:backfill",
+                      verb="backfill", touch=False, conn=conn)
+            conn.commit()
+    finally:
+        conn.close()
+    words: dict[str, int] = {}
+    for r in todo:
+        words[r[DERIVED_CLOSES_ON]] = words.get(r[DERIVED_CLOSES_ON], 0) + 1
+    _output({"applied": bool(args.apply), "rows": len(todo), "by_word": words, "set": todo})
+    return 0
+
+
 def cmd_types(args) -> int:
     """The type and status words a row may carry."""
     _output({"types": {k: v.meaning for k, v in TYPES.items() if k not in CODE_TYPES},
@@ -6170,6 +6280,15 @@ def main():
     p_norm.add_argument("--apply", action="store_true")
     p_norm.add_argument("--db", default=None, help="Ledger DB path override")
 
+    p_back = sub.add_parser(
+        "backfill",
+        help="Give each open row that says nothing of how it closes the word its kind gives "
+             "(closes_on_derived), as a new row gets. Reports only; --apply writes.",
+        allow_abbrev=False)
+    p_back.add_argument("--apply", action="store_true")
+    p_back.add_argument("--all", action="store_true", help="Every row, closed ones too")
+    p_back.add_argument("--db", default=None, help="Ledger DB path override")
+
     sub.add_parser("types", help="The type and status words a row may carry", allow_abbrev=False)
 
     args = parser.parse_args()
@@ -6197,6 +6316,7 @@ def main():
         "dump": cmd_dump,
         "repair-ids": cmd_repair_ids,
         "normalize": cmd_normalize,
+        "backfill": cmd_backfill,
         "types": cmd_types,
     }
 
