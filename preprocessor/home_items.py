@@ -132,6 +132,11 @@ from typing import Any, Callable
 from pathlib import Path
 from urllib.parse import quote
 
+try:
+    import brand as _brand
+except ModuleNotFoundError:  # imported as preprocessor.home_items
+    from preprocessor import brand as _brand
+
 log = logging.getLogger("chat.web.home.items")
 
 # How long Undo takes back a Done, No reply needed, Waiting or Later; the ledger
@@ -192,7 +197,7 @@ REOPEN = {"id": "reopen", "label": "Not done"}
 # the row ("Open, not now", ledger.is_held).
 NOT_DONE = {"id": "not_done", "label": "Not done"}
 # What Not done says, on a proposal and on a row Tacitus closed.
-HOLD_SAID = "Not done. Tacitus holds it until you want it."
+HOLD_SAID = f"Not done. {_brand.assistant()} holds it until you want it."
 # A held item's own lines in its quick briefing: when the owner set it
 # aside, and what brings it back (ledger.hold_released): new mail where
 # the row has a mail thread, its date where that can (hold_date_counts: a
@@ -204,13 +209,13 @@ HOLD_BACK = {(True, True): "It comes back when new mail arrives or it is due in 
 # One list: the note box's one filled button. The owner's words (a
 # question, a direction, or both) go to the item's one conversation and
 # start one turn (Hooks.note).
-NOTE = {"id": "note", "label": "Tell Tacitus", "style": "primary"}
+NOTE = {"id": "note", "label": f"Tell {_brand.assistant()}", "style": "primary"}
 # A new project's room (kind `room`, room_offers): Open a room opens it at
 # once (Hooks.room); Not now waits for its Undo, then Home asks no more.
 OPEN_ROOM = {"id": "room", "label": "Open a room", "style": "primary"}
 NOT_NOW = {"id": "not_now", "label": "Not now"}
-NOT_NOW_SAID = "Not now. Tacitus will not ask about this project again."
-ROOM_FAILED = "Tacitus could not open the room. Try again in a minute."
+NOT_NOW_SAID = f"Not now. {_brand.assistant()} will not ask about this project again."
+ROOM_FAILED = f"{_brand.assistant()} could not open the room. Try again in a minute."
 
 # One list: the choices that act on an item with no model, on its folded
 # row and in this order; the rest stay in the opened item.
@@ -225,9 +230,9 @@ CHIPS_MAX = 6
 CHIP_MAX = 160
 # A reply's quick answers; a question's are its own picks.
 QUICK = ("Yes", "No")
-NOTE_BUSY = "Tacitus is still working on your last note. Wait for its answer."
+NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for its answer."
 NOTE_EMPTY = "Write your note first."
-NOTE_STARTED = "Tacitus is working on it."
+NOTE_STARTED = f"{_brand.assistant()} is working on it."
 # The longest answer an item shows; the rest is in its conversation.
 NOTE_SAID_MAX = 1500
 # The item's mail: the longest text shown (the rest is in the mail itself).
@@ -236,7 +241,7 @@ MAIL_MAX = 3000
 GONE = "This is not on your list any more."
 CHANGED = "This changed since you opened it. Here it is as it is now."
 NO_CHOICE = "That choice is not there any more."
-TOO_LATE = "It is too late to undo that. Ask Tacitus to bring it back."
+TOO_LATE = f"It is too late to undo that. Ask {_brand.assistant()} to bring it back."
 
 
 def _hs():
@@ -622,15 +627,15 @@ def _standing(f: Found, src) -> list[str]:
     outcome = queued.get("outcome")
     note = _plain(queued.get("note"), SAID_MAX)
     if outcome == "drafted":
-        out.append("Tacitus made a draft for it.")
+        out.append(f"{_brand.assistant()} made a draft for it.")
     elif outcome == "blocked" and note:
-        out.append(f"Tacitus could not write it: {note}")
+        out.append(f"{_brand.assistant()} could not write it: {note}")
     elif outcome == "left" and note:
-        out.append(f"Tacitus found no reply was needed: {note}")
+        out.append(f"{_brand.assistant()} found no reply was needed: {note}")
     prop = row.get("close_proposal") if isinstance(row.get("close_proposal"), dict) else None
     if prop:
         why = _plain(prop.get("why"), SAID_MAX)
-        out.append(f"Tacitus thinks it is done: {why}" if why else "Tacitus thinks it is done.")
+        out.append(f"{_brand.assistant()} thinks it is done: {why}" if why else f"{_brand.assistant()} thinks it is done.")
     sched = str(thread.get("scheduling") or reply.get("scheduling") or "none")
     if sched not in ("", "none"):
         times = thread.get("offered_times") or []
@@ -829,8 +834,8 @@ def _next(f: Found) -> str:
         return "It waits for your tap in Action requests."
     if kind == "question":
         if _decision(f):
-            return "Once you answer, Tacitus writes the reply. You check it before it goes."
-        return "Once you answer, Tacitus works on it with you."
+            return f"Once you answer, {_brand.assistant()} writes the reply. You check it before it goes."
+        return f"Once you answer, {_brand.assistant()} works on it with you."
     work = _work(f)
     if kind == "reply":
         if work:
@@ -862,10 +867,10 @@ def _next(f: Found) -> str:
 # email (mail_completion.response_mode, #334's signal): on a reply, and on
 # a to-do. "other" is a row whose type is work the owner delivers
 # (ledger.types_with("deliverable"), not a reply type) with no clearer mode.
-WORK_NEXT = {"submission": "This needs a submission, not just a reply. Ask Tacitus to start it.",
-             "form": "This needs a form filled in, not just a reply. Ask Tacitus to start it.",
-             "document": "This needs a document written, not just a reply. Ask Tacitus to start it.",
-             "other": "This needs work, not just a reply. Ask Tacitus to start it."}
+WORK_NEXT = {"submission": f"This needs a submission, not just a reply. Ask {_brand.assistant()} to start it.",
+             "form": f"This needs a form filled in, not just a reply. Ask {_brand.assistant()} to start it.",
+             "document": f"This needs a document written, not just a reply. Ask {_brand.assistant()} to start it.",
+             "other": f"This needs work, not just a reply. Ask {_brand.assistant()} to start it."}
 ITEM_WORK_NEXT = {"submission": "Work on the submission with you once you start it.",
                   "form": "Fill in the form with you once you start it.",
                   "document": "Write the document with you once you start it."}
@@ -980,13 +985,13 @@ def brief(f: Found, src) -> dict:
         out["what"] = _sentence(f"{f.item.get('title') or 'This'} is a new project. It has no room yet")
         out["standing"] = [x for x in (f"It was added {day}." if day else "",
                                        "A room keeps the talk about one project in one place.") if x]
-        out["next"] = "Open a room makes it now. If you tap Not now, Tacitus does not ask again."
+        out["next"] = f"Open a room makes it now. If you tap Not now, {_brand.assistant()} does not ask again."
         return out
     if f.item.get("kind") == "conversation":
         out["what"] = "A conversation waits for your answer."
         out["standing"] = [x for x in (_sentence(f.item.get("detail")) if f.item.get("detail") else "",
                                        "It has been quiet for a week." if f.item.get("_stale") else "") if x]
-        out["next"] = "Tell Tacitus sends your note to it. Done takes it off your list."
+        out["next"] = f"Tell {_brand.assistant()} sends your note to it. Done takes it off your list."
         return out
     if f.item.get("kind") in CASE_ITEMS:
         cs, case = _case(f)
@@ -1021,7 +1026,7 @@ def brief(f: Found, src) -> dict:
     if kind in ("closed", "answered"):
         at = f.item.get("at")
         clock = hs.clock(float(at), src.zone) if at else ""
-        by = "You" if f.item.get("by") == "you" else "Tacitus"
+        by = "You" if f.item.get("by") == "you" else _brand.assistant()
         out["what"] = {"closed": f"{by} closed it at {clock}.",
                        "answered": f"You answered it at {clock}."}[kind]
         note = _a_step(" ".join(str((f.closed or {}).get("last_action") or "").split()))
@@ -1034,7 +1039,7 @@ def brief(f: Found, src) -> dict:
     if kind == "reply":
         out["what"] = _sentence(f"A reply you owe {who or 'them'}" + (f' about "{subject}"' if subject else ""))
     elif kind == "question":
-        out["what"] = _sentence((f"Tacitus needs your answer before it writes to {who or 'them'}"
+        out["what"] = _sentence((f"{_brand.assistant()} needs your answer before it writes to {who or 'them'}"
                                  + (f' about "{subject}"' if subject else "")) if _decision(f)
                                 else _plain(f.item.get("detail"), 120) or "A question for you")
     else:
@@ -1411,12 +1416,12 @@ def _deeper_mod():
 # missing, what changed since the owner last looked, and its next steps,
 # each the answer of a button on the case's card. Without the module, its
 # quick briefing is all there is.
-LETTER_DEEPER = {"state": "unavailable", "note": "Everything Tacitus knows about this letter is above."}
-CASE_DEEPER = {"state": "unavailable", "note": "Everything Tacitus knows about it is above."}
-CASE_FAILED = "Tacitus could not read this briefing. Try again in a minute."
+LETTER_DEEPER = {"state": "unavailable", "note": f"Everything {_brand.assistant()} knows about this letter is above."}
+CASE_DEEPER = {"state": "unavailable", "note": f"Everything {_brand.assistant()} knows about it is above."}
+CASE_FAILED = f"{_brand.assistant()} could not read this briefing. Try again in a minute."
 # A press while the case store waits for its owner's migration step: the
 # words a press on the case's card shows (ea-chat-bot's _press_case).
-MIGRATION_SAID = "Nothing was done. Ask me in Ask Tacitus."
+MIGRATION_SAID = f"Nothing was done. Ask me in Ask {_brand.assistant()}."
 
 
 def _case_none(it: dict) -> dict:
@@ -1816,7 +1821,7 @@ class Acts:
                     log.warning("home: the Outlook link was not found: %s", e)
                     link = ""
             if not re.match(r"^https://[^\s<>|]+$", link):
-                return {"ok": False, "said": "Tacitus could not find its link. Look for it in Outlook."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} could not find its link. Look for it in Outlook."}, None
             return {"ok": True, "said": "Opening it in Outlook.", "goto": link}, None
         if choice == "reopen":
             if hooks.reopen is not None and getattr(fe, "one_list", False) and f.item.get("by") != "you":
@@ -1832,13 +1837,13 @@ class Acts:
                     else {"ok": False, "said": "Nothing was done. Try again in a minute."}), None
         if choice.startswith("which:"):
             if hooks.which is None:
-                return {"ok": False, "said": "Tacitus cannot do that from here."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}, None
             got = hooks.which(str(f.item.get("_question") or ""), choice.split(":", 1)[1]) or {}
             home.changed()
             return {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or "Nothing was done."}, None
         if choice == "not_done":
             if hooks.close is None:
-                return {"ok": False, "said": "Tacitus cannot do that from here."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}, None
             got = hooks.close(f.lid, True) or {}
             home.changed()
             log.info("home: not done on %s: %s", f.lid, "kept open" if got.get("ok") else "refused")
@@ -1850,7 +1855,7 @@ class Acts:
         if choice == OPEN_ROOM["id"]:
             pid = str(f.item.get("_project") or "")
             if hooks.room is None or not pid:
-                return {"ok": False, "said": "Tacitus cannot do that from here."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}, None
             got = hooks.room(pid) or {}
             home.changed()
             log.info("home: open a room for %s: %s", pid, "opened" if got.get("ok") else "refused")
@@ -1868,7 +1873,7 @@ class Acts:
                 return {"ok": False, "said": "Pick a date first."}, None
             hook = hooks.letter if kind == "letter" else hooks.case
             if hook is None:
-                return {"ok": False, "said": "Tacitus cannot do that from here."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}, None
             try:
                 got = hook(str(case.get("id")), answer, dest, words) or {}
             except Exception as e:
@@ -1899,7 +1904,7 @@ class Acts:
             if choice == "draft":
                 words = ""
             if hooks.draft is None:
-                return {"ok": False, "said": "Tacitus cannot start a draft from here."}, None
+                return {"ok": False, "said": f"{_brand.assistant()} cannot start a draft from here."}, None
             got = hooks.draft(f.lid, words, answer) or {}
             out = {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or
                    ("Drafting the reply. Its Send card comes to Action requests." if got.get("ok")
@@ -1936,7 +1941,7 @@ class Acts:
                     f"{quote(str(row.get('thread_key') or row.get('id') or ''), safe='')}"
             log.info("home: %s opened a conversation for %s", choice, f.lid or f.item.get("id"))
             self._worked(f, "answer")
-            return {"ok": True, "said": "Opened a conversation with Tacitus about it.", "goto": route}, after
+            return {"ok": True, "said": f"Opened a conversation with {_brand.assistant()} about it.", "goto": route}, after
         return {"ok": False, "said": NO_CHOICE}, None
 
     def _worked(self, f: Found, what: str) -> None:
@@ -1966,7 +1971,7 @@ class Acts:
             return {"ok": False, "said": NOTE_BUSY}
         hooks = getattr(self.home, "hooks", None) or Hooks()
         if hooks.note is None:
-            return {"ok": False, "said": "Tacitus cannot do that from here."}
+            return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
         got = hooks.note(note_info(f, it), words) or {}
         ok = bool(got.get("ok"))
         if ok:

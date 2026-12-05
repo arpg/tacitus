@@ -201,7 +201,7 @@ def bot(tmp_path, monkeypatch):
     log = _Log()
     _Thread.started = []
     ns = {"json": json, "re": re, "time": time, "uuid": __import__("uuid"),
-          "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": _chat,
+          "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": _chat, "_brand": __import__("brand"),
           "CHANNEL_ID": fe.main_channel, "SCHED_CHANNEL_ID": fe.sched_channel,
           "OWNER_SLACK_USER_ID": fe.owner_id, "BOT_USER_ID": fe.bot_user_id,
           "EA_DIR": tmp_path, "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300,

@@ -157,7 +157,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
               f"/state/reply-body-{ts}{'.' + step if step else ''}.txt",
           "_active_threads": set(), "_active_lock": _threading.Lock(),
           "_item_context": lambda rid, **kw: f"Ledger item {rid}: made up",
-          "_one_list": lambda: False}
+          "_one_list": lambda: False, "_brand": __import__("brand")}
     pv = BOT_SRC.index("def _press_value(")
     exec(compile(BOT_SRC[pv:BOT_SRC.index("def _case_card_failed(")], "bot[press]", "exec"), ns)
     exec(compile(BOT_SRC[start:end], "bot[replies]", "exec"), ns)

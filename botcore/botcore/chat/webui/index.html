@@ -26,7 +26,7 @@
 <nav id="channels" aria-label="Menu">
   <header class="bar">
     <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img class="logo" src="favicon.svg" alt="" width="24" height="24">
-      <span>Tacitus</span></a>
+      <span data-brand="product">Tacitus</span></a>
     <span class="light-wrap at-nav"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
       <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
     <span id="live" class="live wait" title="Connecting"></span>
@@ -48,6 +48,7 @@
       <button type="button" id="install-close" class="icon" aria-label="Hide for 30 days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <button type="button" id="open-settings" class="chan" aria-haspopup="dialog" hidden><span class="c-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>
       <span class="c-name">Settings</span><span id="settings-hint" class="c-hint" hidden>Notifications off</span></button>
+    <p id="powered-by" hidden></p>
   </footer>
   <div id="nav-edge" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="channels" aria-label="Menu width"
     aria-valuemin="180" aria-valuemax="420" aria-valuenow="240" title="Drag to make the menu wider or narrower. Double-click to put it back."></div>
@@ -97,11 +98,11 @@
     </button>
     <div id="composer-note" aria-live="polite"></div>
   </form>
-  <p id="composer-off" hidden>Tacitus posts your mail digests here; it does not read replies.</p>
+  <p id="composer-off" hidden><span data-brand="assistant">Tacitus</span> posts your mail digests here; it does not read replies.</p>
 </main>
 
 <div id="scrim"></div>
-<div id="app-update" role="status" hidden><span>A new version of Tacitus is ready.</span>
+<div id="app-update" role="status" hidden><span>A new version of <span data-brand="product">Tacitus</span> is ready.</span>
   <button type="button" id="app-update-go" class="btn small primary">Update</button></div>
 <div id="toast" role="status" hidden></div>
 <div id="relay-note" role="status" hidden></div>
@@ -150,7 +151,7 @@
       <button type="button" id="go-home" class="s-item" hidden><span class="s-label">Home</span><span class="s-detail">How Home greets you, and where your briefing goes</span></button>
       <button type="button" id="go-routing" class="s-item" hidden><span class="s-label">Models</span><span class="s-detail">Which model does each task</span></button>
       <button type="button" id="tour-again" class="s-item"><span class="s-label">How Tacitus works</span><span class="s-detail">A short tour in three cards</span></button>
-      <label id="debug-row" class="s-item" hidden><span class="s-label">Debug mode</span><span class="s-detail">Shows the checks and reports Tacitus runs on itself. Problems you need to fix show either way.</span><input type="checkbox" role="switch" id="debug"></label>
+      <label id="debug-row" class="s-item" hidden><span class="s-label">Debug mode</span><span class="s-detail">Shows the checks and reports <span data-brand="product">Tacitus</span> runs on itself. Problems you need to fix show either way.</span><input type="checkbox" role="switch" id="debug"></label>
       <label id="details-row" class="s-item" hidden><span class="s-label">Show agent and model details</span><span class="s-detail">Under each reply, which model wrote it, how long it took, and the calendar tools it used.</span><input type="checkbox" role="switch" id="show-details"></label>
       <p id="settings-conn" class="s-key"></p>
     </div>
@@ -163,7 +164,7 @@
           <li><label class="toggle"><input type="checkbox" role="switch" name="briefings"> Briefings</label>
             <p>Your morning briefing and the afternoon update.</p></li>
           <li><label class="toggle"><input type="checkbox" role="switch" name="replies"> Replies</label>
-            <p>An answer to something you asked Tacitus.</p></li>
+            <p>An answer to something you asked <span data-brand="assistant">Tacitus</span>.</p></li>
           <li><label class="toggle"><input type="checkbox" role="switch" name="rooms"> Rooms</label>
             <p>An answer in one of your project rooms.</p></li>
           <li><span class="s-name" id="notify-quiet">During quiet hours</span>
@@ -184,12 +185,12 @@
             <label><input type="radio" name="tone" value="breezy"> Breezy</label>
             <label><input type="radio" name="tone" value="dry"> Dry</label>
             <label><input type="radio" name="tone" value="facts"> Facts only</label></span>
-          <p>Breezy and Dry have a little fun. Facts only says the numbers. When something is overdue or Tacitus needs a look, the line is plain.</p></li>
+          <p>Breezy and Dry have a little fun. Facts only says the numbers. When something is overdue or <span data-brand="product">Tacitus</span> needs a look, the line is plain.</p></li>
         <li><span class="s-name" id="home-brief">Your briefing</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-brief">
             <label><input type="radio" name="briefing" value="home"> On Home</label>
             <label><input type="radio" name="briefing" value="post"> As a message</label></span>
-          <p>Your morning briefing and afternoon update. On Home, they wait at the bottom of Home and one notification says they are ready. As a message, they come in Ask Tacitus as before.</p></li>
+          <p>Your morning briefing and afternoon update. On Home, they wait at the bottom of Home and one notification says they are ready. As a message, they come in Ask <span data-brand="assistant">Tacitus</span> as before.</p></li>
         <li><span class="s-name" id="home-answers">Where you answer</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-answers">
             <label><input type="radio" name="answers" value="home"> On Home</label>
@@ -219,8 +220,8 @@
           <label class="toggle"><input type="checkbox" role="switch" name="follow"> Follow where I am</label>
           <p id="sky-following"></p>
           <button type="button" id="sky-allow" class="btn small" hidden>Follow this device</button>
-          <p>The land under the sky. Match my place picks it on your own computer, from your place and a map that comes with Tacitus, and nothing is sent anywhere for it; near one of the cities it picks that city, and on a trip it matches the place you are in. Clouds and snow drift slowly across it; Still scenery stops them.</p>
-          <p>Follow where I am: when you open Home, your phone tells your own Tacitus its time zone and, once you let it here, where it is, rounded to about 10 km, at most every 6 hours. Tacitus keeps them on your computer for the sky and sends them nowhere; with Weather too only the weather request above leaves. Off deletes what was kept.</p></li>
+          <p>The land under the sky. Match my place picks it on your own computer, from your place and a map that comes with <span data-brand="product">Tacitus</span>, and nothing is sent anywhere for it; near one of the cities it picks that city, and on a trip it matches the place you are in. Clouds and snow drift slowly across it; Still scenery stops them.</p>
+          <p>Follow where I am: when you open Home, your phone tells your own <span data-brand="product">Tacitus</span> its time zone and, once you let it here, where it is, rounded to about 10 km, at most every 6 hours. <span data-brand="product">Tacitus</span> keeps them on your computer for the sky and sends them nowhere; with Weather too only the weather request above leaves. Off deletes what was kept.</p></li>
         <li><span class="s-name">Your home place</span>
           <div id="sky-place"><label>Name <input id="sky-name" maxlength="40" autocomplete="off"></label>
             <label>Latitude <input id="sky-lat" inputmode="decimal" autocomplete="off"></label><label>Longitude <input id="sky-lon" inputmode="decimal" autocomplete="off"></label>
@@ -232,7 +233,7 @@
       <div id="settings-default"></div>
       <p id="simple-note" aria-live="polite"></p>
       <details id="settings-advanced"><summary>Advanced</summary><div class="s-adv">
-        <p class="s-key">Each task runs on your own model, on Claude or Codex, or on Auto, which lets Tacitus choose. A task that can use both Claude and Codex can be set apart from your pick at the top.</p>
+        <p class="s-key">Each task runs on your own model, on Claude or Codex, or on Auto, which lets <span data-brand="assistant">Tacitus</span> choose. A task that can use both Claude and Codex can be set apart from your pick at the top.</p>
         <div id="settings-presets"></div>
         <p id="settings-local"></p>
         <ul id="settings-rows"></ul>
@@ -246,19 +247,19 @@
 <dialog id="status" aria-labelledby="status-title">
   <form method="dialog">
     <header class="set-head">
-      <h2 id="status-title">How Tacitus is doing</h2>
+      <h2 id="status-title">How <span data-brand="product">Tacitus</span> is doing</h2>
       <button type="submit" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>
     <p id="status-head" aria-live="polite"></p>
     <div id="status-list"></div>
-    <p id="status-off" class="s-key" hidden>Details show only in Tacitus on your own network.</p>
+    <p id="status-off" class="s-key" hidden>Details show only in <span data-brand="product">Tacitus</span> on your own network.</p>
     <section id="status-cleared" hidden><h3>Recently cleared</h3><ul id="status-cleared-list"></ul></section>
   </form>
 </dialog>
 
 <dialog id="welcome" aria-label="Welcome to Tacitus" tabindex="-1">
   <form method="dialog">
-    <p class="w-hello">Welcome to Tacitus</p>
+    <p class="w-hello">Welcome to <span data-brand="product">Tacitus</span></p>
     <div id="welcome-cards" aria-live="polite">
       <section class="on">
         <h2>Ask in plain words</h2>
@@ -269,7 +270,7 @@
       </section>
       <section>
         <h2>Nothing goes out without you</h2>
-        <p>When Tacitus drafts a reply or a meeting, a request lands in <strong class="w-dm">Action requests</strong> with a Send or Create button. Nothing is sent until you tap it.</p>
+        <p>When <span data-brand="assistant">Tacitus</span> drafts a reply or a meeting, a request lands in <strong class="w-dm">Action requests</strong> with a Send or Create button. Nothing is sent until you tap it.</p>
         <div class="w-sample w-card" aria-hidden="true"><span>Send this reply?</span><span class="w-btn">Send</span></div>
       </section>
       <section>
@@ -302,7 +303,7 @@
 <div id="setup" class="gate" hidden>
   <form id="setup-form" novalidate>
     <h2>Set up this computer</h2>
-    <p>On a phone or computer where Tacitus works, open the menu, tap Settings, then Devices, then "A computer". Type the code it shows.</p>
+    <p>On a phone or computer where <span data-brand="product">Tacitus</span> works, open the menu, tap Settings, then Devices, then "A computer". Type the code it shows.</p>
     <input id="setup-code" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"
       maxlength="24" placeholder="ABCDE-FGHJK" aria-label="Code" aria-describedby="setup-error">
     <button type="submit" id="setup-go" class="btn primary">Continue</button>
@@ -312,7 +313,7 @@
 <div id="pair" class="gate" hidden>
   <form id="pair-form">
     <h2>Sign in</h2>
-    <p>Paste the sign-in code. It is in the file <code>webchat-pair.token</code> in Tacitus's private folder.</p>
+    <p>Paste the sign-in code. It is in the file <code>webchat-pair.token</code> in <span data-brand="product">Tacitus</span>'s private folder.</p>
     <input id="pair-token" type="password" autocomplete="off" spellcheck="false" aria-label="Sign-in code">
     <button type="submit" class="btn primary">Sign in</button>
     <p id="pair-error" class="error" aria-live="polite"></p>

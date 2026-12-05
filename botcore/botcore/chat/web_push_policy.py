@@ -59,6 +59,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from . import names as _names
 from . import thread_state as _ts
 from .web_push import plain_line
 
@@ -185,12 +186,12 @@ def message_push(store: Any, row: dict | None, settings: Settings) -> Push | Non
         return None
     origin = store.thread_origin(channel, key) if kind == "dm" else ""
     if origin:
-        return Push("dm", "Tacitus", text, "high" if origin == DIRECT_ORIGIN else "normal")
+        return Push("dm", _names.assistant(), text, "high" if origin == DIRECT_ORIGIN else "normal")
     owner_seq, since = store.owner_turn(channel, key, int(row.get("seq") or 0))
     if kind == "dm":
         if owner_seq is None or any(_answers(r, nudges) for r in since):
             return None
-        return Push("dm", "Tacitus", text)
+        return Push("dm", _names.assistant(), text)
     if owner_seq is None:
         title = report_title(text) if kind == "main" and settings.briefings else ""
         if title and store.thread_origin(channel, key):
@@ -204,7 +205,7 @@ def message_push(store: Any, row: dict | None, settings: Settings) -> Push | Non
     if card_at is not None and float(row.get("posted_at") or 0) - card_at < CARD_QUIETS_S:
         return None
     name = (ch.get("name") or "").strip() if kind == "room" else ""
-    return Push("reply", f"Tacitus replied in {name}" if name else "Tacitus replied", text)
+    return Push("reply", f"{_names.assistant()} replied in {name}" if name else f"{_names.assistant()} replied", text)
 
 
 def fingerprint(title: str, body: str = "") -> str:

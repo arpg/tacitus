@@ -1,0 +1,8 @@
+{
+  "_doc": "The names a person meets. product: the name of the thing (the app's title, its Home Screen name). assistant: the name the assistant goes by (the label on its messages, \"Ask <assistant>\"). engine: \"Tacitus\", for a \"Powered by Tacitus\" line shown only when the product has another name. tagline: one line that says what it does. home_url: its web page (https). This file in the repository is the engine's default. An install's own brand is brand.json in the owner's private folder (~/.ea-private), which only the owner can write (python3 preprocessor/brand.py install FILE). The bot keeps a copy in ~/.ea/config/brand.json for the assistant's own wording: a change made there does nothing and is overwritten. A key left out, or a value that fails the checks, takes the default. docs/brand.md.",
+  "product": "Tacitus",
+  "assistant": "Tacitus",
+  "engine": "Tacitus",
+  "tagline": "Email, scheduling and paperwork, off your plate.",
+  "home_url": "https://arpg.github.io/tacitus/"
+}
