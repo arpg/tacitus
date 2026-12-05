@@ -839,8 +839,14 @@ Codex CLI and a ChatGPT plan.
 
 Setup asks one question after the service account, and only when
 `codex` is on your PATH on Linux: Claude or Codex. Without Codex, or on
-macOS, it asks nothing and Claude does the work. On Codex, you type
-`! bash deploy/enable-codex-ghost.sh` in Claude Code: it copies your
+macOS, it asks nothing and Claude does the work. `install.sh` records
+the program setup started on in `~/.local/share/ea-system/harness`, and
+the question starts from it. With Codex and no Claude Code (or
+`./install.sh --harness codex`), the installer installs no Claude Code
+and starts the setup page, which lists the Codex sign-in among the
+steps for the terminal. On Codex, you type
+`! bash deploy/enable-codex-ghost.sh` in Claude Code (in a terminal
+when setup runs on the page): it copies your
 Codex into ea-bot's space, signs ea-bot in with a link and a code for
 any browser, and ends with a probe. Setup then runs
 `python3 preprocessor/model_routing.py set-hosted codex`. On Claude it

@@ -13,17 +13,22 @@ runs itself; the setup page lists them too, for a person who finishes at
 the terminal (`page`).
 
     python3 scripts/install/owner_steps.py list [--mode M] [--platform linux|macos]
-        [--chat web|slack] [--no-google] [--codex] [--drive] [--json]
+        [--chat web|slack] [--no-google] [--codex] [--drive] [--harness claude|codex] [--json]
     python3 scripts/install/owner_steps.py summary [--mode M] [--platform linux|macos]
+        [--harness claude|codex]
 
 `list` prints the owner's steps for one install; `summary` prints the
-short count install.sh shows. Standard library only: install.sh runs it
-before the Python packages are installed.
+short count install.sh shows. `--harness` is the program setup runs on:
+install.sh records it (recorded_harness), and with codex the steps that
+would be typed in Claude Code are typed in a terminal and the Codex
+sign-in is one of them. Standard library only: install.sh runs it before
+the Python packages are installed.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import textwrap
 from pathlib import Path
@@ -35,6 +40,7 @@ import setup_questions as Q  # noqa: E402
 
 MODES = ("reviewer", "assistant", "collaborator")
 PLATFORMS = ("linux", "macos")
+HARNESSES = ("claude", "codex")
 FLAGS = ("password", "browser", "device", "it_wait")
 WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
                   f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
@@ -44,6 +50,24 @@ PY = {"linux": "/usr/bin/python3", "macos": "/opt/homebrew/bin/python3"}
 
 HERE_PROMPT = "Claude Code, with a `!` in front"
 SECOND = "the second terminal"
+# Where a Claude Code step is typed when setup runs without Claude Code.
+TERMINAL = "a terminal in the checkout"
+
+
+def harness_file() -> Path:
+    """Where install.sh records the program setup runs on."""
+    named = os.environ.get("EA_HARNESS_FILE") or ""
+    return Path(named) if named else Path.home() / ".local" / "share" / "ea-system" / "harness"
+
+
+def recorded_harness() -> str:
+    """claude or codex, as install.sh recorded it; "" when nothing usable is
+    recorded."""
+    try:
+        word = harness_file().read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+    return word if word in HARNESSES else ""
 OUTLOOK_WHY = ("The EA reads your mail and calendar only after you sign in. The token stays "
                "on this machine, in a file only you can read.")
 DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so the EA cannot "
@@ -71,8 +95,10 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
 # google, codex, drive (Drive accounts named), drafting.
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
-          "It installs Claude Code and the Python packages, then opens setup.",
-          "Installs Claude Code and the Python packages, then opens setup.",
+          "It installs Claude Code (unless Codex is here in its place) and the Python "
+          "packages, then opens setup.",
+          "Installs Claude Code, or uses Codex when only Codex is here, and the Python "
+          "packages, then opens setup.",
           ["./install.sh"], owner=True, page=False, where="a terminal on this machine"),
     _step("checkout", "Go to the checkout",
           "Every command below names its scripts from the checkout.",
@@ -157,9 +183,13 @@ STEPS: list[dict] = [
     _step("codex", "Sign ea-bot in to Codex",
           "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
           "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
-          "probes it (docs/SETUP.md 'Claude or Codex').",
-          ["bash deploy/enable-codex-ghost.sh"], owner=True, page=False, where=HERE_PROMPT,
-          when={"codex": True, "platform": "linux"}, browser=True),
+          "probes it; on its OK the second line makes Codex do the work (docs/SETUP.md "
+          "'Claude or Codex').",
+          ["bash deploy/enable-codex-ghost.sh",
+           "python3 preprocessor/model_routing.py set-hosted codex"],
+          check=["python3 preprocessor/model_routing.py show"],
+          owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
+          browser=True),
     _step("overlay", "Render the install overlay",
           "Every Claude session reads your institution's facts from this one file.",
           "Carries your institution's facts into every Claude session. Run both again "
@@ -250,11 +280,14 @@ def platform_name(value: str) -> str:
 def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: str = "web",
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
-           repo: Path | str = REPO) -> list[dict]:
+           harness: str = "claude", repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
-    into the commands as given."""
+    into the commands as given. With harness codex, setup runs without
+    Claude Code: Codex does the work (its sign-in is a step), and a step
+    typed in Claude Code is typed in a terminal."""
     plat = platform_name(platform)
+    codex = codex or harness == "codex"
     facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
              "google": google, "codex": codex, "drive": drive, "drafting": drafting}
     accounts = [a for a in accounts if a] or ["<account>"]
@@ -271,8 +304,9 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
         for cmd in commands:
             names = accounts if "{account}" in cmd else accounts[:1]
             lines += [cmd.format(**{**fill, "account": a}) for a in names]
+        where = TERMINAL if harness == "codex" and s["where"] == HERE_PROMPT else s["where"]
         out.append({"id": s["id"], "title": s["title"], "why": s["why"],
-                    "text": text.format(**fill), "where": s["where"], "commands": lines,
+                    "text": text.format(**fill), "where": where, "commands": lines,
                     "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
                     "page": s["page"], **{f: s[f] for f in FLAGS}})
     return out
@@ -303,18 +337,20 @@ def outlook_method(env: dict, published: bool) -> str:
 def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                repo: Path | str = REPO) -> list[dict]:
     """The steps the setup page lists after its questions, for the mode,
-    chat platform, drafting choice and Drive accounts in ctx and the Outlook
-    method in env. Each step's commands are followed by its check."""
+    chat platform, drafting choice and Drive accounts in ctx, the Outlook
+    method in env and the program install.sh recorded (ctx "harness" when
+    given). Each step's commands are followed by its check."""
     env = env or {}
     profile = ctx.get("profile") or "assistant"
     files = ctx.get("files") or {}
     profile_file = files.get(Q.PROFILE_FILE) or {}
     drive = [str(a) for a in profile_file.get("drive_accounts") or [] if isinstance(a, str)]
     published = bool(Q.published_graph_client_id())
+    harness = ctx.get("harness") or recorded_harness() or "claude"
     steps = select(profile, platform, chat_platform="web" if ctx.get("chat") == "web" else "slack",
                    google=True, drive=bool(drive), accounts=drive,
                    drafting=ctx.get("recorded_drafting", True) is not False,
-                   outlook=outlook_method(env, published), repo=repo)
+                   outlook=outlook_method(env, published), harness=harness, repo=repo)
     return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
              "commands": s["commands"] + s["check"], "owner": s["owner"],
              **{f: s[f] for f in FLAGS}}
@@ -325,13 +361,14 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def summary(mode: str | None = None, platform: str = "linux") -> str:
+def summary(mode: str | None = None, platform: str = "linux", harness: str = "claude") -> str:
     """The short "Yours to do" lines install.sh prints: how many steps are the
     person's after the installer, and what they ask for."""
     chosen = mode in MODES
     mode = mode if chosen else "assistant"
     plat = platform_name(platform)
-    steps = [s for s in owner_steps(mode, plat) if s["id"] != "installer"]
+    harness = harness if harness in HARNESSES else "claude"
+    steps = [s for s in owner_steps(mode, plat, harness=harness) if s["id"] != "installer"]
     c = counts(steps)
     asks = [_plural(c["password"], "asks for your password", "ask for your password"),
             _plural(c["browser"], "happens in a browser", "happen in a browser")]
@@ -382,6 +419,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--mode", choices=MODES, default=None)
         p.add_argument("--platform", default=sys.platform,
                        help="linux or macos (default: this machine)")
+        p.add_argument("--harness", choices=HARNESSES, default=None,
+                       help="the program setup runs on (default: what install.sh recorded, "
+                            "else claude)")
         if name == "list":
             p.add_argument("--chat", choices=("web", "slack"), default="web")
             p.add_argument("--no-google", action="store_true")
@@ -389,12 +429,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--drive", action="store_true")
             p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    harness = a.harness or recorded_harness() or "claude"
     if a.cmd == "summary":
-        print(summary(a.mode, a.platform))
+        print(summary(a.mode, a.platform, harness))
         return 0
     mode = a.mode or "assistant"
     steps = owner_steps(mode, a.platform, chat_platform=a.chat, google=not a.no_google,
-                        codex=a.codex, drive=a.drive)
+                        codex=a.codex, drive=a.drive, harness=harness)
     if a.json:
         print(json.dumps({"mode": mode, "platform": platform_name(a.platform),
                           "counts": counts(steps), "steps": steps}, indent=1))

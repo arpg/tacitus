@@ -44,15 +44,27 @@ def _sudo_ok_dir() -> str:
     return _SUDO_OK
 
 
+_HOME = None
+
+
+def _home() -> str:
+    """A home of the tests' own: install.sh records its pick under HOME and
+    looks for ~/.local/bin/claude there."""
+    global _HOME
+    if _HOME is None:
+        import tempfile
+        _HOME = tempfile.mkdtemp(prefix="install-sh-home-")
+    return _HOME
+
+
 def _run(args, cwd=None, path=None, env=None):
     full = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     if path is None:
         full["PATH"] = _sudo_ok_dir() + ":" + full.get("PATH", "/usr/bin:/bin")
-    full.pop("EA_SRC", None)
-    full.pop("EA_REPO", None)
-    full.pop("EA_PYTHON", None)
-    full.pop("EA_BRAND_FILE", None)
-    full.pop("NO_COLOR", None)
+    full["HOME"] = _home()
+    for name in ("EA_SRC", "EA_REPO", "EA_PYTHON", "EA_BRAND_FILE", "NO_COLOR", "EA_HARNESS",
+                 "EA_HARNESS_FILE"):
+        full.pop(name, None)
     if path is not None:
         full["PATH"] = path
     if env:
@@ -421,6 +433,171 @@ def test_the_summary_is_the_owner_steps_source(copy_with_stubs):
     copy, path, _log = copy_with_stubs
     r = _run(["--check"], cwd=copy, path=path)
     assert r.returncode == 0 and "Yours to do" not in r.stdout
+
+
+# -- Claude Code or Codex ----------------------------------------------------
+
+def _harness_box(tmp_path, *, claude=False, codex=False, tailnet=""):
+    """A copy of the checkout's shape and a PATH of the test's own tools
+    only (no host directory, so no host claude, codex or tailscale): the
+    programs asked for, a curl whose "installer" puts a claude in
+    ~/.local/bin, a python3 that is new enough with every package, and a
+    tailscale that answers `ip -4` with `tailnet` (nothing when empty)."""
+    copy = tmp_path / "ea-system"
+    (copy / "preprocessor").mkdir(parents=True)
+    (copy / "scripts" / "install").mkdir(parents=True)
+    for name in ("install.sh", "scripts/install/setup.sh", "requirements.txt"):
+        (copy / name).write_bytes((REPO / name).read_bytes())
+    log = tmp_path / "calls.log"
+    home = tmp_path / "home"
+    home.mkdir()
+    sh = "#!/bin/bash\n"
+    # The Claude Code installer curl saves: run, it puts a claude in
+    # ~/.local/bin, as the real one does.
+    installer = tmp_path / "claude-installer.sh"
+    installer.write_text('mkdir -p "$HOME/.local/bin"\n'
+                         f"printf '#!/bin/bash\\necho \"claude $*\" >> {log}\\n' "
+                         '> "$HOME/.local/bin/claude"\n'
+                         'chmod +x "$HOME/.local/bin/claude"\n')
+    stubs = {
+        "python3": sh + '[ "$1" = --version ] && echo "Python 3.12.0"\nexit 0\n',
+        "sudo": sh + "exit 0\n",
+        "tailscale": sh + (f'[ "$1" = ip ] && echo "{tailnet}" && exit 0\nexit 1\n' if tailnet
+                           else "exit 1\n"),
+        "curl": sh + f'echo "curl $*" >> {log}\n'
+                     'while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
+                     f'cat {installer} > "$out"\n',
+    }
+    if claude:
+        stubs["claude"] = sh + f'echo "claude $*" >> {log}\n[ "$1" = --version ] && echo "2.1.0 (Claude Code)"\nexit 0\n'
+    if codex:
+        stubs["codex"] = sh + f'echo "codex $*" >> {log}\n[ "$1" = --version ] && echo "codex-cli 0.166.0"\nexit 0\n'
+    path = host_tools.toolbox(tmp_path, stubs, ("git", "dirname", "mkdir", "mktemp", "rm", "ln", "id",
+                                                "sed", "cat", "chmod", "bash"))
+    harness = home / ".local" / "share" / "ea-system" / "harness"
+    return copy, path, {"HOME": str(home)}, log, harness
+
+
+def _calls(log):
+    return log.read_text() if log.exists() else ""
+
+
+def test_codex_alone_runs_setup_on_the_page_and_installs_no_claude_code(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path, codex=True)
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert re.search(r"skip\s+Claude Code\s+not installed, and setup does not need it", r.stdout)
+    assert re.search(r"ok\s+Codex\s+0\.166\.0 \(.*codex\), runs setup in place of Claude Code", r.stdout)
+    assert "Setup will use Codex. Claude Code is not installed" in r.stdout
+    assert "MISSING" not in r.stdout and not harness.exists(), "a check records nothing"
+    r = _run(["--no-launch"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Step 1 of 3: Codex, in place of Claude Code" in r.stdout
+    assert "scripts/install/setup_web.py" in r.stdout and 'claude "/setup"' not in r.stdout
+    assert "--bind" not in r.stdout and "ssh -L 8480:127.0.0.1:8480" in r.stdout
+    assert "claude.ai/install.sh" not in _calls(log) and "claude " not in _calls(log), \
+        "Claude Code is not installed"
+    assert not (tmp_path / "home" / ".local" / "bin" / "claude").exists()
+    assert harness.read_text().strip() == "codex"
+
+
+def test_claude_code_present_runs_setup_in_claude_code_as_before(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path, claude=True)
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert re.search(r"ok\s+Claude Code\s+2\.1\.0 \(.*claude\), runs setup\n", r.stdout)
+    assert "Codex" not in r.stdout
+    r = _run(["--no-launch"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Claude Code: already installed" in r.stdout and 'claude "/setup"' in r.stdout
+    assert "setup_web.py" not in r.stdout and "claude.ai/install.sh" not in _calls(log)
+    assert harness.read_text().strip() == "claude"
+
+
+def test_with_neither_it_installs_claude_code_and_says_codex_would_do(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path)
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert re.search(r"to do\s+Claude Code\s+not installed yet; this script installs it\. "
+                     r"An installed Codex would also do\.", r.stdout)
+    r = _run(["--no-launch"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "curl -fsSL https://claude.ai/install.sh" in _calls(log)
+    assert "Claude Code: installed" in r.stdout and 'claude "/setup"' in r.stdout
+    assert harness.read_text().strip() == "claude"
+
+
+def test_the_harness_flag_and_variable_pick_one_when_both_are_here(tmp_path):
+    copy, path, env, log, harness = _harness_box(tmp_path, claude=True, codex=True)
+    r = _run(["--check"], cwd=copy, path=path, env=env)
+    assert re.search(r"ok\s+Claude Code\s+.*, runs setup\n", r.stdout), "Claude Code by default"
+    assert "also here; setup uses Claude Code (--harness codex picks Codex)" in r.stdout
+    for how in (["--harness", "codex"], ["--harness=codex"]):
+        r = _run(["--no-launch", *how], cwd=copy, path=path, env=env)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "Setup will use Codex, as --harness codex asks" in r.stdout
+        assert "scripts/install/setup_web.py" in r.stdout and harness.read_text().strip() == "codex"
+    r = _run(["--no-launch"], cwd=copy, path=path, env={**env, "EA_HARNESS": "codex"})
+    assert "scripts/install/setup_web.py" in r.stdout
+    r = _run(["--no-launch", "--harness", "claude"], cwd=copy, path=path,
+             env={**env, "EA_HARNESS": "codex"})
+    assert 'claude "/setup"' in r.stdout, "the flag wins over the variable"
+    assert harness.read_text().strip() == "claude"
+    for bad in (["--harness", "gpt"], ["--harness"]):
+        r = _run(bad, cwd=copy, path=path, env=env)
+        assert r.returncode == 2 and "usage" in r.stderr, bad
+    r = _run(["--check"], cwd=copy, path=path, env={**env, "EA_HARNESS": "gpt"})
+    assert r.returncode == 2 and "usage" in r.stderr
+
+
+def test_a_preference_never_fails_the_install(tmp_path):
+    """--harness claude with only Codex installs Claude Code; --harness codex
+    with no Codex falls back to Claude Code and says so."""
+    copy, path, env, log, harness = _harness_box(tmp_path, codex=True)
+    r = _run(["--no-launch", "--harness", "claude"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "curl -fsSL https://claude.ai/install.sh" in _calls(log) and 'claude "/setup"' in r.stdout
+    copy2, path2, env2, _log2, _h = _harness_box(tmp_path / "two")
+    r = _run(["--check", "--harness", "codex"], cwd=copy2, path=path2, env=env2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert re.search(r"not here\s+Codex\s+--harness codex asks for it, and it is not installed", r.stdout)
+    assert "this script installs it, since Codex is not here either" in r.stdout
+
+
+def test_the_page_listens_on_the_tailnet_when_this_machine_has_one(tmp_path):
+    copy, path, env, _log, _h = _harness_box(tmp_path, codex=True, tailnet="100.101.102.103")
+    r = _run(["--no-launch", "--profile", "reviewer"], cwd=copy, path=path, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "scripts/install/setup_web.py --bind 100.101.102.103" in r.stdout
+    assert "on the tailnet can open it too" in r.stdout
+    assert "Pick reviewer on its first screen" in r.stdout
+
+
+def test_the_recorded_pick_starts_the_owner_steps(tmp_path, monkeypatch):
+    """owner_steps.py reads the pick: on Codex the Codex sign-in is a step and a
+    step typed in Claude Code is typed in a terminal."""
+    sys.path.insert(0, str(REPO / "scripts" / "install"))
+    import owner_steps
+    rec = tmp_path / "harness"
+    monkeypatch.setenv("EA_HARNESS_FILE", str(rec))
+    assert owner_steps.recorded_harness() == ""
+    rec.write_text("codex\n")
+    assert owner_steps.recorded_harness() == "codex"
+    rec.write_text("gpt\n")
+    assert owner_steps.recorded_harness() == ""
+    claude = {s["id"]: s for s in owner_steps.owner_steps("assistant", "linux")}
+    codex = {s["id"]: s for s in owner_steps.owner_steps("assistant", "linux", harness="codex")}
+    assert "codex" not in claude and "codex" in codex
+    assert claude["outlook"]["where"] == owner_steps.HERE_PROMPT
+    assert codex["outlook"]["where"] == codex["codex"]["where"] == owner_steps.TERMINAL
+    assert "codex" not in {s["id"] for s in owner_steps.owner_steps(
+        "assistant", "macos", harness="codex")}, "the Codex step runs on Linux only"
+    rec.write_text("codex\n")
+    page = [s["id"] for s in owner_steps.page_steps({"profile": "assistant", "chat": "web"}, "linux")]
+    assert "codex" in page
+    page = [s["id"] for s in owner_steps.page_steps({"profile": "assistant", "chat": "web",
+                                                     "harness": "claude"}, "linux")]
+    assert "codex" not in page
 
 
 def test_each_step_says_what_it_does_and_whether_it_asks_for_a_password():

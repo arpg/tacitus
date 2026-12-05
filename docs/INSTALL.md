@@ -24,7 +24,7 @@ Start the IT request first. Everything else fits in one sitting.
 |---|---|---|---|
 | An always-on machine with `sudo` | every mode | none | Linux (a server, a NUC) or macOS. WSL2 is untested. |
 | Claude Pro or Max | every mode | minutes | The EA's service account signs in with its own copy and uses your quota. |
-| Codex with a ChatGPT plan | optional, Linux | minutes | Only if you want Codex to do the work. With the Codex CLI on the machine, setup asks once: Claude or Codex. Without it, setup asks nothing about models (SETUP.md "Claude or Codex"). |
+| Codex with a ChatGPT plan | optional, Linux | minutes | Only if you want Codex to do the work. With the Codex CLI on the machine, setup asks once: Claude or Codex. Without it, setup asks nothing about models (SETUP.md "Claude or Codex"). With Codex and no Claude Code, `install.sh` installs no Claude Code and starts setup on its page in your browser. The service account still gets a Claude Code of its own, since reading mail and writing replies stay on Claude. |
 | An Outlook app registration | every mode | days, sometimes weeks | Send [docs/it-request.md](it-request.md) to your IT group. It lists the permissions, the data flow and the security model. If you can register apps yourself, see SETUP.md "Microsoft Graph app registration". |
 | A Google Cloud OAuth app | Google Calendar or Gmail | 15 minutes | SETUP.md "Google OAuth app". Google shows an "unverified app" screen at sign-in; continue through "Advanced". You are the only user. Publish the app, or Google ends the sign-in every 7 days. |
 | An `EA-Managed` Google calendar | `assistant` and `collaborator` (optional on `reviewer`) | 2 minutes | A secondary calendar where your scheduling rules live as recurring events. Setup tells you when to create it. |
@@ -80,10 +80,18 @@ clones the repository to `~/ea-system` when you are not already in a
 checkout, installs the Python packages, and opens Claude Code on the
 `/setup` skill. Running it again says what is already done and moves on.
 
+With Codex on your PATH and no Claude Code, it installs no Claude Code.
+It says that setup will use Codex and starts the setup page
+(`scripts/install/setup_web.py`), which asks the same questions in your
+browser with no AI behind it and ends with the steps left for the
+terminal. It records the pick in `~/.local/share/ea-system/harness`, and
+setup's "Claude or Codex" question starts from it.
+
 | Option | Effect |
 |---|---|
 | `./install.sh --check` | Print what the computer has and how many steps are yours; install nothing |
-| `./install.sh --no-launch` | Install, then print the two commands to start setup by hand (`cd ~/ea-system`, then `claude "/setup"`) |
+| `./install.sh --no-launch` | Install, then print the two commands to start setup by hand (`cd ~/ea-system`, then `claude "/setup"`, or the setup page on Codex) |
+| `./install.sh --harness codex` | With Claude Code and Codex both installed, run setup on Codex (the setup page); `claude`, the default, runs it in Claude Code and installs Claude Code when only Codex is here. `EA_HARNESS=codex` does the same |
 | `EA_SRC=<dir>` | Clone somewhere other than `~/ea-system` |
 | `EA_REPO=<url>` | Clone from another URL, for example your fork |
 | `EA_PYTHON=<path>` | Use this Python when the first one on PATH is too old or too new |

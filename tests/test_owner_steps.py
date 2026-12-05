@@ -31,6 +31,12 @@ OPTIONS = [dict(chat_platform=c, google=g, codex=x, drive=d)
            for d in (False, True)]
 
 
+@pytest.fixture(autouse=True)
+def _no_recorded_harness(tmp_path, monkeypatch):
+    """No pick recorded by install.sh, whatever this host's home holds."""
+    monkeypatch.setenv("EA_HARNESS_FILE", str(tmp_path / "no-harness"))
+
+
 def _norm(text: str) -> str:
     return " ".join(text.split())
 

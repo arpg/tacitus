@@ -334,8 +334,11 @@ to `user-profile.json`.
 is always set up (ea-bot's login above). Ask only when the user has the
 Codex CLI (`command -v codex` prints a path), and not on macOS, where the
 Codex step does not run yet; otherwise ask nothing, say in one line that
-Claude does the work, and go on. Ask "Which AI should do the work?" with
-these two answers, word for word; recommend Claude:
+Claude does the work, and go on. `install.sh` records the program setup
+started on in `~/.local/share/ea-system/harness` (`claude` or `codex`;
+`python3 scripts/install/owner_steps.py list` reads it): start from it.
+Ask "Which AI should do the work?" with these two answers, word for word;
+recommend Claude, or Codex when the recorded pick is `codex`:
 
 - `Claude`: Claude does the work, on the Claude plan ea-bot signed in with.
 - `Codex`: Codex does the work, on your ChatGPT plan. Reading your mail and writing replies stay on Claude.
