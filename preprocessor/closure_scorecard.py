@@ -103,9 +103,11 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 try:
+    import brand as _brand
     import closure as _closure
     import ledger as _ledger
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import brand as _brand
     from preprocessor import closure as _closure
     from preprocessor import ledger as _ledger
 
@@ -402,8 +404,9 @@ def _items(n: int) -> str:
 def sentence(w: dict) -> str:
     """One plain sentence for a week's numbers, or "" when nothing finished:
     "Last week 31 of 40 finished items closed without you having to tell
-    Tacitus, 9 of them with a yes on a card, and 2 came back." `came back`
-    is the items Tacitus closed by itself that were opened again."""
+    Tacitus, 9 of them with a yes on a card, and 2 came back." The
+    assistant's name is the brand's (brand.assistant). `came back` is the
+    items the assistant closed by itself that were opened again."""
     n = int(w.get("finished") or 0)
     if not n:
         return ""
@@ -411,7 +414,7 @@ def sentence(w: dict) -> str:
     caught = sum(int(paths.get(p) or 0) for p in CAUGHT)
     card = int(paths.get("confirmed") or 0)
     back = int(w.get("came_back") or 0)
-    text = f"Last week {caught} of {_items(n)} closed without you having to tell Tacitus"
+    text = f"Last week {caught} of {_items(n)} closed without you having to tell {_brand.assistant()}"
     if card:
         text += f", {card} of them with a yes on a card"
     if back:

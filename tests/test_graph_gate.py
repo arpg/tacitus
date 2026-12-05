@@ -4,7 +4,9 @@ address and id here is made up."""
 import base64
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -243,9 +245,20 @@ def test_no_sign_in_is_said_plainly():
 
 # -- the wire, and graph_client with the gate installed -------------------------
 @pytest.fixture
-def served(tmp_path, monkeypatch):
+def sock_path():
+    """A socket path every platform accepts: macOS allows 104 bytes for one,
+    and a test's own temporary directory there is longer than that."""
+    d = tempfile.mkdtemp(prefix="gate-", dir="/tmp")
+    path = os.path.join(d, "g.sock")
+    assert len(path.encode()) < 100, path
+    yield path
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch, sock_path):
     g, up, lines = make()
-    path = str(tmp_path / "gate.sock")
+    path = sock_path
     server = gate_mod.serve(g, path, {os.geteuid()})
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -278,9 +291,9 @@ def test_a_refusal_is_an_error_with_the_reason(served):
     assert "refused" in str(e.value) and e.value.response.status_code == 403
 
 
-def test_another_user_is_not_served(tmp_path, monkeypatch):
+def test_another_user_is_not_served(monkeypatch, sock_path):
     g, up, _ = make()
-    path = str(tmp_path / "gate.sock")
+    path = sock_path
     server = gate_mod.serve(g, path, {os.geteuid() + 1})
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("EA_GRAPH_GATE_SOCKET", path)

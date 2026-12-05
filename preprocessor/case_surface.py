@@ -56,6 +56,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import brand as _brand  # noqa: E402
 
 OPEN_STATES = ("asked", "accepted", "drafted", "ready")
 DECLINED = "declined"
@@ -133,8 +134,8 @@ class Words:
     home_label_new: str = "Work request"
     asked_many: str = "Do it and deliver {n}."
     asked_none: str = "Do it. No parts are named yet."
-    next_draft: str = "Tacitus can draft it from the materials."
-    next_deliver: str = "Tacitus can help you deliver it."
+    next_draft: str = f"{_brand.assistant()} can draft it from the materials."
+    next_deliver: str = f"{_brand.assistant()} can help you deliver it."
     join_title: str = ":memo: *Is this the same request?*"
     join_kept: str = "Two requests may be the same one."
     join_choices: tuple = ("Same one", "A different one")
@@ -184,8 +185,8 @@ LETTER = Words(
     heading="Letters you are writing", heading_due="Letters due",
     home_label="Letter", home_label_new="Letter request",
     asked_many="Write and submit it to {n}.", asked_none="Write it. No places to send it are named yet.",
-    next_draft="Tacitus can draft the letter from the materials.",
-    next_deliver="Tacitus can help you submit it to the next destination.",
+    next_draft=f"{_brand.assistant()} can draft the letter from the materials.",
+    next_deliver=f"{_brand.assistant()} can help you submit it to the next destination.",
     join_title=":memo: *Is this the same person?*",
     join_kept="Two letter requests may be from the same person.",
     join_choices=("Same person", "Someone else"),
@@ -214,8 +215,8 @@ REVIEW = Words(
     heading="Reviews you are doing", heading_due="Reviews due",
     home_label="Review", home_label_new="Review request",
     asked_many="Review it and return {n}.", asked_none="Review it. Nothing to return is named yet.",
-    next_draft="Tacitus can draft the report from your points.",
-    next_deliver="Tacitus can help you return it.",
+    next_draft=f"{_brand.assistant()} can draft the report from your points.",
+    next_deliver=f"{_brand.assistant()} can help you return it.",
     join_title=":memo: *Is this the same review?*", join_kept="Two review requests may be the same one.",
     join_said=("Recorded: one review now.", "Recorded: two reviews."),
     rule=("One review the owner does. It is done only when every report is returned. "
@@ -241,8 +242,8 @@ FORM = Words(
     heading="Forms to fill in", heading_due="Forms due",
     home_label="Form", home_label_new="Form request",
     asked_many="Fill in and submit {n}.", asked_none="Fill it in. Nothing to submit is named yet.",
-    next_draft="Tacitus can fill in what your records show.",
-    next_deliver="Tacitus can help you submit it.",
+    next_draft=f"{_brand.assistant()} can fill in what your records show.",
+    next_deliver=f"{_brand.assistant()} can help you submit it.",
     join_title=":memo: *Is this the same form?*", join_kept="Two form requests may be the same one.",
     join_said=("Recorded: one form now.", "Recorded: two forms."),
     rule=("One form the owner fills in. It is done only when every form is submitted. "
@@ -269,8 +270,8 @@ REPORT = Words(
     heading="Reports you are writing", heading_due="Reports due",
     home_label="Report", home_label_new="Report request",
     asked_many="Write it and deliver {n}.", asked_none="Write it. No parts are named yet.",
-    next_draft="Tacitus can draft it from the materials.",
-    next_deliver="Tacitus can help you deliver it.",
+    next_draft=f"{_brand.assistant()} can draft it from the materials.",
+    next_deliver=f"{_brand.assistant()} can help you deliver it.",
     join_title=":memo: *Is this the same report?*", join_kept="Two report requests may be the same one.",
     join_said=("Recorded: one report now.", "Recorded: two reports."),
     rule=("One report the owner writes. It is done only when every part is delivered. "
@@ -1842,7 +1843,7 @@ def answer_which(q: dict, pick, *, runner=None) -> dict:
         return {"ok": False, "said": "This question changed since the card. Nothing was done."}
     out = (runner or _cli)(["answer", "--question", str(q.get("id") or ""), "--choice", text])
     if not out or out.get("error"):
-        return {"ok": False, "said": "Your answer was not recorded. Ask me in Ask Tacitus."}
+        return {"ok": False, "said": f"Your answer was not recorded. Ask me in Ask {_brand.assistant()}."}
     none = text == choices[-1] and text.lower().startswith("none")
     return {"ok": True, "said": "Recorded. Nothing is marked done." if none
             else "Recorded. That one is marked done."}
@@ -2221,7 +2222,7 @@ def answer(case: dict, choice: str, *, dest: str = "", text: str = "", question:
 
     def done(out: dict, yes: str) -> dict:
         ok = bool(out) and not out.get("error")
-        return {"ok": ok, "said": yes if ok else "Your answer was not recorded. Ask me in Ask Tacitus."}
+        return {"ok": ok, "said": yes if ok else f"Your answer was not recorded. Ask me in Ask {_brand.assistant()}."}
     if choice in ("join_same", "join_other"):
         if not question:
             return {"ok": False, "said": "This question changed since the card. Nothing was done."}
@@ -2492,7 +2493,7 @@ def home_brief(case: dict, today: date, lv: str = "full", news=None) -> dict:
         standing.append(news_words(news, lv))
     q = w.question
     if f["new"]:
-        nxt = f"Tacitus waits for your answer: {q[0].lower() + q[1:]}"
+        nxt = f"{_brand.assistant()} waits for your answer: {q[0].lower() + q[1:]}"
     elif st == "undated":
         nxt = f"Pick one date. Every {one} goes under it, and it stays off your list until near then."
     elif st == "ready":
@@ -2506,7 +2507,7 @@ def home_brief(case: dict, today: date, lv: str = "full", news=None) -> dict:
     due = (f"Due {day_words(nd, today)}." if nd and nd == by else
            f"Next due {day_words(nd, today)}." if nd else "No due date yet.")
     if home_join(case):
-        nxt = "Tacitus waits for your answer: " + card_text_plain(w.join_title)
+        nxt = f"{_brand.assistant()} waits for your answer: " + card_text_plain(w.join_title)
     return {"what": f"{nm}.", "asked": asked, "due": due, "standing": standing[:4], "next": nxt}
 
 

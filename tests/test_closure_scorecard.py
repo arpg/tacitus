@@ -261,6 +261,21 @@ def test_the_sentence_never_uses_the_words_of_the_code():
         assert word not in text.split() and word not in text
 
 
+def test_the_sentence_names_the_assistant_by_the_brand(tmp_path, monkeypatch):
+    import brand
+    f = tmp_path / "brand.json"
+    f.write_text(json.dumps({"product": "Harbor", "assistant": "Wren"}))
+    monkeypatch.setenv("EA_BRAND_FILE", str(f))
+    brand.reset()
+    try:
+        one = {"evidence": 1, "promoted": 0, "quiet": 0, "rule": 0, "confirmed": 0, "owner": 1}
+        text = sc.sentence(_week(finished=2, paths=one))
+    finally:
+        monkeypatch.delenv("EA_BRAND_FILE")
+        brand.reset()
+    assert text == "Last week 1 of 2 finished items closed without you having to tell Wren."
+
+
 def test_week_line_reads_the_week_before_todays():
     b = Book().row("a").ev("a", "close", MON, signal="user_archived", tier="decisive")
     b.row("b").ev("b", "close", TUE, signal="user_stated", tier="decisive")

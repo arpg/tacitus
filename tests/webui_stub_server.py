@@ -211,7 +211,9 @@ With `sign=True` (or `--sign`) it signs the app's files as the bot does
 (web_bundle, which needs the cryptography package) and serves the signed
 manifest at /chat/manifest.sig.json, and a relay pairing carries its
 hash; `files_served` maps a file's name to the bytes served in its place,
-as a server that changed it would.
+as a server that changed it would. `brand` is /api/me's brand block
+(docs/brand.md); with a `manifest` the stub serves that file with the
+product's name, as the bot writes it.
 
 `slow` holds answers back on purpose ("GET /settings/details": seconds,
 or a list of them, one per request in order). With WEBUI_STRESS set
@@ -431,8 +433,12 @@ class Stub:
                  subscriptions: list | None = None, public_url: str | None = None,
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
-                 one_list: bool = False, sky: dict | bool | None = None):
+                 one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None):
         self.cond = threading.Condition()
+        # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
+        # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
+        # product's name.
+        self.brand = brand
         self.stress = stress_spec()
         self.rng = random.Random(f"{self.stress['seed']}:{next(_STUBS)}") if self.stress else None
         # Answers held back on purpose: "METHOD /api-path-prefix" -> the seconds an answer waits once the
@@ -1569,6 +1575,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "bundle": s.bundle.hash if s.bundle else "",
                                     "settings": s.settings, "push": s.push, "light": s.status is not None,
                                     "home": s.home is not None, "one_list": s.one_list,
+                                    **({"brand": s.brand} if s.brand is not None else {}),
                                     **({"rooms": s.rooms} if s.rooms is not None else {}),
                                     **({"relay": True} if s.relay_pairing else {}),
                                     **({"owner_routes": s.owner_routes, "handoff": s.handoff} if s.owner_routes else {})})
@@ -1970,6 +1977,11 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(*self.stub.own("remove", parts[1], parts[2], {}))
 
     def _static(self, name: str) -> None:
+        brand = self.stub.brand or {}
+        if brand.get("manifest") and name == brand["manifest"]:
+            doc = json.loads((WEBUI / "manifest.webmanifest").read_text())
+            doc.update(name=brand["product"], short_name=brand["product"])
+            return self._send(200, json.dumps(doc).encode(), "application/manifest+json")
         path = (WEBUI / name).resolve()
         if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
             return self._json(404, {"error": "not found"})

@@ -123,6 +123,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
+from . import names as _names
 from .cards import DEFAULT_MAX_AGE_S
 
 log = logging.getLogger("chat.web.state")
@@ -162,9 +163,9 @@ CARD_EVENTS = frozenset({"update", "card", "status"})
 # The bot's reactions on the owner's message: at work, and a failed turn.
 BUSY = frozenset({"eyes", "hourglass_flowing_sand"})
 FAILED = frozenset({"x", "warning"})
-NOT_ANSWERED = "Tacitus did not answer this. Ask again."
+NOT_ANSWERED = f"{_names.assistant()} did not answer this. Ask again."
 # The owner wrote after a live card and the bot is changing it (rule 1a).
-CHANGE_WORKING = "Tacitus is working on your change."
+CHANGE_WORKING = f"{_names.assistant()} is working on your change."
 # The relay's notice of a new device (relay_client._tell_owner) and the
 # pairing code it names.
 DEVICE_NOTICE_RE = re.compile(r"a new device asks to reach tacitus\b.*?pairing code (\d{3}) ?(\d{3})",
@@ -193,7 +194,7 @@ _POST_NAMES = (
     (re.compile(r"^a new device asks to reach\b", re.I), "A new-device notice"),
     (re.compile(r"^reconcile:", re.I), "The nightly ledger reconcile"),
     (re.compile(r"^(?:ea (?:boundary|persistence|health)|release tests?|remote llm shadow run"
-                r"|voice measurement|invite eval)\b", re.I), "A health check from Tacitus"),
+                r"|voice measurement|invite eval)\b", re.I), f"A health check from {_names.assistant()}"),
     (re.compile(r"\bdigest\b", re.I), "A digest"),
 )
 QUIET_TAIL = "it needs nothing from you until you write in it."
@@ -343,7 +344,7 @@ CARD_PLACE = "Action requests"
 CARD_WAITS = "Its request in Action requests waits for you."
 # The same reason as rows stored before the place had its name hold it.
 CARD_WAITS_BEFORE = "Its card in Direct messages waits for you."
-CARD_BUSY = "Tacitus is acting on the button you pressed."
+CARD_BUSY = f"{_names.assistant()} is acting on the button you pressed."
 # Where a linked card sits, in the prompt's line for it.
 LINKED_PLACE = CARD_PLACE
 # The words that name the place in the bot's pointer, on Slack (the DM) and
@@ -561,13 +562,13 @@ def post_name(first: dict, origin: str = "") -> str:
     reason: a card, a briefing, a digest, a health check, a notice (a
     notifier key was recorded), else a post."""
     if first.get("kind") in ("card", "status"):
-        return "A card from Tacitus"
+        return f"A card from {_names.assistant()}"
     line = plain(first.get("text"), 200)
     for rx, name in _POST_NAMES:
         m = rx.search(line)
         if m:
             return name or f"The {m.group(1).lower()} {m.group(2).lower()}"
-    return "A notice from Tacitus" if origin else "A post from Tacitus"
+    return f"A notice from {_names.assistant()}" if origin else f"A post from {_names.assistant()}"
 
 
 def plain_text(text: str | None) -> str:
@@ -605,8 +606,8 @@ def unanswered(messages: list[dict], now: float) -> tuple[str, str, float] | Non
     at = max(float(m.get("posted_at") or 0) for m in [mine, *after])
     if now - at >= WORKING_WINDOW_S:
         return "needs_you", NOT_ANSWERED, wrote
-    return "working", ("Tacitus is working on your last message." if r & BUSY or after
-                       else "You wrote last and Tacitus has not answered yet."), wrote
+    return "working", (f"{_names.assistant()} is working on your last message." if r & BUSY or after
+                       else f"You wrote last and {_names.assistant()} has not answered yet."), wrote
 
 
 def _changed_at(m: dict) -> float:
@@ -719,7 +720,7 @@ def decide(messages: list[dict], *, channel: dict | None = None,
                  default=None)
     if latest is not None and outcome(latest.get("text")) == "busy" \
             and now - float(latest.get("updated_at") or 0) < WORKING_WINDOW_S:
-        return "working", "rule", "Tacitus is acting on the button you pressed."
+        return "working", "rule", f"{_names.assistant()} is acting on the button you pressed."
 
     # 4. A card acted on (its status line as the bot records it), and
     # nothing after it asks anything.
@@ -1089,7 +1090,7 @@ WORD_STATES = {"no_reply": ("done", "You said this needs no reply."),
 # owner's own model does not answer): code's reasons.
 CODE_OPEN = "Something linked to this is still open."
 CODE_WAITS = "Something linked to this waits on someone else."
-CODE_ASKED = "Tacitus asked you something."
+CODE_ASKED = f"{_names.assistant()} asked you something."
 CODE_STAYS = "Your own model could not read this, so the state stays as it was."
 
 

@@ -372,7 +372,8 @@ def test_the_conversation_index_names_the_web_chats_channels_as_the_app_does():
     web = types.SimpleNamespace(name="web", store=types.SimpleNamespace(channel=rows.get),
                                 is_dm=lambda cid: cid == "dm")
     src = BOT_SRC[BOT_SRC.index("_WEB_CHANNEL_NAMES = {"):BOT_SRC.index("\ndef _colleague_command(")]
-    ns = {"FRONTEND": web, "CHANNEL_ID": "main", "CHANNEL_NAME": "ea", "SCHED_CHANNEL_ID": "sched",
+    import brand
+    ns = {"FRONTEND": web, "CHANNEL_ID": "main", "CHANNEL_NAME": "ea", "SCHED_CHANNEL_ID": "sched", "_brand": brand,
           "_channel_scope": lambda cid: {"name": "ea-atlas"} if cid == "r1" else None}
     exec(src, ns)
     label = ns["_channel_label"]

@@ -95,11 +95,55 @@ const S = {
   looking: false,       // a look for a new release is under way
   lookedAt: 0,          // when the app last looked, coming back to the screen
   light: null,          // the status light's summary (GET /status, the `light` event)
+  titleCount: 0,        // the unread count in the page's title
 };
 
 const $ = (id) => document.getElementById(id);
 const tkey = (ch, tk) => ch + '\n' + tk;
 const threadOf = (m) => m.thread_key || m.id;
+
+/* -- The names a person meets (docs/brand.md) ----------------------- */
+
+// The product's name (the title, the Home Screen name) and the assistant's (its messages, "Ask ..."). The bot sends
+// them in /api/me, and this browser keeps the last ones, so the next start shows them before the bot answers. Each
+// reaches the page as text only; a name that fails the bot's own check reads as the engine's.
+const ENGINE = 'Tacitus';
+const BRAND_KEY = 'tacitus-brand';
+const BRAND_MANIFEST = 'brand.webmanifest';
+const B = { product: ENGINE, assistant: ENGINE, engine: ENGINE, powered_by: '', manifest: '' };
+const NAME_RE = /^\p{L}[\p{L}0-9 .'-]{0,23}$/u;
+const NAMES = ['product', 'assistant', 'engine'];
+function useBrand(b, keep = true) {
+  if (!b || typeof b !== 'object') return;
+  for (const k of NAMES) B[k] = typeof b[k] === 'string' && NAME_RE.test(b[k]) ? b[k] : ENGINE;
+  B.powered_by = B.product === B.engine ? '' : `Powered by ${B.engine}`;
+  B.manifest = b.manifest === BRAND_MANIFEST ? BRAND_MANIFEST : '';
+  if (keep) { // the engine's own names keep nothing
+    try { if (NAMES.some((k) => B[k] !== ENGINE)) localStorage.setItem(BRAND_KEY, JSON.stringify(B)); else localStorage.removeItem(BRAND_KEY); } catch { /* read from /api/me at each start */ }
+  }
+  drawBrand();
+}
+const pageTitle = () => (S.titleCount ? `(${S.titleCount}) ${B.product}` : B.product);
+// The names in the page's own markup (each [data-brand] element, the title, the labels and the drawer's foot).
+function drawBrand() {
+  if (S.halted) return; // the refusal took the page
+  document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
+  document.title = pageTitle();
+  document.querySelector('meta[name="apple-mobile-web-app-title"]').setAttribute('content', B.product);
+  document.querySelector('a.brand').setAttribute('aria-label', `${B.product}, go to Home`);
+  $('welcome').setAttribute('aria-label', `Welcome to ${B.product}`);
+  $('tour-again').querySelector('.s-label').textContent = `How ${B.product} works`;
+  $('powered-by').textContent = B.powered_by;
+  $('powered-by').hidden = !B.powered_by;
+  homeScreenLink();
+}
+// The Home Screen's name: the bot's own web manifest when the product has a name of its own. A new link element makes
+// the browser read it again (`fresh`: once the worker holds the release that names the file).
+function homeScreenLink(fresh = false) {
+  const old = document.querySelector('link[rel="manifest"]');
+  const want = B.manifest || 'manifest.webmanifest';
+  if (old && (old.getAttribute('href') !== want || (fresh && B.manifest))) old.replaceWith(h('link', { rel: 'manifest', href: want }));
+}
 
 /* -- DOM and HTTP helpers ------------------------------------------- */
 
@@ -681,7 +725,7 @@ async function act(msg, body, box) {
   note.textContent = 'Working...';
   try {
     const r = await call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, body);
-    note.textContent = 'Received. The card updates when Tacitus answers.';
+    note.textContent = `Received. The card updates when ${B.assistant} answers.`;
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
     if (w && w.modal) { note.textContent = ''; openModal(r.trigger, w.modal); }
@@ -778,7 +822,7 @@ function openModal(trigger, view) {
     try {
       await call('POST', `/modals/${enc(trigger)}`, { values });
       dlg.close();
-      toast('Saved. The card updates when Tacitus answers.');
+      toast(`Saved. The card updates when ${B.assistant} answers.`);
     } catch (x) {
       err.textContent = x.message;
     } finally {
@@ -790,8 +834,8 @@ function openModal(trigger, view) {
   (fields[0] ? fields[0][2] : save).focus();
 }
 
-const noCards = () => (T.rec && T.rec.hosted ? 'Approve this in Tacitus on your phone: this computer'
-  : 'Approve this in Tacitus on your computer: this phone') + ' does not press card buttons unless you allow it there.';
+const noCards = () => (T.rec && T.rec.hosted ? `Approve this in ${B.product} on your phone: this computer`
+  : `Approve this in ${B.product} on your computer: this phone`) + ' does not press card buttons unless you allow it there.';
 
 // The lock marks a card whose press passes the bot's confirmation gate (its token or its stale-card check: a send, a
 // meeting, a publish, a plugin's or the browser's write); any other card keeps its own leading emoji.
@@ -869,7 +913,7 @@ function renderMsg(m) {
   const el = h('article', { class: `msg ${own ? 'own' : 'bot'} kind-${m.kind || 'message'}${m.deleted ? ' removed' : ''}${editing}`, 'data-id': m.id });
   const edited = m.kind === 'message' && !m.deleted && m.updated_at && m.posted_at && m.updated_at - m.posted_at > 1;
   el.append(h('header', { class: 'meta' },
-    h('span', { class: 'who' }, own ? 'You' : 'Tacitus'),
+    h('span', { class: 'who' }, own ? 'You' : B.assistant),
     h('time', { datetime: new Date((m.posted_at || 0) * 1000).toISOString() }, when(m.posted_at)),
     edited ? h('span', { class: 'edited' }, 'edited') : null, msgAct(m)));
   if (m.deleted) el.append(h('div', { class: 'text' }, 'You removed this message'));
@@ -892,7 +936,8 @@ function renderMsg(m) {
 
 const chan = (id) => S.channels.find((c) => c.id === id);
 const KIND_NAMES = { main: 'Ask Tacitus', dm: 'Action requests', sched: 'Scheduling', digest: 'Mail digests' }; // a room: its name, no "ea-"
-const channelName = (c) => (c ? KIND_NAMES[c.kind] || String(c.name || c.id).replace(/^ea-(?=.)/, '') : '');
+const kindName = (kind) => (kind === 'main' ? `Ask ${B.assistant}` : KIND_NAMES[kind]); // Ask takes the assistant's own name
+const channelName = (c) => (c ? kindName(c.kind) || String(c.name || c.id).replace(/^ea-(?=.)/, '') : '');
 const hashFor = (ch, tk) => '#/' + enc(ch) + (tk ? '/' + enc(tk) : '');
 
 // The thread on screen shows no count while the page is in view: the owner is reading it (readSoon).
@@ -984,7 +1029,8 @@ function renderChannels() {
       h('summary', { onclick: () => { S.archivedOpen = !fold.open; } }, `Archived (${old.length})`), old.map(item));
     box.append(fold);
   }
-  document.title = total ? `(${total}) Tacitus` : 'Tacitus';
+  S.titleCount = total;
+  document.title = pageTitle();
   fitNav();
   const here = !S.homeView && chan(S.channel);
   const others = total - (here && !here.archived && !here.muted && !here.hidden ? countFor(here) : 0);
@@ -1212,7 +1258,7 @@ function caseBrief(r) {
   const flip = (e) => { const on = !S.reqMore.has(r.id), b = e.currentTarget;
     if (on) S.reqMore.add(r.id); else S.reqMore.delete(r.id);
     b.previousSibling.classList.toggle('h-fold', !on); b.textContent = on ? 'Show less' : 'Show more'; b.setAttribute('aria-expanded', String(on)); };
-  return h('div', { class: 'req-brief' }, h('p', { class: 'h-label' }, 'What Tacitus knows'), h('div', { class: `text${long && !more ? ' h-fold' : ''}` },
+  return h('div', { class: 'req-brief' }, h('p', { class: 'h-label' }, `What ${B.assistant} knows`), h('div', { class: `text${long && !more ? ' h-fold' : ''}` },
     markdown(t)), long ? h('button', { type: 'button', class: 'btn plain small', 'aria-expanded': String(more), onclick: flip }, more ? 'Show less' : 'Show more') : null);
 }
 
@@ -1370,7 +1416,7 @@ const homeItem = (it) => {
   const acts = !(a && !a.back) && !x.pending ? x.acts || [] : []; // the open item's own, else the list's
   return h('li', { class: `${row ? '' : `req u-${a && !a.back ? 'done' : it.urgency || 'calm'} `}h-block${open ? ' open' : ''}`, 'data-ref': ref },
     h('button', { type: 'button', class: row ? 'h-row' : 'req-head h-item', 'aria-expanded': String(open), 'aria-controls': id,
-      'data-key': `${ref}/head`, 'data-pane': 'head', onclick: () => toggleItem(ref) }, ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : 'Tacitus'),
+      'data-key': `${ref}/head`, 'data-pane': 'head', onclick: () => toggleItem(ref) }, ...(row ? [h('span', { class: `h-by by-${it.by}` }, it.by === 'you' ? 'You' : B.assistant),
       h('span', { class: 'h-title' }, it.title), h('time', {}, hm(it.at))]
       : [h('span', { class: 'h-top' }, h('span', { class: 'h-label' }, it.label), word ? h('span', { class: `req-flag u-${it.urgency}` }, word) : null,
         it.project ? h('span', { class: 'req-proj' }, it.project) : null), h('span', { class: 'h-title' }, it.title),
@@ -1429,7 +1475,7 @@ async function followHere() {
 }
 // This device's location, read only on a tap, and sent to the owner's own Tacitus alone.
 const located = (then) => (navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => then(p.coords),
-  () => toast('Tacitus could not get this device\'s location.'), { timeout: 15000, maximumAge: 600000 }) : toast('This device cannot tell where it is.'));
+  () => toast(`${B.product} could not get this device's location.`), { timeout: 15000, maximumAge: 600000 }) : toast('This device cannot tell where it is.'));
 const skyHere = () => located((c) => call('POST', '/home/here', { lat: c.latitude, lon: c.longitude, tz: homeZone() })
   .then((r) => { toast(r.said || 'Saved.'); loadHome(); }, (e) => toast(`Not saved: ${e.message}`)));
 
@@ -1665,7 +1711,7 @@ async function loadItem(ref, opened = false) {
   const n = (S.itemSeq[ref] = (S.itemSeq[ref] || 0) + 1);
   let x;
   try { x = await call('GET', `/home/item?ref=${enc(ref)}&tz=${enc(homeZone())}`); } catch (e) {
-    x = { ...S.homeCards.get(ref), error: `Tacitus could not open this item: ${e.message}` };
+    x = { ...S.homeCards.get(ref), error: `${B.assistant} could not open this item: ${e.message}` };
   }
   if (n !== S.itemSeq[ref]) return;
   S.homeCards.set(ref, x);
@@ -1677,7 +1723,7 @@ async function loadItem(ref, opened = false) {
 async function deeper(ref) {
   const n = S.itemSeq[ref];
   let out;
-  try { out = await call('POST', '/home/deeper', { ref }); } catch (e) { out = { state: 'failed', note: `Tacitus could not start reading it: ${e.message}` }; }
+  try { out = await call('POST', '/home/deeper', { ref }); } catch (e) { out = { state: 'failed', note: `${B.assistant} could not start reading it: ${e.message}` }; }
   const x = S.itemSeq[ref] === n && S.homeCards.get(ref); // a read since is newer than this answer
   if (x && ['working', 'failed'].includes(out.state)) { x.deeper = { ...x.deeper, state: out.state, note: out.note }; drawItem(ref); }
   else if (x && out.state !== (x.deeper || {}).state) loadItem(ref);
@@ -1729,7 +1775,7 @@ function tellPart(it, x) {
   const ref = refOf(it), n = x.note, last = n.last || {}, busy = last.state === 'working', id = `hn-${ref}`, out = [];
   if (last.state) {
     out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, 'You asked: '), last.asked),
-      busy ? h('p', { class: 'req-busy', role: 'status' }, 'Tacitus is working on it.')
+      busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
         : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
       last.state === 'drafted' ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
         href: last.card }, 'Open it in Action requests')] : null) : null,
@@ -1739,7 +1785,7 @@ function tellPart(it, x) {
   const box = Object.assign(h('textarea', { id, class: 'card-ask', rows: 2, maxlength: 600, 'data-key': `${ref}/tell`, enterkeyhint: 'send',
     placeholder: 'A question, or what the reply should say', oninput: () => { S.homeNotes[ref] = box.value; sync(); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } } }), { value: S.homeNotes[ref] || '' });
-  const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, 'Tell Tacitus');
+  const go = h('button', { type: 'button', class: 'btn primary', 'data-key': `${ref}/tell-go`, onclick: () => send() }, `Tell ${B.assistant}`);
   const sync = () => { go.disabled = busy || cardsOff() || !box.value.trim(); };
   const send = () => { // the words leave the box as they go, so a redraw while they are on their way draws it empty
     if (go.disabled) return;
@@ -1751,7 +1797,7 @@ function tellPart(it, x) {
   const chips = (n.chips || []).map((c) => h('button', { type: 'button', class: 'btn answer-pick', onclick: () => {
     box.value = S.homeNotes[ref] = c; sync(); box.focus(); box.setSelectionRange(c.length, c.length); } }, c));
   sync();
-  return [...out, h('label', { for: id, class: 'h-label' }, 'Tell Tacitus what to do'),
+  return [...out, h('label', { for: id, class: 'h-label' }, `Tell ${B.assistant} what to do`),
     chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, box, h('div', { class: 'card-actions' }, go)];
 }
 // The choices as buttons, as Action requests' decision draws its answers for an item that waits on one.
@@ -1804,7 +1850,7 @@ function deeperPart(it, d, m) {
   const ref = refOf(it), x = S.homeCards.get(ref) || {}, busy = ['working', 'none'].includes(d.state) || d.stale;
   const done = d.state === 'ready' && !busy, more = S.homeMore.has(ref), long = (d.text || '').length > 320 || (d.text || '').split('\n').length > 8;
   const by = S.showDetails === true && done && (d.by === 'local' ? 'Your own model' : d.model || (d.by && 'Claude or Codex'));
-  const note = d.note || (d.state === 'failed' ? 'Tacitus could not read the messages this time.' : d.state === 'unavailable' && d.text);
+  const note = d.note || (d.state === 'failed' ? `${B.assistant} could not read the messages this time.` : d.state === 'unavailable' && d.text);
   return [...(d.text && d.state !== 'unavailable' ? [h('p', { class: 'h-label' }, 'From the messages'),
     h('div', { class: `text${long && !more ? ' h-fold' : ''}` }, markdown(d.text)), long ? h('button', { type: 'button', class: 'btn plain small',
       'aria-expanded': String(more), onclick: () => { more ? S.homeMore.delete(ref) : S.homeMore.add(ref); drawItem(ref); } },
@@ -2109,7 +2155,7 @@ async function openThread(ch, tk, token) {
   const box = $('messages');
   S.nodes = new Map();
   const isNew = !tk || tk === NEW_THREAD;
-  $('text').placeholder = !isNew ? 'Reply' : (chan(ch) || {}).kind === 'main' ? 'Ask Tacitus' : `Message ${channelName(chan(ch))}`;
+  $('text').placeholder = !isNew ? 'Reply' : (chan(ch) || {}).kind === 'main' ? `Ask ${B.assistant}` : `Message ${channelName(chan(ch))}`;
   if (isNew) {
     $('thread-title').textContent = 'New conversation';
     box.replaceChildren(h('p', { class: 'empty' }, tk ? 'Write your message below. It starts a new conversation.'
@@ -2595,7 +2641,7 @@ async function submit(build, text, files) {
   S.sending = true;
   $('composer').classList.add('busy');
   try {
-    const m = await sending(() => build(ch, tk), () => note('Tacitus is not answering (a restart?). Trying again.'));
+    const m = await sending(() => build(ch, tk), () => note(`${B.assistant} is not answering (a restart?). Trying again.`));
     sent(place, text, files);
     note('');
     if (m && m.id) ingest(m);
@@ -2850,7 +2896,7 @@ function findRows() {
   }
   add('places', findPlaces(q));
   add('items', ((g.items || {}).rows || []).map((r) => ({ title: r.title, tag: r.state,
-    detail: r.state === 'closed' ? `Closed ${when(r.at, true)} by ${r.by === 'you' ? 'you' : 'Tacitus'}` : r.detail,
+    detail: r.state === 'closed' ? `Closed ${when(r.at, true)} by ${r.by === 'you' ? 'you' : B.assistant}` : r.detail,
     go: () => (r.on_home || listOf(r.ref) ? openOnHome(r.ref) : newMessage(`About "${r.title}" (${r.state}): `)) })), (g.items || {}).n);
   add('people', ((g.people || {}).rows || []).map((r) => ({ title: r.title, detail: r.detail, stay: true,
     go: () => { $('find-q').value = F.q = r.title; Object.assign(F, { scope: 'items', at: 0, got: null }); findDraw(); findRun(); } })), (g.people || {}).n);
@@ -2858,12 +2904,12 @@ function findRows() {
     detail: [channelName(chan(r.channel)) || r.channel_name, when(r.at, true)].filter(Boolean).join(' · '),
     go: () => goTo(hashFor(r.channel, r.thread_key)) })), (g.conversations || {}).n);
   add('messages', ((g.messages || {}).rows || []).map((r) => ({ title: plainLine(r.snippet), words: wordsOf(q),
-    detail: `${r.author === 'owner' ? 'You' : 'Tacitus'} · ${when(r.posted_at)} · in ${threadTitle({ text: r.thread_title })}`,
+    detail: `${r.author === 'owner' ? 'You' : B.assistant} · ${when(r.posted_at)} · in ${threadTitle({ text: r.thread_title })}`,
     go: () => {
       S.hit = { ch: r.channel, tk: r.thread_key, id: r.id, words: wordsOf(q) };
       if (location.hash === hashFor(r.channel, r.thread_key)) showHit(); else goTo(hashFor(r.channel, r.thread_key));
     } })), (g.messages || {}).n);
-  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask Tacitus: “${q}”`, detail: 'New conversation', go: () => newMessage(q) });
+  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask ${B.assistant}: “${q}”`, detail: 'New conversation', go: () => newMessage(q) });
   return { rows, counts };
 }
 
@@ -3114,7 +3160,7 @@ function notifyState() {
   const p = S.push;
   if (!p) return; // the browser not asked yet: initPush calls again
   const why = !p.reg ? (navigator.standalone === false ? ['Only in the app on your Home Screen', 'On an iPhone or iPad, notifications '
-    + 'come only in the app on your Home Screen. Tap Share, then Add to Home Screen, and open Tacitus from there.']
+    + `come only in the app on your Home Screen. Tap Share, then Add to Home Screen, and open ${B.product} from there.`]
     : ['This browser does not show them', 'This browser does not show notifications.'])
     : Notification.permission === 'denied' ? ['Blocked in the browser settings', 'Notifications are blocked for this site in the browser settings.'] : null;
   const on = Boolean(p.sub) && !why;
@@ -3179,7 +3225,7 @@ function installHint(prompt) {
   if (prompt !== undefined) installPrompt = prompt;
   const ios = navigator.standalone === false;
   const installed = navigator.standalone ?? !matchMedia('(display-mode: browser)').matches;
-  $('install-text').textContent = installPrompt ? 'Install Tacitus as an app.'
+  $('install-text').textContent = installPrompt ? `Install ${B.product} as an app.`
     : 'Tap Share, then Add to Home Screen, so notifications work.';
   $('install-btn').hidden = !installPrompt;
   $('install').hidden = installed || !(installPrompt || ios) || Date.now() - installHidden < 30 * 864e5;
@@ -3584,21 +3630,21 @@ async function selfState() {
   if (S.pairingError) return `This ${what} cannot read its saved setup (${S.pairingError}). Close the app fully and open it again.`;
   if (rec) return `This ${what} is set up${rec.code ? ` (code ${spaced(rec.code)})` : ''}.`;
   return `This ${what} is not set up yet.` + (phoneHere() && !standalone()
-    ? ' The home-screen app keeps its own setup: set it up there if that is where you use Tacitus.' : '');
+    ? ` The home-screen app keeps its own setup: set it up there if that is where you use ${B.product}.` : '');
 }
 
 // What a relay error says. An err frame is not authenticated (the relay
 // can forge one), so it is only a hint: the app reports it and tries
 // again, and never drops its keys over one.
 const RELAY_SAYS = {
-  auth: 'Tacitus did not accept this device. If it was removed, set it up again under Settings, then Devices.',
-  offline: 'Tacitus cannot be reached away from home right now.',
-  timeout: 'Tacitus did not answer in time.',
+  get auth() { return `${B.product} did not accept this device. If it was removed, set it up again under Settings, then Devices.`; },
+  get offline() { return `${B.product} cannot be reached away from home right now.`; },
+  get timeout() { return `${B.product} did not answer in time.`; },
   busy: 'The away-from-home connection is busy.',
-  unsure: 'the connection broke off, and Tacitus may have it anyway. Look in the conversation before you send it again.',
+  get unsure() { return `the connection broke off, and ${B.product} may have it anyway. Look in the conversation before you send it again.`; },
 };
 const pendingNote = (rec) => (rec.hosted ? 'This computer waits for approval. On the phone or computer that gave you the code,'
-  : 'This phone waits for approval. On your computer, open Settings, then Devices, in Tacitus and') + ` tap Approve next to code ${spaced(rec.code)}.`;
+  : `This phone waits for approval. On your computer, open Settings, then Devices, in ${B.product} and`) + ` tap Approve next to code ${spaced(rec.code)}.`;
 
 class RelayError extends Error {
   constructor(code, text) {
@@ -3773,16 +3819,16 @@ async function pairFromLink(kind, text, self = false) {
     // copy of the app, where no bot answers: it needs the bot's hash (`b`).
     let at = p;
     if (hosted) { // the website's copy: like the relay's copy, it checks its code against `b`
-      if (!p.b || p.a !== appHere()) throw new Error('the code is for Tacitus at another address');
-      if (typeof verifyBundle !== 'function') return halt(UNCHECKED);
+      if (!p.b || p.a !== appHere()) throw new Error(`the code is for ${B.product} at another address`);
+      if (typeof verifyBundle !== 'function') return halt(UNCHECKED());
     } else if (new URL(p.r).origin !== location.origin) {
       const got = await directGet('/relay/status');
       const st = got && got.status === 200 ? await got.json().catch(() => null) : null;
       if (!st || !st.install_id) throw new Error('open the link while this phone is on your own network');
-      if (st.install_id !== p.i || st.bot_public !== p.k) throw new Error('the link is for a different Tacitus');
+      if (st.install_id !== p.i || st.bot_public !== p.k) throw new Error(`the link is for a different ${B.product}`);
       at = { r: st.relay_url, i: st.install_id, k: st.bot_public, c: st.client_key };
     } else if (!p.b) throw new Error('the link has no fingerprint of the app; open a new one under Settings, then Devices');
-    else if (typeof verifyBundle !== 'function') return halt(UNCHECKED); // before it makes a key
+    else if (typeof verifyBundle !== 'function') return halt(UNCHECKED()); // before it makes a key
     if (!safeRelay(at.r)) throw new Error('the link does not use a secure (https) connection');
     if (!/^[a-z2-7]{26}$/.test(at.i) || b64d(String(at.k)).length !== 32 || !/^[A-Za-z0-9_-]{43}$/.test(at.c)) {
       throw new Error('this is not a setup link');
@@ -3894,7 +3940,7 @@ async function setUp(e) {
       if ((p = res && res.ok ? await res.json().then((got) => openHandoff(keys, got.c)).catch(() => null) : null)) break;
     }
     if (!p || p.v !== 2) return say(WRONG_CODE);
-    if (p.a !== appHere()) return say('That code is for Tacitus at another address. Make a new one and open the address it shows.');
+    if (p.a !== appHere()) return say(`That code is for ${B.product} at another address. Make a new one and open the address it shows.`);
     $('setup').hidden = true;
     if (await pairFromLink('tr2', p)) return boot();
     $('setup').hidden = false;
@@ -3953,8 +3999,8 @@ async function pairPhone(via) {
   $('phone-relay').hidden = via === 'relay' || !relayWay;
   if (via !== 'relay' && !addDevice.can.here) {
     $('phone-note').textContent = relayWay ? 'This address does not open on a phone. Use "Phone not on your network" instead.'
-      : st.pair_own ? 'Open Tacitus at its address on your own network to set up a phone.'
-      : 'Setting up a phone needs the signed app, which this copy of Tacitus does not have.';
+      : st.pair_own ? `Open ${B.product} at its address on your own network to set up a phone.`
+      : `Setting up a phone needs the signed app, which this copy of ${B.product} does not have.`;
     return;
   }
   try {
@@ -3969,7 +4015,7 @@ async function pairPhone(via) {
       $('phone-scan').hidden = false;
     }
     $('phone-note').textContent = out.origin === 'relay'
-      ? `Scan this with the phone's camera. It opens Tacitus from anywhere; once you tap Approve below it can read and reply, and press buttons only if you allow it. The QR code works once, until ${when(out.expires)}. Never send this link through chat or mail.`
+      ? `Scan this with the phone's camera. It opens ${B.product} from anywhere; once you tap Approve below it can read and reply, and press buttons only if you allow it. The QR code works once, until ${when(out.expires)}. Never send this link through chat or mail.`
       : `When the other phone shows a six-digit code, tap Approve below if it is the same code. The QR code works once, until ${when(out.expires)}. Never send this link through chat or mail.`;
   } catch (e) {
     $('phone-note').textContent = `Could not start: ${e.message}`;
@@ -4030,7 +4076,7 @@ const CARDS = new Set();
 const cardsFor = (d, on) => { CARDS[on ? 'add' : 'delete'](d.id); if (!d.pending) phoneAct('approve', d); };
 
 async function phoneAct(verb, d) {
-  if (verb === 'revoke' && !confirm(`Remove ${d.name}? It can no longer reach Tacitus away from home.`)) return;
+  if (verb === 'revoke' && !confirm(`Remove ${d.name}? It can no longer reach ${B.product} away from home.`)) return;
   const cards = verb === 'approve' ? CARDS.has(d.id) : undefined; // revoke takes the device alone
   try { await call('POST', `/relay/${verb}`, { device: d.id, cards }); } catch (e) { toast(e.message); }
   listPhones();
@@ -4063,7 +4109,7 @@ function defaultPick(data) {
   box.replaceChildren(...[h('span', { class: 's-name', id: 'hosted-default-name' }, 'Which AI does the work'),
     !one && seg(data, 'hosted-default', 'hosted-default-name', data.hosted_default,
       (m) => !ready.length || ready.some((c) => c.model === m), (e) => pickAI(e.target.value)),
-    h('p', {}, one ? s.line : 'Tacitus does its work with the AI you pick.'),
+    h('p', {}, one ? s.line : `${B.assistant} does its work with the AI you pick.`),
     one && one.model !== data.hosted_default && h('button', { type: 'button', class: 'btn small', onclick: () => pickAI(one.model) }, `Use ${one.name}`),
     s.custom && h('p', { class: 's-custom' }, s.custom_line),
     s.custom && h('button', { type: 'button', class: 'btn small',
@@ -4322,7 +4368,7 @@ function renderSky(d, boxes = true) {
   $('sky-matched').textContent = d.matched || '';
   geoState().then((g) => { // the tap that lets Tacitus follow this device, unless the browser says it may already, or never
     $('sky-allow').hidden = !d.follow || !navigator.geolocation || g === 'granted' || g === 'denied';
-    $('sky-following').textContent = [d.following, d.follow && g === 'denied' ? 'This browser does not let Tacitus know where this device is; you can allow it in its settings for this site.' : ''].filter(Boolean).join(' ');
+    $('sky-following').textContent = [d.following, d.follow && g === 'denied' ? `This browser does not let ${B.product} know where this device is; you can allow it in its settings for this site.` : ''].filter(Boolean).join(' ');
   });
 }
 const skyPlace = () => saveSky({ place: { name: $('sky-name').value, lat: $('sky-lat').value, lon: $('sky-lon').value } });
@@ -4390,7 +4436,7 @@ function lightIcon(level) {
 }
 
 const lightLevel = () => (!S.light || $('live').classList.contains('off') ? 'unknown' : S.light.level);
-const lightLine = () => (lightLevel() === 'unknown' ? 'Not connected, so Tacitus cannot say' : S.light.line);
+const lightLine = () => (lightLevel() === 'unknown' ? `Not connected, so ${B.product} cannot say` : S.light.line);
 const badge = (level) => h('span', { class: `lv lv-${level}` }, lightIcon(level));
 
 async function loadLight() {
@@ -4674,26 +4720,26 @@ const example = () => h('button', { type: 'button', class: 'example', onclick: (
 function emptyNote(kind) {
   if (kind === 'main') return h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'), example());
   return h('p', { class: 'empty' }, {
-    dm: DM_NOTE, room: 'This room is for one project. Ask about it here and Tacitus keeps track of it.',
-    sched: 'Tacitus finds meeting times here.', digest: DIGEST_NOTE,
+    dm: DM_NOTE, room: `This room is for one project. Ask about it here and ${B.assistant} keeps track of it.`,
+    sched: `${B.assistant} finds meeting times here.`, digest: DIGEST_NOTE(),
   }[kind] || 'Nothing here yet.');
 }
 
 const DM_NOTE = 'Drafts, meetings and other requests wait here for your tap. Nothing goes out until you tap Send or Create.';
 // Two places take no message, so their threads show no composer and no New conversation, and a line says why:
 // the digests (the bot posts there and reads no reply) and Action requests (it takes taps only; words go to Ask Tacitus).
-const DIGEST_NOTE = 'Tacitus posts your mail digests here; it does not read replies.';
+const DIGEST_NOTE = () => `${B.assistant} posts your mail digests here; it does not read replies.`;
 function composerView() {
   const kind = S.needsView || S.homeView ? '' : (chan(S.channel) || {}).kind;
   document.body.classList.toggle('no-composer', kind === 'digest' || kind === 'dm');
   document.body.classList.toggle('requests', kind === 'dm'); // on a wide screen its blocks take the conversation's room
   document.body.classList.toggle('home', S.homeView); // and Home's cards too
   $('composer-off').hidden = kind !== 'digest' && kind !== 'dm';
-  if (kind === 'digest') $('composer-off').replaceChildren(DIGEST_NOTE);
+  if (kind === 'digest') $('composer-off').replaceChildren(DIGEST_NOTE());
   else if (kind === 'dm') $('composer-off').replaceChildren(...tapsOnly());
 }
-const tapsOnly = (main = mainChannel()) => ['Here you only tap buttons. To ask Tacitus something, use ',
-  main ? h('a', { href: hashFor(main.id) }, 'Ask Tacitus') : 'Ask Tacitus', '.'];
+const tapsOnly = (main = mainChannel()) => [`Here you only tap buttons. To ask ${B.assistant} something, use `,
+  main ? h('a', { href: hashFor(main.id) }, kindName('main')) : kindName('main'), '.'];
 
 // New room: the owner's own words to the bot, in a new conversation in the
 // EA channel, which then opens; the bot answers there and the room arrives
@@ -4708,7 +4754,7 @@ async function openRoom(e) {
   const name = $('room-name').value.trim().replace(/\s+/g, ' ');
   const main = mainChannel();
   if (!name || !main) {
-    roomError(main ? 'Type the name of the project.' : 'Tacitus has no place to ask for a room yet.');
+    roomError(main ? 'Type the name of the project.' : `${B.assistant} has no place to ask for a room yet.`);
     $('room-name').focus();
     return;
   }
@@ -4766,7 +4812,7 @@ function teaching() {
 // website's copy (`hosted`) checks the same way, takes each file that
 // differs from the bot and runs that (a reload): it never stops on a release.
 const relayCopy = () => Boolean(T.relay && (T.rec.hosted || new URL(T.rec.relay).origin === location.origin));
-const UNCHECKED = 'This copy of the app cannot check its code against your Tacitus, so it does not run. '
+const UNCHECKED = () => `This copy of the app cannot check its code against your ${B.product}, so it does not run. `
   + 'Set up this phone again once the away-from-home connection has the latest version.';
 
 async function checkBundle() {
@@ -4785,14 +4831,14 @@ async function checkBundle() {
     v = await verifyBundle(doc, rec && !rec.signKey ? rec.bundle || null : null, rec ? rec.signKey || null : null);
   } catch (e) {
     if (e instanceof BundleError) return refuseApp('manifest.sig.json');
-    if (rec) return halt(`${UNCHECKED} (${e.message})`); // no check ran: no chat either
+    if (rec) return halt(`${UNCHECKED()} (${e.message})`); // no check ran: no chat either
     throw e;
   }
   if (rec && !rec.signKey) await savePairing(Object.assign(rec, { signKey: v.key }));
   const out = (await (rec ? bring(doc, v, true, rec.hosted) : toWorker({ bundle: doc }))) || (await checkFiles(v.files));
   if (out.refused) return refuseApp(out.refused, true);
   if (out.error || !out.ok) {
-    if (rec) relayNote('This phone could not take the latest version of the app from Tacitus yet. Trying again.');
+    if (rec) relayNote(`This phone could not take the latest version of the app from ${B.product} yet. Trying again.`);
     throw new Error(out.error || 'the check of the app did not finish');
   }
   if (rec) await call('POST', '/relay/attest', { bundle: v.hash }); // the release its worker now keeps
@@ -4837,11 +4883,11 @@ async function updateOverRelay() {
 // reload in the middle of a conversation. The note above the composer stays
 // until the owner taps Update (a reload, which runs the kept release) or the
 // app starts again; the foot of the drawer says the same.
-const UPDATE_LINE = 'A new version of Tacitus is ready.';
+const UPDATE_LINE = () => `A new version of ${B.product} is ready.`;
 function appUpdated() {
   S.updateReady = true;
   $('app-update').hidden = false;
-  $('update-note').textContent = UPDATE_LINE;
+  $('update-note').textContent = UPDATE_LINE();
   $('update-note').hidden = false;
   footer();
 }
@@ -4894,7 +4940,7 @@ async function checkFiles(files) {
 // drops its copy and moves each page to its refusal; this page stops here
 // too, in case it cannot.
 async function refuseApp(path, told) {
-  halt(`This copy of the app is not the one your Tacitus signed: ${path} does not match it. Tacitus and the away-from-home `
+  halt(`This copy of the app is not the one your ${B.product} signed: ${path} does not match it. ${B.product} and the away-from-home `
     + 'connection run different versions, or the app was changed. Open the app on your own network, or tell whoever runs that connection.');
   if (!told) await toWorker({ refuse: path }).catch(() => {});
   return null;
@@ -4905,7 +4951,7 @@ function halt(text) {
   if (S.es) { S.es.close(); S.es = null; }
   S.ready = false;
   S.halted = true;
-  document.body.replaceChildren(h('main', { class: 'refusal', role: 'alert' }, h('h1', {}, 'Tacitus stopped'), h('p', {}, text)));
+  document.body.replaceChildren(h('main', { class: 'refusal', role: 'alert' }, h('h1', {}, `${B.product} stopped`), h('p', {}, text)));
   return null;
 }
 
@@ -4945,23 +4991,23 @@ async function pair(e) {
 async function unreachableNote(e) {
   if (T.relay) {
     const host = new URL(T.rec.relay).host;
-    if (e instanceof RelayError) return `Could not reach Tacitus: ${e.message}`;
+    if (e instanceof RelayError) return `Could not reach ${B.product}: ${e.message}`;
     if (!(e instanceof TypeError)) return ''; // the bot answered (a phone awaiting approval): the call said it
     // The call itself failed on the network. A plain GET on the relay tells
     // whether this phone reaches the relay at all, or only the call broke.
     if (S.cspBlocked) return `This copy of the app may not reach ${S.cspBlocked}. Open the app on your own network once to refresh it.`;
     const up = await fetch(`${T.rec.relay}/`, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' }).then(() => true, () => false);
     return up
-      ? `The away-from-home connection (${host}) answers, but the call to Tacitus failed (${e.message}). Trying again.`
+      ? `The away-from-home connection (${host}) answers, but the call to ${B.product} failed (${e.message}). Trying again.`
       : `This phone cannot reach the away-from-home connection (${host}). Check that it is online (Wi-Fi or cellular), then try again.`;
   }
   if (!(await loadPairing())) {
     if (S.pairingError) return `This phone cannot read its saved setup (${S.pairingError}). Close the app fully and open it again.`;
-    return 'Tacitus is reachable only on your own network from here. To use it anywhere, open this same app on that network '
+    return `${B.product} is reachable only on your own network from here. To use it anywhere, open this same app on that network `
       + 'and tap Settings in the menu, then Devices, then "Set up this phone".'
       + (phoneHere() && !standalone() ? ' The home-screen app and the browser each need their own setup.' : '');
   }
-  return `Could not reach Tacitus: ${e.message}`;
+  return `Could not reach ${B.product}: ${e.message}`;
 }
 
 // A call the page's own security policy refused: the note names it, since
@@ -4973,9 +5019,13 @@ async function boot() {
   try {
     await pickTransport();
     S.me = await call('GET', '/me');
+    useBrand(S.me.brand); // a bot from before the brand sends none, and the names stay the engine's
     flushDiag().catch(() => {}); // what this browser saw while it could not connect
     // A copy of the app from the relay runs the chat only once its code checks.
-    if (relayCopy() && !(await checkBundle())) return;
+    if (relayCopy()) {
+      if (!(await checkBundle())) return;
+      homeScreenLink(true);
+    }
   } catch (e) {
     // No bot behind this address and no pairing: the website's copy of the app, waiting for a code.
     const relays = !T.relay && e.status === 404 && !(await loadPairing()) && !S.pairingError ? await hostedRelays() : null;
@@ -5020,13 +5070,14 @@ async function boot() {
   $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy
   $('details-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('details'); // saved only from the owner's own copy
   welcomeOnce();
-  if (!T.relay) checkBundle().catch(() => {}); // the bot's own copy: checked meanwhile
+  if (!T.relay) checkBundle().then((v) => v && homeScreenLink(true)).catch(() => {}); // the bot's own copy: checked meanwhile
   else if (!relayCopy()) { // the bot's own copy off the tailnet: a new release comes through the relay
     updateOverRelay().catch((e) => { diagNote({ what: 'update', err: e.message }); flushDiag().catch(() => {}); });
   }
 }
 
 async function init() {
+  try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
   $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
   $('scrim').addEventListener('click', () => document.body.classList.remove('drawer'));
