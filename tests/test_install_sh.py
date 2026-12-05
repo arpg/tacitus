@@ -365,7 +365,7 @@ def test_the_brand_file_names_the_product_and_a_bad_value_falls_back(tmp_path):
         assert "Powered by" not in r.stdout, bad
     r = _run(["--check"], env={"EA_BRAND_FILE": str(tmp_path / "missing.json")})
     assert "Setting up Tacitus on this computer." in r.stdout
-    for good in ("A", "O'Brien Desk", "Desk-2.0", "A" * 24):
+    for good in ("A", "O'Brien Desk", "Desk-2.0", "A" * 24, "Ácme"):
         brand.write_text(json.dumps({"product": good}))
         r = _run(["--check"], env={"EA_BRAND_FILE": str(brand)})
         assert f"Setting up {good} on this computer." in r.stdout, good
@@ -378,13 +378,23 @@ def test_the_checkout_brand_file_is_read_when_no_file_is_named(tmp_path):
     (copy / "preprocessor").mkdir(parents=True)
     (copy / "scripts" / "install").mkdir(parents=True)
     (copy / "config").mkdir()
-    for name in ("install.sh", "scripts/install/setup.sh", "requirements.txt"):
+    for name in ("install.sh", "scripts/install/setup.sh", "requirements.txt",
+                 "scripts/install/product_name.py", "preprocessor/brand.py",
+                 "preprocessor/owner_trust.py"):
         (copy / name).write_bytes((REPO / name).read_bytes())
     (copy / "config" / "brand.json").write_text(json.dumps({"product": "Lab Desk"}))
     r = _run(["--check"], cwd=copy)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Setting up Lab Desk on this computer." in r.stdout
     assert re.search(r"^Powered by Tacitus\.$", r.stdout, re.M), "no tags here: no version"
+
+
+def test_the_name_has_one_check_on_the_install_path():
+    """install.sh names the product through scripts/install/product_name.py,
+    whose check is preprocessor/brand.py's; no second rule lives here."""
+    assert "re.fullmatch" not in SCRIPT and "product_name.py" in SCRIPT
+    src = (REPO / "scripts" / "install" / "product_name.py").read_text()
+    assert "brand.check_name" in src and "re.compile" not in src
 
 
 def test_the_stale_lines_are_gone():

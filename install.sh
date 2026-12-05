@@ -157,26 +157,16 @@ banner() {
     say ""
 }
 
-# PRODUCT: the "product" key of the brand file, when it is 1 to 24
-# letters, digits, spaces, hyphens, apostrophes or periods and starts with
-# a letter (scripts/install/product_name.py checks a name the same way).
-# The python3 is the one the check found; without one the name stays.
+# PRODUCT: the brand file's "product" key, as scripts/install/product_name.py
+# reads and checks it (the check is preprocessor/brand.py's, the app's own),
+# run with the python3 the check found. Before the checkout is here (a piped
+# run's first pass) the name stays Tacitus; it is read again after the clone.
 read_brand() {
-    local file="${EA_BRAND_FILE:-}" name=""
-    if [ -z "$file" ] && [ -n "$SRC" ] && [ -f "$SRC/config/brand.json" ]; then
-        file="$SRC/config/brand.json"
+    local name=""
+    if [ -z "$PY" ] || [ -z "$SRC" ] || [ ! -f "$SRC/scripts/install/product_name.py" ]; then
+        return 0
     fi
-    [ -n "$file" ] && [ -n "$PY" ] || return 0
-    name="$("$PY" -I -c '
-import json, re, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        value = json.load(f).get("product")
-except Exception:
-    sys.exit(0)
-if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 .\x27-]{0,23}", value):
-    print(value)
-' "$file" 2>/dev/null)" || name=""
+    name="$("$PY" -I "$SRC/scripts/install/product_name.py" 2>/dev/null)" || name=""
     if [ -n "$name" ]; then
         PRODUCT="$name"
     fi
@@ -769,6 +759,7 @@ main() {
     fi
     install_harness
     find_or_clone_src
+    read_brand
     owner_summary
     install_python_packages
     prefer_python

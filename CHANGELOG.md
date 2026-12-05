@@ -6,6 +6,10 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The install steps use the product's name.** The steps setup lists,
+  the root step's lines and the installer name the assistant from the
+  brand, and the installer checks the brand's name with the app's own
+  rule (a name with an accented letter now shows too).
 - **Setup asks about eight questions first.** The setup page and
   `user_init.py` ask the mode and the notice, your name and work address,
   your time zone, the chat and how Outlook signs in. The other questions

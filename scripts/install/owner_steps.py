@@ -68,9 +68,9 @@ def recorded_harness() -> str:
     except (OSError, ValueError):
         return ""
     return word if word in HARNESSES else ""
-OUTLOOK_WHY = ("The EA reads your mail and calendar only after you sign in. The token stays "
+OUTLOOK_WHY = ("{assistant} reads your mail and calendar only after you sign in. The token stays "
                "on this machine, in a file only you can read.")
-DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so the EA cannot "
+DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so {assistant} cannot "
              "open it without this sign-in. The sign-in is read only.")
 DRIVE_FIRST = ("Turn on the Google Drive API in the same Google Cloud project first "
                "(docs/SETUP.md 'Google Drive'). ")
@@ -105,7 +105,7 @@ STEPS: list[dict] = [
           "Run each command below from the checkout, in a terminal on this machine.",
           ["cd {repo}"]),
     _step("packages", "Install the packages and templates",
-          "The EA's scripts need these Python packages, and every config file this page "
+          "{assistant}'s scripts need these Python packages, and every config file this page "
           "did not write starts from its template.",
           "Installs the Python packages, copies the config templates this page did not "
           "write and saves the cron lines without installing them.",
@@ -132,7 +132,7 @@ STEPS: list[dict] = [
                           "the other path. Then answer the Outlook screen again.",
                   "commands": []}}),
     _step("google-app", "Make the Google OAuth app",
-          "The EA signs in to Google through an app of your own, so no one else holds "
+          "{assistant} signs in to Google through an app of your own, so no one else holds "
           "the access.",
           "A project, the Calendar API, the consent screen published, and a Desktop client "
           "whose JSON you save as ~/.ea/auth/google_client_secret.json "
@@ -263,7 +263,7 @@ STEPS: list[dict] = [
           DRIVE_COMMANDS, check=DRIVE_CHECK, owner=True, where="the chat",
           when={"drive": True, "chat": True}, browser=True),
     _step("onboarding", "Answer the first-week questions",
-          "The EA learns your preferences from your own words, not from guesses.",
+          "{assistant} learns your preferences from your own words, not from guesses.",
           "Answer each in your own words: python3 preprocessor/onboarding.py answer --id "
           "<id> --text \"<your words>\".",
           ["python3 preprocessor/onboarding.py ask --count 3"]),

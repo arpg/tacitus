@@ -264,3 +264,27 @@ def test_list_prints_where_and_what_each_step_needs(mode):
         for cmd in s["commands"]:
             assert f"Type:  {cmd}" in r.stdout
     assert "Needs: your password" in r.stdout and "Where: the second terminal" in r.stdout
+
+
+def test_the_steps_name_the_assistant_from_the_brand(tmp_path, monkeypatch):
+    """The lines a person reads take the assistant's name from the brand;
+    identifiers (ea-bot, ~/.ea, EA-Managed) stay."""
+    import json
+    sys.path.insert(0, str(REPO / "preprocessor"))
+    import brand
+    named = tmp_path / "brand.json"
+    named.write_text(json.dumps({"product": "Lab Desk", "assistant": "Robin"}))
+    monkeypatch.setenv("EA_BRAND_FILE", str(named))
+    brand.reset()
+    try:
+        steps = {s["id"]: s for s in O.select("assistant", "linux", drive=True)}
+        assert steps["outlook"]["why"].startswith("Robin reads your mail")
+        assert steps["packages"]["why"].startswith("Robin's scripts")
+        assert "Robin's own account" in steps["root"]["why"]
+        for s in steps.values():
+            for text in (s["title"], s["why"], s["text"]):
+                assert "the EA " not in text and "The EA " not in text, (s["id"], text)
+                assert "{assistant}" not in text, s["id"]
+        assert "EA-Managed" in steps["ea-managed"]["title"]
+    finally:
+        brand.reset()
