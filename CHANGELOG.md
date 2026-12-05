@@ -6,6 +6,10 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A room's name stays in its header on a folded phone.** In a narrow
+  list a room's name broke one letter to a line and ran down over the
+  list. It now takes two lines at most, and where the list sits beside
+  the conversation at 300px the button says New, so the name has room.
 - **Home says how closing went last week.** The first time you open Home
   in a new week, "Since you last checked in" starts with one line, such
   as "Last week 31 of 40 finished items closed without you having to tell
