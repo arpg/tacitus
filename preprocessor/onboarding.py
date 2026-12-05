@@ -48,10 +48,12 @@ from datetime import datetime
 from pathlib import Path
 
 try:
+    import brand as _brand
     import ea_config as _ea_config
     import preferences as _prefs
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import brand as _brand
     from preprocessor import ea_config as _ea_config
     from preprocessor import preferences as _prefs
     from preprocessor import resident_io as _rio
@@ -62,6 +64,9 @@ BANK_FILE = REPO / "config" / "onboarding-questions.json"
 SCRIPT = Path(__file__).resolve()
 
 REQUIRED_FIELDS = ("id", "scope", "kind", "topic", "question", "why", "example")
+# The bank says {assistant} where the assistant's name goes, in these fields.
+ASSISTANT = "{assistant}"
+NAMED_FIELDS = ("topic", "question", "why", "example")
 SOURCE = "onboarding"
 RULE_PREFIX = "onboarding-"
 
@@ -88,12 +93,23 @@ def config_file(ea_dir=None) -> Path:
 # ---------------------------------------------------------------------------
 # The bank
 # ---------------------------------------------------------------------------
+def named(question: dict, name: str | None = None) -> dict:
+    """The question with the assistant's name (the install's brand,
+    docs/brand.md) in place of {assistant} in each field a person reads."""
+    out = dict(question)
+    for f in NAMED_FIELDS:
+        if isinstance(out.get(f), str) and ASSISTANT in out[f]:
+            out[f] = out[f].replace(ASSISTANT, name or _brand.assistant())
+    return out
+
+
 def load_bank(path: Path | None = None) -> list[dict]:
-    """The questions, in the order they are asked."""
+    """The questions, in the order they are asked, each with the
+    assistant's name in it."""
     path = BANK_FILE if path is None else Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     questions = raw.get("questions") if isinstance(raw, dict) else raw
-    return [q for q in (questions or []) if isinstance(q, dict)]
+    return [named(q) for q in (questions or []) if isinstance(q, dict)]
 
 
 def validate_bank(questions: list[dict]) -> list[str]:
