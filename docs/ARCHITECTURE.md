@@ -2788,7 +2788,9 @@ the lanes with no token: the resident, crons and plugins' own jobs.
        |
   _build_scheduling_context(needed_modules)
   (inline scheduling-rules.md + scheduling-preferences.json
-   ONLY IF "scheduling" module is detected)
+   ONLY IF "scheduling" module is detected; with ea-config.json
+   scheduling_digest on, a hosted turn gets the stamped digest in
+   prompts/CLAUDE-scheduling-remote.md and a line naming the full file)
        |
   _needs_mcp(msg, needed_modules)
   (return False if task is self-contained: scheduling, polls,
@@ -2865,8 +2867,12 @@ What Claude actually sees. Two different compositions depending on path.
    |            "lor"           : "letter of rec", "reference letter", "letter case"
    |                              (or a thread about a letter) -> letters.md
    |            "polls"         : "when2meet", "doodle", "fill poll", "timeful"
-   |            "reimbursement" : "receipt", "reimburs", "expense"
-   |            "snooze"        : "snooze", "remind me", "schedule send"
+   |            "reimbursement" : "receipt", "reimburs*", "expense"
+   |            "snooze"        : "snooz*", "remind me", "schedule send"
+   |
+   |      Keywords match whole words and phrases (prompt_logic.has_keyword):
+   |      "letter" is not found in "newsletter", "move my" not in "remove
+   |      my". A keyword takes its plural; a trailing "*" marks a stem.
    |
    |      When a section is NOT needed, it's replaced with a one-liner:
    |      e.g., "Poll filling: ask-first. Detailed workflow loaded when relevant."
@@ -2894,7 +2900,7 @@ What Claude actually sees. Two different compositions depending on path.
    |      +-- Matching deadlines
    |
    +-- 6. Skill instructions  [0-N skill .md files by keyword]
-   |      Loaded by _detect_skill() keyword matching
+   |      Loaded by _detect_skill() keyword matching, whole words
    |      (prompt_logic.SKILL_SIGNALS):
    |        "reply to"        --> reply.md
    |        "letter", "lor"   --> compose-letter.md
@@ -2915,7 +2921,8 @@ What Claude actually sees. Two different compositions depending on path.
    |      skills/ into a plugin keeps its triggers this way).
    |
    +-- 7. Scheduling context  [ONLY IF "scheduling" module detected]
-   |      +-- skills/scheduling-rules.md (full workflow)
+   |      +-- skills/scheduling-rules.md (full workflow), or with
+   |      |   scheduling_digest on its stamped digest and the file's path
    |      +-- scheduling-preferences.json (working hours, VIPs, overrides)
    |
    +-- 8. Task block
@@ -3689,6 +3696,10 @@ decides what to promote/intercept/pre-fetch.
     - used_preloaded_ids (Claude referenced pre-injected Message IDs)
     - outcome: draft, event, ledger op, user correction
     - auto-classified category
+    - the prompt's size by part (prompt_size.py): lane, total bytes,
+      and each part's bytes (operating file, overlay, each guide and
+      skill, user rules, indexes, thread history, briefing, tools,
+      wrapper); names and sizes only, never text
 ```
 
 **Categories:**
@@ -3707,7 +3718,18 @@ python3 preprocessor/dispatch_log.py stats           # Precision by category/pat
 python3 preprocessor/dispatch_log.py redundant       # What Claude searched unnecessarily
 python3 preprocessor/dispatch_log.py gaps            # What we should pre-load
 python3 preprocessor/dispatch_log.py recent          # Last 20 dispatches
+python3 preprocessor/prompt_size.py report           # Prompt bytes per lane: median, p90, heaviest parts
 ```
+
+The bot measures each chat turn's prompt where it assembles it
+(`handle_message_async`): every lane names the parts its prompt carries,
+and the text no part claims is the wrapper, so the parts sum to the
+prompt. A fresh run in the deployed tree also counts the memory files
+the harness loads by itself (`CLAUDE.md`, `CLAUDE.local.md`); a resumed
+turn counts only the continuation it sends. The same record rides on the
+turn's work record (`item_work.py`, meta `prompt_size`) and in one log
+line per turn. The cron lanes assemble their prompts in `run-agent.sh`
+and are not measured here.
 
 **DB:** `~/.ea/state/dispatch-log.db` (SQLite, retained indefinitely)
 
@@ -4042,7 +4064,8 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts nothing: a protection-reducing or failed action is one line in `calendar-reconciler.log`, and a failed one also writes a `calendar-reconciler-failed-attempt-<stamp>.txt` that the sentinel's recent-failures check shows on the status light for a day |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
-| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch` |
+| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch`. A row whose writer declared no `closes_on` gets `closes_on_derived`, the word its kind gives (`DERIVED_BY_TYPE`), which no closing decision reads; `backfill [--apply]` gives it to older rows |
+| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows (docs/ea/closure-signals.md, "The scorecard") |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -4080,6 +4103,8 @@ Files that participate in prompt construction and action execution:
 | `scripts/webchat-backup.sh` | Owner cron job: a nightly snapshot of the web chat's own data (the store through SQLite's backup API, the uploads, the state labels, the push key, the relay key, the pairing token, `chat.json`, the room record, the card registry, the closure labels) into `<private dir>/backups/webchat/<date>/`, mode 0700, seven days kept (a `--label` snapshot stays); `--restore <name>` prints the steps and changes nothing (docs/SETUP.md, Web chat, Backups) |
 | `scripts/install/setup_web.py` | The first-run setup page: the install questions in a browser, on loopback or a Tailscale address, behind a per-run token in the URL fragment; each posted phase is checked by `user_init.py`'s walk and written by its writers; the last screen runs the doctor and lists the commands left; signs in to nothing and runs no root step (docs/setup-web.md) |
 | `scripts/install/setup_questions.py` | Every install question as data (answer key, kind, label, default sources, condition, notes), read by `user_init.py` and `setup_web.py`; the README's "Your responsibility" notice for the profile phase |
+| `scripts/install/owner_steps.py` | The install steps after the questions, in order, each with why, where it runs, what it asks of the owner (a password, a browser, a second device, a wait for IT) and its command: the one list the setup page, `install.sh`'s summary, docs/INSTALL.md "Your steps" and the `/setup` skill read; standard library only |
+| `scripts/install/product_name.py` | The product name the install path shows: the `product` key of `EA_BRAND_FILE` or `config/brand.json`, checked, else Tacitus; read by the doctor and the setup headings |
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
@@ -4091,6 +4116,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
 | `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
+| `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |

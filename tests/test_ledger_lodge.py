@@ -6,8 +6,9 @@ Pinned here, on a scratch ledger with a pinned clock and made-up data:
      over: the CLI's `add` (with its end-on-add rule, the owner's earlier
      word, the plugin source rule and its refusals), `add_entry`, the four
      intake inserts in preprocess.py, a work case's new row (cases.py) and
-     a kept-mail row (mail_privacy.py). Every column is compared, the
-     metadata as the stored text.
+     a kept-mail row (mail_privacy.py), each with the word on how it closes
+     (`closes_on_derived`) where it declared none. Every column is
+     compared, the metadata as the stored text.
   2. Each path records exactly one `add` event, with the actor, surface
      and verb its caller gives.
   3. A step a path leaves out is named in `skip` with a reason; an unknown
@@ -165,6 +166,12 @@ def row(**cols) -> dict:
     return base
 
 
+# The word on how a row closes, derived where its writer declared none
+# (ledger.DERIVED_CLOSES_ON), as lodge stores it on an otherwise empty row.
+MANUAL = '{"closes_on_derived": "manual"}'
+REPLY = '{"closes_on_derived": "reply"}'
+
+
 def owner_said_meta(n: int, **meta) -> str:
     """The metadata text of a row the owner's word was carried to: sorted
     keys, as carry_owner_decisions writes it."""
@@ -205,17 +212,17 @@ def test_add_keeps_its_end_on_add_rule(led, monkeypatch, capsys):
         id="chat-p2", type="task", description="Review the run of show on Dec 3",
         from_email="", from_name="", source_message_id="", conversation_id="",
         date_identified=NOW, last_action="", notes="",
-        metadata='{"event_date": "2026-12-03", "event_date_from": "Dec 3"}')
+        metadata='{"event_date": "2026-12-03", "event_date_from": "Dec 3", "closes_on_derived": "manual"}')
     # Work someone else does is stored as waiting.
     rc, out = cli(monkeypatch, capsys, "add", "--id", "chat-p3", "--type", "task",
                   "--description", "Reviewers to send comments on the draft", "--deadline", "2026-12-10")
     assert rc == 0 and out["type_changed"]["to"] == "waiting"
-    assert stored("chat-p3")["type"] == "waiting" and stored("chat-p3")["metadata"] == "{}"
+    assert stored("chat-p3")["type"] == "waiting" and stored("chat-p3")["metadata"] == MANUAL
     # No mail, no date: a warning, and the row as given.
     rc, out = cli(monkeypatch, capsys, "add", "--id", "chat-p4", "--type", "task",
                   "--description", "Think about the lab layout")
     assert rc == 0 and out["warning"].startswith("WARNING")
-    assert stored("chat-p4")["metadata"] == "{}"
+    assert stored("chat-p4")["metadata"] == MANUAL
     # A status that names a type.
     rc, out = cli(monkeypatch, capsys, "add", "--id", "task-p7", "--type", "task", "--status", "waiting",
                   "--description", "The quote from the vendor", "--conversation-id", "conv-p7")
@@ -235,7 +242,8 @@ def test_add_carries_the_owners_earlier_word(led, monkeypatch, capsys):
     assert stored("task-p5") == row(
         id="task-p5", type="follow_up", description="Follow up on the pilot", from_email="",
         from_name="", source_message_id="", conversation_id=DECIDED[1], date_identified=NOW,
-        last_action="", notes=f"{SAID} Pat asked again.", metadata=owner_said_meta(1))
+        last_action="", notes=f"{SAID} Pat asked again.",
+        metadata=owner_said_meta(1, closes_on_derived="reply"))
     assert kinds("task-p5") == ["add", "update"]
 
 
@@ -250,7 +258,7 @@ def test_add_tags_a_row_only_with_the_running_plugins_own_source(led, monkeypatc
     assert stored("hp-1") == row(id="hp-1", type="watch_item", description="Harbor permit",
                                  from_email="", from_name="", source_message_id="",
                                  conversation_id="", date_identified=NOW, last_action="", notes="",
-                                 source="plugin:harbor")
+                                 source="plugin:harbor", metadata=MANUAL)
     assert led["written"] == []                  # a plugin's row is no core row
     rc, out = cli(monkeypatch, capsys, "add", "--id", "hp-2", "--type", "task",
                   "--description", "Other plugin", "--set", "source=plugin:other")
@@ -310,7 +318,8 @@ def test_add_entry_writes_the_row_it_always_wrote(led):
         id="priority-a1", type="response_needed", description="Priority email: Parking",
         from_email="pat@example.org", from_name="Pat Example", source_message_id="msg-a1",
         conversation_id="conv-of-msg-a1", date_identified=NOW,
-        last_action="Auto-added by response_needed check", notes="Flags: VIP.", priority="high")
+        last_action="Auto-added by response_needed check", notes="Flags: VIP.", priority="high",
+        metadata=REPLY)
     assert led["reads"] == ["msg-a1"] and led["written"] == []
     (ev,) = adds("priority-a1")
     assert (ev["actor"], ev["ev"]["verb"]) == ("detector:priority", "add_entry")
@@ -330,11 +339,11 @@ def test_add_entry_carries_the_owners_word_and_keeps_its_metadata(led):
         id="kept-a3", type="deadline", description="Manuscript decision", from_email="desk@example.org",
         from_name="", source_message_id="msg-a3", conversation_id=DECIDED[2], date_identified=NOW,
         deadline="2026-12-04", last_action="Auto-added by deadline check", notes=f"{SAID} Kept.",
-        metadata=owner_said_meta(2, kept_from_frontier="listed", z=1))
+        metadata=owner_said_meta(2, kept_from_frontier="listed", z=1, closes_on_derived="manual"))
     assert kinds("kept-a3") == ["add", "update"]
     # A task with no mail, as a library caller wrote it: no end-on-add.
     assert ledger.add_entry("chat-a4", "task", "Reviewers to send comments on Dec 3")
-    assert stored("chat-a4")["type"] == "task" and stored("chat-a4")["metadata"] == "{}"
+    assert stored("chat-a4")["type"] == "task" and stored("chat-a4")["metadata"] == MANUAL
     assert adds("chat-a4")[0]["actor"] == "unknown"
 
 
@@ -370,7 +379,7 @@ def test_intake_writes_the_rows_it_always_wrote(led):
         id="response-conv-r1-0001", type="response_needed", description="Needs response: Parking pass",
         from_email="pat@example.org", source_message_id="msg-r1",
         conversation_id="AAAAAAAAAAAAconv-r1-0001", date_identified=NOW, last_action="",
-        notes="Can you sign?")
+        notes="Can you sign?", metadata=REPLY)
     assert stored("deadline-conv-r2-0002") == row(
         id="deadline-conv-r2-0002", type="deadline", description="Due 2026-12-05: Seminar vote",
         from_email="office@example.org", source_message_id="msg-r2",
@@ -380,28 +389,29 @@ def test_intake_writes_the_rows_it_always_wrote(led):
     r3 = stored("task-conv-r3-0003")
     assert (r3["type"], r3["description"], r3["notes"]) == \
         ("task", "Task: Reviewers to send comments", "FYI Ask: Integrate them.")
-    assert r3["metadata"] == "{}"
+    assert r3["metadata"] == MANUAL
     assert stored("response-decided-0003") == row(
         id="response-decided-0003", type="response_needed", description="Needs response: Pilot, again",
         from_email="pat@example.org", source_message_id="msg-r4", conversation_id=DECIDED[3],
-        date_identified=NOW, last_action="", notes=f"{SAID} Yes or no?", metadata=owner_said_meta(3))
+        date_identified=NOW, last_action="", notes=f"{SAID} Yes or no?",
+        metadata=owner_said_meta(3, closes_on_derived="reply"))
     assert stored("response-msg-r5") == row(
         id="response-msg-r5", type="response_needed", description="Needs response: No thread id",
         from_email="lee@example.org", source_message_id="msg-r5", conversation_id="",
-        date_identified=NOW, last_action="", notes="Hello")
+        date_identified=NOW, last_action="", notes="Hello", metadata=REPLY)
     # The scheduling and dropped-thread rows never carried his word.
     assert stored("sched-decided-0004") == row(
         id="sched-decided-0004", type="scheduling", description="Scheduling request: Coffee next week",
         from_email="kim@example.org", source_message_id="msg-s1", conversation_id=DECIDED[4],
-        date_identified=NOW, last_action="", notes="Tuesday?")
+        date_identified=NOW, last_action="", notes="Tuesday?", metadata=REPLY)
     assert stored("thread-decided-0005") == row(
         id="thread-decided-0005", type="task", description="Dropped thread: Reviewers to send the grant report",
         from_email="lee@example.org", source_message_id="msg-t1", conversation_id=DECIDED[5],
-        date_identified=NOW, last_action="", notes="Any news?")
+        date_identified=NOW, last_action="", notes="Any news?", metadata=REPLY)
     assert stored("travel-3") == row(
         id="travel-3", type="reimbursement", description="Unreimbursed travel: 3 receipts found",
         date_identified=NOW, notes=json.dumps(travel[0]["related_travel_events"]),
-        metadata=json.dumps({"receipt_message_ids": ["m1", "m2", "m3"]}))
+        metadata=json.dumps({"receipt_message_ids": ["m1", "m2", "m3"], "closes_on_derived": "manual"}))
     made = ["response-conv-r1-0001", "deadline-conv-r2-0002", "task-conv-r3-0003",
             "response-decided-0003", "response-msg-r5", "sched-decided-0004", "thread-decided-0005",
             "travel-3"]
@@ -460,10 +470,10 @@ def test_a_case_row_is_the_row_it_always_was(led, tmp_path):
     assert stored(lid, path) == row(
         id=lid, type="task", description=f"{head}: Graduate School of Example",
         from_email="lor@service.example", source_message_id="msg-c1", conversation_id=DECIDED[1],
-        date_identified=NOW, deadline="2026-12-15", last_action="", notes="")
+        date_identified=NOW, deadline="2026-12-15", last_action="", notes="", metadata=MANUAL)
     assert stored(bare, path) == row(
         id=bare, type="task", description=f"{head}: Example Institute", date_identified=NOW,
-        last_action="", notes="")
+        last_action="", notes="", metadata=MANUAL)
     assert led["reads"] == [] and led["written"] == []
     assert [(e["actor"], e["ev"]["verb"]) for e in adds(lid, path)] == [("cli:chat", "case")]
     assert [(e["actor"], e["ev"]["verb"]) for e in adds(bare, path)] == [("cli:chat", "case")]
@@ -662,7 +672,7 @@ def test_a_kept_row_is_the_row_it_always_was(led):
         from_email="notices@journal.example.org", from_name="", source_message_id="msg-k1",
         conversation_id=DECIDED[2], date_identified=NOW, deadline="2026-11-24",
         last_action="Auto-added by deadline check", notes=f"{SAID} {fields['notes']}",
-        metadata=owner_said_meta(2, **fields["metadata"]))
+        metadata=owner_said_meta(2, **fields["metadata"], closes_on_derived="manual"))
     assert led["reads"] == [] and led["written"] == []
     assert [(e["actor"], e["ev"]["verb"]) for e in adds("kept-decided-0002")] == \
         [("detector:kept-mail", "kept")]
