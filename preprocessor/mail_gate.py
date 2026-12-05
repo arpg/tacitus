@@ -199,8 +199,9 @@ class Gate:
                 except queue.Empty:
                     return
                 try:
-                    rec = mail_privacy.process(m, graph=graph, cfg=self.cfg, chat=chat)
-                    remote_llm.append(mail_privacy.EXTRACTIONS, rec)
+                    # Under the message's claim: a tick reading the same
+                    # message at once leaves one model call and one record.
+                    mail_privacy.read_once(m, graph=graph, cfg=self.cfg, chat=chat)
                 except Exception as e:
                     print(f"mail_gate: read failed: {str(e)[:120]}", file=sys.stderr)
                 with lock:
