@@ -10,6 +10,7 @@ ooooooooooooo       .o.         .oooooo.   ooooo ooooooooooooo oooooo     oooo  
     o888o     o88o     o8888o  `Y8bood8P'  o888o     o888o           `8'       8""88888P'
 
 ==========================================================================================
+                                   sine ira et studio
 ```
 
 **The short tour is at [arpg.github.io/tacitus](https://arpg.github.io/tacitus/).** This README is the long one.
@@ -285,7 +286,17 @@ them. Expect rough edges in the install.
 Replies come within about a week ([SUPPORT.md](SUPPORT.md) has the
 order of priority). Pull requests with tests move faster than issues.
 
-The assistant inside Tacitus is the EA, and its name runs through the
+## The name
+
+*Tacitus* is Latin for silent. Cornelius Tacitus was the Roman historian
+who wrote down what the people in power did, and he opened his Annals
+with a promise to do it *sine ira et studio*, without anger or favour.
+The assistant takes both from him. It works quietly, mostly at night, and
+it keeps an exact record of what you owe to whom. It takes no side and no
+action of its own: a Roman letter was the secretary's work until its
+sender pressed a ring into the wax, and here your tap is that seal.
+
+In the code the assistant is the EA, and that name runs through the
 system: the `ea-bot` user, the `~/.ea` directory and the `ea` chat
 channels.
 
@@ -295,7 +306,7 @@ Tacitus is not an ordinary program. Running it, you give an assistant
 read access to your mailbox and calendars and let it draft mail in
 your voice, stage calendar events, fill polls, upload letters and
 publish sites as you. Every send and every event still waits for your
-click, and the EA cannot sign anything or move money, but it decides
+click, and the assistant cannot sign anything or move money, but it decides
 what to draft, what to file and what to leave alone, and language
 models make mistakes. What goes out under your name is yours: read
 what you approve, keep your own eyes on the ledger, and do not run it

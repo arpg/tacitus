@@ -481,7 +481,7 @@ def test_the_briefing_lists_proposals_and_keeps_them_off_the_queue():
 def _bot_ns(calls: dict):
     src = (ROOT / "ea-chat-bot.py").read_text()
     start = src.index("_CLOSE_BATCHES = _private_state(")
-    end = src.index('@app.action("dismiss_bulk_send")')
+    end = src.index("# The web chat's Mark done or Needs me on a proposal card's thread")
     from preprocessor import chat as _chat
 
     class App:

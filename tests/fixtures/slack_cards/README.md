@@ -64,9 +64,6 @@ Namespace stubs (defaults; a case overrides through `inputs.stubs`):
 | `_zoom_link` | returns `"https://example.zoom.us/j/1234567890"` |
 | `_note_run_post`, `_note_draft_confirmation`, `_retire_confirmation_message` | no-ops |
 | `_load_draft_confirms` | returns `stubs.confirms` |
-| `_BULK_PENDING` | `{"ids": stubs.bulk.ids, "dm_channel": stubs.bulk.dm_channel, "timer": null}` |
-| `_load_bulk_batches`, `_save_bulk_batches` | an in-memory dict |
-| `uuid.uuid4().hex` | `"b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"` (the bulk batch id is its first 12 characters) |
 | `preprocessor.project_store.list_active` | returns `stubs.active` (swapped into `sys.modules` for the `_room_picker` call only) |
 | `log` | silent |
 
@@ -89,8 +86,6 @@ source of truth is `cases()` in `capture.py`.
   `sched_warning_long_body` (warning section, truncated body, a 400-character
   description cut to 300 in the button value), `no_dm` (posted in the thread,
   empty description becomes `Scheduled send`).
-- `post_bulk_card`: `two_live`, `three_live_one_sent` (four queued ids, one
-  not live, so the card counts three).
 - `post_event_confirmation`: `basic`, `full` (placeholder location `Zoom`
   plus `online` resolves to the Zoom URL, a 3.3 KB agenda body shown in
   full with the join block after it, a repeat dict), `hold` (no attendees,
@@ -127,9 +122,8 @@ cannot read keeps it (`tests/test_slack_card_render.py`).
 
 - `block_id` embeds the thread_ts: `confirm_send_<ts>`,
   `confirm_schedule_send_<ts>`, `confirm_event_<ts>`,
-  `confirm_event_update_<ts>` and `confirm_event_delete_<ts>`. The bulk
-  card uses
-  `bulk_send_<batch id>`. The room picker's `block_id` is
+  `confirm_event_update_<ts>` and `confirm_event_delete_<ts>`. The room
+  picker's `block_id` is
   `room-pick::` plus `json.dumps({"c": channel, "t": thread_ts})`, cut to
   255 characters.
 - Button values are `json.dumps` strings with the builder's key order. Send
@@ -138,7 +132,6 @@ cannot read keeps it (`tests/test_slack_card_render.py`).
   `payload_ref` (or the inline `event`); cancel always has
   `thread_ts, ea_channel, payload_ref`. Room picker values use the short
   keys `p`, `n`, `c`, `t`.
-  The bulk card's values are the bare 12-character batch id, not JSON.
 - Button text uses `plain_text` with `"emoji": true`, except the room
   picker's menu options and placeholder, which have no `emoji` key. Room
   picker labels are cut to 75 characters, option values too.

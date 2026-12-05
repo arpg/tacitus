@@ -45,12 +45,12 @@ RUNNABLE="$ORDER"
 [ "$OS" = Darwin ] && RUNNABLE="enable-mail-mediation"
 what(){
   case "$1" in
-    harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to the EA user" ;;
-    enable-mail-mediation)     echo "keeps the mail tokens yours: the EA reads and drafts mail only through your mediator" ;;
-    pin-auth-dir)              echo "makes the token folder and the folder above it mount points, so the EA user cannot rename them" ;;
-    enable-resident-netpolicy) echo "blocks the EA user from this machine's own services and your local network" ;;
-    ssh-deny-resident)         echo "stops anyone from logging in over ssh as the EA user" ;;
-    stage-proc-hidepid)        echo "hides other users' processes from the EA user (takes effect after a reboot)" ;;
+    harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to Tacitus's user, ea-bot" ;;
+    enable-mail-mediation)     echo "keeps the mail tokens yours: Tacitus reads and drafts mail only through your mediator" ;;
+    pin-auth-dir)              echo "makes the token folder and the folder above it mount points, so Tacitus's user, ea-bot, cannot rename them" ;;
+    enable-resident-netpolicy) echo "blocks Tacitus's user, ea-bot, from this machine's own services and your local network" ;;
+    ssh-deny-resident)         echo "stops anyone from logging in over ssh as Tacitus's user, ea-bot" ;;
+    stage-proc-hidepid)        echo "hides other users' processes from Tacitus's user, ea-bot (takes effect after a reboot)" ;;
     enable-graph-gate)         echo "repairs the Graph gate on an install that has it: its user, its code and the Microsoft sign-in it holds (the mode stays)" ;;
   esac
 }

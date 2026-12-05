@@ -227,6 +227,20 @@ case "$AGENT" in
         ;;
 esac
 
+# Every run of a known mode leaves its outcome in the owner's record of
+# scheduled runs (preprocessor/scheduled_runs.py): the exit status and,
+# for a failure, the last error line of this run's log. A mode whose last
+# three runs failed shows on the status light; one clean run clears it.
+# A record that cannot be written never changes the run's own exit.
+on_exit() {
+    local rc=$?
+    rm -f "$RUN_MARK"
+    "$PYTHON3" "$SCRIPT_DIR/preprocessor/scheduled_runs.py" record --job "$AGENT" \
+        --rc "$rc" --log "$LOG_FILE" >/dev/null 2>&1 || true
+    exit "$rc"
+}
+trap on_exit EXIT
+
 # Per-agent model default (overridable with --model). The synthesis
 # agents write the user-facing daily digests, where triage judgment is
 # the whole product: they run on EA_MODEL, the model the install pins in

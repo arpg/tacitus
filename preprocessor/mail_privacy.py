@@ -309,6 +309,95 @@ class _tick_lock:
         return False
 
 
+CLAIM_STRIPES = 32
+CLAIM_WAIT_S = 120.0
+CLAIM_POLL_S = 0.2
+
+
+class _message_claim:
+    """One reader of a message at a time, across processes and threads.
+    The tick, the mail gate inside a preprocessor run and the sealed reads
+    all take the message's claim before they ask the model, so a second
+    reader waits for the first one's record instead of asking again. A
+    message's key picks one of CLAIM_STRIPES lock files, so the files stay
+    few; two messages on one stripe only wait for each other. Raises
+    _Busy when the claim is still held after `wait_s`."""
+
+    def __init__(self, key: str, wait_s: float = CLAIM_WAIT_S):
+        import zlib
+        self.path = remote_llm.store_dir() / f"mail-claim-{zlib.crc32(key.encode()) % CLAIM_STRIPES:02d}.lock"
+        self.wait_s = wait_s
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+                          | getattr(os, "O_CLOEXEC", 0), 0o600)
+        deadline = time.monotonic() + self.wait_s
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(self.fd)
+                    raise _Busy() from None
+                time.sleep(CLAIM_POLL_S)
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+        os.close(self.fd)
+        return False
+
+
+def _stored_ok(key: str) -> dict | None:
+    rec = load_index()["by_key"].get(key)
+    return rec if (rec or {}).get("status") == "ok" else None
+
+
+def _under_id(rec: dict, msg: dict) -> dict:
+    """A stored record for a message listed under another id (moved, or
+    a copy in a second folder): the same record is stored once more under
+    this id, with no model call, so a reader that looks the message up by
+    id finds it."""
+    mid = msg.get("id") or ""
+    if not mid or mid == rec.get("id") or mid in load_index()["by_id"]:
+        return rec
+    alias = dict(rec, id=mid, alias_of=rec.get("id") or "")
+    remote_llm.append(EXTRACTIONS, alias)
+    return alias
+
+
+def read_once(msg: dict, *, graph, cfg: dict, chat=None, full: dict | None = None,
+              own: bool = False, wait_s: float = CLAIM_WAIT_S) -> tuple[dict | None, bool]:
+    """The message's one record: (record, asked). A stored record that
+    read cleanly serves as it is (asked False). Else the caller takes the
+    message's claim, looks again, since another reader may have finished
+    meanwhile, and only then asks the model; the record is stored before
+    the claim is let go. Record None: another reader still holds the
+    claim after `wait_s`, so the caller tries again on its next pass."""
+    key = message_key(msg)
+    if key == "|":
+        key = "id:" + str(msg.get("id") or "")
+    else:
+        rec = _stored_ok(key)
+        if rec is not None:
+            return _under_id(rec, msg), False
+    extra = {}
+    if full is not None:
+        extra["full"] = full
+    if own:
+        extra["own"] = True
+    try:
+        with _message_claim(key, wait_s):
+            rec = _stored_ok(key) if not key.startswith("id:") else None
+            if rec is not None:
+                return _under_id(rec, msg), False
+            rec = process(msg, graph=graph, cfg=cfg, chat=chat, **extra)
+            remote_llm.append(EXTRACTIONS, rec)
+            return rec, True
+    except _Busy:
+        return None, False
+
+
 # ── extraction ────────────────────────────────────────────────────────
 
 def validate(obj: dict) -> dict:
@@ -864,7 +953,7 @@ def _received_since(graph, since: datetime) -> list[dict]:
 
 def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None,
              user: set[str], chat=None, log=print) -> dict:
-    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0}
+    counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0}
     done = 0
     for msg in msgs:
         if cap is not None and done >= cap:
@@ -873,16 +962,21 @@ def run_pass(msgs: list[dict], *, graph, cfg: dict, state: dict, cap: int | None
         if key in state["seen"] or _addr(msg.get("from")) in user:
             counts["skipped"] += 1
             continue
-        if (load_index()["by_key"].get(key) or {}).get("status") == "ok":
-            # The mail gate read it first, inside a preprocessor run.
+        rec, asked = read_once(msg, graph=graph, cfg=cfg, chat=chat)
+        if rec is None:
+            # Another reader (the mail gate) still holds it: the next
+            # tick looks again.
+            counts["held"] += 1
+            continue
+        if not asked:
+            # Another reader (the mail gate inside a preprocessor run)
+            # stored its record first.
             state["seen"][key] = _iso(_now())
             counts["skipped"] += 1
             continue
-        rec = process(msg, graph=graph, cfg=cfg, chat=chat)
         done += 1
         counts[rec["status"]] += 1
         counts["kept"] += bool(kept_reason(rec))
-        remote_llm.append(EXTRACTIONS, rec)
         if rec["status"] == "error":
             n = state["attempts"].get(key, 0) + 1
             state["attempts"][key] = n
@@ -985,9 +1079,10 @@ def tick(*, graph=None, chat=None, now: datetime | None = None) -> dict:
                               user=user, chat=chat)
             if engaged:
                 counts["engaged_new"] = engaged
-            # A capped pass leaves the clock where it was, so the next
-            # tick picks up the rest.
-            if counts["ok"] + counts["error"] < TICK_CAP:
+            # A capped pass, or one that met a message another reader
+            # still held, leaves the clock where it was, so the next tick
+            # picks up the rest.
+            if counts["ok"] + counts["error"] < TICK_CAP and not counts["held"]:
                 st["last_tick"] = _iso(now)
             save_state(st)
     except _Busy:
@@ -1045,7 +1140,7 @@ def backfill(days: int, *, graph=None, chat=None) -> dict:
                 st["last_tick"] = _iso(start)
             save_state(st)
             msgs = _received_since(graph, start - timedelta(days=days))
-            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0}
+            counts = {"ok": 0, "error": 0, "skipped": 0, "kept": 0, "held": 0}
             user = _user_addresses()
             for i in range(0, len(msgs), 25):
                 part = run_pass(msgs[i:i + 25], graph=graph, cfg=cfg, state=st, cap=None,
@@ -1085,8 +1180,11 @@ _INDEX_CACHE: dict = {"mtime": None, "index": None}
 
 def load_index() -> dict:
     """{"by_id": {id: rec}, "by_conv": {conv: [rec, ...]}} over the
-    latest record per message key. Cached by file mtime for the
-    long-running mediator."""
+    latest record per message key. Every id a key's records carry maps
+    to that one record: Outlook mints a new id when a message moves, and
+    a copy in a second folder shares the key, so a reader that looks up
+    either id finds the record instead of asking the model again. Cached
+    by file mtime for the long-running mediator."""
     path = remote_llm.store_dir() / EXTRACTIONS
     try:
         st = path.stat()
@@ -1098,15 +1196,19 @@ def load_index() -> dict:
     mtime = (st.st_mtime_ns, st.st_size)
     if _INDEX_CACHE["mtime"] == mtime and _INDEX_CACHE["index"] is not None:
         return _INDEX_CACHE["index"]
-    by_key = {}
+    by_key, ids = {}, {}
     for rec in remote_llm.read(EXTRACTIONS):
         k = rec.get("key")
         if k:
             prev = by_key.get(k)
             if prev is None or prev.get("status") != "ok" or rec.get("status") == "ok":
                 by_key[k] = rec
+            if rec.get("id"):
+                ids.setdefault(k, set()).add(rec["id"])
     by_id, by_conv = {}, {}
-    for rec in by_key.values():
+    for k, rec in by_key.items():
+        for mid in ids.get(k, ()):
+            by_id[mid] = rec
         if rec.get("id"):
             by_id[rec["id"]] = rec
         if rec.get("conversation_id"):
@@ -2056,9 +2158,8 @@ def _inline_records(msgs: list[dict], *, graph, cfg: dict, chat=None,
             except queue.Empty:
                 return
             try:
-                rec = process(m, graph=graph, cfg=cfg, chat=chat, full=m,
-                              own=_addr(m.get("from")) in user)
-                remote_llm.append(EXTRACTIONS, rec)
+                read_once(m, graph=graph, cfg=cfg, chat=chat, full=m,
+                          own=_addr(m.get("from")) in user)
             except Exception as e:
                 print(f"mail_privacy: inline read failed: {str(e)[:120]}", file=sys.stderr)
             with lock:
@@ -2980,8 +3081,23 @@ def _day_numbers(cfg: dict) -> tuple[int, int]:
     return (today - start).days + 1, (until - start).days + 1
 
 
+def _shadow_last_day(cfg: dict) -> bool:
+    try:
+        until = date.fromisoformat(cfg.get("shadow_until") or "")
+    except ValueError:
+        return False
+    return datetime.now().astimezone().date() == until
+
+
 def report(post: bool = False) -> dict:
     cfg = remote_llm.config()
+    if post and not _shadow_last_day(cfg):
+        # The posted report's one reader is the health room. With debug
+        # mode off nothing posts there, so it is not built. The shadow
+        # run's last day still writes its final report.
+        import chat_notify
+        if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the remote model's report"):
+            return {"skipped": "debug mode is off", "text": ""}
     m = measure()
     s = _sched_report()
     day_n, _days = _day_numbers(cfg)
@@ -3027,12 +3143,7 @@ def report(post: bool = False) -> dict:
         text += f"\nClosure labels: report failed ({str(e)[:120]})."
     if post:
         on = remote_llm.reading("mail", cfg) or remote_llm.reading("scheduling", cfg)
-        try:
-            until = date.fromisoformat(cfg.get("shadow_until") or "")
-        except ValueError:
-            until = None
-        today = datetime.now().astimezone().date()
-        last_day = until is not None and today == until
+        last_day = _shadow_last_day(cfg)
         if on or last_day:
             # The report and the line after it are diagnostics: they post
             # only in debug mode (chat_notify, Debug mode).

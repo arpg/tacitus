@@ -327,7 +327,6 @@ def test_send_claim_is_atomic_and_one_shot():
                                          warning=lambda *a, **k: None, error=lambda *a, **k: None),
             "app": types.SimpleNamespace(client=types.SimpleNamespace(
                 chat_update=lambda **k: None, chat_postMessage=lambda **k: {"ts": "1.1"})),
-            "_queue_bulk_candidate": lambda *a, **k: None,
         }
         start = BOT_SRC.index("# Draft-confirmation registry")
         end = BOT_SRC.index("def _replace_buttons_with_status")
@@ -351,13 +350,6 @@ def test_send_claim_is_atomic_and_one_shot():
         assert miss('<HttpError 404 ... "Requested entity was not found.">')
         assert miss(["ErrorItemNotFound"]) and miss("not found")
         assert not miss("Mailbox is over quota") and not miss("")
-
-
-def test_bulk_card_routes_gmail_and_claims_each():
-    send = _fn_src("handle_approve_bulk_send")
-    assert "_claim_draft_for_send(draft_id)" in send, "bulk must claim, not just read status"
-    assert 'entry.get("email_system")' in send and "email_system=system" in send
-    assert 'entry.get("status") != "live"' not in send, "the pre-claim status read is replaced"
 
 
 def test_approve_send_claims_before_spawning():
@@ -471,7 +463,6 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
         "_note_draft_sent": lambda d, path, text, at: rec["sent"].append((d, path, text, at)),
         "_file_admissions_after_send": lambda conv: rec["filed"].append(conv),
         "_hold_offered_times": lambda conv, **k: rec["held"].append((conv, k)),
-        "_retire_empty_bulk_cards": lambda: None,
         "_with_closed": lambda s, a: s + "".join(f"\n:white_check_mark: Off your list: {d}" for d in a),
         "_card_ref": lambda ch, ts: (ch, ts),
         "FRONTEND": types.SimpleNamespace(file_card=lambda ref: rec["moved"].append(ref) or True),
@@ -655,11 +646,10 @@ def test_a_send_files_an_applicant_conversation():
     assert "_reconcile_vanished_drafts()" in BOT_SRC
 
 
-def test_a_deleted_draft_retires_its_live_block_and_the_bulk_card():
+def test_a_deleted_draft_retires_its_live_block():
     """A rewrite that deletes a draft after its block was posted must not
     leave a live Send button (it can only 404). The block becomes a status
-    line, the id is finished, and a Send-all card with nothing live left
-    is retired too."""
+    line and the id is finished."""
     import types
     with tempfile.TemporaryDirectory() as td:
         updates = []
@@ -670,30 +660,23 @@ def test_a_deleted_draft_retires_its_live_block_and_the_bulk_card():
             "_private_state": lambda name, _d=Path(td): _d / "state" / name,
             "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                          warning=lambda *a, **k: None, error=lambda *a, **k: None),
-            "_queue_bulk_candidate": lambda *a, **k: None,
         }
         start = BOT_SRC.index("# Draft-confirmation registry")
         end = BOT_SRC.index("def _replace_buttons_with_status")
         exec(compile(BOT_SRC[start:end], "bot[block]", "exec"), ns)
-        # the status replacer and the bulk store, stubbed at the boundary
+        # the status replacer, stubbed at the boundary
         def _replace(channel, ts, text):
             updates.append((channel, ts, text)); ns["_retire_confirmation_message"](channel, ts)
         ns["_replace_buttons_with_status"] = _replace
-        batches = {"b1": {"ids": ["rA", "rB"], "card_ts": "9.9", "dm_channel": "DM1"}}
-        ns["_load_bulk_batches"] = lambda: json.loads(json.dumps(batches))
-        ns["_save_bulk_batches"] = lambda data: (batches.clear(), batches.update(data))
-        exec(compile(_fn_src("_retire_empty_bulk_cards"), "bot[fn]", "exec"), ns)
         note, retire, state = ns["_note_draft_confirmation"], ns["_retire_deleted_drafts"], ns["_draft_confirmation_state"]
         note("rA", "DM1", "1.1", "C1", "", email_system="gmail", gmail_email="kit.kowalczyk1@example.com")
         note("rB", "DM1", "1.2", "C1", "", email_system="gmail", gmail_email="kit.kowalczyk1@example.com")
         assert retire(["rA"], "test") == 1
         assert state("rA") == "consumed" and state("rB") == "live"
         assert updates[-1][:2] == ("DM1", "1.1") and "deleted" in updates[-1][2]
-        assert "b1" in batches, "one live draft keeps the card"
         assert retire(["rB", "rNOPE"], "test") == 1
         assert state("rB") == "consumed"
-        assert ("DM1", "9.9") in [u[:2] for u in updates], "the Send-all card is retired"
-        assert "b1" not in batches
+        assert [u[:2] for u in updates] == [("DM1", "1.1"), ("DM1", "1.2")]
         assert retire(["rA"], "test") == 0, "idempotent"
 
 
@@ -702,7 +685,6 @@ def test_deleted_records_are_handled_in_both_lanes_and_the_sweep():
     assert '_retire_deleted_drafts(net["deleted"], "resident")' in _fn_src("_resident_post_run_detection")
     sweep = _fn_src("_sweep_late_resident_drafts")
     assert 'ev.get("action") == "deleted"' in sweep and '_retire_deleted_drafts([ev.get("draft_id") or ""], "sweep")' in sweep
-    assert 'batches[batch_id]["card_ts"] = card_ts' in _fn_src("_post_bulk_card")
 
 
 def test_a_journal_prune_never_replays_settled_drafts():
@@ -803,27 +785,32 @@ def test_dm_pointer_never_unfurls_the_block_it_points_at():
     assert "_CARDS.posted_at(card)" in guard and "FRONTEND.message_posted_at(card)" in guard
 
 
-def test_a_send_all_card_whose_drafts_were_handled_elsewhere_is_filed():
-    """Every draft on the batch settled on its own card or in Outlook: the
-    card gets its status line and is filed to the done stream, like the
-    draft cards, instead of staying unread in the Inbox."""
+def test_no_send_all_card_is_posted_and_an_old_one_sends_nothing():
+    """The Send-all card was posted 25 times in five weeks and pressed none:
+    its drafts were always settled on their own cards first. The bot builds
+    it no more, and a press on one still in a store sends nothing."""
     import types
-    lines, moved, saved = [], [], []
-    ns = {"log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
-                                       warning=lambda *a, **k: None),
-          "_load_draft_confirms": lambda: {"d1": {"status": "consumed"}, "d2": {"status": "consumed"},
-                                           "d3": {"status": "live"}},
-          "_load_bulk_batches": lambda: {"b-done": {"ids": ["d1", "d2"], "card_ts": "77", "dm_channel": "stream:6"},
-                                         "b-live": {"ids": ["d3"], "card_ts": "78", "dm_channel": "stream:6"}},
-          "_save_bulk_batches": lambda b: saved.append(dict(b)),
+    for gone in ("def _bulk_card(", "_queue_bulk_candidate(", "_post_bulk_card(",
+                 "_retire_empty_bulk_cards(", "bulk-send-batches.json",
+                 '_chat.CardAction("approve_bulk_send"'):
+        assert gone not in BOT_SRC, gone
+    assert "sendable" not in _fn_src("_note_draft_confirmation")
+    lines, sends = [], []
+    ns = {"_verify_button_user": lambda ev: True,
           "_replace_buttons_with_status": lambda ch, ts, text: lines.append((ch, ts, text)),
-          "_card_ref": lambda ch, ts: (ch, ts),
-          "FRONTEND": types.SimpleNamespace(file_card=lambda ref: moved.append(ref) or True)}
-    exec(compile(_fn_src("_retire_empty_bulk_cards"), "bot[bulk]", "exec"), ns)
-    assert ns["_retire_empty_bulk_cards"]() == 1
-    assert lines == [("stream:6", "77", ":information_source: Every draft on this card has its answer. Nothing was done here.")]
-    assert moved == [("stream:6", "77")], "the settled card is filed; the live one stays"
-    assert saved and list(saved[-1]) == ["b-live"]
+          "_execute_send": lambda *a, **k: sends.append(a),
+          "app": types.SimpleNamespace(action=lambda _key: (lambda fn: fn))}
+    block = BOT_SRC[BOT_SRC.index("RETIRED_BULK_LINE = "):]
+    block = block[:block.index("\n\n\n#")]
+    exec(compile(block, "bot[retired bulk]", "exec"), ns)
+    ev = types.SimpleNamespace(card=types.SimpleNamespace(channel="dm", id="7.7"), value="b1")
+    ns["handle_retired_bulk_card"](ev)
+    assert lines == [("dm", "7.7", ":information_source: Nothing was sent. Each draft has its own card.")]
+    assert sends == []
+    reg = BOT_SRC[BOT_SRC.index("RETIRED_BULK_LINE = "):]
+    assert reg.index('@app.action("approve_bulk_send")') < reg.index("def handle_retired_bulk_card")
+    assert reg.index('@app.action("dismiss_bulk_send")') < reg.index("def handle_retired_bulk_card")
+
 
 if __name__ == "__main__":
     failed = 0

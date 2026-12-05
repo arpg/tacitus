@@ -142,11 +142,11 @@ def test_the_reports_follow_the_schedule_and_drafting_the_style_sync():
     reports = ("run-agent.sh morning-briefing", "run-agent.sh afternoon-catchup",
                "run-agent.sh weekly-audit")
     weekdays = _jobs(_render("reviewer", _ea_dir({"profile": "reviewer"})))
-    assert any(j.startswith("0 * * * 1-5 ") and reports[0] in j for j in weekdays)
+    assert any(j.startswith("8 * * * 1-5 ") and reports[0] in j for j in weekdays)
     daily = _jobs(_render("reviewer", _ea_dir({"profile": "reviewer",
                                                "reports": {"schedule": "daily"}})))
-    assert any(j.startswith("0 * * * * ") and reports[0] in j for j in daily)
-    assert any(j.startswith("0 15 * * * ") and reports[1] in j for j in daily)
+    assert any(j.startswith("8 * * * * ") and reports[0] in j for j in daily)
+    assert any(j.startswith("6 15 * * * ") and reports[1] in j for j in daily)
     none = _render("reviewer", _ea_dir({"profile": "reviewer", "reports": {"schedule": "none"}}))
     for job in reports:
         assert job not in "\n".join(_jobs(none)), job

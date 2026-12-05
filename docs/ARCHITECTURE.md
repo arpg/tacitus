@@ -210,9 +210,8 @@ it (on such a card, and on a card posted before the check covered its
 system: closes and archives, the mail went out from Outlook; while a read shows
 the draft still in Drafts and its thread has no mail of the owner's since
 the card, it closes nothing, the card keeps its buttons and a line under it
-says so) and Cancel (keeps the draft, asks what to do instead). When two
-or more blocks are posted within about a minute, one Send-all card follows;
-its button repeats the single-Send gate for each draft that is still live.
+says so) and Cancel (keeps the draft, asks what to do instead). Each draft
+has its own card; no card sends several at once.
 
 Which ledger rows a send closes (`_close_ledger_for_draft`, shared by
 Send, Done: I sent it, No reply needed and a send found in Outlook; the closure policy
@@ -2181,8 +2180,8 @@ subtypes). On Slack, `start()` registers one catch-all bolt listener per
 kind that acks first and then dispatches, so ack timing is as before.
 
 **Cards and the card registry.** A confirmation (send a draft, create,
-move or delete an event, a scheduled send, a plugin's card, the
-send-all card, the room picker) is a neutral `ConfirmationCard`
+move or delete an event, a scheduled send, a plugin's card, the room
+picker) is a neutral `ConfirmationCard`
 (`chat/cards.py`): title, fields, body, actions, an optional select,
 footer. Each `CardAction` has an id, a label, a value, a style and a
 short `word`. An action with `ask` (a few words that name what to write)
@@ -2700,14 +2699,15 @@ gets one block.
 A file the reply names goes on the thread after it (`reply_files.py`,
 `_attach_reply_files`): in the resident lane (the foreground reply and
 the late one), the per-thread lane and the router's async deliveries.
-Each full path in the reply (absolute, or `~/` for ea-bot's home) of a
-type a person opens (PDF, Office, CSV, image, zip) is read as ea-bot
-through `slack_outbox.materialize_for_owner`, with `newer_than` the turn
-start and a 10 MB cap checked on the descriptor that is read, and no
-owner fallback. A file the turn uploaded itself (`chat_upload.py
---file`) is skipped, and a (thread, sha256) log that the outbox drain
-also writes sends the same bytes to one thread once. An async report has
-no turn start, so it counts files changed in the two hours before it.
+Each full path in the reply (absolute, or `~/` for ea-bot's home; in a
+code span, as a word, or a name with spaces running to the end of its
+line) of a type a person opens (PDF, Office, CSV, image, zip) is read as
+ea-bot through `slack_outbox.materialize_for_owner`, with a 10 MB cap
+checked on the descriptor that is read, and no owner fallback. When the
+file was written does not matter: a reply that names a file an earlier
+turn made brings it again. A file the turn uploaded itself
+(`chat_upload.py --file`) is skipped, and a (thread, sha256) log that the
+outbox drain also writes sends the same bytes to one thread once.
 
 The Gmail client writes every Gmail draft, as plain text. A reply names
 the message it answers (`create-draft --reply-to-message-id`, or
@@ -2748,12 +2748,23 @@ interaction is refused with "already sending / already sent" instead of
 firing a second send (the first deletes a Gmail draft, so a second would
 404 over the "Sent" line). A send that fails because the draft is already
 gone is recorded as the success it was; a real failure returns the entry
-to `live`. The entry stores `email_system` and `gmail_email` so the bulk
-"Send all" card routes each draft to its own client. A `deleted` journal
-record for a draft whose block is still live retires that block
-(`_retire_deleted_drafts`, in both lanes and the late sweep) and any
-"Send all" card whose drafts are all handled, so a rewrite never leaves
-dead buttons behind.
+to `live`. The entry stores `email_system` and `gmail_email` so a later
+read of the draft by its id (a refresh of the block, an edit) goes to its
+own client. A `deleted` journal record for a draft whose block is still
+live retires that block (`_retire_deleted_drafts`, in both lanes and the
+late sweep), so a rewrite never leaves dead buttons behind.
+
+A card's read of a draft made a moment before can miss it: Outlook
+answers 404 for a short time. `_read_draft_again` reads it again after
+1, 2 and 4 seconds (`DRAFT_READ_RETRY_S`), and the post-draft preflight
+does the same. A read that still misses posts one plain line in the
+thread (`_draft_read_failed_line`), or nothing when the draft-events
+journal shows the draft deleted. No failure line the owner reads carries
+a request address or an id: a send, schedule, event or edit failure
+names a plain reason (`_plain_error`: not found, limited, signed out, no
+answer, or the error's own words without addresses and ids), and a turn
+that stops on an error of the bot's own says so in one line
+(`TURN_FAILED_LINE`) while the log keeps the error.
 
 Every :lock: block is posted to the owner's DM with the bot; when the
 originating conversation is a thread, the bot also drops a one-line
@@ -2806,7 +2817,9 @@ the lanes with no token: the resident, crons and plugins' own jobs.
        |
   _build_scheduling_context(needed_modules)
   (inline scheduling-rules.md + scheduling-preferences.json
-   ONLY IF "scheduling" module is detected)
+   ONLY IF "scheduling" module is detected; with ea-config.json
+   scheduling_digest on, a hosted turn gets the stamped digest in
+   prompts/CLAUDE-scheduling-remote.md and a line naming the full file)
        |
   _needs_mcp(msg, needed_modules)
   (return False if task is self-contained: scheduling, polls,
@@ -2883,8 +2896,12 @@ What Claude actually sees. Two different compositions depending on path.
    |            "lor"           : "letter of rec", "reference letter", "letter case"
    |                              (or a thread about a letter) -> letters.md
    |            "polls"         : "when2meet", "doodle", "fill poll", "timeful"
-   |            "reimbursement" : "receipt", "reimburs", "expense"
-   |            "snooze"        : "snooze", "remind me", "schedule send"
+   |            "reimbursement" : "receipt", "reimburs*", "expense"
+   |            "snooze"        : "snooz*", "remind me", "schedule send"
+   |
+   |      Keywords match whole words and phrases (prompt_logic.has_keyword):
+   |      "letter" is not found in "newsletter", "move my" not in "remove
+   |      my". A keyword takes its plural; a trailing "*" marks a stem.
    |
    |      When a section is NOT needed, it's replaced with a one-liner:
    |      e.g., "Poll filling: ask-first. Detailed workflow loaded when relevant."
@@ -2912,7 +2929,7 @@ What Claude actually sees. Two different compositions depending on path.
    |      +-- Matching deadlines
    |
    +-- 6. Skill instructions  [0-N skill .md files by keyword]
-   |      Loaded by _detect_skill() keyword matching
+   |      Loaded by _detect_skill() keyword matching, whole words
    |      (prompt_logic.SKILL_SIGNALS):
    |        "reply to"        --> reply.md
    |        "letter", "lor"   --> compose-letter.md
@@ -2933,7 +2950,8 @@ What Claude actually sees. Two different compositions depending on path.
    |      skills/ into a plugin keeps its triggers this way).
    |
    +-- 7. Scheduling context  [ONLY IF "scheduling" module detected]
-   |      +-- skills/scheduling-rules.md (full workflow)
+   |      +-- skills/scheduling-rules.md (full workflow), or with
+   |      |   scheduling_digest on its stamped digest and the file's path
    |      +-- scheduling-preferences.json (working hours, VIPs, overrides)
    |
    +-- 8. Task block
@@ -2943,7 +2961,13 @@ What Claude actually sees. Two different compositions depending on path.
    |      Available CLI commands + usage examples
    |
    +-- 10. Efficiency rules
-          Turn budget, forbidden reads, entity accuracy rules
+   |      Turn budget, forbidden reads, entity accuracy rules
+   |
+   +-- 11. OWNER_TEXT_RULE
+          A draft is named by its recipient and subject, never by a draft
+          id, a message id, a script verb or a script name. The scheduling
+          prompt, the slim reply prompt and a resumed session's reminders
+          carry the same line.
 ```
 
 ### 4b. Scheduled Agent Prompt (simpler, full-context)
@@ -3701,6 +3725,10 @@ decides what to promote/intercept/pre-fetch.
     - used_preloaded_ids (Claude referenced pre-injected Message IDs)
     - outcome: draft, event, ledger op, user correction
     - auto-classified category
+    - the prompt's size by part (prompt_size.py): lane, total bytes,
+      and each part's bytes (operating file, overlay, each guide and
+      skill, user rules, indexes, thread history, briefing, tools,
+      wrapper); names and sizes only, never text
 ```
 
 **Categories:**
@@ -3719,7 +3747,18 @@ python3 preprocessor/dispatch_log.py stats           # Precision by category/pat
 python3 preprocessor/dispatch_log.py redundant       # What Claude searched unnecessarily
 python3 preprocessor/dispatch_log.py gaps            # What we should pre-load
 python3 preprocessor/dispatch_log.py recent          # Last 20 dispatches
+python3 preprocessor/prompt_size.py report           # Prompt bytes per lane: median, p90, heaviest parts
 ```
+
+The bot measures each chat turn's prompt where it assembles it
+(`handle_message_async`): every lane names the parts its prompt carries,
+and the text no part claims is the wrapper, so the parts sum to the
+prompt. A fresh run in the deployed tree also counts the memory files
+the harness loads by itself (`CLAUDE.md`, `CLAUDE.local.md`); a resumed
+turn counts only the continuation it sends. The same record rides on the
+turn's work record (`item_work.py`, meta `prompt_size`) and in one log
+line per turn. The cron lanes assemble their prompts in `run-agent.sh`
+and are not measured here.
 
 **DB:** `~/.ea/state/dispatch-log.db` (SQLite, retained indefinitely)
 
@@ -4052,10 +4091,11 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/graph_actions.py` | Outlook CLI with confirmation-token gating; HTML body stripping for get-message and get-conversation (which reads a whole thread in one GET on conversationId, quoted history stripped); `--repeat*` flags on create-event, validated before the token is consumed |
 | `preprocessor/graph_client.py` | MSAL auth + Graph API library (defense-in-depth token validation); the sign-in's loopback listener takes only the redirect with the flow's state, on 127.0.0.1 and ::1; the published app's scopes, redirect and method come only from the private secrets.env; search_messages uses single-page fetch (not graph_get_all); `parse_repeat_days`/`build_recurrence` for series; `showAs: busy` on created events |
 | `preprocessor/scheduling_engine.py` | Calendar math: five subcommands (`propose-meeting`, `validate-draft`, `check-attendees`, `log-decision`, `review-patterns`) plus `reschedule-brief`; `--ignore-event <id>` treats one of the user's own events as free for a call; an open proposal returns separate windows while offered times and a poll reply (`ENUMERATE_FROM` options) keep every quarter-hour start; an attendee's `timezone` (and `hours`) becomes stated availability of their working hours on the user's clock; `[note]` marker drops informational events from busy intervals; `_is_movable_block` treats only exactly-one-attendee events as offerable 1:1s; `RequestGuard` keeps a request from outside the institution (decided from the addresses) off every `p0` or `p1` meeting and every meeting the owner set up (no conditional option, no `--ignore-event`, `validate-draft --recipients` lists `blocked_for_requester`) unless `--owner-allows` carries his words; all-day events classified and reported as `all_day_events` for LLM judgment ([SCHEDULING.md](SCHEDULING.md)) |
-| `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
+| `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts nothing: a protection-reducing or failed action is one line in `calendar-reconciler.log`, and a failed one also writes a `calendar-reconciler-failed-attempt-<stamp>.txt` that the sentinel's recent-failures check shows on the status light for a day |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
-| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch` |
+| `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch`. A row whose writer declared no `closes_on` gets `closes_on_derived`, the word its kind gives (`DERIVED_BY_TYPE`), which no closing decision reads; `backfill [--apply]` gives it to older rows |
+| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows (docs/ea/closure-signals.md, "The scorecard") |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -4070,7 +4110,9 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/web_requests.py` | The EA's view of each request in Action requests, read-only: the project and deadline from the ledger rows and the mail conversation its buttons name (project_store's `project_ledger` and `project_messages`), and an event card's start from its staged payload |
 | `botcore/botcore/chat/web_push_policy.py` | Which bot posts in the web chat push (docs/webchat.md, Notifications): a notifier's thread in the DM (a direct message, the relay's notice) and an answer to the owner there, never the bot's own lines in Action requests (a card pushes itself; an auto-close note with Not done does not), the opening of a morning briefing or an afternoon update, the bot's answer in a conversation the owner wrote in; never a digest, a nudge, a progress line or a notice the owner never wrote in; the `notify_push` switches; the text fingerprint that lets one text push once; no answer push within two minutes of a card the conversation asked for in the DM; the alerts whose text a conversation carries, which the owner's reply there clears |
 | `preprocessor/briefing_review.py` | The pre-send review of the remote briefings and the weekly audit (docs/llm-lanes.md, "The pre-send review"): the packet built in code with keep levels held, code's own checks, one tool-less hosted call by ref, the verdicts applied to the post, the rooms and the staged replies, the run record and the state the status light reads |
-| `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
+| `preprocessor/status_light.py` | The web chat's status light (docs/webchat.md, Status light): the conditions now from the state the system keeps (the sentinel's results, the breakers, the boundary audit, the plugins, the notices, the plan reading, the local model, the relay, the updater, Drive, the briefing's pre-send review, the scheduled jobs that keep failing), the worst level, the memory of since and cleared in the store, one push for what turns red, and each condition's bounded, masked log lines |
+| `preprocessor/scheduled_runs.py` | The record of each scheduled job's latest runs (`scheduled-runs.json`, owner-private): failures in a row, since when, and the last error line of the run's log, masked. run-agent.sh records every run of a mode on its way out; the status light shows a job whose last three runs failed, and one clean run clears it |
+| `preprocessor/log_rotate.py` | Log rotation for the owner-private log directory and its plugin logs, run by the daily persistence digest: an append log past 10 MB is copied to `<name>.log.1.gz` and truncated in place (copy-truncate, its writer keeps appending), per-run logs a week old go into their month's `<agent>-<YYYYMM>.tar.gz`; records (`.jsonl`) and other directories are left alone |
 | `preprocessor/room_offers.py` | Which new projects Home offers a room (docs/webchat.md, A room for a new project): `offers` (active, horizon project, no room, an active parent, made in the last `home.room_offer_days` days, not one the owner said Not now to) and `recent` (the store and the room registry, read-only); no model |
 | `preprocessor/home_screen.py` | The web chat's Home (docs/webchat.md, Home): what is left for the owner, as the post lists it (waiting requests, the post's sections after its pre-send review as the remote run kept them, else the briefing's ranking with the upstream rules, replies owed a day or more), what got done today and by whom, every item kept from hosted models in keep_gate's fixed words (`mark_keep`, failing closed), the calendar's next gap, travel and vacation from the calendar, travel mode and the device's zone, what changed since the last visit, the greeting (templates, or one line from the owner's own model from the numbers alone, checked), the vote on it (a calibration line, scope `home`), the `home` event and its Settings page; all built in code, read-only |
 | `preprocessor/sky.py` | Home's sky scene (docs/webchat.md, The sky): sunrise, sunset, the hour's band and the moon's phase and place computed from a place and the time (no network); where the owner is (the home place, the trip's place from "Where am I?", today's trip block on the calendar, else the time zone's city); the weather from a provider (Open-Meteo by default) asked by an owner process only, the place rounded to 0.1 degree, at most every 30 minutes, kept in the owner-private `sky-weather.json`; the scene ready to draw (`tile`: the layers, the body's place, the scenery the owner chose or the one that matches where he is, `scenery_for`, offline), the settings page and owner CLI on the owner-private `sky.json` |
@@ -4093,6 +4135,8 @@ Files that participate in prompt construction and action execution:
 | `scripts/webchat-backup.sh` | Owner cron job: a nightly snapshot of the web chat's own data (the store through SQLite's backup API, the uploads, the state labels, the push key, the relay key, the pairing token, `chat.json`, the room record, the card registry, the closure labels) into `<private dir>/backups/webchat/<date>/`, mode 0700, seven days kept (a `--label` snapshot stays); `--restore <name>` prints the steps and changes nothing (docs/SETUP.md, Web chat, Backups) |
 | `scripts/install/setup_web.py` | The first-run setup page: the install questions in a browser, on loopback or a Tailscale address, behind a per-run token in the URL fragment; each posted phase is checked by `user_init.py`'s walk and written by its writers; the last screen runs the doctor and lists the commands left; signs in to nothing and runs no root step (docs/setup-web.md) |
 | `scripts/install/setup_questions.py` | Every install question as data (answer key, kind, label, default sources, condition, notes), read by `user_init.py` and `setup_web.py`; the README's "Your responsibility" notice for the profile phase |
+| `scripts/install/owner_steps.py` | The install steps after the questions, in order, each with why, where it runs, what it asks of the owner (a password, a browser, a second device, a wait for IT) and its command: the one list the setup page, `install.sh`'s summary, docs/INSTALL.md "Your steps" and the `/setup` skill read; standard library only |
+| `scripts/install/product_name.py` | The product name the install path shows: the `product` key of `EA_BRAND_FILE` or `config/brand.json`, checked, else Tacitus; read by the doctor and the setup headings |
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
@@ -4104,6 +4148,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
 | `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
+| `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |

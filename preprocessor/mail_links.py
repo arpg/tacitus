@@ -128,6 +128,19 @@ def new_text(text: str) -> str:
     return (text or "")[:quote_start(text)]
 
 
+def _assistant() -> str:
+    """The assistant's name (brand.py), read when a card needs it: the
+    Graph gate imports this module and never builds a card."""
+    try:
+        try:
+            import brand
+        except ModuleNotFoundError:  # imported as preprocessor.mail_links
+            from preprocessor import brand
+        return brand.assistant()
+    except Exception:  # noqa: BLE001 - a card line always gets a name
+        return "Tacitus"
+
+
 def redirect_warning(links: list[str]) -> str:
     """The Send card line for a draft with redirect links, or ""."""
     if not links:
@@ -137,7 +150,7 @@ def redirect_warning(links: list[str]) -> str:
     n = len(links)
     return (f":warning: *Redirect links:* {n} link{'s' if n != 1 else ''} in this "
             f"draft go{'es' if n == 1 else ''} through {', '.join(hosts)}, not to the "
-            f"real address. Tell the EA to replace "
+            f"real address. Tell {_assistant()} to replace "
             f"{'it' if n == 1 else 'them'} before you send.")
 
 

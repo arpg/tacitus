@@ -39,10 +39,10 @@ import home_deeper as HD  # noqa: E402
 # work request after a Yes; "hold" puts a block on the calendar; "retry"
 # reads a briefing again.
 CARD = {
-    "approve_send": "send", "approve_schedule_send": "send", "approve_bulk_send": "send",
+    "approve_send": "send", "approve_schedule_send": "send",
     "approve_event": "send", "approve_event_update": "send", "approve_event_delete": "send",
     "approve_publish": "send", "plugin_card_approve": "send", "approve_browser": "send",
-    "cancel_send": "cancel", "cancel_schedule_send": "cancel", "dismiss_bulk_send": "cancel",
+    "cancel_send": "cancel", "cancel_schedule_send": "cancel",
     "cancel_event": "cancel", "cancel_event_update": "cancel", "cancel_event_delete": "cancel",
     "cancel_publish": "cancel", "plugin_card_cancel": "cancel", "cancel_browser": "cancel",
     "edit_draft": "edit", "reply_draft": "draft",
@@ -96,7 +96,7 @@ ALLOWED = {
     "draft_or_edit": r"Draft|Draft (the|a) .+|Edit|Edit the .+",
     "retry": r"Try again",
     "cancel": r"Cancel|\{\}",
-    "send": r"Send|Send all \{\}|Schedule|Create|Reschedule|Delete|Publish|Push|\{\}",
+    "send": r"Send|Schedule|Create|Reschedule|Delete|Publish|Push|\{\}",
 }
 # Labels the app used for these acts before the six verbs; none may come back.
 RETIRED = {

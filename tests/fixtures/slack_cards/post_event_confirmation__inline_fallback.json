@@ -9,7 +9,7 @@
     },
     {
       "text": {
-        "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask the EA to stage it again.",
+        "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask Tacitus to stage it again.",
         "type": "mrkdwn"
       },
       "type": "section"
@@ -89,7 +89,7 @@
           },
           {
             "text": {
-              "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask the EA to stage it again.",
+              "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask Tacitus to stage it again.",
               "type": "mrkdwn"
             },
             "type": "section"
@@ -205,7 +205,7 @@
       },
       {
         "text": {
-          "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask the EA to stage it again.",
+          "text": ":no_entry: The bot could not store this invite's text, so this card has no Create button. Ask Tacitus to stage it again.",
           "type": "mrkdwn"
         },
         "type": "section"

@@ -27,15 +27,15 @@ BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
 # Imported when a test runs, not at collection: the preprocessor modules
 # fix their paths from EA_DIR on import, and other test modules set EA_DIR
 # while they are collected.
-_chat = _ea_channels = MemoryFrontend = None
+_chat = _ea_channels = MemoryFrontend = _brand = None
 
 
 @pytest.fixture(autouse=True)
 def _modules():
-    global _chat, _ea_channels, MemoryFrontend
-    from preprocessor import chat, ea_channels
+    global _chat, _ea_channels, MemoryFrontend, _brand
+    from preprocessor import brand, chat, ea_channels
     from preprocessor.chat.memory_frontend import MemoryFrontend as _MF
-    _chat, _ea_channels, MemoryFrontend = chat, ea_channels, _MF
+    _chat, _ea_channels, MemoryFrontend, _brand = chat, ea_channels, _MF, brand
 
 ROOM = "C_ROOM"
 STRANGER_ROOM = "C_ELSEWHERE"
@@ -107,7 +107,7 @@ def _ns(monkeypatch, *, registry=None, owner="U_OWNER", dm="D_OWNER", owned=None
     monkeypatch.setattr(_ea_channels, "scope_of", lambda c: reg.get(c))
     log = _Log()
     ns = {"json": json, "re": re, "time": time, "threading": threading, "log": log,
-          "FRONTEND": fe, "_chat": _chat, "CHANNEL_ID": fe.main_channel,
+          "FRONTEND": fe, "_chat": _chat, "_brand": _brand, "CHANNEL_ID": fe.main_channel,
           "SCHED_CHANNEL_ID": SCHED, "OWNER_SLACK_USER_ID": owner, "BOT_USER_ID": "U_BOT",
           "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300, "_ROOM_MEMBERS_CACHE": {},
           "_resolve_dm_channel": lambda: dm,

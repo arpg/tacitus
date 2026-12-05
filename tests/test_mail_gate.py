@@ -4,6 +4,8 @@ and the cron lanes' reads through the mediator. Nothing here reaches the
 network or the real private dir."""
 import json
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -250,3 +252,100 @@ def test_dated_fyi_mail_stays_in_the_digest_until_its_day(store):
     coming = text.split("*Coming up*")[1]
     assert "summary of talk" in coming and "Due 2026-10-11" in coming
     assert "far" not in coming and "task" not in coming
+
+
+# ── one extraction per message ───────────────────────────────────────
+
+RESULT = {"sensitivity": "normal", "confidential_kind": "none", "needs_reply": True,
+          "ask": "Send the form.", "deadline": "", "deadline_text": "", "scheduling": "none",
+          "offered_times": [], "people": [], "tone": [], "state": "todo",
+          "domain": "service", "summary": "A colleague asks for the form."}
+
+
+class _Graph:
+    MAIL_FIELDS = "id"
+
+    def __init__(self, msgs):
+        self.msgs = msgs
+
+    def graph_get_all(self, endpoint, params=None):
+        return list(self.msgs)
+
+    def get_message_full(self, mid):
+        return {"body": {"contentType": "text", "content": "Could you send the form by Friday?"}}
+
+
+def _full_msg(mid, conv="c-form"):
+    m = _msg(mid, conv)
+    m.update(isDraft=False, hasAttachments=False,
+             toRecipients=[{"emailAddress": {"address": ME}}], ccRecipients=[])
+    return m
+
+
+@pytest.fixture
+def quiet_tick(monkeypatch):
+    # The tick's enforce-mode follow-ups read the ledger and the threads;
+    # these tests count model calls alone.
+    monkeypatch.setattr(mp, "sync_kept_rows", lambda **kw: {})
+    monkeypatch.setattr(mp, "sync_briefs", lambda **kw: {})
+
+
+def test_a_tick_and_the_gate_reading_one_message_at_once_ask_the_model_once(store, quiet_tick):
+    """mail_privacy.py tick and the intake check's gate start in the same
+    minute and both find the message unread. The second reader waits on
+    the message's claim and serves the first one's record: one model
+    call and one record, so the two lanes cannot hold different records
+    of one mail."""
+    msg = _full_msg("form-1")
+    graph = _Graph([msg])
+    calls, entered, release = [], threading.Event(), threading.Event()
+
+    def chat(messages, **kw):
+        calls.append(kw.get("purpose"))
+        entered.set()
+        release.wait(10)
+        return dict(RESULT), {"latency_ms": 5}
+
+    out, box = {}, {}
+    tick = threading.Thread(target=lambda: out.update(mp.tick(graph=graph, chat=chat, now=NOW)))
+    tick.start()
+    assert entered.wait(10)
+    gate = threading.Thread(target=lambda: box.update(g=_gate([msg], graph=graph, chat=chat,
+                                                              budget_s=20)))
+    gate.start()
+    # A bounded wait that proves nothing happens: with the tick's call
+    # still open, the gate does not reach the model.
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end and len(calls) < 2:
+        time.sleep(0.02)
+    release.set()
+    tick.join(20)
+    gate.join(30)
+    assert len(calls) == 1
+    recs = [r for r in rl.read(mp.EXTRACTIONS) if r.get("key") == mp.message_key(msg)]
+    assert len(recs) == 1 and recs[0]["status"] == "ok"
+    assert out["ok"] == 1
+    g = box["g"]
+    assert not g.held and g.record_fields(_item("form-1", "c-form"))["ask"] == "Send the form."
+
+
+def test_a_copy_of_a_read_message_in_a_second_folder_is_not_read_again(store, quiet_tick):
+    """A copy in a second folder shares the message's key under another
+    id. The gate looked records up by id alone, so it read the copy again
+    on every run while the tick kept the other id's record latest."""
+    a = _full_msg("copy-a")
+    b = dict(_full_msg("copy-b"))
+    calls = []
+
+    def chat(messages, **kw):
+        calls.append(1)
+        return dict(RESULT), {"latency_ms": 5}
+
+    mp.tick(graph=_Graph([a]), chat=chat, now=NOW)
+    for _ in range(3):
+        g = _gate([a, b], graph=_Graph([a, b]), chat=chat, budget_s=10)
+        assert not g.held
+    mp.tick(graph=_Graph([a, b]), chat=chat, now=NOW)
+    assert len(calls) == 1
+    idx = mp.load_index()
+    assert idx["by_id"]["copy-a"]["result"]["ask"] == idx["by_id"]["copy-b"]["result"]["ask"]

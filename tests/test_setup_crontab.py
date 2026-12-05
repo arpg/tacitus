@@ -458,7 +458,7 @@ def test_the_reports_schedule_and_the_old_names_shape_the_cron_lines(tmp_path):
     doc = json.loads(cfg.read_text())
     assert doc["reports"]["schedule"] == "daily" and doc["profile_version"] == 2
     jobs = _jobs((tmp_path / "crontab").read_text())
-    assert any(j.startswith("0 * * * * ") and "morning-briefing" in j for j in jobs), jobs
+    assert any(j.startswith("8 * * * * ") and "morning-briefing" in j for j in jobs), jobs
     _run_setup(tmp_path, live, profile="reviewer", extra_args=["--reports", "none"])
     crontab = (tmp_path / "crontab").read_text()
     jobs = "\n".join(_jobs(crontab))

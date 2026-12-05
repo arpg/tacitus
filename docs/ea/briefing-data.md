@@ -170,11 +170,11 @@ Use emoji shortcodes (`:sunny:`, `:email:`) not unicode, and
 `*single asterisks*` for bold (Slack mrkdwn), not `**double**`; the bot
 converts both for the web chat.
 
-A file this turn wrote needs no upload: write its full path in the reply
-and the bot attaches it after the turn (the rule is in CLAUDE.md, under
-the chat channel). To attach any other file, such as one an earlier turn
-made, or one from a run whose reply the bot does not post, shell out to
-`chat_upload.py`:
+A file of a type a person opens needs no upload, whenever it was
+written: write its full path in the reply and the bot attaches it after
+the turn (the rule is in CLAUDE.md, under the chat channel). To attach
+any other file, such as a Markdown source, or one from a run whose reply
+the bot does not post, shell out to `chat_upload.py`:
 
 ```bash
 python3 /home/ea-bot/ea-system/preprocessor/chat_upload.py \

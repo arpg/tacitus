@@ -8,7 +8,9 @@ is no use. So after the reply is posted the bot attaches each file the reply
 names, when all of these hold:
 
   * the reply gives a full path: absolute, or `~/` for the resident's home
-    (the reply is the resident's, so its `~` is the resident's);
+    (the reply is the resident's, so its `~` is the resident's), in a code
+    span, as a word of its own, or (a name with spaces) running to the end
+    of its line;
   * the file's type is one a person opens (ATTACH_EXTENSIONS), so a `.tex`
     source or a JSON state file beside the PDF stays a path; a Markdown
     handoff for the Claude app (`<name>.claude.md`) is one too, attached
@@ -17,14 +19,16 @@ names, when all of these hold:
   * the turn uploaded no file of that name itself (chat_upload.py or
     slack_upload.py --file) and the same bytes have not already gone to
     that thread;
-  * the file was last changed during the turn and is no larger than
-    MAX_ATTACH_BYTES.
+  * the file is no larger than MAX_ATTACH_BYTES, whenever it was written:
+    a reply that names a file an earlier turn made (the owner asked for it
+    again) brings it too.
 
-The last check runs as the resident, on the descriptor the bytes are read
-from (slack_outbox.materialize_for_owner with newer_than and max_bytes, and
-no owner fallback). The owner never reads a named path with its own access,
-so a reply can only bring the user a file the resident could already read
-and post with chat_upload.py.
+The size check runs as the resident, on the descriptor the bytes are read
+from (slack_outbox.materialize_for_owner with max_bytes and no owner
+fallback), with the outbox's refusal of a link, a file that is not
+regular and one with more than one name. The owner never reads a named
+path with its own access, so a reply can only bring the user a file the
+resident could already read and post with chat_upload.py.
 
 This module is pure text and bookkeeping: it opens no file.
 """
@@ -51,12 +55,6 @@ ATTACH_EXTENSIONS = frozenset({
 HANDOFF_SUFFIXES = (".claude.md",)
 MAX_ATTACH_BYTES = 10 * 1024 * 1024
 MAX_ATTACH_FILES = 4
-# A file counts as the turn's when it changed after the turn began, less
-# this margin for a write that lands in the same second the turn starts.
-MTIME_SLACK_S = 5.0
-# An async report has no turn start; a file it names counts when it changed
-# within this window before the report was posted.
-ASYNC_WINDOW_S = 2 * 3600
 
 # A backquoted span, which may hold a path with spaces.
 _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
@@ -64,6 +62,10 @@ _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
 # whitespace or a character that does not belong in a path the EA writes.
 _TOKEN_RE = re.compile(r"(?<![A-Za-z0-9/~.:%@\\-])(~?/[^\s`'\"<>|()\[\]{}*,;]+)")
 _TRAILING = ".,:;!?_*)]}'\""
+# Where a path may start on a line: the line's start, or after a space or
+# a mark that opens a path in a reply (bold, italics, a bracket, a quote).
+# A path that holds a space is read from there to the end of its line.
+_LINE_START_RE = re.compile(r"(?:^|(?<=[\s*_(\[>]))(~?/)")
 _UPLOAD_SCRIPT_RE = re.compile(r"(?:chat|slack)_upload\.py")
 
 
@@ -117,6 +119,16 @@ def named_paths(text: str, home: str) -> list[str]:
             add(span)
     for m in _TOKEN_RE.finditer(text):
         add(m.group(1))
+    # A name with spaces outside a code span ("Saved: ~/.ea/docs/p/Budget
+    # Notes v2.pdf"): the rest of the line from where a path starts, when it
+    # ends in a type a person opens.
+    for line in _CODE_SPAN_RE.sub(" ", text).splitlines():
+        m = _LINE_START_RE.search(line)
+        if m is None:
+            continue
+        rest = line[m.start(1):].rstrip().rstrip(_TRAILING).rstrip()
+        if " " in rest and " /" not in rest and " ~/" not in rest:
+            add(rest)
     return found
 
 
