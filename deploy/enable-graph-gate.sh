@@ -59,6 +59,10 @@ SOCKET=/run/ea-gate/gate.sock
 UNIT=/etc/systemd/system/ea-graph-gate.service
 PY=/usr/bin/python3
 TOKENS="msal_token_cache.json msal_tokens.json"
+# What the gate's tree holds: graph_client and every module its import
+# reaches (mail_links takes card_text from botcore). tests/test_graph_gate.py
+# imports graph_client from a copy of exactly these.
+GATE_PATHS="preprocessor botcore"
 
 red(){ printf '\033[31m%s\033[0m\n' "$*"; }
 grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
@@ -128,18 +132,19 @@ make_user(){
 }
 
 install_tree(){
-    # The gate's code: the committed preprocessor/ of this repo, owned by
+    # The gate's code: the committed GATE_PATHS of this repo, owned by
     # root. A link in it could lead the gate to code another user can
     # change, so a tree with a link is refused.
     local new commit
     new="$(mktemp -d /opt/ea-gate.new.XXXXXX)" || die "Could not make a directory in /opt."
     commit="$(sudo -u "$REAL_USER" git -C "$SRC" rev-parse --short HEAD)"
-    if ! sudo -u "$REAL_USER" git -C "$SRC" archive HEAD preprocessor \
+    # shellcheck disable=SC2086
+    if ! sudo -u "$REAL_USER" git -C "$SRC" archive HEAD $GATE_PATHS \
             | tar -x --no-same-owner --no-same-permissions -C "$new"; then
         rm -rf "$new"; die "Could not read the repo's committed tree."
     fi
     if [ -n "$(find "$new" -type l -print -quit)" ]; then
-        rm -rf "$new"; die "The committed tree holds a link under preprocessor/; the gate does not install it."
+        rm -rf "$new"; die "The committed tree holds a link under $GATE_PATHS; the gate does not install it."
     fi
     printf '%s\n' "$commit" > "$new/COMMIT"
     chown -R root:root "$new"

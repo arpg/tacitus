@@ -933,7 +933,7 @@ It is optional and Linux-only: `sudo bash deploy/enable-graph-gate.sh`.
   The gate is the one process that runs as that user
   (`ea-graph-gate.service`).
 - **What it runs.** `preprocessor/graph_gate.py` from `/opt/ea-gate`, a
-  copy of the committed `preprocessor/` that root owns, on the system
+  copy of the committed `preprocessor/` and `botcore/` that root owns, on the system
   Python with root's packages only (`python3 -I`). A deploy does not touch
   it. A change to the gate or its list reaches it only by
   `enable-graph-gate.sh --update`, run with sudo; the boundary audit warns

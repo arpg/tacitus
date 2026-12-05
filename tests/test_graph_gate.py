@@ -332,3 +332,30 @@ def test_the_gate_process_is_not_its_own_client(monkeypatch, tmp_path):
     assert client.on()
     monkeypatch.setenv("EA_GRAPH_GATE", "server")
     assert not client.on()
+
+
+# -- the gate's tree -------------------------------------------------------------
+def test_the_tree_the_installer_copies_holds_every_import(tmp_path):
+    """The gate runs from a copy of GATE_PATHS alone, on a Python that reads
+    no user directory (-I). graph_client must import there: a module it
+    reaches outside those paths stops the gate at its start."""
+    import re
+    import shutil
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    script = (root / "deploy" / "enable-graph-gate.sh").read_text()
+    paths = re.search(r'^GATE_PATHS="([^"]+)"', script, re.M).group(1).split()
+    assert "preprocessor" in paths
+    tree = tmp_path / "gate"
+    for name in paths:
+        shutil.copytree(root / name, tree / name, ignore=shutil.ignore_patterns("__pycache__"))
+    ea = tmp_path / "ea"
+    (ea / "auth").mkdir(parents=True)
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import graph_gate, graph_client; "
+            "print(graph_client.__file__)")
+    # -I drops PYTHONPATH and the user's own packages; PATH stays the wall's.
+    env = dict(os.environ, EA_GRAPH_GATE="server", EA_DIR=str(ea), HOME=str(tmp_path))
+    got = subprocess.run([sys.executable, "-I", "-c", code, str(tree / "preprocessor")],
+                         capture_output=True, text=True, cwd="/", env=env, timeout=60)
+    assert got.returncode == 0, got.stderr[-800:]
+    assert got.stdout.strip().startswith(str(tree))
