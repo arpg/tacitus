@@ -1157,7 +1157,7 @@ def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
     assert "\u2014" not in rule and "\u2013" not in rule
     turn = _fn_body("handle_message_async")
     assert turn.count("{OWNER_TEXT_RULE}") == 4
-    for prompt in ('prompt = f"""{_read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")}',
+    for prompt in ('prompt = f"""{sched_core}',
                    'prompt = f"""You are an EA reply assistant.',
                    'prompt = f"""You are the EA agent responding',
                    "prompt = f\"\"\"{_PS['continuation_header']}"):
