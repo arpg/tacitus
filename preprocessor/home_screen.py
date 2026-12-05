@@ -1242,6 +1242,78 @@ def on_hold(src: Sources) -> list[dict]:
     return out[:_setting("home.held_max", HELD_MAX)]
 
 
+# Find or ask: how far back a closed row is found, the most of them read,
+# and how long one reading of the rows serves the words the owner types.
+FIND_CLOSED_DAYS = 60
+FIND_CLOSED_MAX = 300
+FIND_FRESH_S = 30.0
+
+
+def _closed_for_find(now: float) -> list[dict]:
+    """The owner's rows closed in the last FIND_CLOSED_DAYS, newest first, read-only."""
+    led = _ledger()
+    cutoff = datetime.fromtimestamp(now - FIND_CLOSED_DAYS * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    conn = led.guarded_connect(led.DB_PATH, read_only=True)
+    try:
+        import sqlite3
+        conn.row_factory = sqlite3.Row
+        return [dict(r) for r in conn.execute(
+            "SELECT id, description, closed_at, conversation_id, metadata FROM ledger WHERE status IN "
+            "('completed', 'closed') AND (source IS NULL OR source = '') AND closed_at >= ? AND NOT "
+            + led.MADE_ITEM_SQL + " ORDER BY closed_at DESC LIMIT ?", (cutoff, FIND_CLOSED_MAX))]
+    finally:
+        conn.close()
+
+
+def findables(src: Sources, closed: list[dict] | None = None) -> list[dict]:
+    """What Find or ask may name (docs/webchat.md, Find or ask), made in
+    code from the rows alone: each item Home lists or holds, each other
+    open row, each row in `closed` (one per mail thread), and each person
+    who waits on an open row. An item is {"kind": "item", "ref", "title",
+    "detail", "state": "open" | "waiting" | "closed", "on_home", "rank",
+    "at"?, "by"?}: `ref` and the words are Home's own for a row it lists
+    (`on_home`: a tap opens it there), and a kept row has keep_gate's fixed
+    words. A person is {"kind": "person", "title", "detail", "rank"}; a
+    kept row names no person."""
+    led, rows = _ledger(), src.rows or {}
+    out: list[dict] = []
+    seen: set = set()
+    for it in left(src) + on_hold(src):
+        lid = str(it.get("_lid") or "")
+        row = rows.get(lid)
+        waits = isinstance(row, dict) and led.is_waiting(row)
+        out.append({"kind": "item", "ref": str(it.get("id") or ""), "title": str(it.get("title") or "An item"),
+                    "detail": str(it.get("detail") or it.get("label") or ""),
+                    "state": "waiting" if waits else "open", "on_home": True, "rank": 1 if waits else 2})
+        seen.add(lid)
+    people: dict[str, int] = {}
+    for lid, row in rows.items():
+        if not lid or not isinstance(row, dict) or row.get("source"):
+            continue
+        who = _plain(row.get("from_name") or row.get("from_email"), 60)
+        if who and not is_kept(row.get("keep_level")):
+            people[who] = people.get(who, 0) + 1
+        if lid in seen:
+            continue
+        it, waits = _row_item(src, lid, row), led.is_waiting(row)
+        out.append({"kind": "item", "ref": it["id"], "title": it["title"], "detail": it["detail"] or it["label"],
+                    "state": "waiting" if waits else "open", "on_home": False, "rank": 1 if waits else 2})
+    today = {str(x.get("id") or "") for x in done(src)}
+    convs: set = set()
+    for row in closed or []:
+        conv, ref = str(row.get("conversation_id") or ""), f"closed:{row.get('id')}"
+        if conv and conv in convs:
+            continue
+        convs.add(conv)
+        out.append({"kind": "item", "ref": ref, "detail": "", "state": "closed", "on_home": ref in today, "rank": 0,
+                    "title": kept_name() if is_kept(row.get("keep_level"))
+                    else _plain(row.get("description"), 120) or "An item",
+                    "at": _ts(row.get("closed_at")) or 0, "by": _closed_by(row)})
+    for who, n in people.items():
+        out.append({"kind": "person", "title": who, "detail": f"{n} open to-do{'' if n == 1 else 's'}", "rank": n})
+    return out
+
+
 def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_convs: set) -> None:
     """A row whose hold has ended (new mail on its thread, a date coming two
     days away, the owner's own work on it) is back on the list at once,
@@ -2764,6 +2836,7 @@ class Home:
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, dict]] = {}
         self._mails: dict[str, tuple[float, list]] = {}
+        self._finds: dict[str, tuple[float, list]] = {}
         self._asked: dict[str, float] = {}
         self._asking: set = set()
         self.settings = home_settings(getattr(fe, "cfg", {}))
@@ -3302,6 +3375,24 @@ class Home:
         key = device_zone if _valid_zone(device_zone) else ""
         src = self.sources(key)
         return _items().item(src, ref, fe=self.fe, pending=self.acts.pending().get(ref), mail=self.mail)
+
+    def findables(self, device_zone: str = "") -> list[dict]:
+        """Find or ask's rows (findables), one reading kept FIND_FRESH_S."""
+        key = device_zone if _valid_zone(device_zone) else ""
+        now = self.clock()
+        hit = self._finds.get(key)
+        if hit and 0 <= now - hit[0] < FIND_FRESH_S:
+            return hit[1]
+        src = self.sources(key)
+        try:
+            old = Sources(now=src.now, zone=src.zone, closed=_closed_for_find(src.now))
+            mark_keep(old)
+        except Exception as e:
+            log.warning("home: the closed rows could not be read for Find: %s", e)
+            old = Sources(now=src.now, zone=src.zone)
+        got = findables(src, old.closed)
+        self._finds = {key: (now, got)}
+        return got
 
     def mail(self, conversation_id: str) -> list[dict]:
         """One list: the messages of a mail thread as the bot's hook reads

@@ -1002,3 +1002,38 @@ def test_a_kept_item_reaches_home_from_the_post_as_its_fixed_line_only(remote, m
     k = next(x for x in H.left(src) if x["id"] == "item:c-c")
     assert k["title"].startswith("A kept message") and k["link"] == "https://outlook.example.com/c-c"
     assert "ask" not in k
+
+
+def test_find_or_ask_names_each_row_by_home_s_own_words():
+    """Home.findables (docs/webchat.md, Find or ask): an item Home lists
+    under its own ref and words, another open row from the row alone, a
+    closed row once per mail thread with who closed it, and the people on
+    the open rows; a kept row keeps its fixed words and names no person;
+    one reading serves the words typed for FIND_FRESH_S."""
+    src = F.sources()
+    old = [F.closed("old-1", "Parking permit renewal", F.at(9, days=-9), "reply_sent", conv="c-old"),
+           F.closed("old-2", "The same thread", F.at(9, days=-10), "reply_sent", conv="c-old"),
+           {**F.closed("old-3", "Secret words", F.at(9, days=-11), "user_said"), "keep_level": "local"}]
+    got = H.findables(src, old)
+    items = {r["ref"]: r for r in got if r["kind"] == "item"}
+    listed = {x["id"]: x for x in H.left(src) + H.on_hold(src)}
+    assert listed and all(items[ref]["on_home"] and items[ref]["title"] == x["title"] for ref, x in listed.items())
+    assert items["item:task-q1"] == {"kind": "item", "ref": "item:task-q1", "title": "Committee seat",
+                                     "detail": "To do", "state": "open", "on_home": False, "rank": 2}
+    assert items["closed:old-1"]["state"] == "closed" and items["closed:old-1"]["by"] == "tacitus"
+    assert items["closed:old-1"]["at"] == F.at(9, days=-9) and not items["closed:old-1"]["on_home"]
+    assert "closed:old-2" not in items
+    assert items["closed:old-3"]["title"] == H.kept_name() and items["closed:old-3"]["by"] == "you"
+    people = {r["title"]: r["detail"] for r in got if r["kind"] == "person"}
+    assert people["Sam Rivera"] == "2 open to-dos" and people["Alex Kim"] == "1 open to-do"
+    lid = next(k for k, row in src.rows.items() if row.get("from_name") == "Alex Kim")
+    src.rows[lid]["keep_level"] = "local"
+    assert "Alex Kim" not in {r["title"] for r in H.findables(src, []) if r["kind"] == "person"}
+    clock = {"now": src.now}
+    reads = []
+    home = H.Home(types.SimpleNamespace(cfg={}), clock=lambda: clock["now"],
+                  sources=lambda zone="": reads.append(zone) or F.sources(), background=False)
+    first = home.findables("America/Denver")
+    assert home.findables("America/Denver") is first and len(reads) == 1
+    clock["now"] += H.FIND_FRESH_S + 1
+    assert home.findables("America/Denver") is not first and len(reads) == 2

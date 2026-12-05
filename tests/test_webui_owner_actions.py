@@ -1,7 +1,6 @@
 """The web app in a browser: the owner's own actions.
 
-The owner searches every conversation from the menu and lands on the hit,
-reacts from a strip (a long press on a phone), edits or deletes their own
+The owner reacts from a strip (a long press on a phone), edits or deletes their own
 message in its first 15 minutes, and copies a code block with its own
 Copy.
 
@@ -21,7 +20,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 )
 
 
-# -- the owner's own actions: search, reactions, edit and delete ----------
+# -- the owner's own actions: reactions, edit and delete ----------
 
 # A finger held still on the element `sel` matches for 700 ms, then lifted
 # with the tap's click: the long press that opens a message's strip.
@@ -33,79 +32,6 @@ LONG_PRESS = """(sel) => new Promise((done) => {
     at('pointerdown');
     setTimeout(() => { at('pointerup'); at('click'); setTimeout(() => done(location.hash), 50); }, 700);
 })"""
-
-
-def test_search_groups_the_hits_and_opens_a_conversation_at_its_hit(app):
-    """The field at the top of the menu opens the search in the list's
-    header; the hits come grouped by conversation with the words marked; a
-    hit opens its conversation with that message ringed and marked, Back
-    returns to the hits, and Escape ends the search."""
-    from playwright.sync_api import expect
-    import webui_stub_server as W
-    page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
-    expect(page.locator("#search")).to_be_hidden()
-    page.click("#search-open")
-    expect(page.locator("#search-q")).to_be_focused()
-    expect(page.locator("#search-q")).to_have_attribute("placeholder", "Search your conversations")
-    expect(page.locator("#channel-name")).to_be_hidden()
-    expect(page.locator("#thread-list .empty")).to_contain_text("Type a word or two")
-    page.fill("#search-q", "budget")
-    wait_for(lambda: any(a.get("q") == "budget" for a in stub.owner_actions))
-    groups = page.locator(".s-group")
-    expect(groups).to_have_count(1)  # the seeded thread: its question and the draft
-    expect(groups.locator(".s-chan")).to_have_text("Ask Tacitus")
-    expect(groups.locator(".s-hit").first.locator("mark")).to_have_text("budget")
-    ask = stub.messages[0]
-    stub.add(W.MAIN, "The budget covers both trips.", thread_key=ask["thread_key"], at=time.time() - 60)
-    stub.add(W.SCHED, "The budget line for the trip is open.", at=time.time())
-    page.fill("#search-q", "budget trip")
-    expect(groups.first.locator(".s-chan")).to_have_text("Scheduling")  # newest first
-    expect(groups).to_have_count(2)
-    page.locator(".s-hit:has-text('both trips')").click()  # the card's text, in the draft's thread
-    expect(page).to_have_url(re.compile(re.escape(ask["thread_key"]) + "$"))
-    hit = page.locator("#messages .msg.hit")
-    expect(hit).to_have_count(1)
-    expect(hit.locator("mark").first).to_have_text(re.compile("budget|trip", re.I))
-    wait_for(lambda: page.evaluate("$('search').hidden") is False)  # the hits stay beside the conversation
-    page.press("#search-q", "Escape")
-    expect(page.locator("#search")).to_be_hidden()
-    expect(page.locator("#thread-list .thread-item").first).to_be_visible()
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
-    # One letter searches on Enter only; a place picked in the menu ends the search.
-    page.click("#search-open")
-    page.fill("#search-q", "x")
-    page.wait_for_timeout(400)
-    assert not any(a.get("q") == "x" for a in stub.owner_actions)
-    page.press("#search-q", "Enter")
-    wait_for(lambda: any(a.get("q") == "x" for a in stub.owner_actions))
-    page.fill("#search-q", "nothing like this")
-    expect(page.locator("#thread-list .empty")).to_have_text('Nothing found for "nothing like this".')
-    page.click("#channel-list a.chan:has-text('Scheduling')")
-    expect(page.locator("#search")).to_be_hidden()
-    assert not errors, errors
-
-
-def test_search_on_a_phone_is_one_pane_with_back(app):
-    from playwright.sync_api import expect
-    page, stub, errors = app(**PHONE)
-    page.wait_for_selector(".thread-item")
-    page.click("#menu")
-    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
-    page.click("#search-open")
-    expect(page.locator("body")).not_to_have_class(re.compile("drawer"))
-    page.fill("#search-q", "budget")
-    page.locator(".s-hit").first.click()
-    expect(page.locator("#thread")).to_be_visible()
-    expect(page.locator("#threads")).to_be_hidden()
-    expect(page.locator("#messages .msg.hit")).to_have_count(1)
-    page.click("#back")
-    expect(page.locator(".s-group").first).to_be_visible()  # Back returns to the hits
-    wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
-    page.click("#search-close")
-    expect(page.locator("#search")).to_be_hidden()
-    expect(page.locator(".thread-item").first).to_be_visible()
-    assert not errors, errors
 
 
 def test_reactions_toggle_the_owner_s_own_beside_the_bot_s_marks(app):

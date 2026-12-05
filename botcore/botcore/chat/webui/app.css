@@ -928,26 +928,10 @@ body.no-composer #composer, body.no-composer #new-thread { display: none; }
 
 /* -- Owner actions: search, reactions, edit and delete (app.js) -- */
 
-/* Search: a field at the top of the menu opens it in the list's header, the field, then the cross. */
+/* Find or ask: the row at the top of the menu opens the box. */
 #search-open { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 10px 8px 0; padding: 0 12px;
   border: 1px solid var(--border); border-radius: 20px; background: var(--bg); color: var(--muted); text-align: left; cursor: pointer; }
 #search-open svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-#search { display: flex; flex: 1; align-items: center; gap: 4px; min-width: 0; }
-#search-q { flex: 1; min-width: 0; height: 40px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 20px;
-  background: var(--bg); font-size: 16px; } /* 16px keeps iOS from zooming on focus */
-#search-q::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; } /* the cross beside it clears */
-#search-q:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-body.searching #channel-name, body.searching #new-thread { display: none; }
-/* The hits, one card per conversation: its name and place, then each hit with who and when. */
-.s-group { margin: 0 12px 10px; overflow: hidden; background: var(--panel); border: 1px solid var(--border);
-  border-radius: var(--r-l); box-shadow: var(--shadow-sm); }
-.s-head, .s-hit { display: block; color: inherit; text-decoration: none; }
-.s-head { display: flex; align-items: baseline; gap: 8px; padding: 12px 14px 8px; }
-.s-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.s-chan { flex: none; color: var(--muted); font-size: 12px; font-weight: 600; }
-.s-hit { min-height: 44px; padding: 8px 14px 10px; border-top: 1px solid var(--border); }
-.s-meta { display: block; color: var(--muted); font-size: 12px; }
-.s-text { display: block; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 mark { padding: 0 1px; border-radius: 3px; background: var(--warn-soft); color: inherit; box-shadow: inset 0 -2px 0 var(--warn); }
 .msg.hit, .msg.editing { box-shadow: 0 0 0 2px var(--accent); }
 .msg.hit { animation: hit 2.4s var(--ease); }
@@ -980,7 +964,7 @@ button.chip { cursor: pointer; }
 
 @media (hover: hover) {
   .strip-emoji:hover, .msg-act:hover { background: var(--hover); }
-  .s-head:hover, .s-hit:hover { background: var(--hover); }
+  #find .f-row:hover { background: var(--hover); }
 }
 @media (pointer: coarse) {
   /* A finger long-presses a message for the strip (Copy is there), so the phone selects no text but code. */
@@ -1154,15 +1138,35 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 }
 @media (pointer: coarse) { a.h-row { min-height: 44px; padding-block: 11px; } .h-done .btn, .h-report .btn { min-height: 44px; } }
 
-/* Jump to (Cmd+K or Ctrl+K): a field over a short list, near the top like a command bar */
-
-#jump { width: min(calc(100% - 32px), 520px); margin-top: 12vh; padding: 8px; border: 1px solid var(--border);
-  border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg); }
-#jump::backdrop { background: var(--scrim); }
-#jump input { width: 100%; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--border); background: transparent;
-  color: var(--text); font: inherit; font-size: 16px; outline: none; }
-#jump ul { list-style: none; margin: 4px 0 0; padding: 0; max-height: 50vh; overflow-y: auto; }
-#jump li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: var(--r-m); cursor: pointer; }
-#jump li.on { background: var(--hover); }
-#jump .j-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#jump .j-where, #jump .j-none { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* Find or ask (Cmd+K, Ctrl+K or /): a field over the kinds and the rows, near the top like a command bar; the
+   whole screen on a phone. */
+#find { width: min(calc(100% - 32px), 640px); max-height: 80vh; margin-top: 10vh; padding: 0; border: 1px solid var(--border);
+  border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg); overflow: hidden; }
+#find[open] { display: flex; flex-direction: column; }
+#find::backdrop { background: var(--scrim); }
+#find .f-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-bottom: 1px solid var(--border); }
+#find-q { flex: 1; min-width: 0; padding: 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 17px; outline: none; }
+#find-q::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+#find-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 2px; }
+.chip-f { display: flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 16px;
+  background: var(--panel); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.chip-f.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.chip-f .n { font-weight: 400; opacity: .75; }
+#find-note { margin: 0; padding: 10px 16px 0; color: var(--muted); font-size: 13px; }
+#find-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 6px 8px 8px; overflow-y: auto; }
+#find .f-head { padding: 10px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
+#find .f-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border-radius: var(--r-m); cursor: pointer; }
+#find .f-row.on { background: var(--hover); }
+#find .f-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#find :is(.f-title, .f-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#find .f-title { font-weight: 600; } #find .f-messages .f-title { font-weight: 400; }
+#find .f-detail { color: var(--muted); font-size: 13px; }
+#find .f-tag { flex: none; padding: 1px 8px; border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 600; }
+#find .f-tag.open { background: color-mix(in srgb, var(--ok) 14%, transparent); color: color-mix(in srgb, var(--ok) 65%, var(--text)); } #find .f-tag.waiting { background: var(--warn-soft); color: var(--warn-text); }
+#find .f-ask { margin-top: 6px; border-top: 1px solid var(--border); border-radius: 0 0 var(--r-m) var(--r-m); }
+#find .f-ask .f-title { color: var(--accent); }
+@media (max-width: 600px) {
+  #find { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  #find .f-row { min-height: 52px; }
+}
+@media (pointer: coarse) { .chip-f, #find .f-top .btn { min-height: 44px; } }

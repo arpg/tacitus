@@ -161,6 +161,10 @@ Home's `hooks.room` records each press in `room_presses` and opens the
 room once, as the bot's _open_project_channel does: `add_room`, its
 `channel` event, and the project in `roomed`.
 
+Find or ask: GET /api/find answers as the bot does (`find_or_ask`), ranked by
+the bot's own rule (botcore.chat.find) over `finds`, the conversations'
+first messages and the search's hits.
+
 The owner's own actions: GET /api/search finds the messages that hold
 every word of `q` (any case, anywhere in the text), newest first, with
 the bot's row shape; POST /api/messages/<ch>/<id>/react toggles one of the
@@ -226,6 +230,7 @@ import os
 import random
 import re
 import threading
+import sys
 import time
 from email.parser import BytesParser
 from email.policy import HTTP
@@ -405,6 +410,18 @@ def _b64(data: str | bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+# Find or ask's rows that no Home lists: a row that waits on someone, a row
+# closed last week, and the people on the open rows.
+FIND_EXTRA = [
+    {"kind": "item", "ref": "item:task-travel", "title": "Travel budget estimate", "detail": "Waiting on Pat Example",
+     "state": "waiting", "on_home": False, "rank": 1},
+    {"kind": "item", "ref": "closed:old-permit", "title": "Parking permit renewal", "detail": "", "state": "closed",
+     "on_home": False, "rank": 0, "at": time.time() - 6 * 86400, "by": "tacitus"},
+    {"kind": "person", "title": "Pat Example", "detail": "2 open to-dos", "rank": 2},
+    {"kind": "person", "title": "Alex Kim", "detail": "1 open to-do", "rank": 1},
+]
+
+
 class Stub:
     """The in-memory store: channels, messages, files and the event log."""
 
@@ -545,7 +562,8 @@ class Stub:
         self.posts: list[dict] = []
         self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
         self.uploads: list[dict] = []  # each POST .../files: its text, thread key, nonce and (name, bytes) per file
-        self.owner_actions: list[dict] = []  # each search, reaction, edit and removal
+        self.owner_actions: list[dict] = []  # each search, find, reaction, edit and removal
+        self.finds: list[dict] | None = None  # Find or ask's to-dos and people; None: Home's items and FIND_EXTRA
         # (channel, thread key) -> {"state", "by", "reason", "at"}
         self.states: dict[tuple[str, str], dict] = {}
         self.state_posts: list[dict] = []
@@ -1351,6 +1369,39 @@ class Stub:
                         "snippet": " ".join(text[at:at + 160].split())})
         return out[:limit]
 
+    def find_or_ask(self, q: str, limit: int = 5) -> dict:
+        """GET /api/find as the bot answers it (WebFrontend.find), ranked by
+        the bot's own rule: the to-dos and people in `finds` (by default
+        the items of Home's lists, each open and on Home, and FIND_EXTRA),
+        the conversations by their first message, and search()'s hits."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "botcore"))
+        from botcore.chat import find as rule
+        self.owner_actions.append({"verb": "find", "q": q, "limit": limit})
+        things = self.finds
+        if things is None:
+            home = self.home or {}
+            things = [{"kind": "item", "ref": it.get("ref") or it.get("id"), "title": it.get("title", ""),
+                       "detail": it.get("detail", ""), "state": "open", "on_home": True, "rank": 2}
+                      for k in ("left", "held") for it in home.get(k) or []] + FIND_EXTRA
+        firsts: dict = {}
+        for m in sorted(self.messages, key=lambda m: m["posted_at"]):
+            firsts.setdefault((m["channel"], m["thread_key"]), m)
+        talks = [{"kind": "conversation", "channel": ch, "channel_name": self.channels[ch]["name"], "thread_key": tk,
+                  "title": ((m.get("card") or {}).get("title") or m["text"] or "").split("\n")[0][:120],
+                  "at": max(x["posted_at"] for x in self.thread(ch, tk))}
+                 for (ch, tk), m in firsts.items() if not m["deleted"] and self.channels[ch]["kind"] != "digest"]
+
+        def answer(terms: list, states: list) -> dict:
+            hits = [] if states or not terms else self.search(" ".join(terms), 200)
+            return {"states": states,
+                    "items": rule.rank(terms, states, [r for r in things if r["kind"] == "item"], limit),
+                    "people": rule.rank(terms, [], [] if states else [r for r in things if r["kind"] == "person"], limit),
+                    "conversations": rule.rank(terms, [], [] if states else [t for t in talks if t["title"]], limit),
+                    "messages": {"rows": hits[:limit], "n": len(hits)}}
+        terms, states = rule.parse(q)
+        out = answer(terms, states)
+        return out if not states or out["items"]["n"] else answer(rule.words(q), [])
+
     def own(self, verb: str, channel: str, msg_id: str, body: dict) -> tuple[int, dict]:
         """A reaction, an edit or a removal, checked as the bot checks it."""
         m = self.find(channel, msg_id)
@@ -1591,6 +1642,11 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 return self._json(400, {"error": "q is required"})
             return self._json(200, {"results": s.search(text, int(q.get("limit", ["50"])[0])), "mode": "like"})
+        if parts == ["find"]:
+            text = q.get("q", [""])[0].strip()
+            if not text:
+                return self._json(400, {"error": "q is required"})
+            return self._json(200, s.find_or_ask(text, int(q.get("limit", ["6"])[0])))
         if parts == ["events"]:
             return self._events(q)
         return self._json(404, {"error": "not found"})

@@ -273,6 +273,7 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/channels/{ch}/threads/{thread_key}/read` | `{"upto"?: <seq>}` → `{"channel", "thread_key", "unread", "unread_threads", "as_of"}`, the channel's counts: the owner read the thread, up to `upto` (the newest message the app shows) or its newest message; the mark never moves back. A move that changes the counts appends a `read` event with the same body. A message id names its thread; 400 for an `upto` that is not a whole number of 0 or more, 404 for an unknown channel or thread. A chat action: a relayed device that may chat may take it (Unread) |
 | POST | `/api/channels/{ch}/messages` | `{"text", "thread_key"?}` → the stored owner message; dispatches an `InboundMessage`. Posted to the DM, which takes button presses only, the message starts a new conversation in the EA channel instead, and the answer is that message (Action requests); an upload likewise |
 | GET | `/api/search?q=<text>&channel=<id>&limit=50` | `{"results": [{"channel", "channel_name", "thread_key", "thread_title", "id", "author", "kind", "posted_at", "snippet"}], "mode": "fts5" \| "like"}`: the messages that hold every word of `q`, newest first, a removed one left out; `channel` optional (404 for an unknown one), `limit` 1 to 200; `snippet` is at most 160 characters on one line around the first hit; `thread_title` is the name the owner gave the conversation, else its first message's card title or first line. 400 for an empty `q` or one over 200 characters. A GET: a relayed device that reads may search (The owner's own actions) |
+| GET | `/api/find?q=<text>&limit=6&tz=<zone>` | `{"states": [...], "items": {"rows", "n"}, "people": {"rows", "n"}, "conversations": {"rows", "n"}, "messages": {"rows", "n"}}`: Find or ask's rows (Find or ask): each kind's best `limit` rows (1 to 30) and how many fit. An item is `{"kind": "item", "ref", "title", "detail", "state": "open" \| "waiting" \| "closed", "on_home", "rank", "at"?, "by"?}`, a person `{"kind": "person", "title", "detail", "rank"}`, a conversation `{"kind": "conversation", "channel", "channel_name", "thread_key", "title", "at"}`, a message a search hit. `states` are the state words taken as a filter. 400 for an empty `q` or one over 200 characters. A GET: a relayed device that reads may ask |
 | POST | `/api/messages/{ch}/{id}/react` | `{"emoji"}`, one of `+1`, `white_check_mark`, `heart`, `eyes`, `joy` (or its glyph) → the message JSON: the owner's reaction toggled, with a `reaction` event; 400 for another emoji, 404 for an unknown message, 409 for a removed one |
 | PATCH | `/api/messages/{ch}/{id}` | `{"text"}` → the message JSON with the new text, the old one kept in `edits`, `updated_at` raised and an `update` event; the owner's own text message only (403 for the bot's, 400 for a card or a file), in its first 15 minutes (409 after, with a plain error), 409 for a removed one |
 | DELETE | `/api/messages/{ch}/{id}` | → the message JSON, `deleted` true, text "" (`edits` and `owner_reactions` dropped), with an `update` event; the same rules as PATCH; a removed message answers as it is |
@@ -338,7 +339,8 @@ by the store's event fan-out.
 
 ## The owner's own actions
 
-Four things the owner does to messages: search, reactions, and editing
+Four things the owner does to messages: search (the Messages rows of
+Find or ask), reactions, and editing
 or removing their own message. Each is a chat action, as a message is: a
 device the relay lets chat may take it, and a device that only reads may
 search (a GET). The relay client forwards PATCH and DELETE for that
@@ -2027,6 +2029,53 @@ item on the next commute (the mark goes once its item went out in a text
 he copied, or at a morning's pick once the item closed or is no longer
 commute work), and `commute.py report` counts the shadow.
 
+## Find or ask
+
+One box finds what the owner names, whatever kind of thing it is: a
+place, a to-do, a person, a conversation or a message. It takes the place
+of the search pane and of the Jump to dialog.
+
+**The rule** (`chat/find.py`). Each word typed must fit the row. A word
+fits a word of the row's title when the title's word is the same, starts
+with it, holds it (three letters or more), or is one typing error from
+its start (four letters or more: one letter wrong, missing, added, or two
+swapped). A fit in the row's detail counts half. Case and accents do not
+matter. Rows are ordered by fit, then by `rank`, then the newest first.
+A state word ("open", "waiting", "closed", "done", "archived") at the
+start or the end of the words is a filter, not a word to find; when it
+leaves no to-do, the bot reads it as a word.
+
+**The rows** (`WebFrontend.find`, `GET /api/find`).
+
+- To-dos and people come from the host (`Home.findables`,
+  `home_screen.findables`), made in code from the ledger's rows with no
+  model: each item Home lists or holds, under Home's own ref and words
+  (`on_home`); each other open row, worded from the row alone
+  (`_row_item`); each row closed in the last 60 days (300 at most, one
+  per mail thread) with when and by whom; and each person who sent an
+  open row, with the count. A kept row has keep_gate's fixed words and
+  names no person. One reading of the rows serves 30 seconds of typing.
+- Conversations are every thread by its name (`WebStore.thread_titles`:
+  the name the owner gave it, else its first message's card title or
+  first line), the digest channel's left out. The list is kept until a
+  new event comes, 30 seconds at most.
+- Messages are `WebStore.search`'s hits for the words; the index
+  forgives no typing error.
+- A channel hidden while debug mode is off gives no row.
+
+The app ranks the places itself (it names them: `fits` in app.js, the
+same rule without the typing error) and shows them at once; "archived"
+lists the archived rooms.
+
+**What a row opens.** A place or a conversation opens in its pane. A
+message opens its conversation with that message ringed and its words
+marked. A to-do that Home lists opens in place on Home. A to-do Home
+does not list (a row that waits on someone, an older closed row) opens a
+new conversation in the EA channel with `About "<title>" (<state>): ` in
+the composer. A person puts the name in the field and shows that
+person's to-dos. The last row, "Ask Tacitus", opens a new conversation
+with the words in the composer; nothing is sent before the owner's Send.
+
 ## Unread
 
 The bot keeps the read state, per thread, and every device shows the
@@ -2806,7 +2855,7 @@ skipped. Text the bot sends (messages, cards, its error answers, the
 Settings rows) is the bot's. The drawer names the fixed channels by
 kind, not by the bot's names: "Ask Tacitus" (`main`), "Action requests"
 (`dm`), "Scheduling" (`sched`) and "Mail digests" (`digest`), and the
-rooms each by its name without the `ea-` prefix. Under Search and Needs
+rooms each by its name without the `ea-` prefix. Under Find or ask and Needs
 you it has three parts: "Recent" (Recent, above), then Ask Tacitus and
 Action requests in that order, then "More": Scheduling, the rooms and
 Mail digests, any with unread messages first, then by kind and name;
@@ -3036,7 +3085,7 @@ moves; Skip, Done or Escape closes it, and closing it is what is kept.
 No card is about rooms: a room is a later step. An example opens a new
 conversation in the EA channel with its words in the composer and its
 name selected, so typing replaces it; it sends nothing. Two buttons
-share a row under the menu's header, above Search (side by side while
+share a row under the menu's header, above Find or ask (side by side while
 both fit, else one under the other; the status light keeps its place in
 the header): "New message" opens a new conversation in the EA channel
 from any place, with the composer ready, and "New room", shown only in a
@@ -3056,23 +3105,24 @@ their threads no composer; a line stands in the composer's place (in
 Action requests: "Here you only tap buttons. To ask Tacitus something,
 use Ask Tacitus.", with a link).
 
-Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Jump to
-from anywhere, the composer too: a field over the places (in the
-drawer's order) and the conversations the app holds (Recent and each
-place it has opened), filtered as the owner types; the arrows move,
-Enter or a click opens, Escape closes. `/` outside a text field opens
-Search (the button carries `aria-keyshortcuts="/"`); in a field it types
-a slash. Neither acts over another open dialog. No key presses a card's
+Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Find or
+ask from anywhere, the composer too; `/` outside a text field opens it
+(the button carries `aria-keyshortcuts`), and in a field it types a
+slash. Neither acts over another open dialog. No key presses a card's
 button: Send and Create stay a click or a tap.
 
-The owner's own actions. "Search" at the top of the drawer opens a
-field in the list's header ("Search your conversations"); the list then
-shows the hits, read 250 ms after typing stops (two letters at least, one
-on Enter), as one card per conversation with its name and place, then
-each hit with who and when and its snippet, the words marked. A hit opens
-its conversation with that message ringed, its words marked and scrolled
-to the middle; Back returns to the hits; the cross, Escape or a place
-picked in the drawer ends the search. On a message, "..." beside its time
+Find or ask (Find or ask, above). "Find or ask" at the top of the drawer
+opens a dialog: a field, then one chip per kind with its count, then the
+rows under a heading per kind (Places, To-dos, People, Conversations,
+Messages), five of each; a chip shows that kind alone, up to 30. A to-do
+carries its state (Open, Waiting, Closed). The bot is asked 150 ms after
+typing stops, and the places show at once. With nothing typed the box
+lists the places (in the drawer's order) and the conversations the app
+holds. The arrows move, Enter or a click opens the row, Escape or Close
+ends it; opened again, the box holds the words of the last look,
+selected. On a phone the box is the whole screen.
+
+The owner's own actions. On a message, "..." beside its time
 (with a mouse, on hover or focus) or a long press (500 ms, held still, on
 a touch screen) opens a strip: the five reactions, pressed when they are
 the owner's, then Edit and Delete on the owner's own text message in its

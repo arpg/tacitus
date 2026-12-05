@@ -2706,6 +2706,53 @@ def test_an_index_that_missed_rows_is_built_again_on_open(tmp_path):
     store.close()
 
 
+def test_find_names_the_conversations_the_messages_and_the_host_s_rows(fe):
+    """GET /api/find (docs/webchat.md, Find or ask): the conversations by
+    their names, the messages by their text, and the to-dos and people the
+    host's Home names, each kind ranked and counted; a state word filters
+    the to-dos, and is read as a word when it leaves nothing; a hidden
+    channel's rows stay out."""
+    a = fe.post("main", "Budget table for the lab")
+    fe.post("main", "the numbers are in", thread_ts=a.thread_key)
+    fe.post("sched", "A visit in the spring\nwith the budget in hand")
+    rows = [{"kind": "item", "ref": "item:t1", "title": "Lab budget", "detail": "", "state": "open",
+             "on_home": True, "rank": 2},
+            {"kind": "item", "ref": "closed:t2", "title": "Budget revision", "detail": "", "state": "closed",
+             "on_home": False, "rank": 0, "at": 5.0, "by": "you"},
+            {"kind": "person", "title": "Pat Example", "detail": "1 open to-do", "rank": 1}]
+    asked = []
+    fe.home = type("Home", (), {"findables": lambda self, zone="": asked.append(zone) or rows})()
+    status, _h, body = owner(fe, "GET", "/api/find?q=bugdet&tz=America/Denver")
+    out = json.loads(body)
+    assert status == 200 and asked == ["America/Denver"] and out["states"] == []
+    assert [r["ref"] for r in out["items"]["rows"]] == ["item:t1", "closed:t2"] and out["items"]["n"] == 2
+    assert [(r["title"], r["channel"], r["thread_key"]) for r in out["conversations"]["rows"]] == \
+        [("Budget table for the lab", "main", a.thread_key)]
+    assert out["messages"] == {"rows": [], "n": 0}  # the index forgives no typing error
+    out = json.loads(owner(fe, "GET", "/api/find?q=budget")[2])
+    assert [r["channel"] for r in out["messages"]["rows"]] == ["sched", "main"] and out["messages"]["n"] == 2
+    assert json.loads(owner(fe, "GET", "/api/find?q=pat")[2])["people"]["rows"] == [rows[2]]
+    out = json.loads(owner(fe, "GET", "/api/find?q=closed%20budget")[2])
+    assert out["states"] == ["closed"] and [r["ref"] for r in out["items"]["rows"]] == ["closed:t2"]
+    assert out["conversations"]["n"] == 0 and out["people"]["n"] == 0 and out["messages"]["n"] == 0
+    out = json.loads(owner(fe, "GET", "/api/find?q=waiting%20numbers")[2])  # nothing waits: words to find
+    assert out["states"] == [] and out["messages"]["n"] == 0 and out["items"]["n"] == 0
+    assert json.loads(owner(fe, "GET", "/api/find?q=budget&limit=1")[2])["items"] == {"rows": [rows[0]], "n": 2}
+    fe.hidden_channels = lambda: {"sched"}
+    out = json.loads(owner(fe, "GET", "/api/find?q=budget")[2])
+    assert [r["channel"] for r in out["messages"]["rows"]] == ["main"]
+    assert all(r["channel"] == "main" for r in out["conversations"]["rows"])
+    fe.home = type("Home", (), {"findables": lambda self, zone="": 1 / 0})()  # a host that fails names no to-do
+    assert json.loads(owner(fe, "GET", "/api/find?q=budget")[2])["items"] == {"rows": [], "n": 0}
+    assert owner(fe, "GET", "/api/find")[0] == 400
+    assert owner(fe, "GET", "/api/find?q=" + "x" * 201)[0] == 400
+    assert owner(fe, "GET", "/api/find?q=x&limit=31")[0] == 400
+    assert call(fe, "GET", "/api/find?q=budget")[0] == 401
+    from botcore.chat import relay_client
+    assert relay_client.path_allowed("/api/find?q=budget%20table&limit=5")
+    assert relay_client.access_allows("read", "GET", "/api/find?q=budget")
+
+
 def test_the_search_route_answers_the_owner_alone(fe):
     a = fe.post("main", "the budget table")
     fe.post("dm", "the budget sheet")
