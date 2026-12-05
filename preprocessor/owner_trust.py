@@ -830,7 +830,8 @@ def _flat(block, prefix: str = "") -> list[tuple[str, str]]:
 
 
 # What each trusted value is and what a wrong one would do, shown before the
-# operator is asked to type it back.
+# operator is asked to type it back; _help puts the assistant's name in
+# place of {assistant}.
 CONFIRM_HELP = {
     "frontend": ("the chat platform the bot uses (web or slack)",
                  "a wrong one points the bot at another platform"),
