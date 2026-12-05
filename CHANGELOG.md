@@ -6,6 +6,17 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The installer says what it is and what is yours to do.** `./install.sh`
+  opens with the TACITVS inscription and the name of what it sets up. It
+  says in plain words what the computer already has and what is missing,
+  with the command for each; before each step, what it does and that it
+  needs no password; and at the end, what happens next. After the check it
+  counts the steps that are yours in your mode and how many ask for your
+  password, from the one list the setup page, docs/INSTALL.md and setup now
+  read (`scripts/install/owner_steps.py`). On Linux, setup and the setup
+  page now give you the remaining root steps (`deploy/apply-host.sh`), as
+  docs/INSTALL.md already did. The health check and the setup headings
+  name the product.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each

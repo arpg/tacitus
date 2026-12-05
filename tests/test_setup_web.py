@@ -247,7 +247,7 @@ def test_the_chat_screen_writes_what_the_terminal_writes(start, monkeypatch, tmp
     assert "slack-bot-token" not in keys and "web-chat-host" in keys
     commands = [cmd for step in doc["finish"] for cmd in step["commands"]]
     assert user_init.WEB_SERVE_LINE in commands
-    (step,) = [s for s in doc["finish"] if s["title"] == "The chat platform"]
+    (step,) = [s for s in doc["finish"] if s["title"] == "Publish the web chat on your tailnet"]
     assert "'Slack'" not in step["text"]
     # a bad host comes back under its key
     status, doc = c.post("chat", {"chat-platform": "web", "web-chat-host": "https://x"})
@@ -342,7 +342,7 @@ def test_secrets_go_owner_private_and_are_never_sent_back(start, tmp_path):
     _s, phases, _ = c.call("GET", "/api/phases")
     commands = [cmd for step in phases["finish"] for cmd in step["commands"]]
     assert "python3 preprocessor/graph_client.py --align --write" in commands
-    (step,) = [s for s in phases["finish"] if s["title"] == "The chat platform"]
+    (step,) = [s for s in phases["finish"] if s["title"] == "Set up the Slack app"]
     assert "docs/SETUP.md 'Slack'" in step["text"], "assistant on Slack: the chat step"
 
 
