@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -244,6 +245,12 @@ def test_no_sign_in_is_said_plainly():
 
 
 # -- the wire, and graph_client with the gate installed -------------------------
+# The gate knows its caller by SO_PEERCRED, which Linux alone has: the gate
+# is a Linux feature (docs/SECURITY.md), and so are the tests of its socket.
+needs_peer_cred = pytest.mark.skipif(not hasattr(socket, "SO_PEERCRED"),
+                                     reason="the gate reads its caller's uid with SO_PEERCRED (Linux)")
+
+
 @pytest.fixture
 def sock_path():
     """A socket path every platform accepts: macOS allows 104 bytes for one,
@@ -273,6 +280,7 @@ def served(tmp_path, monkeypatch, sock_path):
     server.server_close()
 
 
+@needs_peer_cred
 def test_the_client_gets_a_response_object(served):
     _g, up, _ = served
     up.answers[("GET", f"{G}/me/messages")] = (200, {"value": [{"id": "A"}]})
@@ -285,12 +293,14 @@ def test_the_client_gets_a_response_object(served):
     assert e.value.response.status_code == 404 and e.value.response.url.startswith(G)
 
 
+@needs_peer_cred
 def test_a_refusal_is_an_error_with_the_reason(served):
     with pytest.raises(client.GateRefused) as e:
         client.request("POST", f"{G}/me/sendMail", json={})
     assert "refused" in str(e.value) and e.value.response.status_code == 403
 
 
+@needs_peer_cred
 def test_another_user_is_not_served(monkeypatch, sock_path):
     g, up, _ = make()
     path = sock_path
@@ -312,6 +322,7 @@ def test_no_gate_is_a_connection_error(tmp_path, monkeypatch):
         client.request("GET", f"{G}/me/messages")
 
 
+@needs_peer_cred
 def test_graph_client_asks_the_gate_and_holds_no_token(served, monkeypatch):
     _g, up, lines = served
     import graph_client as gc
