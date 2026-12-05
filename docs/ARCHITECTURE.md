@@ -2854,8 +2854,12 @@ What Claude actually sees. Two different compositions depending on path.
    |            "lor"           : "letter of rec", "reference letter", "letter case"
    |                              (or a thread about a letter) -> letters.md
    |            "polls"         : "when2meet", "doodle", "fill poll", "timeful"
-   |            "reimbursement" : "receipt", "reimburs", "expense"
-   |            "snooze"        : "snooze", "remind me", "schedule send"
+   |            "reimbursement" : "receipt", "reimburs*", "expense"
+   |            "snooze"        : "snooz*", "remind me", "schedule send"
+   |
+   |      Keywords match whole words and phrases (prompt_logic.has_keyword):
+   |      "letter" is not found in "newsletter", "move my" not in "remove
+   |      my". A keyword takes its plural; a trailing "*" marks a stem.
    |
    |      When a section is NOT needed, it's replaced with a one-liner:
    |      e.g., "Poll filling: ask-first. Detailed workflow loaded when relevant."
@@ -2883,7 +2887,7 @@ What Claude actually sees. Two different compositions depending on path.
    |      +-- Matching deadlines
    |
    +-- 6. Skill instructions  [0-N skill .md files by keyword]
-   |      Loaded by _detect_skill() keyword matching
+   |      Loaded by _detect_skill() keyword matching, whole words
    |      (prompt_logic.SKILL_SIGNALS):
    |        "reply to"        --> reply.md
    |        "letter", "lor"   --> compose-letter.md

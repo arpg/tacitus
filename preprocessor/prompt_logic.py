@@ -156,10 +156,41 @@ EXTRACTABLE_SECTIONS = [
      "- *Pre-send review*: preflight-check + self-review. Loaded when drafting.\n"),
 ]
 
-# Keywords that trigger loading each module. "calendar" alone is too
-# broad: "put it on my calendar" needs calendar tool access (always
-# available) but not scheduling-rules.md, so only scheduling-workflow
-# signals trigger.
+@functools.lru_cache(maxsize=4096)
+def _word_re(kw: str) -> "re.Pattern":
+    stem = kw.endswith("*")
+    body = kw[:-1] if stem else kw
+    pat = re.escape(body)
+    if body[:1].isalnum():
+        pat = r"(?<![a-z0-9])" + pat
+    if not stem and body[-1:].isalnum():
+        if body[-1:].isalpha():
+            pat += r"(?:e?s)?"
+        pat += r"(?![a-z0-9])"
+    return re.compile(pat)
+
+
+def has_keyword(kw: str, text: str) -> bool:
+    """`kw` (a word or a phrase, lowercase) in the lowercased `text` as
+    whole words: "draft" is found in "draft it" and "Draft:", not in
+    "overdraft"; "move the" not in "remove the" or "move them". A keyword
+    that ends in a letter also takes its plural ("receipt" finds
+    "receipts", "inbox" finds "inboxes"). A trailing "*" marks a stem,
+    anchored at the word's start only ("reschedul*" finds "rescheduled").
+    Punctuation at a keyword's edge is its own boundary: ".tex" finds
+    "paper.tex", "@gmail.com" finds "sam@gmail.com"."""
+    return bool(kw) and _word_re(kw).search(text) is not None
+
+
+def any_keyword(keywords, text: str) -> bool:
+    """Is any of `keywords` in `text` (has_keyword)?"""
+    return any(has_keyword(kw, text) for kw in keywords)
+
+
+# Keywords that trigger loading each module, matched as whole words
+# (has_keyword). "calendar" alone is too broad: "put it on my calendar"
+# needs calendar tool access (always available) but not
+# scheduling-rules.md, so only scheduling-workflow signals trigger.
 MODULE_KEYWORDS: dict[str, set[str]] = {
     "projects": {"project store", "journal", "file this", "file that", "the pack",
                  "which project", "what project", "who is on", "add-person", "link-person",
@@ -167,7 +198,8 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
                  # a rename of a project or its room is the store's (pending-rename.json)
                  "rename the project", "rename this project", "rename the room",
                  "rename this room", "rename the channel", "rename this channel"},
-    "scheduling": {"schedule a meeting", "schedule the", "schedule a",
+    "scheduling": {"schedule a meeting", "schedule the", "schedule a", "schedule an",
+                   "schedule them", "schedule these",
                    "scheduling availability", "my availability",
                    "propose times", "find time", "find a time", "free slot", "time slot",
                    "meet with", "meet about", "meeting about",
@@ -179,25 +211,27 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
                    "meeting invite", "zoom invite", "send an invite",
                    "send invite", "calendar invite", "set up a meeting",
                    "lock in a time", "lock in time", "book a meeting",
-                   "rsvp", "accept the", "decline the",
-                   "move the", "move my", "move our", "move this",
-                   "reschedule", "cancel my", "cancel the", "cancel our",
+                   "rsvp", "accept the", "decline the", "accept them", "decline them",
+                   "accept these", "decline these",
+                   "move the", "move my", "move our", "move this", "move them", "move these",
+                   "reschedul*", "cancel my", "cancel the", "cancel our", "cancel them",
+                   "cancel these",
                    "delete the event", "delete my event",
-                   "moving our", "moving the", "moving my",
+                   "moving our", "moving the", "moving my", "moving them",
                    "update the meeting", "update my meeting",
                    "update the 1:1", "update my 1:1",
                    "update the one-on-one", "update my one-on-one",
                    "update the 1-on-1", "update my 1-on-1",
                    "change the meeting", "change my meeting",
                    "change the 1:1", "change my 1:1"},
-    "reimbursement": {"receipt", "reimburs", "expense", "trip cost", "da number",
+    "reimbursement": {"receipt", "reimburs*", "expense", "expensed", "trip cost", "da number",
                       "travel card", "lodging", "per diem"},
     "polls": {"when2meet", "whenisgood", "doodle", "fill poll", "fill the poll",
               "polling", "fill out the poll", "fill out the when2meet",
               "fill out the doodle", "fill out the whenisgood",
               "scheduling poll", "fill out the scheduling poll",
               "fill out scheduling", "timeful"},
-    "lor": {"letter of rec", "lor ", "lor,", "recommendation letter",
+    "lor": {"letter of rec*", "lor", "recommendation letter",
             "recommendation upload", "upload the letter",
             "rec letter", "reference letter", "letter of reference", "nomination letter",
             "letter of support", "support letter", "character reference", "reference for",
@@ -205,7 +239,7 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
             "write the letter", "draft the letter", "write a letter for", "letter for"},
     # A review the owner was asked to do (docs/ea/reviews.md). A bare
     # "review" is a document review (docreview); these name the work.
-    "reviews": {"referee", "review invitation", "invitation to review", "invited to review",
+    "reviews": {"referee*", "review invitation", "invitation to review", "invited to review",
                 "invites you to review", "asked me to review", "asks me to review",
                 "review the paper", "review the manuscript", "review the proposal",
                 "review a paper", "review a manuscript", "review a proposal",
@@ -218,7 +252,7 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
               "form case"},
     "reports": {"progress report", "annual report", "final report", "interim report",
                 "draft_report", "--kind report", "reports.md", "report case"},
-    "snooze": {"snooze", "remind me later", "follow up later", "schedule send",
+    "snooze": {"snooz*", "remind me later", "follow up later", "schedule send",
                "scheduled send", "deferred send", "remind me about this",
                "reminder", "remind me", "hold off"},
     "gmail": {"gmail", "@gmail.com", "personal email",
@@ -229,7 +263,7 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
                  # the Google Doc"): the guide names drive_client.py.
                  "google doc", "google drive", "google sheet", "google slides",
                  "gdoc", "shared doc", "meeting notes"},
-    "triage": {"triage", "archive", "clear out", "mark done", "close out",
+    "triage": {"triage", "archiv*", "clear out", "mark done", "close out",
                "inbox", "what's new", "catch me up", "what did i miss"},
     # A request to scan the inbox or to say what else needs the user: the
     # turn gets the replies that wait (reply_scan.block) and must account
@@ -243,14 +277,14 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
              "what is outstanding", "what's pending", "what is pending",
              "needs my attention", "need my attention", "needs attention",
              "inbox zero"},
-    "drafting": {"draft", "reply to", "respond to", "write to", "write back",
+    "drafting": {"draft*", "reply to", "respond to", "write to", "write back",
                  "email to", "compose"},
     # Working documents reviewed as GitHub pull requests: anything that may
     # produce or revise one.
     "docreview": {"doc_review", "doc-review", "pull request", "review repo",
                   "submitted a review", "submit review", "working doc",
-                  "outline", "memo", "write-up", "writeup", "write up",
-                  "the doc", "a doc ", "doc for", "document", "report on",
+                  "outline", "memo", "memorandum", "write-up", "writeup", "write up",
+                  "the doc", "a doc", "doc for", "document", "report on",
                   "section for", "proposal section", "talk script", "one-pager"},
     # The public GitHub Pages sites the EA keeps (site_tools.py).
     "sites": {"site_tools", "website", "web site", "webpage", "web page",
@@ -407,13 +441,14 @@ _TIME_FOLLOWUP = re.compile(
 
 def _scheduling_thread(ctx: str) -> bool:
     """Is the thread (lowercased) about meeting times?"""
-    return (any(kw in ctx for kw in MODULE_KEYWORDS["scheduling"])
+    return (any_keyword(MODULE_KEYWORDS["scheduling"], ctx)
             or any(p.search(ctx) for p in MODULE_PATTERNS["scheduling"])
             or len(_CLOCK_TIME.findall(ctx)) >= 2)
 
 
 def detect_needed_modules(msg: str, context: str = "") -> set[str]:
-    """Determine which instruction modules a message needs, by keyword match.
+    """Determine which instruction modules a message needs, by keyword match
+    (whole words, has_keyword) and by MODULE_PATTERNS.
 
     `context` is the thread the message answers. It adds two modules.
     `scheduling`, in a thread about meeting times, when the message asks
@@ -428,17 +463,17 @@ def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     needed = set()
     keyword_matched = set()
     for module, keywords in MODULE_KEYWORDS.items():
-        if any(kw in lower for kw in keywords):
+        if any_keyword(keywords, lower):
             needed.add(module)
             keyword_matched.add(module)
-    if "sites" not in needed and any(kw in lower for kw in _site_keywords()):
+    if "sites" not in needed and any_keyword(_site_keywords(), lower):
         needed.add("sites")
         keyword_matched.add("sites")
     # Regex patterns for harder-to-match cases
     for module, patterns in MODULE_PATTERNS.items():
         if module not in needed and any(p.search(lower) for p in patterns):
             needed.add(module)
-    if context and "lor" not in needed and any(kw in context.lower() for kw in MODULE_KEYWORDS["lor"]):
+    if context and "lor" not in needed and any_keyword(MODULE_KEYWORDS["lor"], context.lower()):
         needed.add("lor")
         keyword_matched.add("lor")
     # A message in a work case's thread (its card, its briefing line) is
@@ -446,7 +481,7 @@ def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     # kind's guide.
     for module in CASE_MODULES:
         if context and module not in needed and (
-                any(kw in context.lower() for kw in MODULE_KEYWORDS[module])
+                any_keyword(MODULE_KEYWORDS[module], context.lower())
                 or any(p.search(context.lower()) for p in MODULE_PATTERNS[module])):
             needed.add(module)
             keyword_matched.add(module)
@@ -872,11 +907,11 @@ THREAD_APPROVAL_WORDS = (
     "send", "send it", "looks good", "lgtm", "approve", "go ahead",
 )
 
-# Each entry: (skill_name, keyword_tuple)
-# Order matters: skills are appended in this order.
+# Each entry: (skill_name, keyword_tuple), matched as whole words
+# (has_keyword). Order matters: skills are appended in this order.
 SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
     ("compose-letter", (
-        "letter", "letterhead", "lor ", "lor for",
+        "letter", "letterhead", "lor", "lor for",
         "write a recommendation", "recommendation for",
         "letter of interest", "letter of support", "nomination",
         "dictation starts", "dictation:", "here's what i'd say",
@@ -889,7 +924,7 @@ SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
         "respond to", "write to", "write back",
     )),
     ("triage", (
-        "archive", "triage", "clear out", "mark done",
+        "archiv*", "triage", "clear out", "mark done",
         "close out", "skip", "mark complete",
     )),
     ("thread-digest", (
@@ -901,7 +936,7 @@ SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
     ("rsvp-handler", (
         "rsvp", "invitations", "pending invite",
         "invites", "accept invite", "decline invite",
-        "i'm in", "i'm out", "in for", "out for",
+        "i'm in", "i'm interested", "i'm out", "in for", "out for",
     )),
     ("deadline-watchdog", (
         "deadlines", "what's due", "what am i forgetting",
@@ -909,19 +944,19 @@ SKILL_SIGNALS: list[tuple[str, tuple[str, ...]]] = [
     )),
     ("recruiter-pipeline", (
         "pipeline", "job pipeline", "recruiter",
-        "interview", "what's active", "follow up with",
+        "interview*", "what's active", "follow up with",
         "prep for interview", "career",
     )),
     ("dispute-tracker", (
-        "dispute", "billing issue", "fight",
-        "support ticket", "refund", "chargeback",
-        "escalate", "subscription charge",
+        "disput*", "billing issue", "fight",
+        "support ticket", "refund*", "chargeback",
+        "escalat*", "subscription charge",
     )),
     ("family-sync", (
         "family schedule", "family sync", "kids schedule",
         "what's on this weekend", "weekend schedule",
         "what are the kids", "family calendar",
-        "any conflicts this week", "sitter",
+        "any conflicts this week", "sitter", "babysitter",
     )),
     ("calendar-bridge", (
         "sync calendar", "bridge", "cross-post",
@@ -980,7 +1015,7 @@ def detect_skills(msg: str, is_thread_reply: bool, plugin_signals=()) -> list[st
 
     # Keyword matching for all built-in skill categories
     for skill_name, keywords in SKILL_SIGNALS:
-        if any(kw in msg_lower for kw in keywords):
+        if any_keyword(keywords, msg_lower):
             if skill_name not in skills:  # avoid duplicates
                 skills.append(skill_name)
 
