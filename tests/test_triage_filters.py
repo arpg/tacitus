@@ -168,6 +168,38 @@ def test_deadlines_rsvps_and_priority_skip_list_mail():
     assert all(h["message_id"] == "h1" for h in hits), hits
 
 
+def test_a_keyword_hit_in_the_priority_check_is_written_as_json():
+    """The keyword pattern's hit is a bool in the row, not a re.Match:
+    the run dumps its result as JSON, and a Match there killed it."""
+    import types
+    urgent = _msg("u1", "Action required: the room booking form",
+                  preview="Please send the form back today.",
+                  received=NOW - timedelta(minutes=30))
+    added = []
+    stubs = {
+        "graph": types.SimpleNamespace(get_messages=lambda *a, **k: [urgent],
+                                       get_sent=lambda *a, **k: []),
+        "_mail_gate": lambda msgs, label: types.SimpleNamespace(
+            items=lambda rows: rows, summary=lambda: {}),
+        "_ledger_mod": types.SimpleNamespace(get_all_source_message_ids=set,
+                                             add_entry=lambda **k: added.append(k)),
+        "load_vip_senders": set,
+        "get_teams_dms": lambda **k: [],
+    }
+    saved = {name: getattr(pp, name) for name in stubs}
+    for name, stub in stubs.items():
+        setattr(pp, name, stub)
+    try:
+        result = pp.run_priority_check()
+    finally:
+        for name, orig in saved.items():
+            setattr(pp, name, orig)
+    out = json.loads(json.dumps(result))
+    assert [p["message_id"] for p in out["priority_emails"]] == ["u1"]
+    assert out["priority_emails"][0]["is_urgent"] is True
+    assert [a["priority"] for a in added] == ["high"]
+
+
 def test_list_mail_check_survives_a_missing_config():
     """No list-digests.json means nothing is list mail, and no detector
     dies for it."""
