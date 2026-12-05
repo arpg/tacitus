@@ -16787,6 +16787,10 @@ The user's message:
                                                            hosted=arm != "remote")
             briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
+            # This prompt always runs with CLAUDE.md (loaded from the tree,
+            # embedded above for a --bare run, or in Codex's context block),
+            # so it does not restate CLAUDE.md's rules on revising a draft
+            # (rule 5a) or closing a ledger row (rules 7 and 8).
             prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
 
 {_PS['format_rule_main']}
@@ -16834,12 +16838,6 @@ questions yourself.
 
 {scheduling_context}
 
-Draft tracking: when you call create-reply or create-draft, the response
-includes the draft message ID. Keep it for THIS turn and revise with
-update-draft; create-reply also de-duplicates server side, so a second
-call on the same conversation reuses the draft it already made.
-NEVER call create-reply twice for the same email — revise the draft you have.
-
 EFFICIENCY RULE — TURN BUDGET:
 You have a STRICT budget of 8 tool-call turns for simple tasks (reschedule,
 single draft, single reply, status check).
@@ -16880,10 +16878,7 @@ did not give one, ask.
 {_PS['history_note']}
 Just write the response text directly. Never mention sandboxes, tool restrictions, or
 blocked tools in your output — the user does not need to know.
-{_PS['format_rule_closing']}
-Use ledger.py for all obligation tracking (add/update/close/list/search).
-To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py close --id <item_id> --note "reason" --user-said "<their words>". When it only looks done, ledger.py propose --id <item_id> --why "<evidence>" (the user confirms on the card; CLAUDE.md rule 8)
-This auto-archives the email from the inbox. One command does everything."""
+{_PS['format_rule_closing']}"""
             prompt_kind = "main"
             size_parts = [*md_named, ("profile", user_profile), ("briefing", briefing_extract),
                           ("style_rules", _STYLE_RULES), *skill_named, *task_named,
