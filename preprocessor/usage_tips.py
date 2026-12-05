@@ -22,7 +22,7 @@ Cadence (`post`, called by the morning briefing's hourly weekday cron
 tick in run-agent.sh): the first tip 7 days after the install's first
 briefing (the onboarding week comes first), then at most one tip per 7
 days, only on a weekday morning (07:00 to 12:00 local) after that day's
-briefing posted, never on a day the briefing carried an onboarding
+briefing posted, never on a day the briefing carried a new onboarding
 question, and never in quiet hours. One tip is open at a time. A tip with
 no answer 7 days after it posted (or when the next tip posts) is put
 aside and offered once more 14 days after those 7; a tip offered twice is
@@ -669,11 +669,17 @@ def _onboarding():
 
 
 def onboarding_asked_on(day: str, ea_dir=None) -> bool:
-    """The briefing of local day `day` carried an onboarding question
-    (answered or not): one question a morning is enough."""
+    """The briefing of local day `day` carried a new onboarding question
+    (answered or not): one question a morning is enough. A question still
+    open from an earlier day comes back every morning until it is answered
+    or skipped (onboarding.py), so it holds no tip back: else a person who
+    leaves one open never gets a tip. A question with no first ask on
+    record counts as new."""
     try:
-        asked = _onboarding().load_state(ea_dir).get("asked", {})
-        return any(str(at)[:10] == day for at in asked.values())
+        state = _onboarding().load_state(ea_dir)
+        asked, first = state.get("asked", {}), state.get("first_asked", {})
+        return any(str(at)[:10] == day and str(first.get(qid) or at)[:10] == day
+                   for qid, at in asked.items())
     except Exception:
         return False
 
@@ -746,7 +752,7 @@ def blocked(state: dict, now: datetime, *, facts: dict, is_stopped: bool,
     if not facts.get("briefing_today"):
         return "today's morning briefing has not posted yet"
     if facts.get("onboarding_today"):
-        return "today's briefing carried an onboarding question"
+        return "today's briefing carried a new onboarding question"
     if facts.get("quiet"):
         return "quiet hours"
     return ""

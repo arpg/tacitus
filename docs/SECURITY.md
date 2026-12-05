@@ -1269,6 +1269,12 @@ rules, and where each is enforced:
   lies in ea-bot's tree, the rule the bot itself serves by. profile.json (the one name the EA may put on an
   outside poll) is written the same way (`--profile-name`).
   Slack webhooks are read from `~/.ea-private/slack_webhooks.json` only.
+- **The names come from the owner.** Owner processes take the product's
+  and the assistant's names only from `~/.ea-private/brand.json`, after
+  the owner checks, and fall back to the engine's default; the copy in
+  `~/.ea/config/brand.json` is for the lanes' wording, written by the bot
+  with ea-bot's access. Each name is checked before it reaches a page, a
+  push or a post (docs/brand.md).
 - **Where the bot posts is the owner's choice.** A staged file, a thread
   key and the room registry (`ea-channels.json`) are ea-bot space, so each
   only asks. The bot posts a staged action, or a background delivery, only

@@ -263,6 +263,7 @@ from typing import Any
 
 from . import files as _files
 from . import find as _find
+from . import names as _names
 from . import relay_crypto, web_bundle, web_push, web_push_policy
 from .base import (
     AlreadyArchived,
@@ -319,6 +320,12 @@ LABELS_FILE = "thread-state-labels.jsonl"
 REDIRECTS_KEY = "channel_redirects"
 COOKIE = "ea_web"
 WEBUI_DIR = Path(__file__).resolve().parent / "webui"
+# The app's own web manifest when the product has a name of its own
+# (names.py, docs/brand.md): the bot writes it from manifest.webmanifest and
+# signs it with the app's files, and the app points its Home Screen link at
+# it. The files under webui/ stay the same on every install, so a copy of
+# the app from the relay still matches the bot's signature.
+BRAND_MANIFEST = "brand.webmanifest"
 
 DEFAULT_BIND = "127.0.0.1"
 DEFAULT_PORT = 8470
@@ -460,7 +467,7 @@ LIGHT_TAG = "status"
 LIGHT_TICK_S = 30.0
 LIGHT_NOTICES_KEEP = 50
 LIGHT_NOTICE_READ_KEEP_S = 7 * 86400
-LIGHT_DETAILS_REFUSED = "Details show only in Tacitus on your own network."
+LIGHT_DETAILS_REFUSED = f"Details show only in {_names.product()} on your own network."
 # Home (docs/webchat.md, Home): the meta keys the host keeps its records
 # under (`home:<name>`: the check-ins, the greeting, the briefing text the
 # briefing lane handed over), the key of its tick's mark, and how often the
@@ -474,7 +481,7 @@ HOME_TICK_S = 60.0
 # The longest ref of a Home item (`request:<id>`, `reply:<ledger id>`,
 # `item:<conversation id>`).
 HOME_REF_MAX = 400
-HOME_ACT_FAILED = "Tacitus could not do that. Try again in a minute."
+HOME_ACT_FAILED = f"{_names.assistant()} could not do that. Try again in a minute."
 LOOPBACK = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
 # Host names a loopback client (the relay client, a test) puts in Host and
 # Origin, with this server's port.
@@ -526,6 +533,12 @@ STATIC_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".woff2": "font/woff2",
 }
+
+
+def _written_type(rel: str) -> str:
+    """The type a file the bot writes is served with, by its extension."""
+    return STATIC_TYPES.get(Path(rel).suffix.lower(), STATIC_TYPES[".json"])
+
 
 PLACEHOLDER_PAGE = (b"<!doctype html><html><head><meta charset=\"utf-8\">"
                     b"<meta name=\"viewport\" content=\"width=device-width\">"
@@ -3041,10 +3054,10 @@ class WebFrontend(ChatFrontend):
     # out, so both reach the owner as formatted text. "platform" reads as an
     # adjective in the prompts ("a real-time {platform} message").
     PROMPT_STRINGS = {
-        "platform": "Tacitus web chat",
+        "platform": f"{_names.product()} web chat",
         "format_rule_main": ("Format in Markdown: **bold**, _italic_, [text](url) links, "
                              "`code`, - lists, :emoji_shortcodes: (not unicode emoji)."),
-        "format_rule_reply": ("Your reply is posted to a thread in the Tacitus web chat. "
+        "format_rule_reply": (f"Your reply is posted to a thread in the {_names.product()} web chat. "
                               "Write Markdown: **bold**, _italic_, [text](url) links."),
         "confirm_location": "the Send button is on the card in Action requests",
         "confirm_sentence": ("The bot posts a :lock: confirmation card with Send and Cancel "
@@ -3832,7 +3845,8 @@ class WebFrontend(ChatFrontend):
             log.warning("web chat: the app is not signed: the cryptography package is missing")
             return ""
         try:
-            new = web_bundle.Bundle(self.webui_dir, self._signing_key(), self.page_headers())
+            new = web_bundle.Bundle(self.webui_dir, self._signing_key(), self.page_headers(),
+                                    self.written_files())
         except Exception:
             log.exception("web chat: signing the app failed")
             return ""
@@ -3856,6 +3870,47 @@ class WebFrontend(ChatFrontend):
                 except Exception as e:
                     log.warning("web chat: the open apps were not told of the release: %s", e)
         return new.hash
+
+    def brand(self) -> dict[str, Any]:
+        """The names the app shows (names.py), for /api/me: the product's,
+        the assistant's and the engine's, the powered-by line ("" when the
+        product goes by the engine's name), and the web manifest the app's
+        Home Screen link names when the product has a name of its own."""
+        return {**_names.current(), "powered_by": _names.powered_by(),
+                "manifest": BRAND_MANIFEST if self.brand_manifest() is not None else None}
+
+    def brand_manifest(self) -> bytes | None:
+        """The bytes of BRAND_MANIFEST: webui/manifest.webmanifest with the
+        product's name and the assistant's in its description; None when the
+        file already says them, or cannot be read."""
+        try:
+            doc = json.loads((self.webui_dir / "manifest.webmanifest").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(doc, dict):
+            return None
+        n = _names.current()
+        named = {**doc, "name": n["product"], "short_name": n["product"],
+                 "description": f"Chat with {n['assistant']}, your {n['product']} assistant."
+                 if n["assistant"] != n["product"] else f"Chat with your {n['product']} assistant."}
+        if all(named[k] == doc.get(k) for k in ("name", "short_name")):
+            return None
+        return (json.dumps(named, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+    def written_files(self) -> dict[str, bytes]:
+        """The files of the app the bot writes beside headers.json, by
+        name: the branded web manifest, when there is one."""
+        data = self.brand_manifest()
+        return {BRAND_MANIFEST: data} if data is not None else {}
+
+    def written_file(self, rel: str) -> bytes | None:
+        """The bytes of a file of the app the bot writes (headers.json, the
+        branded web manifest): the signed bundle's copy, else, with no
+        bundle, the one it would write; None for any other name."""
+        bundle = self._bundle
+        if bundle is not None:
+            return bundle.written.get(rel)
+        return self.brand_manifest() if rel == BRAND_MANIFEST else None
 
     def page_headers(self) -> dict[str, dict[str, str]]:
         """The security headers the app's page is served with, which the
@@ -5101,7 +5156,7 @@ class WebFrontend(ChatFrontend):
         if self.inbound is not None:
             ref = self._hand_in(msg)
             if ref is None:
-                raise _HttpError(503, "Tacitus did not take the message (restarting?). Sent again in a moment.")
+                raise _HttpError(503, f"{_names.assistant()} did not take the message (restarting?). Sent again in a moment.")
             self.note_owner_post(ref.channel, ref.id)
             row = self.store.message(ref.channel, ref.id) or self.mirror_post(ref, text, OWNER)
             self._nonce_keep(nonce, row)
@@ -5334,7 +5389,7 @@ class WebFrontend(ChatFrontend):
         if ch is None:
             raise _HttpError(404, "There is no such place.")
         if ch["kind"] in MUTE_FIXED:
-            raise _HttpError(400, "Ask Tacitus and Action requests cannot be muted.")
+            raise _HttpError(400, f"Ask {_names.assistant()} and Action requests cannot be muted.")
         if bool(ch["muted"]) == muted:
             return ch
         return self.store.set_channel(channel, muted=muted) or ch
@@ -5647,7 +5702,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                  "settings": sorted(fe.settings_pages),
                                  "light": fe.light is not None,
                                  "home": fe.home is not None,
-                                 "one_list": fe.one_list})
+                                 "one_list": fe.one_list,
+                                 "brand": fe.brand()})
                 return None
             if n == 2 and segs[0] == "modals":
                 # The window a card click opened, once the core opens it.
@@ -6093,7 +6149,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, home.vote(vote == "up", text[:400]))
             except Exception as e:
                 log.warning("web chat: the vote on Home's greeting was not kept: %s", e)
-                raise _HttpError(409, "Tacitus could not keep that. Try again later.") from None
+                raise _HttpError(409, f"{_names.product()} could not keep that. Try again later.") from None
             return None
         raise _HttpError(404, "not found")
 
@@ -6202,12 +6258,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         "" when it would."""
         from .relay_client import bundle_hash_of
         if relay is None:
-            return ("Tacitus is not set up to reach devices outside your own network, so it "
+            return (f"{_names.product()} is not set up to reach devices outside your own network, so it "
                     "cannot add a computer that way.")
         if not getattr(relay, "hosted_app", ""):
-            return "Adding a computer with a code is turned off for this Tacitus."
+            return f"Adding a computer with a code is turned off for this {_names.product()}."
         if not bundle_hash_of(self.fe):
-            return ("This Tacitus cannot sign its app, so a computer could not check the copy "
+            return (f"This {_names.product()} cannot sign its app, so a computer could not check the copy "
                     "it opens.")
         return ""
 
@@ -6279,7 +6335,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(404, "no such device")
                 if not (rec.get("handoff") is True and rec.get("by") == by):
                     raise _HttpError(403, "From this phone you can remove only a computer it "
-                                          "added with a code. Remove other devices in Tacitus "
+                                          f"added with a code. Remove other devices in {_names.product()} "
                                           "on your own network.")
             if not relay.revoke(device):
                 raise _HttpError(404, "no such device")
@@ -6313,14 +6369,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise _HttpError(429, str(e)) from None
         except HandoffUnavailable as e:
             log.warning("web chat: the relay did not take a handoff: %s", e)
-            raise _HttpError(503, "Tacitus could not pass the code on just now. Try again in "
+            raise _HttpError(503, f"{_names.product()} could not pass the code on just now. Try again in "
                                   "a minute.") from None
         except RelayError as e:
             log.warning("web chat: no handoff: %s", e)
-            raise _HttpError(409, "Tacitus could not make a code for a computer now.") from None
+            raise _HttpError(409, f"{_names.product()} could not make a code for a computer now.") from None
         except Exception:
             log.exception("web chat: the handoff failed")
-            raise _HttpError(503, "Tacitus could not pass the code on just now. Try again in "
+            raise _HttpError(503, f"{_names.product()} could not pass the code on just now. Try again in "
                                   "a minute.") from None
         if by:
             self._relay_handoff_notice(by)
@@ -6717,7 +6773,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if bundle is None or rel not in bundle.files:
             raise _HttpError(404, "not found")
         if rel in bundle.written:
-            self._send(200, bundle.written[rel], STATIC_TYPES[".json"],
+            self._send(200, bundle.written[rel], _written_type(rel),
                        (("Cache-Control", "no-store"), ("Content-Disposition", "attachment"),
                         ("Content-Security-Policy", FILE_CSP)))
             return
@@ -6844,9 +6900,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _static(self, rest: str) -> None:
         root = self.fe.webui_dir
         rel = urllib.parse.unquote(rest.lstrip("/")) or "index.html"
-        bundle = self.fe.bundle
-        if bundle is not None and rel in bundle.written:  # a file the bot writes (headers.json)
-            self._send(200, bundle.written[rel], STATIC_TYPES[".json"], (("Cache-Control", "no-cache"),))
+        written = self.fe.written_file(rel)
+        if written is not None:  # a file the bot writes (headers.json, the branded web manifest)
+            self._send(200, written, _written_type(rel), (("Cache-Control", "no-cache"),))
             return
         parts = rel.split("/")
         if any(p in ("", ".", "..") or p.startswith(".") or "\\" in p or "\x00" in p

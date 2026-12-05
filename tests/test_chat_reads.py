@@ -929,7 +929,7 @@ def _views_ns():
                                             post=lambda **kw: calls["posts"].append(kw)),
           "_post_ownerless_refusal": lambda ev: None, "_apply_draft_edit": lambda m, b: None,
           "_desk_dispatch": lambda *a, **k: calls["desk"].append((a, k)),
-          "_publish_home": lambda: None}
+          "_publish_home": lambda: None, "_brand": __import__("brand")}
     for name in ("_verify_button_user", "_view_from_owner"):
         _bot_fn(name, ns)
     ns["_FOREIGN_VIEW_NOTICE_S"] = 60.0

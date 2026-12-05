@@ -20,10 +20,13 @@ the other state files:
     {"version": 1, "done": false,
      "answered": {"<id>": {"at": "<iso>", "rule_id": "onboarding-<id>"}},
      "skipped": {"<id>": "<iso>"},
-     "asked": {"<id>": "<iso of the last ask>"}}
+     "asked": {"<id>": "<iso of the last ask>"},
+     "first_asked": {"<id>": "<iso of the first ask>"}}
 
 A question is asked at most once a day: `next` returns nothing while a
 question asked today is still unanswered and unskipped, unless --force.
+A question left open comes back the next day; `first_asked` keeps the day
+it was new (usage_tips.py holds its tip back only on such a day).
 `onboarding.enabled` in ea-config.json (default true) and the `done` flag
 (`stop`) switch the questions off.
 
@@ -123,7 +126,8 @@ def bank_by_id(questions: list[dict] | None = None) -> dict[str, dict]:
 # State
 # ---------------------------------------------------------------------------
 def _empty_state() -> dict:
-    return {"version": 1, "done": False, "answered": {}, "skipped": {}, "asked": {}}
+    return {"version": 1, "done": False, "answered": {}, "skipped": {}, "asked": {},
+            "first_asked": {}}
 
 
 def _parse_state(text: str) -> dict:
@@ -135,7 +139,7 @@ def _parse_state(text: str) -> dict:
     except json.JSONDecodeError:
         return data
     if isinstance(raw, dict):
-        for k in ("answered", "skipped", "asked"):
+        for k in ("answered", "skipped", "asked", "first_asked"):
             if isinstance(raw.get(k), dict):
                 data[k] = raw[k]
         data["done"] = bool(raw.get("done", False))
@@ -262,6 +266,9 @@ def next_questions(count: int = 1, scope: str | None = None, force: bool = False
 
         def mark(s):
             for q in picked:
+                # A state from before first_asked: its last ask is the
+                # earliest one known.
+                s["first_asked"].setdefault(q["id"], s["asked"].get(q["id"]) or stamp)
                 s["asked"][q["id"]] = stamp
         _update_state(mark, ea_dir)
     return out

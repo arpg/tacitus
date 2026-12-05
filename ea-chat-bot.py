@@ -40,6 +40,8 @@ import turn_usage as _turn_usage
 import rate_limits as _rate_limits
 from preprocessor import model_tiers as _tiers
 from preprocessor import model_routing as _routing
+# The names a person meets (docs/brand.md): the assistant's and the product's.
+from preprocessor import brand as _brand
 from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log
 
 # ---------------------------------------------------------------------------
@@ -5678,7 +5680,7 @@ def _confirm_proposed(rid: str) -> bool:
 # What Not done says: the row is open, and held until the owner wants it
 # (ledger.is_held: new mail on its thread or its date two days away brings
 # it back on its own).
-HOLD_SAID = "Not done. Tacitus holds it until you want it."
+HOLD_SAID = f"Not done. {_brand.assistant()} holds it until you want it."
 
 
 def _hold_row(rid: str) -> None:
@@ -6346,11 +6348,11 @@ def _press_case(ev: "_chat.ActionEvent", surface, cases: list, choice: str, gone
             got = surface.answer(case, choice, dest=part, text=words, question=str(v.get("question") or ""))
         except Exception as e:
             log.warning(f"case answer {choice} on {case.get('id')}: {e}")
-            got = {"ok": False, "said": "Nothing was done. Ask me in Ask Tacitus."}
+            got = {"ok": False, "said": f"Nothing was done. Ask me in Ask {_brand.assistant()}."}
         said = _chat.card_text.one_line(str(got.get("said") or ""), 200) or "Done."
         if got.get("turn") and not _letter_turn(str(got["turn"]), channel, thread, ev.user_id,
                                                 str(case.get("id")), said):
-            said = "It did not start. Ask me in Ask Tacitus."
+            said = f"It did not start. Ask me in Ask {_brand.assistant()}."
         if not got.get("ok") and _case_card_failed(surface, case, channel, card_id, said, load, save):
             return
         icon = ":white_check_mark:" if got.get("ok") else ":warning:"
@@ -7506,8 +7508,8 @@ _REPLY_TICKS = {"watch": 0.0, "gone": 0.0}
 REPLY_ENDED_WORDS = {"stopped": "The reply was stopped before it was written.",
                      "timeout": "Drafting the reply took too long, so it was stopped.",
                      "error": "Something went wrong while drafting the reply.",
-                     "lost": "Tacitus restarted while drafting the reply.",
-                     "done": "Tacitus did not say what happened."}
+                     "lost": f"{_brand.assistant()} restarted while drafting the reply.",
+                     "done": f"{_brand.assistant()} did not say what happened."}
 
 
 def _reply_taps_only() -> bool:
@@ -7778,7 +7780,7 @@ def _reply_turn_ended(progress: str, how: str, drafts=()) -> None:
                       + (f"<{link}|open it>." if link else "it is on a new card."))
     elif kind in ("left", "escalated"):
         _reply_status(channel, card_id, (f":white_check_mark: {REPLY_NO_REPLY}" if kind == "left"
-                                         else ":speech_balloon: This moved to Ask Tacitus")
+                                         else f":speech_balloon: This moved to Ask {_brand.assistant()}")
                       + (f": {_chat.card_text.inert(note, 0)}" if note else "."))
     elif kind == "drafted" and state == "draft":
         # The turn made a draft whose Send card is not up: offer it again.
@@ -7976,7 +7978,7 @@ def handle_reply_discuss(ev: "_chat.ActionEvent"):
         log.warning(f"Replies row {rid}: Ask Tacitus refused the conversation: {e}")
         return
     link = FRONTEND.permalink(CHANNEL_ID, ref.id)
-    _reply_status(channel, card_id, ":speech_balloon: The conversation is open in Ask Tacitus"
+    _reply_status(channel, card_id, f":speech_balloon: The conversation is open in Ask {_brand.assistant()}"
                   + (f": <{link}|open it>." if link else "."))
 
 
@@ -8076,7 +8078,7 @@ def _home_queue_row(rid: str) -> "tuple[dict | None, str]":
     out = _ledger_cli("reply-queue", "--min-age", "0")
     rows = out.get("entries")
     if not isinstance(rows, list):
-        return None, "Tacitus could not read the list just now. Try again in a minute."
+        return None, f"{_brand.assistant()} could not read the list just now. Try again in a minute."
     row = next((r for r in rows if isinstance(r, dict) and r.get("id") == rid), None)
     return row, "" if row else "This no longer waits for a reply. Nothing was done."
 
@@ -8092,7 +8094,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
         return {"ok": False, "said": why}
     dm = _resolve_dm_channel()
     if not dm or not OWNER_SLACK_USER_ID:
-        return {"ok": False, "said": "Tacitus cannot reach Action requests. Nothing was done."}
+        return {"ok": False, "said": f"{_brand.assistant()} cannot reach Action requests. Nothing was done."}
     state, draft_id = _reply_state(row, _reply_linked_drafts())
     if state == "card":
         return {"ok": False, "said": f"Its Send card is already in {_CARDS_HERE}."}
@@ -8138,7 +8140,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
     finally:
         _reply_unclaim(rid)
     if not ok or not got:
-        return {"ok": False, "said": "Tacitus could not start the draft. Try again in a minute."}
+        return {"ok": False, "said": f"{_brand.assistant()} could not start the draft. Try again in a minute."}
     _HOME_TURNS[rid] = got[0]
     return {"ok": True, "channel": dm, "id": got[0],
             "said": f"Drafting the reply. Its Send card comes to {_CARDS_HERE}."}
@@ -8266,20 +8268,20 @@ def _home_room(pid: str) -> dict:
     any chat. {"ok", "said"} in Home's words; a project whose room came
     meanwhile answers that it has one."""
     if not _rooms_on():
-        return {"ok": False, "said": "This Tacitus has no project rooms. Nothing was done."}
+        return {"ok": False, "said": f"This {_brand.product()} has no project rooms. Nothing was done."}
     from preprocessor import project_store as _ps
     try:
         row = _ps._project(_ps._get_db(), pid) if pid else None
     except Exception as e:
         log.warning(f"home: the project for a room could not be read: {e}")
-        return {"ok": False, "said": "Tacitus could not read the project just now. Try again in a minute."}
+        return {"ok": False, "said": f"{_brand.assistant()} could not read the project just now. Try again in a minute."}
     if row is None or row["status"] != "active":
         return {"ok": False, "said": "This project is not open any more. Nothing was done."}
     name = str(row["name"] or pid)
     res = _open_project_channel(CHANNEL_ID, "", "", pid)
     if not res.get("ok") or not res.get("room") or res.get("picker"):
         log.warning(f"home: no room opened for {pid}: {str(res.get('text') or '')[:160]}")
-        return {"ok": False, "said": "Tacitus could not open the room. Try again in a minute."}
+        return {"ok": False, "said": f"{_brand.assistant()} could not open the room. Try again in a minute."}
     how = "opened" if res.get("opened") else "reopened" if res.get("reopened") else "there already"
     log.info(f"home: the room {res['room']} for {pid}: {how}")
     if res.get("opened"):
@@ -8417,13 +8419,13 @@ def _home_note(item: dict, words: str) -> dict:
     key, ref = str(item.get("key") or ""), str(item.get("ref") or "")
     lid, conv = str(item.get("lid") or ""), str(item.get("conv") or "")
     if not _one_list() or not key:
-        return {"ok": False, "said": "Tacitus cannot do that from here."}
+        return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
     if not words:
         return {"ok": False, "said": "Write your note first."}
     with _HOME_NOTES_LOCK:
         busy = any(n.get("key") == key and not n.get("ended") for n in _load_home_notes().values())
     if busy or (lid and _reply_turn_of(lid)[0]):
-        return {"ok": False, "said": "Tacitus is still working on this one. Wait for its answer."}
+        return {"ok": False, "said": f"{_brand.assistant()} is still working on this one. Wait for its answer."}
     if item.get("kind") == "conversation":
         channel, thread = (list(item.get("thread") or []) + ["", ""])[:2]
     else:
@@ -8473,7 +8475,7 @@ def _home_note(item: dict, words: str) -> dict:
     threading.Thread(target=run, daemon=True).start()
     log.info(f"home note: a turn started for {lid or ref}")
     _home_tell(ref)
-    return {"ok": True, "said": "Tacitus is working on it."}
+    return {"ok": True, "said": f"{_brand.assistant()} is working on it."}
 
 
 def _note_answer(msg_ts: str, response: str) -> None:
@@ -9785,7 +9787,7 @@ def _view_from_owner(ev: "_chat.ViewEvent", what: str) -> bool:
             _foreign_view_at[0] = now
             try:
                 FRONTEND.post(channel=CHANNEL_ID,
-                              text=f"Someone other than you sent {what} from the app. Tacitus did "
+                              text=f"Someone other than you sent {what} from the app. {_brand.assistant()} did "
                                    "nothing with it.")
             except Exception as e:
                 log.warning(f"could not tell the owner of a refused {what}: {e}")
@@ -14126,7 +14128,7 @@ def _dashboard_project_url(project_id: str) -> str:
 
 # The web chat's own channels by the names its app shows them under
 # (webui/app.js, KIND_NAMES), by the channel's kind in the store.
-_WEB_CHANNEL_NAMES = {"main": "Ask Tacitus", "dm": "Action requests", "sched": "Scheduling",
+_WEB_CHANNEL_NAMES = {"main": f"Ask {_brand.assistant()}", "dm": "Action requests", "sched": "Scheduling",
                       "digest": "Mail digests"}
 
 
@@ -19186,6 +19188,9 @@ if __name__ == "__main__":
     except Exception as e:
         log.warning(f"could not write bot-instance.json: {e}")
     log.info(f"Channel: #{CHANNEL_NAME} ({CHANNEL_ID}) | Model: {MODEL}")
+    # The resident's lanes read the brand from a copy in the EA tree; the
+    # bot keeps it in step with the owner's own (brand.py).
+    _brand.sync_view()
 
     _validate_channel_privacy()
     if getattr(FRONTEND, "shadow", None) is not None:
