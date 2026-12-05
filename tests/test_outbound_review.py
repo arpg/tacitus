@@ -728,3 +728,56 @@ def test_a_same_size_rewrite_of_a_reviewed_line_is_named(which):
     assert len(edited) == len(data)
     recs, anom, _ = R.read_window(edited, cur, inode=7, now=NOW, label="L")
     assert recs == [] and anom == ["L: records before the last review changed"]
+
+
+# --- a flag reaches the owner, and Tacitus's own schedule is not a flag -------
+
+def test_requests_to_look_at_are_an_alert_in_milder_words(logs, tmp_path, monkeypatch):
+    """A flagged review posted only in debug mode is a flag the owner never
+    sees. Requests to look at are an alert of their own kind; the status
+    light keeps it until the owner marks it read."""
+    from datetime import datetime
+    from preprocessor import chat_notify
+    paths, specs = logs
+    mod = _script(monkeypatch, tmp_path, specs)
+    posts, kinds = [], []
+    monkeypatch.setattr(chat_notify, "health_channel_key", lambda: "health")
+    monkeypatch.setattr(chat_notify, "post", lambda key, text, **kw: posts.append(text) or kinds.append(kw) or True)
+    monkeypatch.setattr(mod, "_today", lambda: datetime(2026, 11, 17))   # a Tuesday
+    assert mod.main() == 0                                               # the first run: its missing cursor alone
+    assert kinds[-1] == {"diagnostic": True, "light": ""}
+    now = __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime())
+    _add(paths["fetch_url"], _line(now, url="https://forms.example.net/r/" + "3e11a3bf" * 7, host="forms.example.net"))
+    assert mod.main() == 0 and "CHECK URL" in posts[-1]
+    assert kinds[-1] == {"diagnostic": False, "light": "outbound-check"}
+    assert "outbound-check" in chat_notify.LIGHT_NOTICE_KINDS
+
+
+def test_the_skys_weather_requests_are_no_volume_flag_up_to_their_cap():
+    host = "api.open-meteo.com"
+    recs = [{"event": "fetch", "host": host, "url": f"https://{host}/v1/forecast?latitude=40.0&longitude=-105.3"}] * 38
+    assert R.analyze(recs)["spikes"] == []
+    history = {host: {"first": "2026-11-01", "last": "2026-11-20", "days": {f"2026-11-{d:02d}": 4 for d in range(10, 20)}}}
+    assert R.analyze_hosts({host: 38}, history, "2026-11-21")["volume"] == []
+    assert R.analyze_hosts({host: 38}, {}, "2026-11-21")["new_host_volume"] == []
+    # one more than the schedule makes is a flag again, on each of the three checks
+    over = R.SERVICE_HOSTS[host] + 1
+    assert R.analyze(recs[:1] * over)["spikes"] == [(host, over)]
+    assert R.analyze_hosts({host: over}, history, "2026-11-21")["volume"]
+    assert R.analyze_hosts({host: over}, {}, "2026-11-21")["new_host_volume"]
+    # another host gets no such room, nor does a name that only ends like it
+    other = [{"event": "fetch", "host": "api.example.net", "url": "https://api.example.net/x"}] * 38
+    assert R.analyze(other)["spikes"] == [("api.example.net", 38)]
+    assert not R._expected_volume("evil.api.open-meteo.com", 5)
+    # and a request to it is still read like any other
+    assert R.exfil_reason(f"https://{host}/v1/forecast?note=owner@example.org")
+
+
+def test_googles_static_files_are_no_flag_and_the_same_name_elsewhere_is():
+    font = "/s/raleway/v37/1Ptxg8zYS_SKggPN4iEgvnHyvveLxVvaorCIPrE.woff2"
+    script = "/_/atari/_/js/k=atari.vw.en_US.qUNOjjvBM6s.O/am=AAAAAAOA/d=1/rs=AGEqA5njuFkulvnzd-bV8MyweAbeE0pJgA/m=view"
+    assert R.component_reason("https://fonts.gstatic.com" + font) == ""
+    assert R.component_reason("https://www.gstatic.com" + script) == ""
+    assert R.component_reason("https://fonts.example.net" + font)             # an unknown host: still a flag
+    assert R.component_reason("https://www.gstatic.com/x/" + "ab12cd34" * 8)    # a hex run: still a flag there
+    assert R.component_reason("https://www.gstatic.com/x?d=" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4")  # a query value too
