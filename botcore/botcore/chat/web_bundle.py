@@ -19,6 +19,11 @@ its sha256 like the others. A phone that keeps a release it took through
 the relay then keeps the release's own policy with it. A file, not a field
 of the manifest: a phone that runs an earlier release checks the manifest's
 shape exactly, and takes a file it does not know as one more file.
+
+The bot writes more files the same way (`extra`): the web manifest that
+gives the app the product's own name when it has one
+(web_frontend.BRAND_MANIFEST, docs/brand.md). The files under `webui/`
+stay the same on every install.
 """
 from __future__ import annotations
 
@@ -109,19 +114,25 @@ class Bundle:
     """One signing of the app's files: `manifest`, the served document
     (`doc`, as bytes in `body`), and `hash`, the bundle hash. With
     `headers` ({path: {header: value}}, for files it names) the bot's own
-    `headers.json` is one of the files (`written`); a file of that name on
-    disk is left out."""
+    `headers.json` is one of the files (`written`), and so is each of
+    `extra` ({name: bytes}); a file of such a name on disk is left out."""
 
     def __init__(self, root: str | os.PathLike, private: bytes,
-                 headers: dict[str, dict[str, str]] | None = None) -> None:
+                 headers: dict[str, dict[str, str]] | None = None,
+                 extra: dict[str, bytes] | None = None) -> None:
         self.root = Path(root)
         files, newest, self.skipped = file_hashes(self.root)
         self.written: dict[str, bytes] = {}
         if headers:
             self.written[HEADERS_NAME] = headers_file(headers)
-            if files.pop(HEADERS_NAME, None):
-                self.skipped.append(HEADERS_NAME)
-            files.update(self._written_hashes())
+        for name, data in (extra or {}).items():
+            if not rc.MANIFEST_PATH_RE.match(name) or name in (HEADERS_NAME, MANIFEST_NAME):
+                raise ValueError(f"the manifest cannot name a written file {name!r}")
+            self.written[name] = bytes(data)
+        for name in self.written:
+            if files.pop(name, None):
+                self.skipped.append(name)
+        files.update(self._written_hashes())
         _priv, public = rc.signing_keypair(private)
         self.manifest = {"v": rc.MANIFEST_VERSION, "files": files, "built_at": newest,
                          "key": rc.b64e(public)}

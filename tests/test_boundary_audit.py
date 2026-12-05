@@ -690,8 +690,32 @@ def test_graph_gate_names_each_gap(tmp_path):
     assert got["graph gate: it enforces and it answers"]["status"] == "WARN"
 
     def last(info):
-        return audit.check_graph_gate(ctx, marker=marker, tree=tree, home=home, env_file=env, info=info)[-1]
+        return audit.check_graph_gate(ctx, marker=marker, tree=tree, home=home, env_file=env, info=info)[-2]
     assert last({})["status"] == "FAIL"
     assert last({"ok": True, "signed_in": False})["status"] == "FAIL"
     env.write_text("EA_GATE_MODE=enforce\n")
     assert last({"ok": True, "signed_in": True, "mode": "enforce"})["status"] == "PASS"
+
+
+def test_graph_gate_reports_the_last_day_of_refusals(tmp_path):
+    log = tmp_path / "gate.log"
+    now = 2_000_000_000.0
+    lines = [
+        {"at": now - 90000, "verdict": "refused", "method": "POST", "why": "an old one"},
+        {"at": now - 500, "verdict": "allow", "method": "POST", "why": "a draft, a move or a lookup"},
+        {"at": now - 500, "status": 201},
+        {"at": now - 400, "verdict": "confirm", "method": "POST", "why": "a send",
+         "send": {"subject": "made up", "to": ["pat@example.org"]}},
+    ]
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines) + "not json\n")
+    got = audit._gate_refusals(log, now)
+    assert got["status"] == "PASS" and "2 write(s)" in got["detail"]
+    lines += [{"at": now - 60, "verdict": "refused", "method": "POST", "pid": 7,
+               "why": "this write is not on the list", "url": "https://graph.microsoft.com/v1.0/me/x"},
+              {"at": now - 50, "verdict": "observed", "method": "PATCH", "why": "this change is not on the list"}]
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    got = audit._gate_refusals(log, now)
+    assert got["status"] == "WARN" and got["detail"].startswith("2 of 4 write(s)")
+    assert "refused: POST, this write is not on the list" in got["detail"]
+    assert "example.org" not in got["detail"] and "made up" not in got["detail"]
+    assert audit._gate_refusals(tmp_path / "none.log", now)["status"] == "WARN"

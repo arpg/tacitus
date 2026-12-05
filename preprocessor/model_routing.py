@@ -130,6 +130,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brand as _brand  # noqa: E402
 import ea_config as _ea_config  # noqa: E402
 
 VALUES = _ea_config.ROUTING_VALUES
@@ -211,7 +212,7 @@ HOSTED_NOTES = {
 # Behind the "?" beside a task's name on the Settings screen: what the
 # task is, in plain words, for the names that do not say it themselves.
 HELP = {
-    "mail": ("When a new email comes in, Tacitus reads it once and writes a short note: what the "
+    "mail": (f"When a new email comes in, {_brand.assistant()} reads it once and writes a short note: what the "
              "sender wants from you, by when, and who is involved. Your briefing, your to-do list "
              "and your replies work from these notes. On your own model, the full text of each email "
              "stays with your model. On Claude or Codex, the full email goes to that model."),
@@ -286,7 +287,7 @@ BUILTIN_PRESETS = {
 }
 assert all(set(p["tasks"]) == set(TASKS) for p in BUILTIN_PRESETS.values())
 # Where each chat lane's turns happen, as the web chat names them.
-PLACES = {"main": "Ask Tacitus", "dm": "Action requests", "room": "project rooms"}
+PLACES = {"main": f"Ask {_brand.assistant()}", "dm": "Action requests", "room": "project rooms"}
 # The chat lanes (ea-chat-bot.py _turn_lane) and the task each belongs to.
 LANE_TASK = {"main": "chat", "dm": "chat", "room": "chat",
              "sched-channel": "scheduling", "proactive": "scheduling"}
@@ -669,12 +670,12 @@ def local_status(cfg: dict | None = None, *, verbose: bool = False) -> dict:
     breaker = remote_llm._breaker("")
     if breaker is not None and breaker.is_open():
         out.update(reachable=False, detail=say(
-            "It failed several times in a row; Tacitus tries it again in 15 minutes.",
+            f"It failed several times in a row; {_brand.assistant()} tries it again in 15 minutes.",
             "It failed several times in a row; calls pause for 15 minutes."))
         return out
     rec = _last_call(remote_llm.store_dir() / "calls.jsonl")
     if rec is None:
-        out["detail"] = say("Tacitus has not used it yet.", "No call yet.")
+        out["detail"] = say(f"{_brand.assistant()} has not used it yet.", "No call yet.")
     elif rec.get("ok"):
         out.update(reachable=True, detail=f"Answered {_ago(rec.get('ts'))} ago.")
     else:
@@ -1011,7 +1012,7 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
         tech = _ea_config.routing_problems({"hosted": {task: m}})
         name = f'"{TASKS[task][0]}"' if task in TASKS else ""
         if task not in TASKS:
-            plain = f"Tacitus has no task named {task!r}."
+            plain = f"{_brand.product()} has no task named {task!r}."
         elif m == FOLLOW:
             continue
         elif m not in HOSTED:
@@ -1026,7 +1027,7 @@ def _refusals(tasks: dict, kept: bool, hosted: dict | None = None,
         tech = _ea_config.routing_problems({"tasks": {task: v}})
         name = f'"{TASKS[task][0]}"' if task in TASKS else ""
         if task not in TASKS:
-            plain = f"Tacitus has no task named {task!r}."
+            plain = f"{_brand.product()} has no task named {task!r}."
         elif v not in VALUES:
             plain = f"{name} takes your own model, Claude or Codex, or Auto."
         elif tech:
@@ -1069,7 +1070,7 @@ def save(tasks, *, hosted=None, hosted_default=None, cfg: dict | None = None, vi
                              "; ".join(t for _p, t in problems))
     ot = _ea_config._owner_trust()
     if not ot.is_owner_process():
-        raise RoutingRefused("Tacitus could not save: only the part of Tacitus that runs as you "
+        raise RoutingRefused(f"{_brand.product()} could not save: only the part of {_brand.product()} that runs as you "
                              "may change these settings.",
                              "only the owner's processes write the routing table")
     current, _source = _ea_config.get_routing_source()
@@ -1085,7 +1086,7 @@ def save(tasks, *, hosted=None, hosted_default=None, cfg: dict | None = None, vi
         ot.write_owner_file(ot.private_dir() / ot.ROUTING_FILE,
                             (json.dumps(block, indent=2) + "\n").encode(), mode=0o600)
     except (OSError, ot.OwnerTrustError) as e:
-        raise RoutingRefused("Tacitus could not write the settings file.",
+        raise RoutingRefused(f"{_brand.product()} could not write the settings file.",
                              f"routing.json was not written: {e}") from None
     try:
         import remote_llm
@@ -1149,7 +1150,7 @@ def apply_preset(name: str, *, cfg: dict | None = None, via: str = "cli",
     preset. Returns {"block", "notes"}."""
     p = presets().get(str(name or ""))
     if p is None:
-        raise RoutingRefused(f"Tacitus has no preset named {name!r}.", f"no preset {name!r}")
+        raise RoutingRefused(f"{_brand.product()} has no preset named {name!r}.", f"no preset {name!r}")
     tasks = dict(p.get("tasks") or {})
     notes = []
     held = [t for t in KEEP_FLOORED if tasks.get(t) == "hosted"] if keep_listed(_remote_cfg(cfg)) else []
@@ -1167,7 +1168,7 @@ def save_preset(name: str, note: str = "", *, via: str = "cli", who: dict | None
     `name` in routing.json's `presets`; a name a built-in has is refused."""
     name = str(name or "").strip()
     if name.lower() in BUILTIN_PRESETS:
-        raise RoutingRefused("That name belongs to a preset Tacitus has. Pick another name.",
+        raise RoutingRefused(f"That name belongs to a preset {_brand.product()} has. Pick another name.",
                              f"{name!r} is a built-in preset")
     current, _source = _ea_config.get_routing_source()
     snap = {"label": name, "tasks": dict(current["tasks"]), "hosted": dict(current["hosted"]),

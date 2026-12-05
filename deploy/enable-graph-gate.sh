@@ -88,9 +88,11 @@ status(){
     say "Graph gate"
     if [ -e "$MARKER" ]; then say "  installed:  yes ($MARKER)"; else say "  installed:  no"; fi
     say "  service:    $(systemctl is-active ea-graph-gate 2>/dev/null || true)"
-    say "  mode:       $(sed -n 's/^EA_GATE_MODE=//p' "$GATE_ENV" 2>/dev/null || true)"
-    say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
+    # The mode comes from the gate itself: the owner cannot read its
+    # settings file.
     local got; got="$(gate_info)"
+    say "  mode:       $(info_field "$got" mode)"
+    say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
     local left
     left="$( (tc_enter "$AUTH" && for t in $TOKENS; do [ -e "./$t" ] && printf ' %s' "$t"; done) 2>/dev/null)"

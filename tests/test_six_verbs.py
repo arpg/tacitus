@@ -91,7 +91,7 @@ ALLOWED = {
     "draft": r"Draft|Draft with my words|Draft: .+|Draft (the|a) .+",
     "edit": r"Edit|Edit the .+",
     # the one note on a Home item: a question, a direction, or both
-    "tell": r"Tell Tacitus",
+    "tell": r"Tell (Tacitus|\{\})",  # the assistant's name (docs/brand.md)
     # a work case's one draft button: Draft before a draft exists, Edit after
     "draft_or_edit": r"Draft|Draft (the|a) .+|Edit|Edit the .+",
     "retry": r"Try again",

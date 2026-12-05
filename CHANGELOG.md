@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A product can give Tacitus its own name.** An install's brand (the
+  product's name, the assistant's name, "Powered by Tacitus") sets the
+  app's title and Home Screen name, the label on the assistant's
+  messages, Ask and every line that names it. With no brand set, nothing
+  changes. See docs/brand.md.
 - **The name, explained.** The README and the short tour now say why
   it is called Tacitus: the Latin word for silent, and the historian who
   kept the record *sine ira et studio*, without anger or favour. The tour
