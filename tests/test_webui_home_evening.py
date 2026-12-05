@@ -61,7 +61,7 @@ def test_after_work_home_shows_the_short_list_tomorrow_and_the_rest_folded_for_t
     expect(page.locator(".h-greet")).to_have_text(stub.home["greeting"]["text"])
     expect(page.locator(".h-tally")).to_have_attribute("aria-label", "5 done today, 2 for tonight. Open the first one.")
     expect(page.locator(".h-count")).to_contain_text("2 things for tonight")
-    left = page.locator(".h-main > section:has(> h2) .h-items").first
+    left = page.locator(".h-list .h-items").first
     expect(page.locator(".h-main h2").filter(has_text="For tonight")).to_have_text("For tonight (2)")
     expect(left.locator("> li")).to_have_count(2)
     expect(left.locator("> li").first).to_contain_text("Re: Lab budget")
@@ -100,7 +100,7 @@ def test_after_work_home_is_short_no_question_and_the_rest_is_a_line_each(app):
     parts = ".h-page .h-hello, .h-page .h-tally, .h-page .h-main > section, .h-page .h-shape, .h-page .h-side > *, .h-page > details"
     wait_for(lambda: page.evaluate("(sel) => [...document.querySelectorAll(sel)].map((el) => el.className.split(' ')"
                                    ".find((c) => c.startsWith('h-') && c !== 'h-card') || el.tagName)", parts),
-             equals=["h-hello", "h-tally", "SECTION", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
+             equals=["h-hello", "h-list", "h-tally", "h-shape", "h-next", "h-since", "h-done", "h-cal", "h-report", "h-peek"])
     stub.set_home(payload("2026-12-03T08:00"))  # the whole list: the day's Home again
     expect(page.locator(".h-question")).to_have_count(1)
     expect(page.locator("section.h-since h2")).to_have_text("Since you last checked in at 8:12 AM")

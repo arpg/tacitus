@@ -695,13 +695,20 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 
 **What each state shows.**
 
-- Normal: the greeting with its thumbs, the ring, the next gap, on a
-  commute morning the card "For your commute" (The commute, below), Left
-  for you, the question of the day, then (beside them from 1200 px) Since
-  you last checked in, So far today, Today's calendar (an event that has
-  ended muted) and the briefing,
-  each folded where it is long; at the foot of the page, across it,
-  "Open, not now (N)" folded, when the owner holds anything (below).
+- Normal: the greeting with its thumbs, on a commute morning the card
+  "For your commute" (The commute, below), Left for you, the question of
+  the day, then (beside them from 1200 px) Since you last checked in, So
+  far today, Today's calendar (an event that has ended muted) and the
+  briefing, each folded where it is long; at the foot of the page, across
+  it, "Open, not now (N)" folded, when the owner holds anything (below).
+  The header and its sky span the page, both columns from 1200 px. Left
+  for you is one card: its name and count, with the ring (small) and
+  what is done so far at the right of its head, the next gap as a strip
+  under the head with Open the first one, then the items as rows with a
+  line between them (an item keeps its urgency edge, the open one its
+  tinted ground). With nothing left the ring and the next gap are cards
+  of their own. The parts beside the list are plain: a muted name and
+  their lines, no box.
 - Done (nothing left): "You are clear for today. Nothing waits for you.
   Close the app and go do something else." The greeting leads with what
   Tacitus did since the last look where it did something, else "All
@@ -1360,11 +1367,11 @@ under the greeting, so the land stands in the strip the vote buttons sit
 in (on a day whose greeting has no vote buttons the header keeps that
 strip for it), and the sun or the moon stands there too, right of the
 vote buttons and never behind the words. The land is centred under the
-header. Where Home has two columns (1200 px and up) the header is the left
-one: each layer repeats on each side out to the area's edges, the nearer
-copy mirrored so every edge meets its own twin, and the sun or the moon
-runs across the header's column only, so it never passes under the right
-column's cards. When a plain line comes first under the header ("Last updated
+header, which spans the page: each layer repeats on each side out to the
+area's edges, the nearer copy mirrored so every edge meets its own twin.
+Where Home has two columns (1200 px and up) the sun or the moon runs
+across the header only, so it stays by the words on a wide window, and
+the plain parts of the right column start under the land. When a plain line comes first under the header ("Last updated
 ...", a status alert) the scene ends above it, so the line sits on the
 page's own ground. With the sky off there is no scene and no room kept
 for one, and Home looks as it did before the sky. The words beside the

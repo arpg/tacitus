@@ -140,9 +140,8 @@ def test_the_scene_spans_homes_scrolling_area_edge_to_edge_at_every_width(app, w
     """On a phone, a foldable, a laptop and a wide screen, in both themes:
     the sky, the stars, the drift, the land and what falls reach both edges
     of Home's scrolling area and nothing scrolls sideways. The land's own
-    copy stays under the middle of the header, and on two columns (1200 px
-    and up) the sun or the moon runs across the header's column, never under
-    the right column's cards."""
+    copy stays under the middle of the header, which spans both columns
+    (1200 px and up), and the sun or the moon stays inside the header."""
     from playwright.sync_api import expect
     phone = width < 600
     page, stub, errors = app(home=home_with(SNOW), viewport={"width": width, "height": 844 if phone else 900},
@@ -343,7 +342,7 @@ def test_a_plain_line_first_under_the_header_sits_on_the_page_not_on_the_scene(a
     shown(page, s)
     wait_for(lambda: (lambda g: g["end"] > g["next"] + 20)(page.evaluate(GEOMETRY)))
     page.evaluate("S.homeGot -= 5 * 3600e3; renderThreads()")  # the phone slept five hours
-    expect(page.locator(".h-hello + .h-stale")).to_be_visible()
+    expect(page.locator(".h-hello + .h-main > .h-stale:first-child")).to_be_visible()
     wait_for(lambda: (lambda g: g["end"] <= g["next"] + .5)(page.evaluate(GEOMETRY)))
     page.evaluate("enterHome()")
     expect(page.locator(".h-stale")).to_have_count(0)

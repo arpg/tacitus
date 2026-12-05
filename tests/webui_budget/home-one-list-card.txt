@@ -1,0 +1,3 @@
+# Home: the sky header across the page, the list as one card, plain parts beside it.
+
++30  Home's layout (the header and its sky across both columns, the list as one card with what is done in its head and the next gap as a strip, rows with a line between them, the side parts without boxes)

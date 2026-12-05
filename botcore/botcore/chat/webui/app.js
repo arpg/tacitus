@@ -1342,13 +1342,13 @@ const svgEl = (tag, attrs) => {
   return el;
 };
 // The day's split: a ring whose filled part is what got done, beside the two numbers it stands for; a tap opens the first item.
-function tally(x) {
+function tally(x, inList) {
   const done = x.tally.done, left = x.tally.left, all = done + left, round = 2 * Math.PI * 26, first = x.left.length > 0;
   const ring = svgEl('svg', { viewBox: '0 0 64 64', class: 'h-ring', 'aria-hidden': 'true' });
   ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-track' }));
   if (done) ring.append(svgEl('circle', { cx: 32, cy: 32, r: 26, class: 'h-arc', transform: 'rotate(-90 32 32)',
     'stroke-dasharray': `${(round * done / all).toFixed(1)} ${round.toFixed(1)}` }));
-  return h(first ? 'button' : 'section', { type: first ? 'button' : null, class: 'h-card h-tally', onclick: first ? openFirst : null,
+  return h(first ? 'button' : 'section', { type: first ? 'button' : null, class: inList ? 'h-tally' : 'h-card h-tally', onclick: first ? openFirst : null,
     'aria-label': `${x.tally.label}${first ? '. Open the first one.' : ''}` }, ring,
     h('span', { class: 'h-count' }, h('span', {}, h('b', {}, String(done)), ' done so far'), h('span', {}, h('b', {}, String(left)), ` ${x.tally.say}`)));
 }
@@ -1496,24 +1496,28 @@ function renderHome(box) {
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...')); return; }
   const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
-  const main = [h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
-    h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text))];
-  if (x.sky) skyScene(main[0], x.sky);
+  // The header and its sky span the page; under it the list at the left and what happened at the right (one column on a phone).
+  const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+    h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)), main = [], some = x.left.length > 0;
+  if (x.sky) skyScene(head, x.sky);
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
   }
   if (away) main.push(h('section', { class: 'h-card h-mode', 'data-kind': md.kind }, h('p', {}, md.line)));
   if (homeOld()) main.push(h('p', { class: 'h-stale', role: 'status' }, `Last updated ${hm(x.as_of)}.`));
-  main.push(tally(x));
+  if (!some) main.push(tally(x));
   if (x.unchecked) main.push(h('p', { class: 'h-unchecked', role: 'note' }, x.unchecked)); // the post's own line, as it says it
   if (x.clear) main.push(h('section', { class: 'h-card h-clear' }, h('p', { class: 'h-big' }, x.clear.head), h('p', {}, x.clear.line)));
-  if (x.next) {
-    main.push(h('section', { class: 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
-      x.left.length ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null));
-  }
+  // The list is one card: its name with what is done so far, the next gap as a strip, then the items.
+  const gap = x.next ? h('section', { class: some ? 'h-next' : 'h-card h-next' }, h('h2', {}, x.next.head), h('p', {}, x.next.line),
+    some ? h('button', { type: 'button', class: 'btn primary', onclick: openFirst }, 'Open the first one') : null) : null;
+  if (gap && !some) main.push(gap);
   if (x.commute && x.commute.show) main.push(commuteCard(x.commute));
-  if (x.left.length) main.push(h('section', { class: 'h-card' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), items(x.left, x.heads.left, 'left')));
+  if (some) {
+    main.push(h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${x.left.length})`), tally(x, true)),
+      gap, items(x.left, x.heads.left, 'left')));
+  }
   const ev = x.evening; // after work: the whole list this evening, or the short one again
   if (ev) main.push(h('p', { class: 'h-shape' }, h('button', { type: 'button', class: 'btn plain small', onclick: () => { fullKey(ev.full ? '' : ev.key); loadHome(); } }, ev.button)));
   if (x.tomorrow) main.push(h('section', { class: 'h-card h-next h-tomorrow' }, h('h2', {}, x.tomorrow.head), h('p', {}, x.tomorrow.line)));
@@ -1553,7 +1557,7 @@ function renderHome(box) {
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
       h('button', { type: 'button', class: 'btn small', onclick: () => askAbout(`About ${r.title.toLowerCase()}: `) }, 'Ask')));
   }
-  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page' }, head, h('div', { class: 'h-main' }, ...main), h('div', { class: 'h-side' }, ...side), held))],
     S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
   const focus = S.homeFocus && $(`home-${S.homeFocus}`);
   if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
