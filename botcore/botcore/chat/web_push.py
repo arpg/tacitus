@@ -82,6 +82,8 @@ try:
 except ImportError:  # push stays off; see the module docstring
     AVAILABLE = False
 
+from . import names as _names
+
 log = logging.getLogger("chat.web.push")
 
 KEY_FILE = "webchat-vapid.json"
@@ -495,7 +497,7 @@ class Pusher:
 
     def payload(self, title: str, body: str = "", url: str = "", tag: str = "") -> bytes:
         """The JSON the service worker shows: title, body, url, tag."""
-        data = {"title": plain_line(title, 120) or "Tacitus", "body": plain_line(body, 240),
+        data = {"title": plain_line(title, 120) or _names.product(), "body": plain_line(body, 240),
                 "url": str(url or "")[:1000], "tag": str(tag or "")[:200]}
         out = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(out) > MAX_PAYLOAD:
@@ -576,7 +578,7 @@ class Pusher:
                      "host": urllib.parse.urlsplit(endpoint).hostname or "?"}, sort_keys=True))
                 self._owe_close(endpoint, str(tag)[:200], now)
                 continue
-            groups.setdefault(plain_line(row.get("title"), 120) or "Tacitus", set()).add(endpoint)
+            groups.setdefault(plain_line(row.get("title"), 120) or _names.product(), set()).add(endpoint)
         out: dict = {"skipped": skipped}
         for title, endpoints in groups.items():
             data = json.dumps({"type": "clear", "tag": str(tag)[:200], "title": title},

@@ -21,15 +21,25 @@ from collections.abc import Mapping
 from pathlib import Path
 
 try:
+    from .. import brand as _brand
     from .. import card_text  # noqa: F401  (chat.card_text: the card builders' inert())
     from .. import ea_config
     from .. import owner_trust
     from .. import resident_io as _rio
 except ImportError:
+    import brand as _brand
     import card_text  # noqa: F401
     import ea_config
     import owner_trust
     import resident_io as _rio
+
+from . import _botcore_path  # noqa: F401
+from botcore.chat import names as _names
+
+# The names the chat shows (the app, a push title, a thread's state) are
+# the install's brand (brand.py, docs/brand.md), set before any platform
+# module loads: a module that builds its text at import reads them then.
+_names.use(lambda: _brand.load().as_dict())
 
 from . import files as _files
 
