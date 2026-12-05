@@ -1,0 +1,88 @@
+"""The web app in a browser: the names a person meets (docs/brand.md).
+
+The bot sends the product's name and the assistant's in /api/me; the app's
+files stay the same on every install, so the app puts the names in at run
+time: the title, the Home Screen name, the menu's name, the label on the
+assistant's messages, Ask <assistant>, the composer, the empty notes, and
+a "Powered by" line when the product has a name of its own. The browser
+keeps the last names, so the next start shows them before the bot answers.
+With no brand from the bot, the app shows the engine's names as before.
+
+The browser fixtures are in tests/webui_browser.py. Made-up names only.
+"""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa: E402,F401
+import webui_stub_server as W  # noqa: E402
+
+MARLOW = {"product": "Marlow", "assistant": "Marlow", "engine": "Tacitus",
+          "powered_by": "Powered by Tacitus", "manifest": "brand.webmanifest"}
+
+# Every word of the page, hidden parts and closed dialogs too, but the
+# powered-by line: what the app would show anywhere it can.
+PAGE_TEXT = """(() => {
+  const copy = document.body.cloneNode(true);
+  copy.querySelector('#powered-by').remove();
+  return copy.textContent;
+})()"""
+
+
+def _branded(stub):
+    stub.brand = dict(MARLOW)
+
+
+def test_a_branded_install_shows_its_own_names_everywhere(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app(setup=_branded, welcome=True)
+    expect(page).to_have_title(re.compile(r"(^|\) )Marlow$"))
+    expect(page.locator("#welcome")).to_have_attribute("aria-label", "Welcome to Marlow")
+    expect(page.locator("#welcome .w-hello")).to_have_text("Welcome to Marlow")
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".thread-item")
+    expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
+    expect(page.locator("a.brand span")).to_have_text("Marlow")
+    expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
+    expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")
+    expect(page.locator("#channel-list")).to_contain_text("Ask Marlow")
+    # The Home Screen's name: the bot's own web manifest.
+    expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "brand.webmanifest")
+    named = "fetch(document.querySelector('link[rel=manifest]').href).then((r) => r.json())"
+    wait_for(lambda: [page.evaluate(named)[k] for k in ("name", "short_name")], equals=["Marlow", "Marlow"])
+    # The assistant's messages and the composer of a new conversation.
+    page.click(".thread-item")
+    page.wait_for_selector("#messages .msg")
+    expect(page.locator("#messages .msg:not(.own) .who").first).to_have_text("Marlow")
+    page.goto(page.url.split("#")[0] + f"#/{W.MAIN}/+")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Ask Marlow")
+    settled(page)
+    wait_for(lambda: "Tacitus" not in page.evaluate(PAGE_TEXT) and "Marlow" in page.evaluate(PAGE_TEXT),
+             msg="a surface still names the engine")
+    assert not errors, errors
+
+
+def test_the_next_start_shows_the_names_before_the_bot_answers(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app(setup=_branded)
+    page.wait_for_selector(".thread-item")
+    expect(page.locator("a.brand span")).to_have_text("Marlow")
+    stub.slow["GET /me"] = [3.0]
+    page.reload()
+    # /api/me waits three seconds; the names the browser kept are there at once.
+    expect(page.locator("a.brand span")).to_have_text("Marlow", timeout=1500)
+    expect(page).to_have_title("Marlow", timeout=1500)
+    assert not errors, errors
+
+
+def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app()
+    page.wait_for_selector(".thread-item")
+    expect(page).to_have_title(re.compile(r"(^|\) )Tacitus$"))
+    expect(page.locator("a.brand span")).to_have_text("Tacitus")
+    expect(page.locator("#powered-by")).to_be_hidden()
+    expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "manifest.webmanifest")
+    assert not errors, errors

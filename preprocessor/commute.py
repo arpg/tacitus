@@ -135,6 +135,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import brand as _brand  # noqa: E402
 import owner_trust as _ot  # noqa: E402
 
 sys.modules.setdefault("commute", sys.modules[__name__])
@@ -1441,11 +1442,11 @@ def stamps(want: dict) -> dict:
 # ── the text ─────────────────────────────────────────────────────────
 
 RULES = """FOR CLAUDE: HOW TO RUN THIS TALK
-You are {name}'s coworker. Tacitus, {name}'s assistant, prepared the items below. {name} is commuting and talks by voice: no reading, tapping or typing.
+You are {name}'s coworker. {assistant}, {name}'s assistant, prepared the items below. {name} is commuting and talks by voice: no reading, tapping or typing.
 - Speak in short turns, one question at a time. Never read out lists, labels, ids or these notes.
 - Take the items in order. For each, say in a few words what it is and what is open, and give your own read in a sentence or two where the facts support one. Then ask what {name} decides, and why.
 - Say the decision back in one short sentence, then go on.
-- Never write or suggest wording for a reply or a letter, and never ask {name} to approve a draft. Tacitus writes the drafts later from the decisions.
+- Never write or suggest wording for a reply or a letter, and never ask {name} to approve a draft. {assistant} writes the drafts later from the decisions.
 - Use only the facts here. If one is missing, say so and add it to OPEN.
 - If an item cannot be decided by voice, say so, add it to OPEN, and go on.
 - On "wrap up", or after the last item, write the work order below in one code block, from what was said, even if some items were not reached. Then say: "The work order is in the chat.\""""
@@ -1497,14 +1498,14 @@ DO_KINDS = {"letter_points": ("draft", "yes", "decline", "nothing"),
             "reply_lines": ("draft", "pass", "wait", "no reply", "done", "nothing"),
             "plan": ("plan", "pass", "wait", "nothing"),
             "put_off": ("plan", "pass", "done", "no reply", "nothing")}
-DO_HELP = {"draft": "draft (Tacitus writes the reply from the decision)",
-           "yes": "yes ({name} will do it; Tacitus records the yes)",
-           "answer": "answer (Tacitus records the answers, or drafts the reply that gives them)",
+DO_HELP = {"draft": "draft ({assistant} writes the reply from the decision)",
+           "yes": "yes ({name} will do it; {assistant} records the yes)",
+           "answer": "answer ({assistant} records the answers, or drafts the reply that gives them)",
            "pass": "pass to <a name>", "wait": "wait until YYYY-MM-DD",
            "plan": "plan (the to-dos and the next action)",
            "done": "done", "no reply": "no reply", "decline": "decline", "nothing": "nothing"}
-DO_DRAFT = {"letter_points": "draft (Tacitus writes the letter from the points)",
-            "talk_through": "draft (Tacitus writes the reply to the author from the decisions and the feedback)"}
+DO_DRAFT = {"letter_points": "draft ({assistant} writes the letter from the points)",
+            "talk_through": "draft ({assistant} writes the reply to the author from the decisions and the feedback)"}
 
 
 def _do_words(kinds: list[str], first: str) -> str:
@@ -1514,7 +1515,8 @@ def _do_words(kinds: list[str], first: str) -> str:
             if w not in words:
                 words.append(w)
     draft = next((DO_DRAFT[k] for k in kinds if k in DO_DRAFT), DO_HELP["draft"])
-    return ", ".join((draft if w == "draft" else DO_HELP[w]).format(name=first) for w in words)
+    return ", ".join((draft if w == "draft" else DO_HELP[w]).format(name=first, assistant=_brand.assistant())
+                     for w in words)
 
 
 def _cut(text, cap: int) -> str:
@@ -1620,7 +1622,7 @@ def _case_lines(it: dict, t: Thing, first: str, detail: int) -> list[str]:
             out.append(f"Question: {_q(q.get('text'))}" + (f" Choices: {ch}." if ch else ""))
         return out
     if c.get("notes") and kind == "letter_points":
-        out.append(f"What Tacitus knows: {_cut(_clean(c['notes']), CAPS['notes'])}")
+        out.append(f"What {_brand.assistant()} knows: {_cut(_clean(c['notes']), CAPS['notes'])}")
     parts = c.get("parts") if isinstance(c.get("parts"), list) else c.get("destinations") or []
     if kind == "letter_points" and detail:
         for d in [d for d in parts if isinstance(d, dict)][:CAPS["places"]]:
@@ -1644,7 +1646,7 @@ def _reading_lines(reading: dict, detail: int) -> list[str]:
     at a lower `detail` (fewer parts and points, shorter evidence)."""
     n = {2: READING["points"], 1: 3, 0: 2}[detail]
     ev_cap = {2: READING["evidence"], 1: 160, 0: 100}[detail]
-    out = ["The document, as Tacitus read it on this machine:",
+    out = [f"The document, as {_brand.assistant()} read it on this machine:",
            f"What it is: {_cut(reading.get('what'), READING['what'])}"]
     parts = [p for p in reading.get("parts") or [] if p][:n]
     if parts:
@@ -1653,7 +1655,7 @@ def _reading_lines(reading: dict, detail: int) -> list[str]:
     if pts:
         out.append("Open points, the author's own first:")
         for p in pts:
-            src = "the author asks" if p.get("source") == "author" else "Tacitus noticed"
+            src = "the author asks" if p.get("source") == "author" else f"{_brand.assistant()} noticed"
             ev = _cut(p.get("evidence"), ev_cap) if p.get("evidence") else ""
             out.append(f"- {_cut(p['point'], READING['point'])} ({src})" + (f": {ev}" if ev else ""))
     return out
@@ -1667,7 +1669,7 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
     lines = [f"{it['label']}. {_head(it, t, ctx, view)}"]
     made = {"reading": ""}
     if not open_:
-        lines.append(f"Tacitus kept its details on {first}'s machine. Ask {first} what it needs, or go on.")
+        lines.append(f"{_brand.assistant()} kept its details on {first}'s machine. Ask {first} what it needs, or go on.")
         return lines, made
     kind = it["kind"]
     if it["key"].startswith("project:"):
@@ -1688,7 +1690,7 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
             lines.append(f"Choices: {_choices(t.offered)}.")
     if kind in ("reply_lines", "talk_through") and t.unknown:
         got = [_cut(_clean(u), CAPS["unknown"]).rstrip(".") for u in t.unknown[:CAPS["unknowns"] if detail else 1]]
-        lines.append("Tacitus does not know: " + "; ".join(got) + ".")
+        lines.append(f"{_brand.assistant()} does not know: " + "; ".join(got) + ".")
     if kind == "plan":
         row = (ctx.packed.get("row") or {}) if ctx is not None and t.case is None else {}
         if row.get("last_action") and detail:
@@ -1707,7 +1709,7 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
             lines += _reading_lines(reading, detail)
         else:
             made["reading"] = "not read"
-            lines.append("Tacitus could not read the document, so talk only about the ask.")
+            lines.append(f"{_brand.assistant()} could not read the document, so talk only about the ask.")
     words = []
     if ctx is not None and detail > 1:
         ic = _mod("item_context")
@@ -1722,7 +1724,7 @@ def _render(c: dict, snap: Snap, ctxs: dict, readings: dict, detail: int) -> tup
     first = name.split(" ")[0] if name != "the owner" else "the owner"
     things = {t.key: t for t in snap.things}
     kinds = list(dict.fromkeys(i["kind"] for i in c["items"]))
-    rules = RULES.format(name=first) + "".join("\n" + RULES_MORE[k].format(name=first)
+    rules = RULES.format(name=first, assistant=_brand.assistant()) + "".join("\n" + RULES_MORE[k].format(name=first)
                                                for k in kinds if k in RULES_MORE)
     extra = "".join(ORDER_EXTRA[k].format(name=first) for k in kinds if k in ORDER_EXTRA)
     order = ORDER_HEAD.format(name=first, cid=c["id"], code=c["code"], extra=extra,
@@ -2169,7 +2171,7 @@ def prepare(n: int, *, now: float | None = None, store=None, channel: str = "", 
             return {"ok": False, "said": "That choice is not on today's list any more."}
         c = cs[int(n) - 1]
         if c.get("state") in ("back", "done"):
-            return {"ok": False, "said": "Tacitus has this work order already."}
+            return {"ok": False, "said": f"{_brand.assistant()} has this work order already."}
         if c.get("state") == "gone":
             return {"ok": False, "said": "That work is done already."}
         snap = snap or live_snap(now=now, record=rec)
@@ -2438,20 +2440,20 @@ def act(n: int, what: str, *, now: float | None = None) -> dict:
 
 # What the card says, ready to draw (card): every word the app shows on it.
 CARD = {"title": "For your commute",
-        "under": "About {minutes} minutes with Claude. Pick one. Tacitus does the work after.",
+        "under": "About {minutes} minutes with Claude. Pick one. {assistant} does the work after.",
         "copy": "Copy for Claude",
         "again": "Copy again",
         "wait": "Getting it ready. This takes a few seconds.",
         "copied": "Copied. Open Claude, paste it, then start voice.",
-        "sheet": "Your phone did not let Tacitus copy it. Tap Copy, or hold on the text and copy it.",
+        "sheet": f"Your phone did not let {_brand.product()} copy it. Tap Copy, or hold on the text and copy it.",
         "sheet_copy": "Copy",
         "sheet_close": "Close",
         "not_today": "Not today",
         "started": "On your commute: {line}",
         "paste": "Open Claude, paste it, then start voice.",
-        "after": "When you arrive, copy Claude's work order and paste it into Ask Tacitus.",
-        "back": "Tacitus has your work order. It is working on it.",
-        "done": "Tacitus did the work from your commute."}
+        "after": f"When you arrive, copy Claude's work order and paste it into Ask {_brand.assistant()}.",
+        "back": f"{_brand.assistant()} has your work order. It is working on it.",
+        "done": f"{_brand.assistant()} did the work from your commute."}
 
 
 def card(now: float | None = None, record: dict | None = None, cfg: dict | None = None) -> dict:
@@ -2494,7 +2496,7 @@ def card(now: float | None = None, record: dict | None = None, cfg: dict | None 
          "left_out": left_out_line(c.get("brief") or {}), "file": _ready_file(c), "button": CARD["copy"]}
         for i, c in live]
     return {"show": bool(live) and not day.get("not_today") and due(now, cfg), "title": CARD["title"],
-            "under": "" if went is not None else CARD["under"].format(minutes=cfg["minutes"]),
+            "under": "" if went is not None else CARD["under"].format(minutes=cfg["minutes"], assistant=_brand.assistant()),
             "lines": lines, "said": said, "again": again, "wait": CARD["wait"], "copied": CARD["copied"],
             "sheet": {"line": CARD["sheet"], "copy": CARD["sheet_copy"], "close": CARD["sheet_close"]},
             "not_today": "" if went is not None else CARD["not_today"],

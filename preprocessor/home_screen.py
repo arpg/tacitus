@@ -90,10 +90,12 @@ from zoneinfo import ZoneInfo
 log = logging.getLogger("chat.web.home")
 
 try:
+    import brand as _brand
     import briefing_sections as _sections
     import sky as _sky
     import urgency as _u
 except ModuleNotFoundError:  # imported as preprocessor.home_screen
+    from preprocessor import brand as _brand
     from preprocessor import briefing_sections as _sections
     from preprocessor import sky as _sky
     from preprocessor import urgency as _u
@@ -1362,8 +1364,8 @@ def _writing(out: list[dict], src: Sources) -> None:
 # The line of an item whose reply is being written (one list).
 WRITING_LINE = "Drafting the reply."
 # The line of an item whose note Tacitus works on, or answered (one list).
-NOTE_WORKING = "Tacitus is working on your note."
-NOTE_ANSWERED = "Tacitus answered your note."
+NOTE_WORKING = f"{_brand.assistant()} is working on your note."
+NOTE_ANSWERED = f"{_brand.assistant()} answered your note."
 
 
 def note_of(x: dict, notes) -> dict | None:
@@ -1552,7 +1554,7 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     mine = [d for d in gone if d["kind"] == "closed" and d["by"] == "tacitus"]
     yours = [d for d in gone if d["by"] == "you"]
     if mine:
-        lines.append(({"text": f"Tacitus closed {_n(len(mine), 'item')}."}, ["closed", len(mine)]))
+        lines.append(({"text": f"{_brand.assistant()} closed {_n(len(mine), 'item')}."}, ["closed", len(mine)]))
     if yours:
         lines.append(({"text": f"You finished {_n(len(yours), 'thing')}."}, ["finished", len(yours)]))
     answers = [t for t in src.recent or [] if isinstance(t, dict) and int(t.get("unread") or 0) > 0
@@ -2162,8 +2164,8 @@ def _rest(f: dict) -> str:
 # the same lead another way, for when the first nearly repeats a card.
 
 def _line_problem(ld: dict, f: dict, voice: str, key: str) -> list[str]:
-    return ["Tacitus needs a look. This page may be out of date.",
-            "Something is wrong on Tacitus's side. This page may be out of date."]
+    return [f"{_brand.assistant()} needs a look. This page may be out of date.",
+            f"Something is wrong on {_brand.assistant()}'s side. This page may be out of date."]
 
 
 def _line_overdue(ld: dict, f: dict, voice: str, key: str) -> list[str]:
@@ -2191,7 +2193,7 @@ def _line_away(ld: dict, f: dict, voice: str, key: str) -> list[str]:
     what, when = ld.get("what") or "", ld.get("when") or ""
     if ld.get("mode") == "vacation":
         if what:
-            return [f"{_cap(what)} cannot wait. Tacitus holds the rest.", f"{_cap(what)} cannot wait."]
+            return [f"{_cap(what)} cannot wait. {_brand.assistant()} holds the rest.", f"{_cap(what)} cannot wait."]
         if voice == "facts":
             return ["Nothing is on fire."]
         if voice == "dry":
@@ -2202,7 +2204,7 @@ def _line_away(ld: dict, f: dict, voice: str, key: str) -> list[str]:
     if when:
         return [hi + (f"{_cap(what)} is on the list for {when}." if what else f"Nothing needs you {when}.")]
     if what:
-        return [f"{hi}{_cap(what)} cannot wait. Tacitus holds the rest.", f"{hi}{_cap(what)} cannot wait."]
+        return [f"{hi}{_cap(what)} cannot wait. {_brand.assistant()} holds the rest.", f"{hi}{_cap(what)} cannot wait."]
     return [hi + "Nothing here needs you on the road."]
 
 
@@ -2238,7 +2240,7 @@ def _line_news(ld: dict, f: dict, voice: str, key: str) -> list[str]:
     out = []
     for verb, noun in (("closed", ""), ("cleared", " from your list")):
         did = [f"{verb} an item{noun}" if closed == 1 else f"{verb} {closed} items{noun}"] if closed else []
-        out.append(f"{since}, Tacitus {' and '.join(did + ([wrote] if wrote else []))}.{send}")
+        out.append(f"{since}, {_brand.assistant()} {' and '.join(did + ([wrote] if wrote else []))}.{send}")
     return list(dict.fromkeys(out))
 
 
@@ -2704,7 +2706,7 @@ def mode_line(md: dict, shown: int, held: int, today: date) -> str:
         except ValueError:
             until = ""
     back = f" until {until}" if until and until != "today" else ""
-    keep = f" Tacitus holds {_n(held, 'other thing')} for when you are back." if held else ""
+    keep = f" {_brand.assistant()} holds {_n(held, 'other thing')} for when you are back." if held else ""
     if md["kind"] == "vacation":
         if not shown:  # the tally says nothing is left
             return f"You are off{back}." + keep
@@ -3698,7 +3700,7 @@ class HomeSettings:
                 changes[k] = v
             elif k == "briefing":
                 if v not in BRIEFING_PLACES:
-                    raise ValueError("The briefing goes to Home or to Ask Tacitus.")
+                    raise ValueError(f"The briefing goes to Home or to Ask {_brand.assistant()}.")
                 changes[k] = v
             elif k == "answers":
                 if v not in ANSWER_PLACES:

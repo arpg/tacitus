@@ -618,9 +618,12 @@ def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     # owner turns it), and the drafts, the owner's words and their files'
     # names per place (each read at start, a write per change, a removal
     # when one empties or falls past the newest DRAFTS_KEPT, which reads
-    # them all), and this browser's own name for Follow where I am (a read
-    # at each read of Home, a write the first time).
-    assert "sessionStorage" not in js and js.count("localStorage") == 22
+    # them all), this browser's own name for Follow where I am (a read
+    # at each read of Home, a write the first time), and the names the bot
+    # last sent when they are not the engine's own (docs/brand.md: a read at
+    # start, a write or a removal per /api/me).
+    assert "sessionStorage" not in js and js.count("localStorage") == 25
+    assert all(f"localStorage.{verb}(BRAND_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert all(f"localStorage.{verb}(DEVICE_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(FULL_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(DRAFT_KEY" in js for verb in ("setItem", "removeItem"))

@@ -507,7 +507,7 @@ def _bot_ns(calls: dict):
         calls.setdefault("retired", []).append((ch, ts))
     ns = {"json": json, "time": __import__("time"), "datetime": datetime, "timezone": timezone,
           "uuid": __import__("uuid"), "re": __import__("re"), "_chat": _chat, "app": App(),
-          "SCRIPT_DIR": ROOT, "_CARDS": Cards(),
+          "SCRIPT_DIR": ROOT, "_CARDS": Cards(), "_brand": __import__("brand"),
           # The close card's mail links: no Graph unless a test gives one.
           "_graph_json": lambda *a: calls.setdefault("graph", []).append(a) or {},
           "_GMAIL_ACCOUNT": "",
