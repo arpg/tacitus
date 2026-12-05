@@ -13,6 +13,50 @@ repository that preceded it.
   signature before the mail leaves. A process on your computer can no
   longer send by writing a confirmation. See docs/SECURITY.md, "The
   owner's passkey".
+- **Home says how closing went last week.** The first time you open Home
+  in a new week, "Since you last checked in" starts with one line, such
+  as "Last week 31 of 40 finished items closed without you having to tell
+  Tacitus, 9 of them with a yes on a card, and 2 came back." It is
+  counted in code from what Tacitus already records; no model reads
+  anything for it. `closure_scorecard.py weeks` prints the weeks behind
+  it, and every new to-do now records how it will close.
+- **Chat turns carry less, and each turn records what it carried.** Guides
+  and skills load on whole words ("newsletter" no longer loads the letter
+  skill, "remove my name" no longer starts a scheduling turn), the main
+  prompt stops restating two rules of CLAUDE.md, and `python3
+  preprocessor/prompt_size.py report` shows each lane's prompt bytes by
+  part. An optional setting, `scheduling_digest`, off by default, gives a
+  scheduling turn a 6 KB digest of the 39 KB rules (docs/llm-lanes.md).
+- **No more "Send all" card.** Each draft keeps its own Send card, and no
+  card offers to send several at once. A "Send all" card already on your
+  screen sends nothing when pressed.
+- **"Calendar protection changed" is no longer a post.** The routine
+  changes to your protected calendar holds go to the reconciler's log. A
+  change that failed shows on the status light as "A scheduled job
+  failed" for a day.
+- **Replies name a draft by who it goes to and its subject.** Tacitus is
+  told not to show you draft ids, message ids or the names of its own
+  tools. The line under a reply that names the model, the time and the
+  plan's use, and the scheduling tool lines, still show only while
+  Settings, "Show agent and model details" is on (off for a new install).
+- **No message twice in a row.** When Tacitus is about to post, in the
+  same conversation, the exact words it posted there in the last 15
+  minutes, and you have not written since, the second copy is left out.
+  Cards and files always arrive.
+- **A file Tacitus names arrives with the reply, however old it is.** A
+  PDF, Office file, CSV, image or zip named by its full path comes
+  attached even when an earlier turn wrote it, and a name with spaces is
+  seen too. The size limit (10 MB) and the types stay as they were.
+- **Failures in plain words.** A draft that Outlook does not find at
+  first is read again a few seconds later before its Send card gives up.
+  When something still fails, you get one line that says what failed and
+  what to do, never a web address or an id.
+- **The setup and the chat call the assistant by its name.** The setup
+  page, the first-week questions, the chat's notices, the phone push
+  titles and the install scripts said "the EA"; they now say Tacitus, or
+  the name your brand gives the assistant. The Autonomy screen says "in
+  the chat", and each level reads "ask first", "do it and tell me" or
+  "do it quietly".
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
@@ -24,6 +68,17 @@ repository that preceded it.
   tip waited while an onboarding question stayed open, and an open
   question comes back each morning; now only the morning a question is
   new holds the tip back.
+- **The installer says what it is and what is yours to do.** `./install.sh`
+  opens with the TACITVS inscription and the name of what it sets up. It
+  says in plain words what the computer already has and what is missing,
+  with the command for each; before each step, what it does and that it
+  needs no password; and at the end, what happens next. After the check it
+  counts the steps that are yours in your mode and how many ask for your
+  password, from the one list the setup page, docs/INSTALL.md and setup now
+  read (`scripts/install/owner_steps.py`). On Linux, setup and the setup
+  page now give you the remaining root steps (`deploy/apply-host.sh`), as
+  docs/INSTALL.md already did. The health check and the setup headings
+  name the product.
 - **The name, explained.** The README and the short tour now say why
   it is called Tacitus: the Latin word for silent, and the historian who
   kept the record *sine ira et studio*, without anger or favour. The tour

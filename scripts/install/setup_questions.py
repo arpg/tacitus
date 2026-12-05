@@ -51,6 +51,10 @@ Each question is a dict:
     terminal_only  only the terminal asks it (it acts at once: a sign-in,
                a scan, a loop)
 
+Text a person reads (a label, a note, an intro, a why) says `{assistant}`
+where the assistant's name goes; `named` puts in the name from the
+install's brand (docs/brand.md) when a front end shows the text.
+
 A value comes in the shape an answers file gives it: a yes/no is a JSON
 boolean or a string starting with "y"; a list is a JSON list or a
 comma-separated string; anything else is text. An absent or empty value
@@ -68,6 +72,10 @@ README = Path(__file__).resolve().parents[2] / "README.md"
 NOTICE_HEADING = "## Your responsibility"
 
 TIERS = ("ask-first", "do-and-tell", "fire-and-forget")
+# What a person reads for each tier, beside the key autonomy-tiers.json
+# stores; either one answers a tier question at the terminal.
+TIER_LABELS = {"ask-first": "ask first", "do-and-tell": "do it and tell me",
+               "fire-and-forget": "do it quietly"}
 # (task key, what the terminal calls it, the default tier when the user
 # sets each tier), in the order autonomy-tiers.json lists them.
 TASK_TYPES = (
@@ -78,8 +86,15 @@ TASK_TYPES = (
     ("create_calendar_hold", "Creating calendar holds/focus blocks", "do-and-tell"),
     ("archive_organize_inbox", "Archiving/organizing processed inbox items", "do-and-tell"),
     ("update_obligations_ledger", "Updating the obligations ledger", "fire-and-forget"),
-    ("post_slack_summary", "Posting briefing summaries to Slack", "fire-and-forget"),
+    ("post_slack_summary", "Posting briefing summaries to the chat", "fire-and-forget"),
 )
+
+# The assistant's name in the text a person reads (docs/brand.md). The
+# questions, notes, intros and whys say {assistant} where it goes; `named`
+# puts the install's name in when a front end shows them (describe and
+# label_of here, the terminal's printing in user_init.py).
+ASSISTANT = "{assistant}"
+DEFAULT_ASSISTANT = "Tacitus"
 
 PROFILE_FILE = "user-profile.json"
 SCHED_FILE = "scheduling-preferences.json"
@@ -122,21 +137,46 @@ WEB_SERVE_PORT = 8444
 
 def _tier_question(i: int, task: str, desc: str, tier: str) -> dict:
     q = _q("tier-" + task.replace("_", "-"), f"  {desc}", "choice",
-           web_label=desc, choices=[[t, t] for t in TIERS], default=[_lit(tier)],
-           when={"key": "conservative-defaults", "is": False})
+           web_label=desc, choices=[[t, f"{TIER_LABELS[t]} ({t})", TIER_LABELS[t]] for t in TIERS],
+           default=[_lit(tier)], when={"key": "conservative-defaults", "is": False})
     if i == 0:
-        q["note"] = ["\n  For each task type, choose: ask-first, do-and-tell, or fire-and-forget.\n"]
+        q["note"] = ["\n  For each task type, choose ask first (ask-first), do it and tell me",
+                     "  (do-and-tell), or do it quietly (fire-and-forget).\n"]
     return q
+
+
+def _preprocessor_on_path() -> None:
+    path = str(Path(__file__).resolve().parents[2] / "preprocessor")
+    if path not in sys.path:
+        sys.path.append(path)  # appended: never shadows a module the caller has
 
 
 def published_graph_client_id() -> str:
     """The project's published Graph client id (preprocessor/published_apps.py,
     docs/published-oauth-apps.md), "" until the maintainer registers it."""
-    path = str(Path(__file__).resolve().parents[2] / "preprocessor")
-    if path not in sys.path:
-        sys.path.append(path)  # appended: never shadows a module the caller has
+    _preprocessor_on_path()
     import published_apps
     return published_apps.PUBLISHED_GRAPH_CLIENT_ID
+
+
+def assistant_name() -> str:
+    """The assistant's name from the install's brand (preprocessor/brand.py,
+    which honours EA_BRAND_FILE), or DEFAULT_ASSISTANT when the brand
+    cannot be read."""
+    _preprocessor_on_path()
+    try:
+        import brand
+        return brand.assistant()
+    except Exception:  # noqa: BLE001 - a question always gets a name
+        return DEFAULT_ASSISTANT
+
+
+def named(text, name: str | None = None):
+    """`text` with the assistant's name in place of each {assistant}; any
+    other value as it is."""
+    if not isinstance(text, str) or ASSISTANT not in text:
+        return text
+    return text.replace(ASSISTANT, name or assistant_name())
 
 
 def _auth_phase(published: bool) -> dict:
@@ -164,7 +204,7 @@ def _auth_phase(published: bool) -> dict:
         ["skip", "skip: set up later", "skip          Set up later", ""],
     ]
     web_intro = [
-        "  The EA reads Outlook through your organization's app registration.",
+        "  {assistant} reads Outlook through your organization's app registration.",
         "  Give its values here; the sign-in itself runs on the machine after",
         "  this page, and the last screen has the command. docs/AUTHENTICATION.md",
         "  says how to pick a method. With no app registration, choose skip:",
@@ -197,10 +237,10 @@ def _auth_phase(published: bool) -> dict:
         "title": "Outlook and chat",
         "web_intro": web_intro,
         "intro": [
-            "  The EA needs access to your email and calendar. This phase",
+            "  {assistant} needs access to your email and calendar. This phase",
             "  walks you through authenticating with each service.\n",
             "  --- Microsoft Graph API (Outlook) ---\n",
-            "  Choose how the EA authenticates to Microsoft Graph:",
+            "  Choose how {assistant} signs in to Microsoft Graph:",
             *menu,
             "  See docs/AUTHENTICATION.md for how to pick. With no app registration,",
             "  the owner plugin outlook-web-auth can supply the token (skip here, then",
@@ -208,7 +248,7 @@ def _auth_phase(published: bool) -> dict:
         ],
         "questions": [
             _q("graph-auth-method", f"Graph auth method [{first}-4]", "choice",
-               web_label="How the EA signs in to Microsoft Graph",
+               web_label="How {assistant} signs in to Microsoft Graph",
                choices=methods,
                default=([["ctx", "graph_method"]] if published else []) + [_lit(str(first))]),
             _q("graph-client-id", "Application (client) ID", required=True, when=registration),
@@ -224,15 +264,15 @@ def _auth_phase(published: bool) -> dict:
             _q("slack-bot-token", "Slack Bot Token (xoxb-..., or 'skip')", "secret",
                web_label="Slack bot token (xoxb-...; empty skips it)",
                note=["\n  --- Slack ---\n",
-                     "  The EA communicates with you via a private Slack channel.",
+                     "  {assistant} talks to you in a private Slack channel.",
                      "  You need a Bot Token (xoxb-...) and App Token (xapp-...).\n"],
                default=[_lit("skip")], when=_CHAT_ASKED),
             _q("slack-app-token", "Slack App Token (xapp-..., or 'skip')", "secret",
                web_label="Slack app token (xapp-...; empty skips it)",
                default=[_lit("skip")], when=_CHAT_ASKED),
-            _q("slack-channel-id", "EA Slack Channel ID (C..., or 'skip')",
+            _q("slack-channel-id", "Slack channel ID for {assistant} (C..., or 'skip')",
                default=[_lit("skip")], when=_CHAT_ASKED),
-            _q("slack-channel-name-env", "EA Slack Channel Name (or 'skip')",
+            _q("slack-channel-name-env", "Slack channel name for {assistant} (or 'skip')",
                default=[_lit("skip")], when=_CHAT_ASKED),
             _q("slack-owner-id", "Your Slack member ID (U..., or 'skip')",
                default=[_lit("skip")], when=_CHAT_ASKED),
@@ -246,7 +286,7 @@ PHASES: list[dict] = [
         "header": "Mode and Notice",
         "title": "Mode",
         "intro": [
-            "  The mode decides how you work with the EA and which questions follow.",
+            "  The mode decides how you work with {assistant} and which questions follow.",
             "  Most people pick assistant. You can change the mode later.",
             "",
         ],
@@ -266,8 +306,8 @@ PHASES: list[dict] = [
                ],
                default=[["ctx", "recorded_reports"], _lit("weekdays")], when=_REVIEWER),
             _q("acknowledged", "Have you read the notice above, and do you accept that what "
-                               "the EA sends and files under your name is yours?", "yesno",
-               web_label="I have read the notice and accept that what the EA sends and files "
+                               "{assistant} sends and files under your name is yours?", "yesno",
+               web_label="I have read the notice and accept that what {assistant} sends and files "
                          "under my name is mine",
                notice=True, must=True, default=[_lit(False)],
                when={"ctx": "acknowledged", "is": False}),
@@ -290,7 +330,7 @@ PHASES: list[dict] = [
             _q("department", "Department", default=[_ex(PROFILE_FILE, "department")]),
             _q("university", "University/Organization", default=[_ex(PROFILE_FILE, "university")]),
             _q("office", "Office location (optional)", default=[_ex(PROFILE_FILE, "office")]),
-            _q("slack-channel-name", "Slack channel name for EA communication",
+            _q("slack-channel-name", "Slack channel where {assistant} posts to you",
                default=[_ex(PROFILE_FILE, "slack_channel_name"), _lit("ea-assistant")]),
             _q("bio-blurb", "Brief professional bio (for letter drafting, optional)",
                default=[_ex(PROFILE_FILE, "bio_blurb")]),
@@ -325,7 +365,7 @@ PHASES: list[dict] = [
         "header": "Phase 2: Scheduling Preferences",
         "title": "Scheduling",
         "intro": [
-            "  These control how the EA proposes meeting times, protects your",
+            "  These control how {assistant} proposes meeting times, protects your",
             "  focus blocks, and handles VIP contacts.\n",
         ],
         "questions": [
@@ -362,13 +402,13 @@ PHASES: list[dict] = [
         "header": "Phase 3: Inbox Management Philosophy",
         "title": "Inbox",
         "intro": [
-            "  The EA can treat your inbox in different ways:\n",
+            "  {assistant} can treat your inbox in different ways:\n",
             "  INBOX ZERO: Your inbox is a task queue. Every message in it is a",
             "  potential action item. When you archive an email, it means 'handled.'",
-            "  The EA reads your entire inbox on each run.\n",
+            "  {assistant} reads your entire inbox on each run.\n",
             "  RELAXED: Your inbox is for reference. You may keep emails around",
             "  without them being action items. Obligations are tracked",
-            "  independently via the ledger. The EA reads only recent messages.\n",
+            "  independently via the ledger. {assistant} reads only recent messages.\n",
         ],
         "questions": [
             _q("inbox-zero", "Use Inbox Zero philosophy?", "yesno", default=[_lit(True)]),
@@ -376,12 +416,12 @@ PHASES: list[dict] = [
                when={"key": "inbox-zero", "is": True},
                note=["",
                      "  ARCHIVE-AS-COMPLETION: When you manually archive an email (from",
-                     "  Outlook, your phone, etc.), the EA automatically marks the",
+                     "  Outlook, your phone, etc.), {assistant} automatically marks the",
                      "  corresponding tracked item as 'done.'\n"],
                default=[_lit(True)]),
             _q("stale-thread-days", "Stale thread threshold (days)", "int", min=1,
-               note=["", "  STALE THREAD THRESHOLD: How many days without a reply before the",
-                     "  EA flags a conversation as potentially dropped?\n"],
+               note=["", "  STALE THREAD THRESHOLD: How many days without a reply before",
+                     "  {assistant} flags a conversation as potentially dropped?\n"],
                default=[_lit(3)]),
         ],
     },
@@ -390,14 +430,14 @@ PHASES: list[dict] = [
         "header": "Phase 4: Autonomy Tiers",
         "title": "Autonomy",
         "intro": [
-            "  The EA has three autonomy levels:\n",
-            "  ASK-FIRST:       Post what it wants to do in Slack, wait for approval.",
-            "  DO-AND-TELL:     Do it, then tell you what it did in Slack.",
-            "  FIRE-AND-FORGET: Do it silently, include in next briefing.\n",
+            "  {assistant} has three levels of autonomy, set for each kind of task:\n",
+            "    ask first (ASK-FIRST): it asks in the chat and waits for your OK.",
+            "    do it and tell me (DO-AND-TELL): it acts, then tells you in the chat.",
+            "    do it quietly (FIRE-AND-FORGET): it acts and lists it in the next briefing.\n",
         ],
         "questions": [
             _q("conservative-defaults",
-               "Start with conservative defaults (all user-facing tasks = ask-first)?", "yesno",
+               "Start with conservative defaults (all user-facing tasks = ask first)?", "yesno",
                default=[_lit(True)]),
             *[_tier_question(i, *t) for i, t in enumerate(TASK_TYPES)],
             _q("auto-promote-threshold",
@@ -413,7 +453,7 @@ PHASES: list[dict] = [
         "title": "Group lists",
         "intro": [
             "  If you belong to group email lists (scouts, church, HOA, department",
-            "  committees, etc.) that produce reply-all storms, the EA can detect",
+            "  committees, etc.) that produce reply-all storms, {assistant} can detect",
             "  these and offer to summarize them instead of treating each reply as",
             "  a separate action item.\n",
         ],
@@ -435,7 +475,7 @@ PHASES: list[dict] = [
         "header": "Phase 6: Deadline Sender Categories",
         "title": "Deadline senders",
         "intro": [
-            "  When the EA detects deadline keywords in emails, it can categorize",
+            "  When {assistant} detects deadline keywords in emails, it can categorize",
             "  them by the sender's domain. This helps prioritize: a grant deadline",
             "  from nsf.gov is different from a utility bill from your HOA.\n",
             "  Examples:",
@@ -461,7 +501,7 @@ PHASES: list[dict] = [
         "header": "Phase 7: Response Style Defaults",
         "title": "Reply style",
         "intro": [
-            "  How should the EA draft responses? These are defaults that can",
+            "  How should {assistant} draft responses? These are defaults that can",
             "  be overridden per-contact based on writing style analysis.\n",
         ],
         "questions": [
@@ -518,16 +558,16 @@ PHASES: list[dict] = [
         "title": "Google Drive",
         "intro": [
             "  A link to a Google Doc, Sheet or Slides deck in your mail is private",
-            "  to your Google account, so the EA cannot open it on its own. With a",
+            "  to your Google account, so {assistant} cannot open it on its own. With a",
             "  sign-in it reads those files, read only: it cannot change, share or",
             "  delete one. The sign-in uses the Google client of the calendar step,",
             "  with the Google Drive API turned on (docs/SETUP.md 'Google Drive').",
             "  Later, from the chat, `connect Google Drive <account>` adds one.\n",
         ],
         "questions": [
-            _q("drive-accounts", "Google accounts whose Docs the EA may read, comma-separated "
+            _q("drive-accounts", "Google accounts whose Docs {assistant} may read, comma-separated "
                                  "(empty: none)", "list",
-               web_label="Google accounts whose Docs and Drive files the EA may read",
+               web_label="Google accounts whose Docs and Drive files {assistant} may read",
                check="emails", example=[_ex(PROFILE_FILE, "email"), _lit("you@example.edu")],
                default=[_ex(PROFILE_FILE, "drive_accounts")]),
             _q("google-drive-now", "Sign these accounts in to Google Drive now?", "yesno",
@@ -542,7 +582,7 @@ PHASES: list[dict] = [
         "intro": [
             "  This scans your last 90 days of sent email to learn your",
             "  communication style: greetings, closings, formality level,",
-            "  and per-contact tone. This helps the EA draft replies that",
+            "  and per-contact tone. This helps {assistant} draft replies that",
             "  sound like you.\n",
         ],
         "questions": [
@@ -555,7 +595,7 @@ PHASES: list[dict] = [
         "header": "Phase 10: Reimbursement Configuration (Optional)",
         "title": "Reimbursement",
         "intro": [
-            "  If your institution has a travel reimbursement form, the EA can",
+            "  If your institution has a travel reimbursement form, {assistant} can",
             "  help collect receipts and prepare submissions.\n",
         ],
         "questions": [
@@ -579,8 +619,8 @@ PHASES: list[dict] = [
         "title": "VIP senders",
         "intro": [
             "  VIP senders get priority alerts and extended scheduling hours.",
-            "  You can seed this list now, or let the EA learn VIPs over time",
-            "  when you say 'this person is very important' in Slack.\n",
+            "  You can seed this list now, or let {assistant} learn VIPs over time",
+            "  when you say 'this person is very important' in the chat.\n",
         ],
         "questions": [
             _q("vip-addresses", "VIP email addresses (comma-separated, or leave empty)", "list",
@@ -616,32 +656,32 @@ PHASES: list[dict] = [
 # terminal after the header, the page under the intro, the /setup skill
 # before its first question.
 PHASE_WHY = {
-    "profile": "The mode sets how you work with the EA: reports, one chat, or a chat with "
+    "profile": "The mode sets how you work with {assistant}: reports, one chat, or a chat with "
                "project rooms. It decides which of the later questions apply.",
-    "identity": "The EA writes and files under your name. It must know who you are and which "
+    "identity": "{assistant} writes and files under your name. It must know who you are and which "
                 "mail comes from your own institution.",
-    "scheduling": "The EA proposes meeting times for you. These answers set the length of a "
+    "scheduling": "{assistant} proposes meeting times for you. These answers set the length of a "
                   "meeting and the calendars that must stay free.",
-    "inbox": "The EA decides which mail is still open work. These answers tell it what your "
+    "inbox": "{assistant} decides which mail is still open work. These answers tell it what your "
              "inbox means to you.",
-    "autonomy": "The EA acts for you only as far as you allow. These answers set where it asks "
+    "autonomy": "{assistant} acts for you only as far as you allow. These answers set where it asks "
                 "first and where it acts and then reports.",
     "groups": "A busy group list can fill your briefing with replies that ask nothing of you. "
               "A list named here is summarized as one item instead.",
     "deadlines": "A deadline from some senders matters more than from others. A category per "
-                 "sender helps the EA rank the deadlines it finds.",
-    "style": "The EA drafts replies in your voice. These defaults guide it until it learns "
+                 "sender helps {assistant} rank the deadlines it finds.",
+    "style": "{assistant} drafts replies in your voice. These defaults guide it until it learns "
              "your style from your sent mail.",
     "chat": "The assistant and collaborator modes talk to you in a chat. The platform you "
             "pick decides where your drafts, cards and replies are stored.",
-    "auth": "The EA cannot read mail or calendars without your sign-in. This step connects "
+    "auth": "{assistant} cannot read mail or calendars without your sign-in. This step connects "
             "your accounts; the tokens stay on this machine.",
     "drive": "Your mail often links to a Google Doc, such as meeting notes or a draft for "
-             "review. With this sign-in the EA reads that file instead of asking you to paste it.",
+             "review. With this sign-in {assistant} reads that file instead of asking you to paste it.",
     "tone": "A draft that sounds like you needs fewer edits. This step learns your greetings, "
             "closings and tone from your sent mail.",
     "reimbursement": "A reimbursement form asks for the same facts each time. With them here, "
-                     "the EA fills in a submission for you to check.",
+                     "{assistant} fills in a submission for you to check.",
     "vip": "Some people must never wait. A VIP gets an alert at once and more meeting times.",
     "push": "Without a chat, a report waits in a file until you open it. A phone push tells "
             "you that a report is ready.",
@@ -649,102 +689,102 @@ PHASE_WHY = {
 
 WHY = {
     # profile
-    "profile": "The mode decides how you work with the EA. Reviewer sends reports, assistant is "
+    "profile": "The mode decides how you work with {assistant}. Reviewer sends reports, assistant is "
                "one chat, collaborator adds project rooms. It also decides which later questions "
                "apply to you.",
     "drafting": "With drafts on, a reply waits in your Drafts folder and you send it yourself. "
-                "With drafts off, the EA only reads and reports.",
-    "reports": "Without a chat, the report is how the EA tells you what needs you. Pick the "
+                "With drafts off, {assistant} only reads and reports.",
+    "reports": "Without a chat, the report is how {assistant} tells you what needs you. Pick the "
                "days it comes; you can ask for one at any time.",
-    "acknowledged": "What the EA sends and files goes out under your name. The install goes on "
+    "acknowledged": "What {assistant} sends and files goes out under your name. The install goes on "
                     "only after you accept that it is yours.",
     # identity
-    "full-name": "The EA signs drafts and letters with your name and finds your own messages "
+    "full-name": "{assistant} signs drafts and letters with your name and finds your own messages "
                  "by it.",
-    "work-email": "The EA finds your sent mail and your own replies by this address. Its domain "
+    "work-email": "{assistant} finds your sent mail and your own replies by this address. Its domain "
                   "is the default for your internal mail.",
-    "role-description": "Your role tells the EA which mail matters to you and how formal a reply "
+    "role-description": "Your role tells {assistant} which mail matters to you and how formal a reply "
                         "must be.",
-    "department": "The EA uses your department to tell internal mail from outside mail and to "
+    "department": "{assistant} uses your department to tell internal mail from outside mail and to "
                   "fill in letters and forms.",
-    "university": "The EA puts your organization's name in letters and forms, and uses it as "
+    "university": "{assistant} puts your organization's name in letters and forms, and uses it as "
                   "the default institution name.",
-    "office": "The EA gives your office as the place of an in-person meeting. Leave it empty if "
+    "office": "{assistant} gives your office as the place of an in-person meeting. Leave it empty if "
               "you do not want that.",
-    "slack-channel-name": "On Slack, this is the private channel where the EA posts to you. "
+    "slack-channel-name": "On Slack, this is the private channel where {assistant} posts to you. "
                           "Other chat platforms do not use it.",
-    "bio-blurb": "Letters and introductions need a short description of you. With this text the "
-                 "EA does not have to invent one.",
-    "calendar-accounts": "The EA reads these Google calendars when it looks for your free time. "
+    "bio-blurb": "Letters and introductions need a short description of you. With this text "
+                 "{assistant} does not have to invent one.",
+    "calendar-accounts": "{assistant} reads these Google calendars when it looks for your free time. "
                          "It names them when it says where an event is.",
-    "institution-name": "Every EA session knows your institution by this name, and letters and "
+    "institution-name": "Every {assistant} session knows your institution by this name, and letters and "
                         "briefings use it.",
-    "institution-domains": "Mail from these domains counts as internal. The EA sets its tone and "
+    "institution-domains": "Mail from these domains counts as internal. {assistant} sets its tone and "
                            "its safety rules by this list.",
     "institution-related-domains": "Mail from a sister campus is internal for the admissions "
                                    "filter too. Without this list it looks like mail from a stranger.",
-    "institution-safety-rail-domain": "The EA never sends a first email outside this domain on its "
+    "institution-safety-rail-domain": "{assistant} never sends a first email outside this domain on its "
                                       "own. A wrong guess then cannot reach a stranger.",
-    "video-platform": "An online meeting the EA proposes uses this platform, so the invitation "
+    "video-platform": "An online meeting {assistant} proposes uses this platform, so the invitation "
                       "carries the right kind of link.",
     "video-link": "The Create button adds this link to an online meeting, so you do not paste it "
                   "each time.",
     # scheduling
-    "timezone": "Every time the EA proposes or reads is in this zone. A wrong zone gives meeting "
+    "timezone": "Every time {assistant} proposes or reads is in this zone. A wrong zone gives meeting "
                 "times that are hours off.",
     "cluster-meetings": "Meetings side by side leave longer free blocks for focused work. With "
-                        "yes, the EA proposes times next to the meetings you already have.",
-    "default-duration-minutes": "A request that names no length gets this one, and the EA "
+                        "yes, {assistant} proposes times next to the meetings you already have.",
+    "default-duration-minutes": "A request that names no length gets this one, and {assistant} "
                                 "proposes slots of this length.",
-    "vip-end-time": "A VIP may need a time after your normal day. The EA offers times up to this "
+    "vip-end-time": "A VIP may need a time after your normal day. {assistant} offers times up to this "
                     "hour for a VIP only.",
-    "google-calendars": "An event on these calendars makes you busy. Without them the EA can "
+    "google-calendars": "An event on these calendars makes you busy. Without them {assistant} can "
                         "propose a time that clashes with a Google event.",
     # inbox
-    "inbox-zero": "The answer tells the EA whether a message in your inbox is open work. It "
+    "inbox-zero": "The answer tells {assistant} whether a message in your inbox is open work. It "
                   "decides how much of the inbox each run reads.",
     "archive-as-completion": "With yes, you close a tracked item by archiving its email from any "
-                             "device. You do not have to tell the EA.",
-    "stale-thread-days": "After this many days without a reply, the EA flags a thread as possibly "
+                             "device. You do not have to tell {assistant}.",
+    "stale-thread-days": "After this many days without a reply, {assistant} flags a thread as possibly "
                          "dropped. A smaller number flags more threads.",
     # autonomy
-    "conservative-defaults": "With ask-first for every task, you see each action before it "
+    "conservative-defaults": "With ask first for every task, you see each action before it "
                              "happens. You can promote a task later, in chat.",
-    "tier-draft-email-response": "This sets whether the EA asks before it drafts a reply. A "
+    "tier-draft-email-response": "This sets whether {assistant} asks before it drafts a reply. A "
                                  "draft never goes out without your click on Send.",
-    "tier-send-scheduling-availability": "This sets whether the EA asks before it offers your "
+    "tier-send-scheduling-availability": "This sets whether {assistant} asks before it offers your "
                                          "free times. A time once offered is hard to take back.",
-    "tier-upload-letter-of-recommendation": "This sets whether the EA asks before it uploads a "
+    "tier-upload-letter-of-recommendation": "This sets whether {assistant} asks before it uploads a "
                                             "letter you wrote to a portal.",
-    "tier-prep-reimbursement-email": "This sets whether the EA asks before it prepares a "
+    "tier-prep-reimbursement-email": "This sets whether {assistant} asks before it prepares a "
                                      "reimbursement email. The email itself always waits for "
                                      "your Send.",
-    "tier-create-calendar-hold": "This sets whether the EA asks before it holds time on your "
+    "tier-create-calendar-hold": "This sets whether {assistant} asks before it holds time on your "
                                  "calendar. A hold invites no one, and you can move it.",
-    "tier-archive-organize-inbox": "This sets whether the EA asks before it archives mail it "
+    "tier-archive-organize-inbox": "This sets whether {assistant} asks before it archives mail it "
                                    "has handled. Archived mail is not deleted.",
-    "tier-update-obligations-ledger": "The ledger is the EA's own list of what you owe. Nobody "
-                                      "else sees it, so most people let the EA update it silently.",
+    "tier-update-obligations-ledger": "The ledger is {assistant}'s own list of what you owe. Nobody "
+                                      "else sees it, so most people let {assistant} update it silently.",
     "tier-post-slack-summary": "Briefings and status posts go to you only, so most people let "
-                               "the EA post them without asking.",
-    "auto-promote-threshold": "After this many approvals with no edits, the EA suggests that a "
+                               "{assistant} post them without asking.",
+    "auto-promote-threshold": "After this many approvals with no edits, {assistant} suggests that a "
                               "task can move up a tier. A smaller number suggests it sooner.",
     # groups
     "groups-configure": "Reply-all storms on a list can bury real requests. A list set up here "
                         "becomes one summary item.",
     "group-name": "The name labels the list's summary in your briefing.",
-    "group-addresses": "Mail among these addresses belongs to the list. The EA summarizes it "
+    "group-addresses": "Mail among these addresses belongs to the list. {assistant} summarizes it "
                        "instead of making an item for each reply.",
     "group-add-another": "Each list is summarized on its own, so each needs its own entry.",
     # deadlines
-    "deadlines-configure": "A category per sender domain helps the EA rank a deadline: a grant "
+    "deadlines-configure": "A category per sender domain helps {assistant} rank a deadline: a grant "
                            "deadline then comes before a bill reminder.",
-    "deadline-domain": "The EA matches a deadline's sender by this domain.",
-    "deadline-category": "The category tells the EA, and you in the briefing, what kind of "
+    "deadline-domain": "{assistant} matches a deadline's sender by this domain.",
+    "deadline-category": "The category tells {assistant}, and you in the briefing, what kind of "
                          "deadline this sender sets.",
     "deadline-add-another": "Each sender domain gets its own category.",
     # style
-    "style-default": "The EA follows this style when no other rule fits. As it learns from your "
+    "style-default": "{assistant} follows this style when no other rule fits. As it learns from your "
                      "sent mail, each contact gets its own.",
     "style-internal": "Colleagues at your institution get this style, so a quick note does not "
                       "read like a form letter.",
@@ -752,14 +792,14 @@ WHY = {
                                "contact more formal.",
     "style-student": "Students get this style. It keeps your replies to them kind and short.",
     # chat
-    "chat-platform": "The chat is where the EA shows you drafts and buttons. The platform decides "
+    "chat-platform": "The chat is where {assistant} shows you drafts and buttons. The platform decides "
                      "who stores that content: this machine only, or Slack.",
     "web-chat-host": "Your phone opens the web chat at this name over your tailnet. Without it "
                      "the chat has no address yet.",
     "web-chat-login": "A request from this login is you, so the chat needs no password. Left "
                       "empty, you pair a browser once with a token.",
     # auth
-    "graph-auth-method": "The EA reads Outlook through Microsoft Graph. The method must match how "
+    "graph-auth-method": "{assistant} reads Outlook through Microsoft Graph. The method must match how "
                          "the app is registered, or the sign-in fails.",
     "graph-client-id": "This id names your institution's app registration. Microsoft signs you "
                        "in to that app and no other.",
@@ -769,29 +809,30 @@ WHY = {
                           "match the address in the app registration.",
     "graph-client-secret": "A confidential client proves it is your app with this secret. Setup "
                            "keeps it in a file only you can read.",
-    "graph-sign-in-now": "Without a sign-in the EA cannot read your mail. Signing in now lets the "
+    "graph-sign-in-now": "Without a sign-in {assistant} cannot read your mail. Signing in now lets the "
                          "later steps check that it works.",
     "google-calendar-now": "A Google calendar counts toward your free time only after its "
                            "account signs in. You can also do it later.",
-    "slack-bot-token": "The EA posts to you on Slack with this token. Setup keeps it in a file "
+    "slack-bot-token": "{assistant} posts to you on Slack with this token. Setup keeps it in a file "
                        "only you can read.",
     "slack-app-token": "This token lets the bot receive your replies and button clicks without a "
                        "public web address.",
-    "slack-channel-id": "The EA posts its briefings and cards in this channel only.",
-    "slack-channel-name-env": "The EA names the channel in its messages and setup steps, so you "
+    "slack-channel-id": "{assistant} posts its briefings and cards in this channel only.",
+    "slack-channel-name-env": "{assistant} names the channel in its messages and setup steps, so you "
                               "can find it.",
-    "slack-owner-id": "A message or click from this member is you. The EA takes instructions "
+    "slack-owner-id": "A message or click from this member is you. {assistant} takes instructions "
                       "only from you.",
     # drive
-    "drive-accounts": "A Google Docs link opens only for an account that can see the file. The "
-                      "EA reads with these accounts and cannot change, share or delete a file.",
+    "drive-accounts": "A Google Docs link opens only for an account that can see the file. "
+                      "{assistant} reads with these accounts and cannot change, share or delete a "
+                      "file.",
     "google-drive-now": "Without a sign-in, a private Google Docs link answers with a refusal. "
                         "Each account signs in once in the browser, read only.",
     # tone
     "style-analysis-now": "A draft that matches your greetings, sign-offs and tone needs fewer "
                           "edits. The scan reads 90 days of sent mail once.",
     # reimbursement
-    "reimbursement-configure": "With these facts, the EA fills in a reimbursement submission "
+    "reimbursement-configure": "With these facts, {assistant} fills in a reimbursement submission "
                                "from your receipts for you to check.",
     "reimbursement-first-name": "The form asks for your legal first name, which can differ from "
                                 "the name you sign with.",
@@ -800,11 +841,11 @@ WHY = {
                            "address than your work email.",
     "reimbursement-affiliation": "The form asks for your affiliation, and it decides which rules "
                                  "apply to your claim.",
-    "reimbursement-form-url": "The EA opens this form to fill it in. Without it, the EA prepares "
+    "reimbursement-form-url": "{assistant} opens this form to fill it in. Without it, {assistant} prepares "
                               "an email instead.",
     # vip
     "vip-addresses": "Mail from a VIP is flagged at once, and a VIP gets more meeting times. You "
-                     "can add more later by telling the EA.",
+                     "can add more later by telling {assistant}.",
     # push
     "push-configure": "Without a chat platform, a report only lands in a file. A push tells your "
                       "phone that it is ready.",
@@ -1006,8 +1047,9 @@ def example_of(q: dict, values: dict, ctx: dict) -> str:
 
 
 def label_of(q: dict, values: dict) -> str:
-    """The terminal prompt, `{key}` taking that earlier answer."""
-    return _LABEL_REF.sub(lambda m: str(values.get(m.group(1), "")), q["label"])
+    """The terminal prompt, with the assistant's name, `{key}` taking that
+    earlier answer."""
+    return _LABEL_REF.sub(lambda m: str(values.get(m.group(1), "")), named(q["label"]))
 
 
 def default_hint(q: dict) -> str:
@@ -1015,7 +1057,7 @@ def default_hint(q: dict) -> str:
     names = {x["key"]: x for p in PHASES for x in p["questions"]}
     for src in q.get("default") or []:
         if src[0] in ("answer", "domain_of", "first_of") and src[1] in names:
-            other = (names[src[1]].get("web_label") or names[src[1]]["label"]).strip()
+            other = named(names[src[1]].get("web_label") or names[src[1]]["label"]).strip()
             what = {"answer": "your answer to", "domain_of": "the domain of",
                     "first_of": "the first of"}[src[0]]
             return f"Left empty, it takes {what} \"{other}\"."
@@ -1201,7 +1243,9 @@ def describe(ctx: dict) -> list[dict]:
     asks (a question that depends on the profile or the chat platform is
     in or out here), the help from the terminal's notes, and what an
     empty answer takes. A phase that asks this install nothing (the chat
-    platform on a profile with no chat) is left out."""
+    platform on a profile with no chat) is left out. Every text carries
+    the assistant's name in place of {assistant}."""
+    name = assistant_name()
     out = []
     for ph in PHASES:
         if not ph.get("web"):
@@ -1214,9 +1258,9 @@ def describe(ctx: dict) -> list[dict]:
                 continue
             row = {
                 "key": q["key"], "kind": q["kind"],
-                "label": (q.get("web_label") or q["label"]).strip(),
-                "why": q.get("why") or "",
-                "help": paragraphs(q.get("note") or []),
+                "label": named(q.get("web_label") or q["label"], name).strip(),
+                "why": named(q.get("why") or "", name),
+                "help": paragraphs([named(n, name) for n in q.get("note") or []]),
                 "required": bool(q.get("required")),
                 "when": _web_when(q.get("when")),
                 "example": example_of(q, {}, ctx),
@@ -1224,7 +1268,7 @@ def describe(ctx: dict) -> list[dict]:
                 "check": q.get("check") or "",
             }
             if q["kind"] == "choice":
-                row["choices"] = [{"value": r[0], "label": r[1]} for r in q["choices"]]
+                row["choices"] = [{"value": r[0], "label": named(r[1], name)} for r in q["choices"]]
             if q["kind"] == "int":
                 row["min"] = q.get("min", 0)
             if q.get("must"):
@@ -1234,12 +1278,12 @@ def describe(ctx: dict) -> list[dict]:
             qs.append(row)
         if not qs:
             continue
-        intro = [line.replace("{private_dir}", str(ctx.get("private_dir") or "~/.ea-private"))
+        intro = [named(line, name).replace("{private_dir}", str(ctx.get("private_dir") or "~/.ea-private"))
                  for line in ph.get("web_intro") or ph.get("intro") or []]
         if ph["id"] == "vip" and ctx.get("vips"):
             intro.append(f"  Current VIPs: {', '.join(ctx['vips'])}. They stay; add more here.")
         out.append({"id": ph["id"], "title": ph["title"], "intro": paragraphs(intro),
-                    "why": ph.get("why") or "", "questions": qs})
+                    "why": named(ph.get("why") or "", name), "questions": qs})
     return out
 
 

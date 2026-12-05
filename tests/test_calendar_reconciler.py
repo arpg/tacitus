@@ -739,7 +739,7 @@ def test_a_gap_never_pairs_with_a_vacated_slot_a_season_away():
     assert actions[0]["instance_id"] == "inst-labor-day"
 
 
-def test_gap_warnings_post_once(tmp_path, monkeypatch):
+def test_gap_lines_are_logged_once(tmp_path, monkeypatch):
     monkeypatch.setattr(cr, "GAP_WARNED_FILE", tmp_path / "gaps.json")
     gap = {"op": "instance_gap", "key": "k", "summary": "X",
            "when": "2026-08-19T10:00:00", "status": "reported"}
@@ -857,9 +857,11 @@ def test_plan_does_not_retime_on_normalized_recurrence():
     assert cr.plan_actions(_protected(), active, set(), set()) == []
 
 
-def test_notify_survives_and_posts(monkeypatch):
-    """notify must import slack_notifier standalone (running as a script,
-    'preprocessor' is not on sys.path) and post one message per run."""
+def test_changes_go_to_the_log_and_a_failure_to_the_status_light(tmp_path, monkeypatch, capsys):
+    """49 "Calendar protection changed" posts got no reply in six weeks, so
+    a change is a line in the run's log and posts nothing; a failed action
+    also leaves a failed-attempt file, which the sentinel's recent-failures
+    check turns into "A scheduled job failed" on the status light."""
     posts = []
 
     class _Fake:
@@ -868,28 +870,33 @@ def test_notify_survives_and_posts(monkeypatch):
             posts.append((key, text))
             return True
 
-        @staticmethod
-        def calendar_channel_key():
-            return "calendar"
-
     monkeypatch.setitem(sys.modules, "slack_notifier", _Fake())
-    # a routine create posts nothing
-    cr.notify([{"op": "create", "key": "outlook/x", "status": "ok",
-                "info": {"summary": "Kit lecture"}}])
+    monkeypatch.setitem(sys.modules, "chat_notify", _Fake())
+    monkeypatch.setattr(cr, "_failed_attempt_dir", lambda: tmp_path)
+    # a routine create is left to the run report
+    assert cr.log_changes([{"op": "create", "key": "outlook/x", "status": "ok",
+                            "info": {"summary": "Kit lecture"}}]) == []
+    # a protection-reducing change is a line, with no file
+    lines = cr.log_changes([{"op": "remove", "key": "outlook/z", "status": "ok",
+                             "info": {"summary": "Survey team call"}}])
+    assert lines == ["[calendar protection] Survey team call: unprotected (source gone)"]
+    assert list(tmp_path.iterdir()) == []
+    # a failed action is a line and a failed-attempt file
+    lines = cr.log_changes([{"op": "create", "key": "outlook/x", "status": "ok",
+                             "info": {"summary": "Kit lecture"}},
+                            {"op": "create", "key": "outlook/y", "status": "error",
+                             "error": "403", "info": {"summary": "Oakley / Kit"}}])
+    assert lines == ["[calendar protection] Oakley / Kit: protected [FAILED: 403]"]
+    [record] = list(tmp_path.iterdir())
+    assert record.name.startswith("calendar-reconciler-failed-attempt-") and record.suffix == ".txt"
+    assert record.read_text() == "[calendar protection] Oakley / Kit: protected [FAILED: 403]\n"
+    assert "Survey team call" in capsys.readouterr().err
     assert posts == []
-    # a failed create, or a protection-reducing change, posts once, to
-    # the calendar target, and lists only what needs a look
-    cr.notify([{"op": "create", "key": "outlook/x", "status": "ok",
-                "info": {"summary": "Kit lecture"}},
-               {"op": "create", "key": "outlook/y", "status": "error",
-                "error": "403", "info": {"summary": "Oakley / Kit"}},
-               {"op": "remove", "key": "outlook/z", "status": "ok",
-                "info": {"summary": "Survey team call"}}])
-    assert len(posts) == 1 and posts[0][0] == "calendar"
-    text = posts[0][1]
-    assert text.startswith(":warning: *Calendar protection changed*")
-    assert "Oakley / Kit" in text and "FAILED: 403" in text
-    assert "Survey team call" in text and "Kit lecture" not in text
+    # the file is one the sentinel counts
+    import sentinel
+    monkeypatch.setattr(sentinel, "LOG_DIR", tmp_path)
+    ok, detail = sentinel.check_recent_failures()
+    assert ok is False and record.name in detail
 
 
 # ---------------------------------------------------------------------------
@@ -1133,23 +1140,18 @@ def test_a_past_one_off_mirror_stays():
                            now_local="2026-10-09T09:00:00") == []
 
 
-def test_a_cancelled_upcoming_one_off_is_removed_quietly(monkeypatch):
+def test_a_cancelled_upcoming_one_off_is_removed_quietly(tmp_path, monkeypatch):
     active = {"outlook/AAMk-one-off": _one_off_mirror("2026-10-08T16:00:00-06:00")}
     [remove] = cr.plan_actions({}, active, set(), set(),
                                now_local="2026-10-07T17:00:00")
     assert remove["op"] == "remove" and remove["one_off"] is True
-    posts = []
-
-    class _Fake:
-        post_to_slack = staticmethod(lambda key, text, **kw: posts.append(text))
-        calendar_channel_key = staticmethod(lambda: "calendar")
-    monkeypatch.setitem(sys.modules, "slack_notifier", _Fake())
-    cr.notify([{**remove, "status": "ok"},
-               {"op": "retime", "key": "outlook/AAMk-one-off", "one_off": True,
-                "status": "ok", "info": {"summary": "Proposal planning"}}])
-    assert posts == [], "a meeting moved or cancelled is routine"
-    cr.notify([{**remove, "status": "error", "error": "500"}])
-    assert len(posts) == 1, "a failure still posts"
+    monkeypatch.setattr(cr, "_failed_attempt_dir", lambda: tmp_path)
+    assert cr.log_changes([{**remove, "status": "ok"},
+                           {"op": "retime", "key": "outlook/AAMk-one-off", "one_off": True,
+                            "status": "ok", "info": {"summary": "Proposal planning"}}]) == [], \
+        "a meeting moved or cancelled is routine"
+    assert len(cr.log_changes([{**remove, "status": "error", "error": "500"}])) == 1, \
+        "a failure is still recorded"
 
 
 def test_a_hand_placed_token_covers_a_one_off():

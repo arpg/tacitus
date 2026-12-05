@@ -779,16 +779,16 @@ def test_the_setup_page_names_the_published_sign_in_only_with_an_id(monkeypatch)
     import setup_web
 
     def outlook(steps):
-        return next(s for s in steps if s["title"].startswith("Outlook sign-in"))
+        return next(s for s in steps if s["title"].startswith("Sign in to Outlook"))
     assert outlook(setup_web.next_steps({"profile": "email"}, "linux", {}))["title"] == \
-        "Outlook sign-in"
+        "Sign in to Outlook"
     monkeypatch.setattr(published_apps, "PUBLISHED_GRAPH_CLIENT_ID", APP_ID)
     step = outlook(setup_web.next_steps({"profile": "email"}, "linux", {}))
-    assert step["title"] == "Outlook sign-in (no registration)"
+    assert step["title"] == "Sign in to Outlook (no registration)"
     assert step["commands"] == ["python3 preprocessor/graph_client.py"]
     own = outlook(setup_web.next_steps({"profile": "email"}, "linux",
                                        {"GRAPH_CLIENT_ID": OWN_ID}))
-    assert own["title"] == "Outlook sign-in", "an install with its own id is not told otherwise"
+    assert own["title"] == "Sign in to Outlook", "an install with its own id is not told otherwise"
 
 
 # -- the doctor --------------------------------------------------------------

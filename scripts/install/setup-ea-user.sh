@@ -59,7 +59,7 @@ EA_BOT_EA_DIR="$EA_BOT_HOME/.ea"
 EA_BOT_SCRIPT_DIR="$EA_BOT_HOME/ea-system"
 OLD_EA_DIR="$REAL_HOME/.ea"
 
-echo "=== EA Bot Workspace Isolation ==="
+echo "=== Tacitus workspace isolation: the ea-bot user ==="
 echo "Real user:        $REAL_USER"
 echo "Real home:        $REAL_HOME"
 echo "Dev source:       $SCRIPT_DIR"

@@ -82,7 +82,7 @@ def test_default_push_carries_no_report_text(priv):
     assert req.full_url == "https://ntfy.example.org/ea-a8f3k2m9q4w7z1x5"
     assert req.get_method() == "POST"
     assert b"dean" not in req.data
-    assert req.get_header("Title") == "EA: Morning briefing"
+    assert req.get_header("Title") == "Tacitus: Morning briefing"
     assert req.get_header("Authorization") is None
 
 
@@ -132,8 +132,8 @@ def test_group_writable_settings_file_is_refused(priv, capsys):
 
 
 def test_title_for_agent_names():
-    assert pn.title_for("afternoon-catchup") == "EA: Afternoon catchup"
-    assert pn.title_for("") == "EA: report"
+    assert pn.title_for("afternoon-catchup") == "Tacitus: Afternoon catchup"
+    assert pn.title_for("") == "Tacitus: report"
 
 
 def test_run_agent_pushes_only_on_the_no_chat_branch():

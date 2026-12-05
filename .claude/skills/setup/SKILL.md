@@ -48,8 +48,8 @@ regression of the security model.
 Before each question and each step the user types, say in one sentence
 why you ask and how the answer helps: the question's entry in `WHY` of
 `scripts/install/setup_questions.py`, or the `why` of the step in
-`setup_web.py` `next_steps`. Each section opens with a **Why:** for the
-section: say it once, in your own words, when the section starts.
+`scripts/install/owner_steps.py`. Each section opens with a **Why:** for
+the section: say it once, in your own words, when the section starts.
 
 ## How the commands run
 
@@ -70,17 +70,16 @@ keyboard fails there (Python's `input()` ends in EOFError). So:
 - **`scripts/install/setup.sh`** sees no terminal and runs non-interactive by itself: it
   never signs in and never asks. It prints the sign-in command for the
   user instead, and installs the cron lines only with `--install-cron`.
-- **Steps the user types.** Some steps need the user's own password,
-  browser or login. A line typed in this prompt with a `!` in front shows
-  its output here as it runs, but has no terminal and cannot read a key.
-  The Graph sign-in only prints a link and waits, so the user types it
-  here with a `!`. The `sudo` steps (two on Linux, three on macOS), the
-  Google sign-in (a pasted address) and the ea-bot Claude login (a
-  full-screen program) read the keyboard and fail with a `!`
-  (`sudo: A terminal is required to authenticate`): ask for a second
-  terminal in this directory, keep it for the install, and run them
-  there. Give the exact line, wait for the user to say it is done, run
-  the read-only check named with it, and go on only when it passes.
+- **Steps the user types.** `python3 scripts/install/owner_steps.py list
+  --mode <name>` prints the steps that need the user's own password,
+  browser, phone or IT group, in order, each with where it runs and why;
+  the setup page and docs/INSTALL.md show the same list, so never restate
+  it. A `!` line typed in this prompt shows its output here but cannot
+  read a key: only the steps the list places in Claude Code go there. The
+  others fail with a `!` (`sudo: A terminal is required to authenticate`):
+  ask for a second terminal in this directory, keep it for the install,
+  and run them there. Give the exact line, wait for the user to say it is
+  done, run the read-only check named with it, and go on only when it passes.
 - **The browser page, offered first.** Ask whether they would rather
   answer on a setup page in a browser (recommended) or here. For the
   page, run `python3 scripts/install/setup_web.py` with
@@ -145,18 +144,19 @@ reads and reports), and when the report comes: `weekdays`, `daily` or `none`
 (only when asked). A report comes any time: `./run-agent.sh morning-briefing --now`.
 
 Then show the notice: print the "Your responsibility" paragraph of
-`README.md` word for word and ask whether they have read it and accept
-that what the EA sends and files under their name is theirs. On
-anything but a yes, stop; `/setup` resumes when they are ready. Never
-shorten the paragraph or answer for them. On a yes, run
+`README.md` word for word and ask whether they have read it and accept that
+what the EA sends and files under their name is theirs. On anything but a
+yes, stop; `/setup` resumes when they are ready. Never shorten the paragraph
+or answer for them. On a yes, run
 `./scripts/install/setup.sh --profile <name> --acknowledged` (`reviewer`:
 add `--reports <answer>`). It installs the Python packages, copies every
-config template into `~/.ea/config/` (a file already there is kept),
-records the mode and the acknowledgment date in `ea-config.json`, and
-saves the cron lines without installing them. Run it now, while `~/.ea`
-is still the user's own directory, and never write `ea-config.json` by
-hand before it: the template would be skipped. A reviewer with no drafts:
-then `answers-profile.json` (`profile`, `acknowledged`, `"drafting": false`,
+config template into `~/.ea/config/` (a file already there is kept), records
+the mode and the acknowledgment date in `ea-config.json`, and saves the cron
+lines without installing them. Run it now, while `~/.ea` is still the user's
+own directory, and never write `ea-config.json` by hand before it: the
+template would be skipped. Then print the user's steps (How the commands
+run) and say how many ask for a password. A reviewer with no drafts: then
+`answers-profile.json` (`profile`, `acknowledged`, `"drafting": false`,
 `reports`) and the `profile` phase. From `reviewer` to a chat mode later:
 `./scripts/install/setup.sh --profile <name>` and section 6; between the
 chat modes, `python3 preprocessor/ea_config.py set-profile <name>` is the
@@ -193,19 +193,18 @@ every key). Ask these one at a time:
 
 Write sections 2 and 2b to `answers-identity.json` (`full-name`,
 `work-email`, `role-description`, `department`, `university`,
-`institution-name`, `institution-domains`,
-`institution-safety-rail-domain`, `video-platform`, `video-link`) and
-run the `identity` phase. It writes the block as `name`, `domains`,
-`safety_rail_domain`, `video.platform` and `video.link`, and the same
-link as the top-level `zoom_link`, which the Create button reads when it
-adds the meeting link to an event. Then write `timezone` to
-`answers-scheduling.json` and run the `scheduling` phase. Check:
-`python3 tests/validate_config.py` names no placeholder in
+`institution-name`, `institution-domains`, `institution-safety-rail-domain`,
+`video-platform`, `video-link`) and run the `identity` phase. It writes the
+block as `name`, `domains`, `safety_rail_domain`, `video.platform` and
+`video.link`, and the same link as the top-level `zoom_link`, which the
+Create button reads when it adds the meeting link to an event. Then write
+`timezone` to `answers-scheduling.json` and run the `scheduling` phase.
+Check: `python3 tests/validate_config.py` names no placeholder in
 `user-profile.json`. Leave `related_domains`, `boilerplate_tokens`,
-`boilerplate_phrases` and `letterhead` as the template has them unless
-the user names values. For an install at the worked example's
-institution, `config/examples/cu-boulder/user-profile.json` holds a
-complete block to start from.
+`boilerplate_phrases` and `letterhead` as the template has them unless the
+user names values. For an install at the worked example's institution,
+`config/examples/cu-boulder/user-profile.json` holds a complete block to
+start from.
 
 The overlay render and install at the end of section 5 carry these
 facts into every Claude session. They need the service account, so they
@@ -273,13 +272,13 @@ them add one recurring `wh Working Hours` event there; without it the
 solver has no rule store and no place to hold time. It is required on
 `assistant` and `collaborator` and optional on `reviewer`.
 
-Then Google Drive (docs/SETUP.md "Google Drive"): ask which Google
-accounts hold the documents their mail links to ("Other"; empty is fine),
-write them as `drive-accounts` in `answers-drive.json` with
-`"google-drive-now": false`, and run the `drive` phase. In a chat mode
-the sign-in waits for the chat (section 8): the user says `connect
-Google Drive <account>` there and follows the link, with no terminal.
-Elsewhere it is a step they type in the second terminal:
+Then Google Drive (docs/SETUP.md "Google Drive"): ask which Google accounts
+hold the documents their mail links to ("Other"; empty is fine), write them
+as `drive-accounts` in `answers-drive.json` with
+`"google-drive-now": false`, and run the `drive` phase. In a chat mode the
+sign-in waits for the chat (section 8): the user says
+`connect Google Drive <account>` there and follows the link, with no
+terminal. Elsewhere it is a step they type in the second terminal:
 `python3 preprocessor/drive_client.py setup --email <account>`. Check:
 `python3 preprocessor/drive_client.py test`. Say that the scope is read
 only. An "access blocked" answer means the Workspace administrator must
@@ -300,19 +299,17 @@ After this script `~/.ea/config` belongs to `ea-bot`, and a later
 each script does, and the sudoers rule, are docs/SETUP.md "The service
 account". Do not weaken a permission to get past an error.
 
-Then ea-bot's Claude login, a step the user types in the second
-terminal (a full-screen program):
-`sudo -u ea-bot env HOME=/home/ea-bot claude`, then `/login`, then
-Ctrl+C. Check:
-`sudo -n -u ea-bot test -e /home/ea-bot/.claude/.credentials.json`.
-On macOS ea-bot has no keychain: the step is
+Then ea-bot's Claude login, a step the user types in the second terminal (a
+full-screen program): `sudo -u ea-bot env HOME=/home/ea-bot claude`, then
+`/login`, then Ctrl+C. Check:
+`sudo -n -u ea-bot test -e /home/ea-bot/.claude/.credentials.json`. On macOS
+ea-bot has no keychain: the step is
 `cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude setup-token`
-and the token goes in ea-bot's settings (docs/macos-claude-binary.md);
-the doctor's `ea-bot: Claude login` line is the check.
-A token login (`scripts/install/ea-bot-token.sh` on Linux) loads no
-claude.ai connector; the EA's own Google clients need none (section 7).
-On a Linux desktop session, `newgrp ea` (or a new login) gives their
-shell the `ea` group.
+and the token goes in ea-bot's settings (docs/macos-claude-binary.md); the
+doctor's `ea-bot: Claude login` line is the check. A token login
+(`scripts/install/ea-bot-token.sh` on Linux) loads no claude.ai connector;
+the EA's own Google clients need none (section 7). On a Linux desktop
+session, `newgrp ea` (or a new login) gives their shell the `ea` group.
 
 Then the install overlay (docs/SETUP.md "The install overlay"): `render`, as
 `ea-bot`, turns the config into `~/.ea/config/CLAUDE.install.md`;
@@ -378,18 +375,17 @@ Check: `tailscale serve status` lists `/chat`. The hardening step in
 section 8 has them type each web value back as it copies the block to
 `~/.ea-private/chat.json`; the doctor's `web chat:` rows then pass.
 
-For Slack, run the phase first, then docs/SETUP.md "Slack" end to end:
-the app and its scopes, its icon (`assets/tacitus-avatar.png`, uploaded
-by hand), Socket Mode, the event subscriptions, the app-level token, the
-private channel.
-Ask for the bot token, the app token, the channel id, the channel name
-and the user's member id, and write `EA_SLACK_CHANNEL_ID`,
-`EA_SLACK_CHANNEL_NAME` and `EA_SLACK_OWNER_ID` to `~/.ea/.env` (0640)
-and `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` to `~/.ea-private/secrets.env`
+For Slack, run the phase first, then docs/SETUP.md "Slack" end to end: the
+app and its scopes, its icon (`assets/tacitus-avatar.png`, uploaded by
+hand), Socket Mode, the event subscriptions, the app-level token, the
+private channel. Ask for the bot token, the app token, the channel id, the
+channel name and the user's member id, and write `EA_SLACK_CHANNEL_ID`,
+`EA_SLACK_CHANNEL_NAME` and `EA_SLACK_OWNER_ID` to `~/.ea/.env` (0640) and
+`SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` to `~/.ea-private/secrets.env`
 (0600); the `auth` phase does the same from `slack-bot-token`,
 `slack-app-token`, `slack-channel-id`, `slack-channel-name-env` and
-`slack-owner-id` in its answers file.
-The scopes the doctor checks are the ones the bot calls.
+`slack-owner-id` in its answers file. The scopes the doctor checks are the
+ones the bot calls.
 
 The bot service comes in section 8, from the same root step that
 hardens the install (docs/SETUP.md "Services"); `scripts/install/setup.sh` writes no unit.
@@ -437,10 +433,10 @@ it ends with a WARNING and that service's last log lines; a bot line
 `systemctl is-active ea-chat-bot`. Mail mediation is already on:
 `scripts/install/setup-ea-user.sh` ran `deploy/enable-mail-mediation.sh`.
 
-On macOS, in every mode, two `sudo` steps the user types in the
-second terminal instead: `sudo bash deploy/macos/install-services.sh` (the owner-owned
-`/opt/ea-system`, the owner-private files and the LaunchDaemons: the
-mediator always, the bot only with a chat platform), then
+On macOS, in every mode, two `sudo` steps the user types in the second
+terminal instead: `sudo bash deploy/macos/install-services.sh` (the
+owner-owned `/opt/ea-system`, the owner-private files and the LaunchDaemons:
+the mediator always, the bot only with a chat platform), then
 `sudo bash deploy/enable-mail-mediation.sh`, which turns mediation on
 (docs/SETUP.md "launchd"). Check: the doctor's `service:` line for the
 mediator passes, and
@@ -450,6 +446,11 @@ fails (ea-bot can no longer read the Outlook token).
 Then install the cron lines, pointed at `/opt/ea-system`:
 `./scripts/install/setup.sh --profile <name> --install-cron`. Check: `crontab -l`
 shows the `run-agent.sh morning-briefing` line under `/opt/ea-system`.
+On Linux the user then types the remaining root steps in the second
+terminal: `sudo bash /opt/ea-system/deploy/apply-host.sh` runs each root
+script the boundary audit still finds missing, then audits again
+(docs/SETUP.md "Hardening"). Check: `python3
+/opt/ea-system/scripts/boundary-audit.py --dry-run` prints no FAIL.
 
 Then run `python3 scripts/ea-doctor.py --profile <name>` and fix every
 FAIL it prints, using the fix text next to each; each fix names the
@@ -463,12 +464,11 @@ and showing the user where the report landed: the EA channel in a chat
 mode, on `reviewer` `~/.ea/state/reports/morning-briefing-latest.md`
 and the phone push when one is configured.
 
-For `reviewer`, offer the phone push once (docs/SETUP.md
-"Phone push"): they install the ntfy app and pick a long random topic;
-`answers-push.json` (`"push-configure": true`, `push-topic`) and the
-`push` phase write `~/.ea-private/push.json`;
-`python3 preprocessor/push_notify.py test` proves it. The briefing above
-then sends a push too.
+For `reviewer`, offer the phone push once (docs/SETUP.md "Phone push"): they
+install the ntfy app and pick a long random topic; `answers-push.json`
+(`"push-configure": true`, `push-topic`) and the `push` phase write
+`~/.ea-private/push.json`; `python3 preprocessor/push_notify.py test` proves
+it. The briefing above then sends a push too.
 
 Say three lines: the mode installed, where the EA talks to them, and
 the one command that re-runs the checklist. Then go on to section 9.

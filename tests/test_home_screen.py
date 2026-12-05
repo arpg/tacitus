@@ -241,6 +241,99 @@ def test_since_counts_from_the_visit_before_and_links_where_it_can():
             "href": "#/home/afternoon-catchup"} in H.build(src)["since"]["lines"]
 
 
+WEEK_LINE = "Last week 3 of 4 finished items closed without you having to tell Tacitus, and 1 came back."
+
+
+def test_the_first_visit_of_a_week_leads_with_last_weeks_closing_line():
+    src = F.sources()
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    got = H.build(src)["since"]
+    assert got["lines"][0] == {"text": WEEK_LINE} and ["week_finished", 4] in got["says"]
+    plain(WEEK_LINE)
+    # a later visit the same week: the line has been seen
+    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
+    assert WEEK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
+    # nothing finished last week: no line, and with nothing else new, no card
+    src = F.sources()
+    src.requests, src.closed, src.recent, src.reports = {}, [], [], []
+    src.week = {"week": "2026-W01", "line": "", "finished": 0}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    assert H.build(src)["since"] is None
+
+
+def _scratch_history(rows: list[tuple[str, str, str]]):
+    """An in-memory ledger with one close event per (id, signal, UTC stamp)."""
+    import sqlite3
+
+    import closure
+    import ledger
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(ledger.SCHEMA)
+    for m in ledger.MIGRATIONS:
+        try:
+            conn.execute(m)
+        except sqlite3.OperationalError:
+            pass
+    closure.ensure_schema(conn)
+    for rid, sig, ts in rows:
+        conn.execute("INSERT INTO ledger (id, type, status, created_at, updated_at) "
+                     "VALUES (?, 'task', 'completed', ?, ?)", (rid, ts, ts))
+        conn.execute("INSERT INTO ledger_events (ts, entry_id, kind, tier, signal, actor) "
+                     "VALUES (?, ?, 'close', 'decisive', ?, '')", (ts, rid, sig))
+    return conn
+
+
+def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch):
+    import closure_scorecard
+    from datetime import timezone
+    begun = H.week_began(F.sources())
+    ts = datetime.fromtimestamp(begun - 6 * 86400, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = _scratch_history([("a", "user_archived", ts), ("b", "user_stated", ts)])
+    opened = []
+
+    class Kept:
+        """The scratch connection, which week_line's close leaves open."""
+        def close(self):
+            pass
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+    monkeypatch.setattr(closure_scorecard, "_open_ledger", lambda: opened.append(1) or Kept())
+    monkeypatch.setattr(closure_scorecard, "read_missed", lambda path=None: [])
+
+    def first_of_week(tz):
+        src = F.sources()
+        src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+        return src
+    fe, home = _home(sources=first_of_week)
+    src = home.sources("")
+    home.week_line(src)
+    assert src.week["line"] == "Last week 1 of 2 finished items closed without you having to tell Tacitus."
+    assert fe.store.meta[H.WEEK_STATE]["week"] == src.week["week"] and opened == [1]
+    again = home.sources("")
+    home.week_line(again)
+    assert again.week == src.week and opened == [1]       # kept in Home's store: read once a week
+    later = F.sources()
+    later.checkin = {"prev": H.week_began(later) + 60, "last": later.now}
+    home.week_line(later)
+    assert later.week == {} and opened == [1]
+
+
+def test_a_failed_read_of_last_week_shows_no_line(monkeypatch):
+    import closure_scorecard
+
+    def broken():
+        raise OSError("no ledger here")
+    monkeypatch.setattr(closure_scorecard, "_open_ledger", broken)
+    fe, home = _home()
+    src = F.sources()
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    home.week_line(src)
+    assert src.week == {} and H.WEEK_STATE not in fe.store.meta
+
+
 # ── the greeting ─────────────────────────────────────────────────────
 
 FACTS = {"part_of_day": "afternoon", "weekday": "Thursday", "done_today": 7, "done_by_tacitus": 3, "left": 6,

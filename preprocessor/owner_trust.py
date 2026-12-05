@@ -830,7 +830,8 @@ def _flat(block, prefix: str = "") -> list[tuple[str, str]]:
 
 
 # What each trusted value is and what a wrong one would do, shown before the
-# operator is asked to type it back.
+# operator is asked to type it back; _help puts the assistant's name in
+# place of {assistant}.
 CONFIRM_HELP = {
     "frontend": ("the chat platform the bot uses (web or slack)",
                  "a wrong one points the bot at another platform"),
@@ -850,19 +851,34 @@ CONFIRM_HELP = {
     "web.pair_token_file": ("the file that holds the web chat's pairing token",
                             "whoever reads it can pair a browser as you, so it must stay in "
                             "your private directory"),
-    "ea_managed_calendar_id": ("the EA-Managed calendar: the one calendar the EA may write "
+    "ea_managed_calendar_id": ("the EA-Managed calendar: the one calendar {assistant} may write "
                                "without asking you",
                                "your own cron copies your schedule there every 30 minutes, so a "
                                "wrong one sends your schedule to another calendar"),
     "ea_managed_account": ("the Google account that holds the EA-Managed calendar",
                            "that account's sign-in is used for those writes"),
-    "name": ("the only name the EA may put on a Doodle or When2Meet poll",
+    "name": ("the only name {assistant} may put on a Doodle or When2Meet poll",
              "a wrong one lets polls be filled in under another name"),
 }
 
 
+def _assistant() -> str:
+    """The assistant's name (brand.py, which reads through this module, so
+    it is imported here and not at the top)."""
+    try:
+        try:
+            import brand
+        except ModuleNotFoundError:  # imported as preprocessor.owner_trust
+            from preprocessor import brand
+        return brand.assistant()
+    except Exception:  # noqa: BLE001 - a prompt always gets a name
+        return "Tacitus"
+
+
 def _help(key: str) -> tuple[str, str] | None:
-    return CONFIRM_HELP.get(key)
+    """CONFIRM_HELP's entry for `key`, with the assistant's name in it."""
+    h = CONFIRM_HELP.get(key)
+    return None if h is None else tuple(t.replace("{assistant}", _assistant()) for t in h)
 
 
 def _confirm(what: str, shown: list[tuple[str, str]],
@@ -872,7 +888,8 @@ def _confirm(what: str, shown: list[tuple[str, str]],
     value and have the operator type the shown value back. Returns {key:
     confirmed value}, or None (with the reason on stderr) when a value is
     not confirmed."""
-    print(f"  {what}: these values were copied from the EA's own config, which the EA")
+    name = _assistant()
+    print(f"  {what}: these values were copied from the config of {name}, which {name}")
     print("  can edit. Your processes will trust them from now on, so check that each")
     print("  is yours. Type a value back exactly to confirm it; press Enter to stop")
     print("  without writing anything.")
@@ -1179,7 +1196,7 @@ def _seed_profile(priv: Path, tree: Path, given_name: str | None = None, *,
         doc = {"name": ok["name"]}
         write_owner_file(target, json.dumps(doc, indent=2) + "\n", mode=0o600)
         print(f"  profile: {target} created from {conf}")
-    print("  CONFIRM this is your name (the only name the EA may put on an outside poll):")
+    print(f"  CONFIRM this is your name (the only name {_assistant()} may put on an outside poll):")
     print(f"    name = {doc.get('name', '') if isinstance(doc, dict) else ''}")
     print(f"  If it is not, fix {target}.")
     return 0

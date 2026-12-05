@@ -546,7 +546,7 @@ sign-in), the condition carries that button instead.
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
-| Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed; held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
+| Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
 | Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
 | A service is not answering | `circuit-breakers.json`, another service | warn |
@@ -686,7 +686,7 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 | So far today | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: it is left for the owner (its Send card is a request under Left for you) until he sends it, so the ring counts it once |
 | The ring | `done` against `left`: the two numbers above |
 | The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item. Its heading says what it is: "Your next gap", "The rest of today" once nothing more is on today's calendar, "Your calendar" late at night |
-| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM") |
+| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM"). On the first visit of a week (the visit before it came before Monday) it leads with last week's closing line, built in code by `closure_scorecard.week_line` and kept in Home's store for the week: "Last week 31 of 40 finished items closed without you having to tell Tacitus, 9 of them with a yes on a card, and 2 came back." (docs/ea/closure-signals.md, "The scorecard"). No line when nothing finished |
 | Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
 | The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
 | The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
@@ -1142,7 +1142,7 @@ What the post carried, and where it is now:
 | A reply under the post about an item | Ask on the item (or Ask on the briefing): a new conversation about the item, which the next briefing reads among the owner's messages |
 | The question of the day (`:seedling:`) | Home's question card, Ask (a new conversation with the question named); now on the remote lane too |
 | The push "Your morning briefing is ready" | "Your morning is ready", opening Home |
-| Send cards, the Send-all card, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
+| Send cards, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
 | A project room's slice of the briefing | none: Home lists every item, and the room keeps its conversations. `"briefing_rooms": true` in remote-llm.json brings the slices back (docs/llm-lanes.md, section 1) |
 | The post marker for the sentinel, the update line, the usage tip's day | unchanged: the handed-off post counts as posted |
 
@@ -1512,8 +1512,8 @@ bot (`home_items.Hooks`):
 - **Action requests holds what needs the lock.** Its list and its count
   leave out the card kinds Home holds (`action_requests.HOME_KINDS`,
   `listed`) and a reply turn's own thread; in practice it is the gated
-  cards: Send, Schedule, Send all, Create, Reschedule, Delete, Publish,
-  and a plugin's.
+  cards: Send, Schedule, Create, Reschedule, Delete, Publish, and a
+  plugin's.
 - **Turning it on.** Each card of those kinds still live in Action
   requests gives way once with one line, "This is on Home now."
   (`_settle_for_home`), and its row or case is a Home item.
@@ -2509,7 +2509,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 
 | Verb | Its forms | Instead of |
 |---|---|---|
-| Send (behind the lock, with Cancel) | Send, Send all N, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
+| Send (behind the lock, with Cancel) | Send, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
@@ -2563,6 +2563,13 @@ it; capabilities `{"buttons", "select", "files", "private_rooms", "reactions"}`;
 format rule markdown, confirm location "the Send button is on the card in
 Action requests", which the model never writes itself: the bot's pointer
 says it). `llm_tool_grants()` returns "".
+
+`post` drops a repeat: a text the bot already posted in the same thread
+within `REPEAT_WINDOW_S` (15 minutes), with no message of the owner's
+since, is not stored again. The caller gets the earlier message's ref,
+and the log names that message (`a repeat of w123 ... was not posted`),
+not its words. A post that opens a thread, a card and a file are never
+held back.
 
 Mirror entry points for shadow mode, all idempotent on `(channel, id)`:
 `mirror_channel(id, name, kind, archived)`, `mirror_post(ref, text, author)`,

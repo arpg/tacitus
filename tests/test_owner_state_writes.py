@@ -23,7 +23,6 @@ its `_spawn` seam.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import sqlite3
@@ -416,17 +415,6 @@ def test_the_gap_dedupe_lives_in_the_private_dir(owner, child, monkeypatch):
     cr._write_gap_warned(["a|2026-09-01"])
     assert stat.S_IMODE(cr.GAP_WARNED_FILE.stat().st_mode) == 0o600
     assert cr._read_gap_warned() == {"a|2026-09-01"}
-
-
-def test_the_checkin_marker_lives_in_the_private_dir(owner):
-    spec = importlib.util.spec_from_file_location(
-        "closure_metrics_checkin", ROOT / "scripts" / "closure-metrics-checkin.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    assert mod.MARKER.parent == owner.priv
-    assert not mod._done()
-    mod._mark_done()
-    assert mod._done() and stat.S_IMODE(mod.MARKER.stat().st_mode) == 0o600
 
 
 # ── read-modify-write state in resident space ─────────────────────────
