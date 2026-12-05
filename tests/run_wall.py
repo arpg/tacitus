@@ -236,8 +236,8 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     starts, as tests/conftest.py isolates a pytest run: a script-style
     file's imports bind their paths before any conftest runs, so the wall
     gives every file, whatever its style, its temporary directory, an EA
-    tree, an owner-private dir (0700) and a resident home inside it, and no
-    CLI probe; whatever the shell running the wall names (a developer's
+    tree, an owner-private dir (0700) and a resident home inside it, a Graph
+    gate marker and socket that are not the machine's, and no CLI probe; whatever the shell running the wall names (a developer's
     shell may name the live tree). With the live check on, the audit hook
     goes first on PYTHONPATH with the roots it watches and its log folder
     in the same directory. tests/test_run_wall_isolation.py is the
@@ -265,6 +265,11 @@ def file_env(tmp: str, env: dict | None = None) -> dict:
     env.setdefault("WALL_LIVE_LOG", os.path.join(tmp, "live-paths"))
     env.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp, EA_DIR=ea, EA_PRIVATE_DIR=priv, EA_BOT_HOME=bot,
                EA_CLAUDE_PROBE="off")
+    # the Graph gate of the machine is not a test's: its marker and its socket
+    # are paths in this directory, so a machine with the gate on runs the same
+    # tests as one without (graph_gate_client.on)
+    env.update(EA_GRAPH_GATE_MARKER=os.path.join(tmp, "graph-gate", "enabled"),
+               EA_GRAPH_GATE_SOCKET=os.path.join(tmp, "graph-gate", "gate.sock"))
     return env
 
 

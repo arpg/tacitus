@@ -106,8 +106,11 @@ def test_every_file_gets_its_own_ea_tree_and_private_dir_whatever_the_shell_says
     live = {"EA_DIR": "/home/someone/.ea", "EA_PRIVATE_DIR": "/home/someone/.ea-private",
             "EA_BOT_HOME": "/home/someone-else", "PATH": os.environ["PATH"]}
     env = run_wall.file_env(str(tmp_path), live)
-    for key in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME", "TMPDIR", "WALL_LIVE_LOG"):
+    for key in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME", "TMPDIR", "WALL_LIVE_LOG",
+                "EA_GRAPH_GATE_MARKER", "EA_GRAPH_GATE_SOCKET"):
         assert Path(env[key]).resolve().is_relative_to(tmp_path.resolve()), key
+    # the machine's Graph gate, on or off, is not this file's
+    assert not os.path.exists(env["EA_GRAPH_GATE_MARKER"])
     assert stat.S_IMODE(os.stat(env["EA_PRIVATE_DIR"]).st_mode) == 0o700
     assert env["EA_CLAUDE_PROBE"] == "off" and not [k for k in env if k.startswith("GIT_")]
 

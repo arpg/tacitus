@@ -68,6 +68,15 @@ if not os.environ.get("WALL_TOOL_GUARD"):
     import _tool_guard
     _tool_guard.install()
 
+# The machine's Graph gate (graph_gate_client.on reads /etc/ea-gate/enabled)
+# is not a test's: a run that names no marker gets a path that does not
+# exist, and a socket beside it, as tests/run_wall.py gives each file. A
+# test of the gate sets its own.
+if not os.environ.get("EA_GRAPH_GATE_MARKER"):
+    _gate_dir = os.path.join(os.environ["EA_PRIVATE_DIR"], "graph-gate-test")
+    os.environ["EA_GRAPH_GATE_MARKER"] = os.path.join(_gate_dir, "enabled")
+    os.environ.setdefault("EA_GRAPH_GATE_SOCKET", os.path.join(_gate_dir, "gate.sock"))
+
 # claude_cli probes the installed CLI's --help (as ea-bot, through sudo)
 # for its bare-mode opt-out. No test command line should start a real CLI.
 os.environ.setdefault("EA_CLAUDE_PROBE", "off")
