@@ -1768,6 +1768,32 @@ def test_calendar_suppressions_are_logged_separately(tmp_path):
         restore()
 
 
+def test_a_near_miss_is_written_once_however_many_runs_meet_it(tmp_path):
+    """The same near-miss came back on every run: 93,202 lines in the
+    owner's suppressed log, 2,692 of them distinct, one row 4,050 times.
+    Each row, signal, event and reason is now written once; the run's
+    result still names every near-miss it met."""
+    restore = _use_profile(tmp_path)
+    try:
+        db_path = _new_db(tmp_path)
+        _add_cal(db_path, "e-again",
+                 "Meet Leif Rackham re: Fall 2026 undergrad research")
+        cal = [_cal_event(
+            "Pascoe Wexley / Kit - undergrad research (hexapod)",
+            "2026-08-28T16:00:00Z",
+            [("Pascoe Wexley", "tam.ambrose45@example.edu")])]
+        for _ in range(3):
+            result = _run_cal(db_path, cal, tmp_path)
+            assert [s["id"] for s in result["suppressed"]] == ["e-again"], result
+        assert [r["id"] for r in _suppressed(tmp_path)] == ["e-again"]
+        # A new reason for the same row is a new line.
+        other = dict(result["suppressed"][0], suppressed_because="a made-up new reason")
+        assert cs._new_near_misses([other]) == [other]
+        assert cs._new_near_misses([other]) == []
+    finally:
+        restore()
+
+
 # ── Signals 7 and 8: entries with no conversation id ───────────────────
 # Every earlier signal joins on conversation_id or gmail_thread_id. A row
 # carrying neither has no live signal at all once the calendar signal is

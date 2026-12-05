@@ -393,6 +393,11 @@ chmod 700 "$OWNER_PRIVATE_DIR" "$OWNER_LOG_DIR"
 echo "The following cron entries will be added:"
 echo ""
 
+# Each line starts off minute 0 and 30 where its exact minute does not
+# matter: many jobs that start together on the hour draw Microsoft's
+# throttling of mail reads (tests/test_cron_minutes.py). The deferred-send
+# check keeps */5, since a send goes out at the minute the owner chose.
+
 # The lines a mode gets follow its features (preprocessor/ea_config.py):
 # the chat checks, the intraday intake, deferred sends and the calendar
 # reconciler need the chat platform and its buttons; the style sync needs
@@ -411,13 +416,13 @@ esac
 if [[ -n "$REPORT_DAYS" ]]; then
 REPORT_ENTRIES="# Morning briefing: hourly ($REPORT_SCHEDULE); run-agent.sh runs it once, at 4 AM local
 # (quiet_hours.py local-due), on the briefing model (EA_MODEL, else opus).
-0 * * * $REPORT_DAYS        $CODE_DIR/run-agent.sh morning-briefing >> $OWNER_LOG_DIR/morning.log 2>&1
+8 * * * $REPORT_DAYS        $CODE_DIR/run-agent.sh morning-briefing >> $OWNER_LOG_DIR/morning.log 2>&1
 
 # Afternoon catch-up: 3 PM ($REPORT_SCHEDULE), on the same model
-0 15 * * $REPORT_DAYS       $CODE_DIR/run-agent.sh afternoon-catchup >> $OWNER_LOG_DIR/afternoon.log 2>&1
+6 15 * * $REPORT_DAYS       $CODE_DIR/run-agent.sh afternoon-catchup >> $OWNER_LOG_DIR/afternoon.log 2>&1
 
 # Weekly deep audit: Sunday 8 PM (Opus)
-0 20 * * 0         $CODE_DIR/run-agent.sh weekly-audit --model opus >> $OWNER_LOG_DIR/weekly.log 2>&1
+9 20 * * 0         $CODE_DIR/run-agent.sh weekly-audit --model opus >> $OWNER_LOG_DIR/weekly.log 2>&1
 "
 else
 REPORT_ENTRIES="# Reports on demand (reports.schedule none): no briefing runs from cron.
@@ -429,14 +434,14 @@ SLACK_CHECK_ENTRIES=""
 SLACK_MAINTENANCE_ENTRIES=""
 if [[ "$HAS_SLACK" == 1 ]]; then
 SLACK_CHECK_ENTRIES="# Scheduling check: hourly during business hours (posts to chat)
-0 8-20 * * 1-5     $CODE_DIR/run-agent.sh scheduling-check >> $OWNER_LOG_DIR/scheduling-check.log 2>&1
+2 8-20 * * 1-5     $CODE_DIR/run-agent.sh scheduling-check >> $OWNER_LOG_DIR/scheduling-check.log 2>&1
 
 # Priority check: every 30 min during business hours (posts to chat)
-*/30 8-18 * * 1-5  $CODE_DIR/run-agent.sh priority-check >> $OWNER_LOG_DIR/priority-check.log 2>&1
+11,41 8-18 * * 1-5 $CODE_DIR/run-agent.sh priority-check >> $OWNER_LOG_DIR/priority-check.log 2>&1
 
 # Intraday ledger capture of needs-response mail (silent; the items
 # surface on the desk and in the rooms, not as posts)
-*/10 7-19 * * 1-5  $CODE_DIR/run-agent.sh intake-check >> $OWNER_LOG_DIR/intake-check.log 2>&1
+3-59/10 7-19 * * 1-5 $CODE_DIR/run-agent.sh intake-check >> $OWNER_LOG_DIR/intake-check.log 2>&1
 "
 SLACK_MAINTENANCE_ENTRIES="# Deferred sends (the Schedule button). Needs the signing key from docs/SETUP.md
 # 'Cron schedule'; without it the pass refuses and sends nothing.
@@ -492,7 +497,7 @@ if [[ "$HAS_WEBCHAT" == 1 ]]; then
 WEBCHAT_ENTRIES="# The web chat's own data (the store, its uploads, the relay key, the pairing
 # token, the closure labels): a snapshot each night in ~/.ea-private/backups/webchat,
 # seven days kept (docs/SETUP.md, 'Web chat', Backups)
-30 3 * * *         $CODE_DIR/scripts/webchat-backup.sh >> $OWNER_LOG_DIR/webchat-backup.log 2>&1
+33 3 * * *         $CODE_DIR/scripts/webchat-backup.sh >> $OWNER_LOG_DIR/webchat-backup.log 2>&1
 "
 fi
 
@@ -512,21 +517,22 @@ ${REPORT_ENTRIES}
 # EA System -- Background maintenance
 # ======================================================
 # Ledger sync: closes rows on sent mail and archive actions between briefings
-*/15 * * * *       python3 $CODE_DIR/preprocessor/ledger_sync.py check >> $OWNER_LOG_DIR/ledger-sync.log 2>&1
+4-59/15 * * * *    python3 $CODE_DIR/preprocessor/ledger_sync.py check >> $OWNER_LOG_DIR/ledger-sync.log 2>&1
 
 # Closure evidence between briefings (the briefing hours run it already)
 20 7-14,16-21 * * * python3 $CODE_DIR/preprocessor/closure_scrubber.py check --json >> $OWNER_LOG_DIR/closure-scrubber-cron.log 2>&1
 
 # Quiet hours: deliver posts held during the local night once the window ends
-*/15 * * * *       python3 $CODE_DIR/preprocessor/quiet_hours.py flush >> $OWNER_LOG_DIR/quiet-hours.log 2>&1
+1-59/15 * * * *    python3 $CODE_DIR/preprocessor/quiet_hours.py flush >> $OWNER_LOG_DIR/quiet-hours.log 2>&1
 
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions (settings, memory, config, plugins, shell and Python start-up
-# files) goes to the health channel; ea-doctor.py fails after 36 hours without a run
+# files) goes to the health channel; ea-doctor.py fails after 36 hours without a run.
+# The same tick rotates the logs in $OWNER_LOG_DIR (preprocessor/log_rotate.py)
 40 6 * * *         python3 $CODE_DIR/scripts/persistence-digest.py >> $OWNER_LOG_DIR/persistence-digest.log 2>&1
 
 # Standing-rule digest: each new or changed rule in preferences.json
-30 6 * * *         python3 $CODE_DIR/scripts/preferences-digest.py >> $OWNER_LOG_DIR/preferences-digest.log 2>&1
+32 6 * * *         python3 $CODE_DIR/scripts/preferences-digest.py >> $OWNER_LOG_DIR/preferences-digest.log 2>&1
 
 # Outbound review: web requests and model web-tool calls that could carry mail out
 45 6 * * *         python3 $CODE_DIR/scripts/outbound-review.py >> $OWNER_LOG_DIR/outbound-review.log 2>&1

@@ -435,6 +435,13 @@ owner-private `chat.json` alone, so the resident's copy in
   the poster's cursor, window or snapshot moves on as after a post: turning
   debug mode on later brings no backlog. The work behind each report still
   runs and keeps its own record (its log, its state file, its run record).
+  A poster whose report is the only use of its work asks first
+  (`chat_notify.diagnostic_muted`) and builds nothing while debug mode is
+  off, with one log line: the mail digest (its window still moves on),
+  the nightly invite eval and the remote model's weekly report. A fault
+  the owner must see does not wait on debug mode: the nightly eval's
+  verdict also goes to the record of scheduled runs, and three runs in a
+  row with a failed case show on the status light (Status light).
 - **The drawer.** While debug mode is off, `/api/channels` marks the
   health room (the web block's `notify.health`, when it is a room: never
   the EA channel, the DM, Scheduling or the digests) `hidden`, and the app
@@ -469,7 +476,7 @@ when a new poster under the `health` key or a digest is not in it):
 | The invite eval | `invite_eval.py --post` | diagnostic |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | diagnostic |
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
-| Full-mode and remote briefing evals that failed or could not run | `tests/evals/run_full_if_changed.sh` | diagnostic |
+| Full-mode and remote briefing evals that failed or could not run (three full runs in a row with a failed case also show on the status light) | `tests/evals/run_full_if_changed.sh` | diagnostic |
 | Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
 | The outbound web review: its all-clear, and a first run's missing cursor alone | `scripts/outbound-review.py` | diagnostic |
 | The outbound web review with requests to look at (a blocked fetch, an encoded or long address, a volume spike, a new host's volume) | `scripts/outbound-review.py` | alert |
@@ -562,6 +569,7 @@ sign-in), the condition carries that button instead.
 | An update did not install, stopped, waits for a new key, is on hold, or was not looked for in two days | the updater's status (`update_status.doctor_row`), on the release layout | warn, with Show version |
 | Google Drive is not connected | the Drive accounts user-profile.json lists with no sign-in | warn, with Connect |
 | Briefing not checked (the pre-send review failed on three days in a row, with no good check on those days) | `briefing-review-state.json` in the remote-LLM store (docs/llm-lanes.md, "The pre-send review") | warn |
+| A scheduled job keeps failing (a mode run-agent.sh runs, or a job that records itself, failed three times in a row; one clean run clears it) | the record of scheduled runs (`scheduled-runs.json`, `preprocessor/scheduled_runs.py`) | problem; warn when its last error is a service that does not answer |
 | A check could not run | a source that failed (its kind of error only) | warn |
 
 Never on the light: the crontab against `crontab.master` (the symptom
@@ -573,7 +581,7 @@ between runs, and the light never runs it.
 
 **Trust.** The status comes from the owner's bot. An owner file it reads
 (the sentinel's results, the audit's state, the plugin record, the
-updater's status, the plan reading) passes the owner checks. What comes
+updater's status, the plan reading, the record of scheduled runs) passes the owner checks. What comes
 from the resident's space (the breakers, user-profile.json) adds a
 condition in the fixed words above, with only checked fields (a known
 service, a count, a time, a fixed kind of error) in its detail, never its

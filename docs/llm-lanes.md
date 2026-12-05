@@ -77,7 +77,7 @@ switched.
 | `briefing_audit` | `claude` `remote` | `claude` | The still-open audit, the pre-send review's fallback: Claude decides whether each item the post shows is still open, from evidence with kept mail removed. The remote model answers when the Claude run fails. `remote` puts the verdict back on the remote model. |
 | `briefing_rooms` | `true` `false` | unset: off on the web chat, on Slack | `true`: each briefing item that belongs to a project with a room (`#ea-<project>`) is also posted there, one message per room in a new topic, each thread once, with the project's other open rows; the EA post names those rooms in one line. Unset, the web chat posts no slice (Home lists every item, and a room keeps its conversations) and Slack posts them. `false`: no slice on any chat frontend. |
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
-| `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
+| `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row that changed since it was last judged (or a week ago) is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
@@ -2079,7 +2079,19 @@ The pass, at 01:30 (owner cron):
    in the one active project its words name clearly
    (`project_store.match`, a score of 3 with the runner-up 2 behind) and
    linked there. The rest form a loose bucket in chunks of 14.
-3. **One tool-less Claude call per group** (the `reconcile` model in
+3. **Code skips a group where nothing changed.** A group is judged
+   only when one of its rows shows something new since that row was
+   last judged (`row_changed`): a ledger event this lane did not write
+   (the owner's word, a card, a sync), new mail or sent mail on its
+   thread (a new candidate thread for a row with none), a due date that
+   passed or a reopened row's two quiet days that ended (the dates
+   `lapsed` and `no_ask` turn on). A row judged seven days ago is read
+   again all the same. The last reconcile of each row and each project
+   is `<private>/remote-llm/reconcile-state.json`; a skipped group is
+   counted in the run record's `unchanged`. Between 2026-10-24 and
+   2026-12-05 the pass read about 92 rows a night, 1,034 hosted calls
+   for 53 proposals and 7 closes.
+4. **One tool-less Claude call per group** (the `reconcile` model in
    `ea-config.json`, default Opus) sees each row's title, type, dates,
    last action and notes, and its thread as a list of dated gists and
    asks, or its candidate threads by ref. A kept thread shows counts and
@@ -2088,7 +2100,7 @@ The pass, at 01:30 (owner cron):
    on what the mail shows that the last action does not. A ref it
    invents, a duplicate of itself, a thread not among the row's own
    candidates, a done without a why: dropped.
-4. **Code writes what the policy allows.** `done` and `duplicate` are
+5. **Code writes what the policy allows.** `done` and `duplicate` are
    close PROPOSALS (`closure.propose`, signals `llm:reconcile` and
    `llm:reconcile-duplicate`): the row stays open, the morning
    briefing's "Looks done?" line and the DM card carry it, one click
