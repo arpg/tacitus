@@ -374,6 +374,10 @@ def main() -> int:
     # and never asks a gate.
     os.environ["EA_GRAPH_GATE"] = "server"
     import graph_client
+    # The cache is the gate's alone, in a home no other user opens: never a
+    # group bit, whatever the install's mail mediation says of the owner's
+    # token files.
+    graph_client._owner_trust.token_file_mode = lambda: (0o600, None)
 
     allowed = {0}
     for part in os.environ.get("EA_GATE_ALLOW_UIDS", "").replace(",", " ").split():
