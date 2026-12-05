@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Nightly ledger reconcile: every open row against the mail's records,
-one project at a time, with no message text leaving the machine.
+"""Nightly ledger reconcile: every open row that changed against the
+mail's records, one project at a time, with no message text leaving the
+machine.
 
 A room session that holds a whole project's rows and threads at once
 rewrites the rows well: it reads the threads, cross-links the rows,
@@ -20,7 +21,12 @@ composes each thread into a brief, and Claude judges the briefs.
        mail when the row's words show a trace of it, or, with no call,
        the one project the words name. The rest form a loose bucket,
        chunked.
-    3. One tool-less Claude call per group judges the briefs: open, done,
+    3. A group none of whose rows changed since it was last judged is
+       skipped (row_changed: no ledger event but this lane's own, no new
+       mail or sent mail on its thread, no date passed); a row judged
+       FULL_EVERY ago is read again all the same. The last reconcile of
+       each row and project is the state file STATE.
+    4. One tool-less Claude call per group judges the briefs: open, done,
        duplicate, lapsed (a chance that ended, such as a vote or an
        RSVP) or no_ask (a new message reopened the row and asks him
        nothing new; put to him only after two quiet days, no_ask_holds),
@@ -28,7 +34,7 @@ composes each thread into a brief, and Claude judges the briefs.
        keep_from_frontier sender) reaches it as counts and dates only,
        and a row kept below Summary (keep_gate) as its title and dates,
        with no note or last action.
-    4. Code writes: a `done`, `duplicate`, `lapsed` or `no_ask` verdict is a close PROPOSAL
+    5. Code writes: a `done`, `duplicate`, `lapsed` or `no_ask` verdict is a close PROPOSAL
        (closure.propose_or_promote; the morning briefing's "Looks done?"
        line and the DM card carry it, one click closes; a signal the hill
        climb promoted closes at once, with the bot's note and its Not done
@@ -50,7 +56,8 @@ process, `run` exits 3.
     ledger_reconcile.py status
 
 Store: <private_dir>/remote-llm/reconcile.jsonl, one record per run,
-counts and timings only. Log: a `[reconcile]` line per written row in
+counts and timings only; reconcile-state.json beside it, the last
+reconcile of each row and project. Log: a `[reconcile]` line per written row in
 the owner-private `logs/ledger-reconcile.log`.
 """
 from __future__ import annotations
@@ -614,6 +621,13 @@ def _append_last_action(entry_id: str, line: str) -> None:
                   skip=NOTE_SKIPS)
 
 
+def _set_reconcile(entry_id: str, **fields) -> bool:
+    """The row's reconcile metadata, written as this lane's own act, so
+    the next night's change test (row_changed) does not count it."""
+    return _ledger.patch(entry_id, meta=fields, actor="lane:reconcile", verb="reconcile-meta",
+                         touch=False)["found"]
+
+
 def _set_conversation(entry_id: str, conv: str) -> None:
     """The thread for a row that has none; a row with one keeps it."""
     _ledger.patch(entry_id, {"conversation_id": lambda cur: cur if cur else conv},
@@ -625,7 +639,7 @@ def apply(group: dict, items: list[dict], threads: dict[str, dict], verdicts: li
           append_action=None, set_conv=None) -> dict:
     """Write what the verdicts allow. Returns counts and the rows touched."""
     propose = propose or _propose
-    set_meta = set_meta or _ledger.set_metadata
+    set_meta = set_meta or _set_reconcile
     append_action = append_action or _append_last_action
     set_conv = set_conv or _set_conversation
     by_ref = {it["ref"]: it for it in items}
@@ -751,6 +765,141 @@ def _propose(entry_id: str, **kw) -> dict:
         conn.close()
 
 
+# ── what changed since the last reconcile ─────────────────────────────
+# A group is judged only when one of its rows shows something new since
+# that row was last judged; the state file holds the last reconcile of
+# each row and of each project (the loose bucket under LOOSE_LABEL).
+
+STATE = "reconcile-state.json"
+# A group with no change is judged again after this long all the same,
+# for what the change test cannot see.
+FULL_EVERY = timedelta(days=7)
+# State older than this belongs to rows long closed and is dropped.
+STATE_KEEP = timedelta(days=30)
+# The actors of this lane's own writes (its notes, its metadata, its
+# proposals), which are no change to judge.
+OWN_ACTORS = ("lane:reconcile", ACTOR)
+
+
+def _ts(value) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def load_state() -> dict:
+    """{"projects": {project: last reconcile}, "rows": {row id: last
+    reconcile}}; empty when the file is missing or unreadable, so every
+    group is judged."""
+    import owner_trust
+    try:
+        data = json.loads(owner_trust.read_owner_file(remote_llm.store_dir() / STATE))
+    except FileNotFoundError:
+        data = {}
+    except Exception as e:
+        print(f"ledger_reconcile: state unreadable, every group is judged: {str(e)[:120]}",
+              file=sys.stderr)
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    for k in ("projects", "rows"):
+        if not isinstance(data.get(k), dict):
+            data[k] = {}
+    return data
+
+
+def save_state(st: dict, now: datetime) -> None:
+    import owner_trust
+    cutoff = now - STATE_KEEP
+    out = {k: {i: t for i, t in (st.get(k) or {}).items() if (_ts(t) or now) >= cutoff}
+           for k in ("projects", "rows")}
+    owner_trust.write_owner_file(remote_llm.store_dir() / STATE,
+                                 (json.dumps(out, sort_keys=True) + "\n").encode(), mode=0o600)
+
+
+def ledger_events_since(ids: list[str]) -> dict[str, str] | None:
+    """{row id: the time of its latest event this lane did not write};
+    None when the ledger cannot be read, and then every row counts as
+    changed."""
+    if not ids:
+        return {}
+    out: dict[str, str] = {}
+    try:
+        conn = _ledger.guarded_connect(_ledger.DB_PATH)
+    except Exception:
+        return None
+    try:
+        own = ",".join("?" * len(OWN_ACTORS))
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            q = ",".join("?" * len(part))
+            for rid, ts in conn.execute(
+                    f"SELECT entry_id, MAX(ts) FROM ledger_events WHERE entry_id IN ({q}) "
+                    f"AND COALESCE(actor, '') NOT IN ({own}) GROUP BY entry_id", (*part, *OWN_ACTORS)):
+                out[rid] = ts
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    return out
+
+
+def _thread_latest(conv: str, index: dict, own_sent: dict) -> datetime | None:
+    """The newest message on a thread, the user's own sends included, and
+    the newest record of it (a message read late changes the brief too)."""
+    stamps = [own_sent.get(conv)]
+    for r in index["by_conv"].get(conv) or []:
+        stamps += [r.get("received"), r.get("ts")]
+    got = [t for t in (_ts(s) for s in stamps if s) if t]
+    return max(got) if got else None
+
+
+def row_changed(row: dict, since: datetime | None, *, now: datetime, events: dict | None,
+                index: dict, own_sent: dict, table: list[dict], df: dict[str, int],
+                people: set[str]) -> str:
+    """Why the judge must read this row again, or "" when nothing it would
+    see has changed since `since`, its last reconcile: no ledger event but
+    this lane's own, no new mail or sent mail on its thread (no new
+    candidate thread for a row with none), no due date passed and no quiet
+    spell of a reopened row ended (the dates `lapsed` and `no_ask` turn on).
+    A row never judged, or judged FULL_EVERY ago, is read again."""
+    if since is None:
+        return "first"
+    if now - since >= FULL_EVERY:
+        return "week"
+    if events is None or (_ts(events.get(row["id"])) or since) > since:
+        return "ledger"
+    conv = (row.get("conversation_id") or "").strip() or _prev_thread(row)
+    latest = _thread_latest(conv, index, own_sent) if conv else None
+    if conv:
+        if latest and latest > since:
+            return "mail"
+    elif any((_ts(c["latest"]) or since) > since
+             for c in candidate_threads(row, table, df, people=people)):
+        return "mail"
+    due = str(row.get("deadline") or "")[:10]
+    if due:
+        zone = _user_zone()
+        if since.astimezone(zone).date().isoformat() < due <= now.astimezone(zone).date().isoformat():
+            return "date"
+    reopened = _ts(closure.renewed_at(row))
+    if reopened:
+        quiet = max(reopened, latest or reopened) + timedelta(hours=NO_ASK_QUIET_H)
+        if since < quiet <= now:
+            return "quiet"
+    return ""
+
+
+def _own_sent() -> dict:
+    try:
+        import mail_privacy
+        return mail_privacy.load_state().get("own_sent") or {}
+    except Exception:
+        return {}
+
+
 # ── the run ───────────────────────────────────────────────────────────
 
 PING_TRIES = 3
@@ -776,8 +925,13 @@ def reader_up(cfg: dict | None = None, chat=None, sleep=None) -> bool:
 
 def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
         rows: list[dict] | None = None, judge=None, sync=None, ping=None,
-        store_conn=None, index=None, user: set[str] | None = None, brief_of=None) -> dict:
-    """The night's pass. Returns the run record (counts, never text)."""
+        store_conn=None, index=None, user: set[str] | None = None, brief_of=None,
+        events=None, own_sent: dict | None = None) -> dict:
+    """The night's pass. Returns the run record (counts, never text). A
+    group none of whose rows changed since its last reconcile (row_changed)
+    makes no model call and is counted as unchanged; `events` and
+    `own_sent` stand in for the ledger's events and the mail tick's record
+    of the user's sends."""
     import mail_privacy
     now = now or _now()
     t0 = time.monotonic()
@@ -797,9 +951,18 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
     df = doc_freq(rows)
     table = thread_table(index, now=now, user=user)
     judge = judge or _hosted_judge
+    st = load_state()
+    found = events if events is not None else ledger_events_since([r["id"] for r in rows])
+    own_sent = own_sent if own_sent is not None else _own_sent()
     rec.update(rows=len(rows), groups=len(grp), linked=linked, proposed=[], closed=[], noted=[],
-               threaded=[], filed=0, skipped=[], failed=[], cost_usd=0.0)
+               threaded=[], filed=0, skipped=[], failed=[], unchanged=[], cost_usd=0.0)
     for g in grp:
+        changed = [r["id"] for r in g["rows"]
+                   if row_changed(r, _ts(st["rows"].get(r["id"])), now=now, events=found, index=index,
+                                  own_sent=own_sent, table=table, df=df, people=g["people"])]
+        if not changed:
+            rec["unchanged"].append(g["label"])
+            continue        # nothing new since the judge last read these rows
         items, threads = items_for(g, index=index, df=df, user=user, now=now, brief_of=brief_of,
                                    table=table)
         if not any(it.get("thread") or it.get("candidate_threads") for it in items):
@@ -819,6 +982,14 @@ def run(*, dry_run: bool = False, only: str = "", now: datetime | None = None,
         for k in ("proposed", "closed", "noted", "threaded", "skipped"):
             rec[k].extend(out.get(k) or [])
         rec["filed"] += out["filed"]
+        if not dry_run:
+            for r in g["rows"]:
+                st["rows"][r["id"]] = _iso(now)
+            st["projects"][g["project"] or LOOSE_LABEL] = _iso(now)
+            try:
+                save_state(st, now)
+            except Exception as e:
+                print(f"ledger_reconcile: state not saved: {str(e)[:160]}", file=sys.stderr)
     rec["seconds"] = round(time.monotonic() - t0, 1)
     remote_llm.append(RUNS, rec)
     return rec
@@ -837,6 +1008,8 @@ def summary_line(rec: dict) -> str:
         parts.append(f"{len(rec['threaded'])} rows given their thread")
     if rec.get("linked"):
         parts.append(f"{len(rec['linked'])} rows placed in projects")
+    if rec.get("unchanged"):
+        parts.append(f"{len(rec['unchanged'])} groups unchanged, not read")
     if rec.get("failed"):
         parts.append(f"{len(rec['failed'])} groups failed")
     cost = rec.get("cost_usd")
