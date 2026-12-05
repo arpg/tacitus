@@ -66,7 +66,7 @@ CALLS = {
 }
 # Options no tool passes: a confirmation token, the owner's own words, an
 # override of a draft guard, a tie to a meeting the owner named.
-REFUSED_OPTIONS = ("--confirm-token", "--owner-allows", "--owner-named", "--force", "--no-hold")
+REFUSED_OPTIONS = ("--owner-allows", "--owner-named", "--force", "--no-hold", "--confirm-token")
 CHILD_TIMEOUT_S = 180
 OPEN_STATUSES = "open,follow_up"
 LIST_ROWS = 200
@@ -176,6 +176,16 @@ def _row(tool: str, item_id: str) -> dict:
     return got
 
 
+def _waiting_types() -> frozenset:
+    """The types whose rows someone else owes the owner (the ledger's
+    `waiting` trait)."""
+    try:
+        import ledger
+    except ModuleNotFoundError:  # imported as preprocessor.mcp_tools
+        from preprocessor import ledger
+    return ledger.types_with("waiting")
+
+
 def _deadline_key(r: dict) -> tuple:
     d = str(r.get("deadline") or "")[:10]
     return (d == "", d, str(r.get("date_identified") or ""))
@@ -195,7 +205,8 @@ def list_open_items(args: dict, client: str) -> dict:
                 and str(r.get("deadline"))[:10] <= cut]
     if args.get("waiting_on"):
         q = str(args["waiting_on"]).lower()
-        rows = [r for r in rows if r.get("type") == "waiting"
+        owed = _waiting_types()
+        rows = [r for r in rows if r.get("type") in owed
                 and (q in str(r.get("from_email") or "").lower()
                      or q in str(r.get("from_name") or "").lower())]
     rows.sort(key=_deadline_key)

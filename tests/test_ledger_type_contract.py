@@ -30,6 +30,10 @@ EXEMPT = {
         (1, "kept_row_type's own result, one of the core types it writes"),
     ("preprocessor/item_work.py", 'ev.get("type") == "item"'):
         (2, "a Codex transcript event of the kind `item`, not a ledger row's type"),
+    ("preprocessor/mcp_server.py",
+     'ITEM_TYPES = ("response_needed", "follow_up", "task", "deadline", "waiting", "scheduling")'):
+        (1, "the MCP add_item schema's enum, the types an outside tool may lodge; the "
+            "owner-side server imports no ledger, and ledger.py add checks the type again"),
 }
 
 
