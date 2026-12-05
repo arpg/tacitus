@@ -1071,19 +1071,41 @@ def frontend_refusal(frontend: str) -> str | None:
             f"self-hosted web chat) or slack")
 
 
-# The modes with no chat (ea_config.PROFILE_FEATURES, and the old names that
-# read as reviewer): the seed writes no chat.json for them. A config that
-# names one of them only keeps the file from being written, and the bot
-# runs no frontend without it.
-NO_CHAT_PROFILES = ("reviewer", "email", "review-only")
-
-
 def _profile(tree: Path) -> str:
-    """The mode ea-bot's ea-config.json names ("" when it names none)."""
+    """The mode ea-bot's ea-config.json names, an old name read as its mode
+    (ea_config.resolve_profile); "" when it names none."""
     try:
-        return str(_read_tree_json(tree / "config" / "ea-config.json").get("profile") or "")
+        doc = _read_tree_json(tree / "config" / "ea-config.json")
     except (OSError, ValueError):
         return ""
+    if not doc.get("profile"):
+        return ""
+    ea_config = _ea_config()
+    return ea_config.resolve_profile(doc)[0] if ea_config else str(doc["profile"])
+
+
+def _ea_config():
+    """preprocessor/ea_config.py (the modes), or None where it is absent."""
+    try:
+        import ea_config
+    except ModuleNotFoundError:  # imported as preprocessor.owner_trust
+        try:
+            from preprocessor import ea_config
+        except ImportError:
+            return None
+    return ea_config
+
+
+def _no_chat(profile: str) -> bool:
+    """True for a mode with no chat (ea_config.PROFILE_FEATURES): the seed
+    writes no chat.json for it. A config that names such a mode only keeps
+    the file from being written, and the bot runs no frontend without it."""
+    if not profile:
+        return False
+    ea_config = _ea_config()
+    if ea_config is None:
+        return profile == "reviewer"
+    return not ea_config.PROFILE_FEATURES.get(profile, {}).get("slack", True)
 
 
 def _chat_plan(tree: Path, given: dict) -> tuple[dict, list[tuple[str, str, str]], str | None]:
@@ -1144,7 +1166,7 @@ def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
     else:
         given = dict(given or {})
         profile = _profile(tree)
-        if profile in NO_CHAT_PROFILES and not any(v is not None for v in given.values()):
+        if _no_chat(profile) and not any(v is not None for v in given.values()):
             print(f"  chat: the {profile} mode has no chat; {target} not written")
             return 0
         block, must, why = _chat_plan(tree, given)
@@ -1299,7 +1321,7 @@ def seed_plan(priv: Path, tree: Path) -> dict:
             serve = serve_values(block)
         except (OSError, ValueError, OwnerTrustError) as e:
             refusals.append(f"chat: {chat}: {e}")
-    elif profile not in NO_CHAT_PROFILES:
+    elif not _no_chat(profile):
         block, chat_must, why = _chat_plan(tree, {})
         if why:
             refusals.append(f"chat: {why}")

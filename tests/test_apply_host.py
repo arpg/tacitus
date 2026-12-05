@@ -145,13 +145,14 @@ def _host(tmp_path, chat=None):
     (code / "deploy").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
     (code / "preprocessor").mkdir()
-    (code / "preprocessor" / "owner_trust.py").write_bytes(
-        (ROOT / "preprocessor" / "owner_trust.py").read_bytes())
+    for name in ("owner_trust.py", "ea_config.py"):
+        (code / "preprocessor" / name).write_bytes((ROOT / "preprocessor" / name).read_bytes())
     block = chat if chat is not None else {
         "frontend": "web", "web": {"port": 8470, "base_path": "/chat", "public_url": WEB_URL,
                                    "tailscale_login": WEB_LOGIN}}
     (owner / ".ea" / "config" / "ea-config.json").write_text(json.dumps(
-        {"profile": "assistant" if chat is None else "reviewer", "chat": block}))
+        {"profile": "assistant" if chat is None else "reviewer", "profile_version": 2,
+         "chat": block}))
     (owner / ".ea" / "config" / "user-profile.json").write_text(json.dumps({"name": "Robin Vale"}))
     # The root scripts: each logs and leaves the mark its check looks for.
     _sh(code / "scripts" / "install" / "setup-ea-user.sh",
