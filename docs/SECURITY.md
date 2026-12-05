@@ -1021,6 +1021,54 @@ stops and says so; the refresh token the owner held before the move stays
 valid at Microsoft until the owner signs out everywhere and signs in again
 as the gate (`--sign-in`).
 
+## The MCP server (optional, off by default)
+
+`scripts/tacitus-mcp.py` (docs/mcp.md) lets the owner's other tools on
+this machine read the ledger, the projects and free times, lodge a ledger
+row, and stage a reply draft or an event. It is a new way in, so it
+follows the rules every lane follows and adds no new holder of anything.
+
+- **Who runs it.** The owner's tool starts it over stdio, so it runs as
+  the owner. It listens on no socket or port. It does three things
+  itself: it reads its on switch from `<private_dir>/mcp.json` through the
+  owner checks (`owner_trust.read_owner_file`), it appends to its call log
+  in the owner log directory, and it speaks MCP. It imports no mail or
+  calendar client, reads no token file, opens no resident store and never
+  opens the store the bot mints confirmation tokens into.
+- **Who does the work.** Each call runs as one resident child (`sudo -n -u
+  ea-bot`, as the scheduling agent's tools run): `preprocessor/mcp_tools.py`
+  from the resident's tree. Mail and calendar verbs go through the
+  resident's shim and the mediator, which stays the only holder of a mail
+  token. The child refuses to run in an owner process.
+- **Nothing gated is reachable.** `mcp_tools.CALLS` lists each tool's
+  (script, verb) pairs, all SAFE in the mediation table or the resident's
+  own ledger and project store. `run_tool` refuses any other pair, every
+  GATED verb and the options that carry a token or the owner's words
+  (`--confirm-token`, `--owner-allows`, `--force`). A reply is a draft and
+  gets the Send card; an event is a staged `pending-event.<token>.json`
+  and gets the Create card. An event with no guest is refused, since the
+  bot creates one of those with no card. `tests/test_mcp_server.py` walks
+  the verb table.
+- **What a caller reads.** The child's run id is a scheduled lane's
+  (`cron-mcp-<client>-...`): kept rows and mail read at their keep level
+  as for a lane on its own (`item_context.reader_levels`), and the
+  mediator refuses such a run's read of a thread kept on the machine. The
+  owner side drops every field that holds a raw body (`RAW_KEYS`), cuts
+  each result to a bounded size, and wraps it as untrusted content from
+  the owner's mailbox, with no angle bracket left inside that could close
+  the wrapper.
+- **Off until the owner turns it on.** No `mcp.json`, one that says
+  anything but `"enabled": true`, or one that fails the owner checks, and
+  the server refuses to start; each call checks again. Only an owner
+  process writes it (`tacitus-mcp.py enable`). Each call appends one line
+  to `mcp.jsonl` (time, client, tool, item id, outcome), never an argument
+  or a result; a result whose line cannot be written is withheld.
+
+Not claimed: the calling tool runs as the owner with whatever it may do
+by itself, and this server does not limit that. The wrapper labels the
+results as data; it cannot stop a calling model from following text in
+them. A row an MCP client lodges is resident data, as any lane's row is.
+
 ## Resident Pane: Bypass Permissions Rationale (2026-06-10)
 
 The resident orchestrator (tmux `ea-resident`, an interactive Claude
