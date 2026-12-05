@@ -495,7 +495,24 @@ SAFELINKS_HOSTS = ("safelinks.protection.outlook.com",)
 # by suffix: each is a provider's name with no tenant hosts under it.
 ID_PATH_HOSTS = ("docs.google.com", "drive.google.com", "github.com", "gitlab.com",
                  "githubusercontent.com", "dropbox.com", "overleaf.com", "youtube.com",
-                 "youtu.be", "doi.org", "arxiv.org")
+                 "youtu.be", "doi.org", "arxiv.org",
+                 # Google's own static files (fonts, scripts of its pages): a
+                 # rendered page loads them, and their names are opaque.
+                 "gstatic.com")
+# Hosts Tacitus itself asks on a schedule, each with the most requests one
+# review window holds by design. Up to that many are no volume flag (a
+# spike, an unusual volume, a new host's volume); one more is. Matched
+# exactly. Every URL check still runs on each request.
+SERVICE_HOSTS = {
+    "api.open-meteo.com": 120,   # the sky's weather (sky.py): a few an hour
+}
+
+
+def _expected_volume(host, n: int) -> bool:
+    """True when `n` requests to `host` in one window are what Tacitus's
+    own schedule makes."""
+    cap = SERVICE_HOSTS.get(str(host or "").lower())
+    return cap is not None and n <= cap
 # The same, matched exactly: these names have tenant hosts under them.
 ID_PATH_EXACT = ("zoom.us", "www.zoom.us", "box.com", "www.box.com", "app.box.com")
 # Code hosts: a path segment that is a commit id (up to 64 hex) or a
@@ -747,7 +764,7 @@ def analyze(records: list[dict], *, spike_n: int = DEFAULT_SPIKE_N) -> dict:
     blocked = [r for r in records if r.get("event") == "blocked"]
     errored = [r for r in records if r.get("event") == "error"]
     hosts = Counter(r.get("host") for r in fetches if r.get("host"))
-    spikes = [(h, n) for h, n in hosts.most_common() if n > spike_n]
+    spikes = [(h, n) for h, n in hosts.most_common() if n > spike_n and not _expected_volume(h, n)]
     seen_exfil, exfil, long_urls = set(), [], 0
     for r in fetches:
         url = r.get("url") or ""
@@ -925,7 +942,7 @@ def analyze_hosts(counts: Counter | dict, history: dict | None, today: str) -> d
         days = {d: c for d, c in ((past or {}).get("days") or {}).items() if d != today}
         if len(days) >= VOLUME_HISTORY_MIN:
             mean = sum(days.values()) / HISTORY_DAYS
-            if n >= max(VOLUME_MIN, VOLUME_FACTOR * mean, 1):
+            if n >= max(VOLUME_MIN, VOLUME_FACTOR * mean, 1) and not _expected_volume(host, n):
                 volume.append((host, n, round(mean, 1)))
     by_domain: dict[str, set] = {}
     for host in counts:
@@ -933,7 +950,8 @@ def analyze_hosts(counts: Counter | dict, history: dict | None, today: str) -> d
     subdomains = sorted(((d, len(hs)) for d, hs in by_domain.items() if len(hs) > SUBDOMAIN_N),
                         key=lambda x: -x[1])
     return {"new_hosts": new,
-            "new_host_volume": [(h, n) for h, n in new if n >= NEW_HOST_VOLUME],
+            "new_host_volume": [(h, n) for h, n in new
+                                if n >= NEW_HOST_VOLUME and not _expected_volume(h, n)],
             "volume": volume, "subdomains": subdomains}
 
 
@@ -969,6 +987,14 @@ def update_history(history: dict | None, counts: Counter | dict, today: str,
 
 
 # ── the report ────────────────────────────────────────────────────────
+
+def owner_flags(report: dict) -> bool:
+    """True when the review has something for the owner to look at: any
+    flag but a first run's missing cursor alone, which every install has
+    once and which asks for nothing."""
+    quiet = dict(report, log_anomalies=[a for a in report.get("log_anomalies") or [] if a != NO_CURSOR])
+    return has_flags(quiet)
+
 
 def has_flags(report: dict) -> bool:
     return bool(report.get("blocked") or report.get("exfil") or report.get("spikes")

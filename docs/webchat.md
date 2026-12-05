@@ -471,7 +471,8 @@ when a new poster under the `health` key or a digest is not in it):
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
 | Full-mode and remote briefing evals that failed or could not run | `tests/evals/run_full_if_changed.sh` | diagnostic |
 | Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
-| The outbound web review: its all-clear and its flags | `scripts/outbound-review.py` | diagnostic |
+| The outbound web review: its all-clear, and a first run's missing cursor alone | `scripts/outbound-review.py` | diagnostic |
+| The outbound web review with requests to look at (a blocked fetch, an encoded or long address, a volume spike, a new host's volume) | `scripts/outbound-review.py` | alert |
 | The outbound web review when a protection did not hold (a web tool in a cron lane, an ea-bot log rewritten, a cursor refused) | `scripts/outbound-review.py` | alert |
 | The sentinel: a service down, a briefing that did not post, a Graph breaker open 30 minutes, a sign-in that cannot renew, the mail mediator down, and its recovery | `sentinel.py check` | alert |
 | The boundary audit, on a change | `scripts/boundary-audit.py` | alert |
@@ -633,6 +634,7 @@ before):
 | A plugin whose files changed | `plugin_registry.alert_integrity_failures` | light |
 | The sealed-mail tripwire | `ghost_week.tripwire` | light with Got it; a push once |
 | An outbound review where a protection did not hold | `scripts/outbound-review.py` | light with Got it; a push once |
+| An outbound review with requests to look at | `scripts/outbound-review.py` | light with Got it ("Web requests to check"); no push |
 | The persistence watch | `scripts/persistence-digest.py` | light with Got it |
 | A standing rule added or retired | `scripts/preferences-digest.py` | still a post in Ask Tacitus (the owner answers it there) |
 
