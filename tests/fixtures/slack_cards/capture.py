@@ -124,6 +124,14 @@ def _quiet(*a, **k):
     return None
 
 
+def _brand_module():
+    """preprocessor/brand.py: the cards name the assistant from it."""
+    if str(ROOT / "preprocessor") not in sys.path:
+        sys.path.insert(0, str(ROOT / "preprocessor"))
+    import brand
+    return brand
+
+
 def build_ns(*, draft=None, sched_warning="", dm=DM, stash_ref=PAYLOAD_REF,
              confirms=None, bulk=None, active=None, permalink_error=False):
     rec = Recorder()
@@ -142,6 +150,7 @@ def build_ns(*, draft=None, sched_warning="", dm=DM, stash_ref=PAYLOAD_REF,
         "_note_draft_confirmation": lambda *a, **k: None,
         "_retire_confirmation_message": lambda channel, message_ts: None,
         "_zoom_link": lambda: ZOOM,
+        "_brand": _brand_module(),
     }
     # _ONLINE_PLACEHOLDERS comes from the source so a new placeholder shows up.
     exec(compile(block_src("_ONLINE_PLACEHOLDERS = ", "\n\n\n"), "bot[const]", "exec"), ns)

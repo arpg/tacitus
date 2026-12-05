@@ -58,8 +58,10 @@ from pathlib import Path
 import requests
 
 try:
+    import brand as _brand
     import rate_limits
 except ModuleNotFoundError:  # imported as preprocessor.claude_usage
+    from preprocessor import brand as _brand
     from preprocessor import rate_limits
 
 RESIDENT_USER = os.environ.get("EA_USAGE_USER", "ea-bot")
@@ -531,9 +533,9 @@ def format_usage_report(usage: dict) -> str:
     plan = usage.get("plan") or ""
     if who or plan:
         label = who + (f" ({plan})" if plan else "")
-        lines.append(f"*Account:* {label} · the login the EA runs on")
+        lines.append(f"*Account:* {label} · the login {_brand.assistant()} runs on")
     elif "age_s" in usage:
-        lines.append("*Account:* the Claude login the EA runs on")
+        lines.append(f"*Account:* the Claude login {_brand.assistant()} runs on")
 
     ended = usage.get("ended") or []
     for name, (pct_key, reset_key) in _MAIN_WINDOWS.items():
@@ -558,7 +560,7 @@ def format_usage_report(usage: dict) -> str:
     elif usage.get("source") == "endpoint":
         lines.append(f"_Checked {format_age(age)}_")
     else:
-        lines.append(f"_From the EA's last Claude run, {format_age(age)}_")
+        lines.append(f"_From {_brand.assistant()}'s last Claude run, {format_age(age)}_")
     return "\n".join(lines)
 
 

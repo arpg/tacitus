@@ -1058,7 +1058,7 @@ def check_drive(ea_dir: Path, auth: Path) -> None:
     missing = [a for a in listed if not _drive_token(auth, a).exists()]
     if missing:
         warn("auth: google drive", f"not signed in: {', '.join(missing)}",
-             "docs/SETUP.md 'Google Drive': say 'connect Google Drive <account>' in the EA chat "
+             "docs/SETUP.md 'Google Drive': say 'connect Google Drive <account>' in the chat "
              "for each, or run python3 preprocessor/drive_client.py setup --email <account> in a "
              "terminal")
     else:
@@ -2178,7 +2178,7 @@ def main() -> int:
     ok("profile", profile)
     check_profile_name(ea_dir, a.profile, a.ci)
     if not DRAFTING:
-        ok("drafting", 'off ("drafting": false): the EA writes no drafts')
+        ok("drafting", 'off ("drafting": false): no reply drafts are written')
     if not NEEDS_SLACK:
         check_reports(ea_dir)
     if NEEDS_SLACK:
