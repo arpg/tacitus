@@ -29,9 +29,9 @@ The bot puts the record on the turn's dispatch-log row (dispatch_log.py,
 
 CLI:
     prompt_size.py report [--days N] [--top K] [--json]
-        per lane (main, scheduling, reply; fresh or resumed): the turns,
-        the median and 90th percentile total bytes, and the parts that
-        weigh most
+        per lane (main, scheduling, reply; fresh or resumed; the harness
+        that answered): the turns, the median and 90th percentile total
+        bytes, and the parts that weigh most
 """
 from __future__ import annotations
 
@@ -148,10 +148,10 @@ def _percentile(values: list[int], q: float) -> int:
 
 def group_of(rec: dict) -> str:
     """A record's report group: its lane, fresh or resumed, and the
-    harness when it is not Claude's."""
+    harness that answered when the record names one."""
     g = f"{rec.get('lane') or '?'}/{'fresh' if rec.get('fresh') else 'resumed'}"
     harness = rec.get("harness") or ""
-    return g if harness in ("", "claude") else f"{g} ({harness})"
+    return f"{g} ({harness})" if harness else g
 
 
 def report(records, top: int = 6) -> list[dict]:
