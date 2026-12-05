@@ -3,7 +3,11 @@ boundary audit names for a failing check, in a fixed order, and audits again."""
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import host_tools  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "apply-host.sh"
@@ -48,8 +52,10 @@ def test_every_root_script_the_audit_names_is_in_the_order_or_known_manual():
     assert named <= set(_order()), named - set(_order())
 
 
-def test_it_refuses_without_root_and_from_the_residents_tree():
-    r = subprocess.run(["bash", str(SCRIPT), "--plan"], capture_output=True, text=True)
+def test_it_refuses_without_root_and_from_the_residents_tree(tmp_path):
+    import os
+    env = dict(os.environ, PATH=host_tools.no_resident_path(tmp_path))
+    r = subprocess.run(["bash", str(SCRIPT), "--plan"], capture_output=True, text=True, env=env)
     assert r.returncode != 0 and "run as root" in r.stdout
     src = SCRIPT.read_text()
     assert "/home/ea-bot/*) red" in src
@@ -108,3 +114,200 @@ def test_on_linux_every_script_is_still_a_step(tmp_path):
     for s in ("harden-permissions", "enable-resident-netpolicy", "ssh-deny-resident", "enable-mail-mediation"):
         assert s in steps, s
     assert "Not available" not in r.stdout
+
+
+# ── the install's own root steps (Linux) ─────────────────────────────────
+# A fake host: apply-host.sh copied into a tree of its own whose root scripts
+# are stubs that log and leave the marks the real ones leave, and fakes on
+# PATH for id, getent, runuser (runs the command as this user), sudo,
+# tailscale, crontab and uname. The real preprocessor/owner_trust.py plans
+# and confirms. Nothing runs as root and nothing outside tmp_path changes.
+
+WEB_URL = "https://host.tail0000.ts.net:8444/chat"
+WEB_LOGIN = "owner@example.test"
+UNITS = ["service-account", "overlay", "bot-login", "web-serve", "harden", "cron"]
+
+
+def _sh(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/bash\n" + body)
+    path.chmod(0o755)
+
+
+def _host(tmp_path, chat=None):
+    import os
+    code, owner, bot, live, state, fake = (tmp_path / n for n in
+                                           ("code", "owner", "bot", "live", "state", "bin"))
+    for d in (owner / ".ea" / "config", bot, state, fake):
+        d.mkdir(parents=True)
+    (owner / ".ea-private").mkdir(mode=0o700)
+    log = state / "log"
+    (code / "deploy").mkdir(parents=True)
+    (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
+    (code / "preprocessor").mkdir()
+    (code / "preprocessor" / "owner_trust.py").write_bytes(
+        (ROOT / "preprocessor" / "owner_trust.py").read_bytes())
+    block = chat if chat is not None else {
+        "frontend": "web", "web": {"port": 8470, "base_path": "/chat", "public_url": WEB_URL,
+                                   "tailscale_login": WEB_LOGIN}}
+    (owner / ".ea" / "config" / "ea-config.json").write_text(json.dumps(
+        {"profile": "assistant" if chat is None else "reviewer", "chat": block}))
+    (owner / ".ea" / "config" / "user-profile.json").write_text(json.dumps({"name": "Robin Vale"}))
+    # The root scripts: each logs and leaves the mark its check looks for.
+    _sh(code / "scripts" / "install" / "setup-ea-user.sh",
+        f'echo "setup-ea-user $*" >> {log}\ntouch {state}/ea-bot\n'
+        f'mkdir -p {bot}/ea-system/preprocessor && touch {bot}/ea-system/CLAUDE.md\n'
+        f'mv {owner}/.ea {bot}/.ea && ln -s {bot}/.ea {owner}/.ea\n'
+        f'printf \'import sys\\nopen("{log}", "a").write("overlay " + " ".join(sys.argv[1:]) + "\\\\n")\\n\' '
+        f'> {bot}/ea-system/preprocessor/install_overlay.py\n')
+    _sh(code / "scripts" / "install" / "ea-bot-token.sh",
+        f'echo "ea-bot-token $*" >> {log}\nmkdir -p {bot}/.claude && touch {bot}/.claude/.credentials.json\n')
+    (code / "preprocessor" / "install_overlay.py").write_text(
+        f'import sys, pathlib\nopen("{log}", "a").write("overlay " + " ".join(sys.argv[1:]) + "\\n")\n'
+        'pathlib.Path(sys.argv[sys.argv.index("--tree") + 1], "CLAUDE.local.md").touch()\n')
+    # The hardening stub runs the real seed on the confirmed values, as the
+    # real script's step 3 does.
+    _sh(code / "deploy" / "harden-permissions.sh",
+        f'echo "harden $*" >> {log}\n'
+        f'[ "$1" = --confirmed ] && cp "$2" {state}/confirmed-seen.json\n'
+        f'EA_PRIVATE_DIR={owner}/.ea-private EA_BOT_HOME={bot} python3 {code}/preprocessor/owner_trust.py '
+        f'seed --ea-dir {bot}/.ea "$@" || exit 1\n'
+        f'mkdir -p {live} && touch {live}/.deployed-commit\n')
+    _sh(code / "scripts" / "install" / "setup.sh",
+        f'echo "setup.sh $*" >> {log}\necho "8 * * * 1-5 {live}/run-agent.sh morning-briefing" > {state}/crontab\n')
+    # The fakes on PATH.
+    _sh(fake / "id", f'case "$1" in -u) echo 0 ;; ea-bot) [ -e {state}/ea-bot ] ;; *) echo 0 ;; esac\n')
+    _sh(fake / "getent", f'[ "$2" = owner ] && echo "owner:x:1000:1000::{owner}:/bin/bash"\n'
+                         f'[ "$2" = ea-bot ] && [ -e {state}/ea-bot ] && echo "ea-bot:x:999:999::{bot}:/usr/sbin/nologin"\n'
+                         'exit 0\n')
+    _sh(fake / "runuser", 'while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; exec "$@"\n')
+    _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\' ;;\n'
+                       f'  "-n -u ea-bot true") [ -e {state}/ea-bot ] ;;\n'
+                       f'  *) echo "sudo $*" >> {log}; exit 1 ;; esac\n')
+    _sh(fake / "tailscale", f'if [ "$2" = status ]; then cat {state}/serve.txt 2>/dev/null; exit 0; fi\n'
+                            f'echo "tailscale $*" >> {log}\n'
+                            f'echo "|-- /chat proxy http://127.0.0.1:8470/chat" > {state}/serve.txt\n')
+    _sh(fake / "crontab", f'cat {state}/crontab 2>/dev/null\n')
+    _sh(fake / "uname", "echo Linux\n")
+    env = dict(os.environ, PATH=host_tools.stub_path(fake), SUDO_USER="owner",
+               EA_LIVE_DIR=str(live), TERM="dumb")
+    for name in ("EA_DIR", "EA_PRIVATE_DIR", "EA_BOT_HOME"):
+        env.pop(name, None)
+    return code / "deploy" / "apply-host.sh", env, log, state, owner
+
+
+def _logged(log) -> list[str]:
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _on_a_terminal(script, env, typed: str, *args):
+    """Run the script with a terminal of its own as its controlling terminal
+    (so the confirm screen may prompt), the lines in `typed` typed ahead."""
+    import fcntl
+    import os
+    import pty
+    import termios
+    master, slave = pty.openpty()
+
+    def ctty():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    p = subprocess.Popen(["bash", str(script), *args], env=env, stdin=slave, stdout=slave,
+                         stderr=slave, preexec_fn=ctty, close_fds=True)
+    os.close(slave)
+    os.write(master, typed.encode())
+    out = b""
+    while True:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(master)
+    return p.wait(timeout=120), out.decode(errors="replace").replace("\r\n", "\n")
+
+
+def test_plan_on_a_new_host_lists_each_install_step_and_changes_nothing(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    section = r.stdout.split("The install's root steps", 1)[1].split("Checking this machine", 1)[0]
+    for title in ("the service account", "the install overlay", "ea-bot's Claude login",
+                  "the web chat on your tailnet", "the hardened services", "the cron lines"):
+        assert re.search(rf"to do\s+{re.escape(title)}: ", section), title
+    assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in section
+    assert _logged(log) == [] and (owner / ".ea").is_dir() and not (owner / ".ea").is_symlink()
+    assert not (owner / ".ea-private" / "apply-host-confirmed.json").exists()
+
+
+def test_a_new_install_is_one_command_with_one_screen(tmp_path):
+    """The screen comes before any change; the values that would hand ea-bot
+    a send path are typed back, the rest take one yes; each step then says
+    what and why, runs in order, and the seed gets the confirmed values."""
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    screen = out.index("Every value this run uses, on one screen")
+    assert screen < out.index("Step 1 of 6: the service account")
+    for shown in ("your account = owner", "mode = assistant", f"web.public_url = {WEB_URL}",
+                  "web.tailscale_login = " + WEB_LOGIN, "name = Robin Vale",
+                  "tailscale serve = --bg --https=8444 --set-path /chat"):
+        assert shown in out, shown
+    asked = re.findall(r"type the value of (\S+) back", out)
+    assert asked == ["web.public_url", "web.port", "web.tailscale_login"], asked
+    assert "Are the other values above yours?" in out
+    for i, unit in enumerate(("the service account", "the install overlay", "ea-bot's Claude login",
+                              "the web chat on your tailnet", "the hardened services",
+                              "the cron lines"), 1):
+        assert f"Step {i} of 6: {unit}" in out, unit
+    assert out.count("  What: ") == 6 and out.count("  Why:  ") == 6
+    steps = [ln.split()[0] for ln in _logged(log)]
+    assert steps == ["setup-ea-user", "overlay", "overlay", "ea-bot-token", "tailscale", "harden",
+                     "setup.sh"], _logged(log)
+    assert "tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat" in _logged(log)
+    assert "setup.sh --install-cron" in _logged(log)
+    seen = json.loads((state / "confirmed-seen.json").read_text())
+    assert seen["given"] == {"frontend": "web", "web.public_url": WEB_URL, "web.port": "8470",
+                             "web.tailscale_login": WEB_LOGIN, "name": "Robin Vale"}
+    assert not (owner / ".ea-private" / "apply-host-confirmed.json").exists(), "removed at the end"
+    # A second run, as after an update: every step is done and nothing is asked.
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "The install's root steps: all done." in r.stdout
+    assert "Every value this run uses" not in r.stdout and len(_logged(log)) == 7
+
+
+def test_a_value_not_typed_back_changes_nothing(tmp_path):
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\nsomeone.else@example.test\nyes\n")
+    assert rc == 1, out
+    assert "NOT confirmed: web.tailscale_login was not typed back as shown" in out
+    assert "Nothing was changed." in out and _logged(log) == []
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nno\n")
+    assert rc == 1 and _logged(log) == [], out
+    # Without a terminal the screen cannot ask, so nothing runs.
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "this needs a terminal" in r.stdout + r.stderr
+    assert _logged(log) == []
+
+
+def test_a_reviewer_has_no_web_chat_step_and_no_chat_to_confirm(tmp_path):
+    script, env, log, state, owner = _host(tmp_path, chat={"frontend": "slack"})
+    rc, out = _on_a_terminal(script, env, "yes\n")
+    assert rc == 0, out
+    assert "the web chat on your tailnet" not in out and "Step 5 of 5: the cron lines" in out
+    assert re.findall(r"type the value of (\S+) back", out) == []
+    seen = json.loads((state / "confirmed-seen.json").read_text())
+    assert seen["given"] == {"name": "Robin Vale"}
+    assert not any(ln.startswith("tailscale") for ln in _logged(log))
+
+
+def test_the_install_steps_are_linux_only():
+    src = SCRIPT.read_text()
+    body = src[src.index("install_steps(){"):]
+    assert body.index('if [ "$OS" = Darwin ]; then') < body.index("read_plan")

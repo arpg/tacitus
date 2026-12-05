@@ -1,15 +1,35 @@
 #!/usr/bin/env bash
-# apply-host.sh: one command for every root-level step of the install and of
-# every update. Run it after setup and again after any update:
+# apply-host.sh: the one root command, for the install and for every update.
 #
-#     sudo bash /opt/ea-system/deploy/apply-host.sh            # check, fix what is missing, check again
-#     sudo bash /opt/ea-system/deploy/apply-host.sh --plan     # say what it would run, change nothing
+#     sudo bash deploy/apply-host.sh                  # a new install: from your checkout
+#     sudo bash /opt/ea-system/deploy/apply-host.sh   # after setup and after any update
+#     sudo bash ... --plan                            # say what it would run, change nothing
 #
-# It runs the daily boundary audit (scripts/boundary-audit.py) as you, takes
-# each warning or failure whose fix is one of the root scripts below, runs
-# those scripts once each in a safe order, and audits again. A step whose
+# On Linux it first takes the install's own root steps, in order, each only
+# when its check finds it missing, each saying what it does and why before
+# it runs:
+#
+#   service-account  the ea-bot user and its copy of the code (scripts/install/setup-ea-user.sh)
+#   overlay          the install overlay every session reads (preprocessor/install_overlay.py)
+#   bot-login        ea-bot's year-long Claude login (scripts/install/ea-bot-token.sh)
+#   web-serve        the web chat on the tailnet (tailscale serve), on a web chat install
+#   harden           the services from /opt/ea-system (deploy/harden-permissions.sh)
+#   trust            your private settings, when a value to trust is new after the
+#                    hardening (preprocessor/owner_trust.py seed)
+#   cron             the owner's cron lines, pointed there (scripts/install/setup.sh --install-cron)
+#
+# Before the first of them changes anything, one screen shows every value the
+# run uses (preprocessor/owner_trust.py confirm, as you): each value whose
+# wrong copy would hand ea-bot a credential or a send path is typed back, and
+# the rest take one yes. The hardening seed then takes the confirmed values.
+# On an install where every one of these is done (every update), this part
+# says so in one line and asks nothing.
+#
+# Then it runs the daily boundary audit (scripts/boundary-audit.py) as you,
+# takes each warning or failure whose fix is one of the root scripts below,
+# runs those scripts once each in a safe order, and audits again. A step whose
 # check already passes is not run. What it cannot fix itself it prints, with
-# the audit's own instructions.
+# the audit's own instructions. Each script it runs also works on its own.
 set -uo pipefail
 
 REAL_USER="${SUDO_USER:-}"
@@ -39,7 +59,9 @@ ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-net
 # writes, and five of the six scripts have no macOS form: they call systemctl,
 # nft, bind mounts, the sshd drop-in directory or /proc, and stop part-way or
 # change the wrong thing. Here only mail mediation runs; the audit's findings
-# for the others are printed as not available, not as steps.
+# for the others are printed as not available, not as steps. The install's
+# own root steps are Linux steps too: on macOS they stay the separate scripts
+# docs/INSTALL.md lists.
 OS="$(uname -s)"
 RUNNABLE="$ORDER"
 [ "$OS" = Darwin ] && RUNNABLE="enable-mail-mediation"
@@ -54,6 +76,246 @@ what(){
     enable-graph-gate)         echo "repairs the Graph gate on an install that has it: its user, its code and the Microsoft sign-in it holds (the mode stays)" ;;
   esac
 }
+
+# ── The install's own root steps (Linux) ─────────────────────────────
+
+# The owner-owned code tree harden-permissions.sh makes (EA_LIVE_DIR, as in
+# scripts/install/setup.sh; sudo resets the environment, so only a test or a
+# root shell sets it).
+LIVE="${EA_LIVE_DIR:-/opt/ea-system}"
+REAL_HOME="$(getent passwd "$REAL_USER" 2>/dev/null | cut -d: -f6)"
+bot_home(){ local h; h="$(getent passwd ea-bot 2>/dev/null | cut -d: -f6)"; echo "${h:-/home/ea-bot}"; }
+EA_BOT_HOME="$(bot_home)"
+PRIV="$REAL_HOME/.ea-private"
+CONFIRMED="$PRIV/apply-host-confirmed.json"
+INSTALL_UNITS="service-account overlay bot-login web-serve harden trust cron"
+# The python3 your own processes use: the one install.sh chose, else the system's.
+OWNER_PY=/usr/bin/python3
+[ -x "$REAL_HOME/.local/share/ea-system/bin/python3" ] && OWNER_PY="$REAL_HOME/.local/share/ea-system/bin/python3"
+OWNER_PATH="$REAL_HOME/.local/share/ea-system/bin:$REAL_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+PRODUCT="$("$OWNER_PY" -I "$CODE/scripts/install/product_name.py" 2>/dev/null)" || PRODUCT=""
+[ -n "$PRODUCT" ] || PRODUCT=Tacitus
+
+# Your steps run as you, never as root: they read files in ea-bot's space,
+# and your ownership checks decide what is taken from there.
+as_owner(){
+  runuser -u "$REAL_USER" -- env -i HOME="$REAL_HOME" USER="$REAL_USER" LOGNAME="$REAL_USER" \
+    PATH="$OWNER_PATH" TERM="${TERM:-dumb}" EA_DIR="$EA_BOT_HOME/.ea" EA_PRIVATE_DIR="$PRIV" \
+    EA_BOT_HOME="$EA_BOT_HOME" "$@"
+}
+as_bot(){ runuser -u ea-bot -- env -i HOME="$EA_BOT_HOME" PATH=/usr/bin:/bin EA_DIR="$EA_BOT_HOME/.ea" "$@"; }
+
+# The config setup wrote: still in your home before the service account
+# moves it, in ea-bot's home after.
+config_tree(){
+  if [ -d "$REAL_HOME/.ea" ] && [ ! -L "$REAL_HOME/.ea" ]; then echo "$REAL_HOME/.ea"; else echo "$EA_BOT_HOME/.ea"; fi
+}
+
+# What the hardening seed would have you confirm, and the web chat's serve
+# values (owner_trust.py plan, as you, a read). plan_get KEY prints one field.
+PLAN_JSON=""
+read_plan(){
+  PLAN_JSON="$(as_owner "$OWNER_PY" "$CODE/preprocessor/owner_trust.py" plan --ea-dir "$(config_tree)" 2>/dev/null)" || PLAN_JSON=""
+}
+plan_get(){
+  printf '%s' "$PLAN_JSON" | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+s = d.get("serve") or {}
+print({"profile": d.get("profile") or "", "must": len(d.get("must") or []),
+       "web": 1 if d.get("web") else 0, "https": s.get("https_port", ""),
+       "path": s.get("path", ""), "port": s.get("port", ""),
+       "refusals": "; ".join(d.get("refusals") or [])}.get(sys.argv[1], ""))
+' "$1"
+}
+serve_args(){ echo "--bg --https=$(plan_get https) --set-path $(plan_get path) http://127.0.0.1:$(plan_get port)$(plan_get path)"; }
+
+TOKEN_PROBE='import json,sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+sys.exit(0 if isinstance(d, dict) and (d.get("env") or {}).get("CLAUDE_CODE_OAUTH_TOKEN") else 1)'
+
+unit_title(){
+  case "$1" in
+    service-account) echo "the service account" ;;
+    overlay)         echo "the install overlay" ;;
+    bot-login)       echo "ea-bot's Claude login" ;;
+    web-serve)       echo "the web chat on your tailnet" ;;
+    harden)          echo "the hardened services" ;;
+    trust)           echo "your private settings" ;;
+    cron)            echo "the cron lines" ;;
+  esac
+}
+unit_what(){
+  case "$1" in
+    service-account) echo "creates the user ea-bot that $PRODUCT runs as, moves ~/.ea into its home, gives it a Claude Code of its own and turns mail mediation on (scripts/install/setup-ea-user.sh)" ;;
+    overlay)         echo "writes your institution's facts into the install overlay, the file every $PRODUCT session reads (install_overlay.py render, then install)" ;;
+    bot-login)       echo "signs ea-bot in to Claude with a token that lasts about a year: open the link it prints, approve, paste the code back, then paste the token it shows (scripts/install/ea-bot-token.sh)" ;;
+    web-serve)       echo "publishes the web chat on your tailnet only: tailscale serve $(serve_args)" ;;
+    harden)          echo "copies the code to $LIVE, which ea-bot cannot change, writes your private settings from the values you confirmed, and writes and starts the services (deploy/harden-permissions.sh)" ;;
+    trust)           echo "copies the values you confirmed into your private folder, where your own processes read them (owner_trust.py seed)" ;;
+    cron)            echo "installs your cron lines, pointed at $LIVE (scripts/install/setup.sh --install-cron)" ;;
+  esac
+}
+unit_why(){
+  case "$1" in
+    service-account) echo "a message that tricks $PRODUCT then cannot reach your files, your tokens or your Send button" ;;
+    overlay)         echo "each session then knows your institution's mail domains and meeting link" ;;
+    bot-login)       echo "$PRODUCT works through a Claude login of its own, kept apart from yours" ;;
+    web-serve)       echo "your phone reaches the chat at this address, and only devices on your tailnet can" ;;
+    harden)          echo "a tricked $PRODUCT then cannot change what runs as you" ;;
+    trust)           echo "your processes then trust only the values you confirmed, never ea-bot's copy" ;;
+    cron)            echo "the briefings and the ledger upkeep then run on their own schedule" ;;
+  esac
+}
+# 0 when the step applies to this install.
+unit_applies(){
+  case "$1" in
+    web-serve) [ "$(plan_get web)" = 1 ] ;;
+    # After a first install the hardening seed has run; a value new since
+    # then (the EA-Managed calendar named later) is seeded on its own.
+    trust) unit_done harden && [ "$(plan_get must)" != 0 ] && [ -n "$PLAN_JSON" ] ;;
+    *) return 0 ;;
+  esac
+}
+# 0 when the step's check finds it done.
+unit_done(){
+  case "$1" in
+    service-account)
+      id ea-bot >/dev/null 2>&1 && [ -L "$REAL_HOME/.ea" ] && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.md" ] \
+        && runuser -u "$REAL_USER" -- sudo -n -u ea-bot true >/dev/null 2>&1 ;;
+    overlay) id ea-bot >/dev/null 2>&1 && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.local.md" ] ;;
+    bot-login)
+      id ea-bot >/dev/null 2>&1 || return 1
+      as_bot test -e "$EA_BOT_HOME/.claude/.credentials.json" 2>/dev/null \
+        || as_bot /usr/bin/python3 -I -c "$TOKEN_PROBE" "$EA_BOT_HOME/.claude/settings.json" 2>/dev/null ;;
+    web-serve)
+      [ -n "$(plan_get port)" ] || return 1
+      tailscale serve status 2>/dev/null | grep -qF "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+    harden) [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ] ;;
+    trust) read_plan; [ -n "$PLAN_JSON" ] && [ "$(plan_get must)" = 0 ] ;;
+    cron) crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qF "$LIVE/" ;;
+  esac
+}
+unit_run(){
+  case "$1" in
+    service-account)
+      bash "$CODE/scripts/install/setup-ea-user.sh" || return 1
+      EA_BOT_HOME="$(bot_home)" ;;
+    overlay)
+      as_bot /usr/bin/python3 "$EA_BOT_HOME/ea-system/preprocessor/install_overlay.py" render \
+        && as_owner "$OWNER_PY" "$CODE/preprocessor/install_overlay.py" install --tree "$EA_BOT_HOME/ea-system" ;;
+    bot-login)
+      if [ ! -t 0 ]; then
+        red "  this step needs a terminal: run  bash $CODE/scripts/install/ea-bot-token.sh  in one"
+        return 1
+      fi
+      bash "$CODE/scripts/install/ea-bot-token.sh" ;;
+    web-serve)
+      if [ -z "$(plan_get port)" ]; then
+        red "  the web chat has no address yet: answer setup's chat screen (this machine's tailnet name), then run this again"
+        return 1
+      fi
+      if ! command -v tailscale >/dev/null 2>&1; then
+        red "  Tailscale is not installed: install it and sign in on this machine and your phone (docs/SETUP.md 'Web chat'), then run this again"
+        return 1
+      fi
+      tailscale serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" \
+        "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+    harden)
+      if [ -f "$CONFIRMED" ]; then
+        bash "$CODE/deploy/harden-permissions.sh" --confirmed "$CONFIRMED"
+      else
+        bash "$CODE/deploy/harden-permissions.sh"
+      fi ;;
+    trust)
+      as_owner "$OWNER_PY" "$CODE/preprocessor/owner_trust.py" seed --ea-dir "$(config_tree)" \
+        --confirmed "$CONFIRMED" ;;
+    cron)
+      if ! unit_done harden; then
+        red "  waits for the hardened services ($LIVE)"
+        return 1
+      fi
+      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron ;;
+  esac
+}
+
+install_steps(){
+  local u todo="" n=0 i=0 failed_units="" profile
+  if [ "$OS" = Darwin ]; then
+    return 0
+  fi
+  if [ -z "$REAL_HOME" ]; then
+    red "no home for $REAL_USER in the passwd file: the install's root steps are skipped"
+    return 0
+  fi
+  read_plan
+  [ -n "$PLAN_JSON" ] || red "could not read setup's config as $REAL_USER (owner_trust.py plan): the web chat step is skipped"
+  for u in $INSTALL_UNITS; do
+    unit_applies "$u" || continue
+    unit_done "$u" && continue
+    todo="$todo $u"; n=$((n + 1))
+  done
+  if [ -z "$todo" ] && [ "$(plan_get must)" -eq 0 ] 2>/dev/null || { [ -z "$todo" ] && [ -z "$PLAN_JSON" ]; }; then
+    grn "The install's root steps: all done."
+    return 0
+  fi
+  bold "The install's root steps (each runs only when its check finds it missing)"
+  for u in $INSTALL_UNITS; do
+    unit_applies "$u" || continue
+    case " $todo " in
+      *" $u "*) echo "  to do  $(unit_title "$u"): $(unit_what "$u")" ;;
+      *)        echo "  done   $(unit_title "$u")" ;;
+    esac
+  done
+  if [ -n "$(plan_get refusals)" ]; then
+    red "  setup's config cannot be taken as it is: $(plan_get refusals)"
+  fi
+  if [ "$PLAN" = 1 ]; then
+    return 0
+  fi
+  profile="$(plan_get profile)"
+  # The one screen: every value at once, before anything changes.
+  as_owner rm -f "$CONFIRMED" 2>/dev/null
+  if ! as_owner "$OWNER_PY" "$CODE/preprocessor/owner_trust.py" confirm --ea-dir "$(config_tree)" \
+        --out "$CONFIRMED" --ask \
+        --show "your account=$REAL_USER (home $REAL_HOME)" \
+        --show "$PRODUCT's account=ea-bot (home $EA_BOT_HOME)" \
+        --show "code=$CODE" \
+        --show "mode=${profile:-assistant}" \
+        --show "steps to run=$(echo $todo | sed 's/ /, /g')"; then
+    red "Nothing was changed."
+    exit 1
+  fi
+  trap 'as_owner rm -f "$CONFIRMED" 2>/dev/null' EXIT
+  for u in $todo; do
+    i=$((i + 1))
+    bold "Step $i of $n: $(unit_title "$u")"
+    if unit_done "$u"; then
+      grn "  done by an earlier step"
+      continue
+    fi
+    echo "  What: $(unit_what "$u")"
+    echo "  Why:  $(unit_why "$u")"
+    if unit_run "$u"; then
+      grn "  $(unit_title "$u"): done"
+    else
+      red "  $(unit_title "$u"): failed (see above); the steps after it still run"
+      failed_units="$failed_units $u"
+    fi
+  done
+  INSTALL_FAILED="$failed_units"
+}
+
+INSTALL_FAILED=""
+install_steps || exit 1
+
+# ── The boundary audit and the root scripts it names ─────────────────
 
 audit_json(){
   sudo -u "$REAL_USER" -H python3 "$CODE/scripts/boundary-audit.py" --dry-run --json 2>/dev/null
@@ -78,11 +340,14 @@ for r in results:
 ' "$ORDER"
 }
 
+# The exit code: 1 when an install step above failed.
+finish(){ [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
+
 bold "Checking this machine (the daily boundary audit, run as $REAL_USER)"
 before="$(audit_json | findings)" || { red "the audit did not run: try  python3 $CODE/scripts/boundary-audit.py --dry-run"; exit 1; }
 if [ -z "$before" ]; then
   grn "Every check passes. Nothing to do."
-  exit 0
+  finish 0
 fi
 
 todo=""
@@ -121,14 +386,16 @@ fi
 if [ -z "$todo" ]; then
   # Nothing this command can run here: every finding is by hand or not
   # available on this OS. That is the expected state of a macOS install.
-  [ -z "$manual" ] && [ -n "$unavailable" ] && exit 0
-  exit 1
+  [ -z "$manual" ] && [ -n "$unavailable" ] && finish 0
+  finish 1
 fi
 
 failed=""
 for s in $todo; do
   bold "Running $s: $(what "$s")"
-  if bash "$CODE/deploy/$s.sh"; then grn "  $s: done"; else red "  $s: failed (see above)"; failed="$failed $s"; fi
+  if [ "$s" = harden-permissions ] && [ -f "$CONFIRMED" ]; then
+    if bash "$CODE/deploy/$s.sh" --confirmed "$CONFIRMED"; then grn "  $s: done"; else red "  $s: failed (see above)"; failed="$failed $s"; fi
+  elif bash "$CODE/deploy/$s.sh"; then grn "  $s: done"; else red "  $s: failed (see above)"; failed="$failed $s"; fi
 done
 
 bold "Checking again"
@@ -139,4 +406,5 @@ else
   printf '%s\n' "$after" | awk -F'\t' '{print "  " $1 ": " $3; if ($4 != "") print "      fix: " $4}'
 fi
 [ -z "$failed" ] || { red "failed:$failed"; exit 1; }
-[ -z "$after" ]
+[ -z "$after" ] || finish 1
+finish 0
