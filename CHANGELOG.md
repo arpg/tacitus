@@ -26,6 +26,10 @@ repository that preceded it.
   PDF, Office file, CSV, image or zip named by its full path comes
   attached even when an earlier turn wrote it, and a name with spaces is
   seen too. The size limit (10 MB) and the types stay as they were.
+- **Failures in plain words.** A draft that Outlook does not find at
+  first is read again a few seconds later before its Send card gives up.
+  When something still fails, you get one line that says what failed and
+  what to do, never a web address or an id.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each

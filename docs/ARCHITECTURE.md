@@ -2725,6 +2725,18 @@ own client. A `deleted` journal record for a draft whose block is still
 live retires that block (`_retire_deleted_drafts`, in both lanes and the
 late sweep), so a rewrite never leaves dead buttons behind.
 
+A card's read of a draft made a moment before can miss it: Outlook
+answers 404 for a short time. `_read_draft_again` reads it again after
+1, 2 and 4 seconds (`DRAFT_READ_RETRY_S`), and the post-draft preflight
+does the same. A read that still misses posts one plain line in the
+thread (`_draft_read_failed_line`), or nothing when the draft-events
+journal shows the draft deleted. No failure line the owner reads carries
+a request address or an id: a send, schedule, event or edit failure
+names a plain reason (`_plain_error`: not found, limited, signed out, no
+answer, or the error's own words without addresses and ids), and a turn
+that stops on an error of the bot's own says so in one line
+(`TURN_FAILED_LINE`) while the log keeps the error.
+
 Every :lock: block is posted to the owner's DM with the bot; when the
 originating conversation is a thread, the bot also drops a one-line
 pointer with a permalink in that thread. After detection, each lane

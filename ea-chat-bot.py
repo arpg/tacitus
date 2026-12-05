@@ -4450,7 +4450,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
 
             if not check.get("ok"):
                 errors = check.get("errors", ["Unknown error"])
-                msg = ":x: Preflight blocked send:\n" + "\n".join(f"  - {e}" for e in errors)
+                msg = ":x: Preflight blocked send:\n" + "\n".join(
+                    f"  - {e}" for e in _preflight_error_lines(errors))
                 if confirm_msg_ts:
                     _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
                 else:
@@ -4554,7 +4555,8 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                 return True
             log.error(f"Send failed: {error_msg}")
             _mark_draft_confirmation(draft_id, "live")  # retryable; retire below
-            msg = f":x: Not sent: {error_msg}. Ask me to try again."
+            msg = (f":x: Not sent: {_plain_error(error_msg, _mail_client_name(email_system))}. "
+                   "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -4564,7 +4566,7 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
     except Exception as e:
         log.exception("Send execution failed")
         _mark_draft_confirmation(draft_id, "live")  # not stuck at 'sending'
-        msg = f":x: Error: {e}"
+        msg = f":x: Not sent: {_plain_error(e, _mail_client_name(email_system))}. Ask me to try again."
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -4668,7 +4670,7 @@ def _execute_schedule_send(channel: str, thread_ts: str,
         if not check.get("ok"):
             errors = check.get("errors", ["Unknown error"])
             return _fail(":x: Preflight blocked the scheduled send:\n"
-                         + "\n".join(f"  - {e}" for e in errors))
+                         + "\n".join(f"  - {e}" for e in _preflight_error_lines(errors)))
 
         # One-time approval token — minted here, at click time, exactly as
         # _execute_send does. This is the step the LLM has no route to.
@@ -4726,11 +4728,11 @@ def _execute_schedule_send(channel: str, thread_ts: str,
 
         error_msg = data.get("error", data.get("status", "Unknown error"))
         log.error(f"Scheduled send refused: {error_msg}")
-        return _fail(f":x: Not scheduled: {error_msg}. Ask me to try again.")
+        return _fail(f":x: Not scheduled: {_plain_error(error_msg)}. Ask me to try again.")
 
     except Exception as e:
         log.exception("Scheduled send execution failed")
-        return _fail(f":x: Error: {e}")
+        return _fail(f":x: Not scheduled: {_plain_error(e)}. Ask me to try again.")
 
 
 def _csv(value) -> str:
@@ -4824,7 +4826,8 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
             # renamed.
             return True
         else:
-            msg = f":x: Not created: {data.get('error', 'Unknown')}. Ask me to try again."
+            msg = (f":x: Not created: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
+                   "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -4833,7 +4836,7 @@ def _execute_event_create(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event creation failed")
-        msg = f":x: Error: {e}"
+        msg = f":x: Not created: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -8892,7 +8895,9 @@ def _apply_draft_edit(meta: dict, new_body: str) -> None:
                                                  live.get("thread_ts", thread_ts), draft_id,
                                                  system, acct)
             if card is None:
-                note = f":warning: The edit is saved, but its Send card was not redrawn: {err}"
+                log.warning(f"Send card of ...{draft_id[-12:]} not redrawn after the edit: {err}")
+                note = (":warning: The edit is saved, but its Send card was not redrawn: "
+                        f"{_plain_error(err, _mail_client_name(system))}. Ask me to try again.")
             else:
                 FRONTEND.update_card(_card_ref(live["channel"], live["message_ts"]), card)
                 _set_draft_fingerprint(draft_id, live["message_ts"],
@@ -9164,7 +9169,8 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             return True
         else:
-            msg = f":x: Not rescheduled: {data.get('error', 'Unknown')}. Ask me to try again."
+            msg = (f":x: Not rescheduled: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
+                   "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -9173,7 +9179,7 @@ def _execute_event_update(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event reschedule failed")
-        msg = f":x: Error: {e}"
+        msg = f":x: Not rescheduled: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -9243,7 +9249,8 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
                 FRONTEND.post(channel=channel, thread_ts=thread_ts, text=msg)
             return True
         else:
-            msg = f":x: Not deleted: {data.get('error', 'Unknown')}. Ask me to try again."
+            msg = (f":x: Not deleted: {_plain_error(data.get('error', ''), _calendar_name(event_data))}. "
+                   "Ask me to try again.")
             if confirm_msg_ts:
                 _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
             else:
@@ -9252,7 +9259,7 @@ def _execute_event_delete(channel: str, thread_ts: str, confirm_msg_ts: str | No
 
     except Exception as e:
         log.exception("Event deletion failed")
-        msg = f":x: Error: {e}"
+        msg = f":x: Not deleted: {_plain_error(e, _calendar_name(event_data))}. Ask me to try again."
         if confirm_msg_ts:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, msg)
         else:
@@ -10579,7 +10586,7 @@ def _run_post_draft_hook(draft_id: str, channel: str, thread_ts: str,
         return
     import subprocess as sp
 
-    def _run_preflight() -> tuple[list, list]:
+    def _run_once() -> tuple[list, list]:
         try:
             result = sp.run(
                 ["python3", str(SCRIPT_DIR / "preprocessor" / "graph_actions.py"),
@@ -10591,6 +10598,22 @@ def _run_post_draft_hook(draft_id: str, channel: str, thread_ts: str,
         except Exception as e:
             log.warning(f"post-draft hook: preflight subprocess failed: {e}")
             return [], []
+
+    def _run_preflight() -> tuple[list, list]:
+        """Preflight's findings. A read of the draft that missed it is tried
+        again (DRAFT_READ_RETRY_S); one that still fails is logged and left
+        out of the post, since the Send card's own read says so in one plain
+        line."""
+        errors, warnings = _run_once()
+        for wait in DRAFT_READ_RETRY_S:
+            if not any(_is_draft_read_error(e) and _send_error_is_missing(e) for e in errors):
+                break
+            time.sleep(wait)
+            errors, warnings = _run_once()
+        unread = [e for e in errors if _is_draft_read_error(e)]
+        if unread:
+            log.warning(f"post-draft hook: draft ...{draft_id[-12:]} not read: {str(unread[0])[:300]}")
+        return [e for e in errors if not _is_draft_read_error(e)], warnings
 
     errors, warnings = _run_preflight()
 
@@ -11249,6 +11272,103 @@ def _pending_events_poller():
         time.sleep(60)
 
 
+# An error from Microsoft Graph or Gmail, as their clients word it, carries
+# the request's address and the item's id ("404 Client Error: Not Found for
+# url: https://graph.microsoft.com/..."). The owner reads a plain reason
+# (_plain_error); the log keeps the raw text.
+_ERROR_URL_RE = re.compile(r"\b(?:https?|file)://\S+")
+_ERROR_ID_RE = re.compile(r"[A-Za-z0-9_\-=+/.]{32,}")
+_ERROR_LIMITED = ("429", "throttl", "too many requests", "rate limit")
+_ERROR_SIGNED_OUT = ("401", "unauthori", "invalidauthenticationtoken", "sign in again",
+                     "invalid_grant")
+_ERROR_NO_ANSWER = ("timeout", "timed out", " 500", " 502", " 503", " 504",
+                    "unavailable", "connection", "mediator")
+
+
+def _plain_error(error, client: str = "Outlook") -> str:
+    """What failed, in a few plain words, from an error a mail or calendar
+    call gave: never an address or an id. A kind it knows (not found,
+    limited, signed out, no answer) is named; any other text is kept
+    without its addresses and ids."""
+    blob = json.dumps(error) if not isinstance(error, str) else str(error or "")
+    low = blob.lower()
+    if _send_error_is_missing(blob):
+        return f"{client} did not find it"
+    if any(s in low for s in _ERROR_LIMITED):
+        return f"{client} is limiting requests for now"
+    if any(s in low for s in _ERROR_SIGNED_OUT):
+        return f"the {client} sign-in needs you"
+    if any(s in low for s in _ERROR_NO_ANSWER):
+        return f"{client} did not answer"
+    text = _ERROR_ID_RE.sub("", _ERROR_URL_RE.sub("", blob))
+    text = " ".join(text.split()).strip(" :;,.")[:160]
+    return text or f"{client} gave an error"
+
+
+def _calendar_name(event_data: dict) -> str:
+    """The calendar a staged event goes to, as a failure line names it."""
+    return "Google Calendar" if (event_data or {}).get("calendar") else "Outlook"
+
+
+def _is_draft_read_error(error) -> bool:
+    """True for preflight's own line that it could not read the draft
+    (graph_actions preflight-check), which carries the raw Graph error."""
+    return str(error or "").startswith("Could not fetch draft")
+
+
+def _preflight_error_lines(errors, email_system: str = "outlook") -> list[str]:
+    """Preflight's errors as the owner reads them: its checks on the draft
+    as they are, and a read of the draft that failed as one plain reason."""
+    client = _mail_client_name(email_system)
+    out = []
+    for e in errors or []:
+        if not _is_draft_read_error(e):
+            out.append(str(e))
+        elif _send_error_is_missing(e):
+            out.append(f"{client} did not find this draft. It may be sent or deleted already.")
+        else:
+            out.append(f"The draft could not be read: {_plain_error(e, client)}.")
+    return out
+
+
+# A draft read right after the draft was made can miss it: Outlook answered
+# 404 for drafts made a moment before (36 posts of that error in one day).
+# The card's read tries again after each of these waits, while the error
+# says the draft is not there.
+DRAFT_READ_RETRY_S = (1.0, 2.0, 4.0)
+
+
+def _read_draft_again(draft_id: str, email_system: str, gmail_email: str,
+                      draft: dict) -> dict:
+    """The draft read again after a read that missed (`draft` holds its
+    error), once after each wait of DRAFT_READ_RETRY_S while the error says
+    the draft is not there; the last read."""
+    for wait in DRAFT_READ_RETRY_S:
+        if "error" not in draft or not _send_error_is_missing(draft["error"]):
+            break
+        time.sleep(wait)
+        draft = _fetch_draft_body(draft_id, email_system=email_system,
+                                  gmail_email=gmail_email)
+    return draft
+
+
+# A turn that stopped on an error of the bot's own: the error goes to the
+# log, and the thread gets what failed and what to do.
+TURN_FAILED_LINE = (":warning: Something went wrong on my side, so this turn stopped "
+                    "before a reply. Ask me again.")
+
+
+def _draft_read_failed_line(error, email_system: str = "outlook") -> str:
+    """The one line a thread gets when a new draft could not be read for its
+    Send card: what failed and what to do, never an address or an id."""
+    client = _mail_client_name(email_system)
+    if _send_error_is_missing(error):
+        return (f":warning: {client} did not find the draft I just made, so it has no "
+                "Send card. Look for it in your Drafts folder, or ask me to try again.")
+    return (f":warning: The draft I just made has no Send card: {_plain_error(error, client)}. "
+            "Ask me to try again in a minute.")
+
+
 def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                              email_system: str = "outlook",
                              gmail_email: str = "") -> tuple:
@@ -11261,6 +11381,8 @@ def _build_send_confirmation(channel: str, thread_ts: str, draft_id: str,
     """
     draft = _fetch_draft_body(draft_id, email_system=email_system,
                               gmail_email=gmail_email)
+    if "error" in draft:
+        draft = _read_draft_again(draft_id, email_system, gmail_email, draft)
     if "error" in draft:
         return None, draft["error"]
 
@@ -11306,10 +11428,13 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
     card, err = _build_send_confirmation(
         channel, thread_ts, draft_id, email_system, gmail_email)
     if card is None:
-        FRONTEND.post(
-            channel=channel, thread_ts=thread_ts,
-            text=f":warning: Could not fetch draft for confirmation: {err}",
-        )
+        log.warning(f"no Send card for draft ...{draft_id[-12:]}: {err}")
+        # A rewrite that deleted the draft gave its new draft a card of its own.
+        if _send_error_is_missing(err) and draft_id in _draft_events.known_draft_ids(("deleted",)):
+            log.info(f"draft ...{draft_id[-12:]} was deleted after it was made; no line posted")
+            return
+        FRONTEND.post(channel=channel, thread_ts=thread_ts,
+                      text=_draft_read_failed_line(err, email_system))
         return
 
     # The owner's DM, top level; never the thread (_owner_card_channel).
@@ -17392,15 +17517,11 @@ Reminders:
                   + "The work done so far is kept, and any drafts it made have their Send "
                   "cards. Reply `continue` to pick up where it stopped."),
         )
-    except Exception as e:
+    except Exception:
         turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        FRONTEND.post(
-            channel=channel,
-            thread_ts=thread_ts,
-            text=f"Error: {e}",
-        )
+        FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)
     finally:
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
