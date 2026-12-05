@@ -1601,7 +1601,8 @@ def detect_priority_emails(
         )
         preview = m.get("bodyPreview", "") + " " + m.get("subject", "")
         is_vip = from_addr in vip_senders
-        is_urgent = (
+        # A bool: the row goes into the run's JSON, which a re.Match breaks.
+        is_urgent = bool(
             m.get("importance") == "high"
             or PRIORITY_PATTERN.search(preview)
         )

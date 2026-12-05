@@ -30,8 +30,9 @@ yet".
 hold: 7 days have passed since the first briefing (the onboarding
 questions come first); 7 days have passed since the last tip; it is a
 weekday between 07:00 and 12:00 local; that day's briefing has posted;
-the briefing carried no onboarding question that day; it is not quiet
-hours. One tip is open at a time. The post goes through `chat_notify` to
+the briefing carried no new onboarding question that day (a question
+left open comes back each morning and holds no tip back); it is not
+quiet hours. One tip is open at a time. The post goes through `chat_notify` to
 the EA channel, its own thread, with a push to the web chat's phones at
 normal urgency. A tap on the push opens the tip's own conversation when
 the web chat holds it (`chat_notify.post` returns the thread's key on

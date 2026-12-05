@@ -376,6 +376,29 @@ def test_the_briefing_marker_and_the_onboarding_question_are_read(ea):
     assert ut.first_briefing(ut._empty_state(), ea) == "2026-11-09"
 
 
+def test_an_onboarding_question_left_open_holds_back_only_its_first_morning(ea):
+    """onboarding.py asks an open question again every morning. Only the
+    morning it is new holds the tip back; else a person who leaves it open
+    never gets a tip."""
+    import onboarding
+    asked = onboarding.next_questions(ea_dir=ea, now=datetime(2026, 11, 9, 4, 0))
+    assert len(asked) == 1
+    assert ut.onboarding_asked_on("2026-11-09", ea) is True
+    again = onboarding.next_questions(ea_dir=ea, now=datetime(2026, 11, 10, 4, 0))
+    assert [q["id"] for q in again] == [asked[0]["id"]]       # the same one, still open
+    assert ut.onboarding_asked_on("2026-11-10", ea) is False
+    onboarding.record_answer(asked[0]["id"], "the dean's office", ea_dir=ea,
+                             now=datetime(2026, 11, 10, 9, 0))
+    onboarding.next_questions(ea_dir=ea, now=datetime(2026, 11, 11, 4, 0))
+    assert ut.onboarding_asked_on("2026-11-11", ea) is True    # the next question is new
+    # A state from before the first ask was kept: the last ask on record
+    # becomes the first, so the next morning's repeat holds nothing back.
+    (ea / "state" / "onboarding.json").write_text(json.dumps(
+        {"asked": {asked[0]["id"]: "2026-11-02T04:00:00"}}))
+    onboarding.next_questions(ea_dir=ea, now=datetime(2026, 11, 12, 4, 0))
+    assert ut.onboarding_asked_on("2026-11-12", ea) is False
+
+
 # ── the owner's words ─────────────────────────────────────────────────
 
 @pytest.mark.parametrize("text,word", [

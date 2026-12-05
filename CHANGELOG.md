@@ -11,6 +11,12 @@ repository that preceded it.
   app's title and Home Screen name, the label on the assistant's
   messages, Ask and every line that names it. With no brand set, nothing
   changes. See docs/brand.md.
+- **The urgent-mail check keeps running, and the weekly tip comes.** The
+  check for urgent mail stopped, with no alert, on an email that a word
+  like "urgent" marked urgent, so that email got no alert. The weekly
+  tip waited while an onboarding question stayed open, and an open
+  question comes back each morning; now only the morning a question is
+  new holds the tip back.
 - **The name, explained.** The README and the short tour now say why
   it is called Tacitus: the Latin word for silent, and the historian who
   kept the record *sine ira et studio*, without anger or favour. The tour
