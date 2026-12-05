@@ -844,8 +844,8 @@ the child falls back to the in-process path (O_NOFOLLOW confinement as the
 owner), and the audit log records `RESIDENT-IO-FALLBACK`. The chat outbox
 follows the same rule: the bot reads a staged file as ea-bot into a
 private copy and uploads the copy. So does a file a reply names
-(`reply_files.py`): the bot reads it as ea-bot, with the turn-start and
-size checks made on the descriptor it reads, and with no owner fallback.
+(`reply_files.py`): the bot reads it as ea-bot, with the size check made
+on the descriptor it reads, and with no owner fallback.
 A reply can bring the owner only a file ea-bot could post itself with
 `chat_upload.py`.
 

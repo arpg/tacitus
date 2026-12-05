@@ -13335,19 +13335,20 @@ def _file_digest(path) -> str:
 
 
 def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
-                        since: float, commands=(), label: str = "", *,
+                        commands=(), label: str = "", *,
                         handoff: dict | None = None, run_id: str = "") -> int:
-    """Attach to the thread the files the reply names and the turn made
-    (preprocessor/reply_files.py). `since` is when the turn began;
-    `commands` are the turn's Bash commands, so a file it uploaded itself
-    is not sent twice. Each file is read as the resident, with the age and
-    size checks on the descriptor it is read from. A file for the Claude
-    app (<name>.claude.md, which the app offers to send to Claude) goes
-    only from a hand-off ask's turn (`handoff`, _TURN_WORDS), as code's
-    copy with its header (handoff_file.build); any other turn's stays a
-    path, and one line says why. Returns how many files were attached."""
+    """Attach to the thread the files the reply names by full path
+    (preprocessor/reply_files.py), whenever they were written: a reply that
+    names a file an earlier turn made brings it too. `commands` are the
+    turn's Bash commands, so a file it uploaded itself is not sent twice.
+    Each file is read as the resident, with the size check on the
+    descriptor it is read from. A file for the Claude app (<name>.claude.md,
+    which the app offers to send to Claude) goes only from a hand-off ask's
+    turn (`handoff`, _TURN_WORDS), as code's copy with its header
+    (handoff_file.build); any other turn's stays a path, and one line says
+    why. Returns how many files were attached."""
     from preprocessor import slack_outbox as _outbox
-    if not reply or not since:
+    if not reply:
         return 0
     paths = _reply_files.named_paths(reply, EA_BOT_HOME)
     if not paths:
@@ -13364,8 +13365,7 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
             continue
         try:
             safe = _outbox.materialize_for_owner(
-                path, newer_than=since - _reply_files.MTIME_SLACK_S,
-                max_bytes=_reply_files.MAX_ATTACH_BYTES, fallback=False)
+                path, max_bytes=_reply_files.MAX_ATTACH_BYTES, fallback=False)
         except Exception as e:
             log.info(f"reply file not attached ({label}): {path}: {e}")
             continue
@@ -13467,7 +13467,7 @@ def _resident_post_run_detection(channel: str, thread_ts: str,
     except Exception as e:
         log.warning(f"resident new-project rooms failed: {e}")
     try:
-        _attach_reply_files(channel, thread_ts, reply, started_at,
+        _attach_reply_files(channel, thread_ts, reply,
                             _reply_files.transcript_commands(raw_slice),
                             "resident")
     except Exception as e:
@@ -17301,11 +17301,11 @@ Reminders:
         except Exception as e:
             log.warning(f"new-project rooms failed: {e}")
 
-        # A file the reply names and this turn made goes on the thread; a
-        # file for the Claude app only from a hand-off ask's turn.
+        # A file the reply names by full path goes on the thread; a file
+        # for the Claude app only from a hand-off ask's turn.
         try:
             _attach_reply_files(
-                channel, thread_ts, response, run_started,
+                channel, thread_ts, response,
                 [str((t[4] or {}).get("command", "")) for t in cr.tool_calls
                  if len(t) > 4 and isinstance(t[4], dict)],
                 "mono", handoff=asked if asked.get("handoff") else None, run_id=run_id)
@@ -17860,11 +17860,7 @@ def resident_router_loop():
                     log.warning(f"async delivery post failed: {e}")
                     continue
                 try:
-                    # A background report has no turn start: a file it
-                    # names counts when it changed in the window before.
-                    _attach_reply_files(ch, d["thread_ts"], text,
-                                        time.time() - _reply_files.ASYNC_WINDOW_S,
-                                        (), "delivery")
+                    _attach_reply_files(ch, d["thread_ts"], text, (), "delivery")
                 except Exception as e:
                     log.warning(f"async delivery files failed: {e}")
 

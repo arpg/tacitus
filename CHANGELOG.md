@@ -22,6 +22,10 @@ repository that preceded it.
   same conversation, the exact words it posted there in the last 15
   minutes, and you have not written since, the second copy is left out.
   Cards and files always arrive.
+- **A file Tacitus names arrives with the reply, however old it is.** A
+  PDF, Office file, CSV, image or zip named by its full path comes
+  attached even when an earlier turn wrote it, and a name with spaces is
+  seen too. The size limit (10 MB) and the types stay as they were.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each

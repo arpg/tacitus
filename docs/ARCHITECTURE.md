@@ -2670,14 +2670,15 @@ gets one block.
 A file the reply names goes on the thread after it (`reply_files.py`,
 `_attach_reply_files`): in the resident lane (the foreground reply and
 the late one), the per-thread lane and the router's async deliveries.
-Each full path in the reply (absolute, or `~/` for ea-bot's home) of a
-type a person opens (PDF, Office, CSV, image, zip) is read as ea-bot
-through `slack_outbox.materialize_for_owner`, with `newer_than` the turn
-start and a 10 MB cap checked on the descriptor that is read, and no
-owner fallback. A file the turn uploaded itself (`chat_upload.py
---file`) is skipped, and a (thread, sha256) log that the outbox drain
-also writes sends the same bytes to one thread once. An async report has
-no turn start, so it counts files changed in the two hours before it.
+Each full path in the reply (absolute, or `~/` for ea-bot's home; in a
+code span, as a word, or a name with spaces running to the end of its
+line) of a type a person opens (PDF, Office, CSV, image, zip) is read as
+ea-bot through `slack_outbox.materialize_for_owner`, with a 10 MB cap
+checked on the descriptor that is read, and no owner fallback. When the
+file was written does not matter: a reply that names a file an earlier
+turn made brings it again. A file the turn uploaded itself
+(`chat_upload.py --file`) is skipped, and a (thread, sha256) log that the
+outbox drain also writes sends the same bytes to one thread once.
 
 The Gmail client writes every Gmail draft, as plain text. A reply names
 the message it answers (`create-draft --reply-to-message-id`, or

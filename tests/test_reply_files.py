@@ -46,6 +46,35 @@ def test_a_code_span_may_hold_spaces():
     assert RF.named_paths(text, HOME) == ["/home/ea-bot/.ea/docs/nsf/Two pager v2.pdf"]
 
 
+def test_a_name_with_spaces_outside_a_code_span_runs_to_the_end_of_its_line():
+    """Nine stored replies named a file with spaces in its name with no code
+    span around it, and the bot saw no path. A full path that holds a space
+    is read from where it starts to the end of its line, when that ends in
+    a type a person opens; prose after a path, or two paths on one line,
+    leave the line to the word-by-word reading."""
+    text = ("Saved: ~/.ea/docs/p/Budget Notes v2.pdf\n"
+            "- **/home/ea-bot/.ea/letters/x/Letter for the Committee.docx**\n"
+            "Draft: ~/.ea/docs/p/Plan - draft one (for the team).pdf.\n"
+            "The PDF is at ~/.ea/docs/p/a.pdf, and the source is beside it.\n"
+            "Both: ~/.ea/docs/p/b.pdf and ~/.ea/docs/p/c.pdf\n"
+            "A link https://example.org/files/a b.pdf\n"
+            "Notes at ~/.ea/docs/p/meeting notes.md")
+    assert RF.named_paths(text, HOME) == [
+        "/home/ea-bot/.ea/docs/p/a.pdf",
+        "/home/ea-bot/.ea/docs/p/b.pdf",
+        "/home/ea-bot/.ea/docs/p/c.pdf",
+        "/home/ea-bot/.ea/docs/p/Budget Notes v2.pdf",
+        "/home/ea-bot/.ea/letters/x/Letter for the Committee.docx",
+        "/home/ea-bot/.ea/docs/p/Plan - draft one (for the team).pdf",
+    ]
+
+
+def test_the_age_of_a_file_is_not_a_rule():
+    """A file an earlier turn wrote, named again, comes again."""
+    assert not hasattr(RF, "MTIME_SLACK_S") and not hasattr(RF, "ASYNC_WINDOW_S")
+    assert "last changed during the turn" not in (RF.__doc__ or "")
+
+
 def test_what_is_not_a_path_to_attach():
     text = ("A bare name expeditions-two-pager.pdf, a relative docs/x.pdf, a URL "
             "https://example.org/files/paper.pdf and <https://a.b/c.pdf|link>, "

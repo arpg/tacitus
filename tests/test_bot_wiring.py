@@ -1053,13 +1053,16 @@ def test_a_poll_event_is_checked_before_the_bot_acts_on_it():
     assert "_doc_review_event(raw)" in _fn_body("_doc_review_tick")
 
 
-def test_a_reply_brings_the_files_it_names_and_the_turn_made():
-    """The recommendation letter reply named its PDF by path and attached nothing.
-    The bot attaches such a file: fresh, small, of a type a person opens,
-    read as the resident, and not one the turn uploaded itself."""
+def test_a_reply_brings_every_file_it_names_by_full_path():
+    """The recommendation letter reply named its PDF by path and attached
+    nothing. The bot attaches such a file: small, of a type a person opens,
+    read as the resident, and not one the turn uploaded itself. In 37 of
+    114 turns that named a file the reply still attached nothing, mostly a
+    file an earlier turn wrote (the bot's log: "was last changed before"),
+    and ten times the owner's next message asked for it; so the file comes
+    whenever it was written."""
     import os
     import tempfile
-    import time
     import types
     sys.path.insert(0, str(ROOT))
     from preprocessor import reply_files as RF
@@ -1071,14 +1074,15 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
         home = tmp / "ea-bot"
         letters = home / ".ea" / "letters"
         letters.mkdir(parents=True)
-        for name in ("new.pdf", "old.pdf", "own.pdf", "new.tex"):
+        for name in ("new.pdf", "old.pdf", "own.pdf", "new.tex", "Budget Notes v2.pdf"):
             (letters / name).write_bytes(b"%PDF " + name.encode())
         (letters / "big.pdf").write_bytes(b"x" * 64)
         os.utime(letters / "old.pdf", (1_000_000, 1_000_000))
+        os.symlink(letters / "new.pdf", letters / "link.pdf")
         reads = []
 
         def as_resident(path, newer_than, max_bytes, fallback):
-            reads.append((path, fallback))
+            reads.append((path, newer_than, fallback))
             return SO._read_staged_file(path, newer_than, max_bytes)
 
         uploads = []
@@ -1090,24 +1094,30 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
                        os=os, log=quiet, FRONTEND=frontend, EA_BOT_HOME=str(home),
                        _reply_files=RF, _SENT_FILES=RF.SentLog())
         reply = ("*Files:* `~/.ea/letters/new.pdf`, `~/.ea/letters/old.pdf`, "
-                 "~/.ea/letters/big.pdf, ~/.ea/letters/own.pdf and ~/.ea/letters/new.tex.")
+                 "~/.ea/letters/big.pdf, ~/.ea/letters/own.pdf, ~/.ea/letters/link.pdf "
+                 "and ~/.ea/letters/new.tex.\nSaved: ~/.ea/letters/Budget Notes v2.pdf")
         commands = [f"python3 chat_upload.py --channel s --file {letters / 'own.pdf'}"]
         attach = ns["_attach_reply_files"]
-        since = time.time() - 60
         thread = "t4"
         try:
             RF.MAX_ATTACH_BYTES = 32
             SO._read_runner = as_resident
             os.environ["EA_PRIVATE_DIR"] = str(tmp / "private")
-            assert attach("main", thread, reply, since, commands, "t") == 1
-            assert uploads == [("main", thread, "new.pdf", b"%PDF new.pdf")]
-            assert all(fallback is False for _, fallback in reads)
-            assert str(letters / "own.pdf") not in [p for p, _ in reads]
+            assert attach("main", thread, reply, commands, "t") == 3
+            assert uploads == [("main", thread, "new.pdf", b"%PDF new.pdf"),
+                               ("main", thread, "old.pdf", b"%PDF old.pdf"),
+                               ("main", thread, "Budget Notes v2.pdf", b"%PDF Budget Notes v2.pdf")]
+            # every read is the resident's, with no age limit and no fallback;
+            # the link, the large file and the turn's own upload stay out
+            assert all(fallback is False and not newer for _, newer, fallback in reads)
+            assert str(letters / "own.pdf") not in [p for p, _, _ in reads]
             # The same bytes go to one thread once; a revised file goes again.
-            assert attach("main", thread, reply, since, commands, "t") == 0
+            assert attach("main", thread, reply, commands, "t") == 0
             (letters / "new.pdf").write_bytes(b"%PDF new.pdf v2")
-            assert attach("main", thread, reply, since, commands, "t") == 1
-            assert attach("main", thread, "no paths here", since) == 0
+            assert attach("main", thread, reply, commands, "t") == 1
+            # the file an earlier turn wrote, asked for again in another thread
+            assert attach("main", "t5", "Here it is: ~/.ea/letters/old.pdf") == 1
+            assert attach("main", thread, "no paths here") == 0
             assert list((tmp / "private" / "upload-staging").iterdir()) == []
         finally:
             RF.MAX_ATTACH_BYTES, SO._read_runner = saved[0], saved[1]
@@ -1119,14 +1129,15 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
 
 def test_every_reply_lane_attaches_the_files_it_names():
     detect = _fn_body("_resident_post_run_detection")
-    assert "_attach_reply_files(channel, thread_ts, reply, started_at," in detect
+    assert "_attach_reply_files(channel, thread_ts, reply,\n" in detect
     assert "_reply_files.transcript_commands(raw_slice)" in detect
     assert "started_at=run_started, reply=reply)" in _fn_body("_try_resident_dispatch")
     router = _fn_body("resident_router_loop")
     assert 'reply=r["reply"])' in router
-    assert "_reply_files.ASYNC_WINDOW_S" in router
+    assert '_attach_reply_files(ch, d["thread_ts"], text, (), "delivery")' in router
     assert "_SENT_FILES.first_time(thread_ts, _file_digest(_safe))" in router
-    assert "channel, thread_ts, response, run_started," in BOT_SRC
+    assert "channel, thread_ts, response,\n" in BOT_SRC
+    assert "newer_than" not in _fn_body("_attach_reply_files")
 
 
 def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
