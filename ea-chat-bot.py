@@ -1139,7 +1139,7 @@ def _long_body_line(draft: dict, email_system: str = "outlook",
 
 def _long_body_refusal(draft: dict, email_system: str = "outlook") -> str:
     """The status line for a send click on a draft the card cannot show in
-    full (a card posted before the draft grew, or the Send-all card)."""
+    full (a card posted before the draft grew)."""
     return (f":no_entry: Nothing was sent: {_long_body_reason(draft)}. Open the draft "
             f"in {_mail_client_name(email_system)} to read all of it, and send it "
             f"from there.")
@@ -1276,40 +1276,10 @@ def _schedule_card(channel: str, thread_ts: str, draft_id: str, draft: dict,
                               [f"*Sends:* {when}"])
 
 
-# The most drafts one Send-all card lists; a larger run gets no such card.
-BULK_LIST_MAX = 10
-# The fields of each draft the card lists, in this order (_card_summary).
-_BULK_SUMMARY_LABELS = ("To", "From", "CC", "BCC", "Reply-To", "Subject")
-
-
-def _bulk_line(n: int, summary: dict) -> str:
-    """One draft on the Send-all card: its recipients and subject, inert."""
-    inert, ct = _chat.card_text.inert, _chat.card_text
-    parts = [f"*{label}:* {inert(summary[label], ct.field_limit(label))}"
-             for label in _BULK_SUMMARY_LABELS if summary.get(label)]
-    return f"{n}. " + "; ".join(parts or ["(no recipients)"])
-
-
 def _card_summary(card: "_chat.ConfirmationCard") -> dict:
     """The recipient and subject fields of a draft card, by label."""
     labels = ("To", "From", "CC", "BCC", "Reply-To", "Subject")
     return {f.label: f.value for f in getattr(card, "fields", None) or [] if f.label in labels}
-
-
-def _bulk_card(batch_id: str, n: int, summaries: list | None = None) -> "_chat.ConfirmationCard":
-    """The Send-all card for n live drafts: one line per draft with its
-    recipients and subject (`summaries`, the fields each draft's own card
-    showed). Both buttons carry the bare batch id."""
-    text = (f":outbox_tray: *{n} drafts are ready.* Send all of them at once, "
-            f"or use the card of each one.")
-    lines = [_bulk_line(i + 1, sm) for i, sm in enumerate(summaries or [])]
-    return _chat.ConfirmationCard(
-        kind="bulk", title=text, lines=lines,
-        actions=[_chat.CardAction("approve_bulk_send", f":outbox_tray: Send all {n}",
-                                  batch_id, "primary", "send all"),
-                 _chat.CardAction("dismiss_bulk_send", "Cancel", batch_id, "",
-                                  "one by one")],
-        block_id=f"bulk_send_{batch_id}", fallback_text="\n".join([text] + lines))
 
 
 def _event_values(channel: str, thread_ts: str, approve_value: str) -> tuple:
@@ -3587,18 +3557,16 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
                              email_system: str = "outlook",
                              gmail_email: str = "",
                              fingerprint: str = "",
-                             sendable: bool = True,
                              summary: dict | None = None) -> None:
     """Record that a :lock: block with live buttons now exists for a draft.
 
-    email_system/gmail_email are stored so a later send that does not
-    carry them in the button value (the bulk "Send all" card) still routes
-    to the right client. `fingerprint` is the content fingerprint of what
-    the block shows; a row without one never sends (the click re-cards).
-    A block with no Send button (`sendable` False: a body the card cannot
-    show in full) is not offered to the Send-all card. `summary` is the
-    recipients and subject the block shows (_card_summary), which the
-    Send-all card lists."""
+    email_system/gmail_email are stored so a later read of the draft that
+    has only its id (a refresh of the block, an edit) still routes to the
+    right client. `fingerprint` is the content fingerprint of what the
+    block shows; a row without one never sends (the click re-cards).
+    `summary` is the recipients and subject the block shows
+    (_card_summary), which a later turn in the thread is told
+    (_side_drafts_note)."""
     if not draft_id or not confirm_ts:
         return
     with _draft_confirm_lock:
@@ -3621,12 +3589,6 @@ def _note_draft_confirmation(draft_id: str, confirm_channel: str,
         _reply_draft_carded(draft_id, confirm_channel, confirm_ts)
     except Exception as e:
         log.warning(f"Replies rows of draft ...{draft_id[-12:]} not updated: {e}")
-    if not sendable:
-        return
-    try:
-        _queue_bulk_candidate(draft_id, confirm_channel, ea_channel, thread_ts)
-    except Exception as e:
-        log.debug(f"bulk card queue failed: {e}")
 
 
 def _set_draft_fingerprint(draft_id: str, message_ts: str, fingerprint: str,
@@ -3699,8 +3661,7 @@ def _retire_deleted_drafts(deleted_ids, label: str) -> int:
     """A draft deleted after its block was posted (a rewrite that replaced
     it, a Cancel from the model's side) leaves a live Send button behind
     that can only 404. Replace each such block with a status line and mark
-    the id finished, and retire any bulk card whose drafts are all gone.
-    Returns the number of blocks retired."""
+    the id finished. Returns the number of blocks retired."""
     retired = 0
     for draft_id in sorted(deleted_ids or []):
         entry = _load_draft_confirms().get(draft_id) or {}
@@ -3717,11 +3678,6 @@ def _retire_deleted_drafts(deleted_ids, label: str) -> int:
             log.warning(f"retiring block for deleted ...{draft_id[-12:]} failed: {e}")
         _mark_draft_confirmation(draft_id, "consumed")
         retired += 1
-    if retired:
-        try:
-            _retire_empty_bulk_cards()
-        except Exception as e:
-            log.debug(f"bulk card retire failed: {e}")
     return retired
 
 
@@ -5247,178 +5203,20 @@ def handle_sent_myself(ev: "_chat.ActionEvent"):
 
 
 # ---------------------------------------------------------------------------
-# Review interface: Edit in place, Handled, and one Send for a batch
+# A Send-all card from before that card was removed
 # ---------------------------------------------------------------------------
-_BULK_FILE = _private_state("bulk-send-batches.json")
-BULK_CARD_DELAY_S = 75.0
-_BULK_LOCK = threading.Lock()
-_BULK_PENDING: dict = {"ids": [], "timer": None, "dm_channel": ""}
-
-
-def _queue_bulk_candidate(draft_id: str, confirm_channel: str,
-                          ea_channel: str, thread_ts: str | None) -> None:
-    """Collect the Send blocks posted close together; when the run settles
-    and two or more are still live, one card offers to send them all."""
-    with _BULK_LOCK:
-        if draft_id not in _BULK_PENDING["ids"]:
-            _BULK_PENDING["ids"].append(draft_id)
-        _BULK_PENDING["dm_channel"] = confirm_channel
-        t = _BULK_PENDING.get("timer")
-        if t is not None:
-            t.cancel()
-        t = threading.Timer(BULK_CARD_DELAY_S, _post_bulk_card)
-        t.daemon = True
-        t.start()
-        _BULK_PENDING["timer"] = t
-
-
-def _load_bulk_batches() -> dict:
-    try:
-        return json.loads(_BULK_FILE.read_text())
-    except Exception:
-        return {}
-
-
-def _save_bulk_batches(data: dict) -> None:
-    try:
-        _BULK_FILE.write_text(json.dumps(data, indent=1))
-        os.chmod(_BULK_FILE, 0o600)
-    except OSError as e:
-        log.warning(f"bulk batch store failed: {e}")
-
-
-def _post_bulk_card() -> None:
-    with _BULK_LOCK:
-        ids = list(_BULK_PENDING["ids"])
-        dm_channel = _BULK_PENDING["dm_channel"]
-        _BULK_PENDING["ids"] = []
-        _BULK_PENDING["timer"] = None
-    confirms = _load_draft_confirms()
-    live = [d for d in ids if (confirms.get(d) or {}).get("status") == "live"
-            and (confirms.get(d) or {}).get("summary")]
-    if len(live) < 2 or not dm_channel:
-        return
-    if len(live) > BULK_LIST_MAX:
-        log.info(f"no Send-all card: {len(live)} drafts, more than one card lists")
-        return
-    summaries = [confirms[d]["summary"] for d in live]
-    ct = _chat.card_text
-    if any(ct.was_cut(ct.one_line(v, ct.field_limit(k)))
-           for sm in summaries for k, v in sm.items()):
-        log.info("no Send-all card: a draft's recipients or subject is longer than it shows")
-        return
-    batch_id = uuid.uuid4().hex[:12]
-    batches = _load_bulk_batches()
-    cutoff = time.time() - 48 * 3600
-    batches = {k: v for k, v in batches.items() if v.get("created", 0) > cutoff}
-    # Each draft's fingerprint as the card lists it: a draft that changed
-    # after this card was posted is not sent by it, as on its own card.
-    batches[batch_id] = {"ids": live, "created": time.time(), "dm_channel": dm_channel,
-                         "fingerprints": {d: confirms[d].get("fingerprint") or ""
-                                          for d in live}}
-    _save_bulk_batches(batches)  # card_ts is added below once the card exists
-    n = len(live)
-    try:
-        card_ts = _post_card(dm_channel, _bulk_card(batch_id, n, summaries)).id
-        batches = _load_bulk_batches()
-        if batch_id in batches and card_ts:
-            batches[batch_id]["card_ts"] = card_ts
-            _save_bulk_batches(batches)
-        log.info(f"Bulk send card posted for {n} drafts (batch {batch_id})")
-    except Exception as e:
-        log.warning(f"bulk card post failed: {e}")
-
-
-def _retire_empty_bulk_cards() -> int:
-    """A "Send all" card whose drafts are all sent, cancelled or deleted has
-    nothing left to do; replace it with a status line and drop the batch."""
-    confirms = _load_draft_confirms()
-    batches = _load_bulk_batches()
-    done = 0
-    for batch_id, batch in list(batches.items()):
-        ids = batch.get("ids") or []
-        if any((confirms.get(d) or {}).get("status") == "live" for d in ids):
-            continue
-        card_ts, dm = batch.get("card_ts"), batch.get("dm_channel")
-        if card_ts and dm:
-            try:
-                _replace_buttons_with_status(
-                    dm, card_ts, ":information_source: Every draft on this card has its answer. Nothing was done here.")
-            except Exception as e:
-                log.debug(f"bulk card {batch_id} update failed: {e}")
-            # Its drafts were settled on their own cards or in Outlook, so
-            # this card was never used: file it with them, out of the Inbox.
-            try:
-                FRONTEND.file_card(_card_ref(dm, card_ts))
-            except Exception as e:
-                log.warning(f"filing the Send-all card {batch_id} failed: {e}")
-        batches.pop(batch_id, None)
-        done += 1
-    if done:
-        _save_bulk_batches(batches)
-    return done
+# Such a card in a store still shows its two buttons. A press on either
+# sends nothing: its buttons give way to one line, and each draft keeps
+# its own card.
+RETIRED_BULK_LINE = ":information_source: Nothing was sent. Each draft has its own card."
 
 
 @app.action("approve_bulk_send")
-def handle_approve_bulk_send(ev: "_chat.ActionEvent"):
-    """One click sends every draft in the batch that still has a live
-    block. Each send mints its own token and updates its own block; the
-    gate is the same as a single Send, repeated."""
+@app.action("dismiss_bulk_send")
+def handle_retired_bulk_card(ev: "_chat.ActionEvent"):
     if not _verify_button_user(ev):
         return
-    batch_id = ev.value if isinstance(ev.value, str) else ""
-    batch = _load_bulk_batches().get(batch_id)
-    dm_channel, card_ts = ev.card.channel, ev.card.id
-    if not batch:
-        _replace_buttons_with_status(dm_channel, card_ts,
-                                     ":x: Nothing was sent: this card is too old. Use the card of each draft.")
-        return
-    ids = list(batch.get("ids") or [])
-    listed = batch.get("fingerprints") or {}
-    _replace_buttons_with_status(dm_channel, card_ts,
-                                 f":hourglass_flowing_sand: Sending {len(ids)} drafts...")
-
-    def _run():
-        sent = skipped = 0
-        for draft_id in ids:
-            # The same atomic claim the single Send uses: a draft already
-            # sent (individually, or by a second click of this card) is
-            # skipped, never sent twice.
-            entry = _claim_draft_for_send(draft_id)
-            if entry is None:
-                skipped += 1
-                continue
-            system = entry.get("email_system") or "outlook"
-            gmail_email = entry.get("gmail_email") or (_GMAIL_ACCOUNT if system == "gmail" else "")
-            draft = _fetch_draft_body(draft_id, email_system=system, gmail_email=gmail_email)
-            try:
-                # A draft that changed after this card or its own card was
-                # posted is not sent; its own card is replaced with the new
-                # content. The approval covers what this card listed.
-                fingerprint = entry.get("fingerprint") or ""
-                if not fingerprint or listed.get(draft_id) != fingerprint:
-                    fingerprint = ""
-                if _execute_send(entry.get("ea_channel") or CHANNEL_ID, entry.get("thread_ts") or "",
-                                 entry.get("message_ts"), draft_id,
-                                 conversation_id=draft.get("conversation_id", ""),
-                                 dm_channel=entry.get("channel") or dm_channel,
-                                 email_system=system, gmail_email=gmail_email,
-                                 fingerprint=fingerprint):
-                    sent += 1
-                else:
-                    skipped += 1
-            except Exception as e:
-                log.error(f"bulk send failed for ...{draft_id[-12:]}: {e}")
-        note = f":white_check_mark: Sent {sent} draft(s)."
-        if skipped:
-            note += (f" {skipped} not sent (already handled, stale, failed, or changed "
-                     f"since its card; a changed draft has a new card).")
-        _replace_buttons_with_status(dm_channel, card_ts, note)
-        batches = _load_bulk_batches()
-        batches.pop(batch_id, None)
-        _save_bulk_batches(batches)
-
-    threading.Thread(target=_run, daemon=True).start()
+    _replace_buttons_with_status(ev.card.channel, ev.card.id, RETIRED_BULK_LINE)
 
 
 # ---------------------------------------------------------------------------
@@ -5995,14 +5793,6 @@ def handle_reopen_closed(ev: "_chat.ActionEvent"):
     _replace_buttons_with_status(ev.card.channel, ev.card.id,
                                  f":leftwards_arrow_with_hook: {HOLD_SAID}" if ok
                                  else ":information_source: It changed since the card. Nothing was done.")
-
-
-@app.action("dismiss_bulk_send")
-def handle_dismiss_bulk_send(ev: "_chat.ActionEvent"):
-    if not _verify_button_user(ev):
-        return
-    _replace_buttons_with_status(ev.card.channel, ev.card.id,
-                                 ":no_entry_sign: Cancelled. Each draft keeps its own card.")
 
 
 # The web chat's Mark done or Needs me on a proposal card's thread answers
@@ -11527,7 +11317,6 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                              channel, thread_ts,
                              email_system=email_system, gmail_email=gmail_email,
                              fingerprint=getattr(card, "content_fingerprint", "") or "",
-                             sendable=any(a.id == "approve_send" for a in card.actions),
                              summary=_card_summary(card))
     _note_run_post("send")
     if dm_channel:
@@ -11657,7 +11446,7 @@ def _post_schedule_send_confirmation(channel: str, thread_ts: str | None,
     _note_draft_confirmation(draft_id, confirm_channel, confirm_ts,
                              channel, thread_ts,
                              fingerprint=draft.get("fingerprint", "") or "",
-                             sendable=False, summary=_card_summary(card))
+                             summary=_card_summary(card))
 
 
 def _resolve_dm_channel() -> str | None:
@@ -11734,7 +11523,7 @@ def _post_dm_breadcrumb(ea_channel: str, thread_ts: str | None, dm_channel: str,
     Every :lock: block is delivered to the owner's DM (the review surface).
     The thread where the request was made has to say so, or a reply that
     says "click Send" points at nothing. Skipped when there is no thread
-    (channel-root and cron drafts have the DM's Send-all card) and when
+    (a channel-root or cron draft's card is in the DM already) and when
     the request was made in the DM itself."""
     if not thread_ts or not dm_channel or not ea_channel or ea_channel == dm_channel:
         return
@@ -14082,11 +13871,6 @@ def _reconcile_vanished_drafts(force: bool = False) -> int:
         except Exception as e:
             log.warning(f"filing the settled card ...{draft_id[-12:]} failed: {e}")
         retired += 1
-    if retired:
-        try:
-            _retire_empty_bulk_cards()
-        except Exception as e:
-            log.debug(f"bulk card retire failed: {e}")
     return retired
 
 

@@ -205,9 +205,8 @@ the draft's lock, it archives and closes nothing and says so), Done: I sent
 it (closes and archives, the mail went out from Outlook; while a read shows
 the draft still in Drafts and its thread has no mail of the owner's since
 the card, it closes nothing, the card keeps its buttons and a line under it
-says so) and Cancel (keeps the draft, asks what to do instead). When two
-or more blocks are posted within about a minute, one Send-all card follows;
-its button repeats the single-Send gate for each draft that is still live.
+says so) and Cancel (keeps the draft, asks what to do instead). Each draft
+has its own card; no card sends several at once.
 
 Which ledger rows a send closes (`_close_ledger_for_draft`, shared by
 Send, Done: I sent it, No reply needed and a send found in Outlook; the closure policy
@@ -2176,8 +2175,8 @@ subtypes). On Slack, `start()` registers one catch-all bolt listener per
 kind that acks first and then dispatches, so ack timing is as before.
 
 **Cards and the card registry.** A confirmation (send a draft, create,
-move or delete an event, a scheduled send, a plugin's card, the
-send-all card, the room picker) is a neutral `ConfirmationCard`
+move or delete an event, a scheduled send, a plugin's card, the room
+picker) is a neutral `ConfirmationCard`
 (`chat/cards.py`): title, fields, body, actions, an optional select,
 footer. Each `CardAction` has an id, a label, a value, a style and a
 short `word`. An action with `ask` (a few words that name what to write)
@@ -2719,12 +2718,11 @@ interaction is refused with "already sending / already sent" instead of
 firing a second send (the first deletes a Gmail draft, so a second would
 404 over the "Sent" line). A send that fails because the draft is already
 gone is recorded as the success it was; a real failure returns the entry
-to `live`. The entry stores `email_system` and `gmail_email` so the bulk
-"Send all" card routes each draft to its own client. A `deleted` journal
-record for a draft whose block is still live retires that block
-(`_retire_deleted_drafts`, in both lanes and the late sweep) and any
-"Send all" card whose drafts are all handled, so a rewrite never leaves
-dead buttons behind.
+to `live`. The entry stores `email_system` and `gmail_email` so a later
+read of the draft by its id (a refresh of the block, an edit) goes to its
+own client. A `deleted` journal record for a draft whose block is still
+live retires that block (`_retire_deleted_drafts`, in both lanes and the
+late sweep), so a rewrite never leaves dead buttons behind.
 
 Every :lock: block is posted to the owner's DM with the bot; when the
 originating conversation is a thread, the bot also drops a one-line

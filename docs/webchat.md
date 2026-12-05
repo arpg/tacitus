@@ -1142,7 +1142,7 @@ What the post carried, and where it is now:
 | A reply under the post about an item | Ask on the item (or Ask on the briefing): a new conversation about the item, which the next briefing reads among the owner's messages |
 | The question of the day (`:seedling:`) | Home's question card, Ask (a new conversation with the question named); now on the remote lane too |
 | The push "Your morning briefing is ready" | "Your morning is ready", opening Home |
-| Send cards, the Send-all card, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
+| Send cards, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
 | A project room's slice of the briefing | none: Home lists every item, and the room keeps its conversations. `"briefing_rooms": true` in remote-llm.json brings the slices back (docs/llm-lanes.md, section 1) |
 | The post marker for the sentinel, the update line, the usage tip's day | unchanged: the handed-off post counts as posted |
 
@@ -1512,8 +1512,8 @@ bot (`home_items.Hooks`):
 - **Action requests holds what needs the lock.** Its list and its count
   leave out the card kinds Home holds (`action_requests.HOME_KINDS`,
   `listed`) and a reply turn's own thread; in practice it is the gated
-  cards: Send, Schedule, Send all, Create, Reschedule, Delete, Publish,
-  and a plugin's.
+  cards: Send, Schedule, Create, Reschedule, Delete, Publish, and a
+  plugin's.
 - **Turning it on.** Each card of those kinds still live in Action
   requests gives way once with one line, "This is on Home now."
   (`_settle_for_home`), and its row or case is a Home item.
@@ -2486,7 +2486,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 
 | Verb | Its forms | Instead of |
 |---|---|---|
-| Send (behind the lock, with Cancel) | Send, Send all N, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
+| Send (behind the lock, with Cancel) | Send, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |

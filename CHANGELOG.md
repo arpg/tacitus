@@ -6,6 +6,9 @@ repository that preceded it.
 
 ## Unreleased
 
+- **No more "Send all" card.** Each draft keeps its own Send card, and no
+  card offers to send several at once. A "Send all" card already on your
+  screen sends nothing when pressed.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each

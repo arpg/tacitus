@@ -109,7 +109,6 @@ def card_ns() -> dict:
 _CARDS_NS = card_ns()
 send_card = _CARDS_NS["_send_card"]
 schedule_card = _CARDS_NS["_schedule_card"]
-bulk_card = _CARDS_NS["_bulk_card"]
 event_card = _CARDS_NS["_event_card"]
 event_update_card = _CARDS_NS["_event_update_card"]
 event_delete_card = _CARDS_NS["_event_delete_card"]
@@ -142,10 +141,6 @@ def card_for(name: str, g: dict) -> ConfirmationCard:
         return schedule_card(a["channel"], a["thread_ts"], a["draft_id"], s["draft"],
                              a["send_after"], when, a["description"], a["ledger_id"],
                              s.get("sched_warning", ""))
-    if builder == "post_bulk_card":
-        confirms = s.get("confirms") or {}
-        live = [d for d in s["bulk"]["ids"] if (confirms.get(d) or {}).get("status") == "live"]
-        return bulk_card("b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"[:12], len(live))
     ns = core_ns(s.get("stash_ref", PAYLOAD_REF))
     base = {"thread_ts": a["thread_ts"], "ea_channel": a["channel"]}
     if builder == "post_event_confirmation":
@@ -194,7 +189,7 @@ def card_for(name: str, g: dict) -> ConfirmationCard:
 
 
 CARD_GOLDENS = [n for prefix in ("build_send_confirmation", "post_schedule_send_confirmation",
-                                 "post_bulk_card", "post_event_confirmation",
+                                 "post_event_confirmation",
                                  "post_event_update_confirmation",
                                  "post_event_delete_confirmation", "room_picker")
                 for n in goldens(prefix)]
@@ -204,7 +199,7 @@ def test_every_golden_is_covered():
     covered = set(CARD_GOLDENS) | set(goldens("replace_buttons_with_status")) \
         | set(goldens("post_dm_breadcrumb"))
     assert covered == {p.name for p in GOLDEN.glob("*.json")}
-    assert len(CARD_GOLDENS) == 23
+    assert len(CARD_GOLDENS) == 21
 
 
 class FakeClient:

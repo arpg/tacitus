@@ -251,16 +251,15 @@ def test_the_bots_own_posts_never_dispatch_as_the_owner():
     assert not (ROOT / "preprocessor" / "dashboard_bridge.py").exists()
 
 def test_click_stores_live_in_the_private_dir_and_migrate_once():
-    """button-payloads, draft-confirmations and bulk-send-batches are
-    read through _private_state: the crh-only dir, with a one-time copy
-    of an older ~/.ea/state file."""
+    """button-payloads and draft-confirmations are read through
+    _private_state: the crh-only dir, with a one-time copy of an older
+    ~/.ea/state file."""
     import logging
     import os
     import tempfile
     import types
     tmp_path = Path(tempfile.mkdtemp(prefix="ea-private-state-"))
-    for name in ("draft-confirmations.json", "bulk-send-batches.json",
-                 "button-payloads.json"):
+    for name in ("draft-confirmations.json", "button-payloads.json"):
         assert f'_private_state("{name}")' in BOT_SRC, name
         assert f'EA_DIR / "state" / "{name}"' not in BOT_SRC, name
     priv, ea = tmp_path / "priv", tmp_path / "ea"
@@ -650,23 +649,15 @@ def test_per_topic_sessions_keep_chat_off_the_resident():
 
 def test_review_interface_and_cron_drafts():
     """Every Send block carries Edit, Handled and Sent-myself next to Send
-    and Cancel; several blocks in one run get a Send-all card; a cron
-    agent's drafts are labelled and swept to the channel root; a staged
-    attendee list reaches the command line as a string."""
+    and Cancel; a cron agent's drafts are labelled and swept to the channel
+    root; a staged attendee list reaches the command line as a string."""
     assert "_send_card(" in _fn_body("_build_send_confirmation")
     card = _fn_body("_send_card")
     for action in ("approve_send", "cancel_send", "edit_draft", "draft_handled", "sent_myself"):
         assert f'_chat.CardAction("{action}"' in card, action
     for reg in ('@app.action("edit_draft")', '@app.view("edit_draft_modal")',
-                '@app.action("draft_handled")', '@app.action("approve_bulk_send")',
-                '@app.action("dismiss_bulk_send")'):
+                '@app.action("draft_handled")'):
         assert reg in BOT_SRC, reg
-    assert "_queue_bulk_candidate(draft_id, confirm_channel, ea_channel, thread_ts)" in _fn_body("_note_draft_confirmation")
-    bulk = _fn_body("handle_approve_bulk_send")
-    # Each draft is sent through the same atomic claim the single Send uses
-    # (the age gate now lives inside the claim), and Gmail routes by system.
-    assert "_execute_send(" in bulk and "_claim_draft_for_send(draft_id)" in bulk
-    assert "email_system=system" in bulk
     handled = _fn_body("handle_draft_handled")
     assert "delete-draft" in handled and "_close_ledger_for_draft(" in handled and "archive-conversation" in handled
     # The owner set both: No reply needed and Done: I sent it take the

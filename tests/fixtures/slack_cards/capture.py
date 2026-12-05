@@ -24,7 +24,6 @@ import sys
 import threading
 import time
 import types
-import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -40,7 +39,6 @@ DRAFT_ID = "AAMkDRAFT1"
 CONFIRM_TS = "1700000001.000200"
 PERMALINK = "https://example.slack.com/archives/D_OWNER/p1700000001000200"
 PAYLOAD_REF = "0123456789abcdef0123456789abcdef"
-BATCH_HEX = "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
 ZOOM = "https://example.zoom.us/j/1234567890"
 
 # The signatures the inputs below are written for. A mismatch stops the run.
@@ -51,7 +49,6 @@ EXPECTED_SIGNATURES = {
     "_post_schedule_send_confirmation":
         "(channel: str, thread_ts: str | None, draft_id: str, send_after: str, "
         "description: str = '', ledger_id: str = '')",
-    "_post_bulk_card": "() -> None",
     "_post_event_confirmation":
         "(channel: str, thread_ts: str, subject: str, start: str, end: str, "
         "attendees: str, location: str = '', body: str = '', online: bool = False, "
@@ -125,7 +122,7 @@ def _quiet(*a, **k):
 
 
 def build_ns(*, draft=None, sched_warning="", dm=DM, stash_ref=PAYLOAD_REF,
-             confirms=None, bulk=None, active=None, permalink_error=False):
+             confirms=None, active=None, permalink_error=False):
     rec = Recorder()
     rec.permalink_error = permalink_error
     ns = {
@@ -149,18 +146,10 @@ def build_ns(*, draft=None, sched_warning="", dm=DM, stash_ref=PAYLOAD_REF,
     exec(compile(block_src("# ── Staged button payloads", "\ndef _post_event_confirmation("),
                  "bot[staged]", "exec"), ns)
     ns["_stash_button_payload"] = lambda payload: stash_ref
-    # The bulk card's state, in memory.
-    store = {"batches": {}}
     ns.update({
         # the picker is a collaborator-mode card: rooms on
         "_rooms_on": lambda: True, "ROOMS_OFF_TEXT": "",
-        "_BULK_LOCK": threading.Lock(),
-        "_BULK_PENDING": {"ids": list((bulk or {}).get("ids", [])), "timer": None,
-                          "dm_channel": (bulk or {}).get("dm_channel", "")},
         "_load_draft_confirms": lambda: copy.deepcopy(confirms or {}),
-        "_load_bulk_batches": lambda: copy.deepcopy(store["batches"]),
-        "_save_bulk_batches": lambda data: store.update(batches=copy.deepcopy(data)),
-        "uuid": types.SimpleNamespace(uuid4=lambda: types.SimpleNamespace(hex=BATCH_HEX)),
     })
     for name in HELPERS + ("_post_dm_breadcrumb",) + tuple(EXPECTED_SIGNATURES):
         exec(compile(fn_src(name), f"bot[{name}]", "exec"), ns)
@@ -241,15 +230,6 @@ def cases():
         (CHANNEL, THREAD_TS, DRAFT_ID, "2030-04-21T09:00", "x" * 400, "")
     yield b, "no_dm", {"draft": DRAFT_NO_CC, "dm": None}, \
         (CHANNEL, THREAD_TS, DRAFT_ID, "2030-04-21T09:00", "", "")
-
-    b = "_post_bulk_card"
-    live = {"live": {"status": "live"}, "sent": {"status": "sent"}}
-    yield b, "two_live", {"bulk": {"ids": ["AAMkDRAFT1", "AAMkDRAFT2"], "dm_channel": DM},
-                          "confirms": {"AAMkDRAFT1": live["live"], "AAMkDRAFT2": live["live"]}}, ()
-    yield b, "three_live_one_sent", {
-        "bulk": {"ids": ["AAMkDRAFT1", "AAMkDRAFT2", "AAMkDRAFT3", "AAMkDRAFT4"], "dm_channel": DM},
-        "confirms": {"AAMkDRAFT1": live["live"], "AAMkDRAFT2": live["live"],
-                     "AAMkDRAFT3": live["live"], "AAMkDRAFT4": live["sent"]}}, ()
 
     b = "_post_event_confirmation"
     yield b, "basic", {}, (CHANNEL, THREAD_TS, "Project sync", "2026-10-06T14:00",

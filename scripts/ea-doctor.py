@@ -376,8 +376,7 @@ def _private_dir() -> Path:
 
 # Stores the bot reads at click time; they live in the private dir, out of
 # the LLM user's reach.
-PRIVATE_STORES = ("button-payloads.json", "draft-confirmations.json",
-                  "bulk-send-batches.json")
+PRIVATE_STORES = ("button-payloads.json", "draft-confirmations.json")
 WEBHOOKS = "slack_webhooks.json"
 
 
