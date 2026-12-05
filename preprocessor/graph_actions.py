@@ -1057,6 +1057,71 @@ def cmd_web_links(args):
     print(json.dumps({"links": links, "errors": errors}, indent=2))
 
 
+# The most time one draft-states run spends on its reads: the bot runs it
+# on its own loop, so a slow mailbox costs one pass, not the loop.
+DRAFT_STATES_BUDGET_S = 30
+
+
+def _not_found(e: Exception) -> bool:
+    """True when a read failed because the item is not there (HTTP 404)."""
+    status = getattr(getattr(e, "response", None), "status_code", None)
+    if status is None:
+        status = getattr(e, "status_code", None) or getattr(getattr(e, "resp", None), "status", None)
+    try:
+        return int(status) == 404
+    except (TypeError, ValueError):
+        return False
+
+
+def cmd_draft_states(args):
+    """Whether each draft is still a draft, one small read per id:
+    {"states": {id: "draft" | "gone"}, "errors": {id: why}}. "gone" is a
+    read that finds no such item (a send from the mail program moves an
+    Outlook draft to Sent Items under a new id, and Gmail removes a sent
+    draft; a delete there does the same) or one that shows it is no longer
+    a draft. Any other failure is an error, never "gone".
+
+    The bot's check of its open Send cards runs it as the owner: one
+    process for every open card of one account. With --email the ids are
+    that Gmail account's draft ids. An id that is not a plain mail id never
+    reaches the service."""
+    try:
+        import mail_mediation as _mm
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import mail_mediation as _mm
+    import time as _time
+    states, errors = {}, {}
+    ids = []
+    for did in dict.fromkeys(args.message_id or []):
+        if _mm.is_plain_id(did):
+            ids.append(did)
+        else:
+            errors[str(did)[:24]] = "not a plain mail id"
+    if args.email:
+        from gmail_client import draft_states as _gmail_draft_states
+        got = _gmail_draft_states(args.email, ids) if ids else {"states": {}, "errors": {}}
+        states.update(got.get("states") or {})
+        errors.update(got.get("errors") or {})
+        print(json.dumps({"states": states, "errors": errors}, indent=2))
+        return
+    deadline = _time.monotonic() + DRAFT_STATES_BUDGET_S
+    for did in ids:
+        if _time.monotonic() > deadline:
+            errors[did] = "out of time; the next check reads it"
+            continue
+        try:
+            msg = graph.graph_get(f"/me/messages/{did}", {"$select": "id,isDraft"},
+                                  deadline=deadline)
+        except Exception as e:
+            if _not_found(e):
+                states[did] = "gone"
+            else:
+                errors[did] = str(e)[:200]
+            continue
+        states[did] = "gone" if (msg or {}).get("isDraft") is False else "draft"
+    print(json.dumps({"states": states, "errors": errors}, indent=2))
+
+
 def cmd_get_message(args):
     try:
         msg = graph.get_message_full(args.message_id)
@@ -2861,6 +2926,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--conversation-id", action="append", required=True,
                    help="A conversationId; repeat for more")
     p.set_defaults(func=cmd_web_links)
+
+    # draft-states (the bot's check of its open Send cards: still a draft?)
+    p = sub.add_parser(
+        "draft-states",
+        help="Whether each draft is still a draft (the bot's check of its "
+             "open Send cards)",
+        allow_abbrev=False)
+    p.add_argument("--message-id", action="append", required=True,
+                   help="A draft id (a Gmail draft id with --email); repeat for more")
+    p.add_argument("--email", default="",
+                   help="The Gmail account the draft ids belong to; none: Outlook")
+    p.set_defaults(func=cmd_draft_states)
 
     # resolve-contact — find email by name via People API
     p = sub.add_parser("resolve-contact", help="Look up a person's email by name", allow_abbrev=False)

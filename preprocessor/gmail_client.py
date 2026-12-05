@@ -614,6 +614,35 @@ def list_drafts(email: str, max_results: int = 10, since_epoch: float = 0.0) -> 
     return {"drafts": out}
 
 
+def draft_states(email: str, draft_ids: list) -> dict:
+    """Whether each draft is still a draft, one small read per id:
+    {"states": {id: "draft" | "gone"}, "errors": {id: why}}. A send from
+    Gmail removes the draft, and so does a delete there, so a read that
+    finds no such draft (HTTP 404) is "gone"; any other failure is an
+    error. Reads only (graph_actions draft-states, the bot's check of its
+    open Send cards)."""
+    ids = list(dict.fromkeys(d for d in draft_ids or () if d))
+    service = _get_service(email)
+    if not service:
+        return {"states": {}, "errors": {d: f"No Gmail credentials for {email}" for d in ids}}
+    states, errors = {}, {}
+    for did in ids:
+        try:
+            service.users().drafts().get(userId="me", id=did, format="minimal").execute()
+        except HttpError as e:
+            status = getattr(e, "status_code", None) or getattr(getattr(e, "resp", None), "status", None)
+            if str(status) == "404":
+                states[did] = "gone"
+            else:
+                errors[did] = f"Gmail API error: {e}"[:200]
+            continue
+        except Exception as e:
+            errors[did] = str(e)[:200]
+            continue
+        states[did] = "draft"
+    return {"states": states, "errors": errors}
+
+
 def _journal(action: str, result: dict, verb: str, email: str,
              ledger_ids=()) -> None:
     """Record a successful draft mutation in the draft-events journal, the

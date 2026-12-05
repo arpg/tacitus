@@ -441,6 +441,85 @@ def test_web_links_is_the_owners_verb_only():
                              ["web-links", "--conversation-id", "C"])
 
 
+# ── draft-states: whether each open Send card's draft is still a draft ─
+
+def _http_error(status):
+    import requests
+    resp = requests.Response()
+    resp.status_code = status
+    return requests.exceptions.HTTPError(f"{status} Client Error: for url", response=resp)
+
+
+def test_draft_states_reads_each_draft_once_and_says_gone_only_on_a_404():
+    """One small read per id (id and isDraft, no body): a draft is "draft",
+    a 404 or a message no longer a draft is "gone", and an outage is an
+    error, never "gone". An odd id never reaches Graph."""
+    import json as _json
+    asked = []
+
+    def fake_get(endpoint, params=None, **kw):
+        asked.append((endpoint, params))
+        did = endpoint.rsplit("/", 1)[1]
+        if did == "AAMkSENT=":
+            raise _http_error(404)
+        if did == "AAMkDOWN=":
+            raise _http_error(503)
+        return {"id": did, "isDraft": did != "AAMkMOVED="}
+
+    odd = "x' or 1 eq 1"
+    with patch.object(ga.graph, "graph_get", fake_get):
+        out, _err = _capture(ga.cmd_draft_states, SimpleNamespace(
+            message_id=["AAMkLIVE=", "AAMkSENT=", "AAMkLIVE=", "AAMkMOVED=", "AAMkDOWN=", odd],
+            email=""))
+    got = _json.loads(out)
+    assert got["states"] == {"AAMkLIVE=": "draft", "AAMkSENT=": "gone", "AAMkMOVED=": "gone"}
+    assert set(got["errors"]) == {"AAMkDOWN=", odd} and "503" in got["errors"]["AAMkDOWN="]
+    assert [e for e, _p in asked] == ["/me/messages/AAMkLIVE=", "/me/messages/AAMkSENT=",
+                                      "/me/messages/AAMkMOVED=", "/me/messages/AAMkDOWN="]
+    assert all(p == {"$select": "id,isDraft"} for _e, p in asked)
+
+
+def test_draft_states_reads_gmail_drafts_by_their_account():
+    """With --email the ids are that account's Gmail drafts: a 404 (sent or
+    deleted in Gmail) is "gone", any other failure an error."""
+    import json as _json
+    import types
+    import gmail_client
+    from googleapiclient.errors import HttpError
+    asked = []
+
+    def draft_get(userId, id, format):
+        asked.append((userId, id, format))
+
+        def execute():
+            if id == "r2222222":
+                raise HttpError(types.SimpleNamespace(status=404, reason="Not Found"), b"{}")
+            if id == "r3333333":
+                raise HttpError(types.SimpleNamespace(status=500, reason="Backend Error"), b"{}")
+            return {"id": id}
+        return types.SimpleNamespace(execute=execute)
+
+    service = types.SimpleNamespace(users=lambda: types.SimpleNamespace(
+        drafts=lambda: types.SimpleNamespace(get=draft_get)))
+    with patch.object(gmail_client, "_get_service", lambda email, interactive=False: service):
+        out, _err = _capture(ga.cmd_draft_states, SimpleNamespace(
+            message_id=["r1111111", "r2222222", "r3333333"], email="rowan.okafor31@example.com"))
+    got = _json.loads(out)
+    assert got["states"] == {"r1111111": "draft", "r2222222": "gone"}
+    assert list(got["errors"]) == ["r3333333"]
+    assert all(f == "minimal" for _u, _i, f in asked)
+    with patch.object(gmail_client, "_get_service", lambda email, interactive=False: None):
+        assert gmail_client.draft_states("rowan.okafor31@example.com", ["r1111111"])["states"] == {}
+
+
+def test_draft_states_is_the_owners_verb_only():
+    """The bot runs it as the owner over its own card registry."""
+    assert not mm.is_safe("graph_actions", "draft-states")
+    args = ga.build_parser().parse_args(["draft-states", "--message-id", "AAMkA=",
+                                         "--message-id", "AAMkB="])
+    assert args.func is ga.cmd_draft_states and args.message_id == ["AAMkA=", "AAMkB="]
+
+
 # ── mediation ──────────────────────────────────────────────────────────
 
 def test_get_conversation_is_a_safe_mediated_read():

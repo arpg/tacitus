@@ -193,8 +193,12 @@ lane passes the owner's words as `--owner-allows` when he said the time is
 fine anyway. A staged invite's Create card names what its time overlaps
 (`offer_check.event_check`), and an invite that would give someone outside
 such a time gets no card: the thread gets the reason and one turn is told
-it, unless the staged event carries `owner_allows`. It has five
-buttons: Send (mints the token and sends), Edit (opens the body in
+it, unless the staged event carries `owner_allows`. It has four
+buttons, five on a card whose send from the mail program the router's
+check cannot see (`_sends_seen`: a Gmail card with no account, or a mail
+system the check does not read); an Outlook or Gmail card settles by
+itself when its draft leaves Drafts (`_reconcile_vanished_drafts`, below).
+The buttons: Send (mints the token and sends), Edit (opens the body in
 a modal; Save runs `update-draft` and redraws the draft's live block, the
 one the registry names, so the reviewed text is the sent text; a draft
 whose card is retired or past the click window gets a new card, and a sent
@@ -202,7 +206,8 @@ one or one a send has claimed gets none), No reply needed (deletes the
 draft, archives the source thread and closes the ledger row: the owner
 dealt with it or no reply is owed; when the delete fails or a send holds
 the draft's lock, it archives and closes nothing and says so), Done: I sent
-it (closes and archives, the mail went out from Outlook; while a read shows
+it (on such a card, and on a card posted before the check covered its
+system: closes and archives, the mail went out from Outlook; while a read shows
 the draft still in Drafts and its thread has no mail of the owner's since
 the card, it closes nothing, the card keeps its buttons and a line under it
 says so) and Cancel (keeps the draft, asks what to do instead). Each draft
@@ -461,8 +466,8 @@ in that thread once; a record nobody owns after five minutes gets its
 block at the EA channel root. The sweep is guarded by the
 draft-confirmation registry and skipped while a resident turn is in
 flight. It runs on every router tick whether or not the resident pane is
-on, as do the outbox drain and the check that retires a block whose
-draft was sent or deleted in Outlook; with `resident_mode: false` the
+on, as do the outbox drain and the check that settles a block whose
+draft was sent or deleted in Outlook or Gmail; with `resident_mode: false` the
 sweep is what gives a cron agent's or a shell's draft its Send block.
 
 ## Install modes
@@ -2494,11 +2499,35 @@ drafts and ledgers nothing, and an empty week exits before Claude.
 After a reply goes out on an applicant thread (Send, "Done: I sent it", or
 an Outlook send the bot detects) the bot runs `file-conversation`, which
 moves that conversation's inbound mail into the folder. The bot's
-`_reconcile_vanished_drafts` tick (every five minutes) retires any live
-Send block whose draft left Drafts outside the card: "Sent from Outlook"
-when the user's own mail went out in the conversation after the block
-was posted (then the same ledger close and filing as Send), "Deleted in
-Outlook" otherwise.
+`_reconcile_vanished_drafts` check rides the router tick and settles any
+live Send block whose draft left Drafts outside the card, Outlook and
+Gmail alike. Every minute it reads each draft of a card inside its click
+window (older live rows every five minutes) with one `graph_actions.py
+draft-states` run per account, a small read per id that answers "draft"
+or "gone"; only a gone draft's thread is read. "Sent from Outlook" (or
+Gmail) when the user's own mail went out in the conversation after the
+block was posted (then the same ledger close, filing and offer holds as
+Send); "Deleted in Outlook" once the draft has
+been gone three minutes with no such mail, since Sent Items can trail a
+send. The row moves from live to consumed in one claim, so a Send click
+in the same moment and the check never both act. A send from the mail
+program settles its card about a minute after it leaves Drafts.
+
+**The send record** (`preprocessor/send_record.py`) keeps one line per
+draft that goes out, in the owner-private `draft-sends.jsonl` (0600):
+an opaque id (a hash of the draft id), the mail system, the path (the
+Send button, the mail program as the check above found it, or "Done: I
+sent it"), when the card was posted and when the mail went, and how far
+the words that went moved from the words drafted: edited or not, the
+similarity ratio, and the words added and removed. No text, subject or
+recipient. The drafted body is the assistant's last text on the card: its
+revisions replace it, while the owner's edit in the card's Edit window
+(which also sets `edited_in_card`) and a change made outside the card do
+not. While the card is open the registry row holds that body as salted
+word hashes (`send_record.hold`), never words, and the row loses it when
+the card settles. `send_record.py report [--weeks N] [--json]` gives, by
+week, the share sent by each path, the share edited before sending
+(overall and by path) and the median edit size.
 
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
@@ -4042,6 +4071,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/draft_capture.py` | EA draft bodies retained one month; paired against sent mail so the monthly harvest can learn from the user's edits |
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |
+| `preprocessor/send_record.py` | One line per draft that goes out (owner-only, numbers only): the path, the card and send times, and how far the sent words moved from the drafted ones; `report` by week |
 | `preprocessor/voice_eval.py` | Blind test of the writer's voice: held-out real emails, back-translated briefs, one draft per arm, a judge and the user's vote |
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |

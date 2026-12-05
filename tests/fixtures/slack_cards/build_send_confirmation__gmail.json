@@ -81,16 +81,6 @@
           },
           "type": "button",
           "value": "{\"thread_ts\": \"1700000000.000100\", \"draft_id\": \"r-1234567890123\", \"conversation_id\": \"\", \"ea_channel\": \"C_MAIN\", \"email_system\": \"gmail\", \"gmail_email\": \"jo.ambrose4@example.com\"}"
-        },
-        {
-          "action_id": "sent_myself",
-          "text": {
-            "emoji": true,
-            "text": ":incoming_envelope: Done: I sent it",
-            "type": "plain_text"
-          },
-          "type": "button",
-          "value": "{\"thread_ts\": \"1700000000.000100\", \"draft_id\": \"r-1234567890123\", \"conversation_id\": \"\", \"ea_channel\": \"C_MAIN\", \"email_system\": \"gmail\", \"gmail_email\": \"jo.ambrose4@example.com\"}"
         }
       ],
       "type": "actions"

@@ -103,7 +103,10 @@ source of truth is `cases()` in `capture.py`.
 
 The event goldens were rewritten when the event cards began to show the
 whole invite text, every attendee and, for a move or a delete, the bot's
-own read of the event (`stubs.event`) instead of the staged labels.
+own read of the event (`stubs.event`) instead of the staged labels. The
+send goldens lost the "Done: I sent it" button when the router's check
+began to settle Outlook and Gmail cards by itself; a card that check
+cannot read keeps it (`tests/test_slack_card_render.py`).
 - `room_picker`: `query_three_candidates` (three Open buttons, a
   five-option menu where an empty name falls back to the id, Create with the
   query), `thread_three_candidates` (empty query wording), 
