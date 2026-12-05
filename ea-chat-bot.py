@@ -149,6 +149,12 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         # briefing goes (Home, or a post as before).
         from preprocessor import home_screen as _home_screen
         _web.home = _home_screen.Home(_web)
+        # The owner's passkey for a send (docs/SECURITY.md, The Graph gate):
+        # with a key installed for the gate, a tap on Send, Schedule or
+        # Send all is answered with a request the owner's device signs.
+        _web.proof = lambda ev, answer: _gate_proof(ev, answer)
+        from preprocessor import gate_passkey_page as _gate_passkey_page
+        _web.settings_pages["passkey"] = _gate_passkey_page.PasskeySettings(_web)
         _web.settings_pages["home"] = _home_screen.HomeSettings(_web)
         # The sky tile on Home (docs/webchat.md, The sky): its part of
         # Home's Settings page, in the owner-private sky.json.
@@ -5007,6 +5013,20 @@ def _clicked_card(ev: "_chat.ActionEvent") -> "_chat.MessageRef":
 def _card_value(ev) -> dict:
     """The clicked button's value as a dict; {} when it is not one."""
     return ev.value if isinstance(ev.value, dict) else {}
+
+
+# ---------------------------------------------------------------------------
+# The owner's passkey for a send (the Graph gate, docs/SECURITY.md)
+# ---------------------------------------------------------------------------
+def _gate_proof(ev, answer):
+    """The web chat's hook for a tap (WebFrontend.proof): the request the
+    owner's device must sign for this Send, Schedule or Send all, or the
+    device's answer handed to the gate (gate_passkey_page.tap). The drafts
+    and their fingerprints come from the bot's own records of its cards."""
+    from preprocessor import gate_passkey_page as _page
+    return _page.tap(ev.action_id, ev.value, ev.card.id, answer,
+                     confirms=_load_draft_confirms, batches=_load_bulk_batches)
+
 
 # Confirmation buttons are self-contained (the payload carries draft/event
 # ids; the token is minted at click time), so they keep working across bot

@@ -623,7 +623,8 @@ GATE_ENV = Path("/etc/ea-gate/gate.env")
 GATE_LOG = Path("/var/log/ea-gate/gate.log")
 # The gate's own code: a change to one of these in the repo reaches the gate
 # only by the installer's --update, run with sudo.
-GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py")
+GATE_FILES = ("preprocessor/graph_gate.py", "preprocessor/graph_gate_policy.py",
+              "preprocessor/graph_gate_passkey.py")
 GATE_FIX = "sudo bash deploy/enable-graph-gate.sh"
 MICROSOFT_TOKENS = ("msal_token_cache.json", "msal_tokens.json")
 
@@ -692,7 +693,10 @@ def check_graph_gate(ctx: Ctx, marker: Path = GATE_MARKER, tree: Path = GATE_TRE
         out.append(res("WARN", name, "observe mode: the gate sends what its list would refuse and "
                        "marks the log line", GATE_FIX + " --enforce"))
     else:
-        out.append(res("PASS", name, "enforce mode, signed in"))
+        n = int(info.get("passkeys") or 0)
+        out.append(res("PASS", name, "enforce mode, signed in; " + (
+            f"a send needs the owner's passkey ({n} installed)" if n
+            else "no passkey installed: a send needs the Send button only")))
     out.append(_gate_refusals(log if log is not None else GATE_LOG, now if now is not None else time.time()))
     return out
 
