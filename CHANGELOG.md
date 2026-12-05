@@ -6,6 +6,25 @@ repository that preceded it.
 
 ## Unreleased
 
+- **Each new email is read once.** Two background checks that start in
+  the same minute no longer both ask your own model about the same new
+  email, so they cannot keep two different summaries of it.
+- **A background job that keeps failing shows on the status light.** A
+  scheduled check that fails three times in a row turns the light, with
+  the job's name in plain words; its next good run clears it.
+- **No work on reports nobody sees.** With debug mode off, the reports
+  only debug mode shows are no longer put together, and a test of
+  Tacitus's answers that keeps failing goes to the status light instead.
+- **The nightly look at your open items reads only what changed.** A
+  project with no new mail, no change to its items and nothing you sent
+  since the last look is skipped, so far fewer AI calls each night.
+- **Logs stop growing without end.** A daily step packs old run logs
+  into one archive a month and trims large logs, and the closure check
+  writes each near miss once instead of on every run.
+- **Scheduled jobs start a few minutes apart.** New installs no longer
+  start most jobs on the hour, when Outlook limits a burst of reads.
+  Existing installs can run setup again to take the new times; this is
+  optional.
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
