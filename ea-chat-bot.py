@@ -2163,6 +2163,14 @@ STAGE_TOKEN_NOTE = (
     "pending-schedule-send.{token}.json, and the same for every other pending-*.json file. "
     "The content of the file stays the same.")
 
+# What every chat turn's prompt says about the reply's words: the owner
+# reads a draft as a recipient and a subject, never as the handles the
+# tools use (a reply named "draft `m21`" and "preflight passed").
+OWNER_TEXT_RULE = (
+    "OWNER-FACING TEXT: name a draft by its recipient and subject. Never show the user a "
+    "draft id (such as m12), a message id, a script verb (such as update-draft or "
+    "preflight) or a script name.")
+
 
 def _side_drafts_note(thread_ts: str) -> str:
     """The drafts made in this thread whose Send card is up or closed
@@ -16385,6 +16393,8 @@ STAGED EVENTS (JSON shapes and workflows):
 
 {tools_block}
 
+{OWNER_TEXT_RULE}
+
 {task_block}"""
         elif reply_only:
             log.info("Using SLIM reply prompt (skipping full CLAUDE.md)")
@@ -16462,6 +16472,7 @@ If the email cannot be found, tell the user IMMEDIATELY. Do NOT search repeatedl
 Plan your tool calls before executing.
 
 {_PS['output_only']}
+{OWNER_TEXT_RULE}
 Use ledger.py for obligation tracking (add/update/close/list/search).
 To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py close --id <item_id> --note "reason" --user-said "<their words>". When it only looks done, ledger.py propose --id <item_id> --why "<evidence>" (the user confirms on the card; CLAUDE.md rule 8)
 
@@ -16571,6 +16582,7 @@ did not give one, ask.
 
 {_PS['output_only']}
 {_PS['history_note']}
+{OWNER_TEXT_RULE}
 Just write the response text directly. Never mention sandboxes, tool restrictions, or
 blocked tools in your output — the user does not need to know.
 {_PS['format_rule_closing']}
@@ -16644,6 +16656,7 @@ This auto-archives the email from the inbox. One command does everything."""
 {continuation_skills}
 Reminders:
 - {_PS['output_only_resume']}
+- {OWNER_TEXT_RULE}
 - To revise a draft you created earlier, use update-draft with its id. NEVER create a second draft for the same email. The bot then retires the old Send card and posts a new one for the revised draft, with a pointer in this thread: say in one line what you changed.
 - Do NOT call send-draft. {_PS['confirm_sentence']} For calendar changes, write the pending-event JSON files — the bot posts the :lock: buttons automatically. Include "thread_ts": "{thread_ts}" in them so the pointer and the result land in this thread.
 - To send a draft at a future time, write {EA_DIR}/state/pending-schedule-send.json with "draft_id", "send_after" (ISO), "description" and "thread_ts": "{thread_ts}". The bot posts a :lock: Schedule button. Do NOT call schedule-send yourself.

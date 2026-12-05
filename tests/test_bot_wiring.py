@@ -1129,6 +1129,31 @@ def test_every_reply_lane_attaches_the_files_it_names():
     assert "channel, thread_ts, response, run_started," in BOT_SRC
 
 
+def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
+    """In six weeks 127 replies named a draft by its tool handle ("Draft
+    `m21`. Preflight passed."), 129 named a script verb and 23 printed a
+    full message id. The wrapper prompt of every chat lane carries one rule
+    against it: the scheduling prompt, the slim reply prompt, the full
+    prompt and a resumed session's reminders."""
+    start = BOT_SRC.index("\nOWNER_TEXT_RULE = (")
+    ns: dict = {}
+    exec(BOT_SRC[start:BOT_SRC.index(")\n", start) + 2], ns)
+    rule = ns["OWNER_TEXT_RULE"]
+    for words in ("recipient and subject", "draft id", "message id", "update-draft",
+                  "preflight", "script name"):
+        assert words in rule, words
+    assert "—" not in rule
+    turn = _fn_body("handle_message_async")
+    assert turn.count("{OWNER_TEXT_RULE}") == 4
+    for prompt in ('prompt = f"""{_read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")}',
+                   'prompt = f"""You are an EA reply assistant.',
+                   'prompt = f"""You are the EA agent responding',
+                   "prompt = f\"\"\"{_PS['continuation_header']}"):
+        i = turn.index(prompt)
+        assert turn.index("{OWNER_TEXT_RULE}", i) < turn.index('"""', i + len(prompt)), prompt
+    root_md = (ROOT / "CLAUDE.md").read_text()
+    assert "OWNER-FACING TEXT" not in root_md, "the rule lives in the wrapper, not the operating file"
+
 
 def test_the_send_card_lists_the_files_and_a_live_card_rerenders_on_change():
     import subprocess

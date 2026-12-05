@@ -2912,7 +2912,13 @@ What Claude actually sees. Two different compositions depending on path.
    |      Available CLI commands + usage examples
    |
    +-- 10. Efficiency rules
-          Turn budget, forbidden reads, entity accuracy rules
+   |      Turn budget, forbidden reads, entity accuracy rules
+   |
+   +-- 11. OWNER_TEXT_RULE
+          A draft is named by its recipient and subject, never by a draft
+          id, a message id, a script verb or a script name. The scheduling
+          prompt, the slim reply prompt and a resumed session's reminders
+          carry the same line.
 ```
 
 ### 4b. Scheduled Agent Prompt (simpler, full-context)

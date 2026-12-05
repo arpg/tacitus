@@ -13,6 +13,11 @@ repository that preceded it.
   changes to your protected calendar holds go to the reconciler's log. A
   change that failed shows on the status light as "A scheduled job
   failed" for a day.
+- **Replies name a draft by who it goes to and its subject.** Tacitus is
+  told not to show you draft ids, message ids or the names of its own
+  tools. The line under a reply that names the model, the time and the
+  plan's use, and the scheduling tool lines, still show only while
+  Settings, "Show agent and model details" is on (off for a new install).
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each
