@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **Home says how closing went last week.** The first time you open Home
+  in a new week, "Since you last checked in" starts with one line, such
+  as "Last week 31 of 40 finished items closed without you having to tell
+  Tacitus, 9 of them with a yes on a card, and 2 came back." It is
+  counted in code from what Tacitus already records; no model reads
+  anything for it. `closure_scorecard.py weeks` prints the weeks behind
+  it, and every new to-do now records how it will close.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each
