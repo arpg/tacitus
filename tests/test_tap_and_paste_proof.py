@@ -469,14 +469,13 @@ def test_a_claude_file_is_attached_only_from_a_hand_off_turn_as_codes_copy(tmp_p
     _bot_fn("_handoff_copy", ns)
     attach = _bot_fn("_attach_reply_files", ns)
     reply = "The file is `~/.ea/docs/p/plan-2026-11-30.claude.md` and the PDF is ~/.ea/docs/p/plan.pdf."
-    since = time.time() - 60
-    assert attach("main", "t5", reply, since, (), "mono") == 1
+    assert attach("main", "t5", reply, (), "mono") == 1
     assert uploads == [("plan.pdf", b"%PDF")] and built == []
     assert posts == [":information_source: plan-2026-11-30.claude.md is not attached: a file for Claude "
                      "comes only from the Claude button or an ask for one."]
     asked = {"handoff": True, "mode": "off", "words": "", "proof": None}
     (docs / "plan-2026-11-30.claude.md").write_bytes(b"# Plan v2\n")
-    assert attach("main", "t6", reply, since, (), "mono", handoff=asked, run_id="run-h") == 2
+    assert attach("main", "t6", reply, (), "mono", handoff=asked, run_id="run-h") == 2
     assert ("plan-2026-11-30.claude.md", b"> From Tacitus: header\n\n# Plan v2\n") in uploads
     assert built[0]["mode"] == "off" and built[0]["run_id"] == "run-h" and built[0]["thread"] == "t6"
     assert not list(Path(__import__("tempfile").gettempdir()).glob("claude-file-*.md")), "the copy is removed"

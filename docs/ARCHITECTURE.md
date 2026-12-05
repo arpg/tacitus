@@ -205,9 +205,8 @@ the draft's lock, it archives and closes nothing and says so), Done: I sent
 it (closes and archives, the mail went out from Outlook; while a read shows
 the draft still in Drafts and its thread has no mail of the owner's since
 the card, it closes nothing, the card keeps its buttons and a line under it
-says so) and Cancel (keeps the draft, asks what to do instead). When two
-or more blocks are posted within about a minute, one Send-all card follows;
-its button repeats the single-Send gate for each draft that is still live.
+says so) and Cancel (keeps the draft, asks what to do instead). Each draft
+has its own card; no card sends several at once.
 
 Which ledger rows a send closes (`_close_ledger_for_draft`, shared by
 Send, Done: I sent it, No reply needed and a send found in Outlook; the closure policy
@@ -2176,8 +2175,8 @@ subtypes). On Slack, `start()` registers one catch-all bolt listener per
 kind that acks first and then dispatches, so ack timing is as before.
 
 **Cards and the card registry.** A confirmation (send a draft, create,
-move or delete an event, a scheduled send, a plugin's card, the
-send-all card, the room picker) is a neutral `ConfirmationCard`
+move or delete an event, a scheduled send, a plugin's card, the room
+picker) is a neutral `ConfirmationCard`
 (`chat/cards.py`): title, fields, body, actions, an optional select,
 footer. Each `CardAction` has an id, a label, a value, a style and a
 short `word`. An action with `ask` (a few words that name what to write)
@@ -2671,14 +2670,15 @@ gets one block.
 A file the reply names goes on the thread after it (`reply_files.py`,
 `_attach_reply_files`): in the resident lane (the foreground reply and
 the late one), the per-thread lane and the router's async deliveries.
-Each full path in the reply (absolute, or `~/` for ea-bot's home) of a
-type a person opens (PDF, Office, CSV, image, zip) is read as ea-bot
-through `slack_outbox.materialize_for_owner`, with `newer_than` the turn
-start and a 10 MB cap checked on the descriptor that is read, and no
-owner fallback. A file the turn uploaded itself (`chat_upload.py
---file`) is skipped, and a (thread, sha256) log that the outbox drain
-also writes sends the same bytes to one thread once. An async report has
-no turn start, so it counts files changed in the two hours before it.
+Each full path in the reply (absolute, or `~/` for ea-bot's home; in a
+code span, as a word, or a name with spaces running to the end of its
+line) of a type a person opens (PDF, Office, CSV, image, zip) is read as
+ea-bot through `slack_outbox.materialize_for_owner`, with a 10 MB cap
+checked on the descriptor that is read, and no owner fallback. When the
+file was written does not matter: a reply that names a file an earlier
+turn made brings it again. A file the turn uploaded itself
+(`chat_upload.py --file`) is skipped, and a (thread, sha256) log that the
+outbox drain also writes sends the same bytes to one thread once.
 
 The Gmail client writes every Gmail draft, as plain text. A reply names
 the message it answers (`create-draft --reply-to-message-id`, or
@@ -2719,12 +2719,23 @@ interaction is refused with "already sending / already sent" instead of
 firing a second send (the first deletes a Gmail draft, so a second would
 404 over the "Sent" line). A send that fails because the draft is already
 gone is recorded as the success it was; a real failure returns the entry
-to `live`. The entry stores `email_system` and `gmail_email` so the bulk
-"Send all" card routes each draft to its own client. A `deleted` journal
-record for a draft whose block is still live retires that block
-(`_retire_deleted_drafts`, in both lanes and the late sweep) and any
-"Send all" card whose drafts are all handled, so a rewrite never leaves
-dead buttons behind.
+to `live`. The entry stores `email_system` and `gmail_email` so a later
+read of the draft by its id (a refresh of the block, an edit) goes to its
+own client. A `deleted` journal record for a draft whose block is still
+live retires that block (`_retire_deleted_drafts`, in both lanes and the
+late sweep), so a rewrite never leaves dead buttons behind.
+
+A card's read of a draft made a moment before can miss it: Outlook
+answers 404 for a short time. `_read_draft_again` reads it again after
+1, 2 and 4 seconds (`DRAFT_READ_RETRY_S`), and the post-draft preflight
+does the same. A read that still misses posts one plain line in the
+thread (`_draft_read_failed_line`), or nothing when the draft-events
+journal shows the draft deleted. No failure line the owner reads carries
+a request address or an id: a send, schedule, event or edit failure
+names a plain reason (`_plain_error`: not found, limited, signed out, no
+answer, or the error's own words without addresses and ids), and a turn
+that stops on an error of the bot's own says so in one line
+(`TURN_FAILED_LINE`) while the log keeps the error.
 
 Every :lock: block is posted to the owner's DM with the bot; when the
 originating conversation is a thread, the bot also drops a one-line
@@ -2921,7 +2932,13 @@ What Claude actually sees. Two different compositions depending on path.
    |      Available CLI commands + usage examples
    |
    +-- 10. Efficiency rules
-          Turn budget, forbidden reads, entity accuracy rules
+   |      Turn budget, forbidden reads, entity accuracy rules
+   |
+   +-- 11. OWNER_TEXT_RULE
+          A draft is named by its recipient and subject, never by a draft
+          id, a message id, a script verb or a script name. The scheduling
+          prompt, the slim reply prompt and a resumed session's reminders
+          carry the same line.
 ```
 
 ### 4b. Scheduled Agent Prompt (simpler, full-context)
@@ -4044,7 +4061,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/graph_actions.py` | Outlook CLI with confirmation-token gating; HTML body stripping for get-message and get-conversation (which reads a whole thread in one GET on conversationId, quoted history stripped); `--repeat*` flags on create-event, validated before the token is consumed |
 | `preprocessor/graph_client.py` | MSAL auth + Graph API library (defense-in-depth token validation); the sign-in's loopback listener takes only the redirect with the flow's state, on 127.0.0.1 and ::1; the published app's scopes, redirect and method come only from the private secrets.env; search_messages uses single-page fetch (not graph_get_all); `parse_repeat_days`/`build_recurrence` for series; `showAs: busy` on created events |
 | `preprocessor/scheduling_engine.py` | Calendar math: five subcommands (`propose-meeting`, `validate-draft`, `check-attendees`, `log-decision`, `review-patterns`) plus `reschedule-brief`; `--ignore-event <id>` treats one of the user's own events as free for a call; an open proposal returns separate windows while offered times and a poll reply (`ENUMERATE_FROM` options) keep every quarter-hour start; an attendee's `timezone` (and `hours`) becomes stated availability of their working hours on the user's clock; `[note]` marker drops informational events from busy intervals; `_is_movable_block` treats only exactly-one-attendee events as offerable 1:1s; `RequestGuard` keeps a request from outside the institution (decided from the addresses) off every `p0` or `p1` meeting and every meeting the owner set up (no conditional option, no `--ignore-event`, `validate-draft --recipients` lists `blocked_for_requester`) unless `--owner-allows` carries his words; all-day events classified and reported as `all_day_events` for LLM judgment ([SCHEDULING.md](SCHEDULING.md)) |
-| `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts only protection-reducing or failed actions, to `calendar_channel_key()` (the scheduling stream), never routine creates |
+| `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts nothing: a protection-reducing or failed action is one line in `calendar-reconciler.log`, and a failed one also writes a `calendar-reconciler-failed-attempt-<stamp>.txt` that the sentinel's recent-failures check shows on the status light for a day |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
 | `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch`. A row whose writer declared no `closes_on` gets `closes_on_derived`, the word its kind gives (`DERIVED_BY_TYPE`), which no closing decision reads; `backfill [--apply]` gives it to older rows |

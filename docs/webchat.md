@@ -547,7 +547,7 @@ sign-in), the condition carries that button instead.
 | Scheduled work stopped (the cron heartbeat) | the sentinel | problem, pushes |
 | Claude sign-in needs you; Mail sign-in needs you (the ledger sync's last run found no Outlook token); Mail helper stopped (the mediator's unit, where mail mediation is on) | the sentinel | problem, pushes |
 | Program files unprotected (the deploy tree's check) | the sentinel | problem, pushes |
-| Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed; held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
+| Start at boot is off; a second copy runs; no afternoon update; no weekly review; a scheduled job failed (a briefing, the weekly review, or a calendar protection write); held messages stuck; running an older copy; a check the sentinel adds later | the sentinel | warn |
 | Checks stopped (the sentinel's results are over 40 minutes old) | the sentinel's `results.json` | warn |
 | Outlook is not answering, or is limiting Tacitus | `circuit-breakers.json`, the Graph lanes | warn, however long (Microsoft's outage asks nothing of the owner) |
 | A service is not answering | `circuit-breakers.json`, another service | warn |
@@ -1144,7 +1144,7 @@ What the post carried, and where it is now:
 | A reply under the post about an item | Ask on the item (or Ask on the briefing): a new conversation about the item, which the next briefing reads among the owner's messages |
 | The question of the day (`:seedling:`) | Home's question card, Ask (a new conversation with the question named); now on the remote lane too |
 | The push "Your morning briefing is ready" | "Your morning is ready", opening Home |
-| Send cards, the Send-all card, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
+| Send cards, Looks done?, the Replies card, hand-offs, timed alerts | unchanged: their own cards and posts (Action requests, Ask Tacitus) |
 | A project room's slice of the briefing | none: Home lists every item, and the room keeps its conversations. `"briefing_rooms": true` in remote-llm.json brings the slices back (docs/llm-lanes.md, section 1) |
 | The post marker for the sentinel, the update line, the usage tip's day | unchanged: the handed-off post counts as posted |
 
@@ -1514,8 +1514,8 @@ bot (`home_items.Hooks`):
 - **Action requests holds what needs the lock.** Its list and its count
   leave out the card kinds Home holds (`action_requests.HOME_KINDS`,
   `listed`) and a reply turn's own thread; in practice it is the gated
-  cards: Send, Schedule, Send all, Create, Reschedule, Delete, Publish,
-  and a plugin's.
+  cards: Send, Schedule, Create, Reschedule, Delete, Publish, and a
+  plugin's.
 - **Turning it on.** Each card of those kinds still live in Action
   requests gives way once with one line, "This is on Home now."
   (`_settle_for_home`), and its row or case is a Home item.
@@ -2511,7 +2511,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 
 | Verb | Its forms | Instead of |
 |---|---|---|
-| Send (behind the lock, with Cancel) | Send, Send all N, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
+| Send (behind the lock, with Cancel) | Send, Schedule, Create, Reschedule, Delete, Publish, Push, a plugin's own word | |
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
@@ -2565,6 +2565,13 @@ it; capabilities `{"buttons", "select", "files", "private_rooms", "reactions"}`;
 format rule markdown, confirm location "the Send button is on the card in
 Action requests", which the model never writes itself: the bot's pointer
 says it). `llm_tool_grants()` returns "".
+
+`post` drops a repeat: a text the bot already posted in the same thread
+within `REPEAT_WINDOW_S` (15 minutes), with no message of the owner's
+since, is not stored again. The caller gets the earlier message's ref,
+and the log names that message (`a repeat of w123 ... was not posted`),
+not its words. A post that opens a thread, a card and a file are never
+held back.
 
 Mirror entry points for shadow mode, all idempotent on `(channel, id)`:
 `mirror_channel(id, name, kind, archived)`, `mirror_post(ref, text, author)`,

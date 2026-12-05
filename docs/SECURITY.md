@@ -126,7 +126,7 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   before, and the card
   says so plainly and has no Send or Schedule button: the owner opens the
   draft in Outlook or Gmail and sends it from there. A click on an older
-  card for such a draft, and the Send-all card, send nothing. A field
+  card for such a draft sends nothing. A field
   value longer than a card shows (`card_text.field_limit`) is cut with a
   marker, and that card has no Send or Schedule button either. A Gmail
   card shows the From line, which the fingerprint covers.
@@ -190,12 +190,9 @@ the API gives no bytes). One module computes it for Outlook and Gmail.
   before it is wrapped, with the visible marker, and that card has no
   approve button. In the web app and on Slack the buttons are real
   elements, so the body cannot imitate them.
-- **Send all.** The Send-all card lists each draft's recipients and
-  subject, from the same read as that draft's own card, and binds the
-  fingerprint each draft had when it was listed: a draft changed since is
-  not sent by it and gets a new card. It lists at most ten drafts; a
-  larger run gets no Send-all card, and a Schedule card's draft is never
-  on one.
+- **One draft, one Send.** Every Send button sends the one draft its card
+  shows; no card sends several. A press on a Send-all card from before
+  that card was removed sends nothing.
 - **Card refresh.** A revised draft gets a new card when the
   draft-events journal (`~/.ea/state/draft-events.jsonl`) records the
   change. That journal is ea-bot-writable, so it only keeps the cards
@@ -847,8 +844,8 @@ the child falls back to the in-process path (O_NOFOLLOW confinement as the
 owner), and the audit log records `RESIDENT-IO-FALLBACK`. The chat outbox
 follows the same rule: the bot reads a staged file as ea-bot into a
 private copy and uploads the copy. So does a file a reply names
-(`reply_files.py`): the bot reads it as ea-bot, with the turn-start and
-size checks made on the descriptor it reads, and with no owner fallback.
+(`reply_files.py`): the bot reads it as ea-bot, with the size check made
+on the descriptor it reads, and with no owner fallback.
 A reply can bring the owner only a file ea-bot could post itself with
 `chat_upload.py`.
 
