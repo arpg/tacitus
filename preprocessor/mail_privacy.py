@@ -3081,8 +3081,23 @@ def _day_numbers(cfg: dict) -> tuple[int, int]:
     return (today - start).days + 1, (until - start).days + 1
 
 
+def _shadow_last_day(cfg: dict) -> bool:
+    try:
+        until = date.fromisoformat(cfg.get("shadow_until") or "")
+    except ValueError:
+        return False
+    return datetime.now().astimezone().date() == until
+
+
 def report(post: bool = False) -> dict:
     cfg = remote_llm.config()
+    if post and not _shadow_last_day(cfg):
+        # The posted report's one reader is the health room. With debug
+        # mode off nothing posts there, so it is not built. The shadow
+        # run's last day still writes its final report.
+        import chat_notify
+        if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the remote model's report"):
+            return {"skipped": "debug mode is off", "text": ""}
     m = measure()
     s = _sched_report()
     day_n, _days = _day_numbers(cfg)
@@ -3128,12 +3143,7 @@ def report(post: bool = False) -> dict:
         text += f"\nClosure labels: report failed ({str(e)[:120]})."
     if post:
         on = remote_llm.reading("mail", cfg) or remote_llm.reading("scheduling", cfg)
-        try:
-            until = date.fromisoformat(cfg.get("shadow_until") or "")
-        except ValueError:
-            until = None
-        today = datetime.now().astimezone().date()
-        last_day = until is not None and today == until
+        last_day = _shadow_last_day(cfg)
         if on or last_day:
             # The report and the line after it are diagnostics: they post
             # only in debug mode (chat_notify, Debug mode).

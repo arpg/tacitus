@@ -545,10 +545,21 @@ def _post_digest(text: str, now: datetime) -> bool:
 
 
 def digest(*, dry_run: bool = False, now: datetime | None = None, post=None) -> dict:
-    """Post the left-out mail since the last digest. Runs only in enforce."""
+    """Post the left-out mail since the last digest. Runs only in enforce.
+    With debug mode off the digest goes nowhere, so it is not built (a
+    caller with its own `post` builds it either way)."""
     if not active():
         return {"skipped": "mail switch is not enforce"}
     now = now or _now()
+    if not dry_run and post is None:
+        import chat_notify
+        if chat_notify.diagnostic_muted(DIGEST_KEY, "the mail digest"):
+            # Debug mode is off, so nobody reads the digest: it is not
+            # built, and its window moves on as after a post.
+            remote_llm.append(DIGEST_STATE, {"ts": now.isoformat(timespec="seconds"),
+                                             "until": now.isoformat(timespec="seconds"),
+                                             "rows": 0, "muted": True})
+            return {"skipped": "debug mode is off", "posted": False}
     st = (remote_llm.read(DIGEST_STATE) or [{}])[-1]
     since = _parse(st.get("until") or "") or (now - DIGEST_FIRST)
     rows = digest_rows(since, now)

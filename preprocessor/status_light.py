@@ -656,6 +656,14 @@ JOB_NAMES = {
     "intake-check": "check for new mail that needs you",
     "list-digest": "mailing-list digest",
     "admissions-digest": "admissions digest",
+    "nightly-eval": "nightly test of its own answers",
+}
+# The prefix of a job's run logs, where it is not the job's name.
+LOG_NAMES = {"nightly-eval": "eval-full"}
+# How a job's line ends, where "so it does not do its work" is not what
+# its failure means.
+JOB_AFTER = {
+    "nightly-eval": "one of its answers is not the one the test expects",
 }
 
 
@@ -677,6 +685,7 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
         service = _error_kind(e.get("error")) != "another error"
         out.append(Condition(
             f"scheduled:{job}", "warn" if service else "problem", "A scheduled job keeps failing",
+            f"{what} failed {n} times in a row: {JOB_AFTER[job]}." if job in JOB_AFTER else
             f"{what} failed {n} times in a row, so it does not do its work.",
             "Nothing to do. A service it uses is not answering, and it tries again on its next run."
             if service else
@@ -685,7 +694,7 @@ def src_scheduled(ctx: Ctx) -> list[Condition]:
             f"Job {job}: {n} failed runs in a row since {_iso(_ts(e.get('since')))}; the last at "
             f"{_iso(_ts(e.get('last_run')))}, exit status {int(e.get('rc') or 0)}.\n"
             f"Its last error line: {_plain(e.get('error'), scheduled_runs.ERROR_CHARS) or 'none kept'}\n"
-            f"Each run's log: {job}-<date>-<time>.log in the owner's log folder.",
+            f"Each run's log: {LOG_NAMES.get(job, job)}-<date>-<time>.log in the owner's log folder.",
             since=_ts(e.get("since"))))
     return out
 

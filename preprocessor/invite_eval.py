@@ -21,8 +21,10 @@ A check is True, False or None (not decidable from the data). The
 window's counts and every failing invite go to a JSON file under the
 owner's store and, with --post, one line to the health channel on a day
 with an invite (a day with none posts nothing; its line is in the log and
-the file). Owner only: it reads the pipeline's records, the mailbox and
-the calendar.
+the file). With --post and debug mode off (chat_notify, Debug mode) the
+health channel shows nothing, so the run does nothing; a run with --json
+or without --post still writes its file. Owner only: it reads the
+pipeline's records, the mailbox and the calendar.
 
   python3 preprocessor/invite_eval.py [--days 1] [--post] [--json path]
 """
@@ -217,6 +219,12 @@ def _user_addrs() -> set:
 
 
 def run(days: int, *, post: bool, json_path: str) -> dict:
+    if post and not json_path:
+        # The nightly run's one reader is the health room. With debug mode
+        # off nothing posts there, so it reads no thread and no calendar.
+        import chat_notify
+        if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the invite eval"):
+            return {"skipped": "debug mode is off"}
     import remote_llm
     import graph_client as graph
     import sched_thread_state as st

@@ -152,16 +152,17 @@ def test_the_list_and_admissions_digests_post_in_the_digest_channel(web):
 
 
 def test_the_mail_gate_digest_is_a_diagnostic_and_its_window_moves_on_without_debug_mode(gate, capsys):
-    """Debug mode off (the default): the mail held back is not posted, the
-    digest channel is not made, and the next run starts where this one
-    ended, as after a post; the log line carries no text of the mail."""
-    assert mg.digest(now=NOW) == {"posted": True, "rows": 2}
+    """Debug mode off (the default): the mail held back is not built or
+    posted, the digest channel is not made, and the next run starts where
+    this one ended, as after a post; the log line carries no text of the
+    mail."""
+    assert mg.digest(now=NOW) == {"skipped": "debug mode is off", "posted": False}
     assert gate.store().channel(DIGESTS) is None and _texts(gate.store(), "main") == []
     out = capsys.readouterr().out
-    assert "[debug mode off] diagnostic for 'mail-digest' not posted" in out
+    assert "[debug mode off] the mail digest for 'mail-digest' not built" in out
     assert "summary of" not in out and "alice@" not in out
     assert rl.read(mg.DIGEST_STATE)[-1]["until"] == NOW.isoformat(timespec="seconds")
-    assert mg.digest(now=NOW + timedelta(minutes=5)) == {"posted": False, "rows": 0}
+    assert mg.digest(now=NOW + timedelta(minutes=5))["posted"] is False
 
 
 def test_the_briefing_preview_posts_in_the_digest_channel_in_debug_mode_alone(web):

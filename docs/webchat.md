@@ -435,6 +435,13 @@ owner-private `chat.json` alone, so the resident's copy in
   the poster's cursor, window or snapshot moves on as after a post: turning
   debug mode on later brings no backlog. The work behind each report still
   runs and keeps its own record (its log, its state file, its run record).
+  A poster whose report is the only use of its work asks first
+  (`chat_notify.diagnostic_muted`) and builds nothing while debug mode is
+  off, with one log line: the mail digest (its window still moves on),
+  the nightly invite eval and the remote model's weekly report. A fault
+  the owner must see does not wait on debug mode: the nightly eval's
+  verdict also goes to the record of scheduled runs, and three runs in a
+  row with a failed case show on the status light (Status light).
 - **The drawer.** While debug mode is off, `/api/channels` marks the
   health room (the web block's `notify.health`, when it is a room: never
   the EA channel, the DM, Scheduling or the digests) `hidden`, and the app
@@ -469,7 +476,7 @@ when a new poster under the `health` key or a digest is not in it):
 | The invite eval | `invite_eval.py --post` | diagnostic |
 | The nightly reconcile's summary | `ledger_reconcile.py run` | diagnostic |
 | A closure signal that now closes or proposes | `closure_policy.py` | diagnostic |
-| Full-mode and remote briefing evals that failed or could not run | `tests/evals/run_full_if_changed.sh` | diagnostic |
+| Full-mode and remote briefing evals that failed or could not run (three full runs in a row with a failed case also show on the status light) | `tests/evals/run_full_if_changed.sh` | diagnostic |
 | Release tests that are not green | `tests/release/run_release.py --alert` | diagnostic |
 | The outbound web review: its all-clear and its flags | `scripts/outbound-review.py` | diagnostic |
 | The outbound web review when a protection did not hold (a web tool in a cron lane, an ea-bot log rewritten, a cursor refused) | `scripts/outbound-review.py` | alert |
