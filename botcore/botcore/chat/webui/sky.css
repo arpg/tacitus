@@ -12,17 +12,16 @@
    Across, the scene spans Home's scrolling area edge to edge: 100cqw is the area's width less a scrollbar (.h-area
    fills it and is the container; Chromium counts the scrollbar of a scroller that is one), and --list-r is the
    padding app.css keeps at its right. --sky-l and --sky-r are the gaps from the header's box to those edges, in the
-   header's own width (100%): on one column the header is the area's middle; on two it is the left column (app.css
-   .h-page: 12px gutters, columns of 3fr and 2fr). Inside, .h-stage is the header's box, so the land stays centred
-   under the header as on a phone, and on two columns each layer repeats each side (app.js) out to the area's edges.
-   The sun or the moon runs from 120px in to 30px short of the area's edges on one column, and of the header's on two:
-   never under the right column's cards. */
+   header's own width (100%): the header spans the page's columns, so it is the area's middle at every width.
+   Inside, .h-stage is the header's box, so the land stays centred under the header, and each layer repeats each
+   side (app.js) out to the area's edges. The sun or the moon runs from 120px in to 30px short of the area's edges,
+   and of the header's own on a wide window (1200px and up), so it stays by the words. */
 #thread-list { isolation: isolate; }
 .h-area { container-type: inline-size; }
 .h-hello.scene { --under: 36px; --fade: 40px; --sky-l: calc(50cqw - 50%); --sky-r: calc(50cqw - 50% + var(--list-r, 0px));
   --run-l: var(--sky-l); --run-r: var(--sky-r); }
 .h-hello.scene:not(:has(.h-vote)) { padding-bottom: 46px; }
-.h-hello.scene:not(:has(+ .h-card)) { --under: 0px; --fade: 20px; } /* a plain line comes next: the scene ends above it */
+.h-hello.scene:not(:has(+ .h-main > .h-card:first-child)) { --under: 0px; --fade: 20px; } /* a plain line comes next: the scene ends above it */
 .h-hello > .h-scene { position: absolute; z-index: -1; overflow: hidden; pointer-events: none;
   grid-column: auto; /* on the header's padding box, not in its grid's columns */
   top: calc(-1 * (var(--bar-h) + 8px)); bottom: calc(-1 * var(--under)); left: calc(-1 * var(--sky-l)); right: calc(-1 * var(--sky-r));
@@ -40,8 +39,7 @@
   left: calc(120px - var(--run-l) + var(--x) * (var(--run-l) + 100% + var(--run-r) - 150px));
   bottom: calc(var(--under) + 14px + var(--h) * 16px); transform: translate(-50%, 50%); }
 @media (min-width: 1200px) {
-  .h-hello.scene { --sky-l: calc(50cqw - 100% * 5 / 6 - 6px); --sky-r: calc(50cqw - 100% / 6 + 6px + var(--list-r, 0px));
-    --run-l: 0px; --run-r: 0px; }
+  .h-hello.scene { --run-l: 0px; --run-r: 0px; }
   .h-stage > div:not(.sc-body) { width: 6400px; margin-left: -3200px; } /* five times the art: a window up to about 6000px */
 }
 

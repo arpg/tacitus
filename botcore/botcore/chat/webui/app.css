@@ -1038,6 +1038,7 @@ button.chip { cursor: pointer; }
   .h-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); max-width: 1120px; align-items: start; }
 }
 .h-hello { padding: 8px 4px 0; }
+.h-page > .h-hello { grid-column: 1 / -1; }
 .h-day { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .h-greet { margin: 4px 0 0; font-size: 22px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .h-vote { display: flex; align-items: center; gap: 2px; margin: 2px 0 0 -10px; }
@@ -1131,8 +1132,32 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .h-cal-none, .h-cal li.past { color: var(--muted); } /* an event that has ended reads as past */
 .h-report .text { font-size: 14px; }
 .h-report .btn { margin-top: 12px; }
+/* The list is one card: its name with what is done so far at the right, the next gap as a strip, then the items as rows
+   with a line between them (an item keeps its urgency edge; the open one its tinted ground). Beside it, what happened
+   today reads as plain parts, no boxes. */
+.h-list { padding: 0; overflow: hidden; }
+.h-list-head { display: flex; align-items: center; gap: 12px; padding: 4px 16px; }
+.h-list-head h2 { flex: 1; min-width: 0; margin: 0; }
+.h-list .h-tally { flex: none; width: auto; min-height: 44px; gap: 8px; padding: 0; border: 0; background: none; font-size: 13px; }
+.h-list .h-ring { width: 22px; height: 22px; } .h-list .h-count b { font-size: inherit; }
+.h-list .h-count span + span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.h-list > .h-next { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 8px 16px;
+  border-top: 1px solid var(--border); background: var(--accent-soft); font-size: 14px; }
+.h-list > .h-next h2 { flex: 0 0 100%; margin: 0; font-size: 14px; } .h-list > .h-next p { flex: 1 1 220px; margin: 0; } .h-list > .h-next .btn { margin: 0; }
+.h-list > .h-items { gap: 0; }
+.h-list .h-block { border-width: 1px 0 0 6px; border-radius: 0; box-shadow: none; }
+.h-list .h-block.open { border-radius: 0; box-shadow: none; }
+.h-side > .h-card { padding: 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.h-side > details.h-card > summary { margin: 0; } .h-side > .h-card + .h-card { padding-top: 12px; border-top: 1px solid var(--border); }
+.h-side > .h-card h2 { color: var(--muted); font-size: 13px; }
+@media (min-width: 1200px) {
+  .h-greet { max-width: 760px; font-size: 26px; } .h-list > .h-next h2 { flex: none; }
+  .h-hello.scene ~ .h-side { padding-top: 32px; } /* the plain parts start under the land */
+}
 @media (hover: hover) {
   .h-block:not(.open):hover, button.h-tally:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+  .h-list .h-block:not(.open):hover { border-top-color: var(--border); box-shadow: none; background: var(--hover); }
+  .h-list button.h-tally:hover { box-shadow: none; color: var(--text); }
   .h-block.u-soon:hover { border-left-color: var(--u-soon); }
   .h-block.u-overdue:hover { border-left-color: var(--u-overdue); }
 }
