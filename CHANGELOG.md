@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A passkey for Send (with the Graph gate).** Settings, "Passkey for
+  Send" makes a passkey on your phone or computer; one command with sudo
+  turns it on. After that, each send asks the device to confirm it is you
+  (a face, a finger, the device's code), and the gate checks the device's
+  signature before the mail leaves. A process on your computer can no
+  longer send by writing a confirmation. See docs/SECURITY.md, "The
+  owner's passkey".
 - **No more "Send all" card.** Each draft keeps its own Send card, and no
   card offers to send several at once. A "Send all" card already on your
   screen sends nothing when pressed.

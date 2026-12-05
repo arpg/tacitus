@@ -51,8 +51,10 @@ if __name__ == "__main__":
 
 try:
     import graph_gate_policy as policy
+    import graph_gate_passkey as passkey
 except ModuleNotFoundError:  # imported as preprocessor.graph_gate
     from preprocessor import graph_gate_policy as policy
+    from preprocessor import graph_gate_passkey as passkey
 
 VERSION = 1
 SOCKET_PATH = "/run/ea-gate/gate.sock"
@@ -61,6 +63,13 @@ MAX_MESSAGE = 96 * 1024 * 1024       # an attachment travels as base64 in JSON
 SEND_PER_HOUR = 60
 SEND_PER_DAY = 200
 OBSERVE, ENFORCE = "observe", "enforce"
+PASSKEYS_PATH = "/etc/ea-gate/passkeys.json"   # root writes it, the gate reads it
+TICKETS_PATH = "/var/lib/ea-keys/tickets.json"
+CHALLENGE_FOR_S = 300          # the owner's device answers within this
+TICKET_FOR_S = 900             # a send follows its tap within this
+SCHEDULED_FOR_S = 7 * 86400    # a scheduled send goes within this of its time
+MAX_ITEMS = 100                # drafts one tap may cover (a "send all" card)
+MAX_CHALLENGES = 64
 
 # Request headers a caller may set. The gate writes Authorization itself.
 _HEADERS = ("content-type", "prefer", "consistencylevel", "accept")
@@ -134,7 +143,9 @@ class Gate:
                  mode: str = ENFORCE,
                  account: Callable[[], dict] = lambda: {},
                  clock: Callable[[], float] = time.time,
-                 per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY):
+                 per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY,
+                 passkeys: Callable[[], list] = lambda: [],
+                 tickets_path: Optional[str] = None):
         self._token_for = token_for
         self._send = send
         self._api_base = api_base
@@ -145,6 +156,14 @@ class Gate:
         self._per_hour, self._per_day = per_hour, per_day
         self._sends: collections.deque = collections.deque()
         self._lock = threading.Lock()
+        # The owner's passkey (graph_gate_passkey.py). With a key installed,
+        # a send needs a ticket: the record that the owner's device signed
+        # for this draft and this reviewed content.
+        self._passkeys = passkeys
+        self._challenges: dict[str, dict] = {}
+        self._tickets_path = tickets_path
+        self._tickets: dict[str, dict] = self._load_tickets()
+        self._proof_lock = threading.Lock()
 
     # -- the parts ---------------------------------------------------------
     def _token(self, kind: str) -> str:
@@ -206,12 +225,138 @@ class Gate:
                 raise Refused("the gate's send limit is reached; try again later")
             self._sends.append(now)
 
+    # -- the owner's passkey -------------------------------------------------
+    def _keys(self) -> list:
+        try:
+            return list(self._passkeys() or [])
+        except Exception:
+            return []
+
+    def _load_tickets(self) -> dict:
+        if not self._tickets_path:
+            return {}
+        try:
+            with open(self._tickets_path, encoding="utf-8") as f:
+                doc = json.load(f)
+            return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_tickets(self) -> None:
+        if not self._tickets_path:
+            return
+        tmp = f"{self._tickets_path}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self._tickets, f)
+        os.replace(tmp, self._tickets_path)
+
+    @staticmethod
+    def _ticket_key(target: str, fingerprint: str) -> str:
+        return f"{target}\n{fingerprint}"
+
+    @staticmethod
+    def _items(raw) -> list:
+        """The (draft id, fingerprint) pairs a challenge covers, or Refused."""
+        if not isinstance(raw, list) or not raw or len(raw) > MAX_ITEMS:
+            raise Refused("a passkey request names one to a hundred drafts")
+        out = []
+        for it in raw:
+            target = str((it or {}).get("id") or "") if isinstance(it, dict) else ""
+            fingerprint = str((it or {}).get("fingerprint") or "") if isinstance(it, dict) else ""
+            if not target or not fingerprint or len(target) > 600 or len(fingerprint) > 200 \
+                    or "\n" in target or "\n" in fingerprint:
+                raise Refused("a passkey request names each draft and its reviewed content")
+            out.append((target, fingerprint))
+        return out
+
+    def _challenge(self, req: dict) -> dict:
+        """A new challenge for the owner's device, bound here to the drafts
+        it stands for. `send_after` (epoch seconds) makes the tickets those
+        of a scheduled send."""
+        keys = self._keys()
+        if not keys:
+            raise Refused("no passkey is installed for the gate")
+        items = self._items(req.get("items"))
+        after = req.get("send_after")
+        if after is not None and (not isinstance(after, (int, float)) or after <= 0):
+            raise Refused("send_after is a time in seconds")
+        now = self._clock()
+        challenge = passkey.b64u(os.urandom(32))
+        with self._proof_lock:
+            for old in [c for c, v in self._challenges.items() if v["until"] < now]:
+                del self._challenges[old]
+            if len(self._challenges) >= MAX_CHALLENGES:
+                raise Refused("too many passkey requests are open; try again in a few minutes")
+            self._challenges[challenge] = {"items": items, "after": after, "until": now + CHALLENGE_FOR_S}
+        return {"ok": True, "challenge": challenge, "timeout_s": CHALLENGE_FOR_S,
+                "keys": [{"id": k["id"], "rp_id": k["rp_id"], "origin": k["origin"]} for k in keys]}
+
+    def _approve(self, req: dict, peer: tuple) -> dict:
+        """Check the device's signature for a challenge and keep a ticket
+        for each draft the challenge stood for. A challenge is used once,
+        right or wrong."""
+        challenge = str(req.get("challenge") or "")
+        now = self._clock()
+        with self._proof_lock:
+            held = self._challenges.pop(challenge, None)
+        if held is None or held["until"] < now:
+            raise Refused("this passkey request is too old; tap again")
+        try:
+            key = passkey.verify(req.get("assertion"), challenge, self._keys())
+        except passkey.ProofError as e:
+            self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "approve",
+                         "verdict": "refused", "why": str(e)}, must=False)
+            raise Refused(f"the Graph gate did not accept the passkey: {e}") from None
+        after = held["after"]
+        start = (after - 120) if after else now
+        until = (after + SCHEDULED_FOR_S) if after else now + TICKET_FOR_S
+        with self._proof_lock:
+            for k in [k for k, v in self._tickets.items() if v.get("until", 0) < now]:
+                del self._tickets[k]
+            for target, fingerprint in held["items"]:
+                self._tickets[self._ticket_key(target, fingerprint)] = {
+                    "from": start, "until": until, "key": key["id"][:16]}
+            self._save_tickets()
+        # The line is written before the answer: an approval the log cannot
+        # record gives no ticket the owner could not later account for.
+        try:
+            self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "approve",
+                         "verdict": "proof", "why": "the owner's passkey signed",
+                         "drafts": len(held["items"]), "scheduled": bool(after),
+                         "key": key.get("name") or key["id"][:16]}, must=True)
+        except Refused:
+            with self._proof_lock:
+                for target, fingerprint in held["items"]:
+                    self._tickets.pop(self._ticket_key(target, fingerprint), None)
+                self._save_tickets()
+            raise
+        return {"ok": True, "drafts": len(held["items"])}
+
+    def _ticket(self, target: str, fingerprint: str) -> bool:
+        now = self._clock()
+        with self._proof_lock:
+            t = self._tickets.get(self._ticket_key(target, fingerprint))
+        return bool(t) and t.get("from", 0) <= now <= t.get("until", 0)
+
+    def _spend_ticket(self, target: str, fingerprint: str) -> None:
+        with self._proof_lock:
+            if self._tickets.pop(self._ticket_key(target, fingerprint), None) is not None:
+                try:
+                    self._save_tickets()
+                except OSError:
+                    pass
+
     # -- one request -------------------------------------------------------
     def handle(self, req: dict, peer: tuple) -> dict:
         op = req.get("op")
         try:
             if op == "info":
                 return self._info()
+            if op == "challenge":
+                return self._challenge(req)
+            if op == "approve":
+                return self._approve(req, peer)
             if op == "request":
                 return self._request(req, peer)
             raise Refused("unknown request")
@@ -219,7 +364,7 @@ class Gate:
             return {"ok": False, "refused": True, "status": e.status, "why": str(e)}
 
     def _info(self) -> dict:
-        out = {"ok": True, "version": VERSION, "mode": self.mode}
+        out = {"ok": True, "version": VERSION, "mode": self.mode, "passkeys": len(self._keys())}
         try:
             out["api_base"] = self._api_base()
             out.update(self._account() or {})
@@ -250,6 +395,7 @@ class Gate:
             decision = policy.settle(decision, self._fact(where[0], decision))
 
         observed = False
+        spend = None
         if decision.verdict == policy.DENY:
             if self.mode == ENFORCE or where is None:
                 self._write({**line, "verdict": "refused", "why": decision.why}, must=False)
@@ -265,6 +411,22 @@ class Gate:
             line["confirm"] = {k: str((confirm or {}).get(k) or "")[:200]
                                for k in ("action", "id", "fingerprint")} if isinstance(confirm, dict) else None
             if decision.action == policy.SEND:
+                fingerprint = str((confirm or {}).get("fingerprint") or "") if isinstance(confirm, dict) else ""
+                if self._keys():
+                    # A passkey is installed: the caller's word is not
+                    # enough. The owner's device signed for this draft and
+                    # this content, or the send does not leave.
+                    proved = self._ticket(decision.target, fingerprint)
+                    line["proof"] = "passkey" if proved else "none"
+                    if not proved:
+                        if self.mode == ENFORCE:
+                            self._write({**line, "verdict": "refused",
+                                         "why": "a send, no passkey proof"}, must=False)
+                            raise Refused("the Graph gate needs your passkey for this send: "
+                                          "tap Send in the web app and confirm on your device")
+                        observed = True
+                    else:
+                        spend = (decision.target, fingerprint)
                 line["send"] = self._send_record(where[0], decision.target)
                 self._count_send()
 
@@ -286,6 +448,8 @@ class Gate:
         status, answer_headers, content = self._call(kind, method, url, **kw)
         if method != "GET":
             self._write({**line, "status": status}, must=False)
+        if spend is not None and 200 <= status < 300:
+            self._spend_ticket(*spend)     # one tap, one send
         return {"ok": True, "status": status,
                 "headers": {k: v for k, v in (answer_headers or {}).items()
                             if str(k).lower() in _ANSWER_HEADERS},
@@ -426,7 +590,17 @@ def main() -> int:
         out["expires"] = claims.get("exp")
         return out
 
+    passkeys_path = os.environ.get("EA_GATE_PASSKEYS", PASSKEYS_PATH)
+
+    def passkeys() -> list:
+        try:
+            with open(passkeys_path, encoding="utf-8") as f:
+                return passkey.load_keys(f.read())
+        except OSError:
+            return []
+
     gate = Gate(token_for=token_for, send=_http_send, api_base=graph_client._api_base,
+                passkeys=passkeys, tickets_path=os.environ.get("EA_GATE_TICKETS", TICKETS_PATH),
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,
                 per_hour=int(os.environ.get("EA_GATE_SEND_PER_HOUR", SEND_PER_HOUR)),

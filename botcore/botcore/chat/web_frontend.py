@@ -3028,11 +3028,12 @@ class WebStore:
 
 
 class _HttpError(Exception):
-    def __init__(self, status: int, message: str, hint: str = "") -> None:
+    def __init__(self, status: int, message: str, hint: str = "", extra: dict | None = None) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
         self.hint = hint   # a second key in the JSON body, when there is a way forward
+        self.extra = extra or {}   # more keys for the app (the passkey request of a send)
 
 
 # The composite's hook: called with the owner's InboundMessage or
@@ -3168,6 +3169,12 @@ class WebFrontend(ChatFrontend):
         # an object with get() -> dict and save(body) -> dict, whose
         # ValueError refuses the body.
         self.settings_pages: dict[str, Any] = {}
+        # The host's hook for a tap that needs the owner's device to sign
+        # (a send, with a passkey installed for the Graph gate):
+        # proof(event, None) is the request to sign or None; proof(event,
+        # the device's answer) hands the answer on and raises ValueError
+        # with the reason when it is refused.
+        self.proof: Callable[[ActionEvent, Any], dict | None] | None = None
         # Whether the host opens project rooms (a callable the host sets;
         # None means it does). /api/me says so, and the app shows its New
         # room button only then.
@@ -5247,11 +5254,13 @@ class WebFrontend(ChatFrontend):
 
     def web_action(self, channel: str, msg_id: str, action_id: str,
                    selected: str = "", text: str = "",
-                   trigger_id: str = "") -> Callable[[], None] | None:
+                   trigger_id: str = "", proof: Any = None) -> Callable[[], None] | None:
         """Check a click against the stored card and build its ActionEvent;
         the value is the one stored with the card, never the browser's.
         `text` is the owner's line, kept only for an action the card
-        stored with `ask`."""
+        stored with `ask`. A click that needs the owner's device to sign
+        (self.proof) is answered 428 with the request; the app sends the
+        click again with the device's answer in `proof`."""
         row = self.store.message(channel, msg_id)
         if row is None or row["kind"] not in ("card", "status") or not row["card"]:
             raise _HttpError(404, "no such card")
@@ -5279,6 +5288,13 @@ class WebFrontend(ChatFrontend):
                          value=value, source=source, selected=selected,
                          block_id=str(card.get("block_id") or ""), raw={"source": "web"},
                          text=text, trigger_id=trigger_id)
+        if self.proof is not None:
+            try:
+                ask = self.proof(ev, proof if isinstance(proof, dict) else None)
+            except ValueError as e:
+                raise _HttpError(403, str(e)[:300] or "The passkey was not accepted.") from None
+            if ask:
+                raise _HttpError(428, "Confirm this send on your device.", extra={"proof": ask})
         if self.inbound is not None:
             self._hand_in(ev)
             return None
@@ -5650,7 +5666,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 raise _HttpError(404, "not found")
         except _HttpError as e:
             self._drain()
-            self._json(e.status, {"error": e.message, **({"hint": e.hint} if e.hint else {})})
+            self._json(e.status, {"error": e.message, **({"hint": e.hint} if e.hint else {}), **e.extra})
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:
@@ -5958,7 +5974,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 trigger = fe.new_modal_trigger()
                 after = fe.web_action(segs[1], segs[2], action_id,
                                       selected if isinstance(selected, str) else "",
-                                      text if isinstance(text, str) else "", trigger)
+                                      text if isinstance(text, str) else "", trigger,
+                                      proof=body.get("proof"))
                 if after is None:
                     fe.modal_done(trigger)
                 else:
