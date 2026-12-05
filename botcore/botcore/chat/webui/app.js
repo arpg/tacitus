@@ -1069,7 +1069,6 @@ function threadCard(p, ch, withChannel) {
 
 function renderThreads() {
   const box = $('thread-list');
-  if (S.search) return renderSearch();
   if (S.homeView) return renderHome(box);
   if (S.needsView) {
     const rows = needsRows();
@@ -1121,7 +1120,7 @@ const URGENT = { overdue: 'Overdue', soon: 'Soon' };
 
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
-  if ((chan(S.channel) || {}).kind !== 'dm' || S.needsView || S.search) return;
+  if ((chan(S.channel) || {}).kind !== 'dm' || S.needsView) return;
   // An open request whose status links on since it opened (its draft's Send request, one more question) gives way to
   // that one; an old one the owner opened to read stays open.
   const all = [...S.reqs.waiting, ...S.reqs.done];
@@ -1304,7 +1303,7 @@ async function loadHome(checkin = false) {
   if (checkin) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
-  if (S.homeView && !S.search && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
+  if (S.homeView && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if ((c.deeper || {}).state === 'working' || (o && c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail))) loadItem(S.homeOpen); // turned (written, now its Send card)
 }
@@ -2640,7 +2639,7 @@ function send() {
 const MINE = [['+1', '👍', 'Thumbs up'], ['white_check_mark', '✅', 'Check mark'], ['heart', '❤️', 'Heart'],
   ['eyes', '👀', 'Eyes'], ['joy', '😂', 'Laughing']];
 const EDIT_MS = 15 * 60 * 1000;
-Object.assign(S, { search: null, hit: null, editing: null, strip: null });
+Object.assign(S, { hit: null, editing: null, strip: null });
 const mineOf = (r) => MINE.find(([k]) => k === r);
 const msgById = (id) => (S.msgs.get(tkey(S.channel, S.thread)) || []).find((x) => x.id === id);
 // Search words as the bot's index splits them: letters and digits.
@@ -2768,66 +2767,173 @@ async function removeMsg(m) {
   try { ingest(await call('DELETE', `/messages/${enc(m.channel)}/${enc(m.id)}`), false); } catch (e) { toast(`Not deleted: ${e.message}`); }
 }
 
-// Search: the field at the top of the menu opens it in the list's header,
-// and the list shows the hits grouped by conversation, newest first. A hit
-// opens its conversation at that message, marked; Back returns to the hits;
-// the cross or Escape ends the search.
-function openSearch() {
-  S.search ||= { q: '', rows: null, busy: false, error: '', seq: 0 };
-  document.body.classList.remove('drawer');
-  document.body.classList.add('searching');
-  $('search').hidden = false;
-  $('search-q').focus();
-  renderThreads();
-}
-
-function closeSearch() {
-  if (!S.search) return;
-  S.search = null;
-  clearTimeout(S.searchTimer);
-  document.body.classList.remove('searching');
-  $('search').hidden = true;
-  $('search-q').value = '';
-  renderThreads();
-}
-
-async function runSearch(min = 2) {
-  const s = S.search;
-  if (!s) return;
-  s.q = $('search-q').value.trim();
-  const seq = ++s.seq;
-  if (s.q.length < min) { Object.assign(s, { rows: null, busy: false, error: '' }); renderThreads(); return; }
-  s.busy = true;
-  renderThreads();
-  let rows = [], error = '';
-  try { rows = (await call('GET', `/search?q=${enc(s.q)}&limit=50`)).results || []; } catch (e) { error = e.message; }
-  if (S.search !== s || seq !== s.seq) return; // a newer search is on its way
-  Object.assign(s, { rows, error, busy: false });
-  renderThreads();
-}
-
-function renderSearch() {
-  const s = S.search, box = $('thread-list');
-  const say = (text) => box.replaceChildren(h('p', { class: 'empty' }, text));
-  if (s.error) return say(`Could not search: ${s.error}`);
-  if (!s.rows) return say(s.busy ? 'Searching...' : 'Type a word or two to find it in any conversation.');
-  if (!s.rows.length) return say(s.busy ? 'Searching...' : `Nothing found for "${s.q}".`);
-  const words = wordsOf(s.q), groups = new Map();
-  for (const r of s.rows) {
-    const k = tkey(r.channel, r.thread_key);
-    groups.set(k, [...(groups.get(k) || []), r]);
+// Find or ask (docs/webchat.md, Find or ask): one box for every place, to-do, person, conversation and message. The
+// app ranks the places it names (fits: find.py's rule without the typing error); the bot ranks the rest (GET
+// /api/find). The arrows move, Enter or a click opens, Escape closes; the last row hands the words to Tacitus.
+const FIND_KINDS = [['places', 'Places'], ['items', 'To-dos'], ['people', 'People'], ['conversations', 'Conversations'], ['messages', 'Messages']];
+const FIND_STATES = ['open', 'waiting', 'closed', 'done', 'archived'];
+const F = { q: '', scope: 'all', at: 0, got: null, error: '', seq: 0, timer: 0, rows: [] };
+const fold = (t) => String(t || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+function fits(terms, text) {
+  const ws = wordsOf(fold(text));
+  let sum = 0;
+  for (const t of terms) {
+    const best = Math.max(0, ...ws.map((w) => (w === t ? 4 : w.startsWith(t) ? 3 : t.length >= 3 && w.includes(t) ? 2 : 0)));
+    if (!best) return 0;
+    sum += best;
   }
-  const go = (x) => () => {
-    S.hit = { ch: x.channel, tk: x.thread_key, id: x.id, words };
-    if (location.hash === hashFor(x.channel, x.thread_key)) showHit();
+  return sum;
+}
+
+// A new conversation in Ask Tacitus from any place, the composer open on it with `text`.
+function newMessage(text) {
+  const main = mainChannel();
+  if (!main) return;
+  goTo(hashFor(main.id, NEW_THREAD)); // the composer is the new conversation's now, before its route runs
+  document.body.dataset.view = 'thread';
+  document.body.classList.remove('drawer');
+  if (text) { $('text').value = text; saveDraft(); grow(); }
+  $('text').focus();
+}
+
+// An item Home lists opens there, in place; Home may still be on its way.
+function openOnHome(ref, tries = 30) {
+  if (!S.homeView) goTo(hashFor(HOME));
+  const li = S.homeView && itemLi(ref);
+  if (!li) { if (tries) setTimeout(() => openOnHome(ref, tries - 1), 100); return; }
+  for (let d = li.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  if (S.homeOpen !== ref) toggleItem(ref);
+  li.scrollIntoView({ block: 'center' });
+}
+
+const findPlace = (c) => ({ title: channelName(c), detail: c.archived ? 'Archived room' : c.kind === 'room' ? 'Room' : '',
+  go: () => goTo(hashFor(c.id)) });
+function findPlaces(q) {
+  const terms = wordsOf(fold(q)), states = new Set();
+  while (FIND_STATES.includes(terms[0])) states.add(terms.shift());
+  while (FIND_STATES.includes(terms.at(-1))) states.add(terms.pop());
+  if (states.size && !states.has('archived')) return [];
+  return S.channels.filter((c) => !c.hidden && (!states.size || c.archived))
+    .map((c) => [terms.length ? fits(terms, channelName(c)) : 1, c]).filter(([n]) => n)
+    .sort((a, b) => Number(a[1].archived) - Number(b[1].archived) || b[0] - a[0]).map(([, c]) => findPlace(c));
+}
+
+// The rows on screen, in the order of FIND_KINDS, and how many each kind has. With nothing typed: the places and
+// the conversations at hand.
+function findRows() {
+  const q = F.q, g = F.got || {}, rows = [], counts = {}, cap = F.scope === 'all' ? 5 : 30;
+  const add = (kind, list, n) => {
+    counts[kind] = n ?? list.length;
+    if (F.scope === 'all' || F.scope === kind) rows.push(...list.slice(0, cap).map((r) => ({ ...r, kind })));
   };
-  box.replaceChildren(...[...groups.values()].map((hits) => h('section', { class: 's-group' },
-    h('a', { class: 's-head', href: hashFor(hits[0].channel, hits[0].thread_key), onclick: go(hits[0]) },
-      h('span', { class: 's-title' }, threadTitle({ text: hits[0].thread_title })),
-      h('span', { class: 's-chan' }, channelName(chan(hits[0].channel)) || hits[0].channel_name)),
-    hits.map((x) => h('a', { class: 's-hit', href: hashFor(x.channel, x.thread_key), onclick: go(x) },
-      h('span', { class: 's-meta' }, `${x.author === 'owner' ? 'You' : 'Tacitus'} · ${when(x.posted_at)}`),
-      marked(plainLine(x.snippet), words, h('span', { class: 's-text' })))))));
+  if (!q) {
+    const shown = (c) => c && !c.archived && !c.hidden;
+    add('places', S.channels.filter(shown).sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
+      || channelName(a).localeCompare(channelName(b))).map(findPlace));
+    add('conversations', [...new Map([...S.recent, ...[...S.threads.values()].flatMap((t) => t.list)]
+      .filter((r) => shown(chan(r.channel)) && conversation(r, chan(r.channel)))
+      .map((r) => [tkey(r.channel, threadOf(r)), { title: threadTitle(r), detail: channelName(chan(r.channel)),
+        go: () => goTo(hashFor(r.channel, threadOf(r))) }])).values()]);
+    return { rows: rows.slice(0, 12), counts };
+  }
+  add('places', findPlaces(q));
+  add('items', ((g.items || {}).rows || []).map((r) => ({ title: r.title, tag: r.state,
+    detail: r.state === 'closed' ? `Closed ${when(r.at, true)} by ${r.by === 'you' ? 'you' : 'Tacitus'}` : r.detail,
+    go: () => (r.on_home || listOf(r.ref) ? openOnHome(r.ref) : newMessage(`About "${r.title}" (${r.state}): `)) })), (g.items || {}).n);
+  add('people', ((g.people || {}).rows || []).map((r) => ({ title: r.title, detail: r.detail, stay: true,
+    go: () => { $('find-q').value = F.q = r.title; Object.assign(F, { scope: 'items', at: 0, got: null }); findDraw(); findRun(); } })), (g.people || {}).n);
+  add('conversations', ((g.conversations || {}).rows || []).map((r) => ({ title: plainLine(r.title),
+    detail: [channelName(chan(r.channel)) || r.channel_name, when(r.at, true)].filter(Boolean).join(' · '),
+    go: () => goTo(hashFor(r.channel, r.thread_key)) })), (g.conversations || {}).n);
+  add('messages', ((g.messages || {}).rows || []).map((r) => ({ title: plainLine(r.snippet), words: wordsOf(q),
+    detail: `${r.author === 'owner' ? 'You' : 'Tacitus'} · ${when(r.posted_at)} · in ${threadTitle({ text: r.thread_title })}`,
+    go: () => {
+      S.hit = { ch: r.channel, tk: r.thread_key, id: r.id, words: wordsOf(q) };
+      if (location.hash === hashFor(r.channel, r.thread_key)) showHit(); else goTo(hashFor(r.channel, r.thread_key));
+    } })), (g.messages || {}).n);
+  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask Tacitus: “${q}”`, detail: 'New conversation', go: () => newMessage(q) });
+  return { rows, counts };
+}
+
+function findDraw() {
+  const { rows, counts } = findRows(), q = F.q, g = F.got || {}, total = FIND_KINDS.reduce((n, [k]) => n + (counts[k] || 0), 0);
+  F.rows = rows;
+  F.at = Math.min(F.at, Math.max(rows.length - 1, 0));
+  const chip = (id, label, n) => h('button', { type: 'button', class: 'chip-f' + (F.scope === id ? ' on' : ''), 'aria-pressed': String(F.scope === id),
+    onclick: () => { Object.assign(F, { scope: id, at: 0 }); findDraw(); findRun(); $('find-q').focus(); } }, label, h('span', { class: 'n' }, String(n)));
+  $('find-kinds').hidden = !q;
+  $('find-kinds').replaceChildren(chip('all', 'All', total), ...FIND_KINDS.filter(([k]) => counts[k]).map(([k, label]) => chip(k, label, counts[k])));
+  const note = F.error ? `Could not look: ${F.error}` : q && !F.got ? 'Looking...'
+    : (g.states || []).length ? `Only ${g.states.join(' and ')} to-dos. The words open, waiting, closed and archived filter the list.`
+      : q && !total ? 'Nothing has that name.' : '';
+  $('find-note').hidden = !note;
+  $('find-note').textContent = note;
+  let kind = '';
+  $('find-list').replaceChildren(...rows.flatMap((r, i) => {
+    const head = r.kind !== kind && r.kind !== 'ask' ? h('li', { class: 'f-head', role: 'presentation' }, FIND_KINDS.find(([k]) => k === r.kind)[1]) : null;
+    kind = r.kind;
+    return [head, h('li', { id: `find-${i}`, role: 'option', class: `f-row f-${r.kind}` + (i === F.at ? ' on' : ''), 'aria-selected': String(i === F.at),
+      onclick: () => findGo(r) }, h('span', { class: 'f-main' }, r.words ? marked(r.title, r.words, h('span', { class: 'f-title' })) : h('span', { class: 'f-title' }, r.title),
+      r.detail ? h('span', { class: 'f-detail' }, r.detail) : null), r.tag ? h('span', { class: `f-tag ${r.tag}` }, r.tag[0].toUpperCase() + r.tag.slice(1)) : null)];
+  }).filter(Boolean));
+  if (rows.length) $('find-q').setAttribute('aria-activedescendant', `find-${F.at}`); else $('find-q').removeAttribute('aria-activedescendant');
+}
+
+async function findRun() {
+  const q = F.q, seq = ++F.seq;
+  if (!q) return;
+  let got = null, error = '';
+  try { got = await call('GET', `/find?q=${enc(q)}&limit=${F.scope === 'all' ? 5 : 30}&tz=${enc(homeZone())}`); } catch (e) { error = e.message; }
+  if (seq !== F.seq || q !== F.q || !$('find').open) return; // a newer look is on its way, or the words changed
+  Object.assign(F, { got: got || {}, error });
+  findDraw();
+}
+
+function findGo(r) {
+  if (!r.stay) $('find').close();
+  r.go();
+}
+
+function openFind() {
+  if (!$('find')) {
+    const field = h('input', { id: 'find-q', type: 'search', placeholder: 'Find a place, a to-do, a person or a message', autocomplete: 'off', spellcheck: 'false',
+      enterkeyhint: 'go', 'aria-label': 'Find or ask', role: 'combobox', 'aria-controls': 'find-list', 'aria-expanded': 'true' });
+    const dlg = h('dialog', { id: 'find', 'aria-label': 'Find or ask' },
+      h('div', { class: 'f-top' }, field, h('button', { type: 'button', class: 'btn small plain', onclick: () => dlg.close() }, 'Close')),
+      h('div', { id: 'find-kinds', role: 'group', 'aria-label': 'Kinds' }), h('p', { id: 'find-note', role: 'status' }),
+      h('ul', { id: 'find-list', role: 'listbox', 'aria-label': 'Results' }));
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    field.addEventListener('input', () => {
+      Object.assign(F, { q: field.value.trim(), at: 0, got: null, error: '' });
+      findDraw();
+      clearTimeout(F.timer);
+      F.timer = setTimeout(findRun, 150);
+    });
+    field.addEventListener('keydown', (e) => {
+      const n = F.rows.length;
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
+        e.preventDefault();
+        F.at = (F.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        findDraw();
+        $(`find-${F.at}`).scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && !e.isComposing && F.rows[F.at]) {
+        e.preventDefault();
+        findGo(F.rows[F.at]);
+      } else if (e.key === 'Escape') { // a search field would clear its words first
+        e.preventDefault();
+        dlg.close();
+      }
+    });
+    document.body.append(dlg);
+  }
+  Object.assign(F, { at: 0, got: null, error: '' }); // the words of the last look stay, selected: the hits are one key away
+  $('find-q').value = F.q;
+  document.body.classList.remove('drawer');
+  findDraw();
+  findRun();
+  if (!$('find').open) $('find').showModal();
+  $('find-q').focus();
+  $('find-q').select();
 }
 
 // `text` into `box`, each place a search word starts a word in a <mark>.
@@ -2879,18 +2985,9 @@ function ownerActions() {
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
   $('read-all').addEventListener('click', markAllRead);
-  $('search-open').addEventListener('click', openSearch);
-  $('search-close').addEventListener('click', () => { closeSearch(); $('search-open').focus(); });
-  $('search-q').addEventListener('input', () => { clearTimeout(S.searchTimer); S.searchTimer = setTimeout(runSearch, 250); });
-  $('search').addEventListener('submit', (e) => { // Enter searches one letter too; on a phone the keyboard goes, the hits show
-    e.preventDefault();
-    clearTimeout(S.searchTimer);
-    runSearch(1);
-    if (matchMedia('(pointer: coarse)').matches) $('search-q').blur();
-  });
+  $('search-open').addEventListener('click', openFind);
   $('edit-cancel').addEventListener('click', () => { endEdit(); $('text').focus(); });
-  // A place picked in the menu ends the search; leaving a conversation ends its edit and its mark.
-  $('channels').addEventListener('click', (e) => { if (e.target.closest('a.chan')) closeSearch(); });
+  // Leaving a conversation ends its edit and its mark.
   window.addEventListener('hashchange', () => {
     const { ch, tk } = parseHash();
     closeStrip();
@@ -2901,74 +2998,22 @@ function ownerActions() {
     if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
     if (S.strip) closeStrip();
     else if (S.editing && document.activeElement === $('text')) endEdit();
-    else if (S.search) { closeSearch(); $('search-open').focus(); }
   });
-  // Cmd+K (Ctrl+K on Windows and Linux) jumps to a place or a conversation, from anywhere, the
-  // reply box too; / opens search outside a text field. Neither acts over another open dialog.
+  // Cmd+K (Ctrl+K on Windows and Linux) opens Find or ask from anywhere, the reply box too;
+  // / opens it outside a text field. Neither acts over another open dialog.
   document.addEventListener('keydown', (e) => {
     if (e.isComposing || e.defaultPrevented || !S.ready || S.halted) return;
-    const other = document.querySelector('dialog[open]:not(#jump)');
+    const other = document.querySelector('dialog[open]:not(#find)');
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
       if (other) return;
       e.preventDefault();
-      openJump();
+      openFind();
     } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !other
       && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
       e.preventDefault();
-      openSearch();
+      openFind();
     }
   });
-}
-
-// Jump to: the places and the conversations the app holds (Recent and each place it has opened),
-// filtered by the words typed; the arrows move, Enter or a click opens, Escape closes.
-function openJump() {
-  let dlg = $('jump');
-  if (!dlg) {
-    dlg = h('dialog', { id: 'jump', 'aria-label': 'Jump to' });
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-    document.body.append(dlg);
-  }
-  const shown = (c) => c && !c.archived && !c.hidden;
-  const all = [
-    ...S.channels.filter(shown).sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
-      || channelName(a).localeCompare(channelName(b))).map((c) => ({ title: channelName(c), where: '', hash: hashFor(c.id) })),
-    ...new Map([...S.recent, ...[...S.threads.values()].flatMap((t) => t.list)]
-      .filter((r) => shown(chan(r.channel)) && conversation(r, chan(r.channel)))
-      .map((r) => [tkey(r.channel, threadOf(r)), { title: threadTitle(r), where: channelName(chan(r.channel)),
-        hash: hashFor(r.channel, threadOf(r)) }])).values(),
-  ];
-  const field = h('input', { type: 'search', placeholder: 'Jump to a place or conversation', autocomplete: 'off',
-    'aria-label': 'Jump to', role: 'combobox', 'aria-controls': 'jump-list', 'aria-expanded': 'true' });
-  const list = h('ul', { id: 'jump-list', role: 'listbox', 'aria-label': 'Places and conversations' });
-  let hits = [], at = 0;
-  const go = (it) => { dlg.close(); closeSearch(); goTo(it.hash); };
-  const draw = () => {
-    const q = norm(field.value);
-    hits = (q ? all.filter((it) => norm(`${it.title} ${it.where}`).includes(q)) : all).slice(0, 12);
-    at = Math.min(at, Math.max(hits.length - 1, 0));
-    list.replaceChildren(...hits.map((it, i) => h('li', { id: `jump-${i}`, role: 'option', class: i === at ? 'on' : null,
-      'aria-selected': String(i === at), onclick: () => go(it) },
-    h('span', { class: 'j-title' }, it.title), it.where ? h('span', { class: 'j-where' }, it.where) : null)));
-    if (!hits.length) list.append(h('li', { class: 'j-none' }, 'Nothing matches.'));
-    if (hits.length) field.setAttribute('aria-activedescendant', `jump-${at}`); else field.removeAttribute('aria-activedescendant');
-  };
-  field.addEventListener('input', () => { at = 0; draw(); });
-  field.addEventListener('keydown', (e) => {
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && hits.length) {
-      e.preventDefault();
-      at = (at + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
-      draw();
-      $(`jump-${at}`).scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter' && !e.isComposing && hits[at]) {
-      e.preventDefault();
-      go(hits[at]);
-    }
-  });
-  dlg.replaceChildren(field, list);
-  draw();
-  if (!dlg.open) dlg.showModal();
-  field.focus();
 }
 
 /* -- Notifications (Web Push) --------------------------------------- */
@@ -4684,14 +4729,7 @@ function teaching() {
   $('welcome-cards').addEventListener('click', (e) => { if (Date.now() - swiped < 500) e.stopPropagation(); }, true);
   for (const b of $('welcome').querySelectorAll('.example')) b.addEventListener('click', () => prefill(b));
   // New message: a new conversation in Ask Tacitus from any place; the composer opens on it, as an example does.
-  $('new-message').addEventListener('click', () => {
-    const main = mainChannel();
-    if (!main) return;
-    goTo(hashFor(main.id, NEW_THREAD));
-    document.body.dataset.view = 'thread';
-    document.body.classList.remove('drawer');
-    $('text').focus();
-  });
+  $('new-message').addEventListener('click', () => newMessage());
   $('new-room').addEventListener('click', () => {
     $('room-name').value = '';
     roomError('');

@@ -1,0 +1,3 @@
+# Find or ask: one box in place of the search pane and the Jump to dialog.
+
++40  Find or ask (one box for places, to-dos, people, conversations and messages, its kinds and state words, a to-do opened in place on Home, the last row that hands the words to Tacitus)

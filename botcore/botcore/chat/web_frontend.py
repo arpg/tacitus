@@ -262,6 +262,7 @@ from pathlib import Path
 from typing import Any
 
 from . import files as _files
+from . import find as _find
 from . import relay_crypto, web_bundle, web_push, web_push_policy
 from .base import (
     AlreadyArchived,
@@ -407,6 +408,11 @@ NONCE_MAX_CHARS = 64
 SEARCH_CAP = 200
 SNIPPET_CHARS = 160
 MAX_SEARCH_CHARS = 200
+# Find or ask: the rows of one kind an answer carries, and how long the list
+# of every conversation's name is kept while nothing new is posted.
+FIND_LIMIT = 6
+FIND_CAP = 30
+FIND_TITLES_S = 30.0
 # A search word as the index splits text: letters and digits.
 _TERM_RE = re.compile(r"[^\W_]+")
 
@@ -1221,6 +1227,25 @@ class WebStore:
                  "id": r["id"], "author": r["author"], "kind": r["kind"],
                  "posted_at": r["posted_at"], "snippet": snippet(r["text"], terms)}
                 for r in self._all(sql, args)]
+
+    def thread_titles(self) -> list[dict]:
+        """Every conversation by its name, for Find or ask: {"channel",
+        "channel_name", "thread_key", "title", "at"} (its first message's
+        card title or first line, and when its newest message came), the
+        digest channel's left out, a conversation whose first message was
+        removed or has no words too."""
+        rows = self._all(
+            "SELECT t.channel AS channel, t.k AS k, t.last_at AS last_at, f.text AS text, f.card AS card, "
+            "c.name AS name FROM (SELECT channel, thread_key AS k, MIN(seq) AS first, MAX(posted_at) AS last_at "
+            "FROM messages GROUP BY channel, thread_key) t JOIN channels c ON c.id = t.channel AND "
+            "c.kind != 'digest' JOIN messages f ON f.seq = t.first WHERE f.deleted_at IS NULL")
+        out = []
+        for r in rows:
+            title = _thread_title(r["text"], r["card"])
+            if title:
+                out.append({"channel": r["channel"], "channel_name": r["name"] or r["channel"],
+                            "thread_key": r["k"], "title": title, "at": r["last_at"] or 0})
+        return out
 
     # reads
 
@@ -3281,6 +3306,48 @@ class WebFrontend(ChatFrontend):
             if isinstance(name, str) and name.strip():
                 r[field] = " ".join(name.split())[:120]
         return rows
+
+    def find(self, query: str, limit: int = FIND_LIMIT, zone: str = "") -> dict:
+        """GET /api/find (docs/webchat.md, Find or ask): what the words
+        name among the owner's to-dos and the people on them (the host's,
+        Home.findables), the conversations by their names, and the
+        messages by their text. {"states", "items", "people",
+        "conversations", "messages"}: each kind is {"rows", "n"} (the best
+        `limit` rows and how many fit), ranked by find.rank; the messages
+        are search()'s hits. `states` are the state words taken as a
+        filter; when they leave nothing, they are read as words to find.
+        A hidden channel's rows are left out."""
+        hidden = self.hidden_channels()
+        now = time.monotonic()
+        seq = self.store.max_event_seq()
+        kept = getattr(self, "_find_titles", None)
+        if kept is None or kept[0] != seq or now - kept[1] > FIND_TITLES_S:
+            kept = self._find_titles = (seq, now, self.store.thread_titles())
+        talks = self.named([dict(r, kind="conversation") for r in kept[2] if r["channel"] not in hidden])
+        things: list[dict] = []
+        finder = getattr(self.home, "findables", None)
+        if callable(finder):
+            try:
+                things = [r for r in finder(zone) or [] if isinstance(r, dict)]
+            except Exception as e:
+                log.warning("web chat: the to-dos could not be read for Find: %s", e)
+
+        def answer(terms: list[str], states: list[str]) -> dict:
+            out = {"states": states,
+                   "items": _find.rank(terms, states, [r for r in things if r.get("kind") == "item"], limit),
+                   "people": _find.rank(terms, [], [] if states else
+                                        [r for r in things if r.get("kind") == "person"], limit),
+                   "conversations": _find.rank(terms, [], [] if states else talks, limit)}
+            hits = [] if states or not terms else [
+                h for h in self.named(self.store.search(" ".join(terms), None, SEARCH_CAP), "thread_title")
+                if h["channel"] not in hidden]
+            out["messages"] = {"rows": hits[:limit], "n": len(hits)}
+            return out
+        terms, states = _find.parse(query)
+        out = answer(terms, states)
+        if states and not out["items"]["n"]:
+            out = answer(_find.words(query), [])
+        return out
 
     @classmethod
     def from_config(cls, cfg: dict | None, *, store_path: str | Path | None = None,
@@ -5618,6 +5685,15 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 limit = self._int(query, "limit", 50, 1, SEARCH_CAP)
                 self._json(200, {"results": fe.named(store.search(q, ch, limit), "thread_title"),
                                  "mode": store.search_mode})
+                return None
+            if segs == ["find"]:
+                q = (query.get("q") or [""])[0].strip()
+                if not q:
+                    raise _HttpError(400, "q is required")
+                if len(q) > MAX_SEARCH_CHARS:
+                    raise _HttpError(400, "the search is too long")
+                self._json(200, fe.find(q, self._int(query, "limit", FIND_LIMIT, 1, FIND_CAP),
+                                        (query.get("tz") or [""])[0][:64]))
                 return None
         if n == 3 and segs[0] == "messages" and method in ("PATCH", "DELETE"):
             # The owner's own message: a chat action, as a message is.
