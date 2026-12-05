@@ -22,7 +22,8 @@ the backfill applied as without it, and again after the way back:
 
 The readings also equal tests/fixtures/parts_no_change.json, which the
 code before this change wrote (the readers' own edits change nothing for
-a ledger with no item). All names, addresses and places are made up.
+a ledger with no item), with the `closes_on_derived` word lodge has given
+each new row since. All names, addresses and places are made up.
 """
 from __future__ import annotations
 

@@ -124,6 +124,8 @@ DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
 # (Home._record_shown).
 SHOWN_STATE = "work-shown"
+# Home's store record of last week's closing line (Home.week_line).
+WEEK_STATE = "closure-week"
 # The agents whose report Home carries, and how Home names each.
 REPORTS = {"morning-briefing": "This morning's briefing", "afternoon-catchup": "This afternoon's update"}
 REPORT_PUSH = {"morning-briefing": "Your morning is ready.",
@@ -355,6 +357,10 @@ class Sources:
     # The greeting's leads the owner saw on an earlier visit today (their
     # lead_key; Home._seen): the greeting says something else where it can.
     seen: list = field(default_factory=list)
+    # Last week's closing line (closure_scorecard.week_line: {"week",
+    # "line", "finished", ...}), read only on a visit that follows one from
+    # before this week began (Home.week_line); empty: no line.
+    week: dict = field(default_factory=dict)
 
 
 def _today(src: Sources) -> date:
@@ -398,6 +404,13 @@ def _day(src: Sources) -> date:
 
 def _local_day(ts: float | None, zone: ZoneInfo) -> date | None:
     return datetime.fromtimestamp(ts, zone).date() if ts else None
+
+
+def week_began(src: Sources) -> float:
+    """When this week began on the home clock (Monday at midnight): the
+    weeks of the closure scorecard."""
+    d = _today(src)
+    return datetime.combine(d - timedelta(days=d.weekday()), datetime.min.time(), src.zone).timestamp()
 
 
 # ── the calendar ─────────────────────────────────────────────────────
@@ -1538,11 +1551,16 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     """What changed since the visit before this one: {"at", "lines": [{"text",
     "href"?}], "says"}, None on a first visit or with nothing new. `says` is
     what the lines state, as typed facts ([kind, value]: new_requests,
-    closed, finished, answers, report): the greeting says none of it."""
+    closed, finished, answers, report, week_finished): the greeting says
+    none of it. The first visit of a week (the one before it came before
+    Monday) leads with last week's closing line (src.week), once a week."""
     prev = _ts((src.checkin or {}).get("prev"))
     if not prev or src.now - prev < 60:
         return None
     lines: list[tuple[dict, list]] = []
+    week = src.week or {}
+    if week.get("line") and prev < week_began(src):
+        lines.append(({"text": str(week["line"])}, ["week_finished", int(week.get("finished") or 0)]))
     new_reqs = [x for x in got if x["kind"] == "request"]
     reqs = (src.requests or {}).get("waiting") or []
     fresh = [r for r in reqs if isinstance(r, dict) and (_ts(r.get("posted_at")) or 0) > prev
@@ -2917,6 +2935,7 @@ class Home:
                 src.light = ""
         src.reports = self.reports()
         src.checkin = self.checkins()
+        self.week_line(src)
         mark_keep(src)
         try:
             hidden = fe.hidden_channels()
@@ -2940,6 +2959,28 @@ class Home:
             src.room_not_now = self.rooms_not_now()
         except Exception as e:
             log.warning("home: the new projects could not be read: %s", e)
+
+    def week_line(self, src: Sources) -> None:
+        """Last week's closing line into `src` (src.week) on a visit that
+        follows one from before this week began, where since() shows it:
+        built in code from the ledger's history (closure_scorecard.week_line,
+        no model) once a week and kept in Home's store (WEEK_STATE). A read
+        that fails shows no line."""
+        prev = _ts((src.checkin or {}).get("prev"))
+        if not prev or prev >= week_began(src):
+            return
+        today = _today(src)
+        sc = _scorecard()
+        key = sc.week_of(today - timedelta(days=7))
+        got = self._meta(WEEK_STATE)
+        if got.get("week") != key:
+            try:
+                got = sc.week_line(today=today, zone=src.zone)
+            except Exception as e:
+                log.warning("home: last week's closing line could not be built: %s", e)
+                return
+            self._meta_set(WEEK_STATE, got)
+        src.week = dict(got)
 
     # the store's own records
 
@@ -3452,6 +3493,15 @@ def _items():
     else:  # preprocessor/ on sys.path
         import home_items
     return home_items
+
+
+def _scorecard():
+    """closure_scorecard, beside this module (last week's closing line)."""
+    if __package__:
+        from . import closure_scorecard
+    else:  # preprocessor/ on sys.path
+        import closure_scorecard
+    return closure_scorecard
 
 
 def _work():

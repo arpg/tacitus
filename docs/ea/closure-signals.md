@@ -236,3 +236,50 @@ model, each model and the ledger, and the agreement (pairs).
 Limits: the taps are few until the web chat has been in use for some
 weeks; a reconstructed tap reads its linked rows and a copied card's
 text as they are now; a card's status time is the row's last change.
+
+### The scorecard: recall and precision by week
+
+`preprocessor/closure_scorecard.py` counts, in code with no model call,
+how closing went each ISO week on the owner's clock. It reads the
+ledger's history (`ledger_events`, core rows only) and the missed-closure
+log, read-only.
+
+- **Paths.** Each close is one of: `evidence` (decisive evidence: his
+  archive or reply, a send he approved, a date that passed), `promoted`
+  and `quiet` (closed at once by the hill climb), `rule` (a standing rule
+  of his), `confirmed` (a "Looks done?" he answered yes), `owner` (his
+  words, a Done or Handled tap, a decline, or any close the missed-closure
+  log names within a day). Repeats and siblings are counted apart and left
+  out of the numbers.
+- **Recall**: of the items finished in the week (rows whose close stood,
+  each counted once), the share closed without the owner having to say so
+  (every path but `owner`). `alone` is the same share without `confirmed`.
+- **Precision**: of the closes made at once and the proposals answered in
+  the week, the share that stood. A reopen undoes a close; a renew (a new
+  message) does not. "Still open" on a proposal counts against it; a
+  proposal still waiting is left out.
+- **Blind spots** (the module's docstring has them all): an item that is
+  finished but never closed counts in no week; the latest weeks have had
+  less time to be reopened; a renew that hid a wrong close and a proposal
+  outrun by another close count as right.
+
+```
+python3 /opt/ea-system/preprocessor/closure_scorecard.py weeks [--weeks 6] [--json]
+python3 /opt/ea-system/preprocessor/closure_scorecard.py line
+```
+
+Under the table, the open rows by how they close: the `closes_on` their
+writer declared, else `closes_on_derived`, the word lodge gives a row
+whose writer declared none (ledger.DERIVED_BY_TYPE: a detector row or a
+reply type closes on a reply; everything else, a waiting row and a
+plugin's row is `manual`). The derived word is the rule the policy applies
+to that kind of row; no closing decision reads it. `ledger.py backfill`
+prints the word for each open row written before lodge gave one, and
+`--apply` writes it.
+
+**The owner's weekly line.** On the web chat, the first visit of a week
+to Home leads "Since you last checked in" with one sentence for the week
+before: "Last week 31 of 40 finished items closed without you having to
+tell Tacitus, 9 of them with a yes on a card, and 2 came back." ("came
+back": closed by Tacitus itself, then opened again). Home builds it once
+a week (`closure_scorecard.week_line`) and keeps it in its own store.
