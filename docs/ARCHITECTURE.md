@@ -462,8 +462,8 @@ in that thread once; a record nobody owns after five minutes gets its
 block at the EA channel root. The sweep is guarded by the
 draft-confirmation registry and skipped while a resident turn is in
 flight. It runs on every router tick whether or not the resident pane is
-on, as do the outbox drain and the check that retires a block whose
-draft was sent or deleted in Outlook; with `resident_mode: false` the
+on, as do the outbox drain and the check that settles a block whose
+draft was sent or deleted in Outlook or Gmail; with `resident_mode: false` the
 sweep is what gives a cron agent's or a shell's draft its Send block.
 
 ## Install modes
@@ -2495,11 +2495,19 @@ drafts and ledgers nothing, and an empty week exits before Claude.
 After a reply goes out on an applicant thread (Send, "Done: I sent it", or
 an Outlook send the bot detects) the bot runs `file-conversation`, which
 moves that conversation's inbound mail into the folder. The bot's
-`_reconcile_vanished_drafts` tick (every five minutes) retires any live
-Send block whose draft left Drafts outside the card: "Sent from Outlook"
-when the user's own mail went out in the conversation after the block
-was posted (then the same ledger close and filing as Send), "Deleted in
-Outlook" otherwise.
+`_reconcile_vanished_drafts` check rides the router tick and settles any
+live Send block whose draft left Drafts outside the card, Outlook and
+Gmail alike. Every minute it reads each draft of a card inside its click
+window (older live rows every five minutes) with one `graph_actions.py
+draft-states` run per account, a small read per id that answers "draft"
+or "gone"; only a gone draft's thread is read. "Sent from Outlook" (or
+Gmail) when the user's own mail went out in the conversation after the
+block was posted (then the same ledger close, filing and offer holds as
+Send); "Deleted in Outlook" once the draft has
+been gone three minutes with no such mail, since Sent Items can trail a
+send. The row moves from live to consumed in one claim, so a Send click
+in the same moment and the check never both act. A send from the mail
+program settles its card about a minute after it leaves Drafts.
 
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the

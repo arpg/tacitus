@@ -406,74 +406,218 @@ def test_a_press_s_result_is_on_its_card_and_once_in_the_asking_conversation():
         assert "_post_result(channel, thread_ts, confirm_channel, confirm_msg_ts, msg)" in _fn_src(fn), fn
 
 
-def test_a_draft_that_leaves_drafts_outside_its_card_is_retired_with_the_right_line():
-    """Sent from Outlook: 'Sent from Outlook.' with the rows it closed on
-    the same line (no post in the thread), admissions filing run, and the
-    card filed out of the Inbox. Deleted there: 'Deleted in Outlook', also
-    filed. Still a draft, or Graph down: untouched. Throttled unless
-    forced."""
+OWNER = "emerson.vasquez27@example.edu"
+GMAIL_OWNER = "rowan.okafor31@example.com"
+POSTED = 1_790_000_000.0             # 2026-09-21 14:13Z
+LATER = "2026-09-21T14:20:00Z"       # seven minutes after the card
+LATER_RFC = "Mon, 21 Sep 2026 14:20:00 +0000"
+
+
+def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
+                 threads: dict | None = None):
+    """The router's sweep exec'd from the bot with its reads and effects
+    stubbed: `states` is what draft-states answers per id (a missing id is
+    a read that failed), `convs` an Outlook conversation's messages and
+    `threads` a Gmail thread's messages, each by conversation id."""
     import types
     from datetime import datetime, timezone
+    import mail_links
     ns = {"json": json, "time": __import__("time"), "datetime": datetime,
-          "timezone": timezone, "CHANNEL_ID": "stream:4", "_USER_EMAIL": "emerson.vasquez27@example.edu",
+          "timezone": timezone, "CHANNEL_ID": "stream:4", "_USER_EMAIL": OWNER,
+          "_GMAIL_ACCOUNT": "", "MAX_CONFIRM_AGE_HOURS": 48, "_mail_links": mail_links,
+          "_mail_client_name": lambda s: "Gmail" if s == "gmail" else "Outlook",
           "log": types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                                        warning=lambda *a, **k: None)}
-    src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = 300"):BOT_SRC.index("def _sweep_late_resident_drafts")]
+    src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
-    posted = 1_790_000_000.0
-    confirms = {
-        "dSent": {"status": "live", "channel": "DM", "message_ts": "1", "posted_at": posted},
-        "dGone": {"status": "live", "channel": "DM", "message_ts": "2", "posted_at": posted},
-        "dLive": {"status": "live", "channel": "DM", "message_ts": "3", "posted_at": posted},
-        "dDown": {"status": "live", "channel": "DM", "message_ts": "4", "posted_at": posted},
-        "dDone": {"status": "consumed", "channel": "DM", "message_ts": "5", "posted_at": posted},
-        "dGmail": {"status": "live", "channel": "DM", "message_ts": "6", "posted_at": posted,
-                   "email_system": "gmail"},
-    }
-    convs = {"1": "cSent", "2": "cGone", "3": "cLive", "4": "cDown"}
-    later = "2026-09-22T12:00:00Z"   # after `posted` (2026-09-21 14:13Z)
+    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": []}
 
     def graph_json(*argv):
-        if argv[0] == "get-message":
-            return {"dLive": {"id": "dLive"}, "dDown": {"error": "503 Service Unavailable"}}.get(
-                argv[2], {"error": "Could not fetch message: 404 Client Error"})
-        if argv[2] == "cSent":
-            return {"messages": [{"from": {"address": "nico.dalby65@example.edu"}, "sent": "2026-09-01T00:00:00Z"},
-                                 {"from": {"address": "emerson.vasquez27@example.edu"}, "sent": later}]}
-        return {"messages": [{"from": {"address": "nico.dalby65@example.edu"}, "sent": later}]}
+        rec["reads"].append(argv)
+        if argv[0] == "draft-states":
+            ids = [argv[i + 1] for i, a in enumerate(argv) if a == "--message-id"]
+            return {"states": {d: states[d] for d in ids if d in states},
+                    "errors": {d: "503 Service Unavailable" for d in ids if d not in states}}
+        if argv[0] == "get-conversation":
+            return {"messages": (convs or {}).get(argv[2], [])}
+        raise AssertionError(argv)
+
+    def gmail_json(*argv):
+        rec["reads"].append(("gmail",) + argv)
+        assert argv[:2] == ("get-thread", "--email")
+        return {"messages": (threads or {}).get(argv[argv.index("--thread-id") + 1], [])}
+
+    def claim(d):
+        if confirms.get(d, {}).get("status") != "live":
+            return False
+        confirms[d]["status"] = "consumed"
+        return True
 
     class Cards:
         def by_ref(self, channel, ts):
-            return {"actions": {"approve_send": {"value": {"conversation_id": convs.get(ts, "")}}}}
-    lines, marks, closed, filed, moved, held = [], [], [], [], [], []
+            conv = next((v.get("_conv", "") for v in confirms.values() if v["message_ts"] == ts), "")
+            return {"actions": {"approve_send": {"value": {"conversation_id": conv}}}}
 
     def close(ch, th, conv, d, **kw):
-        closed.append(conv)
-        kw["announced"].append("Reply to Nico about the review")
+        rec["closed"].append((conv, kw["how"], kw["sent_at"]))
+        kw["announced"].append("Reply about the review")
 
     ns.update({
-        "_graph_json": graph_json, "_CARDS": Cards(), "_load_draft_confirms": lambda: confirms,
-        "_mark_draft_confirmation": lambda d, st: marks.append((d, st)),
-        "_replace_buttons_with_status": lambda ch, ts, text: lines.append((ts, text)),
+        "_graph_json": graph_json, "_gmail_json": gmail_json, "_CARDS": Cards(),
+        "_load_draft_confirms": lambda: confirms, "_claim_settled_draft": claim,
+        "_replace_buttons_with_status": lambda ch, ts, text: rec["lines"].append((ts, text)),
         "_close_ledger_for_draft": close,
-        "_file_admissions_after_send": lambda conv: filed.append(conv),
-        "_hold_offered_times": lambda conv, **k: held.append((conv, k)),
+        "_file_admissions_after_send": lambda conv: rec["filed"].append(conv),
+        "_hold_offered_times": lambda conv, **k: rec["held"].append((conv, k)),
         "_retire_empty_bulk_cards": lambda: None,
         "_with_closed": lambda s, a: s + "".join(f"\n:white_check_mark: Off your list: {d}" for d in a),
         "_card_ref": lambda ch, ts: (ch, ts),
-        "FRONTEND": types.SimpleNamespace(file_card=lambda ref: moved.append(ref) or True),
+        "FRONTEND": types.SimpleNamespace(file_card=lambda ref: rec["moved"].append(ref) or True),
     })
-    assert ns["_reconcile_vanished_drafts"](force=True) == 2
-    assert dict(lines) == {"1": ":incoming_envelope: Sent from Outlook.\n"
-                                ":white_check_mark: Off your list: Reply to Nico about the review",
-                           "2": ":wastebasket: Deleted in Outlook; not sent."}
-    assert sorted(marks) == [("dGone", "consumed"), ("dSent", "consumed")]
-    assert closed == ["cSent"] and filed == ["cSent"]
-    assert [c for c, _k in held] == ["cSent"], "the times a sent offer named are held; a deleted one holds none"
-    assert sorted(moved) == [("DM", "1"), ("DM", "2")]
-    # throttled: an unforced second call inside the window does nothing
-    lines.clear()
-    assert ns["_reconcile_vanished_drafts"]() == 0 and lines == []
+    return ns, rec
+
+
+def _live(ts, conv, **extra):
+    return {"status": "live", "channel": "DM", "message_ts": ts, "posted_at": POSTED,
+            "_conv": conv, **extra}
+
+
+def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
+    """Sent from Outlook: 'Sent from Outlook.' with the rows it closed on
+    the same line, the rows closed as a send with the send's own time,
+    admissions filing and offer holds run, and the card filed out of the
+    Inbox. Deleted there: 'Deleted in Outlook', also filed, once it has
+    been gone past the grace. Still a draft, or a failed read: untouched.
+    A card no longer live is never read."""
+    confirms = {"dSent": _live("1", "cSent"), "dGone": _live("2", "cGone"),
+                "dLive": _live("3", "cLive"), "dDown": _live("4", "cDown"),
+                "dDone": dict(_live("5", "cDone"), status="consumed")}
+    convs = {"cSent": [{"from": {"address": "nico.dalby65@example.edu"}, "sent": "2026-09-01T00:00:00Z"},
+                       {"from": {"address": OWNER}, "sent": LATER, "text": "Thanks, Nico.",
+                        "to": ["nico.dalby65@example.edu"], "cc": []}],
+             "cGone": [{"from": {"address": "nico.dalby65@example.edu"}, "sent": LATER}]}
+    ns, rec = _vanished_ns(confirms, states={"dSent": "gone", "dGone": "gone", "dLive": "draft"},
+                           convs=convs)
+    t0 = POSTED + 600
+    assert ns["_reconcile_vanished_drafts"](force=True, now=t0) == 1
+    assert rec["lines"] == [("1", ":incoming_envelope: Sent from Outlook.\n"
+                                  ":white_check_mark: Off your list: Reply about the review")]
+    assert rec["closed"] == [("cSent", "outlook_send", LATER)]
+    assert rec["filed"] == ["cSent"] and [c for c, _k in rec["held"]] == ["cSent"]
+    assert rec["moved"] == [("DM", "1")]
+    assert confirms["dSent"]["status"] == "consumed" and confirms["dGone"]["status"] == "live"
+    # The deleted one settles once it has been gone for the grace.
+    rec["lines"].clear()
+    assert ns["_reconcile_vanished_drafts"](now=t0 + ns["VANISHED_DRAFT_CHECK_S"]) == 0
+    assert ns["_reconcile_vanished_drafts"](now=t0 + ns["VANISHED_DELETE_GRACE_S"] + 1) == 1
+    assert rec["lines"] == [("2", ":wastebasket: Deleted in Outlook; not sent.")]
+    assert rec["closed"] == [("cSent", "outlook_send", LATER)], "a deleted draft closes nothing"
+    assert confirms["dLive"]["status"] == confirms["dDown"]["status"] == "live"
+    asked = [a for a in rec["reads"] if a[0] == "draft-states"]
+    assert all("dDone" not in a for a in asked)
+
+
+def test_a_send_from_outlook_settles_its_card_within_two_minutes():
+    """The check rides the router's own loop: a card inside its click window
+    is read every VANISHED_DRAFT_CHECK_S, so a draft sent from Outlook
+    settles its card at the first pass after it leaves Drafts, a minute at
+    most, and well inside two even when Sent Items trails the send by a
+    pass. One draft-states run reads every open card of the account."""
+    confirms = {"dA": _live("1", "cA"), "dB": _live("2", "cB"), "dC": _live("3", "cC")}
+    states = {"dA": "draft", "dB": "draft", "dC": "draft"}
+    convs: dict = {}
+    ns, rec = _vanished_ns(confirms, states=states, convs=convs)
+    assert ns["VANISHED_DRAFT_CHECK_S"] <= 60
+    t = POSTED
+    ns["_reconcile_vanished_drafts"](now=t)
+    assert [a[0] for a in rec["reads"]] == ["draft-states"], "one read for three open cards"
+    sent_at = t + 10                                  # he sends dB from Outlook
+    states["dB"] = "gone"
+    settled_at = None
+    while settled_at is None and t < sent_at + 600:
+        t += 5                                        # ROUTER_POLL_S
+        if t >= sent_at + 70:                         # Sent Items trails the send by a pass
+            convs["cB"] = [{"from": {"address": OWNER}, "sent": "2026-09-21T14:13:30Z", "text": "Yes."}]
+        if ns["_reconcile_vanished_drafts"](now=t):
+            settled_at = t
+    assert settled_at is not None and settled_at - sent_at <= 120
+    assert rec["lines"] == [("2", ":incoming_envelope: Sent from Outlook.\n"
+                                  ":white_check_mark: Off your list: Reply about the review")]
+    passes = [a for a in rec["reads"] if a[0] == "draft-states"]
+    assert len(passes) <= 3, "a pass a minute, not one per router tick"
+
+
+def test_a_row_past_its_click_window_is_read_on_the_slow_cadence():
+    """A row still recorded live after its card's 48 hours is read every
+    VANISHED_STALE_CHECK_S, not every minute."""
+    old = dict(_live("1", "cOld"), posted_at=POSTED - 3 * 86400)
+    ns, rec = _vanished_ns({"dOld": old}, states={"dOld": "draft"})
+    t = POSTED
+    ns["_reconcile_vanished_drafts"](now=t)
+    ns["_reconcile_vanished_drafts"](now=t + ns["VANISHED_DRAFT_CHECK_S"])
+    assert len([a for a in rec["reads"] if a[0] == "draft-states"]) == 1
+    ns["_reconcile_vanished_drafts"](now=t + ns["VANISHED_STALE_CHECK_S"])
+    assert len([a for a in rec["reads"] if a[0] == "draft-states"]) == 2
+
+
+def test_a_gmail_draft_sent_or_deleted_there_settles_its_card():
+    """The same seam serves Gmail: the draft read by its account, the thread
+    for a message carrying SENT after the card. Its rows close as a send
+    from Gmail, its offered times are held from the sent text, and no
+    Outlook filing runs."""
+    confirms = {"r1111111": _live("1", "tSent", email_system="gmail", gmail_email=GMAIL_OWNER),
+                "r2222222": _live("2", "tGone", email_system="gmail", gmail_email=GMAIL_OWNER),
+                "r3333333": _live("3", "tNoAcct", email_system="gmail")}
+    threads = {"tSent": [{"label_ids": ["INBOX"], "date": "Sun, 20 Sep 2026 09:00:00 +0000", "body": "Hi"},
+                         {"label_ids": ["SENT"], "date": LATER_RFC, "to": "kit@example.org", "cc": "",
+                          "body": "Tuesday at 10 works.\n\nOn Sun, Sep 20, 2026 Kit wrote:\n> Hi\n"}],
+               "tGone": [{"label_ids": ["SENT"], "date": "Sun, 20 Sep 2026 09:00:00 +0000", "body": "x"}]}
+    ns, rec = _vanished_ns(confirms, states={"r1111111": "gone", "r2222222": "gone", "r3333333": "gone"},
+                           threads=threads)
+    t0 = POSTED + 600
+    assert ns["_reconcile_vanished_drafts"](force=True, now=t0) == 1
+    assert rec["lines"] == [("1", ":incoming_envelope: Sent from Gmail.\n"
+                                  ":white_check_mark: Off your list: Reply about the review")]
+    assert rec["closed"] == [("tSent", "gmail_send", LATER)]
+    assert rec["filed"] == []
+    (conv, kw), = rec["held"]
+    assert conv == "tSent" and kw["body"].strip() == "Tuesday at 10 works." and kw["recipients"] == "kit@example.org"
+    asked = [a for a in rec["reads"] if a[0] == "draft-states"]
+    assert asked == [("draft-states", "--email", GMAIL_OWNER, "--message-id", "r1111111",
+                      "--message-id", "r2222222")], "no account, no read"
+    assert ns["_reconcile_vanished_drafts"](force=True, now=t0 + ns["VANISHED_DELETE_GRACE_S"] + 1) == 1
+    assert rec["lines"][-1] == ("2", ":wastebasket: Deleted in Gmail; not sent.")
+
+
+def test_a_send_click_in_the_same_moment_keeps_its_card():
+    """The pass claims the row before it acts: a row a Send click moved to
+    sending since the read is left to that click."""
+    confirms = {"dSent": _live("1", "cSent")}
+    convs = {"cSent": [{"from": {"address": OWNER}, "sent": LATER, "text": "Yes."}]}
+    ns, rec = _vanished_ns(confirms, states={"dSent": "gone"}, convs=convs)
+    real = ns["_draft_states"]
+
+    def states_then_click(drafts):
+        got = real(drafts)
+        confirms["dSent"]["status"] = "sending"
+        return got
+    ns["_draft_states"] = states_then_click
+    assert ns["_reconcile_vanished_drafts"](force=True, now=POSTED + 600) == 0
+    assert rec["lines"] == [] and rec["closed"] == []
+
+
+def test_the_settle_claim_moves_only_a_live_row():
+    import threading
+    import time as _time
+    data = {"d1": {"status": "live", "posted_at": 1.0}, "d2": {"status": "sending", "posted_at": 1.0}}
+    saved = []
+    ns = {"time": _time, "_draft_confirm_lock": threading.Lock(),
+          "_load_draft_confirms": lambda: data, "_save_draft_confirms": lambda d: saved.append(dict(d))}
+    exec(_fn_src("_claim_settled_draft"), ns)
+    assert ns["_claim_settled_draft"]("d1") is True and data["d1"]["status"] == "consumed"
+    assert ns["_claim_settled_draft"]("d1") is False
+    assert ns["_claim_settled_draft"]("d2") is False and data["d2"]["status"] == "sending"
+    assert ns["_claim_settled_draft"]("") is False and len(saved) == 1
 
 
 def test_a_draft_outcome_names_its_closed_rows_once():

@@ -690,7 +690,9 @@ def test_the_owners_mail_in_a_thread_counts_from_a_minute_before_the_card():
             {"from": {"address": "me@example.test"}, "sent": "2027-01-15T07:58:00Z"},
             {"from": {"address": "Me@Example.test"}, "sent": "2027-01-15T08:05:00Z"}]
     ns = {"_graph_json": lambda *a: {"messages": msgs}, "_USER_EMAIL": "me@example.test",
-          "datetime": datetime, "timezone": timezone}
+          "datetime": datetime, "timezone": timezone, "SENT_TEXT_CHARS": 50000}
+    for helper in ("_utc_text", "_owner_sent_message"):
+        _bot_function(helper, ns)
     found = _bot_function("_owner_sent_in_thread", ns)
     card_at = datetime(2027, 1, 15, 8, 0, tzinfo=timezone.utc).timestamp()
     assert found("c1", card_at) == "2027-01-15T08:05:00Z"

@@ -3687,6 +3687,24 @@ def _claim_draft_for_send(draft_id: str) -> dict | None:
         return dict(entry)
 
 
+def _claim_settled_draft(draft_id: str) -> bool:
+    """Atomically finish a live draft that left Drafts outside its card
+    (_reconcile_vanished_drafts): True for the one caller that moves it
+    from live to consumed. A Send click that claimed it first (status
+    sending) keeps it, and that click's own result settles the card."""
+    if not draft_id:
+        return False
+    with _draft_confirm_lock:
+        data = _load_draft_confirms()
+        entry = data.get(draft_id)
+        if not entry or entry.get("status") != "live":
+            return False
+        entry["status"] = "consumed"
+        entry["status_at"] = time.time()
+        _save_draft_confirms(data)
+        return True
+
+
 def _send_error_is_missing(error) -> bool:
     """True when a send failure means the draft is already gone (it was
     sent a moment ago). Then the click is a no-op success, not a failure."""
@@ -4287,6 +4305,8 @@ _DRAFT_OUTCOMES = {
              "reply_in_thread"),
     "outlook_send": ("Sent from Outlook", False, "linked_send", "send_reply_row",
                      "reply_in_thread"),
+    "gmail_send": ("Sent from Gmail", False, "linked_send", "send_reply_row",
+                   "reply_in_thread"),
     "sent_myself": ("User sent from Outlook directly", False, "user_sent_myself",
                     "user_sent_myself", "reply_in_thread"),
     "handled": ("User marked handled in chat", False, "user_handled", "user_handled",
@@ -4298,6 +4318,7 @@ _DRAFT_OUTCOMES = {
 _LEFT_OPEN_WHY = {
     "send": "you sent a reply in its thread",
     "outlook_send": "you sent a reply in its thread from Outlook",
+    "gmail_send": "you sent a reply in its thread from Gmail",
     "sent_myself": "you sent a reply in its thread from Outlook",
     "handled": "you marked a draft in its thread handled",
 }
@@ -4307,6 +4328,7 @@ _LEFT_OPEN_WHY = {
 _HINTED_WHY = {
     "send": "you sent a draft written for it",
     "outlook_send": "you sent a draft written for it from Outlook",
+    "gmail_send": "you sent a draft written for it from Gmail",
     "sent_myself": "you sent a draft written for it from Outlook",
     "handled": "you marked handled a draft written for it",
 }
@@ -4317,7 +4339,8 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
                             how: str = "send", sent_at: str = "",
                             announced: list | None = None) -> None:
     """Settle the ledger rows a draft finishes, once it is sent (the Send
-    button, "Done: I sent it", a send found in Outlook) or marked handled.
+    button, "Done: I sent it", a send found in Outlook or Gmail) or marked
+    handled.
 
     The rows the draft names, as the owner's record has them
     (_ledger_rows_for_draft), close whatever their type, except a row
@@ -13970,8 +13993,26 @@ def _anchor_owns(c: dict, ts: float) -> bool:
     return c["completed"] - 5 <= ts <= c["completed"] + LATE_DRAFT_WINDOW_S
 
 
-VANISHED_DRAFT_CHECK_S = 300
-_LAST_VANISHED_CHECK = [0.0]
+# A Send card whose draft left Drafts outside the card (sent from the mail
+# program, or deleted there) settles on the router tick, for the open cards
+# only: those inside the click window every VANISHED_DRAFT_CHECK_S, an older
+# row still recorded live every VANISHED_STALE_CHECK_S. One draft-states run
+# reads every such draft of one account; a thread is read only for a draft
+# that is gone. A send from the mail program settles its card about a
+# minute after it leaves Drafts.
+VANISHED_DRAFT_CHECK_S = 60
+VANISHED_STALE_CHECK_S = 300
+# A draft that is gone while its thread shows no mail of the owner's yet:
+# Sent Items can trail the send, so it counts as deleted only once it has
+# been gone this long, never on the first pass that misses it.
+VANISHED_DELETE_GRACE_S = 180
+# The mail systems whose drafts this check reads. A Send card for any other
+# keeps its "Done: I sent it" button.
+VANISHED_SYSTEMS = ("outlook", "gmail")
+# The most text of a sent message the check reads back.
+SENT_TEXT_CHARS = 50000
+_LAST_VANISHED_CHECK = [0.0, 0.0]   # the last pass over open cards, over older rows
+_DRAFT_GONE_SINCE: dict = {}        # draft id -> when a pass first found it gone
 
 
 def _graph_json(*argv) -> dict:
@@ -13987,29 +14028,77 @@ def _graph_json(*argv) -> dict:
         return {}
 
 
-def _vanished_draft_outcome(draft_id: str, conversation_id: str,
-                            posted_at: float) -> tuple[str, str]:
-    """('', '') while the draft is still in Drafts (or Graph cannot say);
-    else ('sent', <its UTC send time>) when the user's own mail went out in
-    that conversation after the block was posted, or ('deleted', '')."""
-    got = _graph_json("get-message", "--message-id", draft_id)
-    err = str(got.get("error") or "")
-    if not err:
-        return "", ""                   # still a draft
-    if "404" not in err and "not found" not in err.lower():
-        return "", ""                   # an outage, not an answer
-    sent_at = _owner_sent_in_thread(conversation_id, posted_at)
-    return ("sent", sent_at) if sent_at else ("deleted", "")
+def _gmail_json(*argv) -> dict:
+    """One gmail_client verb as the owner; {} when it printed no JSON."""
+    import subprocess as sp
+    r = sp.run(["python3", str(SCRIPT_DIR / "preprocessor" / "gmail_client.py"), *argv],
+               capture_output=True, text=True, timeout=60, cwd=str(SCRIPT_DIR))
+    out = r.stdout or ""
+    i = out.find("{")
+    try:
+        return json.loads(out[i:]) if i >= 0 else {}
+    except ValueError:
+        return {}
 
 
-def _owner_sent_in_thread(conversation_id: str, since: float) -> str:
-    """The UTC send time of the user's own mail in an Outlook conversation,
-    sent no more than a minute before `since`; '' when there is none or
-    Graph cannot say."""
+def _draft_states(drafts) -> dict:
+    """{draft id: "draft" | "gone"} for [(draft id, mail system, Gmail
+    account)]: one graph_actions draft-states run per account. A draft the
+    read could not answer (an outage, a throttled mailbox, a Gmail draft
+    with no account) is left out, so nothing settles on it."""
+    groups: dict = {}
+    for did, system, acct in drafts:
+        if system == "gmail" and not acct:
+            continue
+        groups.setdefault((system, acct if system == "gmail" else ""), []).append(did)
+    out: dict = {}
+    for (system, acct), ids in groups.items():
+        argv = ["draft-states"] + (["--email", acct] if system == "gmail" else [])
+        for did in ids:
+            argv += ["--message-id", did]
+        got = _graph_json(*argv)
+        for did, state in (got.get("states") or {}).items():
+            if did in ids and state in ("draft", "gone"):
+                out[did] = state
+        if got.get("errors"):
+            log.debug(f"draft check: {len(got['errors'])} of {len(ids)} {system} draft(s) "
+                      f"not read; the next pass reads them")
+    return out
+
+
+def _utc_text(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _owner_sent_message(conversation_id: str, since: float, system: str = "outlook",
+                        acct: str = "") -> dict:
+    """The user's own mail in a conversation, sent no more than a minute
+    before `since`: {"sent_at": <UTC>, "text": <its own words, the quoted
+    thread cut>, "recipients": <To and CC>}; {} when there is none or the
+    read cannot say. Outlook reads the conversation; Gmail the thread, where
+    a message the account sent carries the SENT label."""
     if not conversation_id:
-        return ""
+        return {}
+    if system == "gmail":
+        if not acct:
+            return {}
+        from email.utils import parsedate_to_datetime
+        got = _gmail_json("get-thread", "--email", acct, "--thread-id", conversation_id)
+        for m in got.get("messages") or []:
+            labels = m.get("label_ids") or []
+            if "SENT" not in labels or "DRAFT" in labels:
+                continue
+            try:
+                sent = parsedate_to_datetime(str(m.get("date") or "")).timestamp()
+            except (TypeError, ValueError, IndexError):
+                continue
+            if sent >= since - 60:
+                return {"sent_at": _utc_text(sent),
+                        "text": _mail_links.new_text(str(m.get("body") or "")),
+                        "recipients": ", ".join(x for x in (m.get("to"), m.get("cc")) if x)}
+        return {}
     conv = _graph_json("get-conversation", "--conversation-id", conversation_id,
-                       "--max-chars", "200")
+                       "--max-chars", str(SENT_TEXT_CHARS))
     user = (_USER_EMAIL or "").lower()
     for m in conv.get("messages") or []:
         frm = ((m.get("from") or {}).get("address") or "").lower()
@@ -14021,56 +14110,112 @@ def _owner_sent_in_thread(conversation_id: str, since: float) -> str:
         except ValueError:
             continue
         if sent >= since - 60:
-            return datetime.fromtimestamp(sent, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    return ""
+            return {"sent_at": _utc_text(sent), "text": str(m.get("text") or ""),
+                    "recipients": ", ".join(list(m.get("to") or []) + list(m.get("cc") or []))}
+    return {}
 
 
-def _reconcile_vanished_drafts(force: bool = False) -> int:
-    """Router tick, every VANISHED_DRAFT_CHECK_S: a live Send block whose
-    draft left the Drafts folder outside the card (sent from Outlook, or
-    deleted there) would keep a button that can only 404. Each such block
-    becomes a status line, its id is finished, and a sent one gets what
-    the Send button would have done afterwards (ledger close, admissions
-    filing). Returns the count retired."""
-    now = time.time()
-    if not force and now - _LAST_VANISHED_CHECK[0] < VANISHED_DRAFT_CHECK_S:
+def _owner_sent_in_thread(conversation_id: str, since: float) -> str:
+    """The UTC send time of the user's own mail in an Outlook conversation,
+    sent no more than a minute before `since`; '' when there is none or
+    Graph cannot say."""
+    return _owner_sent_message(conversation_id, since).get("sent_at", "")
+
+
+def _vanished_draft_outcome(draft_id: str, conversation_id: str, posted_at: float, *,
+                            system: str = "outlook", acct: str = "",
+                            now: float | None = None) -> tuple[str, dict]:
+    """For a draft a read found gone: ('sent', the owner's mail) when his
+    own mail went out in its thread after the card was posted; ('deleted',
+    {}) once it has been gone VANISHED_DELETE_GRACE_S with no such mail;
+    else ('', {}), and a later pass asks again."""
+    now = time.time() if now is None else now
+    sent = _owner_sent_message(conversation_id, posted_at, system, acct)
+    if sent.get("sent_at"):
+        _DRAFT_GONE_SINCE.pop(draft_id, None)
+        return "sent", sent
+    first = _DRAFT_GONE_SINCE.setdefault(draft_id, now)
+    if now - first < VANISHED_DELETE_GRACE_S:
+        return "", {}
+    _DRAFT_GONE_SINCE.pop(draft_id, None)
+    return "deleted", {}
+
+
+def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) -> int:
+    """Router tick: a live Send card whose draft left Drafts outside the
+    card (sent from the mail program, or deleted there) would keep a button
+    that can only fail. Each such card becomes a status line, its id is
+    finished (an atomic claim, so a Send click in the same moment and this
+    pass never both act), and a sent one gets what the Send button does
+    afterwards: the rows its draft names close as on a send, the
+    applicant thread is filed and the times it offered are held. Outlook
+    and Gmail (VANISHED_SYSTEMS). Returns the count settled."""
+    now = time.time() if now is None else now
+    fresh_due = force or now - _LAST_VANISHED_CHECK[0] >= VANISHED_DRAFT_CHECK_S
+    stale_due = force or now - _LAST_VANISHED_CHECK[1] >= VANISHED_STALE_CHECK_S
+    if not (fresh_due or stale_due):
         return 0
-    _LAST_VANISHED_CHECK[0] = now
-    live = [(k, v) for k, v in _load_draft_confirms().items()
-            if v.get("status") == "live" and v.get("message_ts")
-            and (v.get("email_system") or "outlook") == "outlook"]
+    if fresh_due:
+        _LAST_VANISHED_CHECK[0] = now
+    if stale_due:
+        _LAST_VANISHED_CHECK[1] = now
+    window = MAX_CONFIRM_AGE_HOURS * 3600
+    live = []
+    for draft_id, entry in _load_draft_confirms().items():
+        system = entry.get("email_system") or "outlook"
+        if entry.get("status") != "live" or not entry.get("message_ts") \
+                or system not in VANISHED_SYSTEMS:
+            continue
+        fresh = now - float(entry.get("posted_at") or 0) <= window
+        if fresh_due if fresh else stale_due:
+            acct = (entry.get("gmail_email") or _GMAIL_ACCOUNT or "") if system == "gmail" else ""
+            live.append((draft_id, entry, system, acct))
+    if not live:
+        return 0
+    states = _draft_states([(d, system, acct) for d, _e, system, acct in live])
     retired = 0
-    for draft_id, entry in live:
+    for draft_id, entry, system, acct in live:
+        if states.get(draft_id) != "gone":
+            if states.get(draft_id) == "draft":
+                _DRAFT_GONE_SINCE.pop(draft_id, None)
+            continue
         row = _CARDS.by_ref(entry.get("channel") or "", entry["message_ts"]) or {}
         value = next((a.get("value") or {} for a in (row.get("actions") or {}).values()
                       if isinstance(a, dict)), {})
         conv = value.get("conversation_id") or ""
+        posted_at = float(entry.get("posted_at") or 0)
         try:
-            outcome, sent_at = _vanished_draft_outcome(draft_id, conv,
-                                                       float(entry.get("posted_at") or 0))
+            outcome, sent = _vanished_draft_outcome(draft_id, conv, posted_at,
+                                                    system=system, acct=acct, now=now)
         except Exception as e:
             log.debug(f"vanished-draft check failed for ...{draft_id[-12:]}: {e}")
             continue
         if not outcome:
             continue
-        text = (":incoming_envelope: Sent from Outlook." if outcome == "sent"
-                else ":wastebasket: Deleted in Outlook; not sent.")
+        if not _claim_settled_draft(draft_id):
+            continue        # a click took it since the read
+        client = _mail_client_name(system)
+        text = (f":incoming_envelope: Sent from {client}." if outcome == "sent"
+                else f":wastebasket: Deleted in {client}; not sent.")
         log.info(f"Draft ...{draft_id[-12:]} left Drafts outside its block ({outcome}); "
                  f"retiring the block")
-        _mark_draft_confirmation(draft_id, "consumed")
         closed: list = []
+        ea_channel = entry.get("ea_channel") or CHANNEL_ID
         if outcome == "sent":
             try:
-                _close_ledger_for_draft(entry.get("ea_channel") or CHANNEL_ID,
-                                        entry.get("thread_ts") or "", conv, draft_id,
-                                        how="outlook_send", sent_at=sent_at,
-                                        announced=closed)
+                _close_ledger_for_draft(ea_channel, entry.get("thread_ts") or "", conv, draft_id,
+                                        how="gmail_send" if system == "gmail" else "outlook_send",
+                                        sent_at=sent.get("sent_at", ""), announced=closed)
             except Exception as e:
-                log.warning(f"ledger close after an Outlook send failed: {e}")
-            _file_admissions_after_send(conv)
-            _hold_offered_times(conv, channel=entry.get("ea_channel") or CHANNEL_ID,
-                                thread_ts=entry.get("thread_ts") or "",
-                                since=float(entry.get("posted_at") or 0), draft_id=draft_id)
+                log.warning(f"ledger close after a send from {client} failed: {e}")
+            if system == "gmail":
+                _hold_offered_times(conv, channel=ea_channel, thread_ts=entry.get("thread_ts") or "",
+                                    body=sent.get("text", ""), recipients=sent.get("recipients", ""),
+                                    draft_id=draft_id)
+            else:
+                _file_admissions_after_send(conv)
+                _hold_offered_times(conv, channel=ea_channel, thread_ts=entry.get("thread_ts") or "",
+                                    since=posted_at, draft_id=draft_id)
         card_channel = entry.get("channel") or ""
         try:
             _replace_buttons_with_status(card_channel, entry["message_ts"],
