@@ -6,25 +6,19 @@ repository that preceded it.
 
 ## Unreleased
 
-- **Each new email is read once.** Two background checks that start in
-  the same minute no longer both ask your own model about the same new
-  email, so they cannot keep two different summaries of it.
-- **A background job that keeps failing shows on the status light.** A
-  scheduled check that fails three times in a row turns the light, with
-  the job's name in plain words; its next good run clears it.
-- **No work on reports nobody sees.** With debug mode off, the reports
-  only debug mode shows are no longer put together, and a test of
-  Tacitus's answers that keeps failing goes to the status light instead.
-- **The nightly look at your open items reads only what changed.** A
-  project with no new mail, no change to its items and nothing you sent
-  since the last look is skipped, so far fewer AI calls each night.
-- **Logs stop growing without end.** A daily step packs old run logs
-  into one archive a month and trims large logs, and the closure check
-  writes each near miss once instead of on every run.
-- **Scheduled jobs start a few minutes apart.** New installs no longer
-  start most jobs on the hour, when Outlook limits a burst of reads.
-  Existing installs can run setup again to take the new times; this is
-  optional.
+- **The daily web check tells you what it found.** A check that found
+  requests to look at (a blocked fetch, a long or encoded address, an
+  unusual number of requests) now reaches you: the status light shows "Web
+  requests to check" until you tap Got it. Before, it posted only with
+  Debug mode on. The weather requests for the sky and Google's font files
+  no longer count as findings.
+- **A passkey for Send (with the Graph gate).** Settings, "Passkey for
+  Send" makes a passkey on your phone or computer; one command with sudo
+  turns it on. After that, each send asks the device to confirm it is you
+  (a face, a finger, the device's code), and the gate checks the device's
+  signature before the mail leaves. A process on your computer can no
+  longer send by writing a confirmation. See docs/SECURITY.md, "The
+  owner's passkey".
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's

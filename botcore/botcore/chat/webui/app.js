@@ -250,7 +250,7 @@ async function request(method, path, body) {
   try { data = await res.json(); } catch { /* an empty or non-JSON body */ }
   if (res.status === 401 && !T.relay) { showPair(); throw new Error('This browser is not signed in.'); }
   if (T.relay) relayNote(res.status === 403 && data && data.pending ? pendingNote(T.rec) : '');
-  if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status, proof: data && data.proof });
   return data;
 }
 
@@ -718,18 +718,52 @@ function cancelId(card) {
   return d ? d.id : null;
 }
 
+// The owner's passkey (docs/webchat.md, A passkey for Send): base64url both ways.
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unB64u = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+// The device signs the gate's request for a send (Face ID, a finger, the
+// device's code). Only a passkey made on this address can answer.
+async function passkeySign(ask) {
+  const mine = (ask.keys || []).filter((k) => k.origin === location.origin);
+  if (!mine.length) throw new Error('your passkey was made on another address of this app. Open the app there to send.');
+  const got = await navigator.credentials.get({ publicKey: {
+    challenge: unB64u(ask.challenge), rpId: mine[0].rp_id, userVerification: 'required', timeout: 60000,
+    allowCredentials: mine.map((k) => ({ type: 'public-key', id: unB64u(k.id) })) } });
+  return { challenge: ask.challenge, assertion: { id: b64u(got.rawId), authenticator_data: b64u(got.response.authenticatorData),
+    client_data_json: b64u(got.response.clientDataJSON), signature: b64u(got.response.signature) } };
+}
+
 async function act(msg, body, box) {
   const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input')];
   const note = box.querySelector('.card-note');
+  const post = (b) => call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b);
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
   try {
-    const r = await call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, body);
+    // A send with a passkey installed: the first answer is the request to
+    // sign (428); the tap goes again with the device's answer. A device
+    // that wants a fresh tap for its prompt keeps the request for it.
+    let r;
+    try {
+      r = await post(box.proofAsk ? { ...body, proof: await passkeySign(box.proofAsk) } : body);
+    } catch (e) {
+      if (e.status !== 428 || !e.proof) throw e;
+      note.textContent = 'Confirm on this device...';
+      try { r = await post({ ...body, proof: await passkeySign(e.proof) }); } catch (e2) {
+        if (e2.name !== 'NotAllowedError' && e2.name !== 'SecurityError') throw e2;
+        box.proofAsk = e.proof;
+        note.textContent = 'Nothing was sent. Tap again to confirm on this device.';
+        return;
+      }
+    }
+    box.proofAsk = null;
     note.textContent = `Received. The card updates when ${B.assistant} answers.`;
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
     if (w && w.modal) { note.textContent = ''; openModal(r.trigger, w.modal); }
   } catch (e) { // a refusal the bot words (a day out of its range) in its own words
+    box.proofAsk = null;
     note.textContent = e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`;
   } finally {
     controls.forEach((c) => { c.disabled = false; });
@@ -4196,7 +4230,7 @@ function renderSettings(data) {
 // The sections the bot serves: the routing table, and the notification switches where push works.
 const settingsShown = () => {
   const pages = (S.me && S.me.settings) || [];
-  return { notify: pages.includes('notify') && Boolean(S.me.push), routing: pages.includes('routing'), home: pages.includes('home') };
+  return { notify: pages.includes('notify') && Boolean(S.me.push), routing: pages.includes('routing'), home: pages.includes('home'), passkey: pages.includes('passkey') };
 };
 
 /* -- Settings: the menu and its pages ------------------------------- */
@@ -4209,6 +4243,30 @@ const settingsShown = () => {
 // are dialogs of their own, so the menu closes for them.
 const PAGES = { menu: ['settings-menu', 'Settings'], notify: ['notify-settings', 'Notifications'],
   routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'] };
+
+// Settings, "Passkey for Send": shown where the Graph gate holds the mail
+// sign-in. A tap makes a passkey on this device; the owner installs its
+// public half for the gate with one command, and the row says which.
+function passkeyRow(d) {
+  $('passkey-row').hidden = !d.gate;
+  $('passkey-detail').textContent = d.pending
+    ? `Made on this address, code ${d.pending.code}. To turn it on, run on your computer: ${d.command} (check that it shows the same code).`
+    : d.passkeys ? `On: a send asks this device to confirm it is you (${d.passkeys} installed). Tap to add this device.`
+      : 'Off. Tap to make one on this device: each send then asks for your face, finger or device code.';
+}
+
+async function passkeyMake() {
+  try {
+    const d = await call('GET', '/settings/passkey');
+    const made = await navigator.credentials.create({ publicKey: {
+      challenge: unB64u(d.challenge), rp: { id: location.hostname, name: B.product },
+      user: { id: unB64u(d.user.id), name: d.user.name, displayName: d.user.name },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }], timeout: 120000,
+      authenticatorSelection: { userVerification: 'required', residentKey: 'preferred' } } });
+    passkeyRow(await call('POST', '/settings/passkey', { id: b64u(made.rawId), alg: made.response.getPublicKeyAlgorithm(),
+      public_key: b64u(made.response.getPublicKey()), client_data_json: b64u(made.response.clientDataJSON), rp_id: location.hostname }));
+  } catch (e) { $('passkey-detail').textContent = `No passkey was made: ${e.message}`; }
+}
 
 function openSettings(page = 'menu') {
   if (!$('settings').open) $('settings').showModal();
@@ -4280,6 +4338,7 @@ function settingsMenu() {
   });
   $('pair-phone').addEventListener('click', () => { $('settings').close(); addDevice(); });
   $('tour-again').addEventListener('click', () => { $('settings').close(); welcome(0); });
+  $('passkey-row').addEventListener('click', passkeyMake);
   $('settings-save').addEventListener('click', saveSettings);
   $('notify-rows').addEventListener('change', saveNotify);
   $('debug').addEventListener('change', saveDebug);
@@ -5065,6 +5124,8 @@ async function boot() {
   $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
   $('go-routing').hidden = T.relay || !shown.routing;
   $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
+  $('passkey-row').hidden = true;
+  if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
   $('open-settings').hidden = false;
   footer();
   $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy

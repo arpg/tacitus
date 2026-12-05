@@ -714,8 +714,21 @@ def record_fallback(wanted: str, why: str | None, path: Path | None = None) -> N
         print(f"project dashboard: could not update {path}: {e}", file=sys.stderr, flush=True)
 
 
+def asked_bind() -> str:
+    """The address the owner asked for (EA_DASH_BIND), or ''. The Tailscale
+    address bind_address() picks by itself is a default, not a request."""
+    return os.environ.get("EA_DASH_BIND", "").strip()
+
+
 def main() -> None:
     wanted = bind_address()
+    if not asked_bind() and not DASH_TOKEN and not is_loopback(wanted):
+        # Nobody asked for the tailnet address and no token is set: this
+        # machine only is the plain default, with nothing to warn about.
+        print(f"project dashboard: no EA_DASH_TOKEN, so the board serves this machine only. "
+              f"To reach it at {wanted}: scripts/set-secret.sh EA_DASH_TOKEN, then restart "
+              "the service.", file=sys.stderr, flush=True)
+        wanted = LOOPBACK
     addr, why = effective_bind(wanted, DASH_TOKEN)
     if why:
         print(f"project dashboard: WARNING: {why}. Serving on {LOOPBACK} only; the board "

@@ -1,0 +1,3 @@
+# The owner's passkey for a send (the Graph gate): the device signs each send.
+
++62  Passkey for Send (a send the bot answers with a request to sign goes again with the device's signature, a second tap for a device that wants one, and the Settings row that makes a passkey and shows its code and the one command)

@@ -612,7 +612,7 @@ def web_direct(text: str) -> bool:
 # left out. A notice kind: kept in the store until the owner marks it read.
 
 LIGHT_STATE_KINDS = ("sentinel", "boundary", "plugin-integrity")
-LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound")
+LIGHT_NOTICE_KINDS = ("tripwire", "persistence", "outbound", "outbound-check")
 LIGHT_KINDS = LIGHT_STATE_KINDS + LIGHT_NOTICE_KINDS
 # The light runs when the bot's tick marked the store within this long.
 LIGHT_ALIVE_S = 300
