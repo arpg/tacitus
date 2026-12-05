@@ -63,9 +63,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 try:
+    import brand as _brand
     import log_redact
     import owner_trust
 except ModuleNotFoundError:  # imported as preprocessor.status_light
+    from preprocessor import brand as _brand
     from preprocessor import log_redact, owner_trust
 
 RANK = {"ok": 0, "warn": 1, "problem": 2}
@@ -100,8 +102,8 @@ _PRINTABLE_RE = re.compile(r"[^\x20-\x7e]")
 # The second sentence of every step that only someone at Tacitus's computer
 # can take: the plain line is complete without the details, which hold the
 # commands for that person.
-ASK = "If someone set Tacitus up for you, ask them."
-NEEDS_A_LOOK = "Tacitus's computer needs a look. " + ASK
+ASK = f"If someone set {_brand.product()} up for you, ask them."
+NEEDS_A_LOOK = f"{_brand.product()}'s computer needs a look. " + ASK
 
 
 @dataclass
@@ -202,52 +204,52 @@ def _plain(text, limit: int = 200) -> str:
 # sentinel adds later gets GENERIC_CHECK until it has its own.
 
 SENTINEL_WORDS = {
-    "service_active": ("problem", "Tacitus stopped", "Tacitus stopped running on its computer.",
-                       "Tacitus needs to be started again on its computer. " + ASK, False),
+    "service_active": ("problem", f"{_brand.product()} stopped", f"{_brand.product()} stopped running on its computer.",
+                       f"{_brand.product()} needs to be started again on its computer. " + ASK, False),
     "service_enabled": ("warn", "Start at boot is off",
-                        "Tacitus will not start by itself after its computer restarts.",
-                        "Nothing is broken now. Tacitus needs to be set to start by itself on its "
+                        f"{_brand.product()} will not start by itself after its computer restarts.",
+                        f"Nothing is broken now. {_brand.product()} needs to be set to start by itself on its "
                         "computer. " + ASK, False),
-    "no_duplicate_bot": ("warn", "A second copy runs", "A second copy of Tacitus is running.",
-                         "The extra copy needs to be stopped on Tacitus's computer. " + ASK, False),
+    "no_duplicate_bot": ("warn", "A second copy runs", f"A second copy of {_brand.product()} is running.",
+                         f"The extra copy needs to be stopped on {_brand.product()}'s computer. " + ASK, False),
     "briefing_posted": ("problem", "No briefing today", "This morning's briefing did not arrive.",
-                        "Ask Tacitus for a briefing if you need one now. It tries again tomorrow.",
+                        f"Ask {_brand.assistant()} for a briefing if you need one now. It tries again tomorrow.",
                         False),
     "afternoon_posted": ("warn", "No afternoon update", "This afternoon's update did not arrive.",
                          "Nothing to do. It comes again tomorrow.", False),
     "weekly_audit": ("warn", "No weekly review", "The weekly review did not run this week.",
                      "Nothing to do. It runs again next week.", False),
     "cron_heartbeat": ("problem", "Scheduled work stopped",
-                       "Tacitus's scheduled work stopped: briefings and mail checks do not run.",
-                       "Tacitus's schedule needs to be started again on its computer. " + ASK, True),
+                       f"{_brand.product()}'s scheduled work stopped: briefings and mail checks do not run.",
+                       f"{_brand.product()}'s schedule needs to be started again on its computer. " + ASK, True),
     "recent_failures": ("warn", "A scheduled job failed", "A scheduled job failed in the last day.",
                         "Nothing to do unless it keeps happening. If it does and someone set "
-                        "Tacitus up for you, ask them.", False),
+                        f"{_brand.product()} up for you, ask them.", False),
     "deferred_queue": ("warn", "Held messages are stuck",
                        "Messages held for your quiet hours did not go out.", NEEDS_A_LOOK, False),
     "deploy_integrity": ("warn", "Running an older copy",
-                         "Tacitus is running an older copy of itself than the one installed.",
-                         "Tacitus needs a restart on its computer to use its newest copy. " + ASK,
+                         f"{_brand.product()} is running an older copy of itself than the one installed.",
+                         f"{_brand.product()} needs a restart on its computer to use its newest copy. " + ASK,
                          False),
     "ea_bot_login": ("problem", "Claude sign-in needs you",
-                     "Tacitus is signed out of Claude, so it cannot answer or write.",
-                     "Tacitus needs you to sign in to Claude again on its computer. " + ASK, True),
+                     f"{_brand.product()} is signed out of Claude, so it cannot answer or write.",
+                     f"{_brand.product()} needs you to sign in to Claude again on its computer. " + ASK, True),
     "mail_sign_in": ("problem", "Mail sign-in needs you",
-                     "Tacitus is signed out of Outlook, so it cannot read or send mail.",
-                     "Tacitus needs you to sign in to Outlook again on its computer. " + ASK, True),
+                     f"{_brand.product()} is signed out of Outlook, so it cannot read or send mail.",
+                     f"{_brand.product()} needs you to sign in to Outlook again on its computer. " + ASK, True),
     "mail_mediator": ("problem", "Mail helper stopped",
                       "The helper that reaches your mail stopped, so mail reads and drafts fail.",
-                      "The mail helper needs to be started again on Tacitus's computer. " + ASK, True),
+                      f"The mail helper needs to be started again on {_brand.product()}'s computer. " + ASK, True),
 }
-GENERIC_CHECK = ("warn", "A check failed", "One of Tacitus's own checks failed.", NEEDS_A_LOOK, False)
+GENERIC_CHECK = ("warn", "A check failed", f"One of {_brand.product()}'s own checks failed.", NEEDS_A_LOOK, False)
 # Never on the light: drift between the installed schedule and its saved
 # copy (the symptom checks see what it breaks), the resident pane (chat
 # turns do not run there), and the breakers (the breaker source reads them).
 SENTINEL_NOISE = frozenset({"crontab_drift", "resident_pane", "circuit_breakers"})
 # The deploy check when the program files are not protected: a problem.
 _UNSAFE_TREE = ("problem", "Program files unprotected",
-                "Tacitus's program files are not protected from its helper account.",
-                "Tacitus's computer needs its protection step run again. " + ASK, True)
+                f"{_brand.product()}'s program files are not protected from its helper account.",
+                f"{_brand.product()}'s computer needs its protection step run again. " + ASK, True)
 
 
 def _sentinel_words(check: str, detail: str) -> tuple:
@@ -268,8 +270,8 @@ def src_sentinel(ctx: Ctx) -> list[Condition]:
     out = []
     if checked is None or ctx.now - checked > SENTINEL_STALE_S:
         out.append(Condition("sentinel", "warn", "Checks stopped",
-                             "Tacitus's own checks stopped running, so this light may be out of date.",
-                             "Tacitus's schedule needs to be started again on its computer. " + ASK,
+                             f"{_brand.product()}'s own checks stopped running, so this light may be out of date.",
+                             f"{_brand.product()}'s schedule needs to be started again on its computer. " + ASK,
                              "sentinel",
                              f"The sentinel's last run: {_iso(checked)} (it runs every 10 minutes).",
                              since=checked))
@@ -339,20 +341,20 @@ def src_breakers(ctx: Ctx) -> list[Condition]:
         began = min((_ts(b.get("since")) or _ts(b.get("opened_at")) or ctx.now) for b in graph)
         kinds = {_error_kind(b.get("last_error")) for b in graph}
         throttled = kinds == {"too many requests (HTTP 429)"}
-        title = "Outlook is limiting Tacitus" if throttled else "Outlook is not answering"
-        line = ("Microsoft is limiting how often Tacitus reads your mail." if throttled
+        title = f"Outlook is limiting {_brand.product()}" if throttled else "Outlook is not answering"
+        line = (f"Microsoft is limiting how often {_brand.product()} reads your mail." if throttled
                 else "Outlook is not answering, so mail is not read for now.")
         detail = "\n".join(
             f"Breaker {b['service']}: open since {_iso(_ts(b.get('since')) or _ts(b.get('opened_at')))}, "
             f"{int(b.get('failures') or 0)} failures in a row, {int(b.get('opens') or 0)} openings; "
             f"last error: {_error_kind(b.get('last_error'))}" for b in graph)
         out.append(Condition("mail-service", "warn", title, line,
-                             "Nothing to do. Tacitus keeps trying, and the light turns green when "
+                             f"Nothing to do. {_brand.product()} keeps trying, and the light turns green when "
                              "Outlook answers again.", "graph", detail, since=began))
     for b in others:
         out.append(Condition(f"service:{b['service']}", "warn", "A service is not answering",
-                             "One of the services Tacitus uses is not answering. Tacitus keeps trying.",
-                             "Nothing to do. Tacitus keeps trying.", "",
+                             f"One of the services {_brand.product()} uses is not answering. {_brand.product()} keeps trying.",
+                             f"Nothing to do. {_brand.product()} keeps trying.", "",
                              f"Breaker {b['service']}: open since {_iso(_ts(b.get('opened_at')))}, "
                              f"{int(b.get('failures') or 0)} failures in a row; last error: "
                              f"{_error_kind(b.get('last_error'))}",
@@ -423,8 +425,8 @@ def src_plugins(ctx: Ctx) -> list[Condition]:
             continue
         out.append(Condition(
             f"plugin:{name}", "problem", "An add-on is switched off",
-            "An add-on's files changed, so Tacitus switched it off.",
-            "If you did not change this add-on, it needs a look on Tacitus's computer. " + ASK, "",
+            f"An add-on's files changed, so {_brand.product()} switched it off.",
+            f"If you did not change this add-on, it needs a look on {_brand.product()}'s computer. " + ASK, "",
             f"Plugin {name}: its files no longer match what the owner installed, so it gets no "
             f"skill, tool grant or scheduled run until they do.\n"
             f"Check it: python3 scripts/ea-plugin.py verify {name}\n"
@@ -438,17 +440,17 @@ def src_plugins(ctx: Ctx) -> list[Condition]:
 NOTICE_WORDS = {
     "tripwire": ("problem", "Private mail check failed",
                  "Mail kept for your own model could not be read safely.",
-                 "Tacitus changes nothing by itself. If someone set Tacitus up for you, show them "
+                 f"{_brand.product()} changes nothing by itself. If someone set {_brand.product()} up for you, show them "
                  "this. Tap Got it once you have.", True),
     "persistence": ("warn", "A setting changed",
-                    "Tacitus's helper changed one of the files that guide its later work.",
-                    "Nothing to do if you expected it. If not, and someone set Tacitus up for you, "
+                    f"{_brand.product()}'s helper changed one of the files that guide its later work.",
+                    f"Nothing to do if you expected it. If not, and someone set {_brand.product()} up for you, "
                     "show them this. Tap Got it once you have looked.", False),
     "outbound": ("problem", "A web safety check failed",
-                 "A check on how Tacitus uses the web found a protection that did not hold.",
-                 "If someone set Tacitus up for you, show them this. Tap Got it once you have.", True),
+                 f"A check on how {_brand.product()} uses the web found a protection that did not hold.",
+                 f"If someone set {_brand.product()} up for you, show them this. Tap Got it once you have.", True),
 }
-GENERIC_NOTICE = ("warn", "A report to read", "Tacitus has a report for you to read.",
+GENERIC_NOTICE = ("warn", "A report to read", f"{_brand.product()} has a report for you to read.",
                   "Tap Got it once you have read it.", False)
 
 
@@ -501,12 +503,12 @@ def src_usage(ctx: Ctx) -> list[Condition]:
     if full:
         until = max((r for _n, _p, r in full if r), default=None)
         return [Condition("usage", "problem", "Claude plan limit reached",
-                          "Tacitus has used all of its Claude plan for now, so its work on Claude waits.",
+                          f"{_brand.product()} has used all of its Claude plan for now, so its work on Claude waits.",
                           "Nothing to do. Claude works again when the plan resets.", "", detail,
                           until=until, push=True)]
     until = min((r for _n, _p, r in near if r), default=None)
     return [Condition("usage", "warn", "Claude plan nearly used",
-                      "Tacitus has used most of its Claude plan for now.",
+                      f"{_brand.product()} has used most of its Claude plan for now.",
                       "Nothing to do. Its work on Claude may stop for a while before the plan resets.",
                       "", detail, until=until)]
 
@@ -541,9 +543,9 @@ def src_relay(ctx: Ctx) -> list[Condition]:
         return []
     last_ok = _ts(st.get("last_ok"))
     return [Condition("relay", "warn", "Away from home is down",
-                      "Your phone cannot reach Tacitus away from home right now. "
+                      f"Your phone cannot reach {_brand.product()} away from home right now. "
                       "On your own network it works.",
-                      "Nothing to do. Tacitus keeps trying.", "",
+                      f"Nothing to do. {_brand.product()} keeps trying.", "",
                       f"The relay client is not connected; last answer {_iso(last_ok)}; "
                       f"last error: {_plain(st.get('last_error'), 160) or 'none'}",
                       since=last_ok, grace_s=RELAY_GRACE_S)]
@@ -553,15 +555,15 @@ def src_relay(ctx: Ctx) -> list[Condition]:
 
 UPDATE_WORDS = {
     "failed": ("An update did not install", "The last update did not install.",
-               "Nothing to do. Tacitus tries again within the hour."),
-    "stopped": ("Updates stopped", "Tacitus's updater stopped before it could install anything.",
-                "Tacitus's updater needs a look on its computer. " + ASK),
+               f"Nothing to do. {_brand.product()} tries again within the hour."),
+    "stopped": ("Updates stopped", f"{_brand.product()}'s updater stopped before it could install anything.",
+                f"{_brand.product()}'s updater needs a look on its computer. " + ASK),
     "key": ("An update waits for you", "A new release is signed with a new key and waits.",
-            "Someone needs to confirm the new key on Tacitus's computer before it installs. " + ASK),
+            f"Someone needs to confirm the new key on {_brand.product()}'s computer before it installs. " + ASK),
     "held": ("An update is on hold", "An update is on hold.",
              "Nothing to do. It installs with the next release."),
-    "stale": ("Updates are not checked", "Tacitus has not looked for updates for two days.",
-              "Tacitus's update timer needs a look on its computer. " + ASK),
+    "stale": ("Updates are not checked", f"{_brand.product()} has not looked for updates for two days.",
+              f"{_brand.product()}'s update timer needs a look on its computer. " + ASK),
 }
 
 
@@ -603,8 +605,8 @@ def src_drive(ctx: Ctx) -> list[Condition]:
     if not missing:
         return []
     return [Condition("drive", "warn", "Google Drive is not connected",
-                      "Tacitus cannot open the Google Drive files your mail links to.",
-                      "Tap Connect, and Tacitus sends you a link to sign in.", "",
+                      f"{_brand.product()} cannot open the Google Drive files your mail links to.",
+                      f"Tap Connect, and {_brand.product()} sends you a link to sign in.", "",
                       f"{len(missing)} of the {len(listed)} Drive accounts in user-profile.json "
                       "have no Drive sign-in (docs/SETUP.md, Google Drive).",
                       action={"label": "Connect", "say": "connect Google Drive"})]
@@ -616,7 +618,7 @@ REVIEW_TODO = {
     "limit": "Nothing to do. It works again when the plan resets.",
 }
 REVIEW_TODO_DEFAULT = ("Nothing to do if it works tomorrow. If it keeps failing and someone set "
-                       "Tacitus up for you, ask them.")
+                       f"{_brand.product()} up for you, ask them.")
 
 
 def src_review(ctx: Ctx) -> list[Condition]:
@@ -632,7 +634,7 @@ def src_review(ctx: Ctx) -> list[Condition]:
     reason = str((last or {}).get("reason") or "error")
     reason = reason if _NAME_RE.match(reason) else "error"
     return [Condition("review", "warn", "Briefing not checked",
-                      f"For {n} days, Tacitus could not check the briefing before it went out.",
+                      f"For {n} days, {_brand.product()} could not check the briefing before it went out.",
                       REVIEW_TODO.get(reason, REVIEW_TODO_DEFAULT), "",
                       f"The pre-send review failed on {n} days in a row; the last reason: {reason}, "
                       f"at {_plain((last or {}).get('at'), 40) or '?'} (remote-llm/{briefing_review.REVIEW_LOG}).")]
@@ -655,7 +657,7 @@ def conditions(ctx: Ctx, sources=None) -> list[Condition]:
             out.extend(fn(ctx))
         except Exception as e:
             out.append(Condition(f"source:{name}", "warn", "A check could not run",
-                                 "Tacitus could not read one of its own checks.",
+                                 f"{_brand.product()} could not read one of its own checks.",
                                  NEEDS_A_LOOK, "",
                                  f"The {name} source failed: {type(e).__name__}."))
     return out
@@ -883,7 +885,7 @@ class Light:
             body = due[0].line if len(due) == 1 else f"{len(due)} things need a look."
             url = f"{self.fe.app_url()}#/status"
             try:
-                self.fe.notify("Tacitus", body, url, "status", urgency="high", dedupe=True)
+                self.fe.notify(_brand.product(), body, url, "status", urgency="high", dedupe=True)
             except Exception:
                 pass
             for c in due:

@@ -100,6 +100,7 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import brand as _brand  # noqa: E402
 
 log = logging.getLogger("chat.web.home.deeper")
 
@@ -142,9 +143,9 @@ OWN_STEPS = ("work_on_it", "hold_slot")
 CONTINUE = "continue"
 CONTINUE_LABEL = "Ask"
 
-UNCHECKED = "Tacitus could not check this."
+UNCHECKED = f"{_brand.assistant()} could not check this."
 SECTIONS = (("history", "What happened", 4), ("stakes", "What is at stake", 3),
-            ("unknown", "What Tacitus does not know", 3))
+            ("unknown", f"What {_brand.assistant()} does not know", 3))
 LINE_MAX = 240
 SAY_MAX = 160
 LABEL_MAX = 60
@@ -152,14 +153,14 @@ LABEL_MAX = 60
 # What the owner reads, in plain words.
 NOTE_KEPT_NO_LOCAL = "This one stays on your own model, which is not set up. Open it in Outlook."
 NOTE_CAP = "You reached today's limit of {n} deeper briefings. They start again tomorrow."
-NOTE_BUSY = "Tacitus is busy with other briefings. Open this again in a minute."
-NOTE_FAILED = "Tacitus could not write this now. Open it again in a minute."
+NOTE_BUSY = f"{_brand.assistant()} is busy with other briefings. Open this again in a minute."
+NOTE_FAILED = f"{_brand.assistant()} could not write this now. Open it again in a minute."
 NOTE_LOCAL_FAILED = "Your own model did not answer. Open this again in a minute."
 NOTE_LIMIT = "{hosted} is at its plan limit. Open this again after it resets."
 NOTE_LIMIT_LOCAL = "{hosted} is at its plan limit, so your own model wrote this."
 NOTE_FELL_BACK = "Your own model did not answer, so {hosted} wrote this."
-NOTE_UNCHECKED = "Tacitus could not check what the model wrote. Open this again in a minute."
-NOTE_STOPPED = "Tacitus stopped before it finished. Open this again to try once more."
+NOTE_UNCHECKED = f"{_brand.assistant()} could not check what the model wrote. Open this again in a minute."
+NOTE_STOPPED = f"{_brand.assistant()} stopped before it finished. Open this again to try once more."
 NOTE_STALE_STEP = "That step is out of date. Open the item again."
 NOTE_STEP_GONE = "That step is not open for this item now."
 LOCAL_NAME = "Your own model"
@@ -667,9 +668,11 @@ _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "su
 _MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september",
            "october", "november", "december")
 _ABBR = {m[:3]: m for m in _MONTHS} | {d[:3]: d for d in _DAYS}
-# Capitalized words a sentence may hold that name nothing from the records.
+# Capitalized words a sentence may hold that name nothing from the records,
+# the words of the assistant's and the product's names among them.
 _ALWAYS = frozenset({"I", "Tacitus", "OK", "Outlook", "Home", "Action", "Requests", "Ask", "AM", "PM",
-                     "Dr", "Prof", "Mr", "Ms", "Mrs"})
+                     "Dr", "Prof", "Mr", "Ms", "Mrs"}
+                    | set(re.findall(r"[A-Za-z][A-Za-z'\-]*", f"{_brand.assistant()} {_brand.product()}")))
 _WORD = re.compile(r"[A-Za-z][A-Za-z'\-]*")
 _BAD = re.compile(r"https?:|www\.|@|[<>`*#\[\]{}]")
 # Words that tie a sentence to the moment it was written: a stored
@@ -2176,7 +2179,7 @@ def seed_text(job: dict, item: dict | None, row: dict | None) -> str:
     lines = [f"*{name or 'An item from Home'}*", job.get("text") or ""]
     steps = [s["label"] for s in offered(job.get("steps") or [], item)]
     if steps:
-        lines += ["", "Next steps Tacitus saw: " + "; ".join(steps) + "."]
+        lines += ["", f"Next steps {_brand.assistant()} saw: " + "; ".join(steps) + "."]
     lid = str((row or {}).get("id") or job.get("lid") or "")
     lines += ["", "From Home" + (f" (item {lid})" if lid else "") + ". Write here what to do next."]
     return "\n".join(lines)
@@ -2206,7 +2209,7 @@ def open_conversation(fe, ref: str, job: dict, item: dict | None, row: dict | No
     _row, dispatch = fe.web_message(channel, send, key, tap=True)
     if dispatch is not None:
         threading.Thread(target=dispatch, name="webchat-home-deeper-turn", daemon=True).start()
-    return {"ok": True, "said": "Tacitus started on it in a conversation.", "goto": goto}
+    return {"ok": True, "said": f"{_brand.assistant()} started on it in a conversation.", "goto": goto}
 
 
 # ── the CLI ──────────────────────────────────────────────────────────

@@ -35,6 +35,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brand  # noqa: E402
 import ea_config  # noqa: E402
 import institution  # noqa: E402
 import owner_trust  # noqa: E402
@@ -144,19 +145,20 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
                  "there are no project rooms")
     if frontend == "web":
         web = _web_prompt_strings()
+        ask = f"Ask {brand.assistant()}"
         if ea_config.web_sched_on(chat):
-            channels = (f"Channels: `ea` (the EA channel, Ask Tacitus in the app), `dm` (the "
+            channels = (f"Channels: `ea` (the EA channel, {ask} in the app), `dm` (the "
                         f"DM, {web['card_place']} in the app) and `Scheduling` (the "
                         "scheduling channel, where each scheduling request found in "
                         f"mail opens a conversation); {room_note}.")
         else:
-            channels = (f"Channels: `ea` (the EA channel, Ask Tacitus in the app) and `dm` (the "
+            channels = (f"Channels: `ea` (the EA channel, {ask} in the app) and `dm` (the "
                         f"DM, {web['card_place']} in the app); {room_note}. "
                         "There is no scheduling channel: meeting requests come in `ea`.")
         lines.append(f"- Platform: the {web['platform']}, which the bot serves itself. "
                      + channels)
         lines.append(f"- The DM is named {web['card_place']} here and takes button presses "
-                     "only: the user types in Ask Tacitus, quick asks too. Where CLAUDE.md, a "
+                     f"only: the user types in {ask}, quick asks too. Where CLAUDE.md, a "
                      f"skill or a guide says the user's DM, say {web['card_place']}.")
         lines.append(f"- Each confirmation card goes to {web['card_place']}, and the bot posts its "
                      "own one-line pointer to it in the thread: never write where the card is "
@@ -168,6 +170,11 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
         lines.append(f"- The {_web_prompt_strings()['platform']} mirrors every post (shadow "
                      "mode); the user may answer in either.")
     lines.append(f"- Install profile: `{profile_name}`.")
+    names = brand.load()
+    if names.assistant != brand.DEFAULT.assistant or names.product != brand.DEFAULT.product:
+        # The names the user meets (brand.py); the engine's own name says nothing new.
+        lines.append(f"- The user knows you as {names.assistant}, and the app as {names.product}. "
+                     f"Use these names. {names.engine} is the engine underneath.")
     if not rooms:
         lines.append("- No project rooms in this mode. Asked for a room, say that rooms come "
                      "with the collaborator mode (`python3 preprocessor/ea_config.py "
@@ -182,7 +189,7 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
 
 # The web chat's own phrases (WebFrontend.PROMPT_STRINGS), for a render
 # where the chat package does not load.
-_WEB_WORDING = {"platform": "Tacitus web chat",
+_WEB_WORDING = {"platform": f"{brand.product()} web chat",
                 "confirm_location": "the Send button is on the card in Action requests",
                 "card_place": "Action requests"}
 

@@ -6,6 +6,17 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A product can give Tacitus its own name.** An install's brand (the
+  product's name, the assistant's name, "Powered by Tacitus") sets the
+  app's title and Home Screen name, the label on the assistant's
+  messages, Ask and every line that names it. With no brand set, nothing
+  changes. See docs/brand.md.
+- **The urgent-mail check keeps running, and the weekly tip comes.** The
+  check for urgent mail stopped, with no alert, on an email that a word
+  like "urgent" marked urgent, so that email got no alert. The weekly
+  tip waited while an onboarding question stayed open, and an open
+  question comes back each morning; now only the morning a question is
+  new holds the tip back.
 - **The Graph gate (optional, Linux).** `sudo bash
   deploy/enable-graph-gate.sh` moves the Microsoft sign-in to a user of
   its own. After that no process of yours holds a Microsoft token: each
