@@ -55,37 +55,37 @@ PROFILES = ea_config.PROFILES
 # command, log file name). "none" leaves them out.
 REPORT_DAYS = {"weekdays": "1-5", "daily": "*", "none": ""}
 REPORTS = (
-    ("0 * * * {days}", "run-agent.sh morning-briefing", "morning.log"),
-    ("0 15 * * {days}", "run-agent.sh afternoon-catchup", "afternoon.log"),
-    ("0 20 * * 0", "run-agent.sh weekly-audit --model opus", "weekly.log"),
+    ("8 * * * {days}", "run-agent.sh morning-briefing", "morning.log"),
+    ("6 15 * * {days}", "run-agent.sh afternoon-catchup", "afternoon.log"),
+    ("9 20 * * 0", "run-agent.sh weekly-audit --model opus", "weekly.log"),
 )
 STYLE_SYNC = ("20 4 * * 1", "python3 {code}/preprocessor/style_profiles.py sync --days 21",
               "style-profiles.log")
 # (schedule, command relative to the code dir, log file name)
 COMMON = (
-    ("*/10 7-19 * * 1-5", "run-agent.sh intake-check", "intake-check.log"),
-    ("*/15 * * * *", "python3 {code}/preprocessor/ledger_sync.py check", "ledger-sync.log"),
+    ("3-59/10 7-19 * * 1-5", "run-agent.sh intake-check", "intake-check.log"),
+    ("4-59/15 * * * *", "python3 {code}/preprocessor/ledger_sync.py check", "ledger-sync.log"),
     ("20 7-14,16-21 * * *", "python3 {code}/preprocessor/closure_scrubber.py check --json",
      "closure-scrubber-cron.log"),
     ("7,37 * * * *", "python3 {code}/preprocessor/calendar_reconciler.py --apply",
      "calendar-reconciler.log"),
     ("40 6 * * *", "python3 {code}/scripts/persistence-digest.py", "persistence-digest.log"),
-    ("30 6 * * *", "python3 {code}/scripts/preferences-digest.py", "preferences-digest.log"),
+    ("32 6 * * *", "python3 {code}/scripts/preferences-digest.py", "preferences-digest.log"),
     ("45 6 * * *", "python3 {code}/scripts/outbound-review.py", "outbound-review.log"),
 )
 # The chat modes' jobs (assistant and collaborator).
 CHAT = (
-    ("0 8-20 * * 1-5", "run-agent.sh scheduling-check", "scheduling-check.log"),
-    ("*/30 8-18 * * 1-5", "run-agent.sh priority-check", "priority-check.log"),
+    ("2 8-20 * * 1-5", "run-agent.sh scheduling-check", "scheduling-check.log"),
+    ("11,41 8-18 * * 1-5", "run-agent.sh priority-check", "priority-check.log"),
     ("*/5 * * * *", "python3 {code}/preprocessor/scheduled_sends.py check", "scheduled-sends.log"),
-    ("*/15 * * * *", "python3 {code}/preprocessor/quiet_hours.py flush", "quiet-hours.log"),
+    ("1-59/15 * * * *", "python3 {code}/preprocessor/quiet_hours.py flush", "quiet-hours.log"),
     ("40 4 1 * *", "python3 {code}/preprocessor/style_analysis.py run --dispatch",
      "style-analysis.log"),
 )
 ADMISSIONS = (
-    ("*/5 * * * *", "python3 {code}/preprocessor/admissions_filter.py sweep",
+    ("1-59/5 * * * *", "python3 {code}/preprocessor/admissions_filter.py sweep",
      "admissions-filter.log"),
-    ("0 8 * * 1", "run-agent.sh admissions-digest", "admissions-digest.log"),
+    ("12 8 * * 1", "run-agent.sh admissions-digest", "admissions-digest.log"),
 )
 
 # Plugin manifests are ea-bot space and their fields become cron lines that
