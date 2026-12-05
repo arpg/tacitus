@@ -115,6 +115,16 @@ slack.post_to_slack(slack.health_channel_key(), sys.stdin.read(), diagnostic=Tru
 " <<< "$1" >>"$LOG_FILE" 2>&1 || echo "[alert] Slack notify failed (see $LOG_FILE)"
 }
 
+# The suite's verdict also goes to the owner's record of scheduled runs
+# (preprocessor/scheduled_runs.py, job nightly-eval), which the status light
+# reads in any mode: three runs in a row with a failed case show there with
+# the first case's name, while the post above shows only in debug mode. A
+# clean run clears it; a run that could not measure records nothing.
+record_verdict() {
+    python3 "$REPO_ROOT/preprocessor/scheduled_runs.py" record --job nightly-eval \
+        --rc "$1" --error "${2:-}" >>"$LOG_FILE" 2>&1 || true
+}
+
 if ! $FORCE; then
     # Check if anything changed since last successful run
     LAST_COMMIT=$(read_state)
@@ -249,8 +259,19 @@ fi
 
 if [[ "$FAILED" == "0" && "$ERRORS" == "0" ]]; then
     log "✅ All $TOTAL full-mode evals pass."
+    record_verdict 0
     log "Done. Log: $LOG_FILE"
     exit 0
+fi
+
+if [[ "$FAILED" != "0" ]]; then
+    FIRST_FAIL=$(echo "$RESULT" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+names = [r['fixture']['name'] for r in d['results'] if r['status'] not in ('PASS', 'ERROR')]
+print(names[0] if names else '')
+" 2>/dev/null || echo "")
+    record_verdict 1 "$FAILED of $TOTAL cases failed; the first: $FIRST_FAIL"
 fi
 
 FAIL_LINES=$(echo "$RESULT" | python3 -c "

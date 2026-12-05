@@ -38,7 +38,8 @@ them.
 Signals 5 and 7-10 carry a standing human veto: an entry a human
 reopened after one of them closed it is never closed by that signal
 again (see `VetoStore`). Matches the tightened rules suppress are
-appended to `closure-scrubber-suppressed.log` for the next tuning pass.
+appended to `closure-scrubber-suppressed.log` for the next tuning pass,
+each one once (SUPPRESSED_SEEN_DAYS).
 
 A fired signal goes to the closure policy (closure.settle): it closes
 the row on decisive evidence (a reply to the person a reply row owes)
@@ -95,10 +96,60 @@ LOG_PATH = _ea_dir() / "logs" / "closure-scrubber.log"
 # Derived from LOG_PATH at call time so that redirecting the audit log
 # redirects this too.
 SUPPRESSED_LOG_NAME = "closure-scrubber-suppressed.log"
+# A near-miss is written once per row, signal, event and reason: the same
+# miss came back on every run (14 a day), 97% of the log's lines. The keys
+# written in the last SUPPRESSED_SEEN_DAYS are kept beside the log, so a
+# miss that lasts longer is written again once a month.
+SUPPRESSED_SEEN_NAME = "closure-scrubber-suppressed-seen.json"
+SUPPRESSED_SEEN_DAYS = 30
 
 
 def _suppressed_log_path() -> Path:
     return LOG_PATH.with_name(SUPPRESSED_LOG_NAME)
+
+
+def _suppressed_seen_path() -> Path:
+    return LOG_PATH.with_name(SUPPRESSED_SEEN_NAME)
+
+
+def _near_miss_key(nm: dict) -> str:
+    import hashlib
+    raw = "\x1f".join(str(nm.get(k) or "") for k in
+                      ("id", "signal", "event_subject", "suppressed_because", "why"))
+    return hashlib.sha256(raw.encode("utf-8", "replace")).hexdigest()[:20]
+
+
+def _new_near_misses(near_misses: list[dict], now: datetime | None = None) -> list[dict]:
+    """The near-misses not written in the last SUPPRESSED_SEEN_DAYS, each
+    once; their keys go into the seen file beside the log (with the
+    resident's access, as the log itself). When the seen file cannot be
+    updated nothing is written, so a failure never brings the repeats back."""
+    if not near_misses:
+        return []
+    now = now or datetime.now(timezone.utc)
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (now - timedelta(days=SUPPRESSED_SEEN_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    fresh: list[dict] = []
+
+    def merge(old):
+        fresh.clear()
+        try:
+            seen = json.loads(old or "{}")
+        except ValueError:
+            seen = {}
+        if not isinstance(seen, dict):
+            seen = {}
+        seen = {k: v for k, v in seen.items() if isinstance(v, str) and v >= cutoff}
+        for nm in near_misses:
+            key = _near_miss_key(nm)
+            if key not in seen:
+                seen[key] = stamp
+                fresh.append(nm)
+        return json.dumps(seen, sort_keys=True) + "\n"
+
+    if not _resident_io.update_text(_suppressed_seen_path(), merge):
+        return []
+    return list(fresh)
 
 
 # Standing human vetoes, keyed (entry_id, signal). See `VetoStore`.
@@ -2498,7 +2549,7 @@ def scrub_closures(*, open_entries: list[dict] | None = None,
     if not dry_run:
         if closures:
             _append_jsonl(LOG_PATH, closures)
-        _append_jsonl(_suppressed_log_path(), near_misses)
+        _append_jsonl(_suppressed_log_path(), _new_near_misses(near_misses))
         vetoes.save()
 
     return {
@@ -2822,7 +2873,10 @@ def cmd_check(args) -> int:
     )
 
     if args.json:
-        print(json.dumps(result, indent=2, default=str))
+        # The near-misses go to their own log, once each; the cron log gets
+        # their count, not every one of them again on every run.
+        print(json.dumps(dict(result, suppressed=len(result.get("suppressed") or [])),
+                         indent=2, default=str))
     else:
         mode = "DRY-RUN" if args.dry_run else "LIVE"
         print(f"[{mode}] Checked {result['checked']} open entries, "

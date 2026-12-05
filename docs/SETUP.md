@@ -975,7 +975,10 @@ input) without that flag saves them to
 hardening so the lines run `/opt/ea-system` (the committed code the
 deploy hook, or the updater, keeps in step), never the checkout. Output goes to the
 owner-private `~/.ea-private/logs` (mode 700). Times are the machine's
-local timezone.
+local timezone. Each line starts off minute 0 and 30 where its exact
+minute does not matter, since many jobs starting together on the hour
+draw Microsoft's throttling of mail reads; the deferred-send check keeps
+`*/5`.
 
 What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` features):
 
@@ -989,19 +992,22 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 # quiet hours hold delivery until the local morning. The same hourly tick
 # posts the weekly usage tip in a chat mode (one new thing to try, after
 # the first week's onboarding questions; docs/ea/usage-tips.md).
-0 * * * 1-5        /opt/ea-system/run-agent.sh morning-briefing >> ~/.ea-private/logs/morning.log 2>&1
-0 15 * * 1-5       /opt/ea-system/run-agent.sh afternoon-catchup >> ~/.ea-private/logs/afternoon.log 2>&1
-0 20 * * 0         /opt/ea-system/run-agent.sh weekly-audit --model opus >> ~/.ea-private/logs/weekly.log 2>&1
+8 * * * 1-5        /opt/ea-system/run-agent.sh morning-briefing >> ~/.ea-private/logs/morning.log 2>&1
+6 15 * * 1-5       /opt/ea-system/run-agent.sh afternoon-catchup >> ~/.ea-private/logs/afternoon.log 2>&1
+9 20 * * 0         /opt/ea-system/run-agent.sh weekly-audit --model opus >> ~/.ea-private/logs/weekly.log 2>&1
 # Ledger sync: closes rows on sent mail and archive actions between briefings.
-*/15 * * * *       python3 /opt/ea-system/preprocessor/ledger_sync.py check >> ~/.ea-private/logs/ledger-sync.log 2>&1
+4-59/15 * * * *    python3 /opt/ea-system/preprocessor/ledger_sync.py check >> ~/.ea-private/logs/ledger-sync.log 2>&1
 # Closure evidence between briefings: closes a row on decisive evidence and
 # puts the rest on the confirm card (with a chat channel).
 20 7-14,16-21 * * * python3 /opt/ea-system/preprocessor/closure_scrubber.py check --json >> ~/.ea-private/logs/closure-scrubber-cron.log 2>&1
 # Quiet hours: deliver posts held during the local night once the window ends.
-*/15 * * * *       python3 /opt/ea-system/preprocessor/quiet_hours.py flush >> ~/.ea-private/logs/quiet-hours.log 2>&1
+1-59/15 * * * *    python3 /opt/ea-system/preprocessor/quiet_hours.py flush >> ~/.ea-private/logs/quiet-hours.log 2>&1
 # Persistence digest: each change to the ea-bot files that steer later
 # sessions goes to the health channel. The doctor FAILs after 36 hours
-# without a completed run.
+# without a completed run. The same tick rotates the owner's logs
+# (preprocessor/log_rotate.py): an append log past 10 MB is copied to
+# <name>.log.1.gz and truncated in place (four copies kept), and per-run
+# logs a week old go into <agent>-<YYYYMM>.tar.gz (twelve months kept).
 40 6 * * *         python3 /opt/ea-system/scripts/persistence-digest.py >> ~/.ea-private/logs/persistence-digest.log 2>&1
 
 # ---- with drafting on (every mode, unless "drafting": false) ----
@@ -1009,10 +1015,10 @@ What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` fea
 20 4 * * 1         python3 /opt/ea-system/preprocessor/style_profiles.py sync --days 21 >> ~/.ea-private/logs/style-profiles.log 2>&1
 
 # ---- assistant and collaborator (need the chat platform and its buttons) ----
-0 8-20 * * 1-5     /opt/ea-system/run-agent.sh scheduling-check >> ~/.ea-private/logs/scheduling-check.log 2>&1
-*/30 8-18 * * 1-5  /opt/ea-system/run-agent.sh priority-check >> ~/.ea-private/logs/priority-check.log 2>&1
+2 8-20 * * 1-5     /opt/ea-system/run-agent.sh scheduling-check >> ~/.ea-private/logs/scheduling-check.log 2>&1
+11,41 8-18 * * 1-5 /opt/ea-system/run-agent.sh priority-check >> ~/.ea-private/logs/priority-check.log 2>&1
 # Intraday ledger capture. Silent: items surface on the desk (and in the rooms on collaborator).
-*/10 7-19 * * 1-5  /opt/ea-system/run-agent.sh intake-check >> ~/.ea-private/logs/intake-check.log 2>&1
+3-59/10 7-19 * * 1-5 /opt/ea-system/run-agent.sh intake-check >> ~/.ea-private/logs/intake-check.log 2>&1
 # Deferred sends (the Schedule button). Needs the signing key below.
 */5 * * * *        python3 /opt/ea-system/preprocessor/scheduled_sends.py check >> ~/.ea-private/logs/scheduled-sends.log 2>&1
 # Calendar protection reconciler: p0 [auto] mirrors of standing commitments.
@@ -1027,17 +1033,17 @@ the ones you want with `crontab -e`:
 # Prospective-student mail to the admissions-inquiries folder (silent; does
 # nothing until `policy_switches.py set admissions_filter on`, which turns
 # it on in your copy and in ea-config.json), and its weekly ranked summary.
-*/5 * * * *        python3 /opt/ea-system/preprocessor/admissions_filter.py sweep >> ~/.ea-private/logs/admissions-filter.log 2>&1
-0 8 * * 1          /opt/ea-system/run-agent.sh admissions-digest >> ~/.ea-private/logs/admissions-digest.log 2>&1
+1-59/5 * * * *     python3 /opt/ea-system/preprocessor/admissions_filter.py sweep >> ~/.ea-private/logs/admissions-filter.log 2>&1
+12 8 * * 1         /opt/ea-system/run-agent.sh admissions-digest >> ~/.ea-private/logs/admissions-digest.log 2>&1
 # Nightly full-mode evals (Claude tokens); only if prompt-affecting files
 # changed. Runs from the checkout because it reads git history.
-0 2 * * *          $(pwd)/tests/evals/run_full_if_changed.sh >> ~/.ea-private/logs/eval-full.log 2>&1
+10 2 * * *         $(pwd)/tests/evals/run_full_if_changed.sh >> ~/.ea-private/logs/eval-full.log 2>&1
 # Monthly: re-measure the writing-style corpus (a chat mode; see below).
 40 4 1 * *         python3 /opt/ea-system/preprocessor/style_analysis.py run --dispatch >> ~/.ea-private/logs/style-analysis.log 2>&1
 # The web chat's own data (the store, its uploads, the relay key, the pairing
 # token, the closure labels): a snapshot each night in
 # ~/.ea-private/backups/webchat, seven days kept (Web chat, Backups).
-30 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
+33 3 * * *         /opt/ea-system/scripts/webchat-backup.sh >> ~/.ea-private/logs/webchat-backup.log 2>&1
 # Nightly, after the 01:30 ledger reconcile: every Done marker (owner taps,
 # card outcomes, ledger closes and reopens, missed closures, model answers)
 # into the owner-private closure label store, then its evaluation and the

@@ -385,8 +385,10 @@ def render(report: dict, old: dict, new: dict, home: str, ea: str) -> str:
     n = sum(len(v) for v in report.values())
     if not n:
         return ""
-    lines = [f":mag: *EA persistence watch*: {n} change(s) in ea-bot's stores since the "
-             "last check. A change you did not make came from an EA session."]
+    import brand
+    name = brand.assistant()
+    lines = [f":mag: *{name} persistence watch*: {n} change(s) in ea-bot's stores since the "
+             f"last check. A change you did not make came from a session of {name}."]
     for kind, verb in (("changed", "changed"), ("added", "added"), ("removed", "removed")):
         for path in report[kind]:
             o, w = old.get(path), new.get(path)

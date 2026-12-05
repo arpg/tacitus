@@ -81,8 +81,8 @@ in `user-profile.json`.
   files. The briefing carries recent messages (rule 2).
 - A file for the user goes on your reply: write its full path
   (`~/.ea/letters/<name>/<name>.pdf`). After your turn the bot attaches
-  each named file the turn wrote (PDF, Office, CSV, image or zip, 10 MB
-  or less). Use `chat_upload.py` for an older file (`briefing-data.md`);
+  each file named by full path (PDF, Office, CSV, image or zip, 10 MB or
+  less). Use `chat_upload.py` for another type (`briefing-data.md`);
   never ask the user to fetch it. A bare name, a `.tex` or `.md` source
   or a larger file stays text only.
 

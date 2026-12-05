@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -424,3 +424,86 @@ def test_summary_line_counts(priv):
                                     "morning card); 2 notes; 1 rows given their thread; 2 rows "
                                     "placed in projects; $0.42.")
     assert "—" not in lr.SYSTEM
+
+
+# ── what changed since the last reconcile ─────────────────────────────
+
+def _stamp(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _event(actor, at):
+    conn = ledger_mod.guarded_connect(ledger_mod.DB_PATH)
+    closure.record_event(conn, "harbor-tide-table", "update", actor=actor, ts=_stamp(at))
+    conn.commit()
+    conn.close()
+
+
+def test_an_unchanged_project_makes_no_model_call_and_a_changed_one_does(priv, db):
+    """The pass read every open row each night: 1,034 hosted calls in 42
+    nights for 53 proposals and 7 closes. A project with no new mail, no
+    ledger event and no new sent mail since its last reconcile is now
+    skipped. The ledger stamps its events on the clock the code reads, so
+    the nights here are dated from it."""
+    t1 = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=1)
+    ledger_mod.add_entry("harbor-tide-table", "task", "Harbor survey: send the tide table to Dana Quill",
+                         from_email="dana.quill@example.org", from_name="Dana Quill",
+                         source_message_id="m-tide", conversation_id="CONV-TIDE")
+    db.execute("INSERT OR IGNORE INTO project_ledger VALUES ('harbor-survey','harbor-tide-table')")
+    db.commit()
+    rl.append(mp.EXTRACTIONS, _rec("t1", "CONV-TIDE", _stamp(t1 - timedelta(days=2)),
+                                   "dana.quill@example.org", "Tide table for the harbor survey",
+                                   "Dana asks for the tide table.", ask="Send the tide table",
+                                   state="needs-reply"))
+    judge = _judge({"tide table": {"note": "Dana asked for the tide table."}})
+
+    def night(at):
+        mp._INDEX_CACHE.update(mtime=None, index=None)
+        return lr.run(now=at, rows=ledger_mod.get_open_entries(), judge=judge, sync=lambda: {},
+                      ping=lambda: True, store_conn=db, user=USER, own_sent={}, only="harbor-survey")
+
+    rec = night(t1)
+    assert len(judge.prompts) == 1 and rec["unchanged"] == []
+    assert "harbor-survey" in lr.load_state()["projects"]
+    # The next night: nothing new. The pass's own note and metadata, and
+    # any later event of this lane's own, are no change.
+    _event("lane:reconcile", t1 + timedelta(hours=1))
+    rec = night(t1 + timedelta(days=1))
+    assert len(judge.prompts) == 1 and rec["unchanged"] == ["harbor-survey"]
+    assert "1 groups unchanged, not read" in lr.summary_line(rec)
+    # New mail on the row's thread.
+    rl.append(mp.EXTRACTIONS, _rec("t2", "CONV-TIDE", _stamp(t1 + timedelta(hours=5)),
+                                   "dana.quill@example.org", "Re: Tide table for the harbor survey",
+                                   "Dana asks again for the tide table.", ask="Send the tide table",
+                                   state="needs-reply"))
+    night(t1 + timedelta(days=1, hours=1))
+    assert len(judge.prompts) == 2
+    # The owner's own act on the row.
+    _event("owner", t1 + timedelta(days=1, hours=2))
+    night(t1 + timedelta(days=1, hours=3))
+    assert len(judge.prompts) == 3
+    # The user's own send on the thread, before its record exists.
+    night(t1 + timedelta(days=1, hours=5))
+    assert len(judge.prompts) == 3
+    lr.run(now=t1 + timedelta(days=1, hours=6), rows=ledger_mod.get_open_entries(), judge=judge,
+           sync=lambda: {}, ping=lambda: True, store_conn=db, user=USER, only="harbor-survey",
+           own_sent={"CONV-TIDE": _stamp(t1 + timedelta(days=1, hours=4))})
+    assert len(judge.prompts) == 4
+    # A week with nothing new reads it once all the same.
+    night(t1 + timedelta(days=9))
+    assert len(judge.prompts) == 5
+
+
+def test_a_due_date_that_passed_reads_the_row_again(priv, db):
+    """`lapsed` turns on a date: a row whose due date passed since its
+    last reconcile is read again with no other change."""
+    t1 = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(hours=1)
+    row = {"id": "harbor-rsvp", "conversation_id": "CONV-RSVP", "deadline": "",
+           "description": "RSVP to the harbor open house"}
+    index = {"by_conv": {"CONV-RSVP": [{"received": _stamp(t1 - timedelta(days=3))}]}}
+    kw = dict(events={}, index=index, own_sent={}, table=[], df={}, people=set())
+    assert lr.row_changed(row, t1, now=t1 + timedelta(days=2), **kw) == ""
+    due = (t1 + timedelta(days=1)).astimezone(lr._user_zone()).date().isoformat()
+    assert lr.row_changed(dict(row, deadline=due), t1, now=t1 + timedelta(days=2), **kw) == "date"
+    assert lr.row_changed(row, None, now=t1, **kw) == "first"
+    assert lr.row_changed(row, t1, now=t1, **dict(kw, events=None)) == "ledger"

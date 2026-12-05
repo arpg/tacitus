@@ -1,0 +1,238 @@
+"""scripts/install/owner_steps.py, the one list of install steps.
+
+The setup page, install.sh's summary, docs/INSTALL.md "Your steps" and
+the /setup skill all read it. These tests hold each of them to it: the
+page's list is the source's, the INSTALL.md section names the same steps
+with the same titles and commands in the same order, and the skill prints
+the list instead of restating it.
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+INSTALL_DIR = REPO / "scripts" / "install"
+sys.path.insert(0, str(INSTALL_DIR))
+import owner_steps as O  # noqa: E402
+import setup_web  # noqa: E402
+import user_init  # noqa: E402
+
+GUIDE = (REPO / "docs" / "INSTALL.md").read_text()
+SKILL = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
+WORDS = {"six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+         "thirteen": 13}
+OPTIONS = [dict(chat_platform=c, google=g, codex=x, drive=d)
+           for c in ("web", "slack") for g in (True, False) for x in (False, True)
+           for d in (False, True)]
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_it_runs_on_the_standard_library_alone():
+    """install.sh runs it before the Python packages are installed."""
+    for cmd in (["summary"], ["list", "--mode", "reviewer", "--platform", "macos"],
+                ["list", "--json", "--codex", "--drive", "--chat", "slack"]):
+        r = subprocess.run([sys.executable, "-I", "-S", str(INSTALL_DIR / "owner_steps.py"), *cmd],
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.strip()
+
+
+def test_every_step_is_complete():
+    ids = [s["id"] for s in O.STEPS]
+    assert len(ids) == len(set(ids))
+    for s in O.STEPS:
+        assert s["title"] and s["why"].strip(), s["id"]
+        assert chr(0x2014) not in repr(s), s["id"]
+        if s["owner"]:
+            assert s["where"], s["id"]
+        assert set(s["when"]) <= {"platform", "chat", "chat_platform", "google", "codex",
+                                  "drive", "drafting"}, s["id"]
+    for mode in O.MODES:
+        for plat in O.PLATFORMS:
+            for kw in OPTIONS:
+                for s in O.select(mode, plat, **kw):
+                    assert all(isinstance(s[f], bool) for f in O.FLAGS)
+                    for cmd in s["commands"] + s["check"]:
+                        assert "{" not in cmd and "}" not in cmd, cmd
+                        for path in re.findall(r"(?:\./|/home/ea-bot/ea-system/|"
+                                               r"/Users/ea-bot/ea-system/|/opt/ea-system/)?"
+                                               r"((?:scripts|preprocessor|deploy)/[\w./-]+\.(?:py|sh))",
+                                               cmd):
+                            assert (REPO / path).is_file(), (cmd, path)
+
+
+def test_counts_per_mode_and_platform():
+    """The counts docs/INSTALL.md states, and the ones it implies."""
+    def n(mode, plat, **kw):
+        return len(O.owner_steps(mode, plat, **kw))
+    assert n("assistant", "linux") == n("collaborator", "linux") == 12
+    assert n("reviewer", "linux", google=False) == 6
+    assert n("assistant", "macos") == 11, "a setup-token login loads no connector"
+    assert n("assistant", "linux", codex=True) == 13 and n("assistant", "macos", codex=True) == 11
+    assert n("assistant", "linux", drive=True) == 13 == n("reviewer", "linux", drive=True) + 2
+    assert n("assistant", "linux", chat_platform="slack") == 11
+    every = O.counts(O.owner_steps("assistant", "linux"))
+    assert every == {"total": 12, "password": 4, "browser": 6, "device": 1, "it_wait": 1}
+
+
+def test_the_setup_page_reads_its_list_from_the_source():
+    """next_steps is the source's page list; each owner step on the page has
+    the title and commands the source gives it, in the source's order."""
+    for profile in O.MODES:
+        for chat in ("web", "slack"):
+            for plat, sysplat in (("linux", "linux"), ("macos", "darwin")):
+                ctx = {"profile": profile, "chat": chat}
+                env = {"GRAPH_AUTH_METHOD": "confidential"}
+                page = setup_web.next_steps(ctx, sysplat, env)
+                assert page == O.page_steps(ctx, sysplat, env, repo=setup_web.REPO)
+                mine = [s for s in O.owner_steps(profile, plat, chat_platform=chat) if s["page"]]
+                shown = [s for s in page if s["owner"]]
+                assert [(s["title"], s["commands"] + s["check"]) for s in mine] == \
+                    [(s["title"], s["commands"]) for s in shown], (profile, chat, plat)
+                for s in page:
+                    assert s["why"] and isinstance(s["commands"], list)
+
+
+def test_the_page_runs_the_remaining_root_steps_on_linux_after_the_cron_lines():
+    for profile in O.MODES:
+        linux = [s["id"] for s in setup_web.next_steps({"profile": profile}, "linux")]
+        assert linux.index("harden") < linux.index("cron") < linux.index("apply-host") \
+            < linux.index("checklist")
+        mac = [s["id"] for s in setup_web.next_steps({"profile": profile}, "darwin")]
+        assert "apply-host" not in mac
+        assert mac.index("harden") < mac.index("mediation") < mac.index("cron")
+
+
+def test_the_serve_line_has_one_source():
+    assert user_init.WEB_SERVE_LINE == O.WEB_SERVE_LINE
+    assert O.WEB_SERVE_LINE.startswith("sudo tailscale serve --bg --https=8444")
+
+
+def test_the_summary_counts_the_steps_after_the_installer():
+    for mode in O.MODES:
+        for plat in O.PLATFORMS:
+            steps = [s for s in O.owner_steps(mode, plat) if s["id"] != "installer"]
+            text = _norm(O.summary(mode, plat))
+            assert text.startswith("Yours to do ")
+            assert f"{len(steps)} more steps need you" in text
+            assert f"{sum(s['password'] for s in steps)} ask for your password" in text
+            assert f"For {mode} mode on" in text and "default" not in text
+    assert "(the default; setup asks first)" in _norm(O.summary(None, "linux"))
+    for line in O.summary(None, "linux").splitlines():
+        assert len(line) <= 72
+
+
+# -- docs/INSTALL.md "Your steps" -------------------------------------------
+
+def _section(start: str, end: str) -> str:
+    return GUIDE[GUIDE.index(start):GUIDE.index(end)]
+
+
+def _items(section: str) -> list[tuple[str, str]]:
+    """(title, the item's text) of each numbered step."""
+    found = re.findall(r"^\d+\. \*\*(.+?)\*\*(.*?)(?=^\d+\. \*\*|^\S|\Z)", section, re.M | re.S)
+    return [(title.rstrip("."), _norm(body)) for title, body in found]
+
+
+def _numbers(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", text)]
+
+
+def test_install_md_lists_the_source_steps_in_order():
+    steps = O.owner_steps("assistant", "linux")
+    section = _section("### Your steps", "### Use Tacitus on your other devices")
+    items = _items(section)
+    assert [t for t, _ in items] == [s["title"] for s in steps]
+    for (title, body), s in zip(items, steps):
+        for cmd in s["commands"]:
+            assert cmd in body, (title, cmd)
+    assert "scripts/install/owner_steps.py" in section
+
+
+def test_install_md_counts_and_numbers_match_the_source():
+    assistant = O.owner_steps("assistant", "linux")
+    ids = [s["id"] for s in assistant]
+    head = GUIDE[:GUIDE.index("## 1. Before you start")]
+    m = re.search(r"needs (\w+) steps from you", head)
+    assert m and WORDS[m.group(1)] == len(assistant)
+    m = re.search(r"A `reviewer` install without Google needs (\w+)\.", _norm(head))
+    assert m and WORDS[m.group(1)] == len(O.owner_steps("reviewer", "linux", google=False))
+    second = _norm(_section("### Keep a second terminal open", "### What setup asks"))
+    m = re.search(r"\(steps ([\d, and]+) below\)", second)
+    assert m and _numbers(m.group(1)) == [i for i, s in enumerate(assistant, 1)
+                                          if s["where"] == O.SECOND]
+    tail = _norm(_section("The count leaves out the IT request", "### Use Tacitus on your other devices"))
+    m = re.search(r"A `reviewer` install skips steps ([\d, and]+); without Google it also skips "
+                  r"steps ([\d, and]+)\.", tail)
+    assert m, tail
+    reviewer = [s["id"] for s in O.owner_steps("reviewer", "linux")]
+    bare = [s["id"] for s in O.owner_steps("reviewer", "linux", google=False)]
+    assert _numbers(m.group(1)) == [i for i, x in enumerate(ids, 1) if x not in reviewer]
+    assert sorted(_numbers(m.group(1)) + _numbers(m.group(2))) == \
+        [i for i, x in enumerate(ids, 1) if x not in bare]
+    assert f"same {[k for k, v in WORDS.items() if v == len(assistant)][0]} steps" in tail
+    assert len(O.owner_steps("collaborator", "linux")) == len(assistant)
+    codex = next(s for s in O.owner_steps("assistant", "linux", codex=True) if s["id"] == "codex")
+    assert codex["commands"][0] in tail
+    drive = [s for s in O.owner_steps("reviewer", "linux", drive=True) if s["id"] == "drive-terminal"]
+    assert drive[0]["commands"][0] in tail and "connect Google Drive <account>" in tail
+    slack = [s["id"] for s in O.owner_steps("assistant", "linux", chat_platform="slack")]
+    assert "slack-app" in slack and "phone" not in slack
+    assert re.search(r"step (\d+) is the Slack app", tail).group(1) == str(ids.index("web-serve") + 1)
+    assert f"there is no step {ids.index('phone') + 1}" in tail
+
+
+def test_install_md_names_each_macos_difference():
+    linux = O.owner_steps("assistant", "linux")
+    mac = {s["id"]: s for s in O.owner_steps("assistant", "macos")}
+    tail = _norm(_section("On macOS, step", "### Use Tacitus on your other devices"))
+    for i, s in enumerate(linux, 1):
+        if s["id"] == "apply-host":
+            continue  # mail mediation is macOS's remaining root step, checked below
+        if s["id"] not in mac:
+            assert f"step {i} does not apply" in tail, s["id"]
+        elif mac[s["id"]]["commands"] != s["commands"]:
+            for cmd in mac[s["id"]]["commands"]:
+                assert f"step {i} is `{cmd}`" in tail, (i, cmd)
+    root = [s for s in O.owner_steps("assistant", "macos") if s["id"] == "mediation"][0]
+    i = [s["id"] for s in linux].index("apply-host") + 1
+    assert f"step {i} is `{root['commands'][0]}`" in tail
+    words = [k for k, v in WORDS.items() if v == len(mac)][0]
+    assert f"{words} steps for `assistant`" in tail
+
+
+# -- the /setup skill -------------------------------------------------------
+
+def test_the_skill_prints_the_list_and_runs_the_remaining_root_steps():
+    assert "python3 scripts/install/owner_steps.py list" in _norm(SKILL)
+    assert "never restate it" in _norm(SKILL)
+    assert "two on Linux, three on macOS" not in SKILL, "the count lives in the source"
+    sec8 = SKILL[SKILL.index("## 8. Acceptance"):SKILL.index("## 9. First week")]
+    cron = sec8.index("--install-cron")
+    apply = sec8.index("`sudo bash /opt/ea-system/deploy/apply-host.sh`")
+    assert cron < apply < sec8.index("python3 scripts/ea-doctor.py --profile <name>")
+    para = sec8[sec8.rfind("\n\n", 0, apply):apply]
+    assert "second" in para and "On Linux" in para
+    assert "boundary-audit.py --dry-run" in _norm(sec8)
+
+
+@pytest.mark.parametrize("mode", O.MODES)
+def test_list_prints_where_and_what_each_step_needs(mode):
+    r = subprocess.run([sys.executable, str(INSTALL_DIR / "owner_steps.py"), "list", "--mode", mode,
+                        "--platform", "linux"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    steps = O.owner_steps(mode, "linux")
+    assert r.stdout.startswith(f"Your steps in {mode} mode on Linux: {len(steps)},")
+    for i, s in enumerate(steps, 1):
+        assert f"{i:2d}. {s['title']}" in r.stdout
+        for cmd in s["commands"]:
+            assert f"Type:  {cmd}" in r.stdout
+    assert "Needs: your password" in r.stdout and "Where: the second terminal" in r.stdout

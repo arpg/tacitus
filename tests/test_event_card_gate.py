@@ -22,6 +22,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "preprocessor"))
+import brand  # noqa: E402
 import chat  # noqa: E402
 from chat import slack_frontend as slack  # noqa: E402
 from chat.web_frontend import WebFrontend  # noqa: E402
@@ -53,7 +54,7 @@ def cards(fits=None) -> dict:
     start = BOT_SRC.index("# ── Confirmation cards")
     end = BOT_SRC.index("# ── End confirmation cards", start)
     fe = types.SimpleNamespace(card_fits=fits) if fits else types.SimpleNamespace()
-    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "FRONTEND": fe}
+    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "FRONTEND": fe, "_brand": brand}
     exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[cards]", "exec"), ns)
     return ns
 

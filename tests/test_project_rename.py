@@ -109,7 +109,7 @@ def bot(tmp_path, monkeypatch):
     chat, with the registry, the owner room record and the project store in
     `tmp_path`. Two projects: `hbr-07` (Harbor survey) and `cst-02`
     (Coastal mapping)."""
-    from preprocessor import chat, ea_channels, ea_config, owner_rooms, project_rename
+    from preprocessor import brand, chat, ea_channels, ea_config, owner_rooms, project_rename
     from preprocessor import project_store
     import ea_channels as bare_channels
     private = tmp_path / "private"
@@ -136,7 +136,7 @@ def bot(tmp_path, monkeypatch):
         return (q, row["name"], []) if row else ("", "", [])
 
     ns = {"json": json, "re": re, "time": time, "uuid": __import__("uuid"),
-          "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": chat,
+          "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": chat, "_brand": brand,
           "CHANNEL_ID": fe.main_channel, "SCHED_CHANNEL_ID": fe.sched_channel,
           "OWNER_SLACK_USER_ID": fe.owner_id, "BOT_USER_ID": fe.bot_user_id,
           "EA_DIR": tmp_path, "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300,
@@ -243,7 +243,7 @@ def test_a_staged_rename_renames_the_project_and_its_room_and_says_so(bot):
     bot.ns["_rename_project_action"]("main", key, {"project": "hbr-07",
                                                    "name": "Harbor Survey 2027"})
     assert bot.fe.store.channel(cid)["name"] == "ea-harbor-survey-2027"
-    assert bot.fe.store.channel(cid)["description"] == "EA project channel: Harbor Survey 2027"
+    assert bot.fe.store.channel(cid)["description"] == "Tacitus project channel: Harbor Survey 2027"
     assert bot.channels.scope_of(cid)["name"] == "ea-harbor-survey-2027"
     assert bot.owner_rooms.get(cid)["name"] == "ea-harbor-survey-2027"
     row = _project(bot, "hbr-07")
@@ -494,7 +494,7 @@ def test_the_repair_runs_at_start_and_on_every_hygiene_tick():
 def test_the_rooms_header_post_shows_the_name_not_the_id(bot):
     first = bot.ns["_project_opening_post"]("hbr-07").split("\n")[0]
     assert first == ":file_folder: *Harbor survey*  (research)"
-    assert "EA project channel: {pname}\"[:250]" in _fn_body("_open_project_channel")
+    assert "{_brand.assistant()} project channel: {pname}\"[:250]" in _fn_body("_open_project_channel")
     assert "({pid})" not in _fn_body("_open_project_channel")
 
 

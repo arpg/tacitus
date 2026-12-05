@@ -324,12 +324,24 @@ def load_comments(raw: str) -> list[dict]:
     return items
 
 
+def _assistant() -> str:
+    try:
+        try:
+            import brand
+        except ModuleNotFoundError:  # imported as preprocessor.doc_write
+            from preprocessor import brand
+        return brand.assistant()
+    except Exception:  # noqa: BLE001 - a document always gets an author
+        return "Tacitus"
+
+
 def default_author(ea_dir: Path | None = None) -> str:
+    """The user's name from user-profile.json, else the assistant's."""
     try:
         prof = json.loads(((ea_dir or EA_DIR) / "config" / "user-profile.json").read_text())
-        return str(prof.get("name") or "").strip() or "EA"
+        return str(prof.get("name") or "").strip() or _assistant()
     except (OSError, ValueError, AttributeError):
-        return "EA"
+        return _assistant()
 
 
 def build(text: str, out: Path, *, title: str = "", template: Path | None = None,

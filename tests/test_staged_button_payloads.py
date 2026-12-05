@@ -29,6 +29,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import atomic_io as _atomic  # noqa: E402
 
+import brand as _brand  # noqa: E402
 import chat as _chat  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 from chat.slack_frontend import render_card  # noqa: E402
@@ -72,6 +73,7 @@ def _ns(tmp: Path):
                                      warning=lambda *a, **k: None,
                                      error=lambda *a, **k: None),
         "_chat": _chat,
+        "_brand": _brand,
         "FRONTEND": frontend,
         "_CARDS": _chat.CardRegistry(tmp / "private" / "chat-cards.json"),
         "_resolve_dm_channel": lambda: "DM1",

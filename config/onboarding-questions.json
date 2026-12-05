@@ -1,5 +1,5 @@
 {
-  "_doc": "The first-week question bank (preprocessor/onboarding.py). The morning briefing asks one a day in a chat mode; the reviewer mode answers them in one sitting (onboarding.py ask, scripts/install/user_init.py --phase preferences). An answer becomes a rule in ~/.ea/config/preferences.json: kind and scope come from the question, text is `topic: <the answer>`, quote is the answer, source is onboarding. Order is the order asked. No institution or personal names here: the user supplies those in the answers. A question with `privacy` records a keep rule (privacy_rules.py): the answer picks a level from `answers` (a number or the words), and the rule's text is that level's line in `rule_texts`. A question with `requires: local-model` is asked only where the user's own model is set up.",
+  "_doc": "The first-week question bank (preprocessor/onboarding.py). The morning briefing asks one a day in a chat mode; the reviewer mode answers them in one sitting (onboarding.py ask, scripts/install/user_init.py --phase preferences). An answer becomes a rule in ~/.ea/config/preferences.json: kind and scope come from the question, text is `topic: <the answer>`, quote is the answer, source is onboarding. Order is the order asked. No institution or personal names here: the user supplies those in the answers. A question with `privacy` records a keep rule (privacy_rules.py): the answer picks a level from `answers` (a number or the words), and the rule's text is that level's line in `rule_texts`. A question with `requires: local-model` is asked only where the user's own model is set up. A question's topic, question, why and example say {assistant} where the assistant's name goes; onboarding.py puts in the name from the install's brand (docs/brand.md).",
   "version": 1,
   "questions": [
     {
@@ -16,7 +16,7 @@
       "scope": "newsletters",
       "kind": "avoid",
       "topic": "Lists and newsletters to skip",
-      "question": "Which newsletters or mailing lists should the EA skip entirely?",
+      "question": "Which newsletters or mailing lists should {assistant} skip entirely?",
       "why": "A skipped list is archived in code and never reaches a briefing.",
       "example": "The campus events digest and every vendor newsletter."
     },
@@ -34,7 +34,7 @@
       "scope": "*",
       "kind": "avoid",
       "topic": "Never done without asking",
-      "question": "What should the EA never do on its own, even where the autonomy tiers allow it?",
+      "question": "What should {assistant} never do on its own, even where the autonomy tiers allow it?",
       "why": "This rule is checked before any do-and-tell action.",
       "example": "Never archive mail from students; never fill a poll for me."
     },
@@ -52,7 +52,7 @@
       "scope": "*",
       "kind": "instruction",
       "topic": "When not to interrupt",
-      "question": "When should the EA not interrupt you at all?",
+      "question": "When should {assistant} not interrupt you at all?",
       "why": "Proactive posts and alerts wait until the window ends.",
       "example": "Nothing between 21:00 and 07:30, and nothing on Sundays."
     },
@@ -70,7 +70,7 @@
       "scope": "drafting",
       "kind": "avoid",
       "topic": "Never draft to without asking",
-      "question": "Who should the EA never draft to without asking you first?",
+      "question": "Who should {assistant} never draft to without asking you first?",
       "why": "A reply to such a person is surfaced as a question, never staged as a draft.",
       "example": "My dean, anyone at a funding agency, and journalists."
     },
@@ -79,7 +79,7 @@
       "scope": "*",
       "kind": "fact",
       "topic": "Standing facts",
-      "question": "Which standing facts about your roles, grants or eligibility should the EA always know?",
+      "question": "Which standing facts about your roles, grants or eligibility should {assistant} always know?",
       "why": "A fact here corrects the briefing instead of being guessed again each day.",
       "example": "I am not eligible for early-career awards; my lab is funded through 2028."
     },
@@ -106,7 +106,7 @@
       "scope": "manuscripts",
       "kind": "instruction",
       "topic": "Reviewing and editorial requests",
-      "question": "How should the EA handle requests to review or edit?",
+      "question": "How should {assistant} handle requests to review or edit?",
       "why": "Review invitations are triaged on this rule before they reach you.",
       "example": "Decline anything outside my field; accept at most one review a month."
     },

@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""The install steps after the questions, in install order: the one list
+that the setup page, install.sh, docs/INSTALL.md "Your steps" and the
+/setup skill read.
+
+An `owner` step is the person's own: setup cannot type their password,
+sign in for them in a browser, hold their phone or wait for their IT
+group. Each one says where it runs, why it is needed, what it asks for
+(`password`: sudo asks for it; `browser`: a sign-in or a console in a
+browser; `device`: a second device; `it_wait`: a wait for the IT group)
+and the command, when there is one. The other steps are commands setup
+runs itself; the setup page lists them too, for a person who finishes at
+the terminal (`page`).
+
+    python3 scripts/install/owner_steps.py list [--mode M] [--platform linux|macos]
+        [--chat web|slack] [--no-google] [--codex] [--drive] [--json]
+    python3 scripts/install/owner_steps.py summary [--mode M] [--platform linux|macos]
+
+`list` prints the owner's steps for one install; `summary` prints the
+short count install.sh shows. Standard library only: install.sh runs it
+before the Python packages are installed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import textwrap
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+import setup_questions as Q  # noqa: E402
+
+MODES = ("reviewer", "assistant", "collaborator")
+PLATFORMS = ("linux", "macos")
+FLAGS = ("password", "browser", "device", "it_wait")
+WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
+                  f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
+HOME = {"linux": "/home/ea-bot", "macos": "/Users/ea-bot"}
+# The resident's interpreter for the overlay render (Apple's python3 is 3.9).
+PY = {"linux": "/usr/bin/python3", "macos": "/opt/homebrew/bin/python3"}
+
+HERE_PROMPT = "Claude Code, with a `!` in front"
+SECOND = "the second terminal"
+OUTLOOK_WHY = ("The EA reads your mail and calendar only after you sign in. The token stays "
+               "on this machine, in a file only you can read.")
+DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so the EA cannot "
+             "open it without this sign-in. The sign-in is read only.")
+DRIVE_FIRST = ("Turn on the Google Drive API in the same Google Cloud project first "
+               "(docs/SETUP.md 'Google Drive'). ")
+DRIVE_COMMANDS = ["python3 preprocessor/drive_client.py setup --email {account}"]
+DRIVE_CHECK = ["python3 preprocessor/drive_client.py test"]
+
+
+def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = False,
+          page: bool = True, where: str = "", check=(), when: dict | None = None,
+          variants: dict | None = None, **flags) -> dict:
+    unknown = set(flags) - set(FLAGS)
+    if unknown:
+        raise TypeError(f"{id_}: unknown flags {sorted(unknown)}")
+    return {"id": id_, "title": title, "why": why, "text": text, "where": where,
+            "commands": commands if isinstance(commands, dict) else list(commands),
+            "check": list(check), "owner": owner, "page": page, "when": when or {},
+            "variants": variants or {}, **{f: bool(flags.get(f)) for f in FLAGS}}
+
+
+# Every step, in install order. `when` names the install it belongs to:
+# platform (linux, macos), chat (a chat mode), chat_platform (web, slack),
+# google, codex, drive (Drive accounts named), drafting.
+STEPS: list[dict] = [
+    _step("installer", "Start the installer",
+          "It installs Claude Code and the Python packages, then opens setup.",
+          "Installs Claude Code and the Python packages, then opens setup.",
+          ["./install.sh"], owner=True, page=False, where="a terminal on this machine"),
+    _step("checkout", "Go to the checkout",
+          "Every command below names its scripts from the checkout.",
+          "Run each command below from the checkout, in a terminal on this machine.",
+          ["cd {repo}"]),
+    _step("packages", "Install the packages and templates",
+          "The EA's scripts need these Python packages, and every config file this page "
+          "did not write starts from its template.",
+          "Installs the Python packages, copies the config templates this page did not "
+          "write and saves the cron lines without installing them.",
+          ["./scripts/install/setup.sh --profile {profile}"]),
+    _step("outlook", "Sign in to Outlook", OUTLOOK_WHY, "", owner=True, where=HERE_PROMPT,
+          browser=True, it_wait=True, variants={
+              "confidential": {
+                  "text": "Prints a link, waits for the browser's redirect on localhost:8400 "
+                          "and aligns the scopes to what the app grants.",
+                  "commands": ["python3 preprocessor/graph_client.py --align --write"]},
+              "device_code": {
+                  "text": "Prints a link and a code for any browser.",
+                  "commands": ["python3 preprocessor/graph_client.py"]},
+              "published": {
+                  "title": "Sign in to Outlook (no registration)",
+                  "text": "Signs in through the Tacitus app: a browser on this machine, or a "
+                          "code for any browser. Your institution's IT consents to the app "
+                          "once (docs/it-request.md, 'No registration: consent to the "
+                          "Tacitus app').",
+                  "commands": ["python3 preprocessor/graph_client.py"]},
+              "none": {
+                  "text": "No app registration yet: docs/it-request.md asks IT for one, and "
+                          "docs/SETUP.md 'Option C: no registration (outlook-web-auth)' is "
+                          "the other path. Then answer the Outlook screen again.",
+                  "commands": []}}),
+    _step("google-app", "Make the Google OAuth app",
+          "The EA signs in to Google through an app of your own, so no one else holds "
+          "the access.",
+          "A project, the Calendar API, the consent screen published, and a Desktop client "
+          "whose JSON you save as ~/.ea/auth/google_client_secret.json "
+          "(docs/SETUP.md 'Google OAuth app').",
+          owner=True, page=False, where="the Google Cloud console, in a browser",
+          when={"google": True}, browser=True),
+    _step("google-signin", "Sign in to Google",
+          "A Google calendar counts toward your free time only after its account signs in.",
+          "Optional. After docs/SETUP.md 'Google OAuth app', with the client secret saved "
+          "as ~/.ea/auth/google_client_secret.json. It asks you to paste the address your "
+          "browser lands on.",
+          ["python3 preprocessor/google_calendar_client.py --setup"],
+          check=["python3 preprocessor/google_calendar_client.py --test"],
+          owner=True, where=SECOND, when={"google": True}, browser=True),
+    _step("ea-managed", "Make the EA-Managed calendar",
+          "Your scheduling rules live there as events, and the solver proposes times only "
+          "inside your working hours.",
+          "A secondary Google calendar named EA-Managed with one recurring 'wh Working "
+          "Hours' event (docs/SETUP.md 'The EA-Managed calendar').",
+          owner=True, page=False, where="Google Calendar, in a browser",
+          when={"google": True}, browser=True),
+    _step("drive-terminal", "Sign in to Google Drive", DRIVE_WHY,
+          DRIVE_FIRST + "Each sign-in asks you to paste the address your browser lands on.",
+          DRIVE_COMMANDS, check=DRIVE_CHECK, owner=True, where=SECOND,
+          when={"drive": True, "chat": False}, browser=True),
+    _step("style", "Measure your writing style",
+          "A draft that matches your greetings, sign-offs and tone needs fewer edits.",
+          "Reads 90 days of sent mail, once Outlook is signed in.",
+          ["python3 scripts/install/user_init.py --style-only"], when={"drafting": True}),
+    _step("service-account", "Create the service account",
+          "The EA runs as its own user, so a message that tricks it cannot reach your "
+          "files, your tokens or your Send button.",
+          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
+          "the sudoers rule. After it, this page can no longer write the config.",
+          {"linux": ["sudo ./scripts/install/setup-ea-user.sh"],
+           "macos": ["sudo ./scripts/install/setup-ea-user-macos.sh"]},
+          owner=True, where=SECOND, password=True),
+    _step("bot-login", "Log ea-bot's Claude Code in",
+          "The EA works through its own Claude login, kept apart from your own Claude "
+          "Code sessions.",
+          {"linux": "Then type /login, and Ctrl+C when it is done.",
+           "macos": "ea-bot has no keychain: the token goes in ea-bot's settings "
+                    "(docs/macos-claude-binary.md)."},
+          {"linux": ["sudo -u ea-bot env HOME={home} claude"],
+           "macos": ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude "
+                     "setup-token"]},
+          owner=True, where=SECOND, browser=True),
+    _step("codex", "Sign ea-bot in to Codex",
+          "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
+          "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
+          "probes it (docs/SETUP.md 'Claude or Codex').",
+          ["bash deploy/enable-codex-ghost.sh"], owner=True, page=False, where=HERE_PROMPT,
+          when={"codex": True, "platform": "linux"}, browser=True),
+    _step("overlay", "Render the install overlay",
+          "Every Claude session reads your institution's facts from this one file.",
+          "Carries your institution's facts into every Claude session. Run both again "
+          "after a change to user-profile.json.",
+          ["sudo -u ea-bot {py} {home}/ea-system/preprocessor/install_overlay.py render",
+           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"]),
+    _step("web-serve", "Publish the web chat on your tailnet",
+          "Your phone reaches the chat through this route, on your tailnet only.",
+          "Publishes the web chat on your tailnet, on an HTTPS port of its own "
+          "(docs/SETUP.md 'Web chat'). The hardening step below asks you to type its "
+          "settings back, then starts the bot; open the chat's address on your phone and "
+          "add it to the Home Screen.",
+          ["{serve}"], owner=True, where=SECOND,
+          when={"chat": True, "chat_platform": "web"}, password=True),
+    _step("slack-app", "Set up the Slack app",
+          "The EA talks to you in this chat, and the bot needs its settings to connect.",
+          "docs/SETUP.md 'Slack': the app, its scopes, Socket Mode and the private channel. "
+          "The tokens and ids you gave above are saved; the hardening step below starts "
+          "the bot.",
+          owner=True, where="Slack's app settings, in a browser",
+          when={"chat": True, "chat_platform": "slack"}, browser=True),
+    # A setup-token login (macOS) loads no claude.ai connector.
+    _step("connectors", "Turn on the connectors",
+          "A fallback only: the EA's own clients read Gmail, Calendar and Drive.",
+          "As the account ea-bot logged in with: Gmail and Google Calendar under Settings > "
+          "Connectors (docs/SETUP.md 'Claude Code connectors').",
+          owner=True, page=False, where="claude.ai, in a browser",
+          when={"google": True, "platform": "linux"}, browser=True),
+    _step("harden", "Harden and start the services",
+          "The services then run from a code tree the EA cannot change, so a tricked EA "
+          "cannot change what runs as you.",
+          "The owner-owned code tree, the owner-private files and the services.",
+          {"linux": ["sudo bash deploy/harden-permissions.sh"],
+           "macos": ["sudo bash deploy/macos/install-services.sh"]},
+          owner=True, where=SECOND, password=True),
+    # macOS: the root step after the services; mediation is on before the
+    # cron lines (on Linux the service account turned it on).
+    _step("mediation", "Turn on mail mediation",
+          "The mail tokens stay yours: the EA reads and drafts mail only through your "
+          "mediator.",
+          "The mediator holds the tokens from here on (docs/SETUP.md 'launchd').",
+          ["sudo bash deploy/enable-mail-mediation.sh"], owner=True, where=SECOND,
+          when={"platform": "macos"}, password=True),
+    _step("cron", "Install the cron lines",
+          "The briefings and the ledger upkeep then run on their own schedule.",
+          "Installs them, pointed at the deployed tree.",
+          ["./scripts/install/setup.sh --profile {profile} --install-cron"]),
+    # Linux: after the cron lines, so the boundary audit it runs finds them.
+    _step("apply-host", "Run the remaining root steps",
+          "One command runs each root step the boundary audit still finds missing: the "
+          "token folder's pin, the network policy, ssh and the process view.",
+          "Runs the boundary audit, then each root script it finds missing, and checks "
+          "again (docs/SETUP.md 'Hardening'). Run it again after every update.",
+          ["sudo bash /opt/ea-system/deploy/apply-host.sh"], owner=True, where=SECOND,
+          when={"platform": "linux"}, password=True),
+    _step("checklist", "Run the checklist and a first briefing",
+          "The doctor proves each part works and names the fix for each part that does "
+          "not. The briefing shows the whole path once.",
+          "Fix each FAIL with the fix printed beside it.",
+          ["python3 scripts/ea-doctor.py --profile {profile}",
+           "./run-agent.sh morning-briefing --now"]),
+    _step("phone", "Install the app on your phone",
+          "The cards with the Send and Create buttons come to your phone.",
+          "Open the chat's address, add it to the Home Screen, and turn on Notifications "
+          "in the channel drawer.",
+          owner=True, page=False, where="your phone",
+          when={"chat": True, "chat_platform": "web"}, device=True),
+    # A chat mode signs in to Drive from the chat, so the bot must run first.
+    _step("drive-chat", "Sign in to Google Drive", DRIVE_WHY,
+          DRIVE_FIRST + "Once the chat runs, say there: connect Google Drive {account}. The "
+          "bot posts a link; sign in, then paste back the address your browser lands on. "
+          "No terminal is needed. Or run these in a terminal:",
+          DRIVE_COMMANDS, check=DRIVE_CHECK, owner=True, where="the chat",
+          when={"drive": True, "chat": True}, browser=True),
+    _step("onboarding", "Answer the first-week questions",
+          "The EA learns your preferences from your own words, not from guesses.",
+          "Answer each in your own words: python3 preprocessor/onboarding.py answer --id "
+          "<id> --text \"<your words>\".",
+          ["python3 preprocessor/onboarding.py ask --count 3"]),
+]
+
+
+def platform_name(value: str) -> str:
+    """linux or macos, from either form (sys.platform's darwin too)."""
+    return "macos" if value in ("darwin", "macos", "mac") else "linux"
+
+
+def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: str = "web",
+           google: bool = True, codex: bool = False, drive: bool = False,
+           drafting: bool = True, outlook: str = "confidential", accounts=(),
+           repo: Path | str = REPO) -> list[dict]:
+    """Every step of this install, in order, with its text and commands for
+    this platform. Any mode but reviewer has the chat; the mode is written
+    into the commands as given."""
+    plat = platform_name(platform)
+    facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
+             "google": google, "codex": codex, "drive": drive, "drafting": drafting}
+    accounts = [a for a in accounts if a] or ["<account>"]
+    fill = {"profile": mode, "repo": str(repo), "home": HOME[plat], "py": PY[plat],
+            "serve": WEB_SERVE_LINE, "account": accounts[0]}
+    out = []
+    for step in STEPS:
+        if any(facts.get(k) != v for k, v in step["when"].items()):
+            continue
+        s = {**step, **step["variants"].get(outlook, {})}
+        commands = s["commands"].get(plat, []) if isinstance(s["commands"], dict) else s["commands"]
+        text = s["text"].get(plat, "") if isinstance(s["text"], dict) else s["text"]
+        lines = []
+        for cmd in commands:
+            names = accounts if "{account}" in cmd else accounts[:1]
+            lines += [cmd.format(**{**fill, "account": a}) for a in names]
+        out.append({"id": s["id"], "title": s["title"], "why": s["why"],
+                    "text": text.format(**fill), "where": s["where"], "commands": lines,
+                    "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
+                    "page": s["page"], **{f: s[f] for f in FLAGS}})
+    return out
+
+
+def owner_steps(mode: str = "assistant", platform: str = "linux", **kw) -> list[dict]:
+    """The person's own steps for this install, in order."""
+    return [s for s in select(mode, platform, **kw) if s["owner"]]
+
+
+def counts(steps: list[dict]) -> dict:
+    return {"total": len(steps), **{f: sum(1 for s in steps if s[f]) for f in FLAGS}}
+
+
+def outlook_method(env: dict, published: bool) -> str:
+    """The Outlook variant for an install's .env: its sign-in method, the
+    project's published app when it has no client id of its own, else none."""
+    method = env.get("GRAPH_AUTH_METHOD", "")
+    if method == "confidential":
+        return "confidential"
+    if method in ("device_code", "interactive"):
+        return "device_code"
+    if not env.get("GRAPH_CLIENT_ID") and published:
+        return "published"
+    return "none"
+
+
+def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
+               repo: Path | str = REPO) -> list[dict]:
+    """The steps the setup page lists after its questions, for the mode,
+    chat platform, drafting choice and Drive accounts in ctx and the Outlook
+    method in env. Each step's commands are followed by its check."""
+    env = env or {}
+    profile = ctx.get("profile") or "assistant"
+    files = ctx.get("files") or {}
+    profile_file = files.get(Q.PROFILE_FILE) or {}
+    drive = [str(a) for a in profile_file.get("drive_accounts") or [] if isinstance(a, str)]
+    published = bool(Q.published_graph_client_id())
+    steps = select(profile, platform, chat_platform="web" if ctx.get("chat") == "web" else "slack",
+                   google=True, drive=bool(drive), accounts=drive,
+                   drafting=ctx.get("recorded_drafting", True) is not False,
+                   outlook=outlook_method(env, published), repo=repo)
+    return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
+             "commands": s["commands"] + s["check"], "owner": s["owner"],
+             **{f: s[f] for f in FLAGS}}
+            for s in steps if s["page"]]
+
+
+def _plural(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def summary(mode: str | None = None, platform: str = "linux") -> str:
+    """The short "Yours to do" lines install.sh prints: how many steps are the
+    person's after the installer, and what they ask for."""
+    chosen = mode in MODES
+    mode = mode if chosen else "assistant"
+    plat = platform_name(platform)
+    steps = [s for s in owner_steps(mode, plat) if s["id"] != "installer"]
+    c = counts(steps)
+    asks = [_plural(c["password"], "asks for your password", "ask for your password"),
+            _plural(c["browser"], "happens in a browser", "happen in a browser")]
+    if c["device"]:
+        asks.append(_plural(c["device"], "needs your phone", "need your phone"))
+    if c["it_wait"]:
+        asks.append(_plural(c["it_wait"], "waits on your IT group", "wait on your IT group"))
+    which = f"{mode} mode" if chosen else f"{mode} mode (the default; setup asks first)"
+    where = "macOS" if plat == "macos" else "Linux"
+    text = (f"Setup runs every command it can. For {which} on {where}, "
+            f"{_plural(c['total'], 'more step needs', 'more steps need')} you: "
+            + ", ".join(asks[:-1]) + (" and " if len(asks) > 1 else "") + asks[-1] + ". "
+            "Setup gives you each one when it comes, with the exact line to type. "
+            "Without Google there are fewer.")
+    return "Yours to do\n" + textwrap.fill(text, width=72, initial_indent="  ",
+                                           subsequent_indent="  ")
+
+
+def describe(step: dict) -> str:
+    """What a step asks for, in words."""
+    asks = [w for f, w in (("password", "your password"), ("browser", "a browser"),
+                           ("device", "your phone"), ("it_wait", "your IT group")) if step[f]]
+    return ", ".join(asks) if asks else "nothing more"
+
+
+def render_list(steps: list[dict], mode: str, platform: str) -> str:
+    c = counts(steps)
+    where = "macOS" if platform_name(platform) == "macos" else "Linux"
+    out = [f"Your steps in {mode} mode on {where}: {c['total']}, "
+           f"{_plural(c['password'], 'asks', 'ask')} for your password.", ""]
+    for i, s in enumerate(steps, 1):
+        out.append(f"{i:2d}. {s['title']}")
+        out.append(f"    Where: {s['where']}")
+        for cmd in s["commands"]:
+            out.append(f"    Type:  {cmd}")
+        for cmd in s["check"]:
+            out.append(f"    Check: {cmd}")
+        out.append(f"    Why:   {s['why']}")
+        out.append(f"    Needs: {describe(s)}")
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="The install steps that are the owner's own.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("list", "summary"):
+        p = sub.add_parser(name)
+        p.add_argument("--mode", choices=MODES, default=None)
+        p.add_argument("--platform", default=sys.platform,
+                       help="linux or macos (default: this machine)")
+        if name == "list":
+            p.add_argument("--chat", choices=("web", "slack"), default="web")
+            p.add_argument("--no-google", action="store_true")
+            p.add_argument("--codex", action="store_true")
+            p.add_argument("--drive", action="store_true")
+            p.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    if a.cmd == "summary":
+        print(summary(a.mode, a.platform))
+        return 0
+    mode = a.mode or "assistant"
+    steps = owner_steps(mode, a.platform, chat_platform=a.chat, google=not a.no_google,
+                        codex=a.codex, drive=a.drive)
+    if a.json:
+        print(json.dumps({"mode": mode, "platform": platform_name(a.platform),
+                          "counts": counts(steps), "steps": steps}, indent=1))
+    else:
+        print(render_list(steps, mode, a.platform))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

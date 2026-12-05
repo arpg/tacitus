@@ -95,11 +95,12 @@ def card_ns() -> dict:
     card kind, the builder's computed inputs in, a ConfirmationCard out."""
     import dataclasses
 
+    import brand
     import chat
     from chat.slack_frontend import draft_card_fits
     # A Send or Schedule card asks the frontend whether the whole draft fits
     # in one card; here that is the Slack rule.
-    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses,
+    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "_brand": brand,
           "FRONTEND": types.SimpleNamespace(card_fits=draft_card_fits)}
     exec(compile(_block_src("# \u2500\u2500 Confirmation cards",
                             "# \u2500\u2500 End confirmation cards"), "bot[cards]", "exec"), ns)
@@ -109,7 +110,6 @@ def card_ns() -> dict:
 _CARDS_NS = card_ns()
 send_card = _CARDS_NS["_send_card"]
 schedule_card = _CARDS_NS["_schedule_card"]
-bulk_card = _CARDS_NS["_bulk_card"]
 event_card = _CARDS_NS["_event_card"]
 event_update_card = _CARDS_NS["_event_update_card"]
 event_delete_card = _CARDS_NS["_event_delete_card"]
@@ -142,10 +142,6 @@ def card_for(name: str, g: dict) -> ConfirmationCard:
         return schedule_card(a["channel"], a["thread_ts"], a["draft_id"], s["draft"],
                              a["send_after"], when, a["description"], a["ledger_id"],
                              s.get("sched_warning", ""))
-    if builder == "post_bulk_card":
-        confirms = s.get("confirms") or {}
-        live = [d for d in s["bulk"]["ids"] if (confirms.get(d) or {}).get("status") == "live"]
-        return bulk_card("b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"[:12], len(live))
     ns = core_ns(s.get("stash_ref", PAYLOAD_REF))
     base = {"thread_ts": a["thread_ts"], "ea_channel": a["channel"]}
     if builder == "post_event_confirmation":
@@ -194,7 +190,7 @@ def card_for(name: str, g: dict) -> ConfirmationCard:
 
 
 CARD_GOLDENS = [n for prefix in ("build_send_confirmation", "post_schedule_send_confirmation",
-                                 "post_bulk_card", "post_event_confirmation",
+                                 "post_event_confirmation",
                                  "post_event_update_confirmation",
                                  "post_event_delete_confirmation", "room_picker")
                 for n in goldens(prefix)]
@@ -204,7 +200,7 @@ def test_every_golden_is_covered():
     covered = set(CARD_GOLDENS) | set(goldens("replace_buttons_with_status")) \
         | set(goldens("post_dm_breadcrumb"))
     assert covered == {p.name for p in GOLDEN.glob("*.json")}
-    assert len(CARD_GOLDENS) == 23
+    assert len(CARD_GOLDENS) == 21
 
 
 class FakeClient:
@@ -255,6 +251,31 @@ def test_post_card_kwargs_match_golden(name):
     ref = frontend(client).post_card(kw["channel"], card, thread_ts=kw.get("thread_ts"))
     assert client.calls[0] == {"method": "chat_postMessage", "kwargs": kw}
     assert ref.id == CONFIRM_TS and ref.posted_at == float(CONFIRM_TS)
+
+
+def test_done_i_sent_it_is_only_on_a_card_the_check_cannot_read():
+    """A card whose send from the mail program the router's check sees
+    (Outlook; Gmail with its account) settles by itself and carries no
+    "Done: I sent it". A Gmail card with no account, or a mail system the
+    check does not read, keeps it. The check reads the same systems."""
+    draft = golden("build_send_confirmation__basic.json")["inputs"]["stubs"]["draft"]
+
+    def actions(system, account=""):
+        card = send_card("C_MAIN", "1700000000.000100", "AAMkDRAFT1", dict(draft), "",
+                         system, account)
+        return [a.id for a in card.actions]
+
+    assert actions("outlook") == ["approve_send", "cancel_send", "edit_draft", "draft_handled"]
+    assert "sent_myself" not in actions("gmail", "jo.ambrose4@example.com")
+    assert actions("gmail")[-1] == "sent_myself"
+    assert actions("imap")[-1] == "sent_myself"
+    long = dict(draft, body="x " * 100000)
+    card = send_card("C_MAIN", "1700000000.000100", "AAMkDRAFT1", long, "", "outlook", "")
+    assert [a.id for a in card.actions] == ["edit_draft", "cancel_send", "draft_handled"], \
+        "a card with no Send button settles by itself too"
+    assert "\nVANISHED_SYSTEMS = _SENT_SEEN_SYSTEMS\n" in BOT_SRC
+    # The handler stays for a card posted before, which still shows the button.
+    assert '@app.action("sent_myself")' in BOT_SRC
 
 
 def test_update_card_sends_blocks():

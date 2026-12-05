@@ -10,6 +10,7 @@ ooooooooooooo       .o.         .oooooo.   ooooo ooooooooooooo oooooo     oooo  
     o888o     o88o     o8888o  `Y8bood8P'  o888o     o888o           `8'       8""88888P'
 
 ==========================================================================================
+                                   sine ira et studio
 ```
 
 **The short tour is at [arpg.github.io/tacitus](https://arpg.github.io/tacitus/).** This README is the long one.
@@ -197,7 +198,7 @@ tagged and without attendees.
 |---|---|---|
 | Triage and the obligations ledger | Stable | Reads the inbox before each briefing (morning, afternoon, weekly); in the assistant and collaborator modes it also checks new mail every 10 minutes during business hours. Finds what needs a reply and which threads were dropped, ranks them, and tracks each one until it closes. |
 | Drafts in your voice | Stable | Learns from 90 days of your sent mail how you write to each person: greeting, closing, length, formality. The draft to your dean reads differently from the draft to your student. |
-| The review card | Stable | One card per draft with Send, Edit, No reply needed, Done: I sent it and Cancel. The text you approve is the text that goes out. Outlook and Gmail share the flow. |
+| The review card | Stable | One card per draft with Send, Edit, No reply needed and Cancel. The text you approve is the text that goes out. Send it from Outlook or Gmail instead, or delete it there, and the card settles by itself within about a minute. Outlook and Gmail share the flow. |
 | Scheduling | Stable | An OR-tools solver over Outlook and your Google calendars. Your rules live as recurring events on a calendar you edit in your calendar app. Detects reschedule requests within minutes. Fills When2Meet, Doodle and similar polls after you see the conflicts. |
 | Rooms and memory | Stable | One session per conversation and, in the collaborator mode, one specialist per project room. A project store holds people, filed mail and a decision journal. Rules you state in chat are stored in your words and applied wherever they fit. |
 | Web chat | Stable | The bot's own chat, installed on your phone as an app, with notifications and a relay for off the tailnet. Runs alone or beside Slack. The chat that new features land in first. See [docs/webchat.md](docs/webchat.md). |
@@ -286,7 +287,17 @@ them. Expect rough edges in the install.
 Replies come within about a week ([SUPPORT.md](SUPPORT.md) has the
 order of priority). Pull requests with tests move faster than issues.
 
-The assistant inside Tacitus is the EA, and its name runs through the
+## The name
+
+*Tacitus* is Latin for silent. Cornelius Tacitus was the Roman historian
+who wrote down what the people in power did, and he opened his Annals
+with a promise to do it *sine ira et studio*, without anger or favour.
+The assistant takes both from him. It works quietly, mostly at night, and
+it keeps an exact record of what you owe to whom. It takes no side and no
+action of its own: a Roman letter was the secretary's work until its
+sender pressed a ring into the wax, and here your tap is that seal.
+
+In the code the assistant is the EA, and that name runs through the
 system: the `ea-bot` user, the `~/.ea` directory and the `ea` chat
 channels.
 
@@ -296,7 +307,7 @@ Tacitus is not an ordinary program. Running it, you give an assistant
 read access to your mailbox and calendars and let it draft mail in
 your voice, stage calendar events, fill polls, upload letters and
 publish sites as you. Every send and every event still waits for your
-click, and the EA cannot sign anything or move money, but it decides
+click, and the assistant cannot sign anything or move money, but it decides
 what to draft, what to file and what to leave alone, and language
 models make mistakes. What goes out under your name is yours: read
 what you approve, keep your own eyes on the ledger, and do not run it

@@ -64,12 +64,6 @@ def scheduling_channel_key() -> str:
     return chat_notify.scheduling_channel_key()
 
 
-def calendar_channel_key() -> str:
-    """Route calendar-protection warnings to the calendar target (the
-    scheduling channel) when configured, else scheduling, else main."""
-    return chat_notify.calendar_channel_key()
-
-
 def health_channel_key() -> str:
     """Route health and boundary checks to the health channel when it is
     configured, else fall back to the main EA channel."""

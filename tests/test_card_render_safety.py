@@ -7,8 +7,8 @@ sender can write. These tests check that such text cannot forge a field
 line, the card's rule or legend, a link whose text is not its target, or a
 mention; that invisible and reordering characters are shown; that the
 collapsed part of a body is only text that ends an earlier message; that
-the Send-all card names what it sends; that a cut value withholds the
-approval; and that the Schedule click takes the same claim as Send.
+a cut value withholds the approval; and that the Schedule click takes the
+same claim as Send.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 sys.path.insert(0, str(ROOT))
 
+import brand as _brand  # noqa: E402
 import card_text as CT  # noqa: E402
 import mail_links as ML  # noqa: E402
 from chat import slack_frontend as S  # noqa: E402
@@ -156,7 +157,7 @@ def test_verified_quote_start_needs_text_that_ends_an_earlier_message():
 def _cards_ns(fits=True):
     from preprocessor import chat as _chat
     import dataclasses
-    ns = {"json": json, "_chat": _chat, "dataclasses": dataclasses,
+    ns = {"json": json, "_chat": _chat, "dataclasses": dataclasses, "_brand": _brand,
           "FRONTEND": types.SimpleNamespace(card_fits=lambda card: fits)}
     exec(compile(_block("# ── Confirmation cards", "# ── End confirmation cards"),
                  "bot[cards]", "exec"), ns)
@@ -194,19 +195,6 @@ def test_a_field_the_card_cuts_withholds_send_and_schedule():
     assert ok.actions[0].id == "approve_send"
 
 
-def test_the_send_all_card_lists_each_drafts_recipients_and_subject():
-    ns = _cards_ns()
-    sums = [{"To": "pat@example.org", "Subject": "Re: budget"},
-            {"To": "lee@example.org", "CC": "kim@example.org", "Subject": "<!here> Notes"}]
-    card = ns["_bulk_card"]("b1", 2, sums)
-    assert len(card.lines) == 2
-    z = CT.strip_inert("\n".join(card.lines))
-    assert "pat@example.org" in z and "Re: budget" in z and "kim@example.org" in z
-    _t, blocks = S.render_card(card)
-    flat = json.dumps(blocks)
-    assert "&lt;!here&gt; Notes" in flat and "<!here>" not in flat
-
-
 def _registry_ns(td):
     try:
         import atomic_io as _atomic
@@ -214,48 +202,11 @@ def _registry_ns(td):
         from preprocessor import atomic_io as _atomic
     ns = {"json": json, "os": os, "time": time, "_atomic": _atomic, "threading": threading,
           "EA_DIR": Path(td), "MAX_CONFIRM_AGE_HOURS": 48, "log": QUIET,
-          "_private_state": lambda name: Path(td) / "state" / name,
-          "_queue_bulk_candidate": lambda *a, **k: None}
+          "_private_state": lambda name: Path(td) / "state" / name}
     (Path(td) / "state").mkdir(exist_ok=True)
     exec(compile(_block("# Draft-confirmation registry", "def _replace_buttons_with_status"),
                  "bot[registry]", "exec"), ns)
     return ns
-
-
-def test_the_send_all_card_binds_the_fingerprints_it_lists():
-    with tempfile.TemporaryDirectory() as td:
-        ns = _registry_ns(td)
-        ns.update(_cards_ns())
-        posted, batches = [], {}
-        ns.update({"_BULK_LOCK": threading.Lock(), "uuid": __import__("uuid"),
-                   "_BULK_PENDING": {"ids": ["d1", "d2"], "timer": None, "dm_channel": "DM"},
-                   "_load_bulk_batches": lambda: json.loads(json.dumps(batches)),
-                   "_save_bulk_batches": lambda d: (batches.clear(), batches.update(d)),
-                   "_post_card": lambda ch, card: (posted.append(card),
-                                                   types.SimpleNamespace(id="9.9"))[1]})
-        exec(compile(_fn_src("_post_bulk_card"), "bot[bulk]", "exec"), ns)
-        note = ns["_note_draft_confirmation"]
-        note("d1", "DM", "1.1", "C1", "", fingerprint="fp1",
-             summary={"To": "pat@example.org", "Subject": "A"})
-        note("d2", "DM", "1.2", "C1", "", fingerprint="fp2",
-             summary={"To": "lee@example.org", "Subject": "B"})
-        ns["_post_bulk_card"]()
-        assert len(posted) == 1 and len(posted[0].lines) == 2
-        batch = next(iter(batches.values()))
-        assert batch["fingerprints"] == {"d1": "fp1", "d2": "fp2"}
-        # a draft with no recorded summary (an older row) gets no Send-all card
-        posted.clear()
-        note("d2", "DM", "1.2", "C1", "", fingerprint="fp2")
-        ns["_BULK_PENDING"]["ids"] = ["d1", "d2"]
-        ns["_post_bulk_card"]()
-        assert posted == []
-    h = _fn_src("handle_approve_bulk_send")
-    assert 'listed.get(draft_id) != fingerprint' in h and "fingerprint=fingerprint" in h
-
-
-def test_a_schedule_card_is_not_offered_to_send_all():
-    src = _fn_src("_post_schedule_send_confirmation")
-    assert "sendable=False" in src
 
 
 def test_a_double_schedule_click_runs_once():
@@ -272,8 +223,7 @@ def test_a_double_schedule_click_runs_once():
                 Thread=lambda target, daemon: types.SimpleNamespace(start=target)),
         })
         exec(compile(_fn_src("handle_approve_schedule_send"), "bot[sched]", "exec"), ns)
-        ns["_note_draft_confirmation"]("AAMk=", "DM", "5.5", "C1", "T1", fingerprint="fp",
-                                       sendable=False)
+        ns["_note_draft_confirmation"]("AAMk=", "DM", "5.5", "C1", "T1", fingerprint="fp")
         ev = types.SimpleNamespace(
             user_id="U_OWNER", card=types.SimpleNamespace(channel="DM", id="5.5"),
             value={"thread_ts": "T1", "draft_id": "AAMk=", "send_after": "2026-10-20T09:00",
@@ -301,7 +251,7 @@ def test_a_plugin_card_with_a_cut_value_offers_no_approval():
     spec = norm["capabilities"]["cards"][0]
     LP = namedtuple("LP", ["name"])
     cards = []
-    ns = {"_chat": _chat, "log": QUIET,
+    ns = {"_chat": _chat, "_brand": _brand, "log": QUIET,
           "_plugin_card_entry": lambda action_type: (LP("example-notes"), spec),
           "FRONTEND": types.SimpleNamespace(post=lambda **k: None),
           "_deliver_confirmation": lambda ch, th, card, noun, kind: cards.append(card)}

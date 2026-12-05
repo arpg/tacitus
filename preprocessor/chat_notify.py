@@ -43,8 +43,9 @@ with no mark (an alert: a service down, a sign-in that broke, a boundary
 check that fails) goes out either way. On the web chat the health
 channel leaves the drawer while debug mode is off (botcore's
 WebFrontend.hidden_channels), so a health post that still goes out goes
-to the EA channel (_web_route). docs/webchat.md, Debug mode, lists each
-poster and its kind.
+to the EA channel (_web_route). A poster whose report is the only use of
+its work asks diagnostic_muted() first and builds nothing while debug
+mode is off. docs/webchat.md, Debug mode, lists each poster and its kind.
 
 The status light (preprocessor/status_light.py, docs/webchat.md, Status
 light) carries the alerts that tell of a state or that the owner must
@@ -167,6 +168,18 @@ def _withheld(channel_key: str, text: str) -> bool:
     which can carry mail. True, as a post that went out."""
     print(f"[debug mode off] diagnostic for '{channel_key}' not posted "
           f"({len(text)} characters); Settings > Debug mode posts these")
+    return True
+
+
+def diagnostic_muted(channel_key: str, what: str = "report") -> bool:
+    """True while a diagnostic for `channel_key` would not go out (debug
+    mode off). A poster asks before it builds the report and skips the
+    build, so no work goes into a post nobody reads; one line in its log
+    says so. A fault the owner must see goes to the status light instead
+    (scheduled_runs.py, a `light=` kind), never through this gate."""
+    if diagnostics_on():
+        return False
+    print(f"[debug mode off] {what} for '{channel_key}' not built; Settings > Debug mode posts these")
     return True
 
 
@@ -825,18 +838,6 @@ def scheduling_channel_key() -> str:
     if name == "web":
         on = _web_target("scheduling") or _ea_config().web_sched_on(_chat_cfg())
         return "scheduling" if on else "ea-assistant"
-    return "ea-assistant"
-
-
-def calendar_channel_key() -> str:
-    """The channel key for calendar-protection warnings: "calendar" when
-    that target is configured, else the scheduling key, which itself falls
-    back to the main EA channel."""
-    name = frontend_name()
-    if name == "slack":
-        return "calendar" if _load_webhooks().get("calendar") else scheduling_channel_key()
-    if name == "web":
-        return "calendar" if _web_target("calendar") else scheduling_channel_key()
     return "ea-assistant"
 
 
