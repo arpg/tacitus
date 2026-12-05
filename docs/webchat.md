@@ -2871,10 +2871,10 @@ Needs you card's channel and a new conversation's box ("Ask Tacitus" in
 the main channel, "Message <name>" elsewhere) use the same names. The
 drawer is "Menu" to a screen reader.
 
-A room in the drawer is a card outlined in its own color, with no fill,
-and the rooms come last, under a rule after the other places of More. The
-open room has a short bar in its color beside its card, and its name in
-the list's header sits in the same outline. Each room has a color (the
+A room in the drawer is a row like any place, with a square in its own
+color where a place has its mark, and the rooms come last, under "Rooms".
+The open room is filled as any open place is, and its name in the list's
+header carries the same square. Each room has a color (the
 channel row's `color`): a new room gets one of the first 24 of the grid
 (`web_frontend.ROOM_COLORS`) at random, and a room from a store before
 colors gets one when the bot starts.
@@ -3111,6 +3111,12 @@ The digest channel and Action requests show no New conversation and
 their threads no composer; a line stands in the composer's place (in
 Action requests: "Here you only tap buttons. To ask Tacitus something,
 use Ask Tacitus.", with a link).
+
+A phone's bar. Under the list pane, at phone width (599 px and less), a
+bar holds the places a thumb reaches: Home (with Home on), Needs you with
+its count (not with one list), Find (Find or ask) and New message. The
+open place is marked. The bar is not in a conversation, where the
+composer is; the menu button stays in the header for every other place.
 
 Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Find or
 ask from anywhere, the composer too; `/` outside a text field opens it

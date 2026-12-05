@@ -538,13 +538,14 @@ ROOM_LOOK = """(sel) => { const el = document.querySelector(sel), cs = getComput
 ROOM_LINK = '#channel-list .chan-row a.chan.room[href="#/r1"]'
 
 
-def test_a_room_is_a_card_in_its_color_and_its_menu_picks_another(app):
-    """Each room is a card outlined in its own color, with no fill, last in
-    the menu under a rule. The open room has a short bar in its color beside
-    the card, and its name in the list's header sits in the same outline. A
-    right-click on a room opens its menu, which offers the grid of colors
-    with the one in use pressed; a pick saves it and every outline follows.
-    A right-click on a place with no menu leaves the browser's own menu."""
+def test_a_room_is_a_row_with_a_square_in_its_color_and_its_menu_picks_another(app):
+    """Each room is a row like any place, with a square in its own color and
+    no outline, last in the menu under "Rooms". The open room is filled as
+    any open place is, and its name in the list's header carries the same
+    square. A right-click on a room opens its menu, which offers the grid
+    of colors with the one in use pressed; a pick saves it and every square
+    follows. A right-click on a place with no menu leaves the browser's own
+    menu."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app()
@@ -552,15 +553,16 @@ def test_a_room_is_a_card_in_its_color_and_its_menu_picks_another(app):
     blue, orange, clear = "rgb(0, 118, 186)", "rgb(242, 114, 0)", "rgba(0, 0, 0, 0)"
     room = page.locator(ROOM_LINK)
     expect(room).to_be_visible()
-    wait_for(lambda: page.evaluate(ROOM_LOOK, ROOM_LINK), equals={"border": blue, "width": "1px", "fill": clear, "bar": None})
+    wait_for(lambda: [page.evaluate(ROOM_LOOK, ROOM_LINK)[k] for k in ("width", "fill", "bar")], equals=["0px", clear, blue])
     wait_for(lambda: room.locator(".c-icon").count(), equals=0)
     wait_for(lambda: page.evaluate("$('channel-list').lastElementChild.matches('details')"))  # Archived, after the rooms
-    wait_for(lambda: page.evaluate(f"document.querySelector('{ROOM_LINK}').parentElement.previousElementSibling.matches('hr')"))
+    wait_for(lambda: page.evaluate(f"document.querySelector('{ROOM_LINK}').parentElement.previousElementSibling.textContent"),
+             equals="Rooms")
     room.click()
     expect(page.locator("#channel-name")).to_have_text("example-project")
     expect(page.locator("#channel-name")).to_have_class(re.compile(r"\broom-title\b"))
-    wait_for(lambda: [page.evaluate(ROOM_LOOK, ROOM_LINK)[k] for k in ("border", "fill", "bar")], equals=[blue, clear, blue])
-    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["border"], equals=blue)
+    wait_for(lambda: (g := page.evaluate(ROOM_LOOK, ROOM_LINK))["fill"] != clear and g["bar"] == blue)
+    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["bar"], equals=blue)
     # the right-click: the menu, its colors, a pick
     room.click(button="right")
     menu = page.locator("#room-menu")
@@ -572,12 +574,46 @@ def test_a_room_is_a_card_in_its_color_and_its_menu_picks_another(app):
     swatches.nth(21).click()  # #F27200
     wait_for(lambda: {"id": W.ROOM, "color": "#F27200"} in stub.room_changes)
     expect(menu).to_be_hidden()
-    wait_for(lambda: page.evaluate(ROOM_LOOK, ROOM_LINK)["border"] == orange)
-    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["border"], equals=orange)
+    wait_for(lambda: page.evaluate(ROOM_LOOK, ROOM_LINK)["bar"] == orange)
+    wait_for(lambda: page.evaluate(ROOM_LOOK, "#channel-name")["bar"], equals=orange)
     # no menu for Ask Tacitus: the browser keeps its own
     page.locator(f'#channel-list a.chan[href="#/{quote(W.MAIN, safe="")}"]').click(button="right")
     expect(menu).to_be_hidden()
-    # leaving the room for a fixed place drops the outline from the header
+    # leaving the room for a fixed place drops the square from the header
     page.locator(f'#channel-list a.chan[href="#/{quote(W.MAIN, safe="")}"]').click()
     expect(page.locator("#channel-name")).not_to_have_class(re.compile(r"\broom-title\b"))
+    assert not errors, errors
+
+
+def test_a_phone_has_a_bar_under_the_list_and_a_computer_has_none(app):
+    """At phone width a bar under the list holds Home, Needs you with its
+    count, Find and New message, each a full tap target; the open place is
+    marked; Find opens Find or ask and New message a new conversation with
+    the composer ready. A conversation shows no bar, and neither does a
+    wider window."""
+    from playwright.sync_api import expect
+    import home_fixtures as F
+    import webui_stub_server as W
+    page, stub, errors = app(home=F.payload("normal", dm=W.DM, main=W.MAIN), **PHONE)
+    page.wait_for_selector(".h-block")
+    bar = page.locator("#tabs")
+    expect(bar.locator("> :visible")).to_have_text([re.compile("^Home$"), re.compile("^Needs you"), "Find", "New message"])
+    expect(page.locator("#tab-home")).to_have_class(re.compile(r"\bactive\b"))
+    wait_for(lambda: page.evaluate("[...$('tabs').children].filter((el) => !el.hidden).map((el) => el.getBoundingClientRect().height >= 44)"),
+             equals=[True] * 4)
+    wait_for(lambda: page.evaluate("$('tabs').getBoundingClientRect().bottom"), equals=844)
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    page.click("#tab-needs")
+    expect(page.locator("#tab-needs")).to_have_class(re.compile(r"\bactive\b"))
+    expect(page.locator("#tab-home")).not_to_have_class(re.compile(r"\bactive\b"))
+    page.click("#tab-find")
+    expect(page.locator("dialog#find")).to_be_visible()
+    page.click("dialog#find >> text=Close")
+    page.click("#tab-new")
+    expect(page.locator("#text")).to_be_focused()
+    expect(bar).to_be_hidden()  # the composer's place
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.click("#home-link")
+    expect(page.locator(".h-block").first).to_be_visible()
+    expect(bar).to_be_hidden()
     assert not errors, errors

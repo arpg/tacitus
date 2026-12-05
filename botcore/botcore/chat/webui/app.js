@@ -948,8 +948,8 @@ function readSoon() {
 function renderChannels() {
   const box = $('channel-list');
   // Under Recent, Ask Tacitus and Action requests in that order; the other places under More, where a channel with
-  // unread messages rises to the top and the rest keep their kind order, then their names; the rooms come last, under a
-  // rule, each a card outlined in its own color (docs/webchat.md, Rooms). A muted one keeps its
+  // unread messages rises to the top and the rest keep their kind order, then their names; the rooms come last, under
+  // their own name, each a row with a square in its own color (docs/webchat.md, Rooms). A muted one keeps its
   // place, shows its count in grey and adds nothing to the menu's count or the title. A hidden one (the health
   // channel while debug mode is off) is left out, its count and its conversations in Recent too.
   const loud = (c) => (!c.muted && countFor(c) ? 1 : 0);
@@ -973,8 +973,8 @@ function renderChannels() {
   const more = open.filter((c) => !top(c) && c.kind !== 'room').map(item);
   const rooms = open.filter((c) => c.kind === 'room').map(item);
   box.replaceChildren(...recentPart(), ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
-    ...(more.length || rooms.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
-    ...(more.length && rooms.length ? [h('hr', { class: 'rooms-rule' })] : []), ...rooms);
+    ...(more.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
+    ...(rooms.length ? [h('h2', { class: 'nav-head' }, 'Rooms'), ...rooms] : []));
   const readAll = $('read-all');
   readAll.hidden = !S.channels.some((c) => unreadFor(c.id) > 0);
   if (readAll.hidden) readAll.disabled = false;
@@ -998,6 +998,14 @@ function renderChannels() {
   $('needs-count').hidden = !need;
   $('needs-count').textContent = String(need);
   $('needs-count').setAttribute('aria-label', `${need} ${need === 1 ? 'conversation needs' : 'conversations need'} you`);
+  // A phone's bar under the list: the same places a thumb away, and Find or ask.
+  $('tab-home').hidden = !homeOn();
+  $('tab-needs').hidden = oneList();
+  $('tab-new').hidden = !mainChannel();
+  $('tab-home').classList.toggle('active', S.homeView);
+  $('tab-needs').classList.toggle('active', S.needsView);
+  $('tab-count').hidden = !need;
+  $('tab-count').textContent = String(need);
   $('new-room').hidden = !mainChannel() || Boolean(S.me && S.me.rooms === false);
   $('new-message').hidden = !mainChannel();
   $('new-row').hidden = $('new-message').hidden && $('new-room').hidden;
@@ -2990,6 +2998,8 @@ function ownerActions() {
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
   $('read-all').addEventListener('click', markAllRead);
   $('search-open').addEventListener('click', openFind);
+  $('tab-find').addEventListener('click', openFind);
+  $('tab-new').addEventListener('click', () => newMessage());
   $('edit-cancel').addEventListener('click', () => { endEdit(); $('text').focus(); });
   // Leaving a conversation ends its edit and its mark.
   window.addEventListener('hashchange', () => {
