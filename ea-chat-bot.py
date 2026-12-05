@@ -1886,12 +1886,14 @@ def _read_file_safe(path) -> str:
         return f"(not found: {path})"
 
 
-def _detect_skill(msg: str, is_thread_reply: bool) -> str:
+def _detect_skill(msg: str, is_thread_reply: bool, named: list | None = None) -> str:
     """Load the right skill instructions based on message intent.
 
     Returns the skill file content prepended to the prompt, or empty string.
     Delegates to prompt_logic.detect_skills() for keyword matching (testable),
-    then reads the actual .md files from disk.
+    then reads the actual .md files from disk. `named`, a list, gets
+    ("skill:<name>", text) for each skill and ("user_rules", block) for the
+    rules block (the prompt's size record, prompt_size.py).
     """
     skill_names = _detect_skills_logic(msg, is_thread_reply)
     if not skill_names:
@@ -1915,6 +1917,8 @@ def _detect_skill(msg: str, is_thread_reply: bool) -> str:
         if text is not None:
             parts.append(f"Follow these skill instructions:\n\n{text}")
             loaded.append(sf)
+            if named is not None:
+                named.append((f"skill:{name}", text))
     # The user's own rules for the scopes these skills declare (their
     # <!-- scopes: ... --> headers; see preprocessor/preferences.py). Part
     # of the skill blob on purpose: the resident gates that blob per
@@ -1925,6 +1929,8 @@ def _detect_skill(msg: str, is_thread_reply: bool) -> str:
             rules_block = _preferences.render_for_skills(loaded)
             if rules_block:
                 parts.append(rules_block)
+                if named is not None:
+                    named.append(("user_rules", rules_block))
         except Exception as e:  # noqa: BLE001
             log.warning(f"preferences render failed: {e}")
     return "\n\n---\n\n".join(parts) + "\n" if parts else ""
@@ -2566,16 +2572,16 @@ def _lane_cwd(lane: str) -> "Path | None":
     return d
 
 
-def _build_claude_md(needed_modules: set[str], claude_args=(), cwd=None) -> str:
+def _build_claude_md(needed_modules: set[str], claude_args=(), cwd=None, named: list | None = None) -> str:
     """The operating instructions a fresh prompt embeds: the topic guides
     for the needed modules, and the CLAUDE.md core and the install overlay
     only where the run does not load them itself. A run with `claude_args`
     started in `cwd` (default: the deployed tree, where the chat lanes run)
     loads CLAUDE.md and CLAUDE.local.md from that directory unless it is
-    --bare (claude_cli.discovered_memory)."""
+    --bare (claude_cli.discovered_memory). `named` as in build_claude_md."""
     discovered = _claude_cli.discovered_memory(claude_args, cwd or EA_BOT_SCRIPT_DIR)
     full_text = "" if "CLAUDE.md" in discovered else _read_file_safe(SCRIPT_DIR / "CLAUDE.md")
-    return build_claude_md(needed_modules, full_text, discovered=discovered)
+    return build_claude_md(needed_modules, full_text, discovered=discovered, named=named)
 
 
 def _instructions_block(claude_md: str) -> str:
@@ -2584,6 +2590,31 @@ def _instructions_block(claude_md: str) -> str:
     if not claude_md.strip():
         return ""
     return f"=== OPERATING INSTRUCTIONS ===\n{claude_md.strip()}\n=== END OPERATING INSTRUCTIONS ==="
+
+
+def _prompt_size_record(prompt: str, parts, *, kind: str, fresh: bool, run_dir=None, arm: str = "",
+                        room: str = "", thread: bool = False) -> "dict | None":
+    """The size record of the prompt a turn sends (prompt_size.measure),
+    logged in one line. On a fresh run it adds the memory files the harness
+    loads from the run's directory (`run_dir`, default the deployed tree)
+    by itself (Claude Code; Codex gets the
+    same through codex_turn.context_block); a resume adds none, since the
+    session holds them. None when the record cannot be made: the turn goes
+    on without it."""
+    try:
+        from preprocessor import prompt_size as _ps
+        loaded = {}
+        if fresh:
+            base = run_dir or EA_BOT_SCRIPT_DIR
+            args = list(REMOTE_ARM_ARGS) if arm == "remote" else []
+            loaded = _ps.loaded_sizes(_claude_cli.discovered_memory(args, base), base)
+        rec = _ps.measure(prompt, parts, loaded=loaded, lane=kind, fresh=bool(fresh),
+                          room=room, thread=bool(thread), arm=arm or "claude")
+        log.info("prompt size: " + _ps.summary(rec))
+        return rec
+    except Exception as e:
+        log.warning(f"prompt size record skipped: {e}")
+        return None
 
 
 def _mail_view(verb: str, data, msg_id: str = ""):
@@ -3058,17 +3089,58 @@ def _project_pack_for(msg: str, msg_id: str = "") -> str:
         return ""
 
 
-def _build_scheduling_context(needed_modules: set[str]) -> str:
-    """Return scheduling rules + preferences if the scheduling module is needed."""
+# The reasons a hosted turn did not take the scheduling digest, each logged
+# once per process.
+_DIGEST_REFUSED: set = set()
+
+
+def _scheduling_digest_on() -> bool:
+    """ea-config.json `scheduling_digest`; off when it cannot be read."""
+    try:
+        from preprocessor import ea_config as _ea_config
+        return _ea_config.scheduling_digest_enabled()
+    except Exception:
+        return False
+
+
+def _build_scheduling_context(needed_modules: set[str], named: list | None = None,
+                              hosted: bool = True) -> str:
+    """Return scheduling rules + preferences if the scheduling module is
+    needed. With the digest setting on, a hosted turn's rules are the
+    digest and a line naming the full file (remote_sched_prompt.hosted_rules),
+    while the digest's stamp matches the rules file; the full file
+    otherwise. `named`, a list, gets ("skill:scheduling-rules.md", text) or
+    ("scheduling_digest", text), and ("scheduling_preferences", text) (the
+    prompt's size record)."""
     if "scheduling" not in needed_modules:
         return ""
     sched_rules = _read_file_safe(SCRIPT_DIR / "skills" / "scheduling-rules.md")
     sched_prefs = _resident_text(EA_DIR / "config" / "scheduling-preferences.json") or ""
     parts = []
-    if sched_rules:
+    pick = {"mode": "full"}
+    if sched_rules and hosted and _scheduling_digest_on():
+        try:
+            from preprocessor import remote_sched_prompt as _rsp
+            pick = _rsp.hosted_rules(
+                sched_rules, _read_file_safe(SCRIPT_DIR / "prompts" / "CLAUDE-scheduling-remote.md"),
+                model_path=str(EA_BOT_SCRIPT_DIR / "skills" / "scheduling-rules.md"))
+        except Exception as e:
+            pick = {"mode": "full", "why": f"the digest could not be read ({e})"}
+        if pick["mode"] != "digest" and pick.get("why") not in _DIGEST_REFUSED:
+            _DIGEST_REFUSED.add(pick.get("why"))
+            log.warning(f"scheduling digest not used, the turn carries the full rules: {pick.get('why')}")
+    if pick["mode"] == "digest":
+        parts.append(pick["text"])
+        if named is not None:
+            named.append(("scheduling_digest", pick["digest"]))
+    elif sched_rules:
         parts.append(f"SCHEDULING RULES (authoritative source):\n{sched_rules}")
+        if named is not None:
+            named.append(("skill:scheduling-rules.md", sched_rules))
     if sched_prefs:
         parts.append(f"Scheduling preferences (JSON):\n{sched_prefs}")
+        if named is not None:
+            named.append(("scheduling_preferences", sched_prefs))
     return "\n\n".join(parts)
 
 
@@ -16348,9 +16420,14 @@ actually want.
             task_block = f"""The user posted this NEW message in {EA_CHANNEL_LABEL}:
 
 > {user_msg}"""
+        # The prompt's named parts, in the order it carries them, for its
+        # size record (prompt_size.measure; names and bytes only). Text no
+        # part claims is the wrapper.
+        task_named = ([("thread_history", history)] if thread_context else []) + [("message", user_msg)]
 
         # Load relevant skill instructions based on message content
-        skill_instructions = _detect_skill(user_msg, is_thread_reply)
+        skill_named: list = []
+        skill_instructions = _detect_skill(user_msg, is_thread_reply, named=skill_named)
 
         # Context export: special three-phase flow (only in threads)
         # Top-level topic dumps fall through to normal Claude path with
@@ -16601,14 +16678,17 @@ actually want.
         if scheduling_only:
             log.info("Using the scheduling prompt (prompts/CLAUDE-scheduling.md)")
             briefing_ids = []
-            scheduling_context = _build_scheduling_context(needed_modules)
+            sched_named: list = []
+            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
+                                                           hosted=arm != "remote")
             staged_guide = _read_file_safe(SCRIPT_DIR / "docs" / "ea" / "scheduling.md")
             try:
                 from preprocessor import preferences as _prefs
                 user_rules = _prefs.render(["scheduling"])
             except Exception:
                 user_rules = ""
-            prompt = f"""{_read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")}
+            sched_core = _read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")
+            prompt = f"""{sched_core}
 
 === USER PROFILE ===
 {user_profile}
@@ -16624,6 +16704,10 @@ STAGED EVENTS (JSON shapes and workflows):
 {tools_block}
 
 {task_block}"""
+            prompt_kind = "scheduling"
+            size_parts = [("operating_file", sched_core), ("profile", user_profile), *sched_named,
+                          ("guide:scheduling.md", staged_guide), ("user_rules", user_rules),
+                          ("tools", tools_block), *task_named]
         elif reply_only:
             log.info("Using SLIM reply prompt (skipping full CLAUDE.md)")
             briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
@@ -16705,19 +16789,30 @@ To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/prepro
 
 The user's message:
 > {user_msg}"""
+            prompt_kind = "reply"
+            size_parts = [("profile", user_profile), ("writing_style", writing_style_block),
+                          ("briefing", briefing_extract), ("skill:reply.md", reply_skill),
+                          ("tools", tools_block), ("style_rules", _STYLE_RULES), ("message", user_msg)]
         else:
             # The run in the deployed tree loads CLAUDE.md and
             # CLAUDE.local.md itself, so this prompt carries the topic
             # guides only; a --bare remote-arm run discovers nothing and
             # gets the core and the overlay here. The Claude redo of a
             # remote turn runs without --bare and gets the short block.
+            md_named: list = []
             instructions = _instructions_block(_build_claude_md(
-                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else []))
+                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], named=md_named))
             if arm == "remote":
                 redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))
-            scheduling_context = _build_scheduling_context(needed_modules)
+            sched_named = []
+            scheduling_context = _build_scheduling_context(needed_modules, named=sched_named,
+                                                           hosted=arm != "remote")
             briefing_extract, briefing_ids = _load_briefing_extract(user_msg, msg_ts)
 
+            # This prompt always runs with CLAUDE.md (loaded from the tree,
+            # embedded above for a --bare run, or in Codex's context block),
+            # so it does not restate CLAUDE.md's rules on revising a draft
+            # (rule 5a) or closing a ledger row (rules 7 and 8).
             prompt = f"""You are the EA agent responding to a real-time {_PS['platform']} message.
 
 {_PS['format_rule_main']}
@@ -16765,12 +16860,6 @@ questions yourself.
 
 {scheduling_context}
 
-Draft tracking: when you call create-reply or create-draft, the response
-includes the draft message ID. Keep it for THIS turn and revise with
-update-draft; create-reply also de-duplicates server side, so a second
-call on the same conversation reuses the draft it already made.
-NEVER call create-reply twice for the same email — revise the draft you have.
-
 EFFICIENCY RULE — TURN BUDGET:
 You have a STRICT budget of 8 tool-call turns for simple tasks (reschedule,
 single draft, single reply, status check).
@@ -16811,10 +16900,11 @@ did not give one, ask.
 {_PS['history_note']}
 Just write the response text directly. Never mention sandboxes, tool restrictions, or
 blocked tools in your output — the user does not need to know.
-{_PS['format_rule_closing']}
-Use ledger.py for all obligation tracking (add/update/close/list/search).
-To close a ledger item the user said is done: python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py close --id <item_id> --note "reason" --user-said "<their words>". When it only looks done, ledger.py propose --id <item_id> --why "<evidence>" (the user confirms on the card; CLAUDE.md rule 8)
-This auto-archives the email from the inbox. One command does everything."""
+{_PS['format_rule_closing']}"""
+            prompt_kind = "main"
+            size_parts = [*md_named, ("profile", user_profile), ("briefing", briefing_extract),
+                          ("style_rules", _STYLE_RULES), *skill_named, *task_named,
+                          ("tools", tools_block), *sched_named]
 
         # The fully-assembled prompt above is the FRESH-session prompt.
         # For a resumed session, swap in a slim continuation: the session
@@ -16829,6 +16919,7 @@ This auto-archives the email from the inbox. One command does everything."""
         conv_block = "" if sched_lane else _conversation_index_for(user_msg, session_id, is_new=not resuming)
         if conv_block:
             prompt = prompt + "\n\n" + conv_block
+            size_parts.append(("indexes", conv_block))
         # Side sessions post in this thread too (slack_sessions.side_key),
         # and this conversation did not make their drafts: their ids, so a
         # change the owner asks for here revises the right one.
@@ -16836,13 +16927,16 @@ This auto-archives the email from the inbox. One command does everything."""
                        if not session_key and _sessions.sides(thread_ts) else "")
         if side_drafts:
             prompt = prompt + "\n\n" + side_drafts
+            size_parts.append(("side_drafts", side_drafts))
         if stage_tok:
             prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
         if not resuming and session_meta.get("rotated_from"):
             prompt = prompt + "\n\n" + ROOM_ROTATION_NOTE
         if scan_block:
             prompt = prompt + "\n\n" + scan_block
+            size_parts.append(("reply_scan", scan_block))
         full_prompt = prompt
+        fresh_parts, fresh_kind = list(size_parts), prompt_kind
         # The scheduling prompt and the slim reply prompt carry all their
         # instructions, so they run outside the deployed tree, where Claude
         # Code adds no CLAUDE.md or CLAUDE.local.md (slack_sessions.LANES).
@@ -16867,6 +16961,8 @@ This auto-archives the email from the inbox. One command does everything."""
             from preprocessor import remote_sched_prompt as _rsp
             prompt = _rsp.compose(user_profile, user_rules, task_block,
                                   today=datetime.now().astimezone().strftime("%A, %B %d, %Y"))
+            prompt_kind = "scheduling-compact"
+            size_parts = [("operating_file", _rsp.instructions_text()), *task_named]
         if resuming:
             continuation_skills = (
                 f"\nSkill instructions relevant to this message:\n"
@@ -16886,19 +16982,31 @@ Reminders:
 - Do NOT call send-draft. {_PS['confirm_sentence']} For calendar changes, write the pending-event JSON files — the bot posts the :lock: buttons automatically. Include "thread_ts": "{thread_ts}" in them so the pointer and the result land in this thread.
 - To send a draft at a future time, write {EA_DIR}/state/pending-schedule-send.json with "draft_id", "send_after" (ISO), "description" and "thread_ts": "{thread_ts}". The bot posts a :lock: Schedule button. Do NOT call schedule-send yourself.
 - Fresh data beats memory: if calendar/inbox state may have changed since earlier in this conversation, re-check with tools."""
+            size_parts = [("message", user_msg), *skill_named]
             # Side sessions post in this thread too, and this conversation
             # has not seen their turns: a question one of them asked is
             # what the owner may be answering here.
             if history and not session_key and _sessions.sides(thread_ts):
                 prompt = prompt + "\n\n" + SIDE_HISTORY_NOTE + history
+                size_parts.append(("thread_history", history))
             if side_drafts:
                 prompt = prompt + "\n\n" + side_drafts
+                size_parts.append(("side_drafts", side_drafts))
             if stage_tok:
                 prompt = prompt + "\n\n" + STAGE_TOKEN_NOTE.format(token=stage_tok)
             if conv_block:
                 prompt = prompt + "\n\n" + conv_block
+                size_parts.append(("indexes", conv_block))
             if scan_block:
                 prompt = prompt + "\n\n" + scan_block
+                size_parts.append(("reply_scan", scan_block))
+        # The size of what this turn sends, by part (prompt_size.py): the
+        # prompt, and on a fresh run the memory files the harness loads
+        # from the run's directory (none under --bare or in a lane
+        # directory). Names and bytes only; a failure costs the record.
+        prompt_rec = _prompt_size_record(prompt, size_parts, kind=prompt_kind, fresh=not resuming,
+                                         run_dir=prompt_cwd, arm=arm, room=_turn_lane(channel, user_id),
+                                         thread=is_thread_reply)
 
         # Draft-events journal: snapshot the offset so we can read exactly
         # the mutations this run performs (replaces stdout regex scanning).
@@ -17047,7 +17155,7 @@ Reminders:
         # What the work record keeps of the turn beside its stream (a
         # Replies row's or a Home note's item comes from item_work.about).
         turn_record = {"lane": "chat", "room": _turn_lane(channel, user_id), "side": bool(session_key),
-                       "channel": channel, "thread": thread_ts}
+                       "channel": channel, "thread": thread_ts, "prompt_size": prompt_rec}
         turn_record.update(_TURN_ITEMS.pop(str(msg_ts), None) or {})   # a hand-off's, a desk ask's items
         run_kw = {"extra_env": arm_env, "record": turn_record,
                   "result_chars": BACKSTOP_RESULT_CHARS if arm == "remote" else 300}
@@ -17082,6 +17190,9 @@ Reminders:
                 _sessions.invalidate(skey)
                 session_id, resuming, session_meta = _sessions.lookup(skey)
                 prompt = full_prompt
+                prompt_rec = _prompt_size_record(prompt, fresh_parts, kind=fresh_kind, fresh=True,
+                                                 run_dir=prompt_cwd, arm=arm, room=_turn_lane(channel, user_id),
+                                                 thread=is_thread_reply)
                 cr = _run_claude_streaming(
                     _claude_args_for(prompt, ["--session-id", session_id]),
                     timeout=run_timeout, label="mono", run_id=run_id, **run_kw,
@@ -17364,6 +17475,10 @@ Reminders:
                 produced_ledger_op=bool(
                     re.search(r"ledger\.py\s+(?:add|update|close)", " ".join(t[2] for t in cr.tool_calls if len(t) > 2))
                 ),
+                # The harness that answered: the local model's own prompt
+                # is not this one, so its turns report apart.
+                prompt_size=(dict(prompt_rec, harness=_routing.harness_of(tier_name) or "local")
+                             if prompt_rec else None),
             )
         except Exception as e:
             log.debug(f"Dispatch log (claude) failed: {e}")

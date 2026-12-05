@@ -1209,8 +1209,8 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The arm's --bare run discovers no CLAUDE.md, so its main prompt
     # embeds the core; the Claude redo runs in the tree without --bare and
     # takes the copy that leaves the core to auto-discovery.
-    assert ('_build_claude_md(\n                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else []))'
-            in body)
+    assert ('_build_claude_md(\n                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], '
+            'named=md_named))' in body)
     assert "redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))" in body
     assert "claude_prompt = full_prompt.replace(redo_instructions[0], redo_instructions[1], 1)" in body
     assert "_claude_args_for(claude_prompt, [\"--session-id\", session_id])" in _fn_body("handle_message_async")
