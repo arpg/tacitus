@@ -64,7 +64,7 @@ def test_recent_heads_the_drawer_and_opens_a_conversation_in_place(app, size):
     page.reload()
     page.wait_for_selector(RECENT, state="attached")  # in the drawer, shut on a phone
     wait_for(lambda: page.evaluate(PARTS), equals=["Recent", "Ask Tacitus", "Action requests", "More", "Scheduling",
-                                    "Mail digests", "---", "example-project", "Archived"])
+                                    "Mail digests", "Rooms", "example-project", "Archived"])
     rows = page.locator(RECENT)
     expect(rows).to_have_count(5)
     expect(rows.first.locator(".r-title")).to_have_text("A quick ask from before.")
