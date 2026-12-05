@@ -120,3 +120,25 @@ def test_a_token_allows_the_address_and_clears_the_fallback_file():
     assert "http://0.0.0.0:" in out, (out, err)
     assert "WARNING" not in err
     assert not marker.exists(), "a start on the asked address clears the fallback file"
+
+
+def test_with_no_address_asked_and_no_token_this_machine_only_is_the_quiet_default(monkeypatch):
+    """The Tailscale address is what the board picks by itself, not a
+    request: with no token it serves this machine and leaves no fallback
+    file, so the doctor has nothing to warn about. A file from an earlier
+    start is cleared."""
+    priv = _private()
+    marker = priv / pd.FALLBACK_FILE
+    pd.record_fallback("100.101.102.103", "needs a token", marker)
+    shim = Path(tempfile.mkdtemp(prefix="ea-test-dash-bin-"))
+    (shim / "tailscale").write_text("#!/bin/sh\necho 100.101.102.103\n")
+    (shim / "tailscale").chmod(0o755)
+    proc = _start({"PATH": f"{shim}{os.pathsep}{os.environ.get('PATH', '')}"}, priv)
+    out, err = _first_lines(proc)
+    assert "http://127.0.0.1:" in out, (out, err)
+    assert "WARNING" not in err and "this machine only" in err and "100.101.102.103" in err
+    assert not marker.exists()
+    monkeypatch.setenv("EA_DASH_BIND", " 0.0.0.0 ")
+    assert pd.asked_bind() == "0.0.0.0"
+    monkeypatch.delenv("EA_DASH_BIND")
+    assert pd.asked_bind() == ""

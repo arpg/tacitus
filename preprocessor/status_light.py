@@ -449,6 +449,9 @@ NOTICE_WORDS = {
     "outbound": ("problem", "A web safety check failed",
                  f"A check on how {_brand.product()} uses the web found a protection that did not hold.",
                  f"If someone set {_brand.product()} up for you, show them this. Tap Got it once you have.", True),
+    "outbound-check": ("warn", "Web requests to check",
+                       f"The daily check of what {_brand.product()} fetched from the web found requests to look at.",
+                       "Most are harmless: a new site, a long address. Read the list. Tap Got it once you have.", False),
 }
 GENERIC_NOTICE = ("warn", "A report to read", f"{_brand.product()} has a report for you to read.",
                   "Tap Got it once you have read it.", False)

@@ -13,10 +13,12 @@ ea-bot log was tampered with (see outbound_review). Posts when a check
 tripped; a clear day posts its short all-clear on Mondays only
 (HEARTBEAT_WEEKDAY), so the review is visibly running and a quiet day adds
 nothing to the health channel. A clear day not posted still advances the
-cursors: its window was read. The review is a diagnostic, posted only in
-debug mode, unless a protection did not hold (protection_failed): that is
-an alert, posted in any mode (chat_notify, Debug mode). The text goes to
-the cron log either way.
+cursors: its window was read. A flagged review is an alert, posted in any
+mode and kept by the web chat's status light until the owner marks it read
+(chat_notify, Debug mode): "outbound" when a protection did not hold
+(protection_failed), "outbound-check" for requests to look at. The
+all-clear, and a first run's missing cursor alone, are diagnostics, posted
+only in debug mode. The text goes to the cron log either way.
 
 With no cursor (a first run, or the file was removed) or a cursor that is
 refused or is not JSON, each log is read from its start (bounded by size)
@@ -68,9 +70,13 @@ def main() -> int:
     # A protection that did not hold is an alert, which the web chat's status
     # light keeps until the owner marks it read (chat_notify, `light`).
     failed = protection_failed(report, R.NO_CURSOR)
+    # Requests to look at are an alert too, in milder words: a flag that
+    # posts only in debug mode is a flag the owner never sees.
+    check = not failed and R.owner_flags(report)
     if (flagged or _today().weekday() == HEARTBEAT_WEEKDAY) and not chat_notify.post(
             chat_notify.health_channel_key(), text,
-            diagnostic=not failed, light="outbound" if failed else ""):
+            diagnostic=not (failed or check),
+            light="outbound" if failed else "outbound-check" if check else ""):
         print("outbound-review: post failed; cursors not advanced", file=sys.stderr)
         return 1
     if state is not None and state.get("cursor_problem"):
