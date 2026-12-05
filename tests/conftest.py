@@ -25,6 +25,13 @@ tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 for _name in [n for n in os.environ if n.startswith("GIT_")]:
     del os.environ[_name]
 
+# A machine with the Graph gate installed (docs/SECURITY.md, The Graph gate)
+# sends graph_client's requests to the gate, which holds the real sign-in.
+# A test's stub of `requests` is never reached there, so a test would ask
+# the live gate. No test sees the machine's gate: the marker it reads is a
+# path that does not exist. A test of the gate itself names its own.
+os.environ["EA_GRAPH_GATE_MARKER"] = os.path.join(tempfile.tempdir, "ea-test-no-graph-gate")
+
 # On macOS the temp dir is /var/folders/..., and /var is a symlink to
 # /private/var. Code that resolves paths (or refuses a path with a link in
 # it) then disagrees with a test holding the unresolved name. Every test,

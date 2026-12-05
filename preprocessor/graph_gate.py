@@ -323,6 +323,25 @@ def _file_log(path: str) -> Callable[[dict], None]:
     return write
 
 
+def _discard(sock, limit: int = 1 << 20) -> None:
+    """Read and drop one message of at most `limit` bytes, with a short
+    wait; a longer one, or none, is left where it is."""
+    try:
+        sock.settimeout(2)
+        head = _read_exact(sock, 4)
+        if head is None:
+            return
+        (size,) = struct.unpack(">I", head)
+        left = min(size, limit)
+        while left > 0:
+            chunk = sock.recv(min(65536, left))
+            if not chunk:
+                return
+            left -= len(chunk)
+    except OSError:
+        pass
+
+
 def _peer(sock) -> tuple:
     """(uid, pid) of the process on the other end (SO_PEERCRED)."""
     raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
@@ -339,6 +358,11 @@ def serve(gate: Gate, path: str, allowed_uids: set, *, ready: Optional[threading
             try:
                 peer = _peer(self.request)
                 if peer[0] not in allowed_uids:
+                    # The caller's request is taken off the socket first: an
+                    # answer to a socket that still holds unread bytes can
+                    # reach the caller as a reset connection, not as the
+                    # refusal.
+                    _discard(self.request)
                     write_message(self.request, {"ok": False, "refused": True, "status": 403,
                                                  "why": "the Graph gate serves the owner's processes only"})
                     return
