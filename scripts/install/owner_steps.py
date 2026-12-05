@@ -109,8 +109,8 @@ STEPS: list[dict] = [
           "The EA signs in to Google through an app of your own, so no one else holds "
           "the access.",
           "A project, the Calendar API, the consent screen published, and a Desktop client "
-          "whose JSON you save as ~/.ea/auth/google_client_secret.json (docs/SETUP.md "
-          "'Google OAuth app').",
+          "whose JSON you save as ~/.ea/auth/google_client_secret.json "
+          "(docs/SETUP.md 'Google OAuth app').",
           owner=True, page=False, where="the Google Cloud console, in a browser",
           when={"google": True}, browser=True),
     _step("google-signin", "Sign in to Google",
