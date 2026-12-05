@@ -174,10 +174,11 @@ def _cards_ns():
     and a frontend that takes any card."""
     import dataclasses
 
+    import brand
     import chat
     src = (ROOT / "ea-chat-bot.py").read_text()
     start = src.index("# ── Confirmation cards")
-    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses,
+    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "_brand": brand,
           "FRONTEND": types.SimpleNamespace()}
     exec(src[start:src.index("# ── End confirmation cards", start)], ns)
     return ns

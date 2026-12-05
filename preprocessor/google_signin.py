@@ -37,10 +37,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 try:
+    import brand as _brand
     import drive_client as _drive
     import owner_trust as _owner_trust
     import published_apps as _published
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
+    from preprocessor import brand as _brand
     from preprocessor import drive_client as _drive
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
@@ -82,9 +84,9 @@ SERVICES = {
         "scopes": _drive.SCOPES,
         "save": _drive._save_token,
         "check": _drive_check,
-        "why": ("the EA can then open the Google Docs your mail links to. The access is "
+        "why": (f"{_brand.assistant()} can then open the Google Docs your mail links to. The access is "
                 "read only: it cannot change, share or delete a file."),
-        "done": "The EA can now open the Google Docs your mail links to.",
+        "done": f"{_brand.assistant()} can now open the Google Docs your mail links to.",
     },
 }
 
@@ -284,7 +286,7 @@ def finish(text: str) -> dict:
         pass
     spec["save"](account, creds)
     out = {"account": account, "requested": requested, "service": service}
-    other = (f" You signed in as {account}, not {requested}; the EA uses {account}."
+    other = (f" You signed in as {account}, not {requested}; {_brand.assistant()} uses {account}."
              if account != requested else "")
     if activation:
         return {**out, "status": "api_off", "activation_url": activation,

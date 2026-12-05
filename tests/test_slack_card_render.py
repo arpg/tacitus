@@ -95,11 +95,12 @@ def card_ns() -> dict:
     card kind, the builder's computed inputs in, a ConfirmationCard out."""
     import dataclasses
 
+    import brand
     import chat
     from chat.slack_frontend import draft_card_fits
     # A Send or Schedule card asks the frontend whether the whole draft fits
     # in one card; here that is the Slack rule.
-    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses,
+    ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "_brand": brand,
           "FRONTEND": types.SimpleNamespace(card_fits=draft_card_fits)}
     exec(compile(_block_src("# \u2500\u2500 Confirmation cards",
                             "# \u2500\u2500 End confirmation cards"), "bot[cards]", "exec"), ns)

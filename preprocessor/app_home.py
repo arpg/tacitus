@@ -17,7 +17,14 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+try:
+    import brand as _brand
+except ModuleNotFoundError:  # imported as preprocessor.app_home
+    from preprocessor import brand as _brand
+
 MAX_DESK = 6
+# Slack's limit on a modal's title.
+MODAL_TITLE_MAX = 24
 MAX_UNFILED = 8
 MAX_LINKS = 3
 LOOSE_OPTION = "__loose__"
@@ -208,7 +215,7 @@ def build_home_view(desk: list, unfiled: list, projects: list,
                "text": f"🪁 {loose_count} loose"}] if loose_count else []
     blocks.append({"type": "actions", "elements": [
         {"type": "button", "action_id": "home_ask_custom",
-         "text": {"type": "plain_text", "text": "✍️ Ask the EA",
+         "text": {"type": "plain_text", "text": f"✍️ Ask {_brand.assistant()}",
                   "emoji": True},
          "value": "__general__"},
         {"type": "button", "action_id": "home_refresh",
@@ -247,7 +254,7 @@ def ask_modal(project: str | None = None, item: str | None = None,
         "type": "modal",
         "callback_id": "home_ask_modal",
         "private_metadata": meta,
-        "title": {"type": "plain_text", "text": "Ask the EA"},
+        "title": {"type": "plain_text", "text": f"Ask {_brand.assistant()}"[:MODAL_TITLE_MAX]},
         "submit": {"type": "plain_text", "text": "Send"},
         "close": {"type": "plain_text", "text": "Cancel"},
         "blocks": [

@@ -121,7 +121,7 @@ def test_the_phases_json_is_the_definitions(start):
         assert [q["key"] for q in ph["questions"]] == [q["key"] for q in want], ph["id"]
         for got, q in zip(ph["questions"], want):
             assert got["kind"] == q["kind"]
-            assert got["label"] == (q.get("web_label") or q["label"]).strip()
+            assert got["label"] == Q.named(q.get("web_label") or q["label"]).strip()
             assert got["required"] == bool(q.get("required"))
     keys = {q["key"] for ph in doc["phases"] for q in ph["questions"]}
     for terminal_only in ("graph-sign-in-now", "google-calendar-now", "style-analysis-now",

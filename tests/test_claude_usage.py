@@ -307,7 +307,7 @@ def test_the_report_order_is_reading_then_refresh_then_endpoint():
     assert "*Account:* kit.lowell@example.com (max)" in report
     assert "*Session (5h rolling):* 12% used" in report and "*Weekly (7d rolling):* 37% used" in report
     assert "*Weekly, Opus models:*" not in report
-    assert report.endswith("_From the EA's last Claude run, 12m ago_")
+    assert report.endswith("_From Tacitus's last Claude run, 12m ago_")
 
     # 2. A stale reading: the refresh run saves a new one, and no API call.
     path = _snapshot_file(Path(tempfile.mkdtemp()), age_s=3 * 3600)
@@ -321,9 +321,9 @@ def test_the_report_order_is_reading_then_refresh_then_endpoint():
     u = cu.report_usage(refresh=refresh, fetch=_no_call, account_lookup=lambda: {}, path=path, memo=memo)
     assert runs == [1] and u["age_s"] < 60 and u["session_percent_used"] == 12.0
     report = cu.format_usage_report(u)
-    assert "*Account:* the Claude login the EA runs on" in report
+    assert "*Account:* the Claude login Tacitus runs on" in report
     assert "*Weekly, Opus models:* 5% used" in report
-    assert report.endswith("_From the EA's last Claude run, just now_")
+    assert report.endswith("_From Tacitus's last Claude run, just now_")
 
     # 3. The refresh saves nothing: the endpoint. A second ask in the gap
     #    starts no second run.
@@ -341,7 +341,7 @@ def test_the_report_order_is_reading_then_refresh_then_endpoint():
     u = cu.report_usage(refresh=lambda: None, fetch=lambda: {"error": "403 scope"},
                         account_lookup=lambda: {}, path=path, memo={})
     assert u["session_percent_used"] == 12.0
-    assert cu.format_usage_report(u).endswith("_From the EA's last Claude run, 3h ago_")
+    assert cu.format_usage_report(u).endswith("_From Tacitus's last Claude run, 3h ago_")
 
     # 5. Nothing at all: one plain error.
     u = cu.report_usage(refresh=None, fetch=lambda: {"error": "403 scope"},

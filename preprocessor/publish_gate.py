@@ -50,10 +50,12 @@ import urllib.request
 from pathlib import Path
 
 try:
+    import brand as _brand
     import card_text as _ct
     import owner_trust as _owner_trust
     import plugin_cards as _pcards
 except ModuleNotFoundError:  # imported as preprocessor.publish_gate
+    from preprocessor import brand as _brand
     from preprocessor import card_text as _ct
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import plugin_cards as _pcards
@@ -411,7 +413,7 @@ def _reach_line(facts: dict) -> str:
                 else "public") + " (your sites.json)"
     else:
         site = ("marked private" if facts.get("private") else "marked public") + \
-               " in github.json, which the EA can edit"
+               f" in github.json, which {_brand.assistant()} can edit"
     return f"Reach: {where}. The site is {site}."
 
 
@@ -467,7 +469,7 @@ def render(req: dict, pv: dict, scan: dict, facts: dict | None = None) -> dict:
         title = f":lock: *Publish to {inert(facts.get('title') or req['name'], 120)}*"
         first = f"Site: {inert(where, 200)}, repository {inert(facts['repo'], 120)}"
         if facts.get("source") != "owner":
-            first += " (title and address from github.json, which the EA can edit)"
+            first += f" (title and address from github.json, which {_brand.assistant()} can edit)"
         extra.append(_reach_line(facts))
         extra += [f":warning: {inert(w, 300)}." for w in facts.get("warnings") or []]
         approve, word, noun = ":rocket: Publish", "publish", "The Publish button for this change"

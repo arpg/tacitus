@@ -295,7 +295,7 @@ Tacitus is not an ordinary program. Running it, you give an assistant
 read access to your mailbox and calendars and let it draft mail in
 your voice, stage calendar events, fill polls, upload letters and
 publish sites as you. Every send and every event still waits for your
-click, and the EA cannot sign anything or move money, but it decides
+click, and the assistant cannot sign anything or move money, but it decides
 what to draft, what to file and what to leave alone, and language
 models make mistakes. What goes out under your name is yours: read
 what you approve, keep your own eyes on the ledger, and do not run it

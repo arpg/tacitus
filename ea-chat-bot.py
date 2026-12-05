@@ -447,7 +447,7 @@ def _login_lost_message() -> str:
     """What a turn posts in place of the CLI's 'Not logged in' line: the
     one command that restores ea-bot's login (docs/SETUP.md 'Common
     failures')."""
-    return ("The EA is offline: ea-bot's Claude login has lapsed or its stored token is "
+    return (f"{_brand.assistant()} is offline: ea-bot's Claude login has lapsed or its stored token is "
             "refused, so no turn can run. Restore the login in a terminal on the host: "
             f"`cd / && sudo -u {EA_BOT_USER} env HOME={EA_BOT_HOME} {CLAUDE_BIN}`, then "
             "`/login`, then Ctrl+C. A token kept by scripts/install/ea-bot-token.sh is "
@@ -1480,7 +1480,7 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
         short.append(fields[-1])
     fallback = [title] + [f"*{f.label}:* {f.value}" for f in fields]
     if hold:
-        fields.append(_chat.CardField("Hold", "tentative, tagged EA Hold; the EA may "
+        fields.append(_chat.CardField("Hold", f"tentative, tagged EA Hold; {_brand.assistant()} may "
                                               "clear it later without asking"))
         fallback.append("*Hold:* tentative, tagged EA Hold")
     lines = [warning] if warning else []
@@ -1492,7 +1492,7 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
     unstored = bool(body) and "event" in approve and "body" not in (approve.get("event") or {})
     if unstored:
         lines.append(":no_entry: The bot could not store this invite's text, so this card "
-                     "has no Create button. Ask the EA to stage it again.")
+                     f"has no Create button. Ask {_brand.assistant()} to stage it again.")
     head_lines = list(lines)
     if body:
         # Last, so no line after it can join the quote.
@@ -1508,9 +1508,9 @@ def _event_card(channel: str, thread_ts: str, subject: str, start: str, end: str
         no_default=unstored,
         block_id=f"confirm_event_{thread_ts}", fallback_text="\n".join(fallback),
         thread_ts=thread_ts, ea_channel=channel)
-    where = ("Ask the EA to stage it again." if unstored else
+    where = (f"Ask {_brand.assistant()} to stage it again." if unstored else
              f"Create it in {'Google Calendar' if calendar else 'Outlook'} yourself, "
-             f"or ask the EA to shorten it.")
+             f"or ask {_brand.assistant()} to shorten it.")
     return _withhold_event_approval(card, short, head_lines, "Create", where, cancel_action)
 
 
@@ -1676,7 +1676,7 @@ def _event_delete_card(channel: str, thread_ts: str, current: dict, approve_valu
     return _withhold_event_approval(card, fields, [], "Delete", where, keep)
 
 
-_ROOM_PICKER_FOOTER = ("Create hands this thread to the EA, who registers the project "
+_ROOM_PICKER_FOOTER = (f"Create hands this thread to {_brand.assistant()}, who registers the project "
                        "from what was discussed; the room opens right after. Or say "
                        "`open a channel for <project id>`.")
 
@@ -8894,7 +8894,7 @@ def handle_edit_draft(ev: "_chat.ActionEvent"):
     body_text = draft.get("body", "") or ""
     if len(body_text) > 2900:
         FRONTEND.post(channel=dm_channel, thread_ts=message_ts,
-                      text="This draft is too long to edit here. Reply in the EA thread with the change.")
+                      text="This draft is too long to edit here. Reply in the conversation with the change.")
         return
     meta = dict(value, dm_channel=dm_channel, message_ts=message_ts)
     view = {
@@ -14642,7 +14642,7 @@ def _project_opening_post(project_id: str) -> str:
             (p.get("name") or p.get("email") or "") for p in people[:8]))
     lines.append("_This channel is scoped to the project: every thread here "
                  "is its own conversation with the project pack in hand. Only "
-                 "you can prompt the EA in it._")
+                 f"you can prompt {_brand.assistant()} in it._")
     return "\n".join(lines)
 
 
@@ -14717,7 +14717,7 @@ def _open_project_channel(channel: str, thread_ts: str, name: str,
     slack_name = _project_rename.room_name_for(name.lstrip("#") if name else pid, FRONTEND)
     try:
         room = FRONTEND.create_private_room(
-            slack_name, f"EA project channel: {pname}"[:250])
+            slack_name, f"{_brand.assistant()} project channel: {pname}"[:250])
     except _chat.NotPermitted as e:
         return {"ok": False, "text": _room_not_permitted_text(e)}
     except _chat.RoomNameTaken:
@@ -16286,7 +16286,7 @@ def handle_message_async(
         if not _is_ea_enabled():
             FRONTEND.post(
                 channel=channel, thread_ts=thread_ts,
-                text=":double_vertical_bar: EA is paused (`ea_enabled: false` "
+                text=f":double_vertical_bar: {_brand.assistant()} is paused (`ea_enabled: false` "
                      "in ea-config.json). Background maintenance continues. "
                      "Set `ea_enabled: true` to resume.",
             )

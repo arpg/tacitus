@@ -40,6 +40,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brand as _brand  # noqa: E402
 import owner_trust as _owner_trust  # noqa: E402
 
 SETTINGS_FILE = "push.json"
@@ -104,11 +105,16 @@ def warnings(settings: dict) -> list[str]:
     return out
 
 
+def _ascii(text: str) -> str:
+    return text.encode("ascii", errors="ignore").decode("ascii").strip()
+
+
 def title_for(agent: str) -> str:
-    """'morning-briefing' -> 'EA: Morning briefing'."""
+    """'morning-briefing' -> '<assistant>: Morning briefing', the assistant
+    named by the brand (docs/brand.md)."""
     words = agent.replace("_", "-").split("-")
     text = " ".join(w for w in words if w)
-    return "EA: " + (text[:1].upper() + text[1:] if text else "report")
+    return f"{_brand.assistant()}: " + (text[:1].upper() + text[1:] if text else "report")
 
 
 def _cut(text: str, limit: int = MAX_TEXT_BYTES) -> str:
@@ -126,7 +132,7 @@ def build_request(settings: dict, title: str, text: str, token: str = "") -> url
         body = _cut(text.strip())
     else:
         body = "A new report is ready on the board and in ~/.ea/state/reports/."
-    headers = {"Title": title.encode("ascii", errors="ignore").decode("ascii") or "EA",
+    headers = {"Title": _ascii(title) or _ascii(_brand.assistant()) or "Report",
                "Tags": "memo"}
     if settings.get("include_text") is True:
         headers["Markdown"] = "yes"
@@ -191,7 +197,7 @@ def main(argv=None) -> int:
     if settings is None:
         print("push_notify: off (no push set up)")
         return 0
-    text = sys.stdin.read() if a.cmd == "report" else "A test push from the EA."
+    text = sys.stdin.read() if a.cmd == "report" else f"A test push from {_brand.assistant()}."
     agent = a.agent if a.cmd == "report" else "test"
     try:
         result = push(agent, text, settings=settings)
