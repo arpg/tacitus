@@ -6,6 +6,12 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The setup and the chat call the assistant by its name.** The setup
+  page, the first-week questions, the chat's notices, the phone push
+  titles and the install scripts said "the EA"; they now say Tacitus, or
+  the name your brand gives the assistant. The Autonomy screen says "in
+  the chat", and each level reads "ask first", "do it and tell me" or
+  "do it quietly".
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
