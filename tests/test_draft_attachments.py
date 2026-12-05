@@ -97,6 +97,7 @@ def test_attach_file_journals_an_update(outlook, capsys, tmp_path, monkeypatch):
     posted = []
     monkeypatch.setattr(requests, "post", lambda url, headers=None, json=None:
                         posted.append(json) or types.SimpleNamespace(ok=True))
+    g._http = lambda method, url, **kw: getattr(requests, method.lower())(url, **kw)
     f = tmp_path / "rev1.pdf"
     f.write_bytes(b"%PDF")
     ga.cmd_attach_file(Namespace(message_id="D1", file=str(f), name=None, content_type="application/pdf"))

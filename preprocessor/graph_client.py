@@ -31,9 +31,11 @@ except ModuleNotFoundError:  # imported as preprocessor.graph_client
 try:
     import owner_trust as _owner_trust
     import published_apps as _published
+    import graph_gate_client as _gate
 except ModuleNotFoundError:  # imported as preprocessor.graph_client
     from preprocessor import owner_trust as _owner_trust
     from preprocessor import published_apps as _published
+    from preprocessor import graph_gate_client as _gate
 
 # -------------------------------------------------------------------
 # Configuration – edit these or override via environment variables
@@ -222,6 +224,9 @@ def _api_base() -> str:
     when the token comes from an owner plugin's auth source and carries
     the Outlook audience.
     """
+    if _gate.on():
+        # The gate holds the sign-in and knows which API its token is for.
+        return _gate.info().get("api_base") or GRAPH_URL
     # MSAL cache present = Graph API audience (not Outlook REST)
     if CACHE_FILE.exists() and _app.get_accounts():
         return GRAPH_URL
@@ -1027,6 +1032,11 @@ def authenticate() -> str:
            PKCE on a loopback redirect, or a device code with no browser
          - otherwise: MSAL interactive (browser) with device-code fallback
     """
+    if _gate.on():
+        raise RuntimeError(
+            "The Graph gate holds the Microsoft sign-in on this machine; this "
+            "process sends its requests through the gate and has no token. To "
+            "sign in again, run deploy/enable-graph-gate.sh --sign-in with sudo.")
     # 1. MSAL silent path — use cached refresh token
     accounts = _app.get_accounts()
     if accounts:
@@ -1302,10 +1312,23 @@ def _published_seed(scopes=None) -> str:
 
 
 def _headers() -> dict:
+    if _gate.on():
+        # The gate adds the token (_http).
+        return {"Content-Type": "application/json"}
     return {
         "Authorization": f"Bearer {authenticate()}",
         "Content-Type": "application/json",
     }
+
+
+def _http(method: str, url: str, **kw):
+    """One request to the Graph or Outlook API: through the Graph gate when
+    it is installed (the gate holds the token and checks the request
+    against its list), else straight to Microsoft with this process's own
+    token."""
+    if _gate.on():
+        return _gate.request(method, url, **kw)
+    return getattr(requests, method.lower())(url, **kw)
 
 
 # -------------------------------------------------------------------
@@ -1680,7 +1703,7 @@ def graph_get(endpoint: str, params: Optional[dict] = None,
 
     for attempt in range(1, _retries + 1):
         try:
-            resp = requests.get(url, headers=_headers(), params=params, timeout=60)
+            resp = _http("GET", url, headers=_headers(), params=params, timeout=60)
             resp.raise_for_status()
             result = _normalize(resp.json())
             if breaker is not None:
@@ -1766,7 +1789,7 @@ def graph_post(endpoint: str, body: dict) -> dict:
     url = _check_endpoint(endpoint)
     # Outlook REST API requires PascalCase in the request body
     send_body = _pascalize(body) if _api_base() == OUTLOOK_REST_URL else body
-    resp = requests.post(url, headers=_headers(), json=send_body, timeout=30)
+    resp = _http("POST", url, headers=_headers(), json=send_body, timeout=30)
     resp.raise_for_status()
     result = _normalize(resp.json()) if resp.content else {}
     move = _MOVE_RE.match(endpoint or "")
@@ -1790,7 +1813,7 @@ def graph_post(endpoint: str, body: dict) -> dict:
 def graph_patch(endpoint: str, body: dict) -> dict:
     url = _check_endpoint(endpoint)
     send_body = _pascalize(body) if _api_base() == OUTLOOK_REST_URL else body
-    resp = requests.patch(url, headers=_headers(), json=send_body, timeout=30)
+    resp = _http("PATCH", url, headers=_headers(), json=send_body, timeout=30)
     resp.raise_for_status()
     return _normalize(resp.json()) if resp.content else {}
 
@@ -1810,7 +1833,7 @@ def mark_message_unread(message_id: str) -> dict:
 def graph_delete(endpoint: str) -> None:
     """DELETE request to Graph/Outlook API. Returns nothing on success."""
     url = _check_endpoint(endpoint)
-    resp = requests.delete(url, headers=_headers(), timeout=30)
+    resp = _http("DELETE", url, headers=_headers(), timeout=30)
     resp.raise_for_status()
 
 
@@ -2635,7 +2658,8 @@ def set_draft_body(message_id: str, content: str, content_type: str = "HTML") ->
 
 def delete_draft(message_id: str) -> None:
     """Delete a draft message."""
-    resp = requests.delete(
+    resp = _http(
+        "DELETE",
         _check_endpoint(f"/me/messages/{_id(message_id)}"),
         headers=_headers(),
         timeout=30,
@@ -2877,7 +2901,8 @@ def _checked_send(message_id: str, fingerprint: str) -> dict:
             "fingerprint": current,
         }
 
-    graph_post(f"/me/messages/{_id(message_id)}/send", {})
+    with _gate.confirming("send", message_id, fingerprint):
+        graph_post(f"/me/messages/{_id(message_id)}/send", {})
     return {
         "status": "sent",
         "warnings": check["warnings"],
@@ -2908,9 +2933,16 @@ def _strip_html(text: str) -> str:
 CHAT_READ_SCOPES = ["https://graph.microsoft.com/Chat.Read"]
 
 
+# What _chat_token returns in place of a token when the Graph gate holds it.
+_GATE_CHAT = "held-by-the-graph-gate"
+
+
 def _chat_token() -> Optional[str]:
     """A silent Chat.Read token from the cached sign-in, or None (no
     consent for the app, no cached account, or no confidential login)."""
+    if _gate.on():
+        # No token here: _chat_get asks the gate, which holds the sign-in.
+        return _GATE_CHAT if _gate.info().get("chat") else None
     try:
         accounts = _app.get_accounts()
         if not accounts:
@@ -2928,8 +2960,11 @@ def _chat_get(path: str, token: str, params: dict) -> dict:
     url = path if path.startswith("http") else f"{GRAPH_URL}{path}"
     if not url.startswith(GRAPH_URL + "/"):
         raise ValueError("Teams URL is not on the Graph API host")
-    resp = requests.get(_check_endpoint(url), params=params, timeout=30,
-                        headers={"Authorization": f"Bearer {token}"})
+    if _gate.on():
+        resp = _gate.request("GET", _check_endpoint(url), params=params, timeout=30, kind="chat")
+    else:
+        resp = requests.get(_check_endpoint(url), params=params, timeout=30,
+                            headers={"Authorization": f"Bearer {token}"})
     resp.raise_for_status()
     return resp.json() or {}
 
@@ -2965,7 +3000,10 @@ def get_graph_teams_chats(days_back: int = 1, token: Optional[str] = None):
     token = token or _chat_token()
     if not token:
         return None
-    me = _decode_jwt_payload(token).get("oid", "")
+    if token == _GATE_CHAT:
+        me = _gate.info().get("chat_oid", "")
+    else:
+        me = _decode_jwt_payload(token).get("oid", "")
     cutoff = datetime.now(timezone.utc) - timedelta(days=days_back)
     chats = _chat_items("/me/chats", token, {
         "$expand": "members,lastMessagePreview",
@@ -3356,7 +3394,8 @@ def create_event(
         event["attendees"] = attendee_list(attendees, optional_attendees)
     if recurrence:
         event["recurrence"] = recurrence
-    return graph_post("/me/events", event)
+    with _gate.confirming("event"):
+        return graph_post("/me/events", event)
 
 
 def get_event(event_id: str) -> dict:
@@ -3417,7 +3456,8 @@ def update_event(
     if not patch_body:
         return {"status": "noop", "error": "No fields to update."}
 
-    return graph_patch(f"/me/events/{_id(event_id)}", patch_body)
+    with _gate.confirming("update_event", event_id):
+        return graph_patch(f"/me/events/{_id(event_id)}", patch_body)
 
 
 def delete_event(event_id: str, confirm_token: Optional[str] = None) -> dict:
@@ -3432,7 +3472,8 @@ def delete_event(event_id: str, confirm_token: Optional[str] = None) -> dict:
             "error": "Missing or invalid confirmation token. Deleting events requires approval.",
         }
 
-    graph_delete(f"/me/events/{_id(event_id)}")
+    with _gate.confirming("delete_event", event_id):
+        graph_delete(f"/me/events/{_id(event_id)}")
     return {"status": "deleted", "event_id": event_id}
 
 
@@ -3509,7 +3550,7 @@ def download_attachment(message_id: str, attachment_id: str) -> bytes:
         f"{GRAPH_URL}/me/messages/{_id(message_id)}"
         f"/attachments/{_id(attachment_id, long=True)}/$value"
     )
-    resp = requests.get(url, headers=_headers(), timeout=60)
+    resp = _http("GET", url, headers=_headers(), timeout=60)
     resp.raise_for_status()
     return resp.content
 

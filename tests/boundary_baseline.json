@@ -68,6 +68,14 @@
       "lines": [
         "mem = sqlite3.connect(DRY_RUN_DB, uri=True, isolation_level=None)"
       ]
+    },
+    {
+      "file": "deploy/enable-graph-gate.sh",
+      "rule": "unit-envfile",
+      "reason": "The Graph gate runs as its own user and has no ~/.ea-private; its environment file is root's (root:ea-keys 0640), and neither the owner nor the resident can write it.",
+      "lines": [
+        "EnvironmentFile=$GATE_ENV"
+      ]
     }
   ]
 }

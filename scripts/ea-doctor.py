@@ -980,8 +980,28 @@ def check_auth(ea_dir: Path, env: dict | None = None):
         (ok if key.exists() else warn)("auth: scheduled-send-hmac.key", "" if key.exists() else "missing",
                                        "docs/SETUP.md 'The deferred-send signing key'")
         return
+    try:
+        import graph_gate_client as _graph_gate
+        gated = _graph_gate.on()
+    except Exception:
+        gated = False
+    if gated:
+        # The Graph gate holds the Microsoft sign-in (docs/SECURITY.md, The
+        # Graph gate): no token file is the owner's to check.
+        got = _graph_gate.info(fresh=True)
+        fix = "sudo bash deploy/enable-graph-gate.sh --status"
+        if not got.get("ok"):
+            fail("auth: graph sign-in (the Graph gate)", "the gate does not answer", fix)
+        elif not got.get("signed_in"):
+            fail("auth: graph sign-in (the Graph gate)", "the gate has no Microsoft sign-in",
+                 "sudo bash deploy/enable-graph-gate.sh --sign-in")
+        else:
+            (ok if got.get("mode") == "enforce" else warn)(
+                "auth: graph sign-in (the Graph gate)",
+                f"{got.get('account') or 'signed in'}; {got.get('mode')} mode",
+                "sudo bash deploy/enable-graph-gate.sh --enforce")
     p = auth / "msal_token_cache.json"
-    sources = [] if p.exists() else _graph_auth_sources()
+    sources = [] if p.exists() or gated else _graph_auth_sources()
     ok("auth: graph sign-in path", graph_sign_in_path(env, p, sources))
     if sources:
         # No MSAL cache: an owner plugin's auth source supplies the token
@@ -1001,7 +1021,7 @@ def check_auth(ea_dir: Path, env: dict | None = None):
                                "docs/SETUP.md 'Microsoft Graph app registration'; a torn file: keep its first JSON object (graph_client does this on load)")
         if good:
             check_graph_scopes(p, env)
-    else:
+    elif not gated:
         fail("auth: msal_token_cache.json", "missing", "docs/SETUP.md 'Microsoft Graph app registration', then python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1")
     gclient = google_client_path(auth)
     if gclient:

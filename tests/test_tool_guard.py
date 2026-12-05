@@ -163,7 +163,8 @@ def test_a_file_that_runs_a_host_tool_fails_the_wall_named(tmp_path):
 RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-shell.sh",
              "deploy/enable-deck-builder.sh", "deploy/enable-mail-mediation.sh",
              "deploy/enable-codex-ghost.sh", "deploy/harden-permissions.sh",
-             "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh"}
+             "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh",
+             "deploy/enable-graph-gate.sh"}
 
 
 def _resetting(root) -> set:

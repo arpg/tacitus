@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# enable-graph-gate.sh: move the Microsoft sign-in to the Graph gate
+# (docs/SECURITY.md, The Graph gate).
+#
+# After this, no process of the owner holds a Microsoft token: not the bot,
+# not a scheduled job, not a coding session at the owner's terminal. Each
+# Microsoft request goes to the gate on a local socket; the gate checks it
+# against a fixed list (preprocessor/graph_gate_policy.py), adds the token
+# and sends it. The gate runs as its own user (ea-keys) from /opt/ea-gate,
+# a tree only root can change.
+#
+#     sudo bash deploy/enable-graph-gate.sh              # install, in observe mode (again: repair, the mode stays)
+#     sudo bash deploy/enable-graph-gate.sh --enforce    # refuse what the list refuses
+#     sudo bash deploy/enable-graph-gate.sh --observe    # back to observe mode
+#     sudo bash deploy/enable-graph-gate.sh --update     # install the repo's gate and list again
+#     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate
+#     sudo bash deploy/enable-graph-gate.sh --status     # show the state (no sudo needed)
+#     sudo bash deploy/enable-graph-gate.sh --rollback   # give the sign-in back to the owner
+#
+# Observe mode sends what the list would refuse and marks the line in
+# /var/log/ea-gate/gate.log ("verdict":"observed"). Run a day or two in
+# observe mode, read those lines, then --enforce.
+#
+# A normal deploy needs no sudo after this. Only a change to the gate or
+# its list does (--update); the daily boundary audit says when the
+# installed gate differs from the repo's.
+#
+# The order protects the mail: the token files are copied to the gate
+# first, the gate must answer "signed in" to the owner, and only then are
+# the owner's copies removed. A failure before that point leaves the owner's
+# files as they were and the gate stopped.
+#
+# The gate signs in with graph_client's own code, so a registered app, the
+# published app and a confidential client all work. A sign-in that comes
+# from an owner plugin's auth source (no MSAL cache) is not moved yet: the
+# script stops and says so.
+set -uo pipefail
+
+REAL_USER="${SUDO_USER:-$(id -un)}"
+REAL_HOME="$(eval echo ~"$REAL_USER")"
+REAL_UID="$(id -u "$REAL_USER")"
+REAL_GROUP="$(id -gn "$REAL_USER")"
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+EA_BOT_HOME="$(eval echo ~ea-bot 2>/dev/null || echo /home/ea-bot)"
+# The auth directory's physical path, from ea-bot's home; every step in it
+# happens inside the directory, entered and checked (deploy/tree-custody.sh).
+AUTH="$(cd -P -- "$EA_BOT_HOME" 2>/dev/null && pwd -P)/.ea/auth"
+. "$SRC/deploy/tree-custody.sh"
+
+GATE_USER=ea-keys
+GATE_HOME=/var/lib/ea-keys
+GATE_AUTH="$GATE_HOME/.ea/auth"
+GATE_TREE=/opt/ea-gate
+GATE_ETC=/etc/ea-gate
+GATE_ENV="$GATE_ETC/gate.env"
+MARKER="$GATE_ETC/enabled"
+GATE_LOG_DIR=/var/log/ea-gate
+SOCKET=/run/ea-gate/gate.sock
+UNIT=/etc/systemd/system/ea-graph-gate.service
+PY=/usr/bin/python3
+TOKENS="msal_token_cache.json msal_tokens.json"
+
+red(){ printf '\033[31m%s\033[0m\n' "$*"; }
+grn(){ printf '\033[32m%s\033[0m\n' "$*"; }
+say(){ printf '%s\n' "$*"; }
+die(){ red "$*"; exit 1; }
+
+need_root(){ [ "$(id -u)" = 0 ] || die "Run this with sudo."; }
+
+gate_info(){
+    # The gate's account of itself, asked as the owner. Prints the JSON.
+    local as=""
+    [ "$(id -un)" = "$REAL_USER" ] || as="sudo -u $REAL_USER"
+    $as "$PY" -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import graph_gate_client as c
+print(json.dumps(c.info(fresh=True)))' "$GATE_TREE/preprocessor" 2>/dev/null
+}
+
+info_field(){ "$PY" -I -c 'import json,sys; print(json.loads(sys.argv[1] or "{}").get(sys.argv[2], ""))' "$1" "$2" 2>/dev/null; }
+
+status(){
+    say "Graph gate"
+    if [ -e "$MARKER" ]; then say "  installed:  yes ($MARKER)"; else say "  installed:  no"; fi
+    say "  service:    $(systemctl is-active ea-graph-gate 2>/dev/null || true)"
+    say "  mode:       $(sed -n 's/^EA_GATE_MODE=//p' "$GATE_ENV" 2>/dev/null || true)"
+    say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
+    local got; got="$(gate_info)"
+    say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
+    local left
+    left="$( (tc_enter "$AUTH" && for t in $TOKENS; do [ -e "./$t" ] && printf ' %s' "$t"; done) 2>/dev/null)"
+    say "  token files still the owner's:${left:- none}"
+    if [ -r "$GATE_LOG_DIR/gate.log" ]; then
+        say "  log:        $(grep -c . "$GATE_LOG_DIR/gate.log") line(s), $(grep -c '"verdict":"observed"' "$GATE_LOG_DIR/gate.log") observed, $(grep -c '"verdict":"refused"' "$GATE_LOG_DIR/gate.log") refused"
+    fi
+}
+
+preflight(){
+    [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null \
+        || die "The Graph gate is installed on Linux with systemd only."
+    # The gate runs on the system Python with root's packages only (-I): a
+    # package in a user's own directory is code that user can change.
+    if ! "$PY" -I -c 'import msal, requests' 2>/dev/null; then
+        if command -v apt-get >/dev/null; then
+            say "  installing python3-msal and python3-requests (the gate's two libraries)"
+            apt-get install -y python3-msal python3-requests >/dev/null \
+                || die "Could not install python3-msal and python3-requests."
+        fi
+        "$PY" -I -c 'import msal, requests' 2>/dev/null \
+            || die "The system Python has no msal or requests package. Install both for all users, then run this again."
+    fi
+    sudo -u "$REAL_USER" git -C "$SRC" cat-file -e HEAD:preprocessor/graph_gate.py 2>/dev/null \
+        || die "$SRC has no committed preprocessor/graph_gate.py. Run this from the repo's main checkout."
+}
+
+make_user(){
+    if ! id "$GATE_USER" >/dev/null 2>&1; then
+        useradd --system --user-group --home-dir "$GATE_HOME" --shell /usr/sbin/nologin "$GATE_USER" \
+            || die "Could not make the user $GATE_USER."
+    fi
+    install -d -o "$GATE_USER" -g "$GATE_USER" -m 700 "$GATE_HOME" "$GATE_HOME/.ea" "$GATE_AUTH"
+    # The owner reads the log and cannot change it: the directory and the
+    # file are the gate's, the owner's group may read (the set-group-id bit
+    # gives each new file the directory's group).
+    install -d -o "$GATE_USER" -g "$REAL_GROUP" -m 2750 "$GATE_LOG_DIR"
+    install -d -o root -g root -m 755 "$GATE_ETC"
+}
+
+install_tree(){
+    # The gate's code: the committed preprocessor/ of this repo, owned by
+    # root. A link in it could lead the gate to code another user can
+    # change, so a tree with a link is refused.
+    local new commit
+    new="$(mktemp -d /opt/ea-gate.new.XXXXXX)" || die "Could not make a directory in /opt."
+    commit="$(sudo -u "$REAL_USER" git -C "$SRC" rev-parse --short HEAD)"
+    if ! sudo -u "$REAL_USER" git -C "$SRC" archive HEAD preprocessor \
+            | tar -x --no-same-owner --no-same-permissions -C "$new"; then
+        rm -rf "$new"; die "Could not read the repo's committed tree."
+    fi
+    if [ -n "$(find "$new" -type l -print -quit)" ]; then
+        rm -rf "$new"; die "The committed tree holds a link under preprocessor/; the gate does not install it."
+    fi
+    printf '%s\n' "$commit" > "$new/COMMIT"
+    chown -R root:root "$new"
+    chmod -R u=rwX,go=rX "$new"
+    rm -rf "$GATE_TREE.old"
+    [ -e "$GATE_TREE" ] && mv "$GATE_TREE" "$GATE_TREE.old"
+    mv "$new" "$GATE_TREE" || die "Could not put the new tree at $GATE_TREE."
+    rm -rf "$GATE_TREE.old"
+    say "  tree: $GATE_TREE at $commit"
+}
+
+write_env(){
+    # $1: the mode. The sign-in settings (GRAPH_*) are copied from the
+    # owner's private files once; a line already in the file stays. A
+    # GRAPH_* setting that lives only in the resident's .env is not taken:
+    # add it to this file by hand.
+    local mode="$1" tmp
+    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
+    {
+        printf 'EA_GATE_MODE=%s\n' "$mode"
+        printf 'EA_GATE_ALLOW_UIDS=%s\n' "$REAL_UID"
+        printf 'EA_GRAPH_GATE=server\n'
+        printf 'EA_DIR=%s\n' "$GATE_HOME/.ea"
+        printf 'HOME=%s\n' "$GATE_HOME"
+        if [ -f "$GATE_ENV" ]; then
+            grep -E '^GRAPH_[A-Z_]+=' "$GATE_ENV" || true
+        else
+            # Only the owner-private files: the resident can write its own
+            # .env, and the gate takes no setting from it.
+            cat "$REAL_HOME/.ea-private/secrets.env" "$REAL_HOME/.ea-private/bot.env" 2>/dev/null \
+                | grep -E '^GRAPH_[A-Z_]+=' | awk -F= '!seen[$1]++' || true
+        fi
+    } > "$tmp"
+    chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"
+    mv "$tmp" "$GATE_ENV"
+}
+
+write_unit(){
+    cat > "$UNIT" <<EOF
+[Unit]
+Description=EA Graph gate (holds the Microsoft sign-in; checks each request against a fixed list)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$GATE_USER
+Group=$GATE_USER
+EnvironmentFile=$GATE_ENV
+ExecStart=$PY -I $GATE_TREE/preprocessor/graph_gate.py
+Restart=always
+RestartSec=3
+RuntimeDirectory=ea-gate
+RuntimeDirectoryMode=0755
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=$GATE_HOME $GATE_LOG_DIR
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+}
+
+restart_gate(){
+    systemctl enable ea-graph-gate >/dev/null 2>&1
+    systemctl restart ea-graph-gate || return 1
+    local i
+    for i in $(seq 1 40); do [ -S "$SOCKET" ] && return 0; sleep 0.25; done
+    return 1
+}
+
+signed_in(){ [ "$(info_field "$(gate_info)" signed_in)" = True ]; }
+
+restart_clients(){
+    # Processes that started before the move still hold the old token in
+    # memory; a restart makes them ask the gate.
+    local u
+    for u in ea-mail-mediator ea-chat-bot; do
+        systemctl try-restart "$u" 2>/dev/null && say "  restarted $u"
+    done
+    say "  Restart your own long-running jobs too (the dashboard: systemctl --user restart ea-dashboard)."
+}
+
+auth_is_owners(){ [ "$(tc_uid .)" = "$REAL_UID" ]; }
+
+copy_tokens(){
+    # Copy each Microsoft token file the owner holds to the gate. Prints
+    # the names copied. Only a plain file of the owner's with one name, in
+    # an auth directory that is the owner's, is taken.
+    ( tc_enter "$AUTH" && auth_is_owners || exit 0
+      for t in $TOKENS; do
+          [ -L "./$t" ] && continue
+          [ -f "./$t" ] || continue
+          [ "$(tc_uid "./$t")" = "$REAL_UID" ] && [ "$(tc_links "./$t")" = 1 ] || continue
+          install -o "$GATE_USER" -g "$GATE_USER" -m 600 -- "./$t" "$GATE_AUTH/$t" && printf '%s ' "$t"
+      done )
+}
+
+owner_has_tokens(){ ( tc_enter "$AUTH" && [ -f ./msal_token_cache.json ] ) 2>/dev/null; }
+
+drop_owner_copies(){
+    ( tc_enter "$AUTH" && auth_is_owners || exit 0
+      for t in $TOKENS; do
+          if [ -f "./$t" ] && [ ! -L "./$t" ] && [ -f "$GATE_AUTH/$t" ]; then rm -f -- "./$t"; fi
+      done
+      rm -f ./msal_token_cache.lock )
+}
+
+return_tokens(){
+    ( tc_enter "$AUTH" && auth_is_owners || { red "  the auth directory is not the owner's; the files stay with the gate"; exit 1; }
+      for t in $TOKENS; do
+          if [ -f "$GATE_AUTH/$t" ]; then
+              install -o "$REAL_USER" -g "$REAL_GROUP" -m 600 -- "$GATE_AUTH/$t" "./$t" \
+                  && rm -f -- "$GATE_AUTH/$t" && say "  returned $t"
+          fi
+      done )
+}
+
+enable(){
+    need_root; preflight
+    local mode="${1:-observe}" copied=""
+    if ! owner_has_tokens && [ ! -f "$GATE_AUTH/msal_token_cache.json" ]; then
+        die "No Microsoft sign-in file (msal_token_cache.json) was found. A sign-in that an owner plugin supplies is not moved to the gate yet; nothing was changed."
+    fi
+    say "Installing the Graph gate ($mode mode)"
+    make_user
+    install_tree
+    write_env "$mode"
+    write_unit
+    copied="$(copy_tokens)"
+    [ -n "$copied" ] && say "  copied to the gate: $copied"
+    if ! restart_gate || ! signed_in; then
+        systemctl stop ea-graph-gate 2>/dev/null
+        for t in $copied; do rm -f "$GATE_AUTH/$t"; done
+        red "The gate did not start with a working sign-in. Your token files are as they were."
+        journalctl -u ea-graph-gate -n 15 --no-pager 2>/dev/null
+        exit 1
+    fi
+    # The gate works: the owner's copies go.
+    drop_owner_copies
+    : > "$MARKER"; chmod 644 "$MARKER"
+    restart_clients
+    grn "The Graph gate holds the Microsoft sign-in."
+    say "The refresh token your user held until now is still valid at Microsoft. To end it,"
+    say "sign out everywhere at https://mysignins.microsoft.com (Security info > Sign out everywhere),"
+    say "then run: sudo bash deploy/enable-graph-gate.sh --sign-in"
+    [ "$mode" = observe ] && say "Observe mode: read $GATE_LOG_DIR/gate.log for \"observed\" lines, then run with --enforce."
+    status
+}
+
+set_mode(){
+    need_root
+    [ -e "$MARKER" ] || die "The Graph gate is not installed."
+    write_env "$1"
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "The Graph gate is in $1 mode."
+}
+
+update(){
+    need_root; preflight
+    [ -e "$MARKER" ] || die "The Graph gate is not installed."
+    install_tree
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "The gate runs the repo's gate and list."
+}
+
+sign_in(){
+    need_root
+    [ -d "$GATE_TREE/preprocessor" ] || die "The Graph gate is not installed."
+    say "A Microsoft sign-in as the gate. Open the link it prints in any browser."
+    # The unit's environment file, read as data, then graph_client's own
+    # sign-in. A sign-in that still works is kept.
+    sudo -u "$GATE_USER" env -i PATH=/usr/bin:/bin "$PY" -I -c '
+import os, sys
+for line in open(sys.argv[2]):
+    key, eq, value = line.rstrip("\n").partition("=")
+    if eq and key.replace("_", "").isalnum():
+        os.environ[key] = value
+sys.path.insert(0, sys.argv[1])
+import graph_client
+graph_client._SIGN_IN_REQUESTED = True
+graph_client.authenticate()
+print("The gate is signed in.")' "$GATE_TREE/preprocessor" "$GATE_ENV" || die "The sign-in did not finish."
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "The gate has the new sign-in."
+}
+
+rollback(){
+    need_root
+    systemctl stop ea-graph-gate 2>/dev/null
+    systemctl disable ea-graph-gate >/dev/null 2>&1
+    return_tokens || die "Nothing else was changed. Fix the auth directory (deploy/enable-mail-mediation.sh), then run --rollback again."
+    rm -f "$MARKER"
+    restart_clients
+    grn "The Microsoft sign-in is the owner's again; the gate is off."
+    say "The user $GATE_USER, $GATE_TREE and $GATE_LOG_DIR stay; remove them by hand if you want."
+}
+
+case "${1:-}" in
+    "")          # A second run repairs the install and keeps its mode.
+                 if [ -e "$MARKER" ]; then enable "$(sed -n 's/^EA_GATE_MODE=//p' "$GATE_ENV" | grep -x -E 'observe|enforce' || echo observe)"
+                 else enable observe; fi ;;
+    --enforce)   if [ -e "$MARKER" ]; then set_mode enforce; else enable enforce; fi ;;
+    --observe)   if [ -e "$MARKER" ]; then set_mode observe; else enable observe; fi ;;
+    --update)    update ;;
+    --sign-in)   sign_in ;;
+    --status)    status ;;
+    --rollback)  rollback ;;
+    *)           sed -n '2,37p' "$0"; exit 2 ;;
+esac

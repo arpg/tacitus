@@ -921,6 +921,66 @@ through the mediator.
 
 ---
 
+### Layer 6: The Graph gate (the owner holds no Microsoft token)
+
+Mail mediation keeps the tokens from the resident. The Graph gate keeps the
+Microsoft sign-in from the owner's own processes too: the bot, the
+mediator, a scheduled job, and a coding session at the owner's terminal.
+It is optional and Linux-only: `sudo bash deploy/enable-graph-gate.sh`.
+
+- **Who holds the sign-in.** A user of its own, `ea-keys`, with a home
+  (`/var/lib/ea-keys`) no other user can open. The MSAL cache lives there.
+  The gate is the one process that runs as that user
+  (`ea-graph-gate.service`).
+- **What it runs.** `preprocessor/graph_gate.py` from `/opt/ea-gate`, a
+  copy of the committed `preprocessor/` that root owns, on the system
+  Python with root's packages only (`python3 -I`). A deploy does not touch
+  it. A change to the gate or its list reaches it only by
+  `enable-graph-gate.sh --update`, run with sudo; the boundary audit warns
+  when the installed copy differs from the repo's HEAD.
+- **How a request gets out.** `graph_client` sends each request to the gate
+  on a local socket (`graph_gate_client.py`) and has no token; its
+  `authenticate()` raises. The gate serves only the owner's uid (the
+  socket's peer credentials), so the resident still goes through the
+  mediator. The gate reads the request against a fixed list
+  (`graph_gate_policy.py`), adds the token and sends it.
+- **The list.** Reads are allowed. Drafts, reply and forward drafts,
+  moves, marks, files on a draft, folders, task lists, free-busy lookups
+  and events with no guests are allowed. A delete of a message is allowed
+  when the gate itself reads that the message is a draft; a change or a
+  delete of an event when the gate itself reads that it has no guests. A
+  send, an event with guests, and the other deletes need a confirmation.
+  Everything else is refused: `sendMail` and the reply, forward and
+  meeting-answer calls that send with no draft, mailbox rules, forwarding,
+  mailbox settings, `$batch`, and every write outside `/me` (the
+  directory, groups, apps). The sign-in may carry permissions Tacitus never
+  uses; the gate refuses each request that would use one.
+- **The confirmation.** `graph_client` names it (`confirming`) only after
+  its own token check passed. The gate cannot see the owner's tap: a
+  process of the owner that is set on it can write a confirmation. The
+  gate checks that it names this message, and for a send the fingerprint
+  of the reviewed content, and writes it down. What the gate adds is that
+  such a send is no accident, is on the record, and is limited in number.
+- **The record.** `/var/log/ea-gate/gate.log` has one line for every write
+  before it leaves: the caller's uid and pid, the request, the verdict, and
+  for a send the people and the subject (the gate reads the draft itself).
+  The owner can read the file and cannot change it. A write the log cannot
+  record is not made.
+- **The limit.** 60 sends an hour and 200 a day, whoever asks
+  (`EA_GATE_SEND_PER_HOUR`, `EA_GATE_SEND_PER_DAY` in the root-owned
+  `/etc/ea-gate/gate.env`).
+- **Observe, then enforce.** An install starts in observe mode: the gate
+  sends what the list would refuse and marks the line `"observed"`. Read
+  those lines for a day or two, then `--enforce`. A request to an address
+  that is not Microsoft's mail API is refused in both modes; the token
+  never goes there.
+
+What it does not cover: the Google tokens stay the owner's; a sign-in that
+an owner plugin supplies (no MSAL cache) is not moved, and the installer
+stops and says so; the refresh token the owner held before the move stays
+valid at Microsoft until the owner signs out everywhere and signs in again
+as the gate (`--sign-in`).
+
 ## Resident Pane: Bypass Permissions Rationale (2026-06-10)
 
 The resident orchestrator (tmux `ea-resident`, an interactive Claude
@@ -1741,6 +1801,9 @@ owner's only when it carries the owner's credential (Web chat, below).
 | `preprocessor/graph_client.py` | Library-level token validation (defense layer 2) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: forward SAFE verbs, refuse GATED (Layer 5) |
 | `preprocessor/mail_mediator.py` | owner-side service: holds tokens, re-validates, executes SAFE verbs |
+| `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
+| `preprocessor/graph_gate_policy.py` | The gate's list as a pure function: allow, check one fact, confirm, deny |
+| `preprocessor/graph_gate_client.py` | The owner's side: `graph_client` sends its requests to the gate and holds no token |
 | `preprocessor/plugin_cards.py` | plugin card click tokens: minted owner-private on a mediated install; a resident executor's check is the mediated SAFE verb `plugin_cards consume-token`, so no token file the resident writes counts |
 | `deploy/enable-mail-mediation.sh` | Installs/arms mediation; `--status` / `--rollback` (the tokens stay owner-only either way) |
 | `deploy/pin-auth-dir.sh` | Linux: `~ea-bot/.ea` and `~ea-bot/.ea/auth` each bound onto itself, so the resident cannot rename either; `--status` / `--rollback` / `--print` |

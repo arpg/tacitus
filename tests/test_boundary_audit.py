@@ -652,3 +652,46 @@ def test_the_probe_program_round_trips_through_the_mediator(tmp_path, monkeypatc
     assert all("rc" in a for a in answers.values()), answers
     assert answers["0"]["rc"] == 2 and "mediator refused" in answers["0"]["stderr"]
     assert list(M.QUEUE.iterdir()) == []
+
+
+# ── the Graph gate ────────────────────────────────────────────────────
+
+def _gate_ctx(tmp_path):
+    ea = tmp_path / "ea"
+    (ea / "auth").mkdir(parents=True)
+    return audit.Ctx(ea_dir=ea, private=tmp_path / "private", owner_home=tmp_path,
+                     owner_logs=tmp_path / "logs", live_tree=tmp_path / "live", lanes_tree=None,
+                     eabot_home=None, resident=None, repo=ROOT)
+
+
+def test_graph_gate_no_line_without_the_gate(tmp_path):
+    assert audit.check_graph_gate(_gate_ctx(tmp_path), marker=tmp_path / "none") == []
+
+
+def test_graph_gate_names_each_gap(tmp_path):
+    ctx = _gate_ctx(tmp_path)
+    marker = tmp_path / "enabled"
+    marker.write_text("")
+    home, tree, env = tmp_path / "keys", tmp_path / "gate", tmp_path / "gate.env"
+    home.mkdir()
+    (tree / "preprocessor").mkdir(parents=True)
+    (tree / "preprocessor" / "graph_gate.py").write_text("# an old gate\n")
+    (ctx.ea_dir / "auth" / "msal_token_cache.json").write_text("{}")
+    env.write_text("EA_GATE_MODE=observe\n")
+    got = {r["name"]: r for r in audit.check_graph_gate(
+        ctx, marker=marker, tree=tree, home=home, env_file=env,
+        info={"ok": True, "signed_in": True, "mode": "observe"})}
+    sign_in = got["graph gate: the Microsoft sign-in is the gate's alone"]
+    assert sign_in["status"] == "FAIL" and "msal_token_cache.json" in sign_in["detail"]
+    assert "can open" in sign_in["detail"]                   # a gate home this user can read
+    assert got["graph gate: its code is root's alone"]["status"] == "FAIL"   # this user's tree
+    stale = got["graph gate: its list is the committed one"]
+    assert stale["status"] == "WARN" and "--update" in stale["fix"]
+    assert got["graph gate: it enforces and it answers"]["status"] == "WARN"
+
+    def last(info):
+        return audit.check_graph_gate(ctx, marker=marker, tree=tree, home=home, env_file=env, info=info)[-1]
+    assert last({})["status"] == "FAIL"
+    assert last({"ok": True, "signed_in": False})["status"] == "FAIL"
+    env.write_text("EA_GATE_MODE=enforce\n")
+    assert last({"ok": True, "signed_in": True, "mode": "enforce"})["status"] == "PASS"

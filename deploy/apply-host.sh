@@ -33,7 +33,7 @@ esac
 
 # The root scripts, in the order they run, each with what it does in plain
 # words. Only these run; any other fix is printed for you to do by hand.
-ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid"
+ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-netpolicy ssh-deny-resident stage-proc-hidepid enable-graph-gate"
 
 # On macOS the services are LaunchDaemons that deploy/macos/install-services.sh
 # writes, and five of the six scripts have no macOS form: they call systemctl,
@@ -51,6 +51,7 @@ what(){
     enable-resident-netpolicy) echo "blocks the EA user from this machine's own services and your local network" ;;
     ssh-deny-resident)         echo "stops anyone from logging in over ssh as the EA user" ;;
     stage-proc-hidepid)        echo "hides other users' processes from the EA user (takes effect after a reboot)" ;;
+    enable-graph-gate)         echo "repairs the Graph gate on an install that has it: its user, its code and the Microsoft sign-in it holds (the mode stays)" ;;
   esac
 }
 
