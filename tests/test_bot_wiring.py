@@ -251,16 +251,15 @@ def test_the_bots_own_posts_never_dispatch_as_the_owner():
     assert not (ROOT / "preprocessor" / "dashboard_bridge.py").exists()
 
 def test_click_stores_live_in_the_private_dir_and_migrate_once():
-    """button-payloads, draft-confirmations and bulk-send-batches are
-    read through _private_state: the crh-only dir, with a one-time copy
-    of an older ~/.ea/state file."""
+    """button-payloads and draft-confirmations are read through
+    _private_state: the crh-only dir, with a one-time copy of an older
+    ~/.ea/state file."""
     import logging
     import os
     import tempfile
     import types
     tmp_path = Path(tempfile.mkdtemp(prefix="ea-private-state-"))
-    for name in ("draft-confirmations.json", "bulk-send-batches.json",
-                 "button-payloads.json"):
+    for name in ("draft-confirmations.json", "button-payloads.json"):
         assert f'_private_state("{name}")' in BOT_SRC, name
         assert f'EA_DIR / "state" / "{name}"' not in BOT_SRC, name
     priv, ea = tmp_path / "priv", tmp_path / "ea"
@@ -651,23 +650,15 @@ def test_per_topic_sessions_keep_chat_off_the_resident():
 
 def test_review_interface_and_cron_drafts():
     """Every Send block carries Edit, Handled and Sent-myself next to Send
-    and Cancel; several blocks in one run get a Send-all card; a cron
-    agent's drafts are labelled and swept to the channel root; a staged
-    attendee list reaches the command line as a string."""
+    and Cancel; a cron agent's drafts are labelled and swept to the channel
+    root; a staged attendee list reaches the command line as a string."""
     assert "_send_card(" in _fn_body("_build_send_confirmation")
     card = _fn_body("_send_card")
     for action in ("approve_send", "cancel_send", "edit_draft", "draft_handled", "sent_myself"):
         assert f'_chat.CardAction("{action}"' in card, action
     for reg in ('@app.action("edit_draft")', '@app.view("edit_draft_modal")',
-                '@app.action("draft_handled")', '@app.action("approve_bulk_send")',
-                '@app.action("dismiss_bulk_send")'):
+                '@app.action("draft_handled")'):
         assert reg in BOT_SRC, reg
-    assert "_queue_bulk_candidate(draft_id, confirm_channel, ea_channel, thread_ts)" in _fn_body("_note_draft_confirmation")
-    bulk = _fn_body("handle_approve_bulk_send")
-    # Each draft is sent through the same atomic claim the single Send uses
-    # (the age gate now lives inside the claim), and Gmail routes by system.
-    assert "_execute_send(" in bulk and "_claim_draft_for_send(draft_id)" in bulk
-    assert "email_system=system" in bulk
     handled = _fn_body("handle_draft_handled")
     assert "delete-draft" in handled and "_close_ledger_for_draft(" in handled and "archive-conversation" in handled
     # The owner set both: No reply needed and Done: I sent it take the
@@ -1063,13 +1054,16 @@ def test_a_poll_event_is_checked_before_the_bot_acts_on_it():
     assert "_doc_review_event(raw)" in _fn_body("_doc_review_tick")
 
 
-def test_a_reply_brings_the_files_it_names_and_the_turn_made():
-    """The recommendation letter reply named its PDF by path and attached nothing.
-    The bot attaches such a file: fresh, small, of a type a person opens,
-    read as the resident, and not one the turn uploaded itself."""
+def test_a_reply_brings_every_file_it_names_by_full_path():
+    """The recommendation letter reply named its PDF by path and attached
+    nothing. The bot attaches such a file: small, of a type a person opens,
+    read as the resident, and not one the turn uploaded itself. In 37 of
+    114 turns that named a file the reply still attached nothing, mostly a
+    file an earlier turn wrote (the bot's log: "was last changed before"),
+    and ten times the owner's next message asked for it; so the file comes
+    whenever it was written."""
     import os
     import tempfile
-    import time
     import types
     sys.path.insert(0, str(ROOT))
     from preprocessor import reply_files as RF
@@ -1081,14 +1075,15 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
         home = tmp / "ea-bot"
         letters = home / ".ea" / "letters"
         letters.mkdir(parents=True)
-        for name in ("new.pdf", "old.pdf", "own.pdf", "new.tex"):
+        for name in ("new.pdf", "old.pdf", "own.pdf", "new.tex", "Budget Notes v2.pdf"):
             (letters / name).write_bytes(b"%PDF " + name.encode())
         (letters / "big.pdf").write_bytes(b"x" * 64)
         os.utime(letters / "old.pdf", (1_000_000, 1_000_000))
+        os.symlink(letters / "new.pdf", letters / "link.pdf")
         reads = []
 
         def as_resident(path, newer_than, max_bytes, fallback):
-            reads.append((path, fallback))
+            reads.append((path, newer_than, fallback))
             return SO._read_staged_file(path, newer_than, max_bytes)
 
         uploads = []
@@ -1100,24 +1095,30 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
                        os=os, log=quiet, FRONTEND=frontend, EA_BOT_HOME=str(home),
                        _reply_files=RF, _SENT_FILES=RF.SentLog())
         reply = ("*Files:* `~/.ea/letters/new.pdf`, `~/.ea/letters/old.pdf`, "
-                 "~/.ea/letters/big.pdf, ~/.ea/letters/own.pdf and ~/.ea/letters/new.tex.")
+                 "~/.ea/letters/big.pdf, ~/.ea/letters/own.pdf, ~/.ea/letters/link.pdf "
+                 "and ~/.ea/letters/new.tex.\nSaved: ~/.ea/letters/Budget Notes v2.pdf")
         commands = [f"python3 chat_upload.py --channel s --file {letters / 'own.pdf'}"]
         attach = ns["_attach_reply_files"]
-        since = time.time() - 60
         thread = "t4"
         try:
             RF.MAX_ATTACH_BYTES = 32
             SO._read_runner = as_resident
             os.environ["EA_PRIVATE_DIR"] = str(tmp / "private")
-            assert attach("main", thread, reply, since, commands, "t") == 1
-            assert uploads == [("main", thread, "new.pdf", b"%PDF new.pdf")]
-            assert all(fallback is False for _, fallback in reads)
-            assert str(letters / "own.pdf") not in [p for p, _ in reads]
+            assert attach("main", thread, reply, commands, "t") == 3
+            assert uploads == [("main", thread, "new.pdf", b"%PDF new.pdf"),
+                               ("main", thread, "old.pdf", b"%PDF old.pdf"),
+                               ("main", thread, "Budget Notes v2.pdf", b"%PDF Budget Notes v2.pdf")]
+            # every read is the resident's, with no age limit and no fallback;
+            # the link, the large file and the turn's own upload stay out
+            assert all(fallback is False and not newer for _, newer, fallback in reads)
+            assert str(letters / "own.pdf") not in [p for p, _, _ in reads]
             # The same bytes go to one thread once; a revised file goes again.
-            assert attach("main", thread, reply, since, commands, "t") == 0
+            assert attach("main", thread, reply, commands, "t") == 0
             (letters / "new.pdf").write_bytes(b"%PDF new.pdf v2")
-            assert attach("main", thread, reply, since, commands, "t") == 1
-            assert attach("main", thread, "no paths here", since) == 0
+            assert attach("main", thread, reply, commands, "t") == 1
+            # the file an earlier turn wrote, asked for again in another thread
+            assert attach("main", "t5", "Here it is: ~/.ea/letters/old.pdf") == 1
+            assert attach("main", thread, "no paths here") == 0
             assert list((tmp / "private" / "upload-staging").iterdir()) == []
         finally:
             RF.MAX_ATTACH_BYTES, SO._read_runner = saved[0], saved[1]
@@ -1129,15 +1130,41 @@ def test_a_reply_brings_the_files_it_names_and_the_turn_made():
 
 def test_every_reply_lane_attaches_the_files_it_names():
     detect = _fn_body("_resident_post_run_detection")
-    assert "_attach_reply_files(channel, thread_ts, reply, started_at," in detect
+    assert "_attach_reply_files(channel, thread_ts, reply,\n" in detect
     assert "_reply_files.transcript_commands(raw_slice)" in detect
     assert "started_at=run_started, reply=reply)" in _fn_body("_try_resident_dispatch")
     router = _fn_body("resident_router_loop")
     assert 'reply=r["reply"])' in router
-    assert "_reply_files.ASYNC_WINDOW_S" in router
+    assert '_attach_reply_files(ch, d["thread_ts"], text, (), "delivery")' in router
     assert "_SENT_FILES.first_time(thread_ts, _file_digest(_safe))" in router
-    assert "channel, thread_ts, response, run_started," in BOT_SRC
+    assert "channel, thread_ts, response,\n" in BOT_SRC
+    assert "newer_than" not in _fn_body("_attach_reply_files")
 
+
+def test_every_chat_prompt_names_a_draft_by_recipient_and_subject():
+    """In six weeks 127 replies named a draft by its tool handle ("Draft
+    `m21`. Preflight passed."), 129 named a script verb and 23 printed a
+    full message id. The wrapper prompt of every chat lane carries one rule
+    against it: the scheduling prompt, the slim reply prompt, the full
+    prompt and a resumed session's reminders."""
+    start = BOT_SRC.index("\nOWNER_TEXT_RULE = (")
+    ns: dict = {}
+    exec(BOT_SRC[start:BOT_SRC.index(")\n", start) + 2], ns)
+    rule = ns["OWNER_TEXT_RULE"]
+    for words in ("recipient and subject", "draft id", "message id", "update-draft",
+                  "preflight", "script name"):
+        assert words in rule, words
+    assert "\u2014" not in rule and "\u2013" not in rule
+    turn = _fn_body("handle_message_async")
+    assert turn.count("{OWNER_TEXT_RULE}") == 4
+    for prompt in ('prompt = f"""{_read_file_safe(SCRIPT_DIR / "prompts/CLAUDE-scheduling.md")}',
+                   'prompt = f"""You are an EA reply assistant.',
+                   'prompt = f"""You are the EA agent responding',
+                   "prompt = f\"\"\"{_PS['continuation_header']}"):
+        i = turn.index(prompt)
+        assert turn.index("{OWNER_TEXT_RULE}", i) < turn.index('"""', i + len(prompt)), prompt
+    root_md = (ROOT / "CLAUDE.md").read_text()
+    assert "OWNER-FACING TEXT" not in root_md, "the rule lives in the wrapper, not the operating file"
 
 
 def test_the_send_card_lists_the_files_and_a_live_card_rerenders_on_change():
@@ -1209,8 +1236,8 @@ def test_the_remote_arm_runs_the_same_harness_through_the_gateway():
     # The arm's --bare run discovers no CLAUDE.md, so its main prompt
     # embeds the core; the Claude redo runs in the tree without --bare and
     # takes the copy that leaves the core to auto-discovery.
-    assert ('_build_claude_md(\n                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else []))'
-            in body)
+    assert ('_build_claude_md(\n                needed_modules, list(REMOTE_ARM_ARGS) if arm == "remote" else [], '
+            'named=md_named))' in body)
     assert "redo_instructions = (instructions, _instructions_block(_build_claude_md(needed_modules)))" in body
     assert "claude_prompt = full_prompt.replace(redo_instructions[0], redo_instructions[1], 1)" in body
     assert "_claude_args_for(claude_prompt, [\"--session-id\", session_id])" in _fn_body("handle_message_async")

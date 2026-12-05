@@ -828,18 +828,6 @@ def scheduling_channel_key() -> str:
     return "ea-assistant"
 
 
-def calendar_channel_key() -> str:
-    """The channel key for calendar-protection warnings: "calendar" when
-    that target is configured, else the scheduling key, which itself falls
-    back to the main EA channel."""
-    name = frontend_name()
-    if name == "slack":
-        return "calendar" if _load_webhooks().get("calendar") else scheduling_channel_key()
-    if name == "web":
-        return "calendar" if _web_target("calendar") else scheduling_channel_key()
-    return "ea-assistant"
-
-
 def health_channel_key() -> str:
     """The channel key for health and boundary checks (sentinel, the boundary
     audit, the outbound-web and preference-rule reviews): "health" when that

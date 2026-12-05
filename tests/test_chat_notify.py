@@ -307,29 +307,15 @@ def test_health_key_falls_back_to_the_main_channel(monkeypatch):
     assert chat_notify.health_channel_key() == "health"
 
 
-def test_calendar_key_prefers_calendar_then_scheduling_then_main(monkeypatch):
-    monkeypatch.setattr(chat_notify, "frontend_name", lambda: "web")
-    # No `"frontend": "web"` in the block, so no Scheduling channel of its own.
-    cfg = {"web": {"notify": {"calendar": {"channel": "sched"},
-                              "scheduling": {"channel": "main"}}}}
-    monkeypatch.setattr(chat_notify, "_chat_cfg", lambda: cfg)
-    assert chat_notify.calendar_channel_key() == "calendar"
-    assert slack_notifier.calendar_channel_key() == "calendar"
-    del cfg["web"]["notify"]["calendar"]
-    assert chat_notify.calendar_channel_key() == "scheduling"
-    cfg["web"]["notify"] = {}
-    assert chat_notify.calendar_channel_key() == "ea-assistant"
-    monkeypatch.setattr(chat_notify, "frontend_name", lambda: "slack")
-    monkeypatch.setattr(chat_notify, "_load_webhooks", lambda: {})
-    assert chat_notify.calendar_channel_key() == "ea-assistant"
-    monkeypatch.setattr(chat_notify, "_load_webhooks", lambda: {"calendar": "https://hooks.example/C"})
-    assert chat_notify.calendar_channel_key() == "calendar"
-
-
-def test_calendar_reconciler_routes_through_the_calendar_key():
+def test_calendar_protection_changes_post_nothing():
+    """49 "Calendar protection changed" posts in the Scheduling channel got
+    no reply in six weeks. The reconciler writes its lines to its log, and
+    no channel key serves it any more."""
     root = Path(__file__).resolve().parent.parent
     src = (root / "preprocessor/calendar_reconciler.py").read_text()
-    assert "calendar_channel_key()" in src and 'post_to_slack("personal"' not in src
+    assert "post_to_slack" not in src and "chat_notify" not in src
+    assert not hasattr(chat_notify, "calendar_channel_key")
+    assert not hasattr(slack_notifier, "calendar_channel_key")
 
 
 def test_the_health_senders_route_through_the_health_key():
@@ -438,15 +424,15 @@ def test_a_web_notify_entry_names_the_channel_and_the_keys_follow_it(web_env, ca
     # a room the bot never made posts nothing
     assert chat_notify.post("health", "x", _bypass_quiet=True) is False
     assert "'r9'" in capsys.readouterr().out and store.channel("r9") is None
-    assert (chat_notify.scheduling_channel_key(), chat_notify.calendar_channel_key(),
-            chat_notify.health_channel_key()) == ("scheduling", "scheduling", "health")
+    assert (chat_notify.scheduling_channel_key(),
+            chat_notify.health_channel_key()) == ("scheduling", "health")
     # with no map, scheduling output goes to Scheduling while it is on
     web_env.block({})
-    assert (chat_notify.scheduling_channel_key(), chat_notify.calendar_channel_key(),
-            chat_notify.health_channel_key()) == ("scheduling", "scheduling", "ea-assistant")
+    assert (chat_notify.scheduling_channel_key(),
+            chat_notify.health_channel_key()) == ("scheduling", "ea-assistant")
     web_env.block({"sched": False})
-    assert (chat_notify.scheduling_channel_key(), chat_notify.calendar_channel_key(),
-            chat_notify.health_channel_key()) == ("ea-assistant",) * 3
+    assert (chat_notify.scheduling_channel_key(),
+            chat_notify.health_channel_key()) == ("ea-assistant",) * 2
     assert chat_notify.llm_tool_grants() == ""
 
 

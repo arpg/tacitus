@@ -1782,7 +1782,7 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
                    f"{_clean(m.get('entity'), 60)}; say *unmerge {m.get('id', '')}* if wrong")
     if ok:
         out += ["", f":envelope: *{_sections.word('draft', 'post')}* ({len(ok)}): Send, Edit or No reply needed on "
-                    f"each card in {_card_place()}; one Send-all card when several are ready"]
+                    f"each card in {_card_place()}"]
         out += [f"- {line}" for _r, line in ok]
     if lists["needs"]:
         out += ["", f":question: *{_sections.word('needs', 'post')}* ({len(lists['needs'])})"]

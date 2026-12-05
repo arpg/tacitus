@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
-# The one-command front door to the EA system.
+# The one-command front door to Tacitus.
 #
 #   git clone https://github.com/arpg/tacitus.git ea-system && cd ea-system && ./install.sh
 #   curl -fsSL https://raw.githubusercontent.com/arpg/tacitus/main/install.sh | bash
 #
-# Checks the prerequisites, installs Claude Code for the invoking user,
-# clones the repository when it is not already here, installs the Python
-# packages the way scripts/install/setup.sh does, and starts Claude Code in the checkout
+# Prints the banner and the product name, checks the prerequisites,
+# installs Claude Code for the invoking user, clones the repository when
+# it is not already here, installs the Python packages the way
+# scripts/install/setup.sh does, and starts Claude Code in the checkout
 # with the setup skill (.claude/skills/setup/SKILL.md) as the first
 # message. The skill asks the setup questions one at a time and ends with
 # scripts/ea-doctor.py green.
@@ -21,13 +22,17 @@
 #   EA_SRC        where to clone (default: $HOME/ea-system)
 #   EA_REPO       the clone URL (default: the arpg/tacitus GitHub URL)
 #   EA_PYTHON     the python3 to use when the first on PATH is too old
+#   EA_BRAND_FILE a JSON file whose "product" key names the product (else
+#                 config/brand.json in the checkout, else Tacitus)
+#   NO_COLOR      set: no color, as when the output is not a terminal
 #
 # Runs under bash 3.2 (macOS ships it): no arrays, no line-to-array
 # reads, no case-folding expansions. Every step says when it is already done, so a
 # second run moves on. The prerequisite check uses shell builtins only, so
-# it can name what is missing on a machine with almost nothing on PATH.
-# Everything is wrapped in main so a piped run reads the whole script
-# before it runs any of it.
+# it can name what is missing on a machine with almost nothing on PATH;
+# python3 runs only once the check has found one new enough. Everything is
+# wrapped in main so a piped run reads the whole script before it runs any
+# of it.
 
 set -eu
 # The PATH the user's shell had, for the hand-off hint (the script adds
@@ -41,22 +46,52 @@ MIN_PY_MINOR=10
 MAX_PY_MINOR=14
 DEFAULT_REPO="https://github.com/arpg/tacitus.git"
 CLAUDE_INSTALLER="https://claude.ai/install.sh"
+DEFAULT_PRODUCT="Tacitus"
 
 MODE="install"
 SETUP_PROFILE=""
 SETUP_CMD="/setup"
 PLATFORM=""
+PLATFORM_NAME=""
 PKG_HINT=""
 PY=""
 PY_VERSION=""
 SRC=""
 MISSING=0
+PRODUCT="$DEFAULT_PRODUCT"
+VERSION=""
+SUMMARY_SHOWN=0
+NL="
+"
+
+# Color only on a terminal, and never with NO_COLOR or a dumb terminal.
+BOLD=""; DIM=""; GREEN=""; RED=""; YELLOW=""; RESET=""
+setup_color() {
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+        BOLD="$(printf '\033[1m')"; DIM="$(printf '\033[2m')"
+        GREEN="$(printf '\033[32m')"; RED="$(printf '\033[31m')"
+        YELLOW="$(printf '\033[33m')"; RESET="$(printf '\033[0m')"
+    fi
+}
 
 say()  { printf '%s\n' "$*"; }
+# A heading: a blank line, then the words in bold.
+heading() { printf '\n%s%s%s\n' "$BOLD" "$*" "$RESET"; }
 # A tool on PATH or in /usr/bin: the hints stay right on a bare PATH.
 have() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/bin/$1" ]; }
-row()  { printf '  %-8s %-12s %s\n' "$1" "$2" "$3"; }
-die()  { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
+# One row of the prerequisite table: the state, the tool, what it says.
+row()  {
+    local color=""
+    case "$1" in
+        ok) color="$GREEN" ;;
+        MISSING) color="$RED" ;;
+        *) color="$YELLOW" ;;
+    esac
+    printf '  %s%-8s%s %-12s %s\n' "$color" "$1" "$RESET" "$2" "$3"
+}
+# The command that fixes a missing row, on the line under it.
+fix()  { printf '  %-8s %-12s   %s\n' "" "" "$*"; }
+die()  { printf '\ninstall.sh stopped: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     say "usage: install.sh [--check | --no-launch] [--profile reviewer|assistant|collaborator]"
@@ -79,14 +114,70 @@ set_profile() {
     SETUP_CMD="/setup --profile $SETUP_PROFILE"
 }
 
+# ── The banner and the name ─────────────────────────────────────────
+
+# The inscription: plain ASCII, under 60 columns. The V is the Roman
+# inscription letter.
+banner() {
+    say ""
+    say "  ${DIM}============================================${RESET}"
+    say "                 ${BOLD}T A C I T V S${RESET}"
+    say "               sine ira et studio"
+    say "  ${DIM}============================================${RESET}"
+    say ""
+}
+
+# PRODUCT: the "product" key of the brand file, when it is 1 to 24
+# letters, digits, spaces, hyphens, apostrophes or periods and starts with
+# a letter (scripts/install/product_name.py checks a name the same way).
+# The python3 is the one the check found; without one the name stays.
+read_brand() {
+    local file="${EA_BRAND_FILE:-}" name=""
+    if [ -z "$file" ] && [ -n "$SRC" ] && [ -f "$SRC/config/brand.json" ]; then
+        file="$SRC/config/brand.json"
+    fi
+    [ -n "$file" ] && [ -n "$PY" ] || return 0
+    name="$("$PY" -I -c '
+import json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        value = json.load(f).get("product")
+except Exception:
+    sys.exit(0)
+if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 .\x27-]{0,23}", value):
+    print(value)
+' "$file" 2>/dev/null)" || name=""
+    if [ -n "$name" ]; then
+        PRODUCT="$name"
+    fi
+}
+
+# VERSION: the checkout's release, when git can name one.
+read_version() {
+    if [ -n "$SRC" ] && command -v git >/dev/null 2>&1; then
+        VERSION="$(git -C "$SRC" describe --tags 2>/dev/null || true)"
+    fi
+}
+
+introduce() {
+    say "Setting up $PRODUCT on this computer."
+    if [ "$PRODUCT" != "$DEFAULT_PRODUCT" ]; then
+        if [ -n "$VERSION" ]; then
+            say "Powered by Tacitus $VERSION."
+        else
+            say "Powered by Tacitus."
+        fi
+    fi
+}
+
 # ── Platform ────────────────────────────────────────────────────────
 
 detect_platform() {
     # $OSTYPE is set by bash itself, so this needs no uname on PATH.
     case "${OSTYPE:-}" in
-        linux*)  PLATFORM="linux" ;;
-        darwin*) PLATFORM="macos" ;;
-        *) die "unsupported platform '${OSTYPE:-unknown}': the EA runs on Linux (WSL2 included) and macOS." ;;
+        linux*)  PLATFORM="linux"; PLATFORM_NAME="Linux" ;;
+        darwin*) PLATFORM="macos"; PLATFORM_NAME="macOS" ;;
+        *) die "this computer runs '${OSTYPE:-an unknown system}'. $PRODUCT runs on Linux and macOS (WSL2 is untested)." ;;
     esac
 }
 
@@ -144,6 +235,7 @@ py_version_ok() {
 # Homebrew one is usually the answer.
 find_python() {
     local c path
+    PY=""
     # Homebrew's python@3.1x keeps an unversioned python3 in libexec/bin,
     # so that directory can go first on PATH for the scripts that call
     # `python3`.
@@ -166,37 +258,40 @@ find_python() {
 
 check_prereqs() {
     local v path hint sudo_bin
-    say "Prerequisites ($PLATFORM):"
+    heading "What this computer already has ($PLATFORM_NAME)"
 
     if path="$(command -v git 2>/dev/null)"; then
         v="$(git --version 2>/dev/null || true)"
-        row ok git "${v#git version }"
+        row ok git "${v#git version }, to download the code"
     else
         if [ "$PLATFORM" = "macos" ]; then hint="xcode-select --install"; else hint="$(pkg_hint git git)"; fi
-        row MISSING git "$hint"
+        row MISSING git "downloads the code. To install it, type:"
+        fix "$hint"
         MISSING=$((MISSING + 1))
     fi
 
     if path="$(command -v curl 2>/dev/null)"; then
         v="$(curl --version 2>/dev/null || true)"
         v="${v#curl }"
-        row ok curl "${v%% *}"
+        row ok curl "${v%% *}, to download Claude Code"
     else
-        row MISSING curl "$(pkg_hint curl curl)"
+        row MISSING curl "downloads Claude Code. To install it, type:"
+        fix "$(pkg_hint curl curl)"
         MISSING=$((MISSING + 1))
     fi
 
-    if find_python; then
-        row ok python3 "$PY_VERSION ($PY)"
+    if [ -n "$PY" ]; then
+        row ok python3 "$PY_VERSION ($PY), to run setup"
         if "$PY" -m pip --version >/dev/null 2>&1; then
-            row ok pip "$PY -m pip"
+            row ok pip "to install the Python packages"
         else
             if [ "$PLATFORM" = "macos" ]; then
                 hint="$PY -m ensurepip --upgrade"
             else
                 hint="$(pkg_hint python3-pip python)"
             fi
-            row MISSING pip "$hint"
+            row MISSING pip "installs the Python packages. To install it, type:"
+            fix "$hint"
             MISSING=$((MISSING + 1))
         fi
     else
@@ -206,9 +301,11 @@ check_prereqs() {
             hint="$(pkg_hint "python3 python3-pip" python)"
         fi
         if [ -n "${PY_TOO_NEW:-}" ]; then
-            hint="$PY_TOO_NEW is newer than the requirements support; $hint"
+            row MISSING python3 "runs setup; it must be 3.$MIN_PY_MINOR to 3.$MAX_PY_MINOR, and $PY_TOO_NEW is newer than the requirements support. To install one, type:"
+        else
+            row MISSING python3 "runs setup; it must be 3.$MIN_PY_MINOR to 3.$MAX_PY_MINOR. To install it, type:"
         fi
-        row MISSING python3 "3.$MIN_PY_MINOR to 3.$MAX_PY_MINOR; $hint"
+        fix "$hint"
         MISSING=$((MISSING + 1))
     fi
 
@@ -220,20 +317,22 @@ check_prereqs() {
     fi
     if [ -n "$sudo_bin" ]; then
         if "$sudo_bin" -n true 2>/dev/null; then
-            row ok sudo "passwordless"
+            row ok sudo "works without a password"
         else
             # A password prompt later is fine; the account must have the
             # right, which membership of the admin group shows without asking.
             case " $(id -nG 2>/dev/null) " in
                 *" sudo "*|*" wheel "*|*" admin "*)
-                    row ok sudo "prompts for your password when the setup skill creates the ea-bot account" ;;
+                    row ok sudo "asks for your password later, when setup needs it" ;;
                 *)
-                    row MISSING sudo "your account has no sudo rights: ask an administrator to add you to the sudo (or wheel) group"
+                    row MISSING sudo "your account cannot use sudo, which setup needs to create the assistant's own user account."
+                    fix "Ask an administrator to add you to the sudo (or wheel) group."
                     MISSING=$((MISSING + 1)) ;;
             esac
         fi
     else
-        row MISSING sudo "as root: $(pkg_hint sudo sudo | sed 's/^sudo //'), then add your account to the sudo (or wheel) group"
+        row MISSING sudo "setup needs it to create the assistant's own user account. As root, type:"
+        fix "$(pkg_hint sudo sudo | sed 's/^sudo //'), then add your account to the sudo (or wheel) group"
         MISSING=$((MISSING + 1))
     fi
 
@@ -241,95 +340,143 @@ check_prereqs() {
     # ~/.local/bin, so node is not a prerequisite.
     if path="$(command -v claude 2>/dev/null)"; then
         v="$(claude --version 2>/dev/null || true)"
-        row ok "Claude Code" "${v%% *} ($path)"
+        row ok "Claude Code" "${v%% *} ($path), runs setup"
     elif [ -x "$HOME/.local/bin/claude" ]; then
-        row ok "Claude Code" "$HOME/.local/bin/claude (not on PATH; this script adds it)"
+        row ok "Claude Code" "$HOME/.local/bin/claude (not on PATH yet; this script adds it)"
     else
-        row todo "Claude Code" "not installed; this script runs: curl -fsSL $CLAUDE_INSTALLER | bash"
+        row "to do" "Claude Code" "not installed yet; this script installs it"
     fi
 
+    say ""
     if [ "$MISSING" -gt 0 ]; then
-        say ""
-        say "$MISSING prerequisite(s) missing. Install them with the commands above, then run install.sh again."
+        if [ "$MISSING" -eq 1 ]; then
+            say "${RED}1 thing is missing.${RESET} Type the command under it, then run install.sh again."
+        else
+            say "${RED}$MISSING things are missing.${RESET} Type the commands under them, then run install.sh again."
+        fi
         return 1
     fi
+    say "${GREEN}Everything setup needs is here.${RESET}"
     return 0
+}
+
+# The steps that stay the person's own for the chosen mode, from the list
+# setup itself reads (scripts/install/owner_steps.py). Printed once, when
+# a checkout and a python3 are here.
+owner_summary() {
+    local out
+    [ "$SUMMARY_SHOWN" = 0 ] && [ -n "$PY" ] && [ -n "$SRC" ] \
+        && [ -f "$SRC/scripts/install/owner_steps.py" ] || return 0
+    if [ -n "$SETUP_PROFILE" ]; then
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --mode "$SETUP_PROFILE" --platform "$PLATFORM" 2>/dev/null)" || out=""
+    else
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --platform "$PLATFORM" 2>/dev/null)" || out=""
+    fi
+    [ -n "$out" ] || return 0
+    SUMMARY_SHOWN=1
+    heading "${out%%"$NL"*}"
+    say "${out#*"$NL"}"
 }
 
 # ── Steps ───────────────────────────────────────────────────────────
 
 install_claude() {
     export PATH="$HOME/.local/bin:$PATH"
+    heading "Step 1 of 3: Claude Code, the program that runs setup"
     if command -v claude >/dev/null 2>&1; then
-        say "Claude Code: already installed ($(command -v claude))"
+        say "  Claude Code: already installed ($(command -v claude))."
         return 0
     fi
-    say "Claude Code: installing for ${USER:-you} with the native installer..."
+    say "  Installing it for ${USER:-you} in ~/.local/bin, from claude.ai."
+    say "  This needs no password."
     # Downloaded to a file and run from it: `curl | bash </dev/null` would
     # hand bash /dev/null as its script and leave curl writing to a closed pipe.
     inst="$(mktemp "${TMPDIR:-/tmp}/claude-install.XXXXXX")"
     if ! curl -fsSL "$CLAUDE_INSTALLER" -o "$inst"; then
         rm -f "$inst"
-        die "could not download the Claude Code installer from $CLAUDE_INSTALLER"
+        die "could not download the Claude Code installer from $CLAUDE_INSTALLER. Check this computer's internet connection, then run install.sh again."
     fi
     if ! bash "$inst" </dev/null; then
         rm -f "$inst"
-        die "the Claude Code installer failed; run it yourself: curl -fsSL $CLAUDE_INSTALLER | bash"
+        die "the Claude Code installer failed (its own message is above). Run it yourself with: curl -fsSL $CLAUDE_INSTALLER | bash"
     fi
     rm -f "$inst"
     if ! command -v claude >/dev/null 2>&1; then
-        die "the installer finished but 'claude' is not in $HOME/.local/bin; see https://claude.ai/claude-code"
+        die "the Claude Code installer finished, but 'claude' is not in $HOME/.local/bin. See https://claude.ai/claude-code"
     fi
-    say "Claude Code: installed ($(command -v claude)). If a new shell cannot find it, add \$HOME/.local/bin to PATH."
+    say "  Claude Code: installed ($(command -v claude))."
+    say "  If a new terminal cannot find it, add \$HOME/.local/bin to PATH."
 }
 
 is_checkout() { [ -f "$1/scripts/install/setup.sh" ] && [ -d "$1/preprocessor" ]; }
 
 # SRC: the checkout this script is in, the checkout the user is standing
-# in, or a fresh clone at EA_SRC.
-find_or_clone_src() {
+# in, or the one at EA_SRC. Clones nothing; SRC_WHERE says which.
+SRC_WHERE=""
+locate_src() {
     local here top
     if [ -n "${BASH_SOURCE:-}" ] && [ -f "${BASH_SOURCE:-}" ]; then
         here="$(cd "$(dirname "${BASH_SOURCE:-}")" && pwd)"
         if is_checkout "$here"; then
-            SRC="$here"
-            say "Checkout: $SRC (this one)"
+            SRC="$here"; SRC_WHERE="this folder"
             return 0
         fi
     fi
     if is_checkout "$PWD"; then
-        SRC="$PWD"
-        say "Checkout: $SRC (the current directory)"
+        SRC="$PWD"; SRC_WHERE="the current folder"
         return 0
     fi
     if top="$(git rev-parse --show-toplevel 2>/dev/null)" && is_checkout "$top"; then
-        SRC="$top"
-        say "Checkout: $SRC (the repository around the current directory)"
+        SRC="$top"; SRC_WHERE="the repository around the current folder"
         return 0
     fi
-    SRC="${EA_SRC:-$HOME/ea-system}"
-    if is_checkout "$SRC"; then
-        say "Checkout: already cloned at $SRC"
+    if is_checkout "${EA_SRC:-$HOME/ea-system}"; then
+        SRC="${EA_SRC:-$HOME/ea-system}"; SRC_WHERE="downloaded before"
         return 0
     fi
-    if [ -e "$SRC" ]; then
-        die "$SRC exists and is not an ea-system checkout; set EA_SRC to another path"
-    fi
-    say "Checkout: cloning ${EA_REPO:-$DEFAULT_REPO} to $SRC..."
-    if ! git clone "${EA_REPO:-$DEFAULT_REPO}" "$SRC" </dev/null; then
-        die "clone failed. The repository is private: you need access, and either 'gh auth login' or an SSH key (then EA_REPO=git@github.com:arpg/tacitus.git)."
-    fi
+    SRC=""
+    return 1
 }
 
-# The same step as scripts/install/setup.sh: the packages go into the python3 the scripts
-# call. The import probe names the load-bearing packages, so a second
-# run skips pip.
-install_python_packages() {
-    if "$PY" -c 'import msal, requests, bs4, googleapiclient, google_auth_oauthlib, slack_bolt, ortools, docx' >/dev/null 2>&1; then
-        say "Python packages: already installed"
+find_or_clone_src() {
+    local dest repo
+    heading "Step 2 of 3: the code"
+    if [ -n "$SRC" ]; then
+        say "  Checkout: already here at $SRC ($SRC_WHERE)."
         return 0
     fi
-    say "Python packages: installing requirements.txt into $PY..."
+    dest="${EA_SRC:-$HOME/ea-system}"
+    repo="${EA_REPO:-$DEFAULT_REPO}"
+    if [ -e "$dest" ]; then
+        die "$dest already exists and is not a checkout of the code. Move it, or set EA_SRC to another folder and run install.sh again."
+    fi
+    say "  Downloading it from $repo to $dest."
+    say "  This needs no password."
+    if ! git clone "$repo" "$dest" </dev/null; then
+        die "could not download the code from $repo (git's message is above). Check this computer's internet connection and run install.sh again. For a fork, set EA_REPO to its clone URL."
+    fi
+    SRC="$dest"
+    say "  Checkout: downloaded to $SRC."
+}
+
+# The same step as scripts/install/setup.sh: the packages go into the
+# python3 the scripts call. The probe asks for every package
+# requirements.txt names, so a second run skips pip and a new requirement
+# runs it. It runs without -I: pip's user site-packages must count.
+install_python_packages() {
+    heading "Step 3 of 3: the Python packages"
+    if "$PY" -c '
+import importlib.metadata as md, re, sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    name = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line.split("#", 1)[0])
+    if name:
+        md.version(name.group(1))
+' "$SRC/requirements.txt" >/dev/null 2>&1; then
+        say "  Python packages: already installed."
+        return 0
+    fi
+    say "  Installing the packages in requirements.txt into $PY."
+    say "  This takes a few minutes and needs no password."
     # PEP 668: the flag goes only to an externally managed interpreter, and
     # pip runs once, so a failure shows its own error, not the refusal.
     pip_flags=""
@@ -337,9 +484,9 @@ install_python_packages() {
         pip_flags="--break-system-packages"
     fi
     if ! "$PY" -m pip install $pip_flags -r "$SRC/requirements.txt" </dev/null; then
-        die "pip could not install requirements.txt into $PY ($("$PY" -V 2>&1)). The lines above name the package; a Python newer than its published wheels is the usual cause: install Python 3.12 and run again."
+        die "pip could not install the Python packages into $PY ($("$PY" -V 2>&1)). The lines above name the package. The usual cause is a Python newer than the packages support: install Python 3.12 and run install.sh again."
     fi
-    say "Python packages: installed"
+    say "  Python packages: installed."
 }
 
 # The scripts call `python3`; when the one that qualified is elsewhere,
@@ -354,23 +501,36 @@ prefer_python() {
         mkdir -p "$shim"
         ln -sf "$PY" "$shim/python3"
         export PATH="$shim:$PATH"
-        say "python3: using $PY (first on PATH for this session through $shim)"
+        say "  Setup uses the Python at $PY (first on PATH for this session, through $shim)."
     fi
+}
+
+what_next() {
+    say "  Setup opens a page with its questions. Answer them in your browser,"
+    say "  on your phone, or here in the terminal, one at a time."
+    say "  Setup says before each step that needs your password."
 }
 
 launch() {
     cd "$SRC"
-    say ""
     if [ "$MODE" = "no-launch" ]; then
-        say "Ready. To finish the install, run:"
+        heading "Ready. To finish the install, run:"
         case ":$ORIG_PATH:" in
             *":$HOME/.local/bin:"*) ;;
             *) say "  export PATH=\"\$HOME/.local/bin:\$PATH\"   # and add it to your shell profile" ;;
         esac
         say "  cd $SRC"
         say "  claude \"$SETUP_CMD\""
+        say ""
+        say "  If Claude Code asks you to sign in, use your Claude Pro or Max account."
+        what_next
         exit 0
     fi
+    heading "What happens next"
+    say "  Claude Code starts here and runs setup. If it asks you to sign in,"
+    say "  use your Claude Pro or Max account."
+    what_next
+    say ""
     say "Starting Claude Code with the setup skill..."
     # A piped run has the script on stdin; the session needs the terminal.
     if [ ! -t 0 ] && [ -r /dev/tty ]; then
@@ -394,16 +554,28 @@ main() {
         esac
         shift
     done
+    setup_color
+    banner
+    # The python3 the check reports, found first so the brand file can be
+    # read before the table; no python3 runs until one qualifies.
+    find_python || true
+    locate_src || true
+    read_brand
+    read_version
+    introduce
     detect_platform
     if ! check_prereqs; then
         exit 1
     fi
+    owner_summary
     if [ "$MODE" = "check" ]; then
+        say ""
+        say "This was only a check: nothing was installed. To install, run install.sh without --check."
         exit 0
     fi
-    say ""
     install_claude
     find_or_clone_src
+    owner_summary
     install_python_packages
     prefer_python
     launch

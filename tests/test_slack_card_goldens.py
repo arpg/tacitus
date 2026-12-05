@@ -17,7 +17,7 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "fixtures" / "slack_cards"
 GOLDENS = sorted(GOLDEN_DIR.glob("*__*.json"))
 SHORT_VALUE_MAX = 64
 BUILDERS = {
-    "build_send_confirmation", "post_schedule_send_confirmation", "post_bulk_card",
+    "build_send_confirmation", "post_schedule_send_confirmation",
     "post_event_confirmation", "post_event_update_confirmation",
     "post_event_delete_confirmation", "room_picker", "replace_buttons_with_status",
     "post_dm_breadcrumb",

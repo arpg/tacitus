@@ -105,6 +105,18 @@ def fail(name, detail="", fix=""):
 from log_redact import share_mask  # noqa: E402,F401
 
 
+def header() -> str:
+    """The line above the rows: the product's name, and Tacitus under a
+    product of another name (scripts/install/product_name.py)."""
+    try:
+        sys.path.append(str(REPO / "scripts" / "install"))  # appended: shadows nothing
+        import product_name
+        name = product_name.product_name()
+    except Exception:
+        name = "Tacitus"
+    return f"{name} health check" + ("" if name == "Tacitus" else ", powered by Tacitus")
+
+
 def _read_env(path: Path) -> dict:
     out: dict = {}
     try:
@@ -376,8 +388,7 @@ def _private_dir() -> Path:
 
 # Stores the bot reads at click time; they live in the private dir, out of
 # the LLM user's reach.
-PRIVATE_STORES = ("button-payloads.json", "draft-confirmations.json",
-                  "bulk-send-batches.json")
+PRIVATE_STORES = ("button-payloads.json", "draft-confirmations.json")
 WEBHOOKS = "slack_webhooks.json"
 
 
@@ -2236,6 +2247,7 @@ def main() -> int:
         out.append(json.dumps(doc, indent=1))
     else:
         mark = {"PASS": "  ok  ", "WARN": " warn ", "FAIL": " FAIL "}
+        out.append(header())
         for r in RESULTS:
             line = f"[{mark[r['status']]}] {r['name']}"
             if r["detail"]:

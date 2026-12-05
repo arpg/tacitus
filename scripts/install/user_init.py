@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-EA System – User Initialization Script
+Tacitus: user initialization
 
 Interactive setup for new users. Captures preferences, authenticates
 with email/calendar services, and optionally analyzes writing style
@@ -42,6 +42,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owner_steps  # noqa: E402
+import product_name  # noqa: E402
 import setup_questions as Q  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -964,8 +966,7 @@ def google_sign_in() -> None:
         print("  You can set this up later.")
 
 
-WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
-                  f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
+WEB_SERVE_LINE = owner_steps.WEB_SERVE_LINE
 
 
 def write_chat(values: dict, ctx: dict | None = None) -> dict | None:
@@ -1667,7 +1668,7 @@ def main():
     global ANSWERS
 
     parser = argparse.ArgumentParser(
-        description="EA System User Initialization",
+        description=f"{product_name.product_name()} user initialization",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
@@ -1788,7 +1789,7 @@ def main():
     # Full setup
     print()
     print("=" * 60)
-    print("  EA System – User Initialization")
+    print(f"  {product_name.product_name()}: user initialization")
     print("=" * 60)
     print()
     print(f"  EA directory: {EA_DIR}")

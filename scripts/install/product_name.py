@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""The product name the install path shows.
+
+The name is the `product` key of the brand file: the file EA_BRAND_FILE
+names, else config/brand.json in this checkout when it exists. A name is
+1 to 24 letters, digits, spaces, hyphens, apostrophes or periods and
+starts with a letter; any other value, a missing file or a file that is
+not JSON gives Tacitus. install.sh checks a name the same way, with the
+python3 its prerequisite check found.
+
+    python3 scripts/install/product_name.py     # prints the name
+
+Standard library only.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+DEFAULT = "Tacitus"
+REPO = Path(__file__).resolve().parents[2]
+_NAME = re.compile(r"[A-Za-z][A-Za-z0-9 .'-]{0,23}")
+
+
+def valid(value) -> bool:
+    return isinstance(value, str) and bool(_NAME.fullmatch(value))
+
+
+def brand_file(env=None, repo: Path = REPO) -> Path | None:
+    env = os.environ if env is None else env
+    named = env.get("EA_BRAND_FILE") or ""
+    if named:
+        return Path(named)
+    default = repo / "config" / "brand.json"
+    return default if default.is_file() else None
+
+
+def product_name(env=None, repo: Path = REPO) -> str:
+    path = brand_file(env, repo)
+    if path is None:
+        return DEFAULT
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")).get("product")
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT
+    return value if valid(value) else DEFAULT
+
+
+if __name__ == "__main__":
+    print(product_name())
+    sys.exit(0)
