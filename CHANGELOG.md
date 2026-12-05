@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **The installer takes Codex in place of Claude Code.** With Codex on
+  the machine and no Claude Code, `./install.sh` installs no Claude Code,
+  says setup will use Codex, and opens the setup page in your browser.
+  With both, `--harness codex` (or `EA_HARNESS=codex`) picks Codex. The
+  pick is recorded, and setup's "Claude or Codex" question starts from it.
 - **The daily web check tells you what it found.** A check that found
   requests to look at (a blocked fetch, a long or encoded address, an
   unusual number of requests) now reaches you: the status light shows "Web
