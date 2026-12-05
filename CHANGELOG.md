@@ -6,6 +6,13 @@ repository that preceded it.
 
 ## Unreleased
 
+- **Chat turns carry less, and each turn records what it carried.** Guides
+  and skills load on whole words ("newsletter" no longer loads the letter
+  skill, "remove my name" no longer starts a scheduling turn), the main
+  prompt stops restating two rules of CLAUDE.md, and `python3
+  preprocessor/prompt_size.py report` shows each lane's prompt bytes by
+  part. An optional setting, `scheduling_digest`, off by default, gives a
+  scheduling turn a 6 KB digest of the 39 KB rules (docs/llm-lanes.md).
 - **A product can give Tacitus its own name.** An install's brand (the
   product's name, the assistant's name, "Powered by Tacitus") sets the
   app's title and Home Screen name, the label on the assistant's
