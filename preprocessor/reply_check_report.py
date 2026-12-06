@@ -531,10 +531,9 @@ def fires(r: dict, *, retired: bool) -> bool:
     """Whether the trigger set (today's, with `retired` the set before the
     retirements) fires on a logged bounce: a flagged sentence still matches
     a trigger of its kind, and the turn made no read of that kind (the
-    record's reads before the pass). A turn another harness answered never
-    fires (reply_check.applies)."""
-    if r.get("harness") not in (None, "claude"):
-        return False
+    record's reads before the pass). Every logged bounce is a turn the
+    check applied to (reply_check.applies), so the turn's harness never
+    decides it here."""
     reads = r.get("reads_before") or {}
     for kind in _rc.KINDS:
         if kind in ("ledger", "mail") and int(reads.get(kind) or 0) > 0:

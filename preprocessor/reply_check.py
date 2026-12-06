@@ -241,7 +241,7 @@ def record(*, ts: str, room: str, thread_ts: str, model: str, effort: str, sessi
     never the reply itself."""
     c = check_result or {"reads": {}, "reasons": [], "patterns": [], "bounce": False}
     r = {"ts": ts, "room": room, "thread_ts": thread_ts, "model": model, "effort": effort,
-         "session": (session or "")[:8], "harness": "claude", "bounce": bool(c.get("bounce")),
+         "session": (session or "")[:8], "bounce": bool(c.get("bounce")),
          "reads_before": c.get("reads") or {}, "turn_s": round(float(turn_s or 0), 1),
          "turn_total_usd": round(float(turn_total_usd or 0), 4)}
     if r["bounce"]:

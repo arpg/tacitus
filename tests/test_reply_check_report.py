@@ -133,14 +133,13 @@ def test_the_backtest_keeps_every_catch_and_names_a_lost_one():
         _bounce("2026-10-01T13:00:00+00:00", {"ledger": ["I replied and closed it."]}),   # a catch it drops
         _bounce("2026-10-01T14:00:00+00:00", {"ledger": ["The form is still open."]},
                 reads_before={"ledger": 1, "mail": 0, "web": 0}),                       # a read: never fired
-        _bounce("2026-10-01T15:00:00+00:00", {"negative": ["I could not find it."]}, harness="codex"),
     ]
     b = rr.backtest(rows)
     assert (b["before"], b["after"]) == (4, 1)
     assert (b["catches_before"], b["catches_after"]) == (2, 1)
     assert b["lost"] == [{"ts": "2026-10-01T13:00:00+00:00", "reasons": [], "patterns": ["ledger:closed-on"]}]
     assert b["dropped"]["unchanged"] == 1 and b["dropped"]["no read"] == 1
-    assert b["saved_s"] == 36.0 and b["saved_usd"] == 0.6 and b["never_fires_today"] == 2
+    assert b["saved_s"] == 36.0 and b["saved_usd"] == 0.6 and b["never_fires_today"] == 1
     text = rr.render_backtest(b, "2026-10-01", "now")
     assert "catches lost: 1" in text and "2026-10-01T13:00:00+00:00" in text
 
@@ -186,4 +185,4 @@ def test_the_weeks_and_the_line_from_the_newer_records(tmp_path):
     assert rr.sentence({"checks": 0}) == ""
     assert rr.sentence({"checks": 5, "catches": 0, "room_turns": None, "cost_share": None}) == (
         "Last week Tacitus double-checked 5 replies in your project rooms and kept each one as it was.")
-    assert "—" not in line and "–" not in line
+    assert "\u2014" not in line and "\u2013" not in line
