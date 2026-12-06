@@ -48,9 +48,6 @@ MAIL_SOURCES = ("outlook", "gmail")
 FLAGS = ("password", "browser", "device", "it_wait")
 WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
                   f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
-HOME = {"linux": "/home/ea-bot", "macos": "/Users/ea-bot"}
-# The resident's interpreter for the overlay render (Apple's python3 is 3.9).
-PY = {"linux": "/usr/bin/python3", "macos": "/opt/homebrew/bin/python3"}
 
 HERE_PROMPT = "Claude Code, with a `!` in front"
 SECOND = "the second terminal"
@@ -183,11 +180,12 @@ STEPS: list[dict] = [
           "The tokens and ids you gave above are saved; the root step below starts the bot.",
           owner=True, where="Slack's app settings, in a browser",
           when={"chat": True, "chat_platform": "slack"}, browser=True),
-    # Linux: every step that needs your password is this one command, which
-    # runs only what its checks find missing (deploy/apply-host.sh): the
-    # service account, the install overlay, ea-bot's token login, the web
-    # chat's tailscale serve line, the hardening, the cron lines, then the
-    # root scripts the boundary audit names.
+    # Every step that needs your password is this one command, which runs
+    # only what its checks find missing (deploy/apply-host.sh; on macOS its
+    # order is deploy/apply-host-macos.sh): the service account, the install
+    # overlay, ea-bot's token login, the web chat's tailscale serve line, the
+    # hardened services (on macOS the LaunchDaemons, then mail mediation),
+    # the cron lines, then the root scripts the boundary audit names.
     _step("root", "Run the one root step",
           "One command does each step that needs your password, in order, and only the "
           "ones still missing: {assistant}'s own account, its Claude login, the web chat's "
@@ -197,7 +195,7 @@ STEPS: list[dict] = [
           "it runs; the Claude login prints a link for your browser. Run it again after "
           "every update (docs/SETUP.md 'Hardening').",
           ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
-          when={"platform": "linux"}, password=True, browser=True),
+          password=True, browser=True),
     _step("codex", "Sign ea-bot in to Codex",
           "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
           "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
@@ -208,56 +206,6 @@ STEPS: list[dict] = [
           check=["python3 preprocessor/model_routing.py show"],
           owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
           browser=True),
-    # macOS keeps its separate root steps: no ordering script there creates
-    # the account or installs the services.
-    _step("service-account", "Create the service account",
-          "{assistant} runs as its own user, so a message that tricks it cannot reach your "
-          "files, your tokens or your Send button.",
-          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
-          "the sudoers rule. After it, this page can no longer write the config.",
-          ["sudo ./scripts/install/setup-ea-user-macos.sh"],
-          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
-    _step("bot-login", "Log ea-bot's Claude Code in",
-          "{assistant} works through its own Claude login, kept apart from your own Claude "
-          "Code sessions.",
-          "ea-bot has no keychain: the token goes in ea-bot's settings "
-          "(docs/macos-claude-binary.md).",
-          ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude setup-token"],
-          owner=True, where=SECOND, when={"platform": "macos"}, browser=True),
-    _step("overlay", "Render the install overlay",
-          "Every Claude session reads your institution's facts from this one file.",
-          "Carries your institution's facts into every Claude session. Run both again "
-          "after a change to user-profile.json.",
-          ["sudo -u ea-bot {py} {home}/ea-system/preprocessor/install_overlay.py render",
-           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"],
-          when={"platform": "macos"}),
-    _step("web-serve", "Publish the web chat on your tailnet",
-          "Your phone reaches the chat through this route, on your tailnet only.",
-          "Publishes the web chat on your tailnet, on an HTTPS port of its own "
-          "(docs/SETUP.md 'Web chat'). The services step below asks you to type its "
-          "settings back, then starts the bot; open the chat's address on your phone and "
-          "add it to the Home Screen.",
-          ["{serve}"], owner=True, where=SECOND,
-          when={"chat": True, "chat_platform": "web", "platform": "macos"}, password=True),
-    _step("harden", "Harden and start the services",
-          "The services then run from a code tree {assistant} cannot change, so a tricked "
-          "{assistant} cannot change what runs as you.",
-          "The owner-owned code tree, the owner-private files and the services.",
-          ["sudo bash deploy/macos/install-services.sh"],
-          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
-    # macOS: the root step after the services; mediation is on before the
-    # cron lines.
-    _step("mediation", "Turn on mail mediation",
-          "The mail tokens stay yours: {assistant} reads and drafts mail only through your "
-          "mediator.",
-          "The mediator holds the tokens from here on (docs/SETUP.md 'launchd').",
-          ["sudo bash deploy/enable-mail-mediation.sh"], owner=True, where=SECOND,
-          when={"platform": "macos"}, password=True),
-    _step("cron", "Install the cron lines",
-          "The briefings and the ledger upkeep then run on their own schedule.",
-          "Installs them, pointed at the deployed tree.",
-          ["./scripts/install/setup.sh --profile {profile} --install-cron"],
-          when={"platform": "macos"}),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "
           "not. The briefing shows the whole path once.",
@@ -310,9 +258,8 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
              "google": google, "codex": codex, "drive": drive, "drafting": drafting,
              "mail": mail}
     accounts = [a for a in accounts if a] or ["<account>"]
-    fill = {"profile": mode, "repo": str(repo), "home": HOME[plat], "py": PY[plat],
-            "serve": WEB_SERVE_LINE, "account": accounts[0], "assistant": Q.assistant_name(),
-            "gmail": gmail or "<your Gmail address>"}
+    fill = {"profile": mode, "repo": str(repo), "account": accounts[0],
+            "assistant": Q.assistant_name(), "gmail": gmail or "<your Gmail address>"}
     out = []
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):

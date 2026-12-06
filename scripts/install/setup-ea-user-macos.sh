@@ -355,15 +355,20 @@ echo -n "Deployed source not writable: "; sudo -u ea-bot test -w "$EA_BOT_SCRIPT
 echo -n "State writable: "; sudo -u ea-bot test -w "$EA_BOT_EA_DIR/state" && echo "OK" || echo "FAIL"
 echo -n "Invoking home private: "; sudo -u ea-bot ls "$REAL_HOME/" >/dev/null 2>&1 && echo "FAIL (accessible!)" || echo "OK (private)"
 echo ""
+if [ -n "${EA_APPLY_HOST:-}" ]; then
+    # deploy/apply-host.sh goes on with the login, the services and the rest.
+    echo "Done. The root step goes on with the next steps."
+    exit 0
+fi
 echo "=== Next Steps ==="
 echo "1. Re-login to pick up 'ea' group membership"
 echo "2. Log ea-bot's Claude Code in (/login, then Ctrl+C); the claude.ai Gmail and"
 echo "   Calendar connectors come with that account (docs/SETUP.md 'Claude Code connectors'):"
 echo "   sudo -u ea-bot env HOME=$EA_BOT_HOME claude"
 echo "   (enable the connectors in claude.ai Settings > Connectors for that account)"
-echo "3. Every profile (after the chat platform on assistant): the services, then mail mediation:"
-echo "   sudo bash $SCRIPT_DIR/deploy/macos/install-services.sh"
-echo "   sudo bash $SCRIPT_DIR/deploy/enable-mail-mediation.sh"
+echo "3. Every profile (after the chat platform on assistant): the one root step runs the"
+echo "   overlay, the login, the services, mail mediation and the cron lines:"
+echo "   sudo bash $SCRIPT_DIR/deploy/apply-host.sh"
 echo "4. On assistant, confirm 'isolation: ENFORCED' in ~/.ea-private/logs/*ea-chat-bot.launchd.log"
 echo ""
 echo "Done."

@@ -79,7 +79,10 @@ cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude se
 
 approved in the browser with the EA's subscription account, then stored as
 `env.CLAUDE_CODE_OAUTH_TOKEN` in `/Users/ea-bot/.claude/settings.json`
-(ea-bot, mode 600). Claude reads that file at every start, so the bot, cron
+(ea-bot, mode 600). The one root step (`sudo bash deploy/apply-host.sh`)
+does both through `scripts/install/ea-bot-token.sh` when the token is
+missing: it runs the command above, reads the pasted token without
+echoing it, writes it as ea-bot and proves it with one short turn. Claude reads that file at every start, so the bot, cron
 and `scripts/ea-bot-shell.sh` all get it with no code change.
 
 - **It expires about a year after it is made: renew around 2027-10.** Run the

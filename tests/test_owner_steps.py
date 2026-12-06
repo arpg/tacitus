@@ -81,22 +81,25 @@ def test_counts_per_mode_and_platform():
         return len(O.owner_steps(mode, plat, **kw))
     assert n("assistant", "linux") == n("collaborator", "linux") == 7
     assert n("reviewer", "linux", google=False) == 3
-    assert n("assistant", "macos") == 11, "macOS keeps its separate root steps"
-    assert n("assistant", "linux", codex=True) == 8 and n("assistant", "macos", codex=True) == 11
+    assert n("assistant", "macos") == n("collaborator", "macos") == 7, "one root step on macOS too"
+    assert n("reviewer", "macos") == n("reviewer", "linux") == 6
+    assert n("assistant", "linux", codex=True) == 8 and n("assistant", "macos", codex=True) == 7
     assert n("assistant", "linux", drive=True) == 8 == n("reviewer", "linux", drive=True) + 1
     assert n("assistant", "linux", chat_platform="slack") == 7
     every = O.counts(O.owner_steps("assistant", "linux"))
     assert every == {"total": 7, "password": 1, "browser": 5, "device": 1, "it_wait": 1}
+    assert O.counts(O.owner_steps("assistant", "macos")) == every
     for mode in O.MODES:
-        steps = O.owner_steps(mode, "linux")
-        assert [s["id"] for s in steps if s["password"]] == ["root"], "one step asks for a password"
+        for plat in O.PLATFORMS:
+            steps = O.owner_steps(mode, plat)
+            assert [s["id"] for s in steps if s["password"]] == ["root"], (mode, plat)
 
 
 def test_a_gmail_install_drops_the_outlook_sign_in_and_its_it_wait():
     """A person with no Microsoft account: no Outlook sign-in and no IT
     group to wait for; one Google sign-in for Gmail and the same account's
     calendar, after the Google app."""
-    for plat, outlook_total in (("linux", 7), ("macos", 11)):
+    for plat, outlook_total in (("linux", 7), ("macos", 7)):
         outlook = O.owner_steps("assistant", plat)
         gmail = O.owner_steps("assistant", plat, mail="gmail", gmail="rook.talbot@example.com")
         ids = [s["id"] for s in gmail]
@@ -145,28 +148,27 @@ def test_the_setup_page_reads_its_list_from_the_source():
                     assert s["why"] and isinstance(s["commands"], list)
 
 
-def test_the_page_hands_over_one_root_step_on_linux():
-    """On Linux the page lists the one root step where it listed the service
-    account, the login, the serve line, the hardening, the cron lines and
-    the remaining root steps; the Codex sign-in, which needs ea-bot, comes
-    after it. macOS keeps its separate steps."""
+def test_the_page_hands_over_one_root_step():
+    """On Linux and macOS the page lists the one root step where it listed
+    the service account, the login, the serve line, the hardening (the
+    services on macOS), mail mediation, the cron lines and the remaining
+    root steps; the Codex sign-in, which needs ea-bot, comes after it on
+    Linux."""
     for profile in O.MODES:
-        linux = [s["id"] for s in setup_web.next_steps({"profile": profile, "chat": "web"}, "linux")]
-        for gone in ("service-account", "bot-login", "overlay", "web-serve", "harden", "cron",
-                     "apply-host", "connectors"):
-            assert gone not in linux, (profile, gone)
-        assert linux.index("style") < linux.index("root") < linux.index("checklist")
-        root = next(s for s in setup_web.next_steps({"profile": profile}, "linux") if s["id"] == "root")
-        assert root["commands"] == ["sudo bash deploy/apply-host.sh"] and root["password"]
+        for sysplat in ("linux", "darwin"):
+            ids = [s["id"] for s in setup_web.next_steps({"profile": profile, "chat": "web"}, sysplat)]
+            for gone in ("service-account", "bot-login", "overlay", "web-serve", "harden", "cron",
+                         "mediation", "apply-host", "connectors"):
+                assert gone not in ids, (profile, sysplat, gone)
+            assert ids.index("style") < ids.index("root") < ids.index("checklist")
+            root = next(s for s in setup_web.next_steps({"profile": profile}, sysplat)
+                        if s["id"] == "root")
+            assert root["commands"] == ["sudo bash deploy/apply-host.sh"] and root["password"]
         codex = [s["id"] for s in setup_web.next_steps({"profile": profile, "harness": "codex"},
                                                        "linux")]
         assert codex.index("root") < codex.index("codex") < codex.index("checklist")
         slack = [s["id"] for s in O.owner_steps(profile, "linux", chat_platform="slack")]
         assert profile == "reviewer" or slack.index("slack-app") < slack.index("root")
-        mac = [s["id"] for s in setup_web.next_steps({"profile": profile}, "darwin")]
-        assert "root" not in mac
-        assert mac.index("service-account") < mac.index("harden") < mac.index("mediation") \
-            < mac.index("cron")
 
 
 def test_the_serve_line_has_one_source():
@@ -250,22 +252,21 @@ def test_install_md_counts_and_numbers_match_the_source():
     assert f"there is no step {ids.index('phone') + 1}" in tail
 
 
-def test_install_md_names_each_macos_difference():
-    """On macOS the steps the one root step orders on Linux are separate:
-    the paragraph names each one's command and the macOS count."""
+def test_install_md_says_macos_has_the_same_steps():
+    """On macOS the one root step takes the macOS order: the paragraph says
+    so, names each script it runs there, and the count is the source's."""
     linux = O.owner_steps("assistant", "linux")
     mac = O.owner_steps("assistant", "macos")
+    assert [s["id"] for s in mac] == [s["id"] for s in linux]
     i = [s["id"] for s in linux].index("root") + 1
     tail = _norm(_section("Each part of step", "### Use Tacitus on your other devices"))
-    assert f"On macOS no such script orders them yet, so step {i} is" in tail
-    own = [s for s in mac if s["id"] not in {x["id"] for x in linux}]
-    words = [k for k, v in WORDS.items() if v == len(own)][0]
-    assert f"step {i} is {words} steps of its own" in tail
-    for s in own:
-        for cmd in s["commands"]:
-            assert f"`{cmd}`" in tail, (s["id"], cmd)
+    assert f"On macOS step {i} is the same command" in tail
+    for script in ("deploy/apply-host-macos.sh", "scripts/install/setup-ea-user-macos.sh",
+                   "deploy/macos/install-services.sh", "deploy/enable-mail-mediation.sh"):
+        assert f"`{script}`" in tail, script
+        assert (REPO / script).is_file(), script
     words = [k for k, v in WORDS.items() if v == len(mac)][0]
-    assert f"{words} steps for `assistant`" in tail
+    assert f"{words} steps for `assistant`, as on Linux" in tail
 
 
 # -- the /setup skill -------------------------------------------------------
@@ -278,11 +279,12 @@ def test_the_skill_prints_the_list_and_hands_over_the_one_root_step():
     apply = sec8.index("`sudo bash deploy/apply-host.sh`")
     assert apply < sec8.index("python3 scripts/ea-doctor.py --profile <name>")
     para = sec8[sec8.rfind("\n\n", 0, apply):apply]
-    assert "second" in para and "On Linux" in para
+    assert "second" in para and "on Linux and on macOS" in _norm(para)
     assert "boundary-audit.py --dry-run" in _norm(sec8) and "one screen" in _norm(sec8)
-    mac = sec8[sec8.index("On macOS, in every mode"):]
+    mac = _norm(sec8[sec8.index("On macOS the same command"):])
     assert mac.index("install-services.sh") < mac.index("enable-mail-mediation.sh") \
-        < mac.index("--install-cron")
+        < mac.index("the cron lines")
+    assert "deploy/apply-host-macos.sh" in mac
     root = next(s for s in O.STEPS if s["id"] == "root")
     assert root["commands"][0] in SKILL
 

@@ -1,0 +1,333 @@
+# apply-host-macos.sh: the install's own root steps on macOS, in order.
+#
+# Sourced by deploy/apply-host.sh on macOS in place of its Linux install
+# steps, so the owner types the same one command on both systems:
+#
+#     sudo bash deploy/apply-host.sh            # from your checkout
+#     sudo bash deploy/apply-host.sh --plan     # say what it would run, change nothing
+#
+# The contract is the Linux one. One screen shows every value the run uses
+# first (preprocessor/owner_trust.py confirm, run as you): each value whose
+# wrong copy would hand ea-bot a credential or a send path is typed back, and
+# the rest take one yes. Nothing changes before that screen is confirmed.
+# Then each step says what it does and why before it runs, and runs only
+# when its check finds it missing, so a second run asks nothing. The steps,
+# each with its check:
+#
+#   service-account  dscl knows ea-bot, ~/.ea is a link into its home, its copy of the
+#                    code and its own Claude Code are there, and sudo -n -u ea-bot works
+#                    for you (scripts/install/setup-ea-user-macos.sh)
+#   overlay          CLAUDE.local.md is in ea-bot's copy of the code (install_overlay.py)
+#   bot-login        ea-bot's Claude settings hold its year-long token; ea-bot has no
+#                    keychain (scripts/install/ea-bot-token.sh)
+#   web-serve        tailscale serve lists the web chat, on a web chat install
+#   services         /opt/ea-system is deployed and the LaunchDaemons are loaded: the
+#                    mediator, and the bot in a chat mode (deploy/macos/install-services.sh,
+#                    the macOS form of the hardening)
+#   trust            a value to trust is new since the services step (owner_trust.py seed)
+#   mediation        mail_mediation.enabled is on and no kill file is set
+#                    (deploy/enable-mail-mediation.sh)
+#   cron             your crontab has lines pointed at /opt/ea-system
+#                    (scripts/install/setup.sh --install-cron)
+#
+# macOS tools only: dscl for the accounts, launchctl for the services, no
+# getent, no systemctl, no runuser. sudo on macOS gives the command a pseudo-
+# terminal of its own, where a prompt is never answered (owner_trust.py
+# _interactive), so your own steps run through a privilege drop in
+# /usr/bin/python3 that keeps this terminal; ea-bot's steps, which ask
+# nothing, run through sudo. Bash 3.2, the one macOS ships: no arrays and no
+# bash 4 forms. It uses apply-host.sh's red, grn, bold, read_plan, plan_get,
+# serve_args, config_tree, TOKEN_PROBE, REAL_USER, CODE and PLAN.
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  echo "This file is part of the one root step: run  sudo bash deploy/apply-host.sh" >&2
+  exit 2
+fi
+
+mac_home_of(){ dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | awk '/^NFSHomeDirectory:/ {print $2; exit}'; }
+mac_bot_exists(){ dscl . -read /Users/ea-bot >/dev/null 2>&1; }
+mac_bot_home(){ local h; h="$(mac_home_of ea-bot)"; echo "${h:-/Users/ea-bot}"; }
+
+# Where the code and the services go (sudo resets the environment, so only
+# a test or a root shell sets these).
+LIVE="${EA_LIVE_DIR:-/opt/ea-system}"
+LAUNCHD="${EA_LAUNCHD_DIR:-/Library/LaunchDaemons}"
+REAL_HOME="$(mac_home_of "$REAL_USER")"
+EA_BOT_HOME="$(mac_bot_home)"
+PRIV="$REAL_HOME/.ea-private"
+CONFIRMED="$PRIV/apply-host-confirmed.json"
+MAC_UNITS="service-account overlay bot-login web-serve services trust mediation cron"
+# The python3 your own processes use: the one install.sh chose, else
+# Homebrew's. Apple's /usr/bin/python3 is 3.9, too old for setup's code;
+# the check sits in mac_install_steps, where that code first runs.
+OWNER_PY=""
+for _py in "$REAL_HOME/.local/share/ea-system/bin/python3" /opt/homebrew/bin/python3 \
+           /usr/local/bin/python3 /usr/bin/python3; do
+  if [ -x "$_py" ]; then OWNER_PY="$_py"; break; fi
+done
+OWNER_PATH="$REAL_HOME/.local/share/ea-system/bin:$REAL_HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+# ea-bot's interpreter for its two small steps (the overlay render, the
+# token check), from a system directory ea-bot cannot write.
+BOT_PY=/usr/bin/python3
+for _py in /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  if [ -x "$_py" ]; then BOT_PY="$_py"; break; fi
+done
+# The privilege drop for your steps: root's own python3 (any version runs
+# it), else yours.
+DROP_PY=/usr/bin/python3
+[ -x "$DROP_PY" ] || DROP_PY="$OWNER_PY"
+if [ -n "$OWNER_PY" ]; then
+  PRODUCT="$("$OWNER_PY" -I "$CODE/scripts/install/product_name.py" 2>/dev/null)" || PRODUCT=""
+  [ -n "$PRODUCT" ] || PRODUCT=Tacitus
+fi
+
+# mac_as USER CMD...: CMD as USER, in this process group and on this
+# terminal: the groups, the gid, then the uid, then exec. Already that user
+# (a test), it only execs.
+MAC_DROP='import os, pwd, sys
+u = pwd.getpwnam(sys.argv[1])
+if os.getuid() != u.pw_uid:
+    os.initgroups(u.pw_name, u.pw_gid)
+    os.setgid(u.pw_gid)
+    os.setuid(u.pw_uid)
+    if os.getuid() != u.pw_uid or os.geteuid() != u.pw_uid:
+        sys.exit("the privilege drop to %s did not hold" % u.pw_name)
+os.execvp(sys.argv[2], sys.argv[2:])'
+mac_as(){ local user="$1"; shift; "$DROP_PY" -I -c "$MAC_DROP" "$user" "$@"; }
+
+# Your steps run as you, never as root: they read files in ea-bot's space,
+# and your ownership checks decide what is taken from there.
+as_owner(){
+  mac_as "$REAL_USER" /usr/bin/env -i HOME="$REAL_HOME" USER="$REAL_USER" LOGNAME="$REAL_USER" \
+    PATH="$OWNER_PATH" TERM="${TERM:-dumb}" EA_DIR="$EA_BOT_HOME/.ea" EA_PRIVATE_DIR="$PRIV" \
+    EA_BOT_HOME="$EA_BOT_HOME" "$@"
+}
+# From /: ea-bot cannot enter your checkout, and a command started there
+# fails on getcwd.
+as_bot(){ ( cd / && sudo -u ea-bot env -i HOME="$EA_BOT_HOME" PATH=/usr/bin:/bin EA_DIR="$EA_BOT_HOME/.ea" "$@" ); }
+
+# The label of an installed LaunchDaemon by its last part (ea-mail-mediator,
+# ea-chat-bot), whatever prefix the install has.
+mac_label(){
+  local p
+  for p in "$LAUNCHD"/*."$1".plist; do
+    if [ -f "$p" ]; then basename "$p" .plist; return 0; fi
+  done
+  return 1
+}
+mac_loaded(){ local l; l="$(mac_label "$1")" && launchctl print "system/$l" >/dev/null 2>&1; }
+mac_tailscale(){
+  local t
+  t="$(command -v tailscale 2>/dev/null)" && { echo "$t"; return 0; }
+  for t in /Applications/Tailscale.app/Contents/MacOS/Tailscale /opt/homebrew/bin/tailscale /usr/local/bin/tailscale; do
+    if [ -x "$t" ]; then echo "$t"; return 0; fi
+  done
+  return 1
+}
+MEDIATION_PROBE='import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+m = d.get("mail_mediation") if isinstance(d, dict) else None
+sys.exit(0 if isinstance(m, dict) and m.get("enabled") is True else 1)'
+
+mac_title(){
+  case "$1" in
+    service-account) echo "the service account" ;;
+    overlay)         echo "the install overlay" ;;
+    bot-login)       echo "ea-bot's Claude login" ;;
+    web-serve)       echo "the web chat on your tailnet" ;;
+    services)        echo "the hardened services" ;;
+    trust)           echo "your private settings" ;;
+    mediation)       echo "mail mediation" ;;
+    cron)            echo "the cron lines" ;;
+  esac
+}
+mac_what(){
+  case "$1" in
+    service-account) echo "creates the hidden user ea-bot that $PRODUCT runs as (dscl), moves ~/.ea into its home, gives it a Claude Code of its own and the sudoers rule that lets you act as it (scripts/install/setup-ea-user-macos.sh)" ;;
+    overlay)         echo "writes your institution's facts into the install overlay, the file every $PRODUCT session reads (install_overlay.py render, then install)" ;;
+    bot-login)       echo "signs ea-bot in to Claude with a token that lasts about a year, kept in ea-bot's settings since ea-bot has no keychain: open the link it prints, approve, paste the code back, then paste the token it shows (scripts/install/ea-bot-token.sh)" ;;
+    web-serve)       echo "publishes the web chat on your tailnet only: tailscale serve $(serve_args)" ;;
+    services)        echo "copies the code to $LIVE, which ea-bot cannot change, writes your private settings from the values you confirmed, and writes and loads the LaunchDaemons that run as you: the mail mediator, and the chat bot in a chat mode (deploy/macos/install-services.sh)" ;;
+    trust)           echo "copies the values you confirmed into your private folder, where your own processes read them (owner_trust.py seed)" ;;
+    mediation)       echo "turns mail mediation on and makes the mail tokens yours alone (deploy/enable-mail-mediation.sh)" ;;
+    cron)            echo "installs your cron lines, pointed at $LIVE (scripts/install/setup.sh --install-cron)" ;;
+  esac
+}
+mac_why(){
+  case "$1" in
+    service-account) echo "a message that tricks $PRODUCT then cannot reach your files, your tokens or your Send button" ;;
+    overlay)         echo "each session then knows your institution's mail domains and meeting link" ;;
+    bot-login)       echo "$PRODUCT works through a Claude login of its own, kept apart from yours" ;;
+    web-serve)       echo "your phone reaches the chat at this address, and only devices on your tailnet can" ;;
+    services)        echo "a tricked $PRODUCT then cannot change what runs as you" ;;
+    trust)           echo "your processes then trust only the values you confirmed, never ea-bot's copy" ;;
+    mediation)       echo "$PRODUCT then reads and drafts mail only through your mediator, and cannot send mail or read a token" ;;
+    cron)            echo "the briefings and the ledger upkeep then run on their own schedule" ;;
+  esac
+}
+# 0 when the step applies to this install.
+mac_applies(){
+  case "$1" in
+    web-serve) [ "$(plan_get web)" = 1 ] ;;
+    # After a first install the services step has seeded; a value new since
+    # then (the EA-Managed calendar named later) is seeded on its own.
+    trust) mac_done services && [ "$(plan_get must)" != 0 ] && [ -n "$PLAN_JSON" ] ;;
+    *) return 0 ;;
+  esac
+}
+# 0 when the step's check finds it done.
+mac_done(){
+  case "$1" in
+    service-account)
+      mac_bot_exists && [ -L "$REAL_HOME/.ea" ] && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.md" ] \
+        && as_bot test -x "$EA_BOT_HOME/.local/bin/claude" 2>/dev/null \
+        && ( cd / && mac_as "$REAL_USER" sudo -n -u ea-bot true ) >/dev/null 2>&1 ;;
+    overlay) mac_bot_exists && [ -e "$EA_BOT_HOME/ea-system/CLAUDE.local.md" ] ;;
+    bot-login)
+      mac_bot_exists || return 1
+      as_bot "$BOT_PY" -I -c "$TOKEN_PROBE" "$EA_BOT_HOME/.claude/settings.json" 2>/dev/null ;;
+    web-serve)
+      local ts
+      [ -n "$(plan_get port)" ] || return 1
+      ts="$(mac_tailscale)" || return 1
+      "$ts" serve status 2>/dev/null | grep -qF "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+    services)
+      { [ -L "$LIVE" ] || [ -f "$LIVE/.deployed-commit" ]; } && mac_loaded ea-mail-mediator || return 1
+      case "$(plan_get profile)" in
+        assistant|collaborator) mac_loaded ea-chat-bot ;;
+        *) return 0 ;;
+      esac ;;
+    trust) read_plan; [ -n "$PLAN_JSON" ] && [ "$(plan_get must)" = 0 ] ;;
+    mediation)
+      mac_bot_exists && mac_label ea-mail-mediator >/dev/null \
+        && [ ! -e "$EA_BOT_HOME/.ea/auth/mediation-disabled" ] \
+        && as_bot "$BOT_PY" -I -c "$MEDIATION_PROBE" "$EA_BOT_HOME/.ea/config/ea-config.json" 2>/dev/null ;;
+    cron) crontab -l -u "$REAL_USER" 2>/dev/null | grep -v '^[[:space:]]*#' | grep -qF "$LIVE/" ;;
+  esac
+}
+mac_run(){
+  case "$1" in
+    service-account)
+      EA_APPLY_HOST=1 bash "$CODE/scripts/install/setup-ea-user-macos.sh" || return 1
+      EA_BOT_HOME="$(mac_bot_home)" ;;
+    overlay)
+      as_bot "$BOT_PY" "$EA_BOT_HOME/ea-system/preprocessor/install_overlay.py" render \
+        && as_owner "$OWNER_PY" "$CODE/preprocessor/install_overlay.py" install --tree "$EA_BOT_HOME/ea-system" ;;
+    bot-login)
+      if [ ! -t 0 ]; then
+        red "  this step needs a terminal: run  bash $CODE/scripts/install/ea-bot-token.sh  in one"
+        return 1
+      fi
+      bash "$CODE/scripts/install/ea-bot-token.sh" ;;
+    web-serve)
+      local ts
+      if [ -z "$(plan_get port)" ]; then
+        red "  the web chat has no address yet: answer setup's chat screen (this machine's tailnet name), then run this again"
+        return 1
+      fi
+      if ! ts="$(mac_tailscale)"; then
+        red "  Tailscale is not installed: install it and sign in on this Mac and your phone (docs/SETUP.md 'Web chat'), then run this again"
+        return 1
+      fi
+      "$ts" serve --bg --https="$(plan_get https)" --set-path "$(plan_get path)" \
+        "http://127.0.0.1:$(plan_get port)$(plan_get path)" ;;
+    services)
+      if [ -f "$CONFIRMED" ]; then
+        bash "$CODE/deploy/macos/install-services.sh" --confirmed "$CONFIRMED"
+      else
+        bash "$CODE/deploy/macos/install-services.sh"
+      fi ;;
+    trust)
+      as_owner "$OWNER_PY" "$CODE/preprocessor/owner_trust.py" seed --ea-dir "$(config_tree)" \
+        --confirmed "$CONFIRMED" ;;
+    mediation)
+      if ! mac_label ea-mail-mediator >/dev/null; then
+        red "  waits for the hardened services (the mediator's LaunchDaemon)"
+        return 1
+      fi
+      bash "$CODE/deploy/enable-mail-mediation.sh" ;;
+    cron)
+      if ! mac_done services; then
+        red "  waits for the hardened services ($LIVE)"
+        return 1
+      fi
+      as_owner bash "$CODE/scripts/install/setup.sh" --install-cron ;;
+  esac
+}
+
+# The steps: the same loop as Linux, with one screen before any change.
+# Sets INSTALL_FAILED to the steps that failed.
+mac_install_steps(){
+  local u todo="" n=0 i=0 failed_units="" profile
+  if [ -z "$REAL_HOME" ]; then
+    red "no home for $REAL_USER in the directory service (dscl): the install's root steps are skipped"
+    return 0
+  fi
+  # Setup's code needs Python 3.10 or newer, and Apple's python3 is 3.9. An
+  # older one stops with a trace no person can read, so say it here, before
+  # any install step. The audit loop after this asks nothing of it.
+  if [ -z "$OWNER_PY" ] || ! "$OWNER_PY" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    red "The install's root steps need Python 3.10 or newer, and ${OWNER_PY:-python3} is older or missing."
+    red "Run ./install.sh first: it finds a new enough python3 and records it. Nothing was changed."
+    exit 1
+  fi
+  read_plan
+  [ -n "$PLAN_JSON" ] || red "could not read setup's config as $REAL_USER (owner_trust.py plan): the web chat step is skipped"
+  for u in $MAC_UNITS; do
+    mac_applies "$u" || continue
+    mac_done "$u" && continue
+    todo="$todo $u"; n=$((n + 1))
+  done
+  if [ -z "$todo" ] && { [ -z "$PLAN_JSON" ] || [ "$(plan_get must)" = 0 ]; }; then
+    grn "The install's root steps: all done."
+    return 0
+  fi
+  bold "The install's root steps on macOS (each runs only when its check finds it missing)"
+  for u in $MAC_UNITS; do
+    mac_applies "$u" || continue
+    case " $todo " in
+      *" $u "*) echo "  to do  $(mac_title "$u"): $(mac_what "$u")" ;;
+      *)        echo "  done   $(mac_title "$u")" ;;
+    esac
+  done
+  if [ -n "$(plan_get refusals)" ]; then
+    red "  setup's config cannot be taken as it is: $(plan_get refusals)"
+  fi
+  if [ "$PLAN" = 1 ]; then
+    return 0
+  fi
+  profile="$(plan_get profile)"
+  # The one screen: every value at once, before anything changes.
+  as_owner rm -f "$CONFIRMED" 2>/dev/null
+  if ! as_owner "$OWNER_PY" "$CODE/preprocessor/owner_trust.py" confirm --ea-dir "$(config_tree)" \
+        --out "$CONFIRMED" --ask \
+        --show "your account=$REAL_USER (home $REAL_HOME)" \
+        --show "$PRODUCT's account=ea-bot (home $EA_BOT_HOME)" \
+        --show "code=$CODE" \
+        --show "mode=${profile:-assistant}" \
+        --show "steps to run=$(echo $todo | sed 's/ /, /g')"; then
+    red "Nothing was changed."
+    exit 1
+  fi
+  trap 'as_owner rm -f "$CONFIRMED" 2>/dev/null' EXIT
+  for u in $todo; do
+    i=$((i + 1))
+    bold "Step $i of $n: $(mac_title "$u")"
+    if mac_done "$u"; then
+      grn "  done by an earlier step"
+      continue
+    fi
+    echo "  What: $(mac_what "$u")"
+    echo "  Why:  $(mac_why "$u")"
+    if mac_run "$u"; then
+      grn "  $(mac_title "$u"): done"
+    else
+      red "  $(mac_title "$u"): failed (see above); the steps after it still run"
+      failed_units="$failed_units $u"
+    fi
+  done
+  INSTALL_FAILED="$failed_units"
+}

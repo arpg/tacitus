@@ -737,8 +737,9 @@ echo ""
 echo "=== Chat bot service ==="
 echo "Why: the bot connects the chat to Tacitus, and as a service it comes back after a restart."
 if [[ "$(uname -s)" == Darwin ]]; then
-    echo "The bot runs as a LaunchDaemon. After the chat platform is configured:"
-    echo "  sudo bash $SCRIPT_DIR/deploy/macos/install-services.sh"
+    echo "The bot runs as a LaunchDaemon. After the chat platform is configured, the one"
+    echo "root step writes it, hardened, and starts it:"
+    echo "  sudo bash $SCRIPT_DIR/deploy/apply-host.sh"
 else
     echo "The bot runs as the system unit ea-chat-bot.service. After the chat platform"
     echo "is configured, this writes it, hardened, and starts it:"

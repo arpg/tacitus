@@ -41,7 +41,9 @@
 #   sudo bash deploy/macos/install-services.sh --calendar-account <addr> --profile-name "<name>"
 #
 # or the owner runs the seed at a terminal first (python3
-# preprocessor/owner_trust.py seed) and then the installer.
+# preprocessor/owner_trust.py seed) and then the installer. The one root step
+# (deploy/apply-host.sh) passes --confirmed FILE: the values its one screen
+# confirmed, which the seed takes in place of the flags.
 #
 # Design and troubleshooting: docs/macos-services.md
 set -euo pipefail
@@ -130,7 +132,7 @@ SEED_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --status|--remove) break ;;
-        --calendar-account|--calendar-id|--profile-name|--chat-*)
+        --calendar-account|--calendar-id|--profile-name|--chat-*|--confirmed)
             [ $# -ge 2 ] || { echo "ERROR: $1 needs a value." >&2; exit 2; }
             SEED_ARGS+=("$1" "$2"); shift 2 ;;
         *) echo "ERROR: unknown option $1 (see the header of $0)." >&2; exit 2 ;;

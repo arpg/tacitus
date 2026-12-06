@@ -164,7 +164,7 @@ RESETTING = {"run-plugin.sh", "scripts/ea-resident-inner.sh", "scripts/ea-bot-sh
              "deploy/enable-deck-builder.sh", "deploy/enable-mail-mediation.sh",
              "deploy/enable-codex-ghost.sh", "deploy/harden-permissions.sh",
              "deploy/install-overleaf-token.sh", "deploy/macos/install-services.sh",
-             "deploy/enable-graph-gate.sh", "deploy/apply-host.sh"}
+             "deploy/enable-graph-gate.sh", "deploy/apply-host.sh", "deploy/apply-host-macos.sh"}
 
 
 def _resetting(root) -> set:

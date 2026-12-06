@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -396,19 +397,23 @@ def test_harden_skips_the_bot_unit_steps_when_there_is_no_unit():
 
 def test_macos_runs_the_services_and_mediation_in_every_mode():
     """macOS has no harden-permissions.sh and scripts/install/setup-ea-user-macos.sh leaves
-    mediation alone, so the skill runs install-services.sh (the mediator
-    always, the bot only with chat) and enable-mail-mediation.sh in every
-    mode, in section 8, not in the chat-only section 6."""
+    mediation alone, so the one root step's macOS order runs
+    install-services.sh (the mediator always, the bot only with chat) and
+    then enable-mail-mediation.sh in every mode, and the skill says so in
+    section 8, not in the chat-only section 6."""
     skill = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
     sec8 = _segment(skill, "## 8. Acceptance", "## 9. First week")
-    assert "On macOS, in every mode" in sec8
-    assert sec8.index("`sudo bash deploy/macos/install-services.sh`") \
-        < sec8.index("`sudo bash deploy/enable-mail-mediation.sh`")
+    assert "On macOS the same command" in sec8
+    assert sec8.index("`deploy/macos/install-services.sh`") \
+        < sec8.index("`deploy/enable-mail-mediation.sh`")
+    order = (REPO / "deploy" / "apply-host-macos.sh").read_text()
+    units = re.search(r'^MAC_UNITS="([^"]+)"', order, re.M).group(1).split()
+    assert units.index("services") < units.index("mediation") < units.index("cron")
     assert "already did this" not in skill
     services = (REPO / "deploy" / "macos" / "install-services.sh").read_text()
     assert 'ea_config.py" feature chat' in services and 'JOBS="$MED $BOT"' in services
     assert 'for j in $JOBS; do' in services and '"$EA_TREE/.env" \\' not in services
-    assert "enable-mail-mediation.sh" in (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
+    assert "deploy/apply-host.sh" in (REPO / "scripts/install/setup-ea-user-macos.sh").read_text()
 
 
 def test_the_reviewer_mode_promises_no_holds():
@@ -457,7 +462,7 @@ def test_docs_put_setup_sh_before_the_service_account_and_name_the_report_file()
     readme = (REPO / "README.md").read_text()
     sec5 = _segment(skill, "## 5. Service account", "## 6. Chat platform")
     assert sec5.index("./scripts/install/setup.sh --profile <name>") \
-        < sec5.index("sudo ./scripts/install/setup-ea-user-macos.sh")
+        < sec5.index("`scripts/install/setup-ea-user-macos.sh`")
     assert "one root step (section 8)" in " ".join(sec5.split())
     assert "## 0. Resume" in skill and "picks up at this section" not in skill
     for text, name in ((skill, "SKILL.md"), (setup_md, "docs/SETUP.md"), (readme, "README.md")):

@@ -5,9 +5,11 @@
 #     sudo bash /opt/ea-system/deploy/apply-host.sh   # after setup and after any update
 #     sudo bash ... --plan                            # say what it would run, change nothing
 #
-# On Linux it first takes the install's own root steps, in order, each only
-# when its check finds it missing, each saying what it does and why before
-# it runs:
+# It first takes the install's own root steps, in order, each only when its
+# check finds it missing, each saying what it does and why before it runs.
+# On macOS that order is deploy/apply-host-macos.sh, which this script
+# sources: the same contract with dscl and launchctl, the services as
+# LaunchDaemons and mail mediation after them. On Linux:
 #
 #   service-account  the ea-bot user and its copy of the code (scripts/install/setup-ea-user.sh)
 #   overlay          the install overlay every session reads (preprocessor/install_overlay.py)
@@ -48,7 +50,7 @@ bold(){ printf '\n\033[1m%s\033[0m\n' "$*"; }
 [ "$(id -u)" = 0 ] || { red "run as root: sudo bash $0"; exit 1; }
 [ -n "$REAL_USER" ] && [ "$REAL_USER" != root ] || { red "run it with sudo from your own account"; exit 1; }
 case "$CODE" in
-  /home/ea-bot/*) red "run the copy in /opt/ea-system (or your own checkout), not the resident's tree"; exit 1 ;;
+  /Users/ea-bot/*|/home/ea-bot/*) red "run the copy in /opt/ea-system (or your own checkout), not the resident's tree"; exit 1 ;;
 esac
 
 # The root scripts, in the order they run, each with what it does in plain
@@ -60,8 +62,8 @@ ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-net
 # nft, bind mounts, the sshd drop-in directory or /proc, and stop part-way or
 # change the wrong thing. Here only mail mediation runs; the audit's findings
 # for the others are printed as not available, not as steps. The install's
-# own root steps are Linux steps too: on macOS they stay the separate scripts
-# docs/INSTALL.md lists.
+# own root steps have a macOS order of their own (deploy/apply-host-macos.sh),
+# whose services step is the macOS form of the hardening.
 OS="$(uname -s)"
 RUNNABLE="$ORDER"
 [ "$OS" = Darwin ] && RUNNABLE="enable-mail-mediation"
@@ -248,6 +250,9 @@ unit_run(){
 install_steps(){
   local u todo="" n=0 i=0 failed_units="" profile
   if [ "$OS" = Darwin ]; then
+    # macOS: its own order, the same contract (deploy/apply-host-macos.sh).
+    . "$CODE/deploy/apply-host-macos.sh"
+    mac_install_steps
     return 0
   fi
   if [ -z "$REAL_HOME" ]; then
@@ -382,8 +387,8 @@ if [ -n "$unavailable" ]; then
     echo "  $s: $(what "$s")"
     printf '%s\n' "$before" | awk -F'\t' -v s="$s" '$2 == s {print "      the audit says: " $3}'
   done
-  echo "  The macOS root step is  sudo bash <your checkout>/deploy/macos/install-services.sh ;"
-  echo "  the audit's warnings for these are expected on macOS."
+  echo "  On macOS the services and their hardening are the install step above"
+  echo "  (deploy/macos/install-services.sh); the audit's warnings for these are expected."
 fi
 manual="$(printf '%s\n' "$before" | awk -F'\t' '$2 == "-"')"
 if [ -n "$manual" ]; then
