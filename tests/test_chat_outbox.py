@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for preprocessor/slack_outbox.py (bot-mediated delivery).
+"""Tests for preprocessor/chat_outbox.py (bot-mediated delivery).
 
 The resident (ea-bot) has no Slack token, so it STAGES jobs and the main bot
 DRAINS them with its token. These pin: staging writes the copied file + a
@@ -26,9 +26,9 @@ sys.path.insert(0, str(HERE.parent / "preprocessor"))
 # resident one, so the calls act directly on the test's temp paths.
 os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-outbox-")
 
-import slack_outbox  # noqa: E402
+import chat_outbox  # noqa: E402
 
-SC = slack_outbox.SIDECAR_SUFFIX
+SC = chat_outbox.SIDECAR_SUFFIX
 
 
 def _mkfile(d: Path, name="pic.png", data=b"\x89PNG\r\n\x1a\nDATA") -> Path:
@@ -54,10 +54,10 @@ def test_stage_writes_file_and_sidecar():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base, "meme.png")
-        staged = slack_outbox.stage(str(src), "1783005489.654719",
+        staged = chat_outbox.stage(str(src), "1783005489.654719",
                                     comment="hi", title="My Meme", base=base)
         assert len(staged) == 1
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         sidecars = list(outbox.glob("*" + SC))
         assert len(sidecars) == 1
         meta = json.loads(sidecars[0].read_text())
@@ -76,7 +76,7 @@ def test_stage_rejects_bad_thread_ts():
         src = _mkfile(base)
         for bad in ("", "next monday", "1783005489]", "-abc", "a" * 401):
             try:
-                slack_outbox.stage(str(src), bad, base=base)
+                chat_outbox.stage(str(src), bad, base=base)
                 assert False, f"should have rejected thread_ts {bad!r}"
             except ValueError:
                 pass
@@ -86,7 +86,7 @@ def test_stage_rejects_missing_file():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         try:
-            slack_outbox.stage(str(base / "nope.png"), "1.2", base=base)
+            chat_outbox.stage(str(base / "nope.png"), "1.2", base=base)
             assert False, "should have rejected a missing file"
         except ValueError:
             pass
@@ -96,9 +96,9 @@ def test_drain_uploads_forced_channel_and_cleans_up():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base, "meme.png")
-        slack_outbox.stage(str(src), "1783005489.654719", comment="hi", base=base)
+        chat_outbox.stage(str(src), "1783005489.654719", comment="hi", base=base)
         rec = _Recorder()
-        results = slack_outbox.drain(rec, channel="C_FORCED", base=base)
+        results = chat_outbox.drain(rec, channel="C_FORCED", base=base)
         assert len(results) == 1 and results[0]["status"] == "sent"
         assert len(rec.calls) == 1
         call = rec.calls[0]
@@ -107,27 +107,27 @@ def test_drain_uploads_forced_channel_and_cleans_up():
         assert call["initial_comment"] == "hi"
         assert call["filename"] == "meme.png"
         assert Path(call["file"]).name.endswith("meme.png")
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         assert list(outbox.glob("*" + SC)) == []          # cleaned up on success
 
 
 def test_drain_empty_returns_empty():
     with tempfile.TemporaryDirectory() as td:
-        assert slack_outbox.drain(_Recorder(), channel="C", base=Path(td)) == []
+        assert chat_outbox.drain(_Recorder(), channel="C", base=Path(td)) == []
 
 
 def test_drain_retries_then_deadletters():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base, "meme.png")
-        slack_outbox.stage(str(src), "1.2", base=base)
+        chat_outbox.stage(str(src), "1.2", base=base)
         rec = _Recorder(fail_times=99)  # always fails
-        outbox = slack_outbox.outbox_dir(base)
-        r1 = slack_outbox.drain(rec, channel="C", base=base, max_attempts=3)
+        outbox = chat_outbox.outbox_dir(base)
+        r1 = chat_outbox.drain(rec, channel="C", base=base, max_attempts=3)
         assert r1[0]["status"] == "retry"
         assert list(outbox.glob("*" + SC))                # still queued
-        slack_outbox.drain(rec, channel="C", base=base, max_attempts=3)  # attempt 2
-        r3 = slack_outbox.drain(rec, channel="C", base=base, max_attempts=3)
+        chat_outbox.drain(rec, channel="C", base=base, max_attempts=3)  # attempt 2
+        r3 = chat_outbox.drain(rec, channel="C", base=base, max_attempts=3)
         assert r3[0]["status"] == "failed"
         assert list(outbox.glob("*" + SC)) == []          # removed from queue
         assert (outbox / "failed").is_dir()
@@ -139,31 +139,31 @@ def test_drain_counts_attempts_on_a_read_only_sidecar():
     user: the count is rewritten by rename, which needs only the directory."""
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        (s,) = slack_outbox.stage(str(_mkfile(base)), "1.2", base=base)
+        (s,) = chat_outbox.stage(str(_mkfile(base)), "1.2", base=base)
         sidecar = Path(s["sidecar"])
         sidecar.chmod(0o440)
-        slack_outbox.drain(_Recorder(fail_times=99), channel="C", base=base)
+        chat_outbox.drain(_Recorder(fail_times=99), channel="C", base=base)
         assert json.loads(sidecar.read_text())["attempts"] == 1
 
 
 def test_drain_deadletters_when_the_sidecar_cannot_be_rewritten():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        slack_outbox.stage(str(_mkfile(base)), "1.2", base=base)
-        outbox = slack_outbox.outbox_dir(base)
-        real = slack_outbox._write_sidecar
+        chat_outbox.stage(str(_mkfile(base)), "1.2", base=base)
+        outbox = chat_outbox.outbox_dir(base)
+        real = chat_outbox._write_sidecar
 
         def refuse(sidecar, meta):
             raise PermissionError("not yours")
 
-        slack_outbox._write_sidecar = refuse
+        chat_outbox._write_sidecar = refuse
         try:
             rec = _Recorder(fail_times=99)
-            statuses = [slack_outbox.drain(rec, channel="C", base=base,
+            statuses = [chat_outbox.drain(rec, channel="C", base=base,
                                            max_attempts=3)[0]["status"]
                         for _ in range(3)]
         finally:
-            slack_outbox._write_sidecar = real
+            chat_outbox._write_sidecar = real
         assert statuses == ["retry", "retry", "failed"]
         assert list(outbox.glob("*" + SC)) == []
         assert len(rec.calls) == 3
@@ -172,12 +172,12 @@ def test_drain_deadletters_when_the_sidecar_cannot_be_rewritten():
 def test_drain_orphan_sidecar_dropped():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         outbox.mkdir(parents=True)
         (outbox / ("orphan.png" + SC)).write_text(
             json.dumps({"thread_ts": "1.2", "original_name": "orphan.png"}))
         rec = _Recorder()
-        results = slack_outbox.drain(rec, channel="C", base=base)
+        results = chat_outbox.drain(rec, channel="C", base=base)
         assert results and results[0]["status"] == "dropped"
         assert rec.calls == []                            # never attempted
         assert list(outbox.glob("*" + SC)) == []
@@ -189,10 +189,10 @@ def test_drain_file_result_still_reports_kind_file():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base, "meme.png")
-        slack_outbox.stage(str(src), "1.2", base=base)
-        sidecar = list(slack_outbox.outbox_dir(base).glob("*" + SC))[0]
+        chat_outbox.stage(str(src), "1.2", base=base)
+        sidecar = list(chat_outbox.outbox_dir(base).glob("*" + SC))[0]
         assert "kind" not in json.loads(sidecar.read_text())
-        results = slack_outbox.drain(_Recorder(), channel="C", base=base)
+        results = chat_outbox.drain(_Recorder(), channel="C", base=base)
         assert results[0]["kind"] == "file"
         assert results[0]["file"].endswith("meme.png")
 
@@ -204,9 +204,9 @@ def test_drain_file_result_still_reports_kind_file():
 def test_stage_text_writes_a_lone_sidecar():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        job = slack_outbox.stage_text("  cron finished  ",
+        job = chat_outbox.stage_text("  cron finished  ",
                                       "1783005489.654719", base=base)
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         sidecars = list(outbox.glob("*" + SC))
         assert len(sidecars) == 1 and job["sidecar"] == str(sidecars[0])
         meta = json.loads(sidecars[0].read_text())
@@ -222,34 +222,34 @@ def test_stage_text_rejects_bad_thread_ts_and_empty_text():
         base = Path(td)
         for bad in ("", "next monday", "1783005489]", "-abc", "a" * 401):
             try:
-                slack_outbox.stage_text("hi", bad, base=base)
+                chat_outbox.stage_text("hi", bad, base=base)
                 assert False, f"should have rejected thread_ts {bad!r}"
             except ValueError:
                 pass
         for empty in ("", "   ", None):
             try:
-                slack_outbox.stage_text(empty, "1.2", base=base)
+                chat_outbox.stage_text(empty, "1.2", base=base)
                 assert False, f"should have rejected text {empty!r}"
             except ValueError:
                 pass
-        assert list(slack_outbox.outbox_dir(base).glob("*" + SC)) == []
+        assert list(chat_outbox.outbox_dir(base).glob("*" + SC)) == []
 
 
 def test_stage_text_twice_does_not_collide():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        a = slack_outbox.stage_text("first", "1.2", base=base)
-        b = slack_outbox.stage_text("second", "1.2", base=base)
+        a = chat_outbox.stage_text("first", "1.2", base=base)
+        b = chat_outbox.stage_text("second", "1.2", base=base)
         assert a["sidecar"] != b["sidecar"]
-        assert len(list(slack_outbox.outbox_dir(base).glob("*" + SC))) == 2
+        assert len(list(chat_outbox.outbox_dir(base).glob("*" + SC))) == 2
 
 
 def test_drain_posts_text_job_into_its_thread():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        slack_outbox.stage_text("poll filled", "1783005489.654719", base=base)
+        chat_outbox.stage_text("poll filled", "1783005489.654719", base=base)
         up, post = _Recorder(), _Recorder()
-        results = slack_outbox.drain(up, channel="C_FORCED", post_fn=post,
+        results = chat_outbox.drain(up, channel="C_FORCED", post_fn=post,
                                      base=base)
         assert len(results) == 1
         assert results[0]["status"] == "sent"
@@ -258,20 +258,20 @@ def test_drain_posts_text_job_into_its_thread():
         assert post.calls == [{"channel": "C_FORCED",    # channel forced
                                "thread_ts": "1783005489.654719",
                                "text": "poll filled"}]
-        assert list(slack_outbox.outbox_dir(base).glob("*" + SC)) == []
+        assert list(chat_outbox.outbox_dir(base).glob("*" + SC)) == []
 
 
 def test_drain_text_job_without_post_fn_is_dropped():
     """A caller wired only for files must not spin on a text job forever."""
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        slack_outbox.stage_text("orphaned text", "1.2", base=base)
+        chat_outbox.stage_text("orphaned text", "1.2", base=base)
         rec = _Recorder()
-        results = slack_outbox.drain(rec, channel="C", base=base)
+        results = chat_outbox.drain(rec, channel="C", base=base)
         assert results[0]["status"] == "dropped"
         assert results[0]["kind"] == "text"
         assert rec.calls == []                           # never uploaded
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         assert list(outbox.glob("*" + SC)) == []
         assert list((outbox / "failed").glob("*" + SC))   # kept for forensics
 
@@ -280,30 +280,30 @@ def test_drain_handles_file_and_text_jobs_together():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base, "receipt.png")
-        slack_outbox.stage(str(src), "1.2", comment="here", base=base)
-        slack_outbox.stage_text("and a note", "1.2", base=base)
+        chat_outbox.stage(str(src), "1.2", comment="here", base=base)
+        chat_outbox.stage_text("and a note", "1.2", base=base)
         up, post = _Recorder(), _Recorder()
-        results = slack_outbox.drain(up, channel="C", post_fn=post, base=base)
+        results = chat_outbox.drain(up, channel="C", post_fn=post, base=base)
         assert len(results) == 2
         assert {r["status"] for r in results} == {"sent"}
         assert {r["kind"] for r in results} == {"file", "text"}
         assert len(up.calls) == 1 and len(post.calls) == 1
         assert up.calls[0]["filename"] == "receipt.png"
         assert post.calls[0]["text"] == "and a note"
-        assert list(slack_outbox.outbox_dir(base).glob("*" + SC)) == []
+        assert list(chat_outbox.outbox_dir(base).glob("*" + SC)) == []
 
 
 def test_drain_text_retries_then_deadletters():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        slack_outbox.stage_text("flaky", "1.2", base=base)
+        chat_outbox.stage_text("flaky", "1.2", base=base)
         post = _Recorder(fail_times=99)
-        outbox = slack_outbox.outbox_dir(base)
-        r1 = slack_outbox.drain(_Recorder(), channel="C", post_fn=post,
+        outbox = chat_outbox.outbox_dir(base)
+        r1 = chat_outbox.drain(_Recorder(), channel="C", post_fn=post,
                                 base=base, max_attempts=2)
         assert r1[0]["status"] == "retry" and r1[0]["kind"] == "text"
         assert list(outbox.glob("*" + SC))               # still queued
-        r2 = slack_outbox.drain(_Recorder(), channel="C", post_fn=post,
+        r2 = chat_outbox.drain(_Recorder(), channel="C", post_fn=post,
                                 base=base, max_attempts=2)
         assert r2[0]["status"] == "failed"
         assert list(outbox.glob("*" + SC)) == []
@@ -314,12 +314,12 @@ def test_drain_text_sidecar_with_empty_body_dropped():
     """Hand-written / truncated sidecar: never post an empty message."""
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
-        outbox = slack_outbox.outbox_dir(base)
+        outbox = chat_outbox.outbox_dir(base)
         outbox.mkdir(parents=True)
         (outbox / ("1.message" + SC)).write_text(
             json.dumps({"kind": "text", "thread_ts": "1.2", "comment": "  "}))
         post = _Recorder()
-        results = slack_outbox.drain(_Recorder(), channel="C", post_fn=post,
+        results = chat_outbox.drain(_Recorder(), channel="C", post_fn=post,
                                      base=base)
         assert results[0]["status"] == "dropped"
         assert post.calls == []
@@ -333,12 +333,12 @@ def test_stage_accepts_an_imported_thread_key():
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         src = _mkfile(base)
-        staged = slack_outbox.stage(str(src), key, base=base)
+        staged = chat_outbox.stage(str(src), key, base=base)
         assert len(staged) == 1
-        job = slack_outbox.stage_text("hi", key, base=base)
+        job = chat_outbox.stage_text("hi", key, base=base)
         assert json.loads(Path(job["sidecar"]).read_text())["thread_ts"] == key
         rec, post = _Recorder(), _Recorder()
-        results = slack_outbox.drain(rec, channel="stream:12", post_fn=post,
+        results = chat_outbox.drain(rec, channel="stream:12", post_fn=post,
                                      base=base)
         assert sorted(r["status"] for r in results) == ["sent", "sent"], results
         assert rec.calls[0]["thread_ts"] == key

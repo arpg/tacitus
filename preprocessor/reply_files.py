@@ -24,7 +24,7 @@ names, when all of these hold:
     again) brings it too.
 
 The size check runs as the resident, on the descriptor the bytes are read
-from (slack_outbox.materialize_for_owner with max_bytes and no owner
+from (chat_outbox.materialize_for_owner with max_bytes and no owner
 fallback), with the outbox's refusal of a link, a file that is not
 regular and one with more than one name. The owner never reads a named
 path with its own access, so a reply can only bring the user a file the

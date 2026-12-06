@@ -2092,7 +2092,7 @@ in owner processes: on Slack a webhook, on the web chat a writer-only
 web front end that adds each post to the store the bot serves, whose tail thread pushes it to the open streams. The
 resident holds no credential and may not open that store, so
 `chat_upload` run as ea-bot stages its file or thread text in the outbox
-(`slack_outbox`), and the bot posts it through its own front end, in the
+(`chat_outbox`), and the bot posts it through its own front end, in the
 channel the thread key names (docs/webchat.md, CLI senders).
 
 ```mermaid
@@ -2255,7 +2255,7 @@ outside the bot process, each routed by the same `chat` config:
 - `preprocessor/chat_upload.py`: the LLM-runnable upload and thread-post
   CLI, with `slack_upload.py`'s flags and JSON output. With a credential
   it calls the frontend; without one (the ea-bot case) it stages the job
-  through `slack_outbox` for the bot to deliver. `slack_upload.py` is a
+  through `chat_outbox` for the bot to deliver. `slack_upload.py` is a
   shim.
 
 **LLM-facing strings.** The prompt sites and `resident_context` take the
@@ -2301,7 +2301,7 @@ unit name stays `ea-chat-bot.service` on every frontend.
 
   cron agents, plugins -> slack_notifier shim -> chat_notify -> webhook | web chat store
   briefing             -> slack_reader shim   -> chat_read   -> frontend (read only)
-  LLM (ea-bot)         -> chat_upload         -> frontend, or slack_outbox -> bot
+  LLM (ea-bot)         -> chat_upload         -> frontend, or chat_outbox -> bot
 ```
 
 ## 1. System Overview
@@ -2371,7 +2371,7 @@ Two entry points, one shared execution model.
   out-of-dispatch runs (cron/plugin/external) post via post-only incoming
   webhooks in `slack_notifier.py`. Webhooks reach the channel but cannot
   thread, so file uploads AND thread-targeted text stage to `state/outbox/`
-  for the bot to send (`slack_outbox.py`).
+  for the bot to send (`chat_outbox.py`).
 - Button-required actions need a cryptographic token the LLM cannot generate
 - A `:lock:` block has three producers: the post-run scan on a Slack
   dispatch (mono lane and resident lane), and two 60s daemon sweepers for
@@ -2745,7 +2745,7 @@ the late one), the per-thread lane and the router's async deliveries.
 Each full path in the reply (absolute, or `~/` for ea-bot's home; in a
 code span, as a word, or a name with spaces running to the end of its
 line) of a type a person opens (PDF, Office, CSV, image, zip) is read as
-ea-bot through `slack_outbox.materialize_for_owner`, with a 10 MB cap
+ea-bot through `chat_outbox.materialize_for_owner`, with a 10 MB cap
 checked on the descriptor that is read, and no owner fallback. When the
 file was written does not matter: a reply that names a file an earlier
 turn made brings it again. A file the turn uploaded itself
@@ -4154,7 +4154,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
-| `preprocessor/chat_upload.py` | LLM-runnable upload and thread post; stages through `slack_outbox` when no credential is readable |
+| `preprocessor/chat_upload.py` | LLM-runnable upload and thread post; stages through `chat_outbox` when no credential is readable |
 | `botcore/botcore/chat/find.py` | Find or ask's rule: how the words the owner types pick and order rows (a word's start, its inside, one typing error; title over detail; a state word as a filter). `WebFrontend.find` ranks the to-dos, people and conversations with it (docs/webchat.md, Find or ask) |
 | `botcore/botcore/chat/web_frontend.py` | `WebFrontend`, the bot's own web chat: serves the static app (`chat/webui/`, no build step) and a JSON API over loopback HTTP, stdlib only; keeps messages, cards, reactions, files and the read marks per thread (every device shows the store's unread counts) in a SQLite store in the owner-private directory; one server-sent event stream with replay from the last seen sequence. The owner signs in by the Tailscale login header on tailscaled's own connection, or by the pairing cookie; it serves only the owner-private chat block, and refuses another origin before auth; at most 64 connections, 8 from one address other than loopback (`peer_connections`) (docs/webchat.md, docs/SECURITY.md "Web chat") |
 | `botcore/botcore/chat/shadow_frontend.py` | `ShadowFrontend`: drives a primary (Slack) and mirrors every post, update, card, status line, reaction and file into the web front end under the primary's ids; takes the owner's input from either side (a web message goes into the primary as the bot, its id kept in the owner-private list); copies the last `web.backfill_days` of history at start; a shadow failure is logged and never reaches the core |

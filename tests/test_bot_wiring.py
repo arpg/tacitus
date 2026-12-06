@@ -1087,7 +1087,7 @@ def test_a_reply_brings_every_file_it_names_by_full_path():
     import types
     sys.path.insert(0, str(ROOT))
     from preprocessor import reply_files as RF
-    from preprocessor import slack_outbox as SO
+    from preprocessor import chat_outbox as SO
 
     saved = (RF.MAX_ATTACH_BYTES, SO._read_runner, os.environ.get("EA_PRIVATE_DIR"))
     with tempfile.TemporaryDirectory() as td:

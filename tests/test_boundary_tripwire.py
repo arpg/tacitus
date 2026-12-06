@@ -198,7 +198,7 @@ WRITERS = [
     W("draft_events", lambda m, p: m._write_cursor(7), attr="JOURNAL", name="draft-events.jsonl.cursor"),
     W("draft_capture", lambda m, p: m.capture("d1", BODY), attr="STORE", name=lambda m: f"draft-bodies/{m._key('d1')}.json"),
     W("quiet_hours", lambda m, p: m._write_travel_state({"active": False}), attr="TRAVEL_STATE_FILE"),
-    W("slack_outbox", lambda m, p: m._write_sidecar(p, {"k": 1}), name="outbox/job-1.json"),
+    W("chat_outbox", lambda m, p: m._write_sidecar(p, {"k": 1}), name="outbox/job-1.json"),
     W("style_analysis", lambda m, p: m.save({"window": {"to": "2026-09"}}), attr="LATEST"),
     W("alert", lambda m, p: m._rewrite_pending([{"id": "x"}]), attr="PENDING"),
     W("page_watch", lambda m, p: m._save(p, [{"id": "x"}]), name="state/page-watches.json"),
@@ -220,7 +220,7 @@ WRITERS = [
     W("graph_actions", lambda m, p: os.close(m._open_lock(p)), name="state/pending-confirmations.lock"),
     W("scheduled_sends", lambda m, p: os.close(m._open_sends_lock(p)), attr="SENDS_FILE", name="scheduled-sends.lock"),
     W("ledger", lambda m, p: m.guarded_connect(p).close(), name="state/obligations-ledger.db", owner_seam="_is_owner"),
-    W("slack_outbox", lambda m, p: m._deadletter(p.parent, _staged(p.parent / "job-1.json"), None), name="outbox/failed"),
+    W("chat_outbox", lambda m, p: m._deadletter(p.parent, _staged(p.parent / "job-1.json"), None), name="outbox/failed"),
     # atomic_io
     W("quiet_hours", lambda m, p: m.due_local("tripwire", m.local_hour()), attr="LAST_RUN_FILE"),
     W("graph_actions", lambda m, p: m._write_state_json(p, {"k": 1}, mode=0o664), name="state/pending-confirmations.json"),

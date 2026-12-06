@@ -445,7 +445,7 @@ def test_a_claude_file_is_attached_only_from_a_hand_off_turn_as_codes_copy(tmp_p
     path with one line; a PDF goes as it always did."""
     import reply_files as RF
     from preprocessor import handoff_file as phf
-    from preprocessor import slack_outbox as so
+    from preprocessor import chat_outbox as so
     home = tmp_path / "home"
     docs = home / ".ea" / "docs" / "p"
     docs.mkdir(parents=True)

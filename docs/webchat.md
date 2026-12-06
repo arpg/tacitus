@@ -2969,7 +2969,7 @@ output as the owner (`slack_notifier.post_to_slack`, then
 `chat_notify.post`). Owner plugins, scheduled sends, the alert flush and
 `chat/direct.py` are owner processes as well. The resident (`ea-bot`)
 holds no chat credential and may not open the store: `chat_upload.py`
-run as ea-bot stages its job in the outbox (`slack_outbox`, which serves
+run as ea-bot stages its job in the outbox (`chat_outbox`, which serves
 every front end), and the bot sends it through its own front end (the
 composite, which mirrors it, or the web front end alone).
 

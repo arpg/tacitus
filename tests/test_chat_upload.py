@@ -2,7 +2,7 @@
 """preprocessor/chat_upload.py: the LLM-runnable upload and thread-post CLI.
 
 Two paths. With no credential reachable (the resident, as ea-bot) the job
-is staged through slack_outbox exactly as slack_upload always did: the old
+is staged through chat_outbox exactly as slack_upload always did: the old
 slack_upload is executed from git and both staged jobs are compared.
 With a credential the job goes through the configured frontend, checked
 on the memory frontend. The credential lookup follows the owner_trust
@@ -27,12 +27,12 @@ import chat  # noqa: E402
 import chat_upload  # noqa: E402
 import ea_config  # noqa: E402
 import owner_trust  # noqa: E402
-import slack_outbox  # noqa: E402
+import chat_outbox  # noqa: E402
 import slack_upload  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 
 BASE_COMMIT = "28a3633"
-SC = slack_outbox.SIDECAR_SUFFIX
+SC = chat_outbox.SIDECAR_SUFFIX
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def _old_upload(sandbox):
 
 def _drain_outbox():
     """The staged jobs, as comparable data, then clear the outbox."""
-    d = slack_outbox.outbox_dir()
+    d = chat_outbox.outbox_dir()
     jobs = []
     for sidecar in sorted(d.glob("*" + SC)):
         meta = json.loads(sidecar.read_text())
@@ -186,7 +186,7 @@ def test_credential_path_calls_the_frontend(sandbox, monkeypatch):
                                      ("C9", "1.2", "b.png", "b.png", "")]
     assert out == [{"file_id": "F1", "permalink": "memory://files/F1", "filename": "report.pdf"},
                    {"file_id": "F2", "permalink": "memory://files/F2", "filename": "b.png"}]
-    assert list(slack_outbox.outbox_dir().glob("*" + SC)) == []
+    assert list(chat_outbox.outbox_dir().glob("*" + SC)) == []
 
     rc, out = _run(chat_upload.main, ["--channel", "C9", "--thread-ts", "1.2",
                                       "--text", "hello"], monkeypatch)
@@ -356,7 +356,7 @@ def test_a_resident_upload_reaches_the_web_bot_through_the_outbox(sandbox, monke
 
     def post(channel, thread_ts, text):
         bot.post(bot.thread_channel(thread_ts) or channel, text, thread_ts=thread_ts)
-    results = slack_outbox.drain(upload, channel=bot.main_channel, post_fn=post)
+    results = chat_outbox.drain(upload, channel=bot.main_channel, post_fn=post)
     assert sorted(r["status"] for r in results) == ["sent", "sent"]
     thread = bot.store.thread("dm", asked.thread_key)
     assert thread[0]["text"] == "send me the report"
@@ -366,7 +366,7 @@ def test_a_resident_upload_reaches_the_web_bot_through_the_outbox(sandbox, monke
     assert sent["file"]["name"] == "report.pdf"
     assert Path(bot.store.file(sent["file"]["id"])["path"]).read_bytes() == b"%PDF-1.4 test"
     assert bot.store.threads("main") == []
-    assert list(slack_outbox.outbox_dir().glob("*" + SC)) == []
+    assert list(chat_outbox.outbox_dir().glob("*" + SC)) == []
 
 
 def test_an_owner_upload_writes_the_web_store_directly(sandbox, monkeypatch):
@@ -381,4 +381,4 @@ def test_an_owner_upload_writes_the_web_store_directly(sandbox, monkeypatch):
     assert rc == 0 and out[0]["filename"] == "report.pdf"
     thread = bot.store.thread("dm", asked.thread_key)
     assert [m["kind"] for m in thread] == ["message", "file"]
-    assert list(slack_outbox.outbox_dir().glob("*" + SC)) == []
+    assert list(chat_outbox.outbox_dir().glob("*" + SC)) == []

@@ -19,7 +19,7 @@ it, and any other process stages the job as below.
 
 If NO credential is reachable (the resident runs as the ea-bot user, which
 by design cannot read it), this falls back to bot-mediated delivery: the
-job is staged via slack_outbox for the main bot to send with its own
+job is staged via chat_outbox for the main bot to send with its own
 credentials. That path requires --thread-ts and prints
 {"status": "queued", ...} per job instead of sending directly.
 
@@ -143,9 +143,9 @@ def _stage_for_delivery(args) -> int:
     Requires a thread to land in.
     """
     try:
-        from preprocessor import slack_outbox
+        from preprocessor import chat_outbox
     except ImportError:
-        import slack_outbox  # when run as a script from preprocessor/
+        import chat_outbox  # when run as a script from preprocessor/
     if not args.thread_ts:
         print("ERROR: this process cannot post to the chat itself (no bot "
               "credential, or the web chat's store is the owner's), and "
@@ -156,7 +156,7 @@ def _stage_for_delivery(args) -> int:
     text = _message_text(args)
     if text is not None:
         try:
-            job = slack_outbox.stage_text(text, args.thread_ts)
+            job = chat_outbox.stage_text(text, args.thread_ts)
         except ValueError as e:
             print(f"ERROR staging message for delivery: {e}", file=sys.stderr)
             return 1
@@ -165,7 +165,7 @@ def _stage_for_delivery(args) -> int:
                           "thread_ts": args.thread_ts}))
         return 0
     try:
-        staged = slack_outbox.stage(args.file, args.thread_ts,
+        staged = chat_outbox.stage(args.file, args.thread_ts,
                                     comment=args.comment, title=args.title)
     except ValueError as e:
         print(f"ERROR staging file for delivery: {e}", file=sys.stderr)

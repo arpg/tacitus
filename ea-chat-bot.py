@@ -13905,7 +13905,7 @@ def _attach_reply_files(channel: str, thread_ts: str | None, reply: str,
     turn (`handoff`, _TURN_WORDS), as code's copy with its header
     (handoff_file.build); any other turn's stays a path, and one line says
     why. Returns how many files were attached."""
-    from preprocessor import slack_outbox as _outbox
+    from preprocessor import chat_outbox as _outbox
     if not reply:
         return 0
     paths = _reply_files.named_paths(reply, EA_BOT_HOME)
@@ -18662,7 +18662,7 @@ def resident_router_loop():
             # pane liveness -- anything staged before a rotation should
             # still go out.
             try:
-                from preprocessor import slack_outbox as _outbox
+                from preprocessor import chat_outbox as _outbox
 
                 # The staged file sits in the ea-bot-writable outbox, so the
                 # bot (the owner) reads it with the resident's access into an
