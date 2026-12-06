@@ -939,7 +939,8 @@ def _fetch_sent(days: int) -> list:
     `body` explicitly and fall back to previews if the folder query is
     unavailable. Raises when neither read works.
     """
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     from datetime import timedelta
     cutoff = (datetime.now(timezone.utc)
               - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")

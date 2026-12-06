@@ -1542,7 +1542,8 @@ def phase_tone(out: Path | None = None, ctx: dict | None = None):
     print("\n  Fetching sent mail (last 90 days)...")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
         sent = graph.get_sent(days_back=90)
         # Cap at 500 messages
         if len(sent) > 500:

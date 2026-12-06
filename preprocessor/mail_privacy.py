@@ -933,7 +933,8 @@ def _frozen_setup() -> dict | None:
 
 
 def _default_graph():
-    import graph_client
+    import accounts
+    graph_client = accounts.mail()
     return graph_client
 
 
