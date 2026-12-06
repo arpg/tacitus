@@ -1126,23 +1126,14 @@ function renderChannels() {
   const here = !S.homeView && chan(S.channel);
   const others = total - (here && !here.archived && !here.muted && !here.hidden ? countFor(here) : 0);
   $('menu').dataset.unread = others > 0 ? String(others) : '';
-  // The Needs you entry above the channels, with the count of threads that need the owner this week.
+  // Home and Needs you above the channels, Needs you with the count of threads that need the owner this week, and the
+  // same on a phone's bar under the list, a thumb away, beside Find or ask. One list puts what Needs you listed on Home.
   const need = needsRows().filter((r) => stateOf(r.channel, threadOf(r)) === 'needs_you' && !staleOf(r)).length;
-  $('needs-link').hidden = oneList(); // one list: what it listed is on Home, with Home's one count
-  $('needs-link').classList.toggle('active', S.needsView);
-  $('home-link').hidden = !homeOn();
-  $('home-link').classList.toggle('active', S.homeView);
-  $('needs-count').hidden = !need;
-  $('needs-count').textContent = String(need);
+  for (const [id, off, here] of [['home-link', !homeOn(), S.homeView], ['tab-home', !homeOn(), S.homeView],
+    ['needs-link', oneList(), S.needsView], ['tab-needs', oneList(), S.needsView]]) { $(id).hidden = off; $(id).classList.toggle('active', here); }
+  for (const id of ['needs-count', 'tab-count']) Object.assign($(id), { hidden: !need, textContent: String(need) });
   $('needs-count').setAttribute('aria-label', `${need} ${need === 1 ? 'conversation needs' : 'conversations need'} you`);
-  // A phone's bar under the list: the same places a thumb away, and Find or ask.
-  $('tab-home').hidden = !homeOn();
-  $('tab-needs').hidden = oneList();
   $('tab-new').hidden = !mainChannel();
-  $('tab-home').classList.toggle('active', S.homeView);
-  $('tab-needs').classList.toggle('active', S.needsView);
-  $('tab-count').hidden = !need;
-  $('tab-count').textContent = String(need);
   $('new-room').hidden = !mainChannel() || Boolean(S.me && S.me.rooms === false);
   $('new-message').hidden = !mainChannel();
   $('new-row').hidden = $('new-message').hidden && $('new-room').hidden;
@@ -3317,13 +3308,19 @@ async function toggleNotify() {
 
 /* -- Installing the app, and the phone's viewport -------------------- */
 
-// Outside the installed app a line at the drawer's foot says how to install
-// it: on iOS (navigator.standalone false) Share, then Add to Home Screen; in
-// Chrome its own prompt. Hidden, it stays so 30 days, in this browser only.
+// Outside the installed app a line at the drawer's foot says how to install it: on iOS (navigator.standalone false) Share,
+// then Add to Home Screen; in Chrome its own prompt. Hidden, it stays so 30 days, in this browser only. Settings always
+// says it: the browser's prompt, else the steps in this browser (howToInstall), else that this is the installed app.
 const INSTALL_KEY = 'tacitus-install-hidden';
 let installPrompt = null;
 let installHidden = 0;
 try { installHidden = Number(localStorage.getItem(INSTALL_KEY)) || 0; } catch { /* no storage: shown each visit */ }
+const howToInstall = (ios, ua = navigator.userAgent) => (ios || /iPhone|iPad/.test(ua) ? 'Tap Share, then Add to Home Screen.'
+  : /Android/.test(ua) ? "Open the browser's menu (⋮), then Add to Home screen."
+  : /Firefox\//.test(ua) ? 'Firefox does not install apps. Open this page in Chrome, Edge or Safari to install it.'
+  : /Edg\//.test(ua) ? 'Open the menu (…) at the top right, then Apps, then Install this site as an app.'
+  : /Chrome\//.test(ua) ? "Open Chrome's menu (⋮) at the top right, then Cast, save, and share, then Install."
+  : /Safari\//.test(ua) ? 'In the menu bar, choose File, then Add to Dock.' : 'Open this page in Chrome, Edge or Safari to install it.');
 
 function installHint(prompt) {
   if (prompt !== undefined) installPrompt = prompt;
@@ -3333,6 +3330,9 @@ function installHint(prompt) {
     : 'Tap Share, then Add to Home Screen, so notifications work.';
   $('install-btn').hidden = !installPrompt;
   $('install').hidden = installed || !(installPrompt || ios) || Date.now() - installHidden < 30 * 864e5;
+  $('install-go').hidden = installed || !installPrompt;
+  $('install-how').textContent = installed ? 'Already installed: you are using the app.'
+    : installPrompt ? 'Opens in a window of its own, with its own icon.' : howToInstall(ios);
   footer();
 }
 
@@ -5211,8 +5211,7 @@ async function boot() {
 
 async function init() {
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
-  // An image that fails loads once more a moment later; the logo hides while it fails, so the name shows alone, never
-  // the browser's broken-image mark. A logo that failed before this ran is taken as failing now.
+  // An image that fails loads once more a moment later; a logo hides while it fails (the name, never a broken image).
   ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
     if (img.tagName !== 'IMG') return;
     if (img.classList.contains('logo')) img.hidden = type === 'error';
@@ -5257,7 +5256,7 @@ async function init() {
   $('pair-form').addEventListener('submit', pair);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installHint(e); });
   window.addEventListener('appinstalled', () => installHint(null));
-  $('install-btn').addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); });
+  ['install-btn', 'install-go'].forEach((id) => $(id).addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); }));
   $('install-close').addEventListener('click', () => {
     installHidden = Date.now();
     try { localStorage.setItem(INSTALL_KEY, String(installHidden)); } catch { /* hidden for this visit */ }

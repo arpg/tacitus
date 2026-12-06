@@ -3441,7 +3441,14 @@ the manifest's `background_color` is the dark theme's. Outside the
 installed app (`navigator.standalone` false on iOS, `display-mode:
 browser` elsewhere) a line at the drawer's foot says how to install: on
 iOS Share, then Add to Home Screen; in Chrome an Install button for its
-`beforeinstallprompt`. Hiding it lasts 30 days; `localStorage` keeps the
+`beforeinstallprompt`. Settings has an "Install as an app" row that is
+always there, whether the line shows or not: the same Install button
+where the browser offers its prompt; else the steps in that browser
+(`howToInstall`: Chrome's menu, then Cast, save, and share, then
+Install; Edge's Apps; Safari on a Mac, File, then Add to Dock; on an
+iPhone or iPad, Share, then Add to Home Screen; Firefox, which installs
+no apps, says to open the page in another browser); and "Already
+installed" in the installed app. Hiding the line lasts 30 days; `localStorage` keeps the
 time it was hidden, the thread filter, that the welcome was closed, the
 channel list's width, the connection notes for `/api/diag` and the
 drafts' words with their files' names (Drafts, above), and nothing else.

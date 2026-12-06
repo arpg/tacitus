@@ -10,3 +10,9 @@
   shows a count in bold. It reads those places and leaves the muted
   digests' grey count, which counts what you read at leisure, and the
   requests in Action requests.
+- **Settings always says how to install the app.** A new "Install as an
+  app" row is there whether or not you hid the line in the menu. Where
+  the browser offers its own install, it is an Install button; otherwise
+  it gives the steps for your browser (Chrome's menu, Safari's Add to
+  Dock, Share then Add to Home Screen on an iPhone), and in the installed
+  app it says it is already installed.
