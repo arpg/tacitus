@@ -2368,6 +2368,15 @@ bot's counts (`WebStore.mark_thread_read`, `_counts`).
   them itself, once: one for a bot message, the thread cleared for the
   owner's own.
 - The thread on screen shows no count while the page is in view.
+- Mark all as read heads the places in the drawer, under Recent, while a
+  place shows its count in bold: a count the menu's dot and the title
+  add up, other than Action requests'. A tap reads each such place up to
+  its newest message (`POST /api/channels/{ch}/read`). A muted place
+  keeps its grey count: the digests start muted, and their count is the
+  tally of what waits to be read at leisure, which a tap among the bold
+  counts would clear unseen. An archived or hidden place keeps its count
+  too, and Action requests keep their requests and the unread marks
+  inside them.
 - The app takes every count from `/api/channels` again when its stream
   opens again and when the page comes back into view: an iPhone's
   home-screen app loses its stream while it is away.
@@ -3528,7 +3537,14 @@ the manifest's `background_color` is the dark theme's. Outside the
 installed app (`navigator.standalone` false on iOS, `display-mode:
 browser` elsewhere) a line at the drawer's foot says how to install: on
 iOS Share, then Add to Home Screen; in Chrome an Install button for its
-`beforeinstallprompt`. Hiding it lasts 30 days; `localStorage` keeps the
+`beforeinstallprompt`. Settings has an "Install as an app" row that is
+always there, whether the line shows or not: the same Install button
+where the browser offers its prompt; else the steps in that browser
+(`howToInstall`: Chrome's menu, then Cast, save, and share, then
+Install; Edge's Apps; Safari on a Mac, File, then Add to Dock; on an
+iPhone or iPad, Share, then Add to Home Screen; Firefox, which installs
+no apps, says to open the page in another browser); and "Already
+installed" in the installed app. Hiding the line lasts 30 days; `localStorage` keeps the
 time it was hidden, the thread filter, that the welcome was closed, the
 channel list's width, the connection notes for `/api/diag` and the
 drafts' words with their files' names (Drafts, above), and nothing else.
@@ -4130,6 +4146,13 @@ its copies of the files (`tacitus-webchat-v3`).
   `index.html`). For another file, the kept copy serves (the worker
   checked it when it kept it) and the worker marks the file as suspect.
   When there is no kept copy, the app stops.
+- The kept copy also serves when the network fails, takes over four
+  seconds, or answers a server error (`fetchOrCopy`): the proxy in front
+  of the bot (`tailscale serve`) answers 502 while the bot restarts for
+  an update. A 404 stays a 404. Without a kept copy the page gets the
+  network's answer;
+  an image that fails loads once more a moment later, and the logo hides
+  while it fails, so the menu shows the name alone.
 - On the own origin the page brings the manifest at each start
   (`adopt`). The worker replaces each kept copy that a new manifest does
   not name with the network's copy, which must match. After a suspect

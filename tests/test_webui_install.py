@@ -15,10 +15,13 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    FAKE_PROMPT, FAKE_VIEWPORT, _function, app, browser, open_thread, read, stub_factory, wait_for,
+    FAKE_PROMPT, FAKE_VIEWPORT, SIDEWAYS, SMALL_TARGETS, _function, app, browser, open_thread, read, stub_factory,
+    wait_for,
 )
 
 
@@ -94,6 +97,66 @@ def test_chrome_offers_an_install_button(app):
     page.evaluate(FAKE_PROMPT)
     expect(line).to_be_hidden()
     wait_for(lambda: page.evaluate("window.__prompted"), equals=1)
+    assert not errors, errors
+
+
+# What a browser says it is (navigator.userAgent): Safari and Firefox on a Mac.
+MAC_SAFARI = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+              "Version/17.5 Safari/605.1.15")
+MAC_FIREFOX = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+
+@pytest.mark.parametrize("where, agent, init, says", [
+    ("chrome", None, None, "Open Chrome's menu (⋮) at the top right, then Cast, save, and share, then Install."),
+    ("safari", MAC_SAFARI, None, "In the menu bar, choose File, then Add to Dock."),
+    ("firefox", MAC_FIREFOX, None, "Firefox does not install apps. Open this page in Chrome, Edge or Safari to install it."),
+    ("ios", None, IOS_SAFARI, "Tap Share, then Add to Home Screen."),
+    ("installed", None, IOS_APP, "Already installed: you are using the app."),
+])
+def test_settings_always_says_how_to_install_in_this_browser(app, where, agent, init, says):
+    """Settings has a row on installing that is always there, whatever the
+    drawer's line does: where the browser offers no prompt, the steps in
+    that browser's words (Chrome's menu, Safari's Add to Dock, Share on an
+    iPhone); in the installed app, that it is installed."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(init=init, context={"user_agent": agent} if agent else None)
+    page.wait_for_selector(".thread-item")
+    if where == "ios":
+        page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
+        page.reload()
+        page.wait_for_selector(".thread-item")
+        expect(page.locator("#install")).to_be_hidden()  # the drawer's line hidden for 30 days
+    page.click("#open-settings")
+    expect(page.locator("#install-row .s-label")).to_have_text("Install as an app")
+    expect(page.locator("#install-how")).to_have_text(says)
+    expect(page.locator("#install-go")).to_be_hidden()
+    assert not errors, errors
+
+
+def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hidden(app):
+    """Where the browser offers its own prompt, the row in Settings is an
+    Install button that opens it, even while the drawer's line is hidden;
+    once used, the row gives the steps in the browser's menu instead."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(viewport={"width": 382, "height": 760},
+                             context={"has_touch": True, "is_mobile": True})
+    page.wait_for_selector(".thread-item")
+    page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
+    page.reload()
+    page.wait_for_selector(".thread-item")
+    page.evaluate(FAKE_PROMPT)  # the browser's offer, which the app takes in place of its own banner
+    expect(page.locator("#install")).to_be_hidden()
+    page.click("#menu")
+    page.click("#open-settings")
+    go = page.locator("#install-go")
+    expect(go).to_be_visible()
+    expect(page.locator("#install-how")).to_have_text("Opens in a window of its own, with its own icon.")
+    wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
+    go.click()
+    wait_for(lambda: page.evaluate("window.__prompted"), equals=1)
+    expect(go).to_be_hidden()
+    expect(page.locator("#install-how")).to_contain_text("Chrome's menu")
     assert not errors, errors
 
 

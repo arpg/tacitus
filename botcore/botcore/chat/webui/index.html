@@ -25,7 +25,7 @@
 <body data-view="threads">
 <nav id="channels" aria-label="Menu">
   <header class="bar">
-    <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img class="logo" src="favicon.svg" alt="" width="24" height="24">
+    <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
       <span data-brand="product">Tacitus</span></a>
     <span class="light-wrap at-nav"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
       <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
@@ -39,7 +39,6 @@
     Find or ask</button>
   <a id="needs-link" class="chan needs" href="#/needs" hidden><span class="c-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 21V4h12l-2 4 2 4H5"/></svg></span>
     <span class="c-name">Needs you</span><span id="needs-count" class="badge needs" hidden></span></a>
-  <button type="button" id="read-all" class="btn plain small" hidden>Mark all as read</button>
   <div id="channel-list" class="scroll"></div>
   <footer id="drawer-foot" hidden>
     <p id="update-note" role="status" hidden></p>
@@ -148,6 +147,7 @@
     <div id="settings-menu" class="s-menu">
       <button type="button" id="go-notify" class="s-item" hidden><span class="s-label">Notifications</span><span id="notify-detail" class="s-detail"></span></button>
       <button type="button" id="pair-phone" class="s-item" hidden><span class="s-label">Devices</span><span class="s-detail">Add a phone or computer, or remove one</span></button>
+      <div id="install-row" class="s-item"><span class="s-label">Install as an app</span><span id="install-how" class="s-detail"></span><button type="button" id="install-go" class="btn small primary" hidden>Install</button></div>
       <button type="button" id="go-home" class="s-item" hidden><span class="s-label">Home</span><span class="s-detail">How Home greets you, and where your briefing goes</span></button>
       <button type="button" id="go-routing" class="s-item" hidden><span class="s-label">Models</span><span class="s-detail">Which model does each task</span></button>
       <button type="button" id="passkey-row" class="s-item" hidden><span class="s-label">Passkey for Send</span><span id="passkey-detail" class="s-detail"></span></button>
