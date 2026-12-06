@@ -153,7 +153,16 @@ def bot(tmp_path):
     from preprocessor import atomic_io, chat as _chat
     made = []
 
-    def make(home: dict | None = None):
+    def make(home: dict | str | None = None):
+        if home == "before":
+            # a store made before the choice: its default is the DM
+            from preprocessor.chat.web_frontend import CARDS_DEFAULT_KEY, WebStore
+            old = WebStore(tmp_path / f"w{len(made)}" / "webchat" / "webchat.sqlite")
+            with old._lock:
+                old._conn.execute("DELETE FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+                old._conn.commit()
+            old.close()
+            home = {}
         fe = _web(tmp_path / f"w{len(made)}", {} if home is None else home)
         mail = _Mail(tmp_path / f"w{len(made)}")
         made.append((fe, mail))
@@ -286,8 +295,11 @@ def test_a_card_from_no_conversation_or_from_the_dm_keeps_the_dm(bot):
     assert "is in Action requests" in said and "#/dm/" in said
 
 
-@pytest.mark.parametrize("home", [{"one_list": True}, {"one_list": False}, {"cards": "dm"}])
-def test_an_install_with_a_stored_choice_keeps_its_cards_in_the_dm(bot, home):
+@pytest.mark.parametrize("home", [{"cards": "dm"}, {"one_list": False}, "before"])
+def test_an_install_from_before_or_with_a_stored_choice_keeps_its_cards_in_the_dm(bot, home):
+    """A store from before the choice (no `cards` stored: the owner's install
+    keeps On Home), On Home, or In Action requests: the card goes to the DM,
+    with its pointer, as before."""
     ns, fe, _mail = bot.make(home)
     assert not fe.cards_in_thread
     key = _ask(fe)
@@ -298,7 +310,7 @@ def test_an_install_with_a_stored_choice_keeps_its_cards_in_the_dm(bot, home):
 
 # ── the press: the same token, the same gate ──────────────────────────
 
-@pytest.mark.parametrize("home", [{}, {"one_list": True}])
+@pytest.mark.parametrize("home", [{}, {"cards": "dm"}])
 def test_a_tap_mints_and_consumes_its_token_as_a_dm_card_does(bot, home):
     ns, fe, mail = bot.make(home)
     key = _ask(fe)

@@ -1561,11 +1561,13 @@ bot (`home_items.Hooks`):
   card. Every place of the web chat holds the owner and the bot alone,
   so the card shows nothing to anyone the DM would not; a device the bot
   does not let press cards sees it greyed out, as anywhere.
-  A new install starts with it: a `home` block that stores neither
-  `cards` nor `one_list` is "thread". A block that stores `one_list` and
-  no `cards` (an install that saved Settings, Home before this choice)
-  keeps its cards in Action requests until the owner picks the choice
-  (`home_screen.card_place`).
+  While the `home` block stores no `cards`, the store's own record
+  decides (`WebStore.cards_default`, the meta key `cards_default`, written
+  once when the store first opens): a store made then is a new install's,
+  "thread", so a new install starts with it; a store from before is
+  "dm", so an install from before keeps On Home, its cards in Action
+  requests, until the owner picks the choice (`home_screen.card_place`).
+  A save of Settings, Home writes the place in force as `cards`.
 
 ### Home items
 

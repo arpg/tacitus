@@ -676,26 +676,43 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
         {"tone": "breezy", "briefing": "home", "one_list": True, "cards": "thread", "evening": True}
 
 
-def test_a_stored_choice_keeps_its_cards_in_action_requests():
-    """An install that stored where it answers before the third choice keeps
-    its cards where they were: a stored `one_list` with no `cards` is "dm";
-    a block with neither (a new install) is "thread"; a stored `cards` wins.
-    The front end reads the same rule (WebFrontend.cards_in_thread)."""
+def test_a_stored_choice_keeps_its_cards_in_action_requests(tmp_path):
+    """Where you answer: a stored `cards` wins; with none, the front end's
+    default does, which the web chat's store records when it first opens:
+    "thread" for a store made now (a new install), "dm" for one from before
+    the choice (its cards stay in Action requests). The front end reads the
+    same rule (WebFrontend.cards_in_thread)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "botcore"))
-    from botcore.chat.web_frontend import WebFrontend
-    for home, cards, answers in (({}, "thread", "thread"), ({"tone": "dry"}, "thread", "thread"),
-                                 ({"one_list": True}, "dm", "home"),
-                                 ({"one_list": False}, "dm", "requests"),
-                                 ({"one_list": True, "cards": "thread"}, "thread", "thread"),
-                                 ({"cards": "dm"}, "dm", "home"), ({"cards": "elsewhere"}, "thread", "thread")):
-        settings = H.home_settings({"home": home})
+    from botcore.chat.web_frontend import CARDS_DEFAULT_KEY, WebFrontend, WebStore
+    for home, default, cards, answers in (
+            ({}, "thread", "thread", "thread"), ({"tone": "dry"}, "dm", "dm", "home"),
+            ({"one_list": True}, "dm", "dm", "home"), ({"one_list": True}, "thread", "thread", "thread"),
+            ({"one_list": False}, "thread", "thread", "requests"),
+            ({"one_list": True, "cards": "thread"}, "dm", "thread", "thread"),
+            ({"cards": "dm"}, "thread", "dm", "home"), ({"cards": "elsewhere"}, "dm", "dm", "home")):
+        settings = H.home_settings({"home": home}, default)
         assert settings["cards"] == cards, home
         assert H._page(settings)["answers"] == answers, home
         fe = WebFrontend.__new__(WebFrontend)
         fe.cfg, fe.home, fe.inbound = {"home": home}, object(), None
+        fe.cards_default = lambda d=default: d
         assert fe.cards_in_thread is (answers == "thread"), home
+        assert H.cards_default(fe) == default
         fe.inbound = object()  # shadow mode: never
         assert fe.cards_in_thread is False
+    # the store's own record: made now, "thread"; one from before the record, "dm"
+    new = WebStore(tmp_path / "new" / "webchat.sqlite")
+    assert new.cards_default() == "thread"
+    new.close()
+    old_path = tmp_path / "old" / "webchat.sqlite"
+    old = WebStore(old_path)
+    with old._lock:
+        old._conn.execute("DELETE FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+        old._conn.commit()
+    old.close()
+    again = WebStore(old_path)
+    assert again.cards_default() == "dm"
+    again.close()
 
 
 def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
