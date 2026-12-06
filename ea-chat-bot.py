@@ -77,6 +77,8 @@ from preprocessor import atomic_io as _atomic
 from preprocessor import resident_io as _resident_io
 from preprocessor import reply_files as _reply_files
 from preprocessor import mail_links as _mail_links
+# Quick answers: a few fixed phrases answered in code before a model turn.
+from preprocessor import quick_answers as _quick
 # Every `claude -p` command line takes its login flags from claude_cli.
 from preprocessor import claude_cli as _claude_cli
 try:
@@ -16463,14 +16465,14 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
 # presses its one card's Cancel, "send it" points at the card that waits for
 # the owner's tap and presses nothing, "try again" runs the message whose
 # turn failed once more. Anything else runs the model turn as before.
-from preprocessor import quick_answers as _quick
 
-# The turns that ended in a failure the bot posted, one per conversation,
-# for a typed "try again" (quick_answers.Failures). The file holds the text
-# a retry runs as the owner's message, so it lives in the owner-private dir
-# alone: no copy is ever taken from the resident's space (_private_state
-# would take one).
-_QUICK_FAILURES = _quick.Failures(_chat.private_dir() / "failed-turns.json")
+def _quick_failures() -> "_quick.Failures":
+    """The turns that ended in a failure the bot posted, one per
+    conversation, for a typed "try again" (quick_answers.Failures). The file
+    holds the text a retry runs as the owner's message, so it lives in the
+    owner-private dir alone: no copy is ever taken from the resident's space
+    (_private_state would take one)."""
+    return _quick.Failures(_chat.private_dir() / "failed-turns.json")
 
 
 def _quick_on() -> bool:
@@ -16538,7 +16540,7 @@ def _quick_hooks() -> "_quick.Hooks":
         write_back=_wts.run_writeback, item_name=_quick_item_name,
         post=lambda channel, key, text: FRONTEND.post(channel=channel, thread_ts=key, text=text,
                                                       unfurl=False),
-        post_card=post_card, press=press, link=link, failures=_QUICK_FAILURES,
+        post_card=post_card, press=press, link=link, failures=_quick_failures(),
         owner_id=str(OWNER_SLACK_USER_ID or ""), card_place=_PS["card_place"])
 
 
@@ -16604,7 +16606,7 @@ def _quick_failed(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind
     if side or asked.get("handoff") or not _quick_on():
         return
     try:
-        _QUICK_FAILURES.note(channel, thread_ts, msg_ts, user_msg, kind=kind)
+        _quick_failures().note(channel, thread_ts, msg_ts, user_msg, kind=kind)
     except Exception as e:
         log.warning(f"the failed turn {msg_ts} was not recorded for a retry: {e}")
 

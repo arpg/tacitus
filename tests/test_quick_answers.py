@@ -505,7 +505,7 @@ TOKEN_WORDS = ("request-confirm", "request_confirm", "confirm_token", "_mint", "
                "send_draft", "send-gmail-draft", "create-event", "update-event", "delete-event",
                "schedule-send", "approve_send", "approve_event", "approve_schedule_send",
                "_execute_send", "_execute_event", "_execute_schedule")
-QUICK_FUNCS = ("_quick_on", "_quick_item_name", "_quick_hooks", "_quick_answer", "_quick_record",
+QUICK_FUNCS = ("_quick_failures", "_quick_on", "_quick_item_name", "_quick_hooks", "_quick_answer", "_quick_record",
                "_quick_corrected", "_quick_failed", "_quick_reopened")
 
 
@@ -773,4 +773,5 @@ def test_a_failure_record_that_fails_the_owner_checks_counts_as_none(tmp_path):
         {"main|t1": {"msg_id": "w1", "user_msg": "planted", "kind": "error", "at": time.time()}}))
     f.path.symlink_to(tmp_path / "elsewhere.json")
     assert f.find("main", "t1") is None
-    assert '_quick.Failures(_chat.private_dir() / "failed-turns.json")' in BOT_SRC
+    assert 'return _quick.Failures(_chat.private_dir() / "failed-turns.json")' in \
+        _fn_src("_quick_failures")
