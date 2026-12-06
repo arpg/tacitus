@@ -143,6 +143,12 @@ one's text kept) and,
 (by default that briefing) with a `home-item` event; a kept item's reads
 home_deeper's line for no local model.
 
+`cards_in_thread=True` (with one_list) is Where you answer: in the
+conversation (WebFrontend.cards_in_thread). Whatever it says, a gated card
+a test posts in a conversation (not the DM) is listed in Action requests
+as a link to it there (`elsewhere`, `place`) and counts in the DM's
+`waiting`, as the bot lists it (WebStore._elsewhere).
+
 `one_list=True` is the web chat's one list (WebFrontend.one_list): /api/me
 says `one_list`, Action requests and its count leave out the card kinds
 Home holds (HOME_KINDS, as action_requests.listed), Home's `hooks.close`,
@@ -433,7 +439,8 @@ class Stub:
                  subscriptions: list | None = None, public_url: str | None = None,
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
-                 one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None):
+                 one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
+                 cards_in_thread: bool = False):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -454,7 +461,11 @@ class Stub:
         self.home_presses: list[tuple] = []
         self.home_gets: list[dict] = []
         self.votes: list[dict] = []
-        self.home_settings = {"tone": "breezy", "briefing": "home", **({"answers": "home"} if one_list else {}),
+        # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
+        # one-list stub starts with only when a test asks (`cards_in_thread`).
+        self.cards_in_thread = bool(one_list and cards_in_thread)
+        self.home_settings = {"tone": "breezy", "briefing": "home",
+                              **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {}),
                               "evening": "short"}
         self.home_posts: list[dict] = []
         self.home_full = None
@@ -623,7 +634,11 @@ class Stub:
         if debug is not None:
             self.channels[HEALTH] = {"id": HEALTH, "name": "ea-health", "kind": "room",
                                      "archived": False, "muted": False, "color": "#5E5E5E"}
+        self.seeded = 0
         self._seed()
+        # The seed's own cards in Ask Tacitus stand for cards from before a card lived in its conversation:
+        # Action requests lists only those a test posts (elsewhere).
+        self.seeded = self.seq
         if debug is not None:
             self.add(HEALTH, ":broom: Reconcile: 12 rows in 3 groups.")
         if tick > 0:
@@ -679,7 +694,8 @@ class Stub:
         """A channel's row as /api/channels and a `channel` event give it."""
         last = max((m["posted_at"] for m in self.messages if m["channel"] == cid), default=None)
         hidden = {"hidden": True} if cid == HEALTH and self.debug is False else {}
-        waiting = {"waiting": sum(self.waiting(cid).values())} if self.channels[cid]["kind"] == "dm" else {}
+        waiting = ({"waiting": sum(self.waiting(cid).values()) + sum(1 for j in self.elsewhere() if j["waiting"])}
+                   if self.channels[cid]["kind"] == "dm" else {})
         return {**self.channels[cid], "last_at": last, **self.counts(cid), **hidden, **waiting}
 
     def waiting(self, channel: str) -> dict:
@@ -1130,7 +1146,35 @@ class Stub:
                     j["next"] = nxt
                 j["lines"] = ar.lines_of(m, self.thread(DM, m["thread_key"]), self.tags)
                 (waiting if live or busy else done).append(j)
+            for j in self.elsewhere():
+                ctx = self.request_context.get(j["id"], {})
+                j.update({**ar.block(j), **ar.urgency(j, j["waiting"], ctx), "project": ctx.get("project", "")})
+                (waiting if j["waiting"] or j["working"] else done).append(j)
+            done.sort(key=lambda j: -j["posted_at"])
             return {"waiting": ar.order(waiting), "done": done[:limit], "as_of": self.eseq}
+
+    def elsewhere(self) -> list[dict]:
+        """The gated cards that live in a conversation and not in the DM, and
+        their status lines, newest first, as the bot lists them in Action
+        requests (WebStore._elsewhere): `elsewhere` and `place`, the
+        conversation the block links to."""
+        import sys
+        sys.path.insert(0, str(WEBUI.parents[2]))
+        from botcore.chat import action_requests as ar
+        out = []
+        with self.cond:
+            for m in sorted(self.messages, key=lambda m: -m["seq"]):
+                c = m.get("card") or {}
+                ch = self.channels.get(m["channel"]) or {}
+                if m["channel"] == DM or m["deleted"] or m["kind"] not in ("card", "status") \
+                        or c.get("kind") not in ar.GATED or ch.get("archived") or m["seq"] <= self.seeded:
+                    continue
+                live = m["kind"] == "card" and bool(c.get("actions") or c.get("select")) and not c.get("undo")
+                out.append({**self.view(m), "waiting": live, "working": ar.working(m, time.time()),
+                            "elsewhere": True, "lines": [],
+                            "place": {"channel": m["channel"], "thread_key": m["thread_key"],
+                                      "kind": ch.get("kind", ""), "name": ch.get("name", "")}})
+        return out
 
     def set_state(self, channel: str, thread_key: str, state: str, by: str = "rule",
                   reason: str = "", *, at: float | None = None, stale: bool = False,
@@ -1812,12 +1856,13 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
             ok = {"tone": ("breezy", "dry", "facts"), "briefing": ("home", "post"),
-                  "answers": ("home", "requests"), "evening": ("short", "whole")}
+                  "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
             s.home_settings.update(body)
             if "answers" in body:
-                s.one_list = body["answers"] == "home"  # the bot reads it at once
+                s.one_list = body["answers"] != "requests"  # the bot reads it at once
+                s.cards_in_thread = body["answers"] == "thread"
             return self._json(200, {**s.home_settings, "saved": True})
         if parts == ["settings", "notify"] and "notify" in s.settings:
             body = json.loads(self._body() or b"{}")

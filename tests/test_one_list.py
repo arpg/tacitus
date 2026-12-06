@@ -649,6 +649,7 @@ def _edit_ns(one=True):
             return f"https://chat.example/#/{ch}/{mid}"
     ns = {"FRONTEND": Fe(), "log": types.SimpleNamespace(debug=lambda *a: None, warning=lambda *a: None),
           "_verify_button_user": lambda ev: True, "_one_list": lambda: one, "CHANNEL_ID": "main",
+          "_cards_in_thread": lambda: getattr(Fe, "cards_in_thread", False),
           "_fetch_draft_body": lambda did, *a: {"subject": "Re: Seminar date"},
           "_draft_account": lambda v: ("outlook", ""),
           "_delivery_channel": lambda key: "dm" if key.startswith("dm") else "main",

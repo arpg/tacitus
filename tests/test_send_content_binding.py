@@ -623,6 +623,7 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_file_admissions_after_send": lambda *a, **k: None,
         "_hold_offered_times": lambda *a, **k: None,
         "_send_error_is_missing": lambda e: False,
+        "_cards_in_thread": lambda: False,
     }
     _exec_cards(ns)
     exec(compile(_bot_block("def _quietly(", "\ndef _propose_ledger_row("),

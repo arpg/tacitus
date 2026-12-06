@@ -15,6 +15,13 @@ repository that preceded it.
   presses nothing; "try again" runs your last message again after a
   failed turn. Anything else goes to the model as before. The web block's
   `quick_answers: false` in `chat.json` turns it off.
+- **A Send card can come in the conversation where you asked.** Settings,
+  Home, Where you answer has a third choice, In the conversation: a Send,
+  Create, Reschedule, Delete, Publish or Schedule card you ask for in a
+  conversation comes under the reply there and changes in place, with no
+  pointer and no second line; Action requests and Home link to it. A new
+  install starts with it; an install from before keeps its cards in
+  Action requests until you pick it.
 - **One confirmation covers the day's sends.** With a passkey for Send,
   the first send of the day asks your device to confirm it is you; the
   sends after it, from the same device, do not ask for 12 hours. The

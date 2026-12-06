@@ -21,7 +21,7 @@ that call, which is how "can Uma join my existing 1:1" gets answered.
 
 **An accepted time.** When someone takes a time the user offered, code
 stages the invite: the scheduling thread opens with "I staged the
-invite" and the Create card is in the user's DM. That thread needs only
+invite" and the bot posts the Create card. That thread needs only
 the confirming reply. Never stage a second event for it. A thread that
 opens with "I did not stage the invite" gives the reason; work it as a
 request. When the time they took is no longer free, code stages no

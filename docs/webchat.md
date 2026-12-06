@@ -1557,6 +1557,42 @@ bot (`home_items.Hooks`):
   post the cards again (the replies the same day, a proposal Home held, a
   case Home asked), Home lists them as requests as before, and the Needs
   you entry comes back.
+- **Where you answer: in the conversation.** The third choice (`"cards":
+  "thread"` beside `"one_list": true`; On Home is `"cards": "dm"`) keeps
+  one list and moves the gated cards a conversation asks for into that
+  conversation (`WebFrontend.cards_in_thread`; the bot's `_card_home`). A
+  Send, Schedule, Create, Reschedule, Delete, Publish, browser or plugin
+  card that a turn in a thread of Ask Tacitus, Scheduling or a project
+  room produces is posted in that thread, under the reply, and its state
+  changes on the same message: the status line of a press (Sent,
+  Created, Cancelled, Not sent), a revision or an edit drawn in place
+  with its new fingerprint (`_refresh_send_confirmation`), a draft that
+  changed before the press drawn again with the reason in `failed`
+  (`_recard_in_place`), a send from the mail program and a deleted draft
+  as its status line. No pointer goes into that conversation and no
+  outcome line is echoed there (`_post_result` posts only where the card
+  is not); a publish's or a plugin's result line is on the card. Edit
+  asks for the change in the same conversation, under the card, with no
+  line pointing at the card. A revision asked in another conversation
+  leaves one pointer there (":lock: The Send button for the revised draft
+  is in its conversation: open it", which `thread_state.POINTER_RE`
+  reads). A reply drafted from Home runs in its item's conversation, so
+  its Send card is there, and the item's block links to it ("Open it in
+  its conversation", `home_items.OPEN_THERE`). A card from no
+  conversation (a cron run, a morning briefing's draft, a plugin's job),
+  from the DM, from a thread the store does not hold, or from an archived
+  room keeps the DM, top level, with its pointer as before; so does a Schedule card
+  whose draft changed before its press, which retires and posts a new
+  card. Every place of the web chat holds the owner and the bot alone,
+  so the card shows nothing to anyone the DM would not; a device the bot
+  does not let press cards sees it greyed out, as anywhere.
+  While the `home` block stores no `cards`, the store's own record
+  decides (`WebStore.cards_default`, the meta key `cards_default`, written
+  once when the store first opens): a store made then is a new install's,
+  "thread", so a new install starts with it; a store from before is
+  "dm", so an install from before keeps On Home, its cards in Action
+  requests, until the owner picks the choice (`home_screen.card_place`).
+  A save of Settings, Home writes the place in force as `cards`.
 
 ### Home items
 
@@ -1605,7 +1641,7 @@ Draft, Draft with my words, an answer and Ask: The item unfolded, below):
 | question (no reply) | Answer, Later, Ask | a new conversation with the owner's answer, sent; Ask as on an item |
 | conversation (one list) | Ask, Done | Ask opens the conversation; Done is the thread header's Done, after the Undo window |
 | item | Ask, Done, Later: waiting on them, Later | Ask: a new conversation in Ask Tacitus (the row's project room when it has one) that opens with Tacitus's message about the item (the deeper briefing when it is ready, else the quick briefing) and waits for the owner's words; nothing runs until he writes |
-| request | Open it in Action requests | nothing: Send and Create stay there |
+| request | Open it in Action requests (a card that lives in its conversation: Open it in its conversation) | nothing: Send and Create stay on the card |
 | proposal (one list) | Done, Not done, Ask | the close card's Done (after the Undo window) and Not done |
 | which (one list) | its answers | the "Which one was it?" card's pick |
 | room | Open a room, Not now | Open a room: the room `open a channel for <project>` opens (`Hooks.room`); Not now: after the Undo window, kept in Home's store for good (A room for a new project, below) |
@@ -2276,7 +2312,15 @@ them hold where one list is off.
   `WebFrontend.requests`, `action_requests.py`). A request is a card or
   its status line in the DM, at the top or in a thread (a reply's next
   card, or a Replies card's rows from before), or a thread there that opens with a plain message (a
-  notice, a device to approve, words the owner typed before). One line
+  notice, a device to approve, words the owner typed before). A gated
+  card that lives in a conversation (Where you answer: in the
+  conversation), and its status line, posted within the card's seven days
+  in a place not archived, is a request too (`WebStore._elsewhere`:
+  `elsewhere`, `place`): its block folds as any other, with "In <the
+  place>" on its last line, and is a link to the card in its thread
+  (`#/<channel>/<thread>/<message>`, which opens the conversation on that
+  card), never a copy with buttons. It counts in the DM's `waiting` while
+  it waits, and Home lists it as a request whose Open goes there. One line
   says what the place is for; the requests that wait for a tap come
   first; the rest sit under one "Earlier" part, shut at first, with its
   count, each one quiet line (what it was, what happened, when); a line at
@@ -2346,9 +2390,13 @@ them hold where one list is off.
   revised draft's new Send card goes up first, and the old card's line
   links to it ("Revised. Its new Send card: open it."), never "below":
   the list shows the newest first. Slack keeps "below", where it is true.
+  A card that lives in its conversation (Home, One list, "Where you
+  answer: in the conversation") shows the result on itself there, and the
+  conversation gets no second line.
 - **One pointer, from the bot.** The bot posts one line in the asking
   conversation that points to the card (":lock: The Send button for this
-  draft is in Action requests: open it"). The model's prompts tell it
+  draft is in Action requests: open it"); none where the card itself is
+  in that conversation. The model's prompts tell it
   never to say where the card is, and the bot takes such a clause out of
   its reply before posting (`style_guard.strip_card_pointers`: "The Send
   button is on the card in Action requests."). A reply turn's own lines in
@@ -3480,7 +3528,12 @@ bot's "Still working..." heartbeat), a pointer to a card in the DM (the
 card pushes), a file, an edit, a card update, a status line, a reaction,
 the owner's own message. A card's push never shows a field, a line or the
 body: they hold addresses and mail text, and a notification shows on a
-locked screen. The text loses its emoji shortcodes and Markdown marks
+locked screen. A card that lives in its conversation (Home, One list,
+"Where you answer: in the conversation") pushes the same way, once, under
+that conversation's tag, and its link opens the conversation on the card;
+on the device its notification takes the place of the reply's, which has
+the same tag, so one notification shows the card's title. A revision drawn
+in place and its status line push nothing. The text loses its emoji shortcodes and Markdown marks
 (`web_push.plain_line`); the title is at most 120 characters and the body
 240.
 

@@ -3044,7 +3044,7 @@ def test_each_front_end_names_the_place_where_cards_wait():
     assert ts.CARD_WAITS == "Its request in Action requests waits for you." and ts.LINKED_PLACE == ts.CARD_PLACE
     assert "A card in Action requests" in ts.PROMPT and "Direct messages" not in ts.PROMPT + ts.BATCH_PROMPT
     bot = (ROOT / "ea-chat-bot.py").read_text()
-    assert "is in {_PS['card_place']}" in bot  # the pointer line takes the front end's name
+    assert "place = _PS['card_place'] if in_dm else CARD_IN_CONVERSATION" in bot  # the pointer line takes the front end's name
     assert '"dm": "Action requests"' in bot
     assert WebFrontend.dm_takes_text is False and SlackFrontend.dm_takes_text is True
     # the Replies card's own lines: "this DM" on Slack, the web chat's name on the web chat

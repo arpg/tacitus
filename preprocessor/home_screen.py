@@ -108,6 +108,12 @@ DEFAULT_TONE = "breezy"
 # it posts in Ask Tacitus as before ("post").
 BRIEFING_PLACES = ("home", "post")
 DEFAULT_BRIEFING = "home"
+# Where a card a conversation asked for goes (Settings, Home, Where you
+# answer; the web block's `home.cards`): "thread", in that conversation
+# under the reply, or "dm", in Action requests with the bot's pointer in the
+# conversation. WebFrontend.cards_in_thread reads the same rule.
+CARD_PLACES = ("thread", "dm")
+DEFAULT_CARDS = "thread"
 # The item registry (item_registry.py): "off" runs nothing; "shadow" builds
 # the items on Home's tick and logs where Home's lists disagree, showing
 # nothing. Set in the web block's `home` by hand; Settings keeps it.
@@ -986,6 +992,7 @@ def left(src: Sources) -> list[dict]:
                 "label": _plain(r.get("action"), 40) or "Request", "urgency": urgency, "due": due,
                 "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
                 "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else "",
+                "_there": bool(r.get("elsewhere")),
                 "_card": str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")}
         if is_kept(r.get("keep_level")):
             card = r.get("card") if isinstance(r.get("card"), dict) else {}
@@ -1540,7 +1547,7 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
             out.append({"id": f"answered:{r.get('id')}", "kind": "answered", "by": "you",
                         "title": kept_name() if is_kept(r.get("keep_level"))
                         else _plain(r.get("text"), 120) or "A request", "at": changed, "href": href,
-                        "_rid": str(r.get("id") or "")})
+                        "_rid": str(r.get("id") or ""), "_there": bool(r.get("elsewhere"))})
     out.sort(key=lambda x: -x["at"])
     return out[:_setting("home.done_max", DONE_MAX)]
 
@@ -2798,12 +2805,36 @@ class _Briefing:
         return self.data
 
 
-def home_settings(cfg: dict | None) -> dict:
+def card_place(block: dict | None, default: str = DEFAULT_CARDS) -> str:
+    """Where a card a conversation asked for goes (CARD_PLACES): the block's
+    `cards`; with none, `default`, the front end's (cards_default: "thread"
+    for a new install, "dm" for one from before this choice, which keeps its
+    cards in Action requests until the owner picks)."""
+    block = block if isinstance(block, dict) else {}
+    if block.get("cards") in CARD_PLACES:
+        return block["cards"]
+    return default if default in CARD_PLACES else DEFAULT_CARDS
+
+
+def cards_default(fe) -> str:
+    """The front end's default for Where you answer (WebFrontend.cards_default),
+    DEFAULT_CARDS for one without it or when it fails."""
+    got = getattr(fe, "cards_default", None)
+    try:
+        return got() if callable(got) else DEFAULT_CARDS
+    except Exception:
+        return DEFAULT_CARDS
+
+
+def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
     """The web block's `home` settings with their defaults: {"tone",
-    "briefing", "one_list", "evening"}. `one_list` (true unless the block
-    says false) is where the owner answers: on Home, with Action requests
-    holding only what needs the lock (WebFrontend.one_list), or the cards in
-    Action requests as before. `evening` (true unless the block says false)
+    "briefing", "one_list", "cards", "evening"}. `one_list` (true unless the
+    block says false) is where the owner answers: on Home, with Action
+    requests holding only what needs the lock (WebFrontend.one_list), or the
+    cards in Action requests as before. `cards` (card_place, with `cards`
+    the front end's default) is where a card a conversation asked for goes,
+    with one list on: "thread" puts it in that conversation
+    (WebFrontend.cards_in_thread). `evening` (true unless the block says false)
     is the short list after work (build, evening()). `registry`
     (REGISTRY_MODES) is there only when the block sets it to other than
     "off"; the Settings page never shows it and a save keeps it."""
@@ -2812,7 +2843,7 @@ def home_settings(cfg: dict | None) -> dict:
     tone = block.get("tone") if block.get("tone") in TONES else DEFAULT_TONE
     place = block.get("briefing") if block.get("briefing") in BRIEFING_PLACES else DEFAULT_BRIEFING
     out = {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False,
-           "evening": block.get("evening") is not False}
+           "cards": card_place(block, cards), "evening": block.get("evening") is not False}
     if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
         out["registry"] = block["registry"]
     if block.get("commute") in COMMUTE_MODES and block["commute"] != DEFAULT_COMMUTE:
@@ -2820,18 +2851,22 @@ def home_settings(cfg: dict | None) -> dict:
     return out
 
 
-# The Settings page's words for one list and for after work (a radio's
-# value), and back.
-ANSWER_PLACES = {"home": True, "requests": False}
+# The Settings page's words for where the owner answers (a radio's value:
+# one list and where a conversation's card goes) and for after work, and
+# back.
+ANSWER_PLACES = {"thread": (True, "thread"), "home": (True, "dm"), "requests": (False, "dm")}
 EVENING_SHAPES = {"short": True, "whole": False}
 
 
 def _page(settings: dict) -> dict:
-    """The settings as the Settings page reads them: `answers` "home" or
-    "requests" for one list, `evening` "short" or "whole"; never
-    `registry` or `commute`."""
-    out = {k: v for k, v in settings.items() if k not in ("one_list", "registry", "evening", "commute")}
-    out["answers"] = "home" if settings.get("one_list", True) else "requests"
+    """The settings as the Settings page reads them: `answers` "thread",
+    "home" or "requests" for one list and the card's place, `evening`
+    "short" or "whole"; never `registry` or `commute`."""
+    out = {k: v for k, v in settings.items()
+           if k not in ("one_list", "cards", "registry", "evening", "commute")}
+    one = settings.get("one_list", True)
+    out["answers"] = ("requests" if not one else
+                      "thread" if settings.get("cards", DEFAULT_CARDS) == "thread" else "home")
     out["evening"] = "short" if settings.get("evening", True) else "whole"
     return out
 
@@ -2859,7 +2894,7 @@ class Home:
         self._finds: dict[str, tuple[float, list]] = {}
         self._asked: dict[str, float] = {}
         self._asking: set = set()
-        self.settings = home_settings(getattr(fe, "cfg", {}))
+        self.settings = home_settings(getattr(fe, "cfg", {}), cards_default(fe))
         # The item registry's shadow: the sources of the tick's build and
         # what the shadow keeps between ticks (_shadow).
         self._registry_src: Sources | None = None
@@ -3737,7 +3772,7 @@ class HomeSettings:
 
     def get(self) -> dict:
         h = self._home()
-        return _page(h.settings if h else home_settings(getattr(self.fe, "cfg", {})))
+        return _page(h.settings if h else home_settings(getattr(self.fe, "cfg", {}), cards_default(self.fe)))
 
     def save(self, body: Any, who: dict | None = None) -> dict:
         if not isinstance(body, dict) or not body:
@@ -3754,8 +3789,8 @@ class HomeSettings:
                 changes[k] = v
             elif k == "answers":
                 if v not in ANSWER_PLACES:
-                    raise ValueError("You answer on Home or in Action requests.")
-                changes["one_list"] = ANSWER_PLACES[v]
+                    raise ValueError("You answer in the conversation, on Home or in Action requests.")
+                changes["one_list"], changes["cards"] = ANSWER_PLACES[v]
             elif k == "evening":
                 if v not in EVENING_SHAPES:
                     raise ValueError("After work, Home shows the short list or the whole list.")
@@ -3770,7 +3805,7 @@ class HomeSettings:
 
         def change(block: dict) -> None:
             web = block.get("web") if isinstance(block.get("web"), dict) else {}
-            merged.update(home_settings(web))
+            merged.update(home_settings(web, cards_default(self.fe)))
             merged.update(changes)
             block["web"] = {**web, "home": dict(merged)}
         try:

@@ -114,7 +114,8 @@ def _ns(monkeypatch, *, registry=None, owner="U_OWNER", dm="D_OWNER", owned=None
           "_owner_rooms": _Rooms(list(reg) if owned is None else owned), **extra}
     for name in (*ROOM_HELPERS, "_thread_channel", "_web_thread_channel", "_staged_route",
                  "_owner_dm_channels", "_owner_destination", "_delivery_channel",
-                 "_is_owner_message", "_owner_card_channel", "_deliver_confirmation"):
+                 "_is_owner_message", "_owner_card_channel", "_cards_in_thread", "_card_home",
+                 "_deliver_confirmation"):
         exec(compile(_fn_body(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
     return ns, fe, log
 

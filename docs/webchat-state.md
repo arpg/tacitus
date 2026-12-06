@@ -64,7 +64,10 @@ thread: the colleague has not replied yet").
    buttons no longer act). A card marked `undo` is never live: it is a
    note of something already done whose button only undoes it (the
    closure hill climb's note for a row it closed at once, with Not done),
-   and it waits on nobody.
+   and it waits on nobody. A Send or Create card that lives in the
+   conversation that asked for it (docs/webchat.md, Home, "Where you
+   answer: in the conversation") is such a card: rule 2 and rule 4 read it
+   there, and the store links no conversation to a card in itself.
 2a. The relay's notice of a new device (its text names the pairing code):
    `needs_you` ("A phone waits for your approval.") while a device with
    that code waits for approval, `done` once it is approved or removed.
@@ -73,7 +76,8 @@ thread: the colleague has not replied yet").
    for in another conversation is posted in the DM (the web app's Action
    requests), and the bot leaves a one-line pointer where it was asked
    ("The Send button for this draft is in Action requests: [open it](...)",
-   or "in your DM" on Slack and in what the store held before; Create, Reschedule, Delete, Schedule,
+   or "in your DM" on Slack and in what the store held before, or "in its
+   conversation" for a card that lives in another conversation; Create, Reschedule, Delete, Schedule,
    Publish and a plugin's button alike). The store links the two (Store,
    `card_link`). One linked card still live (rule 2's test, and no rule
    1a): `needs_you`, "Its request in Action requests waits for you." A press
