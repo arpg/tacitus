@@ -719,3 +719,22 @@ def test_graph_gate_reports_the_last_day_of_refusals(tmp_path):
     assert "refused: POST, this write is not on the list" in got["detail"]
     assert "example.org" not in got["detail"] and "made up" not in got["detail"]
     assert audit._gate_refusals(tmp_path / "none.log", now)["status"] == "WARN"
+
+
+def test_a_day_pass_that_ran_out_is_not_a_refused_request(tmp_path):
+    log = tmp_path / "gate.log"
+    now = 2_000_000_000.0
+    lines = [
+        {"at": now - 500, "verdict": "allow", "method": "POST", "why": "a draft, a move or a lookup"},
+        {"at": now - 300, "uid": 1000, "pid": 9, "op": "pass", "verdict": "refused",
+         "why": "no such day pass, or it ended"},
+        {"at": now - 200, "op": "pass", "verdict": "proof", "why": "the owner's day pass"},
+    ]
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    got = audit._gate_refusals(log, now)
+    assert got["status"] == "PASS"
+    assert "1 day pass(es) ran out" in got["detail"]
+    lines.append({"at": now - 60, "verdict": "refused", "method": "POST", "why": "this write is not on the list"})
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    got = audit._gate_refusals(log, now)
+    assert got["status"] == "WARN" and "day pass" not in got["detail"]

@@ -705,13 +705,15 @@ def _gate_refusals(log: Path, now: float) -> dict:
     """The gate's log for the last day: a request it refused, or one it
     sent on in observe mode that its list would refuse, is a call Tacitus
     made and the list does not have, or a call nothing of Tacitus makes.
-    Both need the owner's eye. The line names the kind of request only."""
+    Both need the owner's eye. The line names the kind of request only.
+    A day pass that ran out is neither: it is the passkey being asked
+    for again, and it is counted apart."""
     name = "graph gate: nothing refused in the last day"
     raw = _read_owner_tree(log)
     if raw is None:
         return res("WARN", name, f"{log} cannot be read", GATE_FIX + " --status")
     kinds: dict[str, int] = {}
-    writes = 0
+    writes = ended = 0
     for line in raw.decode(errors="replace").splitlines():
         try:
             d = json.loads(line)
@@ -719,12 +721,18 @@ def _gate_refusals(log: Path, now: float) -> dict:
             continue
         if not isinstance(d, dict) or "verdict" not in d or now - float(d.get("at") or 0) > 86400:
             continue
+        if d.get("op") == "pass" and d["verdict"] == "refused":
+            # A day pass that ran out: the next send asks for the passkey
+            # again. The gate did its work and nothing was attempted.
+            ended += 1
+            continue
         writes += 1
         if d["verdict"] in ("refused", "observed"):
             kind = f"{d['verdict']}: {d.get('method', '?')}, {d.get('why', '?')}"
             kinds[kind] = kinds.get(kind, 0) + 1
     if not kinds:
-        return res("PASS", name, f"{writes} write(s) logged, none refused")
+        return res("PASS", name, f"{writes} write(s) logged, none refused"
+                   + (f"; {ended} day pass(es) ran out and asked for the passkey again" if ended else ""))
     top = sorted(kinds.items(), key=lambda kv: -kv[1])[:4]
     return res("WARN", name, f"{sum(kinds.values())} of {writes} write(s): "
                + "; ".join(f"{n} x {k}" for k, n in top),
