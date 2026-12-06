@@ -962,10 +962,13 @@ def test_a_click_that_needs_the_owners_device_gets_the_request_then_goes_with_th
     def proof(event, answer):
         seen.append((event.action_id, event.value, answer))
         if answer is None:
-            return {"challenge": "c-1", "timeout_s": 300, "keys": [{"id": "k", "rp_id": "h", "origin": "https://h"}]}
+            return {"ask": {"challenge": "c-1", "timeout_s": 300, "pass_ok": True,
+                            "keys": [{"id": "k", "rp_id": "h", "origin": "https://h"}]}}
+        if "pass" in answer:
+            return None if answer["pass"] == "the-days-pass" else {"ended": True}
         if answer.get("assertion") != "signed":
             raise ValueError("the Graph gate did not accept the passkey: the signature is not this passkey's")
-        return None
+        return {"grant": {"pass": "the-days-pass", "pass_until": 1900000000}}
     fe.proof = proof
     status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send"})
     reply = json.loads(body)
@@ -973,12 +976,26 @@ def test_a_click_that_needs_the_owners_device_gets_the_request_then_goes_with_th
     assert not ev.wait(0.3) and got == []
     status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send", "proof": {"challenge": "c-1", "assertion": "forged"}})
     assert status == 403 and "did not accept" in json.loads(body)["error"] and got == []
-    assert owner(fe, "POST", path, {"action_id": "approve_send", "proof": {"challenge": "c-1", "assertion": "signed"}})[0] == 200
+    # a signed tap goes on, and its answer hands the app the day pass
+    status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send", "proof": {"challenge": "c-1", "assertion": "signed"}})
+    reply = json.loads(body)
+    assert status == 200 and reply["pass"] == "the-days-pass" and reply["pass_until"] == 1900000000
     assert ev.wait(5) and got[0].action_id == "approve_send"
     assert seen[0] == ("approve_send", {"token": "t-1"}, None)       # the stored value, never the browser's
+    # the front end keeps no pass: it is in the answer and nowhere on the object
+    assert "the-days-pass" not in repr(vars(fe))
+    # the next tap carries the pass: no request to sign
+    ev.clear()
+    assert owner(fe, "POST", path, {"action_id": "approve_send", "proof": {"challenge": "c-1", "pass": "the-days-pass"}})[0] == 200
+    assert ev.wait(5)
+    # a pass that ended: 428 again, marked, and nothing dispatched
+    ev.clear()
+    status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send", "proof": {"challenge": "c-1", "pass": "old"}})
+    assert status == 428 and json.loads(body)["pass_ended"] is True and not ev.wait(0.3)
     fe.proof = lambda event, answer: None                            # a click that needs none
     ev.clear()
-    assert owner(fe, "POST", path, {"action_id": "approve_send"})[0] == 200 and ev.wait(5)
+    status, _h, body = owner(fe, "POST", path, {"action_id": "approve_send"})
+    assert status == 200 and "pass" not in json.loads(body) and ev.wait(5)
 
 
 def test_a_card_click_carries_the_owners_line_only_for_an_action_that_asks(fe):
