@@ -4405,7 +4405,7 @@ async function saveHomeSettings(e) {
   try {
     const out = await call('POST', '/settings/home', { [el.name]: el.value });
     renderHomeSettings(out);
-    if (out.answers && S.me) { S.me.one_list = out.answers === 'home'; renderChannels(); } // Needs you comes and goes
+    if (out.answers && S.me) { S.me.one_list = out.answers !== 'requests'; renderChannels(); } // Needs you comes and goes
     $('home-note').textContent = 'Saved.';
     S.homeStale = true;
   } catch (err) {

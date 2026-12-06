@@ -3238,6 +3238,23 @@ class WebFrontend(ChatFrontend):
         block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
         return not (isinstance(block, dict) and block.get("one_list") is False)
 
+    @property
+    def cards_in_thread(self) -> bool:  # type: ignore[override]
+        """Where you answer: in the conversation (docs/webchat.md, Home,
+        "Where you answer"). A card a conversation asked for is posted in
+        that conversation under the reply, and Action requests and Home link
+        to it there. On with one list and the web block's `home.cards`
+        "thread", or with neither `cards` nor `one_list` stored (a new
+        install; home_screen.card_place is the same rule); never in shadow
+        mode, where one list is off."""
+        if not self.one_list:
+            return False
+        block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
+        block = block if isinstance(block, dict) else {}
+        if block.get("cards") in ("thread", "dm"):
+            return block["cards"] == "thread"
+        return "one_list" not in block
+
     def rooms_on(self) -> bool:
         """The host's answer to "does this install open project rooms";
         True when the host set no rooms_enabled or its answer failed."""

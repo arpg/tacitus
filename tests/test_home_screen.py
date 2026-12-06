@@ -658,11 +658,14 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
     fe.cfg = dict(block["web"])
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
-    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home", "evening": "short"}
-    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "home",
+    # a block that never stored where the owner answers: the cards come in the conversation
+    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "thread", "evening": "short"}
+    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "thread",
                                                "evening": "short", "saved": True}
-    assert block["web"] == {"port": 1, "home": {"tone": "dry", "briefing": "post", "one_list": True, "evening": True}}
-    assert fe.home.settings == {"tone": "dry", "briefing": "post", "one_list": True, "evening": True}
+    assert block["web"] == {"port": 1, "home": {"tone": "dry", "briefing": "post", "one_list": True,
+                                                "cards": "thread", "evening": True}}
+    assert fe.home.settings == {"tone": "dry", "briefing": "post", "one_list": True, "cards": "thread",
+                                "evening": True}
     assert fe.changed == 1
     for bad in ({}, {"tone": "loud"}, {"briefing": "slack"}, {"colour": "red"}, {"answers": "both"},
                 {"one_list": False}, {"evening": True}, {"evening": "off"}, "tone"):
@@ -670,7 +673,29 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
             page.save(bad)
         plain(str(e.value))
     assert H.home_settings({"home": {"tone": "nope", "briefing": "nope"}}) == \
-        {"tone": "breezy", "briefing": "home", "one_list": True, "evening": True}
+        {"tone": "breezy", "briefing": "home", "one_list": True, "cards": "thread", "evening": True}
+
+
+def test_a_stored_choice_keeps_its_cards_in_action_requests():
+    """An install that stored where it answers before the third choice keeps
+    its cards where they were: a stored `one_list` with no `cards` is "dm";
+    a block with neither (a new install) is "thread"; a stored `cards` wins.
+    The front end reads the same rule (WebFrontend.cards_in_thread)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "botcore"))
+    from botcore.chat.web_frontend import WebFrontend
+    for home, cards, answers in (({}, "thread", "thread"), ({"tone": "dry"}, "thread", "thread"),
+                                 ({"one_list": True}, "dm", "home"),
+                                 ({"one_list": False}, "dm", "requests"),
+                                 ({"one_list": True, "cards": "thread"}, "thread", "thread"),
+                                 ({"cards": "dm"}, "dm", "home"), ({"cards": "elsewhere"}, "thread", "thread")):
+        settings = H.home_settings({"home": home})
+        assert settings["cards"] == cards, home
+        assert H._page(settings)["answers"] == answers, home
+        fe = WebFrontend.__new__(WebFrontend)
+        fe.cfg, fe.home, fe.inbound = {"home": home}, object(), None
+        assert fe.cards_in_thread is (answers == "thread"), home
+        fe.inbound = object()  # shadow mode: never
+        assert fe.cards_in_thread is False
 
 
 def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
@@ -686,10 +711,14 @@ def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     assert page.save({"answers": "requests"})["answers"] == "requests"
-    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": False, "evening": True}
+    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": False, "cards": "dm",
+                                    "evening": True}
     assert fe.cfg["home"]["one_list"] is False and page.get()["answers"] == "requests"
     assert page.save({"answers": "home"})["answers"] == "home"
-    assert block["web"]["home"]["one_list"] is True
+    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "dm"
+    assert page.save({"answers": "thread"})["answers"] == "thread"
+    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "thread"
+    assert fe.cfg["home"]["cards"] == "thread" and page.get()["answers"] == "thread"
 
 
 # ── the briefing on Home ─────────────────────────────────────────────

@@ -258,7 +258,11 @@ def test_every_dm_block_leaves_a_pointer_and_is_tallied():
     assert "_deliver_confirmation(" in _fn_src("_post_plugin_card")
     # The breadcrumb never fires without a thread or when the request came from the DM.
     crumb = _fn_src("_post_dm_breadcrumb")
-    assert "if not thread_ts or not dm_channel or not ea_channel or ea_channel == dm_channel" in crumb
+    assert "if not thread_ts or not dm_channel or not ea_channel:" in crumb
+    assert "if in_dm and ea_channel == dm_channel:" in crumb
+    # A card that lives in its conversation leaves no pointer there.
+    for name in ("_post_send_confirmation", "_post_schedule_send_confirmation", "_deliver_confirmation"):
+        assert "if not card_thread:\n" in _fn_src(name), name
 
 
 def test_promise_check_runs_in_both_lanes_after_detection():
