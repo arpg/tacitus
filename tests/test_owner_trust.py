@@ -1102,3 +1102,54 @@ def test_a_mode_without_a_chat_seeds_no_chat_json(owner, monkeypatch, capsys):
     assert "the reviewer mode has no chat" in capsys.readouterr().out
     assert not (owner.priv / "chat.json").exists()
     assert ot.seed_plan(owner.priv, owner.tree)["must"] == []
+
+
+def _confirmed(path: Path, given: dict, mode: int = 0o600) -> Path:
+    return _write(path, json.dumps({"given": given}), mode)
+
+
+@pytest.mark.parametrize("umask", [0o002, 0o022, 0o077])
+def test_a_confirmed_file_is_refused_unless_the_owners_and_private_under_any_umask(
+        owner, monkeypatch, capsys, umask):
+    """Where a confirmation comes from never depends on the environment: a
+    file outside the owner-private directory (in a directory the owner
+    owns, mode 0700), a file in it that another user owns, and a file in it
+    that group or others can write are each refused, whatever the umask."""
+    _slack_and_calendar_tree(owner)
+    monkeypatch.setattr(ot, "_interactive", lambda: False)
+    old = os.umask(umask)
+    try:
+        elsewhere = owner.tmp / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        elsewhere.chmod(0o700)
+        outside = _confirmed(elsewhere / "c.json", {"name": "X"})
+        assert _seed(owner, "--profile", "--confirmed", str(outside)) == 1
+        assert "is not in the owner-private directory" in capsys.readouterr().err
+        with pytest.raises(ot.OwnerTrustError, match="not in the owner-private directory"):
+            ot._confirmed_values(str(outside), owner.priv)
+        # a name that leads into the private dir from outside is still refused
+        (owner.tmp / "link").symlink_to(owner.priv)
+        _confirmed(owner.priv / "c.json", {"name": "X"})
+        for mode in (0o620, 0o602, 0o666):
+            (owner.priv / "c.json").chmod(mode)
+            assert _seed(owner, "--profile", "--confirmed", str(owner.priv / "c.json")) == 1, mode
+            assert "writable by" in capsys.readouterr().err, mode
+        (owner.priv / "c.json").chmod(0o600)
+        real_fstat = os.fstat
+
+        def someone_elses(fd):
+            st = real_fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                return types.SimpleNamespace(st_mode=st.st_mode, st_uid=st.st_uid + 1,
+                                             st_gid=st.st_gid, st_nlink=st.st_nlink)
+            return st
+        monkeypatch.setattr(ot.os, "fstat", someone_elses)
+        assert _seed(owner, "--profile", "--confirmed", str(owner.priv / "c.json")) == 1
+        assert "is owned by" in capsys.readouterr().err
+        monkeypatch.setattr(ot.os, "fstat", real_fstat)
+        assert not (owner.priv / "profile.json").exists()
+        # the owner's own file in the private dir, written by confirm, is taken
+        assert _seed(owner, "--profile", "--confirmed", str(owner.tmp / "link" / "c.json")) == 0
+        assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "X"}
+    finally:
+        os.umask(old)

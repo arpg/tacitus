@@ -1417,9 +1417,23 @@ def confirm_screen(plan: dict, machine: list[tuple[str, str]], ask: bool = False
     return out
 
 
-def _confirmed_values(path: str) -> dict:
-    """The {key: value} a confirm run wrote to `path`, an owner file."""
-    doc = json.loads(read_owner_file(Path(path)))
+def _confirmed_values(path: str, priv: Path) -> dict:
+    """The {key: value} a confirm run wrote to `path`. The file must lie in
+    the owner-private directory `priv` itself, and it is read through that
+    directory, never through the directory the path names: the directory
+    and the file are then checked on their open descriptors (owned by this
+    euid, writable by no one else, no symlink, one link). A file anywhere
+    else is refused whatever its owner, its mode or the umask that made its
+    directory."""
+    p = Path(path)
+    try:
+        inside = p.parent.resolve() == priv.resolve()
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside or p.name in ("", ".", ".."):
+        raise OwnerTrustError(f"{path} is not in the owner-private directory {priv}; "
+                              f"only a file `confirm --out` wrote there is taken")
+    doc = json.loads(read_owner_file(priv / p.name))
     given = doc.get("given") if isinstance(doc, dict) else None
     if not isinstance(given, dict):
         raise ValueError(f"{path} has no confirmed values")
@@ -1451,8 +1465,9 @@ def main(argv=None) -> int:
     p.add_argument("--calendar-account", dest="calendar_account", default=None,
                    help="the Google account that holds it, confirmed without a prompt")
     p.add_argument("--confirmed", default=None, metavar="FILE",
-                   help="the values a `confirm` run wrote (an owner file): each one is "
-                        "confirmed without a prompt; a flag above wins over it")
+                   help="the values a `confirm` run wrote, a file in the owner-private "
+                        "directory: each one is confirmed without a prompt; a flag above "
+                        "wins over it")
     p = sub.add_parser("plan", help="print, as JSON, what the bare seed would have the "
                                     "operator confirm and the web chat's serve values")
     p.add_argument("--ea-dir", default=None, help="the EA tree (default: EA_DIR or ~/.ea)")
@@ -1519,7 +1534,7 @@ def main(argv=None) -> int:
         return 0
     if a.confirmed:
         try:
-            confirmed = _confirmed_values(a.confirmed)
+            confirmed = _confirmed_values(a.confirmed, priv)
         except (OSError, ValueError, OwnerTrustError) as e:
             print(f"  --confirmed {a.confirmed}: {e}", file=sys.stderr)
             return 1
