@@ -203,7 +203,7 @@ def test_a_keyword_hit_in_the_priority_check_is_written_as_json():
     assert out["priority_emails"][0]["is_urgent"] is True
     assert out["priority_emails"][0]["reason"] == 'it says "action required"'
     assert [a["priority"] for a in added] == ["high"]
-    assert added[0]["metadata"] == {"priority_alert": {"triggers": ["kw:action required"]}}
+    assert added[0]["metadata"] == {"alert_triggers": ["kw:action required"]}
 
 
 def test_list_mail_check_survives_a_missing_config():

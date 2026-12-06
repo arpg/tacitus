@@ -225,6 +225,11 @@ def test_a_run_notice_and_a_light_alert_that_posted_are_recorded(web_env, monkey
     plain = chat_notify.post("ea-assistant", "A weekly tip.", _bypass_quiet=True)
     rows = {r["thread"]: r["notice"] for r in sn._load().values()}
     assert rows == {key: "run:weekly-audit", light: "light:sentinel"} and plain not in rows
+    # in debug mode the alert posts as the owner asked, and is no notice
+    monkeypatch.setattr(chat_notify, "diagnostics_on", lambda: True)
+    debug = chat_notify.post("ea-assistant", ":rotating_light: *EA SENTINEL* again", _bypass_quiet=True,
+                             light="sentinel")
+    assert debug and debug not in {r["thread"] for r in sn._load().values()}
 
 
 def test_slack_records_no_notice(env, monkeypatch):  # noqa: F811

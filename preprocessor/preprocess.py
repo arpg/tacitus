@@ -3419,7 +3419,7 @@ def run_priority_check() -> dict:
             source_message_id=p["message_id"],
             notes=f"Flags: {', '.join(flags)}. {p.get('body_preview', '')[:250]}",
             priority="high" if p.get("is_urgent") else None,
-            metadata={"priority_alert": {"triggers": p.get("triggers") or []}},
+            metadata={"alert_triggers": p.get("triggers") or []},
             actor="detector:priority",
         )
 

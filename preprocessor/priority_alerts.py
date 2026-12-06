@@ -154,12 +154,12 @@ def _ts(text) -> datetime | None:
 
 def row_triggers(row: dict) -> list[str]:
     """An alert's triggers: what the row recorded (metadata
-    priority_alert.triggers), else read back from its notes ("Flags: VIP,
+    alert_triggers), else read back from its notes ("Flags: VIP,
     urgent, flagged.") and its subject and preview. "urgent" with no word
     of the old list in the text was the sender's importance mark."""
     meta = row.get("metadata")
     meta = json.loads(meta) if isinstance(meta, str) and meta else (meta or {})
-    kept = (meta.get("priority_alert") or {}).get("triggers") if isinstance(meta, dict) else None
+    kept = meta.get("alert_triggers") if isinstance(meta, dict) else None
     if isinstance(kept, list) and kept:
         return [str(t) for t in kept]
     notes = str(row.get("notes") or "")

@@ -142,7 +142,7 @@ def data(tmp_path):
         meta={"closed_by": {"actor": "cli:owner", "signal": "detector_sibling", "at": _iso(T0 + timedelta(hours=3))}})
     # sat: still open; its triggers recorded by the new check
     row("priority-d", "Flags: VIP, flagged. Hello.", "conv-d", hours=3, status="open",
-        meta={"priority_alert": {"triggers": ["vip", "flag"]}})
+        meta={"alert_triggers": ["vip", "flag"]})
     # the owner wrote in its chat thread
     row("priority-e", "Flags: urgent. Please reply by tomorrow.", "conv-e", hours=4, status="open")
     # before the window: left out

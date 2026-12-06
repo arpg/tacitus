@@ -807,10 +807,10 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     """
     if diagnostic and not diagnostics_on():
         return _withheld(channel_key, text)
-    if light and light_carries(light) and _light(light, text):
-        return True
-    if light and light in LIGHT_KINDS and not notice:
-        notice = f"light:{light}"
+    if light and light_carries(light):
+        if _light(light, text):
+            return True
+        notice = notice or f"light:{light}"
     if home and home_carries(home) and _home(home, text, home_run):
         return True
     if not _bypass_quiet and channel_key not in DIGEST_KEYS:
