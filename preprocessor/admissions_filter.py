@@ -504,7 +504,8 @@ def close_auto_rows(conversation_id: str) -> list[str]:
 
 
 def _default_graph():
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     return graph
 
 

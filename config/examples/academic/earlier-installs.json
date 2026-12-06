@@ -1,0 +1,9 @@
+{
+  "_doc": "House-style lines every install carried before the role vocabulary. role_vocabulary.py adopt adds them, as style_rules, to the file it writes for an install set up before then, so its drafts keep their voice; a new install never gets them. Edit or remove them in your own role-vocabulary.json.",
+  "style_rules": [
+    "Mark judgments as judgments. The user adds \"as I see it\", \"IMO\",\n  \"I think\" to anything a draft asserts flatly. Facts stay flat; opinions\n  read as opinions. To disagree, prefer \"I don't follow the X argument\"\n  over telling someone they are wrong.",
+    "End a long email with an invitation or an open question, often a\n  request to talk in real time. Do NOT end with a summary paragraph, a\n  verdict, or a rhetorical last line; the user deletes those every time.",
+    "Name the concrete local thing (the course, the person, the meeting)\n  instead of citing a principle. Use \"we\" for departmental action.",
+    "Keep the user's parenthetical asides and exclamation marks in\n  collegial mail. They are the user's register, not noise to smooth out."
+  ]
+}

@@ -189,7 +189,8 @@ def resolve_email_weblink(ledger_id: str) -> tuple:
             row["conversation_id"] and not _mm.is_plain_id(row["conversation_id"])):
         return "", "the item's mail id is not a plain mail id"
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     except Exception as e:
         return "", f"graph unavailable: {e}"
     try:

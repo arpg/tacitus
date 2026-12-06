@@ -1035,7 +1035,8 @@ def write(to: str, brief: str, out: str, *, conversation_id: str = "", draft_id:
     try:
         with _budget(budget):
             if graph is None and (conversation_id or draft_id):
-                import graph_client as graph
+                import accounts
+                graph = accounts.mail()
             with item_work.about(task="draft", items=_work_items(conversation_id),
                                  draft_id=draft_id) as frame:
                 body, meta = _compose_and_write(brief, to, conversation_id, draft_id, rec,

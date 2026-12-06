@@ -189,10 +189,10 @@ def test_without_the_plugin_the_preprocessor_reads_teams_through_graph(monkeypat
 
 def test_plugin_confirmation_senders_and_exclusions():
     rules = {"closure_confirm_senders": ["noreply@notes.example.org"],
-             "closure_exclude_senders": ["noreply@hotcrp.com"]}
+             "closure_exclude_senders": ["noreply@eventbrite.com"]}
     assert closure_scrubber.is_confirmation_sender("noreply@notes.example.org", rules)
-    assert not closure_scrubber.is_confirmation_sender("noreply@hotcrp.com", rules)
-    assert closure_scrubber.is_confirmation_sender("noreply@hotcrp.com", {})
+    assert not closure_scrubber.is_confirmation_sender("noreply@eventbrite.com", rules)
+    assert closure_scrubber.is_confirmation_sender("noreply@eventbrite.com", {})
     assert not closure_scrubber.is_confirmation_sender("someone@example.org", rules)
 
 

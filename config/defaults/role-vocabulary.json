@@ -1,0 +1,17 @@
+{
+  "_doc": "The shipped role vocabulary: the words the engine uses for a person with mail, meetings and paperwork. An install's own ~/.ea/config/role-vocabulary.json replaces any key it sets; every key it leaves out comes from here (preprocessor/role_vocabulary.py, docs/SETUP.md 'Role vocabulary'). config/examples/academic/ holds an academic set. This file is read in place and never copied into an install.",
+  "mail_owner": "the user's",
+  "profile_fallback": "The user handles their own mail, meetings and paperwork.",
+  "domains": ["work", "admin", "professional", "personal"],
+  "topics": {
+    "purchasing": "quotes, orders, invoices, receipts.",
+    "hiring": "taking on staff, contractors or volunteers.",
+    "paperwork": "forms, applications, renewals, filings.",
+    "travel": "trips, tickets, itineraries, lodging."
+  },
+  "grant_keywords": [],
+  "confirmation_senders": [],
+  "automated_sender_domains": [],
+  "automated_subjects": [],
+  "style_rules": []
+}

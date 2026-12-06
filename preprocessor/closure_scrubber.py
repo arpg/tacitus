@@ -81,6 +81,7 @@ if str(_HERE) not in sys.path:
 import acknowledgment_patterns  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import closure  # noqa: E402
+import role_vocabulary as _vocab  # noqa: E402
 
 
 def _ea_dir() -> Path:
@@ -160,38 +161,26 @@ def _veto_state_path() -> Path:
     return _ea_dir() / "state" / VETO_STATE_NAME
 
 
-# Senders whose inbound is, by convention, a closure signal: submission
-# portals, conference registration systems, NSF reviewer panels, etc.
-# Match is substring-against-sender-address (lowercased). Keep the list
-# conservative — false positives here auto-close real obligations.
+# Senders whose inbound is, by convention, a closure signal: event
+# registration systems and meeting services here, and the review,
+# conference and funder systems of the install's kind of work from its role
+# vocabulary (role_vocabulary.py, `confirmation_senders`). Match is
+# substring-against-sender-address (lowercased). Keep the list
+# conservative: false positives here auto-close real obligations, so a
+# funder is listed by its no-reply addresses, never by its bare domain
+# (mail from its program staff is work to do).
 #
 # Review and submission systems that CREATE work (an assignment, a review
-# invitation) are left out on purpose; papercept.net is one. A plugin adds
-# its own systems to the exclusions (mail_rules.closure_exclude_senders,
-# docs/plugins.md).
-CONFIRMATION_SENDER_SUBSTRINGS: list[str] = [
-    "@easychair.org",
-    "noreply@hotcrp.com",
-    "@hotcrp.com",
+# invitation) are left out on purpose. A plugin adds its own systems to
+# the exclusions (mail_rules.closure_exclude_senders, docs/plugins.md).
+CONFIRMATION_SENDER_SUBSTRINGS: list[str] = list(dict.fromkeys([
     "noreply@eventbrite.com",
     "@cvent.com",
     "no-reply@zoom.us",
     "noreply@zoom.us",
-    "noreply@acm.org",
-    "no-reply@acm.org",
     "@regonline.com",
-    "noreply.events@ieee.org",
-    # NSF: address-level, NOT domain-level. Program-officer mail and
-    # meeting reminders from @nsf.gov are ACTION, not completion, so the
-    # bare domain must never match.
-    "noreply@nsf.gov",
-    "no-reply@nsf.gov",
-    "donotreply@nsf.gov",
-    "do-not-reply@nsf.gov",
-    "noreply.events@nsf.gov",
-    "registration@nsf.gov",
-    "nsf-registration@nsf.gov",
-]
+    *_vocab.get("confirmation_senders"),
+]))
 
 # How many distinct non-generic tokens a cross-thread confirmation must
 # share with a ledger entry before it may close it. One token is noise;
@@ -2832,7 +2821,8 @@ def cmd_new_ask_reply(args) -> int:
     conv = (entry.get("conversation_id") or "").strip()
     if conv and closure.renewed_at(entry):
         try:
-            import graph_client as graph
+            import accounts
+            graph = accounts.mail()
         except Exception:
             graph = None
         fetch = thread_reader(graph)
@@ -2850,7 +2840,8 @@ def cmd_check(args) -> int:
     """
     # Lazy import: graph_client requires MSAL tokens to be present.
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     except ImportError:
         graph = None  # type: ignore
 

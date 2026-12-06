@@ -360,7 +360,8 @@ def _fetch_evidence(*, no_fetch: bool = False) -> tuple[list, list, list, dict]:
     events: list = []
 
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     except (ImportError, PermissionError) as e:
         graph = None  # type: ignore
         direct_err = f"{type(e).__name__}"

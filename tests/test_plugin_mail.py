@@ -13,7 +13,10 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # the triggers name the academic topics
 import mail_tagger as mt  # noqa: E402
 import plugin_mail as PMAIL  # noqa: E402
 import plugin_manifest as PM  # noqa: E402
