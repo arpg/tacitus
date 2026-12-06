@@ -1,0 +1,1 @@
++8  a logo or image that fails loads once more a moment later, and the logo hides while it fails

@@ -228,17 +228,17 @@
     });
   }
 
-  // The network's answer, or the kept copy when the network fails or is slow
-  // ({res, copy: true}); a page of the app gets the kept start page.
+  // The network's answer, or the kept copy when the network fails, is slow, or answers 404 or a server
+  // error, as the bot's proxy does while the bot restarts for an update ({res, copy: true}); a page of
+  // the app gets the kept start page.
   function fetchOrCopy(req) {
     const copy = () => kept(req.mode === 'navigate' ? urlOf('index.html') : req);
     const net = fetch(req);
     return new Promise((resolve) => {
       const slow = setTimeout(() => copy().then((hit) => hit && resolve({ res: hit, copy: true })), SLOW_MS);
-      net.then((res) => { clearTimeout(slow); resolve({ res, copy: false }); }).catch(() => {
-        clearTimeout(slow);
-        copy().then((hit) => resolve({ res: hit || Response.error(), copy: true }));
-      });
+      const back = (res) => { clearTimeout(slow); copy().then((hit) => resolve({ res: hit || res, copy: true })); };
+      net.then((res) => (res.status === 404 || res.status >= 500 ? back(res) : (clearTimeout(slow), resolve({ res, copy: false }))),
+        () => back(Response.error()));
     });
   }
 

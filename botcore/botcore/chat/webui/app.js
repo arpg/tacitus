@@ -5210,6 +5210,14 @@ async function boot() {
 
 async function init() {
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
+  // An image that fails loads once more a moment later; the logo hides while it fails, so the name shows alone, never
+  // the browser's broken-image mark. A logo that failed before this ran is taken as failing now.
+  ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
+    if (img.tagName !== 'IMG') return;
+    if (img.classList.contains('logo')) img.hidden = type === 'error';
+    if (type === 'error' && !img.dataset.again) { img.dataset.again = '1'; setTimeout(() => img.setAttribute('src', img.getAttribute('src')), 1500); }
+  }, true));
+  if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
   $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
   $('scrim').addEventListener('click', () => document.body.classList.remove('drawer'));

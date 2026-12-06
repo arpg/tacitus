@@ -208,6 +208,32 @@ def test_a_phone_gets_44px_targets_and_never_scrolls_sideways(app):
     assert not errors, errors
 
 
+def test_a_logo_that_fails_loads_again_and_never_shows_a_broken_image(app):
+    """A logo that fails (the proxy in front of the bot answers 502 while
+    the bot restarts) is hidden, so the menu's header shows the name alone,
+    never the browser's broken-image mark, and loads once more a moment
+    later. One that fails again stays hidden, with no third try."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(context={"service_workers": "block"},
+                             setup=lambda stub: stub.files_down.update({"favicon.svg": 502}))
+    logo, name = page.locator("#logo"), page.locator("#channels .brand [data-brand=product]")
+    expect(logo).to_be_hidden()
+    expect(name).to_have_text("Tacitus")
+    expect(name).to_be_visible()
+    stub.files_down.clear()
+    expect(logo).to_be_visible()
+    wait_for(lambda: page.evaluate("$('logo').naturalWidth") > 0)
+    stub.files_down["favicon.svg"] = 502
+    page.reload()
+    expect(logo).to_be_hidden()
+    wait_for(lambda: page.evaluate("$('logo').dataset.again"), equals="1")
+    page.wait_for_timeout(2500)  # proving nothing happens: the one try more is spent
+    expect(logo).to_be_hidden()
+    expect(name).to_be_visible()
+    # The logo's three loads that failed: the first, then the second page's and its one try more.
+    wait_for(lambda: errors, equals=["Failed to load resource: the server responded with a status of 502 (Bad Gateway)"] * 3)
+
+
 # -- a room's menu: rename, archive, bring back ----------------------------
 
 # A finger held still on an element for 700 ms, then lifted, and the tap's
