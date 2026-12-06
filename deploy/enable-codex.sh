@@ -33,7 +33,7 @@ set -euo pipefail
 if [ "$#" -gt 0 ]; then
     case "$1" in
         --print-source) ;;
-        -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) awk 'NR > 1 && /^set -euo/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "usage: bash $0   (no arguments installs; --help prints what it does)" >&2; exit 2 ;;
     esac
 fi

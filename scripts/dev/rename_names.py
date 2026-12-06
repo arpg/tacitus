@@ -40,8 +40,19 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
-                           text=True, check=True, cwd=Path(__file__).resolve().parent).stdout.strip())
+def _root() -> Path:
+    """The checkout's top; this file's own tree where there is no git (a
+    copy of the tree in a container)."""
+    here = Path(__file__).resolve().parent
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, check=True, cwd=here).stdout.strip()
+        return Path(top)
+    except (OSError, subprocess.CalledProcessError):
+        return here.parents[1]
+
+
+ROOT = _root()
 
 # Never rewritten: history, this script and its table, the tests of the old
 # names, and the notifier test that runs the pre-migration module from git.
