@@ -58,6 +58,15 @@ information about the user.
 A check that meets HTTP 429 from Graph makes the next three checks skip
 (retry_policy.TickBackoff, state in ~/.ea/state/tick-backoff.json).
 
+The mail client is accounts.mail(): graph_client on Outlook, a
+gmail_backend.GmailBackend on Gmail. The sync reads it through three named
+functions of the accounts contract (get_folder, get_message_fields,
+get_conversation_fields), which on Outlook make the Graph calls the sync made
+itself before. On Gmail the inbox is the INBOX label, a message id survives
+a label change (a 404 means the mail is gone, and the thread is asked), and
+no message carries a change time, so the archive-predates-row test finds no
+time and lets the archive count.
+
 Usage:
   python ledger_sync.py check   # cron calls this every 15 min
   python ledger_sync.py status  # show what would be closed
@@ -200,8 +209,7 @@ def _inbox_as_completion_enabled() -> bool:
 
 def _get_inbox_folder_id() -> str:
     """Get the actual folder ID for the inbox."""
-    data = _graph().graph_get("/me/mailFolders/inbox", {"$select": "id"})
-    return data["id"]
+    return _graph().get_folder("inbox")["id"]
 
 
 def _conversation_inbox_state(conversation_id: str,
@@ -226,14 +234,11 @@ def _conversation_inbox_state(conversation_id: str,
         # OData filter. Either way: unknown, not archived.
         return (UNKNOWN, None)
     try:
-        data = _graph().graph_get("/me/messages", {
-            "$filter": f"conversationId eq '{conversation_id}'",
-            "$select": "id,parentFolderId,isDraft,receivedDateTime",
-            "$top": 25,
-        })
+        found = _graph().get_conversation_fields(
+            conversation_id, ("id", "parentFolderId", "isDraft", "receivedDateTime"), top=25)
     except Exception:
         return (UNKNOWN, None)
-    msgs = [m for m in (data.get("value") or []) if not m.get("isDraft")]
+    msgs = [m for m in (found or []) if not m.get("isDraft")]
     if not msgs:
         # The thread is not resolvable at all. It may have been hard
         # deleted, or the query may have failed silently. Not evidence of
@@ -261,10 +266,7 @@ def _message_inbox_state(message_id: str, inbox_id: str,
     if not _plain(message_id):
         return (UNKNOWN, None, "the stored id is not a plain mail id")
     try:
-        data = _graph().graph_get(
-            f"/me/messages/{message_id}",
-            {"$select": "parentFolderId"},
-        )
+        data = _graph().get_message_fields(message_id, ("parentFolderId",))
         if data.get("parentFolderId") == inbox_id:
             return (IN_INBOX, message_id, "")
         return (ARCHIVED, message_id, "")
@@ -369,8 +371,7 @@ _SENT_FOLDER: list = []
 def _sent_folder_id() -> str:
     if not _SENT_FOLDER:
         try:
-            _SENT_FOLDER.append(_graph().graph_get("/me/mailFolders/sentitems",
-                                                   {"$select": "id"}).get("id") or "")
+            _SENT_FOLDER.append(_graph().get_folder("sentitems").get("id") or "")
         except Exception:
             return ""
     return _SENT_FOLDER[0]
@@ -388,14 +389,12 @@ def _user_wrote_after(message_id: str, conversation_id: str, created_at) -> str:
     if not sent_id:
         return ""
     try:
-        data = _graph().graph_get("/me/messages", {
-            "$filter": f"conversationId eq '{conversation_id}'",
-            "$select": "id,parentFolderId,isDraft,receivedDateTime,sentDateTime",
-            "$top": 50,
-        })
+        found = _graph().get_conversation_fields(
+            conversation_id, ("id", "parentFolderId", "isDraft", "receivedDateTime", "sentDateTime"),
+            top=50)
     except Exception:
         return ""
-    msgs = [m for m in (data.get("value") or []) if not m.get("isDraft")]
+    msgs = [m for m in (found or []) if not m.get("isDraft")]
     since = next((m.get("receivedDateTime") or "" for m in msgs if m.get("id") == message_id), "")
     if not since:
         created = _parse_ts(created_at)
@@ -449,18 +448,15 @@ def _thread_last_modified(message_id: str, conversation_id: str) -> datetime | N
     if not _plain(message_id):
         return None
     try:
-        d = _graph().graph_get(f"/me/messages/{message_id}",
-                               {"$select": "lastModifiedDateTime"})
+        d = _graph().get_message_fields(message_id, ("lastModifiedDateTime",))
         stamps.append(_parse_ts(d.get("lastModifiedDateTime")))
     except Exception:
         pass
     if conversation_id and "'" not in conversation_id:
         try:
-            data = _graph().graph_get("/me/messages", {
-                "$filter": f"conversationId eq '{conversation_id}'",
-                "$select": "lastModifiedDateTime", "$top": 25})
-            stamps += [_parse_ts(m.get("lastModifiedDateTime"))
-                       for m in data.get("value") or []]
+            found = _graph().get_conversation_fields(
+                conversation_id, ("lastModifiedDateTime",), top=25)
+            stamps += [_parse_ts(m.get("lastModifiedDateTime")) for m in found or []]
         except Exception:
             pass
     stamps = [t for t in stamps if t is not None]

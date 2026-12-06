@@ -228,8 +228,8 @@ def test_a_follow_up_tied_to_the_meeting_is_dated_before_it_and_moves_with_it(wo
     # nothing moved: nothing written
     assert CP.follow(apply=True, now=NOW)["moved"] == [] and len(events_of("follow_up-kit-table")) == before + 1
     # the hold rule reads the derived date as the row's date: a hold he put on it
-    # today ends when the meeting's date comes near
-    held = dict(r, hold={"at": NOWS, "day": "2026-11-30"})
+    # ends when the meeting's date comes near (held days before it, inside the week)
+    held = dict(r, hold={"at": NOWS, "day": "2026-12-10"})
     assert ledger.is_held(held, date(2026, 12, 14)) and not ledger.is_held(held, date(2026, 12, 15))
     # a calendar that cannot be read changes nothing
     cal.unread = ["outlook"]

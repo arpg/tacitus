@@ -54,6 +54,7 @@ CARD = {
     "reply_choice_{}": "answer",
     "room_open_project": "pick", "room_pick_project": "pick", "room_create_project": "pick",
     "review_proposed": "split", "review_replies": "split",
+    "retry_turn": "retry",
 }
 # One id, more than one act, told apart by the label: Draft's id also
 # carries a question's typed answer, a draft's lost Send card and the retry

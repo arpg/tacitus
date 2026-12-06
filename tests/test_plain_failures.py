@@ -183,6 +183,6 @@ def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
 def test_a_turn_that_fails_says_so_in_plain_words():
     ns = _ns()
     assert "Error: {e}" not in _fn("handle_message_async")
-    assert "text=TURN_FAILED_LINE" in _fn("handle_message_async")
+    assert '"error", TURN_FAILED_LINE,' in _fn("handle_message_async")  # _failed_line posts it
     line = ns["TURN_FAILED_LINE"]
     assert "Ask me again" in line and _plain(line)

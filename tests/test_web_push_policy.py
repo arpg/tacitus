@@ -350,6 +350,38 @@ def test_a_card_push_and_the_answer_that_follows_buzz_once(pushing):
 
 
 @needs_push
+def test_a_reply_and_the_card_under_it_buzz_once_with_the_card_s_title(tmp_path, monkeypatch):
+    """Where cards come in the conversation, the push of a reply waits
+    CARD_FOLLOWS_S under the conversation's tag; the Send card the turn
+    posts under it takes its place, so the phone buzzes once, with the
+    card's title. A reply with no card pushes when the wait ends, and one
+    the owner reads meanwhile does not push at all."""
+    f = pushing_fe(tmp_path, home={"cards": "thread"})
+    f.home = SimpleNamespace()   # Home runs: one list, cards in the conversation
+    try:
+        assert f.cards_in_thread and 0 < pol.CARD_FOLLOWS_S <= 10
+        key = owner_says(f, "main", "Draft a reply to the committee.")
+        f.post("main", "The draft is ready.", thread_ts=key)
+        assert [q["tag"] for q in f.store.push_queued()] == [f"main/{key}"]
+        f.post_card("main", card(), thread_ts=key)
+        assert until(lambda: len(f.sent) == 1)
+        assert f.store.push_queued() == []
+        monkeypatch.setattr(pol, "CARD_FOLLOWS_S", 0.3)
+        other = owner_says(f, "main", "What is on tomorrow?")
+        f.post("main", "Two meetings.", thread_ts=other)
+        assert until(lambda: len(f.sent) == 2)
+        assert [(p["title"], p["body"], u) for p, u in f.sent] == [
+            ("Action request", "Send this draft?", "high"), ("Tacitus replied", "Two meetings.", "normal")]
+        read = owner_says(f, "main", "And Friday?")
+        f.post("main", "Nothing on Friday.", thread_ts=read)
+        owner_says(f, "main", "Thanks.", read)   # he read it: its push is dropped
+        time.sleep(0.6)
+        assert len(shown(f)) == 2 and f.store.push_queued() == []
+    finally:
+        f.stop()
+
+
+@needs_push
 def test_a_briefing_pushes_its_title_and_a_notice_nothing(pushing):
     f = pushing
     first = f.post("main", BRIEFING, origin="ea-assistant")

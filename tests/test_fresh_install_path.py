@@ -330,14 +330,47 @@ def test_doctor_fix_texts_name_sections_that_exist():
     assert 'f"sudo -u ea-bot /usr/bin/python3 {code}/preprocessor/install_overlay.py render"' in doctor
 
 
+def _shipped_docs(repo: Path) -> list[Path]:
+    """The Markdown files under docs/ the repository ships: the ones git
+    tracks, never an untracked or ignored file beside them (the owner's
+    private notes in docs/_local/). A tree with no git (an unpacked
+    release) has no notes folder of its own; docs/_local is left out there
+    too."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "--", "docs"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        out = None
+    if out is not None and out.returncode == 0:
+        return sorted(repo / n for n in out.stdout.split("\0") if n.endswith(".md"))
+    return sorted(f for f in (repo / "docs").rglob("*.md") if "_local" not in f.relative_to(repo).parts)
+
+
+def test_the_docs_read_for_file_names_are_the_shipped_ones_alone(tmp_path):
+    """A note of the owner's under docs/_local (gitignored) that names a
+    file the repository no longer ships fails nothing: the check reads
+    only what git tracks, and a tree without git leaves docs/_local out."""
+    (tmp_path / "docs" / "_local").mkdir(parents=True)
+    (tmp_path / "docs" / "guide.md").write_text("Run scripts/install/setup.sh.\n")
+    (tmp_path / "docs" / "_local" / "notes.md").write_text("Run scripts/removed-long-ago.sh.\n")
+    assert _shipped_docs(tmp_path) == [tmp_path / "docs" / "guide.md"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "docs" / "untracked.md").write_text("Nothing yet.\n")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "docs/guide.md", "docs/_local/notes.md"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "rm", "-q", "--cached", "docs/_local/notes.md"], check=True)
+    assert _shipped_docs(tmp_path) == [tmp_path / "docs" / "guide.md"]
+    assert REPO / "docs" / "SETUP.md" in _shipped_docs(REPO)
+
+
 def test_every_deploy_or_scripts_file_the_doctor_and_docs_name_exists():
     """A fix text that names a file the repository does not ship sends an
     installer looking for it (the doctor named a dashboard unit file that
-    was never committed)."""
+    was never committed). Only the docs the repository ships are read
+    (_shipped_docs), never the owner's untracked notes."""
     import re
     pat = re.compile(r"(?<![\w/.~-])((?:deploy|scripts)/[\w./-]*\w\."
                      r"(?:sh|py|service|timer|plist|conf)(?:\.in)?)(?![\w-])")
-    texts = [REPO / "scripts/ea-doctor.py", REPO / "CLAUDE.md", *sorted((REPO / "docs").rglob("*.md"))]
+    texts = [REPO / "scripts/ea-doctor.py", REPO / "CLAUDE.md", *_shipped_docs(REPO)]
     named, missing = 0, []
     for path in texts:
         for rel in sorted(set(pat.findall(path.read_text()))):

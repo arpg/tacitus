@@ -189,14 +189,17 @@ def test_update_writes_its_fields_and_keys(led, monkeypatch, capsys):
 
 
 def test_update_a_snooze_or_a_follow_up_date_ends_the_owners_hold(led, monkeypatch, capsys):
+    """The hold ends, and the date carries the mark a newer message wakes
+    the row by (ledger.PARKED: no mail on these rows, so no inbound)."""
     put("task-u2", metadata={"hold": HOLD_REC, "other": "x"})
     put("task-u3", metadata={"hold": HOLD_REC})
     before2, before3 = snap("task-u2"), snap("task-u3")
     cli(monkeypatch, capsys, "update", "--id", "task-u2", "--status", "snoozed", "--snooze-until", "2026-12-05")
     cli(monkeypatch, capsys, "update", "--id", "task-u3", "--follow-up-after", "2026-12-06")
     assert snap("task-u2") == expect(before2, status="snoozed", snooze_until="2026-12-05", updated_at=NOW,
-                                     metadata={"other": "x"})
-    assert snap("task-u3") == expect(before3, follow_up_after="2026-12-06", updated_at=NOW, metadata={})
+                                     metadata={"other": "x", "parked": {"at": NOW, "inbound": ""}})
+    assert snap("task-u3") == expect(before3, follow_up_after="2026-12-06", updated_at=NOW,
+                                     metadata={"parked": {"at": NOW, "inbound": ""}})
 
 
 def test_update_a_note_keeps_the_owners_hold(led, monkeypatch, capsys):

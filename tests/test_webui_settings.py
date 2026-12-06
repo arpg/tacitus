@@ -689,3 +689,33 @@ def test_agent_and_model_details_stay_out_of_a_reply_until_the_switch_shows_them
     page.locator("#open-settings").click()
     expect(page.locator("#details-row")).to_be_hidden()
     assert not errors, errors
+
+
+def test_the_quick_answers_switch_saves_at_once_and_shows_only_where_the_bot_serves_it(app):
+    """"Answer done, cancel and try again at once" in the Settings menu
+    reads the bot's switch, says what it does in plain words, and a tap
+    saves it at once; the menu reads it again when it opens. A bot that
+    serves no such page shows no row."""
+    from playwright.sync_api import expect
+    page, stub, errors = app(quick=True)
+    page.wait_for_selector(".thread-item")
+    page.locator("#open-settings").click()
+    row, box = page.locator("#quick-row"), page.locator("#quick")
+    expect(row.locator(".s-label")).to_have_text("Answer done, cancel and try again at once")
+    wait_for(lambda: not JARGON.search(row.inner_text()), msg=row.inner_text())
+    expect(box).to_be_checked()
+    row.click()
+    expect(box).not_to_be_checked()
+    wait_for(lambda: stub.quick_posts == [{"on": False}])
+    page.locator("#settings-close").click()
+    page.locator("#open-settings").click()
+    expect(box).not_to_be_checked()
+    settled(page)
+    expect(box).not_to_be_checked()
+    assert not errors, errors
+    page, stub, errors = app()
+    page.wait_for_selector(".thread-item")
+    page.locator("#open-settings").click()
+    expect(page.locator("#tour-again")).to_be_visible()
+    expect(page.locator("#quick-row")).to_be_hidden()
+    assert not errors, errors

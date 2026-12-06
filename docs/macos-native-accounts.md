@@ -38,10 +38,13 @@ mediator changes. Other people's free/busy is a separate choice, the
 | `availability.provider` | `graph`, `owa`, `none` | `graph` | Whose free/busy the solver can read for other people |
 
 `graph` keeps today's behaviour (Outlook through Microsoft Graph, with
-the Gmail and Google accounts beside it). `ea-config.json` is the
-resident's to write, so on a Mac the owner-private
-`~/.ea-private/native-accounts.json` (its `backend` block) outranks it for
-owner processes (`native_accounts.backends`). None of the three values
+the Gmail and Google accounts beside it); `gmail` and `google` read one
+Google account's mail and calendar instead (docs/SETUP.md "Gmail, with no
+Microsoft account"). `ea-config.json` is the resident's to write, so
+owner processes read the choice from the owner-private
+`~/.ea-private/accounts.json`, and on a Mac without it from
+`~/.ea-private/native-accounts.json` (its `backend` block;
+`preprocessor/accounts.py`, "Where the choice is read"). None of the three values
 widens what the resident may do: the verb gate is the same on every
 backend.
 
@@ -467,7 +470,7 @@ Cloud project with its consent screen and test users per Google account.
    from `accounts.mail()` and `accounts.calendar()`
    (`preprocessor/accounts.py`, whose docstring holds the contract a
    backend meets); this step wires `macos` there, behind the owner-private
-   choice. `tests/test_accounts.py` prints what the native clients still
+   choice, as `gmail` and `google` are. `tests/test_accounts.py` prints what the native clients still
    lack.
 5. **Setup:** a `/setup` screen for the Mac path and the scope file.
 

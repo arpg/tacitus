@@ -236,7 +236,7 @@ def log_quick(msg: str, action: str, outcome: str, *, duration_ms: int = 0,
 
 def mark_quick_corrected(channel: str, thread: str, *, within_s: float = QUICK_CORRECTION_S) -> bool:
     """Flag the conversation's newest quick answer of the last `within_s`
-    seconds that acted (not one that passed the message on) as followed by
+    seconds that acted (not one that passed the message on or a repeat) as followed by
     a correction: the owner's next message reads as one, or he tapped Not
     done on it. True when a row was flagged."""
     since = (datetime.now(timezone.utc) - timedelta(seconds=within_s)).isoformat()
@@ -246,7 +246,7 @@ def mark_quick_corrected(channel: str, thread: str, *, within_s: float = QUICK_C
             """UPDATE dispatch_log SET user_correction = 1
                WHERE id = (SELECT id FROM dispatch_log
                            WHERE path = ? AND thread_ref = ? AND timestamp > ?
-                           AND category != 'quick-passed' AND user_correction = 0
+                           AND category NOT IN ('quick-passed', 'quick-repeat') AND user_correction = 0
                            ORDER BY id DESC LIMIT 1)""",
             (QUICK_PATH, thread_ref(channel, thread), since),
         )

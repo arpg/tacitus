@@ -253,7 +253,7 @@ def test_a_marlow_brand_reaches_every_surface_and_leaves_no_tacitus(tmp_path):
                              "Marlow needs to be started again on its computer. If someone set Marlow up "
                              "for you, ask them."]
     assert out["home"] == ["Marlow is working on it.", "Marlow is working on your note."]
-    assert out["bot"] == ["Ask Marlow", "Not done. Marlow holds it until you want it."]
+    assert out["bot"] == ["Ask Marlow", "Not done. Marlow holds it for a week, or until something changes."]
     assert "Ask Marlow in the app" in out["overlay"]
     assert "The user knows you as Marlow, and the app as Marlow." in out["overlay"]
     left = [s for s in out["left"] if not any(p in s for p in ENGINE_ON_PURPOSE)]

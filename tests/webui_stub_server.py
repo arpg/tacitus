@@ -84,6 +84,11 @@ the room's row as a `channel` event, as the bot does.
 `details_posts`. A bot reply carries `details_at` where its usage line or
 tool trace begins, from the bot's own web_frontend.details_at.
 
+`quick` (True or False; None, the default, leaves it out) adds the "Answer
+done, cancel and try again at once" switch to the Settings menu (/api/me
+names `quick`); a POST to /api/settings/quick sets it and records the body
+in `quick_posts`.
+
 `status` (a summary as the bot's status light gives it; None, the
 default, answers /api/status with 404, as a bot without the light does)
 serves the light: GET /api/status adds `details` (`status_details_ok`,
@@ -440,7 +445,7 @@ class Stub:
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
-                 cards_in_thread: bool = False):
+                 cards_in_thread: bool = False, quick: bool | None = None):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -534,6 +539,10 @@ class Stub:
         self.details_posts: list[dict] = []
         if details is not None:
             self.settings.append("details")
+        self.quick = quick
+        self.quick_posts: list[dict] = []
+        if quick is not None:
+            self.settings.append("quick")
         self.push = push
         self.subscriptions = list(subscriptions or [])
         self.routing = json.loads(json.dumps(ROUTING))
@@ -717,6 +726,14 @@ class Stub:
             return 400, {"error": "Show agent and model details takes on or off."}
         self.details = body["on"]
         return 200, {"on": self.details, "saved": True}
+
+    def set_quick(self, body) -> tuple[int, dict]:
+        """The quick answers' switch as the bot saves it."""
+        self.quick_posts.append(body)
+        if not isinstance(body, dict) or set(body) != {"on"} or not isinstance(body["on"], bool):
+            return 400, {"error": "Answer done, cancel and try again at once takes on or off."}
+        self.quick = body["on"]
+        return 200, {"on": self.quick, "saved": True}
 
     def set_debug(self, body) -> tuple[int, dict]:
         """Debug mode as the bot saves it: (status, the page's answer), and
@@ -1646,6 +1663,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"on": s.debug})
         if parts == ["settings", "details"] and "details" in s.settings:
             return self._json(200, {"on": s.details})
+        if parts == ["settings", "quick"] and "quick" in s.settings:
+            return self._json(200, {"on": s.quick})
         if parts == ["settings", "home"] and "home" in s.settings:
             return self._json(200, s.home_settings)
         if parts == ["settings", "sky"] and s.sky is not None:
@@ -1798,6 +1817,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*s.set_debug(json.loads(self._body() or b"{}")))
         if parts == ["settings", "details"] and "details" in s.settings:
             return self._json(*s.set_details(json.loads(self._body() or b"{}")))
+        if parts == ["settings", "quick"] and "quick" in s.settings:
+            return self._json(*s.set_quick(json.loads(self._body() or b"{}")))
         if parts in (["home", "act"], ["home", "undo"], ["home", "deeper"]) and s.real is not None:
             body, after = json.loads(self._body() or b"{}"), None
             if parts[1] == "act":

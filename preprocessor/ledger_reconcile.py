@@ -74,6 +74,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import closure  # noqa: E402
+import item_change  # noqa: E402
 import ledger as _ledger  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -822,28 +823,11 @@ def save_state(st: dict, now: datetime) -> None:
 def ledger_events_since(ids: list[str]) -> dict[str, str] | None:
     """{row id: the time of its latest event this lane did not write};
     None when the ledger cannot be read, and then every row counts as
-    changed."""
-    if not ids:
-        return {}
-    out: dict[str, str] = {}
-    try:
-        conn = _ledger.guarded_connect(_ledger.DB_PATH)
-    except Exception:
+    changed (item_change.event_times, every event but this lane's own)."""
+    got = item_change.event_times(ids, own_actors=OWN_ACTORS, work_only=False)
+    if got is None:
         return None
-    try:
-        own = ",".join("?" * len(OWN_ACTORS))
-        for i in range(0, len(ids), 400):
-            part = ids[i:i + 400]
-            q = ",".join("?" * len(part))
-            for rid, ts in conn.execute(
-                    f"SELECT entry_id, MAX(ts) FROM ledger_events WHERE entry_id IN ({q}) "
-                    f"AND COALESCE(actor, '') NOT IN ({own}) GROUP BY entry_id", (*part, *OWN_ACTORS)):
-                out[rid] = ts
-    except sqlite3.Error:
-        return None
-    finally:
-        conn.close()
-    return out
+    return {rid: times[-1] for rid, times in got.items() if times}
 
 
 def _thread_latest(conv: str, index: dict, own_sent: dict) -> datetime | None:
@@ -860,30 +844,28 @@ def row_changed(row: dict, since: datetime | None, *, now: datetime, events: dic
                 index: dict, own_sent: dict, table: list[dict], df: dict[str, int],
                 people: set[str]) -> str:
     """Why the judge must read this row again, or "" when nothing it would
-    see has changed since `since`, its last reconcile: no ledger event but
-    this lane's own, no new mail or sent mail on its thread (no new
-    candidate thread for a row with none), no due date passed and no quiet
-    spell of a reopened row ended (the dates `lapsed` and `no_ask` turn on).
-    A row never judged, or judged FULL_EVERY ago, is read again."""
+    see has changed since `since`, its last reconcile: the one test of a
+    change (item_change.changed) with this lane's own readings: any ledger
+    event but this lane's own, the thread's messages and the user's sends
+    from the record index (a new candidate thread for a row with none), and
+    the due date passed (no lead day). Beyond it, a quiet spell of a
+    reopened row ended (the dates `lapsed` and `no_ask` turn on). A row
+    never judged, or judged FULL_EVERY ago, is read again."""
     if since is None:
         return "first"
-    if now - since >= FULL_EVERY:
-        return "week"
-    if events is None or (_ts(events.get(row["id"])) or since) > since:
-        return "ledger"
     conv = (row.get("conversation_id") or "").strip() or _prev_thread(row)
     latest = _thread_latest(conv, index, own_sent) if conv else None
-    if conv:
-        if latest and latest > since:
-            return "mail"
-    elif any((_ts(c["latest"]) or since) > since
-             for c in candidate_threads(row, table, df, people=people)):
+    due = _ts(str(row.get("deadline") or "")[:10])
+    why = item_change.changed(row, since, now=now, events=events, zone=_user_zone(),
+                              thread=latest, dates=[due.date()] if due else [], lead_days=0,
+                              every=FULL_EVERY)
+    if why in ("week", "ledger", "mail"):
+        return why
+    if not conv and any((_ts(c["latest"]) or since) > since
+                        for c in candidate_threads(row, table, df, people=people)):
         return "mail"
-    due = str(row.get("deadline") or "")[:10]
-    if due:
-        zone = _user_zone()
-        if since.astimezone(zone).date().isoformat() < due <= now.astimezone(zone).date().isoformat():
-            return "date"
+    if why:
+        return why
     reopened = _ts(closure.renewed_at(row))
     if reopened:
         quiet = max(reopened, latest or reopened) + timedelta(hours=NO_ASK_QUIET_H)

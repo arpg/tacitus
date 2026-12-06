@@ -189,10 +189,14 @@ def _auth_phase(published: bool) -> dict:
     habit that names one by number still means it, and the registration
     questions follow only them. Without it, the phase offers the
     registration methods alone, as it always has."""
-    registration = {"key": "graph-auth-method",
-                    "not_in": ["skip", "published"] if published else ["skip"]}
-    secret = {"key": "graph-auth-method", "in": ["confidential"]}
-    sign_in = {"key": "graph-auth-method", "not_in": ["skip"]}
+    # Outlook's questions follow only for mail in Outlook; a person with
+    # no Microsoft account picks Gmail and answers one address instead.
+    outlook = {"key": "mail-source", "is": "outlook"}
+    gmail = {"key": "mail-source", "is": "gmail"}
+    registration = [outlook, {"key": "graph-auth-method",
+                              "not_in": ["skip", "published"] if published else ["skip"]}]
+    secret = [outlook, {"key": "graph-auth-method", "in": ["confidential"]}]
+    sign_in = [outlook, {"key": "graph-auth-method", "not_in": ["skip"]}]
     # (value, page text, the terminal menu's two columns and its second line)
     rows = [
         ["confidential", "confidential: auth-code flow and a client secret "
@@ -237,8 +241,9 @@ def _auth_phase(published: bool) -> dict:
     return {
         "id": "auth", "web": True,
         "header": "Phase 8: Authentication Setup",
-        "title": "Outlook and chat",
-        "web_intro": web_intro,
+        "title": "Mail and chat",
+        "web_intro": ["  Where your mail is: Outlook (a work or school Microsoft account) or",
+                      "  Gmail, for a person with no Microsoft account.", *web_intro],
         "intro": [
             "  {assistant} needs access to your email and calendar. This phase",
             "  walks you through authenticating with each service.\n",
@@ -248,11 +253,25 @@ def _auth_phase(published: bool) -> dict:
             "  See docs/AUTHENTICATION.md for how to pick. With no app registration,",
             "  the owner plugin outlook-web-auth can supply the token (skip here, then",
             "  see https://github.com/arpg/tacitus-plugin-outlook-web-auth).\n",
+            "  With no Microsoft account, answer gmail to the first question: the",
+            "  Microsoft questions are then skipped, and Gmail and the same Google",
+            "  account's calendar are read instead.\n",
         ],
         "questions": [
+            _q("mail-source", "Where is your mail (outlook or gmail)", "choice",
+               web_label="Where your mail is",
+               choices=[["outlook", "outlook: Outlook or Microsoft 365, with a work or school "
+                                    "Microsoft account", "1"],
+                        ["gmail", "gmail: Gmail, for a person with no Microsoft account", "2"]],
+               default=[["ctx", "recorded_mail_source"], _lit("outlook")]),
+            _q("gmail-account", "Your Gmail address", required=True, check="email",
+               default=[["ctx", "recorded_gmail_account"], _ex(PROFILE_FILE, "email")],
+               when=gmail),
+            _q("gmail-sign-in-now", "Sign in to Gmail and Google Calendar now?", "yesno",
+               default=[_lit(True)], when=gmail, terminal_only=True),
             _q("graph-auth-method", f"Graph auth method [{first}-4]", "choice",
                web_label="How {assistant} signs in to Microsoft Graph",
-               choices=methods,
+               choices=methods, when=outlook,
                default=([["ctx", "graph_method"]] if published else []) + [_lit(str(first))]),
             _q("graph-client-id", "Application (client) ID", required=True, when=registration),
             _q("graph-tenant-id", "Tenant ID (blank = multi-tenant 'common')", when=registration),
@@ -263,7 +282,8 @@ def _auth_phase(published: bool) -> dict:
             _q("graph-sign-in-now", "Sign in to Microsoft Graph now?", "yesno",
                default=[_lit(True)], when=sign_in, terminal_only=True),
             _q("google-calendar-now", "Set up Google Calendar now?", "yesno",
-               note=["\n  --- Google Calendar ---\n"], default=[_lit(True)], terminal_only=True),
+               note=["\n  --- Google Calendar ---\n"], default=[_lit(True)], terminal_only=True,
+               when=outlook),
             _q("slack-bot-token", "Slack Bot Token (xoxb-..., or 'skip')", "secret",
                web_label="Slack bot token (xoxb-...; empty skips it)",
                note=["\n  --- Slack ---\n",
@@ -812,6 +832,12 @@ WHY = {
                           "match the address in the app registration.",
     "graph-client-secret": "A confidential client proves it is your app with this secret. Setup "
                            "keeps it in a file only you can read.",
+    "mail-source": "{assistant} reads your mail where it is. Gmail needs only your Google "
+                   "sign-in, with no IT group to ask.",
+    "gmail-account": "{assistant} reads the inbox and sent mail of this one Gmail account, and the "
+                     "calendar of the same account.",
+    "gmail-sign-in-now": "Without a sign-in {assistant} cannot read your mail or your calendar. "
+                         "Signing in now lets the later steps check that it works.",
     "graph-sign-in-now": "Without a sign-in {assistant} cannot read your mail. Signing in now lets the "
                          "later steps check that it works.",
     "google-calendar-now": "A Google calendar counts toward your free time only after its "

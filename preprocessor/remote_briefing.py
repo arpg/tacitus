@@ -189,9 +189,10 @@ _NOT_LIVE = ("snoozed", "follow_up", "completed", "closed")
 _RECONCILED = "[auto-reconciled-drafts"
 
 
-def _live_row(o: dict, today: date) -> bool:
-    return o.get("status", "open") not in _NOT_LIVE and not _ledger.parked_until(o, today) \
-        and not _ledger.is_held(o, today)
+def _live_row(o: dict, today: date, rows_by_id: dict | None = None) -> bool:
+    """Open, and not put off by the owner (Later, Not done), nor a part of
+    an item he put off (ledger.group_put_off)."""
+    return o.get("status", "open") not in _NOT_LIVE and not _ledger.group_put_off(o, rows_by_id, today)
 
 
 def _last_action(o: dict) -> str:
@@ -208,7 +209,8 @@ def _last_action(o: dict) -> str:
 def candidates(b: dict, *, today: date) -> dict[str, dict]:
     """{ref: item}. Every fact the post shows comes from these items; the
     remote model only picks refs and writes the short lines."""
-    opens = [o for o in b.get("open_obligations") or [] if _live_row(o, today)]
+    by_id = {str(o.get("id")): o for o in b.get("open_obligations") or [] if isinstance(o, dict) and o.get("id")}
+    opens = [o for o in b.get("open_obligations") or [] if _live_row(o, today, by_id)]
     closed_convs = {r.get("conversation_id") for r in b.get("recently_closed") or []
                     if r.get("conversation_id")}
     by_mid = {o.get("source_message_id"): o for o in opens if o.get("source_message_id")}
@@ -290,7 +292,7 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
     stale = {o.get("id") for o in b.get("stale_obligations") or []}
     resurrected = {o.get("id") for o in b.get("resurrected_follow_ups") or []}
     rows = list(opens) + [o for o in (b.get("stale_obligations") or []) if o.get("id") not in
-                          {r.get("id") for r in opens} and _live_row(o, today)]
+                          {r.get("id") for r in opens} and _live_row(o, today, by_id)]
     for o in rows:
         lid = o.get("id") or ""
         if not lid or lid in seen_rows or isinstance(o.get("close_proposal"), dict):
@@ -362,6 +364,80 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
     # and the word the briefing file carries is read only for the fallback.
     item_context.attach_words(list(out.values()), lane="plan")
     return out
+
+
+# ── one item, shown once: Still open and the cards ────────────────────
+# An item a post or Home showed before, with no act and no change since
+# (item_change.classify), is not named again: the post counts it in one
+# line and Home folds it under Still open. An item with a live card in
+# Action requests (a Send card, a close card, the Replies card) is the
+# card's: the post does not name it beside the card.
+
+STILL_OPEN_LINE = (":zzz: *Still open*: {n} you saw before, with nothing new since. They are on Home "
+                   "under Still open, and each comes back when something changes.")
+
+
+def seen_live(cands: dict[str, dict]) -> dict:
+    """What selection reads, live: the record of showings, the work events
+    on the candidates' rows and the rows and threads live cards name. A
+    read that fails gives no record (nothing is Still open) or no cards."""
+    import item_change
+    ids = [str(c.get("ledger_id")) for c in cands.values() if c.get("ledger_id")]
+    out: dict = {"showings": None, "events": None, "card_ids": set(), "card_convs": set()}
+    try:
+        events = item_change.event_times(ids)
+        if events is not None:
+            out.update(showings=item_change.load(), events=events)
+    except Exception as e:
+        print(f"remote_briefing: what was shown before is unread: {str(e)[:160]}", file=sys.stderr)
+    try:
+        import web_requests
+        out["card_ids"], out["card_convs"] = web_requests.live_card_keys()
+    except Exception as e:
+        print(f"remote_briefing: the live cards are unread: {str(e)[:160]}", file=sys.stderr)
+    return out
+
+
+def select_new(cands: dict[str, dict], b: dict, *, now: datetime, seen: dict | None) -> tuple[list, list]:
+    """Take out of `cands` (in place) each item a live card carries and each
+    one that is Still open; ([refs Still open], [refs on a card]). A case
+    keeps its own dates (quiet_cases) and is never taken out here."""
+    import item_change
+    seen = seen or {}
+    rows = {str(o.get("id")): o for o in b.get("open_obligations") or [] if isinstance(o, dict) and o.get("id")}
+    rows.update({str(o.get("id")): o for o in b.get("stale_obligations") or []
+                 if isinstance(o, dict) and o.get("id") and str(o.get("id")) not in rows})
+    card_ids, card_convs = set(seen.get("card_ids") or ()), set(seen.get("card_convs") or ())
+    quiet, carded = [], []
+    for ref, c in list(cands.items()):
+        if case_surface.is_case(c):
+            continue
+        lid, conv = str(c.get("ledger_id") or ""), str(c.get("conversation_id") or "")
+        if (lid and lid in card_ids) or (conv and conv in card_convs):
+            carded.append(ref)
+            cands.pop(ref)
+            continue
+        if seen.get("showings") is None:
+            continue
+        verdict = item_change.classify(item_change.entry(seen["showings"], lid, conv), rows.get(lid),
+                                       now=now, events=seen.get("events"), zone=_tz(), same_day=False)
+        if not item_change.shows(verdict):
+            quiet.append(ref)
+            cands.pop(ref)
+    return quiet, carded
+
+
+def shown_items(view: dict | None, drafts: list[dict], cands: dict[str, dict]) -> list[tuple]:
+    """(row id, conversation id, True) of each item this post showed: its
+    lines (the view for Home) and the drafts it staged (their Send cards).
+    Each is a first showing: a post names only what is new or changed."""
+    out = [(str(it.get("ledger_id") or ""), str(it.get("conversation_id") or ""), True)
+           for it in (view or {}).get("items") or []]
+    for d in drafts or []:
+        c = cands.get(d.get("ref")) or {}
+        if d.get("ok") and not d.get("dry_run"):
+            out.append((str(c.get("ledger_id") or ""), str(c.get("conversation_id") or ""), True))
+    return [x for x in out if x[0] or x[1]]
 
 
 # An ask that is only to be at an event: the calendar holds it.
@@ -1723,7 +1799,7 @@ def room_entries(cands: dict[str, dict], lists: dict) -> list[dict]:
 
 def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime,
                    drafts: list[dict], escalated: list[dict], audit: dict | None = None,
-                   stale: bool = False, fallback: str = "") -> str:
+                   stale: bool = False, fallback: str = "", still_open: int = 0) -> str:
     audit = audit or {}
     local = now.astimezone(_tz())
     today = local.date()
@@ -1781,9 +1857,9 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
         out.append(f":link: auto-merged {m.get('count', '')} emails about "
                    f"{_clean(m.get('entity'), 60)}; say *unmerge {m.get('id', '')}* if wrong")
     if ok:
+        # each draft is its Send card: the post points to the cards, never a line beside each
         out += ["", f":envelope: *{_sections.word('draft', 'post')}* ({len(ok)}): Send, Edit or No reply needed on "
                     f"each card in {_card_place()}"]
-        out += [f"- {line}" for _r, line in ok]
     if lists["needs"]:
         out += ["", f":question: *{_sections.word('needs', 'post')}* ({len(lists['needs'])})"]
         out += [f"- {line}" for _r, line in lists["needs"]]
@@ -1815,6 +1891,8 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
     counts = (f"Open: {by.get('open', 0)} · Follow-up: {by.get('follow_up', 0)}{snoozed}"
               f" · Waiting on others: {by.get('waiting', 0)}") if by else \
         f"Open obligations: {ds.get('open_obligations', len(b.get('open_obligations') or []))}"
+    if still_open:
+        out += ["", STILL_OPEN_LINE.format(n=_count(still_open))]
     out += ((audit or {}).get("review") or {}).get("footer") or []
     out += ["", f"{counts} | Inbox: {ds.get('total_inbox', 0)} messages | _written by the remote model_"]
     return "\n".join(out)
@@ -1822,7 +1900,7 @@ def render_morning(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime
 
 def render_afternoon(b: dict, cands: dict[str, dict], plan: dict, *, now: datetime,
                      audit: dict | None = None, stale: bool = False, fallback: str = "",
-                     drafts=()) -> str:
+                     drafts=(), still_open: int = 0) -> str:
     audit = audit or {}
     drafts = list(drafts)
     gone = set(audit.get("closed") or []) | set(audit.get("parked") or [])
@@ -1866,15 +1944,21 @@ def render_afternoon(b: dict, cands: dict[str, dict], plan: dict, *, now: dateti
         out += ["", f":memo: *{head}* ({len(lists['letters'])}):"]
         out += [f"- {line}" for _r, line in lists["letters"]]
     if lists["draft"]:
+        # each draft is its Send card: the post points to the cards, never a line beside each
         out += ["", f":envelope: *{_sections.word('draft', 'post')}* ({len(lists['draft'])}): Send, Edit or No reply "
                     f"needed on each card in {_card_place()}"]
-        out += [f"- {line}" for _r, line in lists["draft"]]
     out += _queue_line(cands, drafts, lists, gone)
     out += _waiting_line(b, local.date())
     out += _looks_done_line(b, audit)
+    if still_open:
+        out += ["", STILL_OPEN_LINE.format(n=_count(still_open))]
     out += ((audit or {}).get("review") or {}).get("footer") or []
     out += ["", "_written by the remote model_"]
     return "\n".join(out)
+
+
+def _count(n: int) -> str:
+    return "1 item" if n == 1 else f"{n} items"
 
 
 def fallback_plan(b: dict, cands: dict[str, dict], *, morning: bool) -> dict:
@@ -2056,22 +2140,27 @@ def room_slices(agent: str, cands: dict[str, dict], plan: dict, drafts: list[dic
 def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run: bool = False,
         now: datetime | None = None, chat=None, audit=None, drafter=None,
         queue=None, rooms=None, mark=None, review=None, keep_records=None,
-        links=None) -> tuple[str, dict]:
+        links=None, seen=None) -> tuple[str, dict]:
     """(the post, the run record). `review` stands in for the pre-send
     review (briefing_review.review_post); an `audit` given alone stands in
     for the still-open audit, with no review. `keep_records` stands in
     for the mail's records in the keep check (keep_gate.levels), `links`
-    for the Outlook link lookup (outlook_links)."""
+    for the Outlook link lookup (outlook_links), `seen` for what selection
+    reads live (seen_live: the record of showings, the work events, the
+    live cards); {} reads nothing, so nothing is Still open."""
     now = now or _now()
     morning = agent == "morning-briefing"
     t0 = time.monotonic()
     cands = candidates(briefing, today=now.astimezone(_tz()).date())
+    quiet, carded = select_new(cands, briefing, now=now,
+                               seen=seen if seen is not None else seen_live(cands))
     # Each candidate's keep level from its labels and the mail's records,
     # failing closed (keep_gate): the plan cannot hand a kept one to a
     # hosted model.
     keep_gate.annotate(cands.values(), records=keep_records)
     rec: dict = {"ts": now.isoformat(timespec="seconds"), "agent": agent, "run_id": run_id,
-                 "dry_run": dry_run, "candidates": len(cands)}
+                 "dry_run": dry_run, "candidates": len(cands), "still_open": len(quiet),
+                 "on_a_card": len(carded)}
     fallback = ""
     rules = _rules()
     try:
@@ -2170,9 +2259,9 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
     add_links(cands, links)
     render = (lambda a: render_morning(briefing, cands, plan, now=now, drafts=drafts,
                                        escalated=escalated, audit=a, stale=stale,
-                                       fallback=fallback)) if morning else \
+                                       fallback=fallback, still_open=len(quiet))) if morning else \
              (lambda a: render_afternoon(briefing, cands, plan, now=now, audit=a, stale=stale,
-                                         fallback=fallback, drafts=drafts))
+                                         fallback=fallback, drafts=drafts, still_open=len(quiet)))
     text = render(None)
     shown = shown_refs(cands, plan, drafts, escalated, now=now, morning=morning)
     if reviewing:
@@ -2223,6 +2312,7 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
         rec["home"] = home_view(agent, cands, plan, drafts, escalated, checked, now)
     except Exception as e:
         print(f"remote_briefing: no list for Home: {str(e)[:160]}", file=sys.stderr)
+    rec["shown"] = shown_items(rec.get("home"), drafts, cands)
     rec.update(plan={k: len(v) for k, v in plan.items()},
                drafts=sum(1 for d in drafts if d.get("ok")),
                decisions_from_rails=sum(1 for d in drafts
@@ -2395,6 +2485,7 @@ def main(argv=None) -> int:
         return 1
     text, rec = run(a.agent, briefing, run_id=a.run_id, stale=a.stale, dry_run=a.dry_run)
     view = rec.pop("home", None)
+    shown = rec.pop("shown", None) or []
     remote_llm.append(RUNS, rec)
     if not a.dry_run:
         try:
@@ -2402,6 +2493,8 @@ def main(argv=None) -> int:
         except Exception as e:
             print(f"remote_briefing: the list for Home was not kept: {str(e)[:160]}", file=sys.stderr)
         note_shown(a.agent, view)
+        import item_change
+        item_change.note(shown, by=f"briefing:{a.agent}")
         if view:
             # Home's stored briefings for the items on that list, rewritten by
             # the hosted model in a process of its own after this one ends, so

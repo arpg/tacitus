@@ -60,8 +60,9 @@ start() refuses (Identity and auth):
 `"frontend": "web"` with no `shadow` runs the web front end alone, with
 the Scheduling channel; `"sched": false` in the web block leaves it out
 (Implementation notes, Channels and ids). `"quick_answers": false` in the
-web block turns off the bot's quick answers (Quick answers, below); they
-run only where the web chat runs alone. An
+web block turns off the bot's quick answers (Quick answers, below), as
+the Settings switch "Answer done, cancel and try again at once" does;
+they run only where the web chat runs alone. An
 optional `notify` map takes the notifier's channel keys and names a web
 channel for each (`{"personal": {"channel": "dm"}}`); a key it does not
 name posts to the EA channel, and `scheduling` (the proactive
@@ -410,6 +411,30 @@ use is a dispatch-log row on path `quick` (docs/ARCHITECTURE.md, section
 8); the thread's next turn reads one line on what the bot did. Not done on
 a quick close opens the row again, holds it, and sets the conversation to
 Not done as its header button does.
+
+The line the bot posts when a turn fails (an error, no output, or a turn
+that never started) carries a Try again button where the failure is recorded
+(the web chat alone, whether or not the quick answers are on; not a side
+session's or a hand-off's turn, and not in Action requests). One tap runs
+the failed message again through the normal path, as a reply in the
+conversation, and the button gives way to the line and "Trying your
+message again." (`_failed_line`, `_retry_button`, `handle_retry_turn` in
+`ea-chat-bot.py`). The line is a note with `undo` set: it waits on
+nobody, its own push stands, and no quick answer counts it as a card. The
+tap and a typed "try again" read one record and take it
+(`Failures.take`), so the message runs again once between them.
+
+One quick answer runs at a time in a conversation: a second message waits
+for the first's answer, and the same words again within two seconds of an
+answer (a message sent twice) get no second answer and no model turn
+(`quick_answers.Gate`, a dispatch-log row `quick-repeat`).
+
+The switch "Answer done, cancel and try again at once" in the Settings
+menu turns them off and on (`/api/settings/quick`,
+`web_notify_settings.QuickSettings`): it writes the web block's
+`quick_answers` in the owner-private `chat.json`, which the bot reads on
+each message. The bot serves the page only where the web chat runs alone,
+and only the owner's own copy of the app shows the row.
 
 ## Muted channels
 
@@ -1687,6 +1712,55 @@ tell `home_briefing_queue` of each open row they write (`ledger._row_written`, t
 `row_written`, since the resident's process cannot cache bytecode in the
 install tree); a hook that is missing or fails never fails the write.
 
+### Still open
+
+An item Home or a briefing post showed before, with no act and no change
+since, is not shown again as new (`item_change.py`). Home folds it under
+"Still open (N)" at its foot, with what the owner holds, and the post
+counts such items in one line ("Still open: N you saw before, with nothing
+new since") instead of naming them.
+
+- **A change** is one test (`item_change.changed`), the one the nightly
+  reconcile asks before it reads a row again: a ledger event that is work
+  on the row (an add, a close, a proposal, a reopen or renewal, a hold or
+  its end, an update by the owner, a chat turn, a lane or a detector; never
+  bookkeeping: an actor `code:<name>`, the reconcile's own notes, the
+  briefing's own reply-queue record), a message on its thread from either
+  side, its date coming (the day before its deadline, the deadline, the
+  day a snooze or a follow-up ends), or a week gone by. A row whose events
+  cannot be read counts as changed.
+- **Shown** is a record both owner processes write
+  (`<private_dir>/item-showings.json`, under its lock): Home records the
+  items of Left for you each time a device reads Home (`checkin` or a
+  zone), and a post records its lines and the drafts it staged. An item's
+  `first` is its first showing since its last change.
+- **Home** keeps an item first shown today on the list all day (it is a
+  list, not a post); from the next day an unchanged one is Still open.
+  A post never repeats what an earlier post or Home showed: the afternoon
+  update lists only what is new or changed since the morning.
+- **What it applies to**: a reply owed, its question and a to-do, each with
+  a ledger row. A request is its card, a "Looks done" item its close
+  question, a case keeps its own dates (`quiet_cases`), a conversation its
+  own state; none of them is Still open.
+- A tap on a Still open line unfolds it in place with its usual choices.
+  It is back in Left for you, as new, as soon as it changes.
+
+One item, one place: an item a live card in Action requests carries (a
+Send card, a close card, the Replies card, where the card's buttons name
+its row or thread) is the card's. Home lists the card, which opens it in
+Action requests, and never the item beside it; the briefing names no such
+item (`remote_briefing.select_new`, from the card registry,
+`web_requests.live_card_keys`), and its drafts section counts the drafts it
+staged and points to their Send cards instead of a line for each.
+
+Put off means put off: Later and Later: waiting on them keep the row away
+until their day, or sooner when the other side writes on its thread
+(`ledger.PARKED`, `ledger.woken_by_mail`; the preprocessor reopens such a
+row, `resurrect_due_snoozed`); Not done holds it until new mail, its date
+or a week (below). A part of an item stays away while its item does and
+comes back with it (`ledger.group_put_off`). A room's Not now is the
+owner's word on a project, not on an item, and stands as before.
+
 ### Open, not now
 
 Not done means "still open, not now". On a "Looks done" item (Home's row,
@@ -1697,7 +1771,7 @@ conversation whose row a signal closed) it opens the row again as
 before. Then the row is held (`ledger.py hold`, the owner's processes
 alone: `hold` in its metadata with the time and the other side's latest
 message then), and the line after the tap is "Not done. Tacitus holds it
-until you want it."
+for a week, or until something changes."
 
 - **Where it is.** A held row leaves Left for you at once (the item
   shows its line alone for a moment, as a Done does) and is one line of
@@ -1716,7 +1790,9 @@ until you want it."
   queue (`ledger.reply_backlog`); `ledger.py list`, `get` and `search`
   mark a held row `held: true` for the hosted lane, which never briefs one
   (docs/ea/briefing-data.md). No line counts what is held.
-- **It comes back on its own** when the other side writes on its thread
+- **It comes back on its own** a week after the owner's local day of the
+  hold (`ledger.HOLD_WEEK_DAYS`, the next week's look), or sooner when the
+  other side writes on its thread
   after the hold began (the thread record's latest inbound, as the reply
   queue reads it, newer than the one recorded at the hold), or its date
   (its deadline, the date its description names, else its thread's) comes
@@ -3441,6 +3517,16 @@ text at most 20,000 characters. Standalone, each file of an upload is a
 row of its own (`f<n>`, `w<seq>`), the first with the text and the thread
 it names (or a new one), the others in that thread.
 
+**A file named in a reply.** The assistant writes a file's full server
+path in its reply, and the bot attaches the file below it
+(`preprocessor/reply_files.py`). In the app a path in a bot message whose
+last part is the name of a file the bot posted later in the same thread
+reads as that name, a link that scrolls to the attachment and focuses its
+link (`fileNames` in `app.js`; a code span that holds only the path
+becomes the link). A file that arrives after the reply draws the reply
+again. The text the store keeps, and the model reads, is unchanged; a
+path with no attachment and the owner's own messages stay as written.
+
 **Links the core writes.** `room_url` is `<site>/#/<channel>` and
 `permalink` is `<site>/#/<channel>/<thread_key>/<msg_id>`, where site is
 `public_url` or `base_path` and each part is URL-encoded. The app can
@@ -3532,7 +3618,12 @@ locked screen. A card that lives in its conversation (Home, One list,
 "Where you answer: in the conversation") pushes the same way, once, under
 that conversation's tag, and its link opens the conversation on the card;
 on the device its notification takes the place of the reply's, which has
-the same tag, so one notification shows the card's title. A revision drawn
+the same tag, so one notification shows the card's title. There the reply's
+own push waits `CARD_FOLLOWS_S` (8 seconds) in the push queue under the
+conversation's tag (the worker wakes for it, `web_push.Pusher.wake`), and
+the card's push drops it (`_card_notify`), so the phone buzzes once; a reply
+with no card pushes when the wait ends, or not at all when the owner read
+it meanwhile. A revision drawn
 in place and its status line push nothing. The text loses its emoji shortcodes and Markdown marks
 (`web_push.plain_line`); the title is at most 120 characters and the body
 240.

@@ -26,9 +26,9 @@ GUIDE = (REPO / "docs" / "INSTALL.md").read_text()
 SKILL = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
 WORDS = {"three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "eleven": 11, "twelve": 12, "thirteen": 13}
-OPTIONS = [dict(chat_platform=c, google=g, codex=x, drive=d)
+OPTIONS = [dict(chat_platform=c, google=g, codex=x, drive=d, mail=m)
            for c in ("web", "slack") for g in (True, False) for x in (False, True)
-           for d in (False, True)]
+           for d in (False, True) for m in ("outlook", "gmail")]
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +60,7 @@ def test_every_step_is_complete():
         if s["owner"]:
             assert s["where"], s["id"]
         assert set(s["when"]) <= {"platform", "chat", "chat_platform", "google", "codex",
-                                  "drive", "drafting"}, s["id"]
+                                  "drive", "drafting", "mail"}, s["id"]
     for mode in O.MODES:
         for plat in O.PLATFORMS:
             for kw in OPTIONS:
@@ -93,6 +93,41 @@ def test_counts_per_mode_and_platform():
         for plat in O.PLATFORMS:
             steps = O.owner_steps(mode, plat)
             assert [s["id"] for s in steps if s["password"]] == ["root"], (mode, plat)
+
+
+def test_a_gmail_install_drops_the_outlook_sign_in_and_its_it_wait():
+    """A person with no Microsoft account: no Outlook sign-in and no IT
+    group to wait for; one Google sign-in for Gmail and the same account's
+    calendar, after the Google app."""
+    for plat, outlook_total in (("linux", 7), ("macos", 7)):
+        outlook = O.owner_steps("assistant", plat)
+        gmail = O.owner_steps("assistant", plat, mail="gmail", gmail="rook.talbot@example.com")
+        ids = [s["id"] for s in gmail]
+        assert len(outlook) == outlook_total and len(gmail) == outlook_total - 1
+        assert "outlook" not in ids and "google-signin" not in ids
+        assert ids.index("google-app") < ids.index("gmail-signin")
+        step = gmail[ids.index("gmail-signin")]
+        assert step["commands"] == [
+            "python3 preprocessor/gmail_client.py --setup --email rook.talbot@example.com",
+            "python3 preprocessor/google_calendar_client.py --setup"]
+        c = O.counts(gmail)
+        assert c["it_wait"] == 0 and c["browser"] == O.counts(outlook)["browser"] - 1
+    assert O.counts(O.owner_steps("assistant", "linux", mail="gmail")) == {
+        "total": 6, "password": 1, "browser": 4, "device": 1, "it_wait": 0}
+    # Without Google an Outlook install has no Google steps; a Gmail install
+    # keeps them, since its mail is Google.
+    assert "google-app" in [s["id"] for s in O.owner_steps("reviewer", "linux", google=False,
+                                                            mail="gmail")]
+    r = subprocess.run([sys.executable, "-I", "-S", str(INSTALL_DIR / "owner_steps.py"), "list",
+                        "--mail", "gmail", "--json"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and '"gmail-signin"' in r.stdout
+
+
+def test_the_setup_page_lists_the_gmail_steps_for_a_gmail_choice():
+    ctx = {"profile": "assistant", "chat": "web", "recorded_mail_source": "gmail",
+           "recorded_gmail_account": "rook.talbot@example.com"}
+    ids = [s["id"] for s in setup_web.next_steps(ctx, "linux", {})]
+    assert "gmail-signin" in ids and "outlook" not in ids
 
 
 def test_the_setup_page_reads_its_list_from_the_source():

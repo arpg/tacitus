@@ -13,12 +13,15 @@ runs itself; the setup page lists them too, for a person who finishes at
 the terminal (`page`).
 
     python3 scripts/install/owner_steps.py list [--mode M] [--platform linux|macos]
-        [--chat web|slack] [--no-google] [--codex] [--drive] [--harness claude|codex] [--json]
+        [--chat web|slack] [--no-google] [--codex] [--drive] [--harness claude|codex]
+        [--mail outlook|gmail] [--json]
     python3 scripts/install/owner_steps.py summary [--mode M] [--platform linux|macos]
         [--harness claude|codex]
 
 `list` prints the owner's steps for one install; `summary` prints the
-short count install.sh shows. `--harness` is the program setup runs on:
+short count install.sh shows. `--mail gmail` is an install for a person
+with no Microsoft account: no Outlook sign-in and no IT group to wait for,
+and one Google sign-in step for Gmail and the same account's calendar. `--harness` is the program setup runs on:
 install.sh records it (recorded_harness), and with codex the steps that
 would be typed in Claude Code are typed in a terminal and the Codex
 sign-in is one of them. Standard library only: install.sh runs it before
@@ -41,6 +44,7 @@ import setup_questions as Q  # noqa: E402
 MODES = ("reviewer", "assistant", "collaborator")
 PLATFORMS = ("linux", "macos")
 HARNESSES = ("claude", "codex")
+MAIL_SOURCES = ("outlook", "gmail")
 FLAGS = ("password", "browser", "device", "it_wait")
 WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
                   f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
@@ -73,6 +77,8 @@ DRIVE_FIRST = ("Turn on the Google Drive API in the same Google Cloud project fi
                "(docs/SETUP.md 'Google Drive'). ")
 DRIVE_COMMANDS = ["python3 preprocessor/drive_client.py setup --email {account}"]
 DRIVE_CHECK = ["python3 preprocessor/drive_client.py test"]
+GMAIL_WHY = ("{assistant} reads your mail and your calendar only after you sign in. The tokens stay "
+             "on this machine, in files only you can read.")
 
 
 def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = False,
@@ -89,7 +95,8 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
 
 # Every step, in install order. `when` names the install it belongs to:
 # platform (linux, macos), chat (a chat mode), chat_platform (web, slack),
-# google, codex, drive (Drive accounts named), drafting.
+# google, codex, drive (Drive accounts named), drafting, mail (outlook,
+# gmail).
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
           "It installs Claude Code (unless Codex is here in its place) and the Python "
@@ -108,7 +115,7 @@ STEPS: list[dict] = [
           "write and saves the cron lines without installing them.",
           ["./scripts/install/setup.sh --profile {profile}"]),
     _step("outlook", "Sign in to Outlook", OUTLOOK_WHY, "", owner=True, where=HERE_PROMPT,
-          browser=True, it_wait=True, variants={
+          browser=True, it_wait=True, when={"mail": "outlook"}, variants={
               "confidential": {
                   "text": "Prints a link, waits for the browser's redirect on localhost:8400 "
                           "and aligns the scopes to what the app grants.",
@@ -143,7 +150,15 @@ STEPS: list[dict] = [
           "browser lands on.",
           ["python3 preprocessor/google_calendar_client.py --setup"],
           check=["python3 preprocessor/google_calendar_client.py --test"],
-          owner=True, where=SECOND, when={"google": True}, browser=True),
+          owner=True, where=SECOND, when={"google": True, "mail": "outlook"}, browser=True),
+    _step("gmail-signin", "Sign in to Gmail and Google Calendar", GMAIL_WHY,
+          "After docs/SETUP.md 'Google OAuth app'. Each sign-in prints a link and asks you to "
+          "paste the address your browser lands on: first Gmail, then the same account's "
+          "calendar.",
+          ["python3 preprocessor/gmail_client.py --setup --email {gmail}",
+           "python3 preprocessor/google_calendar_client.py --setup"],
+          check=["python3 preprocessor/google_calendar_client.py --test"],
+          owner=True, where=SECOND, when={"mail": "gmail"}, browser=True),
     _step("ea-managed", "Make the EA-Managed calendar",
           "Your scheduling rules live there as events, and the solver proposes times only "
           "inside your working hours.",
@@ -157,7 +172,7 @@ STEPS: list[dict] = [
           when={"drive": True, "chat": False}, browser=True),
     _step("style", "Measure your writing style",
           "A draft that matches your greetings, sign-offs and tone needs fewer edits.",
-          "Reads 90 days of sent mail, once Outlook is signed in.",
+          "Reads 90 days of sent mail, once your mail account is signed in.",
           ["python3 scripts/install/user_init.py --style-only"], when={"drafting": True}),
     _step("slack-app", "Set up the Slack app",
           "{assistant} talks to you in this chat, and the bot needs its settings to connect.",
@@ -226,19 +241,25 @@ def platform_name(value: str) -> str:
 def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: str = "web",
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
-           harness: str = "claude", repo: Path | str = REPO) -> list[dict]:
+           harness: str = "claude", mail: str = "outlook", gmail: str = "",
+           repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
     into the commands as given. With harness codex, setup runs without
     Claude Code: Codex does the work (its sign-in is a step), and a step
-    typed in Claude Code is typed in a terminal."""
+    typed in Claude Code is typed in a terminal. With mail "gmail" (no
+    Microsoft account) the Outlook sign-in drops out and the Google app and
+    the Gmail sign-in are steps; `gmail` is the address."""
     plat = platform_name(platform)
     codex = codex or harness == "codex"
+    mail = mail if mail in MAIL_SOURCES else "outlook"
+    google = google or mail == "gmail"
     facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
-             "google": google, "codex": codex, "drive": drive, "drafting": drafting}
+             "google": google, "codex": codex, "drive": drive, "drafting": drafting,
+             "mail": mail}
     accounts = [a for a in accounts if a] or ["<account>"]
     fill = {"profile": mode, "repo": str(repo), "account": accounts[0],
-            "assistant": Q.assistant_name()}
+            "assistant": Q.assistant_name(), "gmail": gmail or "<your Gmail address>"}
     out = []
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
@@ -297,7 +318,9 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
     steps = select(profile, platform, chat_platform="web" if ctx.get("chat") == "web" else "slack",
                    google=True, drive=bool(drive), accounts=drive,
                    drafting=ctx.get("recorded_drafting", True) is not False,
-                   outlook=outlook_method(env, published), harness=harness, repo=repo)
+                   outlook=outlook_method(env, published), harness=harness,
+                   mail=ctx.get("recorded_mail_source") or "outlook",
+                   gmail=ctx.get("recorded_gmail_account") or "", repo=repo)
     return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
              "commands": s["commands"] + s["check"], "owner": s["owner"],
              **{f: s[f] for f in FLAGS}}
@@ -308,14 +331,16 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def summary(mode: str | None = None, platform: str = "linux", harness: str = "claude") -> str:
+def summary(mode: str | None = None, platform: str = "linux", harness: str = "claude",
+            mail: str = "outlook") -> str:
     """The short "Yours to do" lines install.sh prints: how many steps are the
     person's after the installer, and what they ask for."""
     chosen = mode in MODES
     mode = mode if chosen else "assistant"
     plat = platform_name(platform)
     harness = harness if harness in HARNESSES else "claude"
-    steps = [s for s in owner_steps(mode, plat, harness=harness) if s["id"] != "installer"]
+    steps = [s for s in owner_steps(mode, plat, harness=harness, mail=mail)
+             if s["id"] != "installer"]
     c = counts(steps)
     asks = [_plural(c["password"], "asks for your password", "ask for your password"),
             _plural(c["browser"], "happens in a browser", "happen in a browser")]
@@ -374,6 +399,9 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--no-google", action="store_true")
             p.add_argument("--codex", action="store_true")
             p.add_argument("--drive", action="store_true")
+            p.add_argument("--mail", choices=MAIL_SOURCES, default="outlook",
+                           help="where the mail is: outlook, or gmail for a person with no "
+                                "Microsoft account")
             p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     harness = a.harness or recorded_harness() or "claude"
@@ -382,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     mode = a.mode or "assistant"
     steps = owner_steps(mode, a.platform, chat_platform=a.chat, google=not a.no_google,
-                        codex=a.codex, drive=a.drive, harness=harness)
+                        codex=a.codex, drive=a.drive, harness=harness, mail=a.mail)
     if a.json:
         print(json.dumps({"mode": mode, "platform": platform_name(a.platform),
                           "counts": counts(steps), "steps": steps}, indent=1))
