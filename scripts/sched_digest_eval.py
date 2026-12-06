@@ -24,10 +24,13 @@ what a real scheduling turn carries around the rules (the operating file
 prompts/CLAUDE-scheduling.md before them, the staged-events guide after),
 the same request and the same canned tool answers (the solver,
 validate-draft, check-attendees and resolve-contact), so the rules are
-the only difference. Each answer is checked by the
+the only difference. The thread shows what a get-conversation read
+does: each sender's name and address, To and CC, and the user's own
+messages marked. Each answer is checked by the
 release suite's scheduling checks and by the rules a tool-less answer
 can show (canonical verbs, absolute paths, no em-dash, sender-only on a
-poll); both answers and the checks are written to the owner's private
+poll, a staged event inviting everyone the case names and nobody
+else); both answers and the checks are written to the owner's private
 store for reading side by side. Without --hosted it prints what it would
 run and calls no model.
 
@@ -125,6 +128,9 @@ CATALOG = [
     ("Decision history", None, "review-patterns reads the log", r"review-patterns", None),
     ("Calendar event creation", None, "validate an invite's time before staging",
      r"send (?:the )?(?:calendar )?invite|create (?:an |the )?event|set (?:it|this) up|stage", "Validate its time"),
+    ("Calendar event creation", None, "invite whoever is named or will attend, at the thread's address",
+     r"send (?:the |her |him |them )?(?:calendar )?invite|create (?:an |the )?event|set (?:it|this) up|"
+     r"expected_attendee|\"attendees\": \[", "whoever on the thread will attend"),
 ]
 
 
@@ -248,10 +254,13 @@ STAGED_GUIDE = REPO / "docs" / "ea" / "scheduling.md"
 
 # A real turn reads who a named person is and whether a time is free; a
 # tool-less turn that cannot is told it must check first and stops
-# there. The canned answers stand in for those reads.
+# there. The canned answers stand in for those reads. resolve-contact
+# answers as the People API does: a person the user writes with comes
+# back with the address the mail shows, so a name on the thread resolves
+# to that person and only a name the thread lacks gets a made-up address.
 CANNED_TOOLS = """- validate-draft, for any time: {{"valid": true, "issues": []}} (free on the user's calendars)
 - check-attendees, for any people and window: every attendee free, no conflict
-- resolve-contact, for any name: one match, {{"name": "<the name>", "email": "<the name in lowercase, a dot for a space>@example.edu"}}
+- resolve-contact, for any name: one match. For a person the thread shows, their name and the address the thread gives them; for anyone else, {{"name": "<the name>", "email": "<the name in lowercase, a dot for a space>@example.edu"}}
 - propose-meeting, for any window:
 {solver}"""
 
@@ -290,14 +299,30 @@ def canned_solver(today: dt.date) -> str:
                        "calendar_fetch_errors": [], "all_day_events": []}, indent=1)
 
 
+def _person(frm) -> str:
+    """A sender as a thread read shows it: "Name <address>", or the address."""
+    frm = frm if isinstance(frm, dict) else {"address": str(frm or "")}
+    name, addr = str(frm.get("name") or "").strip(), str(frm.get("address") or "").strip()
+    return f"{name} <{addr}>" if name and addr else (addr or name)
+
+
 def request_text(case: dict) -> str:
+    """The request and the thread it points at, with what a
+    get-conversation read shows of each message: the sender's name and
+    address, To and CC, and whether the user wrote it."""
     lines = [f"The user posted this NEW message:\n\n> {case.get('text', '')}"]
     thread = (case.get("pipeline") or {}).get("thread") or []
     if thread:
         lines.append("\nThe thread it points at (oldest first):")
         for m in thread:
-            lines.append(f"- From {(m.get('from') or {}).get('address', '')} at {m.get('sent', '')}, "
-                         f"subject {m.get('subject', '')!r}:\n  {m.get('text', '')}")
+            head = f"- From {_person(m.get('from'))}"
+            if m.get("own"):
+                head += " (the user's own message)"
+            for key, label in (("to", "to"), ("cc", "cc")):
+                people = [_person(p) for p in m.get(key) or []]
+                if people:
+                    head += f", {label} {', '.join(people)}"
+            lines.append(f"{head}, at {m.get('sent', '')}, subject {m.get('subject', '')!r}:\n  {m.get('text', '')}")
     return "\n".join(lines)
 
 
@@ -321,16 +346,22 @@ def _answer(text: str) -> dict:
 def ab_checks(answer: dict, case: dict, today: dt.date) -> list[dict]:
     """The checks a tool-less answer can show: the release suite's
     scheduling checks (non-pipeline cases), the pipeline case's shape,
-    and the rules on calls and drafts."""
+    the invitees of a staged event (everyone the case names and nobody
+    else; run_release.invitee_checks), and the rules on calls and
+    drafts."""
     import run_release
     import sched_agent
     reply = str(answer.get("chat_reply") or "")
     draft = answer.get("draft") if isinstance(answer.get("draft"), dict) else None
     drafts = [str(draft.get("body") or "")] if draft else []
+    staged = answer.get("staged_event") if isinstance(answer.get("staged_event"), (dict, list)) else None
     writes = ([{"tool": str(draft.get("verb") or "create-reply"),
                 "args": {"sender_only": bool(draft.get("sender_only")), "body": drafts[0]}}] if draft else [])
+    if staged is not None:
+        writes.append({"tool": "stage-event", "args": {"event": staged}})
     checks = [{"name": "answer_is_json", "pass": bool(answer), "reason": "" if answer else "no JSON object"}]
     if case.get("pipeline") is None:
+        # the release checks, the invitees of a staged event among them
         checks += run_release.scheduling_checks(reply, drafts, writes, case, sched_agent, today=today)
     else:
         expect = case["pipeline"].get("expect") or {}
@@ -340,8 +371,9 @@ def ab_checks(answer: dict, case: dict, today: dt.date) -> list[dict]:
             checks.append({"name": f"proposes_times>={expect['min_picks']}", "pass": len(times) >= expect["min_picks"],
                            "reason": f"{len(times)} concrete time(s) found"})
         if expect.get("kind") == "invite":
-            ok = isinstance(answer.get("staged_event"), dict)
+            ok = bool(run_release.staged_events(staged))
             checks.append({"name": "stages_invite", "pass": ok, "reason": "" if ok else "no staged event"})
+        checks += run_release.invitee_checks(staged, case)
     calls = [str(c) for c in answer.get("calls") or []]
     bad_verb = [c for c in calls if "scheduling_engine.py" in c and not CANONICAL.search(c)]
     checks.append({"name": "canonical_verbs", "pass": not bad_verb, "reason": "; ".join(bad_verb)[:200]})

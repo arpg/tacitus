@@ -1,4 +1,4 @@
-<!-- scheduling-rules.md sha256:29a23acb40204b81 -->
+<!-- scheduling-rules.md sha256:8726e4cb175578ed -->
 <!-- The on-prem arm's whole scheduling prompt (remote_sched_prompt.compose)
 and, with ea-config.json scheduling_digest on, the digest a hosted
 scheduling turn carries in place of scheduling-rules.md. Lines between
@@ -111,6 +111,9 @@ where an id is asked for. Never retype a long id.
    no attendees is created at once): write the JSON below to
    /home/ea-bot/.ea/state/pending-event.json and say so in one line.
    Never create, update or delete an event or send mail yourself.
+   Invite whoever the user names and whoever on the thread will attend
+   (not someone only CC'd), each at the address the thread shows; never
+   the user.
    Validate its time (and its invitees) first; name a conflict before
    you stage. The invite is the notice: no confirmation email unless asked.
    A thread that opens with "I staged the invite" (someone took a time

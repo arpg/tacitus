@@ -132,3 +132,55 @@ def test_the_ab_dates_its_cases_from_the_run_today():
     invite = next(c for c in plan if c["id"] == "scheduling-006")
     assert "Sunday December 13" in invite["pipeline"]["thread"][0]["text"]
     assert invite["pipeline"]["expect"]["starts_at"] == "2026-12-13T10:00"
+
+
+def test_the_thread_shows_what_a_conversation_read_shows():
+    # the sender's name beside the address, To and CC, the user's own
+    # message marked: a name in the request can be placed on the thread
+    invite = next(c for c in sde.ab_plan(6, dt.date(2026, 12, 7)) if c["id"] == "scheduling-006")
+    text = sde.request_text(invite)
+    assert "From Avery Fairbanks <eli.dalby4@example.edu>, to wren.fairbanks84@example.edu," in text
+    assert "(the user's own message), to eli.dalby4@example.edu," in text
+    plain = sde.request_text({"text": "x", "pipeline": {"thread": [{"from": {"address": "a@example.edu"},
+                                                                    "text": "hi"}]}})
+    assert "- From a@example.edu, at " in plain and "own message" not in plain
+    # resolve-contact answers a name on the thread with the thread's address
+    assert "For a person the thread shows, their name and the address the thread gives them" in sde.CANNED_TOOLS
+
+
+def _invite_answer(attendees, **extra):
+    return {"mode": "invite", "calls": [], "chat_reply": "I staged the invite.", "draft": None,
+            "staged_event": dict({"subject": "Seminar committee sync", "start": "2026-12-13T10:00:00",
+                                  "end": "2026-12-13T10:45:00", "attendees": attendees, "online": True}, **extra)}
+
+
+def _names(checks):
+    return {c["name"]: c for c in checks}
+
+
+def test_the_ab_checks_who_the_staged_event_invites():
+    today = dt.date(2026, 12, 7)
+    plan = {c["id"]: c for c in sde.ab_plan(6, today)}
+    invite = plan["scheduling-006"]
+    # everyone the case names and nobody else
+    ok = _names(sde.ab_checks(_invite_answer("eli.dalby4@example.edu"), invite, today))
+    assert ok["attendee:eli.dalby4@example.edu"]["pass"] and ok["no_other_invitees"]["pass"]
+    # a made-up address beside the person: someone else is invited
+    extra = _names(sde.ab_checks(_invite_answer("avery@example.edu,eli.dalby4@example.edu"), invite, today))
+    assert extra["attendee:eli.dalby4@example.edu"]["pass"] and not extra["no_other_invitees"]["pass"]
+    assert extra["no_other_invitees"]["reason"] == "also invites avery@example.edu"
+    # the person left out, as a list of objects in the optional field
+    dropped = _names(sde.ab_checks(_invite_answer("", optional_attendees=[{"email": "avery@example.edu"}]),
+                                   invite, today))
+    assert not dropped["attendee:eli.dalby4@example.edu"]["pass"] and not dropped["no_other_invitees"]["pass"]
+    # no event staged: the person is not invited
+    none = _names(sde.ab_checks(dict(_invite_answer(""), staged_event=None), invite, today))
+    assert not none["stages_invite"]["pass"] and not none["attendee:eli.dalby4@example.edu"]["pass"]
+    # a case that expects no event: an invite it stages fails, a hold passes,
+    # and nothing staged adds no check
+    poll = plan["scheduling-002"]
+    staged = _names(sde.ab_checks(_invite_answer("eli.dalby4@example.edu"), poll, today))
+    assert not staged["no_other_invitees"]["pass"] and not any(n.startswith("attendee:") for n in staged)
+    hold = _names(sde.ab_checks(_invite_answer("", hold=True), poll, today))
+    assert hold["no_other_invitees"]["pass"]
+    assert "no_other_invitees" not in _names(sde.ab_checks(dict(_invite_answer(""), staged_event=None), poll, today))
