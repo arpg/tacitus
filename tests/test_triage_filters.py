@@ -164,13 +164,14 @@ def test_deadlines_rsvps_and_priority_skip_list_mail():
     recent = [dict(m, receivedDateTime=_iso(NOW - timedelta(minutes=30)))
               for m in (DIGEST, NEWSLETTER, HUMAN)]
     vip = {"rso@com.example.edu", "robotics-worldwide-request@lists.example.edu"}
-    hits = pp.detect_priority_emails(recent, vip, sent=[], hours_back=4)
+    hits = pp.detect_priority_emails(recent, vip, sent=[], hours_back=4, mode="all")
     assert all(h["message_id"] == "h1" for h in hits), hits
 
 
 def test_a_keyword_hit_in_the_priority_check_is_written_as_json():
     """The keyword pattern's hit is a bool in the row, not a re.Match:
-    the run dumps its result as JSON, and a Match there killed it."""
+    the run dumps its result as JSON, and a Match there killed it. A
+    keyword fires only in the "all" mode."""
     import types
     urgent = _msg("u1", "Action required: the room booking form",
                   preview="Please send the form back today.",
@@ -187,17 +188,22 @@ def test_a_keyword_hit_in_the_priority_check_is_written_as_json():
         "get_teams_dms": lambda **k: [],
     }
     saved = {name: getattr(pp, name) for name in stubs}
+    saved_mode = pp._priority_alerts.mode
     for name, stub in stubs.items():
         setattr(pp, name, stub)
+    pp._priority_alerts.mode = lambda *a, **k: "all"
     try:
         result = pp.run_priority_check()
     finally:
         for name, orig in saved.items():
             setattr(pp, name, orig)
+        pp._priority_alerts.mode = saved_mode
     out = json.loads(json.dumps(result))
     assert [p["message_id"] for p in out["priority_emails"]] == ["u1"]
     assert out["priority_emails"][0]["is_urgent"] is True
+    assert out["priority_emails"][0]["reason"] == 'it says "action required"'
     assert [a["priority"] for a in added] == ["high"]
+    assert added[0]["metadata"] == {"priority_alert": {"triggers": ["kw:action required"]}}
 
 
 def test_list_mail_check_survives_a_missing_config():

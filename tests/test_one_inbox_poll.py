@@ -321,6 +321,8 @@ def quiet(monkeypatch):
     monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE",
                         Path(tempfile.mkdtemp(prefix="ea-onepoll-backoff-")) / "tick-backoff.json")
     monkeypatch.setattr(pp, "get_teams_dms", lambda **k: [])
+    # The priority check with every trigger on (priority_alerts.mode).
+    monkeypatch.setattr(pp._priority_alerts, "mode", lambda *a, **k: "all")
     monkeypatch.setattr(admissions_filter, "enabled", lambda: True)
     monkeypatch.setattr(admissions_filter, "close_auto_rows", lambda cid: [])
     monkeypatch.setattr(accounts, "_SHARED", {})
