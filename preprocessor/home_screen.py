@@ -932,16 +932,24 @@ def _urgency(due: float | None, now: float) -> str:
     return _u.level(due or None, now, "home")
 
 
-# The kinds of item Still open applies to: a row's reply, question or
-# to-do. A request is its card, a proposal its close question, a case keeps
-# its own dates (quiet_cases), a conversation its own state.
-QUIET_KINDS = frozenset({"reply", "question", "item"})
+# The kinds of item Still open applies to by the change rule: a row's
+# reply, question or to-do, and a request (a card in Action requests) for
+# a row once its card is older than the item's first showing. A proposal
+# is its close question, a case keeps its own dates (quiet_cases), a
+# conversation its own wait (_conversations).
+QUIET_KINDS = frozenset({"reply", "question", "item", "request"})
 
 
 def seen_as(src: Sources, x: dict) -> str:
     """item_change.classify for one Home item: `new`, `changed:<why>`,
     `today` or `quiet`; `new` for a kind Still open does not apply to, or
-    where the record was not read."""
+    where the record was not read. A conversation is `quiet` once the
+    assistant's question in it is past the wait (_conversations). A
+    request is new while its card is newer than the item's first showing
+    (`changed:card`); after that its row's change decides, as for the
+    row's own item. A request with no row is always shown."""
+    if x.get("kind") == "conversation":
+        return "quiet" if x.get("_quiet") else "new"
     if src.showings is None or x.get("kind") not in QUIET_KINDS:
         return "new"
     lid, conv = str(x.get("_lid") or ""), str(x.get("_conv") or "")
@@ -949,8 +957,12 @@ def seen_as(src: Sources, x: dict) -> str:
     if row is None:
         return "new"
     ic = _change()
-    return ic.classify(ic.entry(src.showings, lid, conv), row, now=src.now, events=src.events,
-                       zone=src.zone, same_day=True)
+    ent = ic.entry(src.showings, lid, conv)
+    if x.get("kind") == "request" and ent:
+        first = ic.utc(ent.get("first"))
+        if first is None or float(x.get("_at") or 0) >= first.timestamp():
+            return "changed:card"
+    return ic.classify(ent, row, now=src.now, events=src.events, zone=src.zone, same_day=True)
 
 
 def left(src: Sources) -> list[dict]:
@@ -1040,6 +1052,7 @@ def _left_all(src: Sources) -> list[dict]:
                 "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
                 "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else "",
                 "_there": bool(r.get("elsewhere")),
+                "_at": max(float(r.get("posted_at") or 0), float(r.get("updated_at") or 0)),
                 "_card": str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")}
         if is_kept(r.get("keep_level")):
             card = r.get("card") if isinstance(r.get("card"), dict) else {}
@@ -1471,15 +1484,24 @@ def _conversations(out: list[dict], src: Sources, held_ids: set = frozenset(),
     kind `conversation`, "Answer needed", unless it is already about an
     item on the list (a row or a mail thread it names, a case, an item's
     own conversation) or about a row the owner holds (`held_ids`,
-    `held_convs`). A stale one (quiet for a week) comes last."""
+    `held_convs`). Only one whose last message is the assistant's question
+    or card to him waits on him (`_asks`, thread_state.asks_owner): one
+    that ends otherwise is left out, and one whose question is older than
+    the wait (thread_state.WAIT_S) is Still
+    open (`_quiet`) until a new message lands. A stale one (quiet for a
+    week) comes last."""
     ids = {x.get("_lid") for x in out if x.get("_lid")} | {x.get("_case") for x in out if x.get("_case")} \
         | set(held_ids)
     convs = {x.get("_conv") for x in out if x.get("_conv")} | set(held_convs)
     from urllib.parse import quote
+    wait = _wait_s()
     for r in src.conversations or []:
         if not isinstance(r, dict) or r.get("state") != "needs_you" or not r.get("channel"):
             continue
         if set(r.get("_ids") or ()) & ids or set(r.get("_convs") or ()) & convs:
+            continue
+        asks = r.get("_asks", {"age": 0.0})
+        if not isinstance(asks, dict):
             continue
         ch, tk = str(r["channel"]), str(r.get("thread_key") or r.get("id") or "")
         first = str(r.get("title") or r.get("text") or "").strip().splitlines()
@@ -1489,7 +1511,8 @@ def _conversations(out: list[dict], src: Sources, held_ids: set = frozenset(),
                     "detail": _plain(r.get("state_reason") or r.get("reason"), 160),
                     "urgency": "calm", "due": None, "fire": False, "mins": _mins("question"),
                     "href": f"#/{quote(ch, safe='')}/{quote(tk, safe='')}", "_thread": [ch, tk],
-                    "_stale": stale, **({"project": _plain(r["_room"], 60)} if r.get("_room") else {})})
+                    "_stale": stale, "_quiet": float(asks.get("age") or 0) > wait,
+                    **({"project": _plain(r["_room"], 60)} if r.get("_room") else {})})
 
 
 def _cases_left(out: list[dict], src: Sources) -> list[dict]:
@@ -3422,6 +3445,10 @@ class Home:
             if got:
                 work.shown(_registry().SHOWN_SURFACE,
                            [(work.item(**parts), section, rank, extra) for parts, section, rank, extra in got])
+                # a card the owner pressed in Action requests is his act on its item
+                for parts, _section, _rank, extra in got:
+                    if extra.get("pressed"):
+                        work.act("card", "pressed", work.item(**parts), at=extra["pressed"])
             if got or self._shown_state.get("fp") != was:
                 self._meta_set(SHOWN_STATE, self._shown_state)
         except Exception as e:
@@ -3760,19 +3787,83 @@ def _needs(fe) -> list[dict]:
         from chat import thread_state as ts
     except ModuleNotFoundError:  # imported as preprocessor.home_screen
         from preprocessor.chat import thread_state as ts
+    now = time.time()
+    found: list[tuple[dict, list, list]] = []
     for r in rows:
         ch, tk = str(r.get("channel") or ""), str(r.get("thread_key") or "")
         try:
-            ids, convs = ts.link_keys(store.thread(ch, tk, history=True))
+            msgs = store.thread(ch, tk, history=True)
+            nudged = store.nudge_ids(ch, tk) if msgs and hasattr(store, "nudge_ids") else set()
+            msgs = [m for m in msgs if m.get("id") not in nudged]
+            ids, convs = ts.link_keys(msgs)
         except Exception:
-            ids, convs = [], []
+            msgs, ids, convs = None, [], []
+        # what waits on him: the assistant's question or card, its last
+        # message (thread_state.asks_owner); unknown when unread
+        r["_asks"] = ts.asks_owner(msgs, now) if msgs is not None else {"at": now, "age": 0.0}
+        found.append((r, list(ids), list(convs)))
+    real = _real_ids({i for _r, ids, _c in found for i in ids})
+    for r, ids, convs in found:
+        ch, tk = str(r.get("channel") or ""), str(r.get("thread_key") or "")
         keys = by_thread.get((ch, tk), [])
-        r["_ids"] = list(ids) + [k.split(":", 1)[1] for k in keys if k.startswith(("row:", "case:"))]
-        r["_convs"] = list(convs) + [k for k in keys if not k.startswith(("row:", "case:"))]
+        # an id in the text that is no row, case or merge is no item
+        r["_ids"] = list(dict.fromkeys(real[i] for i in ids if i in real)) + \
+            [k.split(":", 1)[1] for k in keys if k.startswith(("row:", "case:"))]
+        r["_convs"] = convs + [k for k in keys if not k.startswith(("row:", "case:"))]
         chan = store.channel(ch) or {}
         if chan.get("kind") == "room":
             r["_room"] = str(chan.get("name") or "").removeprefix("ea-")
     return rows
+
+
+def _wait_s() -> float:
+    """How long a conversation waits on the owner on Home before it is
+    Still open (thread_state.WAIT_S)."""
+    try:
+        from chat import thread_state as ts
+    except ModuleNotFoundError:  # imported as preprocessor.home_screen
+        from preprocessor.chat import thread_state as ts
+    return float(ts.WAIT_S)
+
+
+def _real_ids(ids) -> dict[str, str]:
+    """{id: what it names now} for each of `ids` that is a ledger row (of
+    any status), a work case or a merged row (where its merge leads,
+    item_registry.primary). An id that is none of these is left out: a
+    hyphenated word in a thread's text that the id pattern took
+    (thread_state.link_keys), or a row deleted since. Every id as itself
+    when the ledger cannot be read."""
+    ids = sorted({str(i) for i in ids or () if i})
+    if not ids:
+        return {}
+    led = _ledger()
+    try:
+        conn = led.guarded_connect(led.DB_PATH, read_only=True)
+    except Exception as e:
+        log.warning("home: the ids a conversation names could not be checked: %s", e)
+        return {i: i for i in ids}
+    known: set = set()
+    merges: dict = {}
+    try:
+        q = ",".join("?" * len(ids))
+        for table in ("ledger", "cases", "letter_cases_v1"):
+            try:
+                known |= {str(r[0]) for r in conn.execute(f"SELECT id FROM {table} WHERE id IN ({q})", ids)}
+            except Exception:
+                continue
+        try:
+            merges = {str(a): str(b) for a, b in conn.execute("SELECT merged_id, primary_id FROM item_merges")}
+        except Exception:
+            merges = {}
+    finally:
+        conn.close()
+    out = {}
+    for i in ids:
+        if i in merges:
+            out[i] = _registry().primary(i, merges)
+        elif i in known:
+            out[i] = i
+    return out
 
 
 def _ledger_reads(zone: ZoneInfo, now: float) -> tuple[list, dict, list]:
