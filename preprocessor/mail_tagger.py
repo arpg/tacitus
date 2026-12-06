@@ -555,7 +555,8 @@ def parse_verdicts(result) -> dict:
 # ── Graph ────────────────────────────────────────────────────────────
 
 def _default_graph():
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     return graph
 
 

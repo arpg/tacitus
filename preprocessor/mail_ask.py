@@ -247,7 +247,8 @@ def ask(question: str, *, message_id: str = "", conversation_id: str = "", graph
     if not (cfg.get("endpoint") and cfg.get("model")):
         return _err("no local model is configured (remote-llm.json)", need="no local model")
     if graph is None:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     t0 = time.monotonic()
     try:
         msgs, conv = _fetch(graph, message_id, conversation_id)

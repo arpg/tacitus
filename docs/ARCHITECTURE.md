@@ -2401,7 +2401,8 @@ Invoked by cron (morning, afternoon, weekly) or manually.
   PREPROCESSOR (Python, zero Claude tokens)
   preprocess.py --mode <full-daily|full-weekly|scheduling-check|...>
        |
-       +---> graph_client.py         Outlook mail + calendar
+       +---> accounts.py             The mail and calendar client of the
+       |     -> graph_client.py      configured backend: Outlook today
        +---> google_calendar_client  2 Google Calendar accounts
        +---> slack_reader.py         Recent Slack messages
        +---> ledger.py               Open obligations from SQLite
@@ -4102,6 +4103,7 @@ Files that participate in prompt construction and action execution:
 | `skills/*.md` | Task-specific instructions loaded by keyword match |
 | `preprocessor/graph_actions.py` | Outlook CLI with confirmation-token gating; HTML body stripping for get-message and get-conversation (which reads a whole thread in one GET on conversationId, quoted history stripped); `--repeat*` flags on create-event, validated before the token is consumed |
 | `preprocessor/graph_client.py` | MSAL auth + Graph API library (defense-in-depth token validation); the sign-in's loopback listener takes only the redirect with the flow's state, on 127.0.0.1 and ::1; the published app's scopes, redirect and method come only from the private secrets.env; search_messages uses single-page fetch (not graph_get_all); `parse_repeat_days`/`build_recurrence` for series; `showAs: busy` on created events |
+| `preprocessor/accounts.py` | The accounts seam: `mail()` and `calendar()` return the client of `mail.backend` and `calendar.backend`; `graph`, the one wired backend, gives the graph_client module itself, so the mediator and the Graph gate stay in every path. Its docstring holds the contract intake and ledger_sync need from a backend; `doctor_rows` fails a backend that is not wired |
 | `preprocessor/scheduling_engine.py` | Calendar math: five subcommands (`propose-meeting`, `validate-draft`, `check-attendees`, `log-decision`, `review-patterns`) plus `reschedule-brief`; `--ignore-event <id>` treats one of the user's own events as free for a call; an open proposal returns separate windows while offered times and a poll reply (`ENUMERATE_FROM` options) keep every quarter-hour start; an attendee's `timezone` (and `hours`) becomes stated availability of their working hours on the user's clock; `[note]` marker drops informational events from busy intervals; `_is_movable_block` treats only exactly-one-attendee events as offerable 1:1s; `RequestGuard` keeps a request from outside the institution (decided from the addresses) off every `p0` or `p1` meeting and every meeting the owner set up (no conditional option, no `--ignore-event`, `validate-draft --recipients` lists `blocked_for_requester`) unless `--owner-allows` carries his words; all-day events classified and reported as `all_day_events` for LLM judgment ([SCHEDULING.md](SCHEDULING.md)) |
 | `preprocessor/calendar_reconciler.py` | Protection reconciler: mirrors standing attendee-less commitments onto EA-Managed as `p0 [auto]` holds; source-anchored lifecycle incl. per-occurrence release; user deletion = logged permanent release; cron `7,37 * * * *`, dry-run by default; posts nothing: a protection-reducing or failed action is one line in `calendar-reconciler.log`, and a failed one also writes a `calendar-reconciler-failed-attempt-<stamp>.txt` that the sentinel's recent-failures check shows on the status light for a day |
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |

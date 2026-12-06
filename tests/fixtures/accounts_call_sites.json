@@ -1,0 +1,287 @@
+[
+ {
+  "file": "preprocessor/admissions_filter.py",
+  "scope": "_default_graph",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/availability.py",
+  "scope": "_graph_fetch",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/briefing_review.py",
+  "scope": "_graph_recipients",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/calendar_people.py",
+  "scope": "LiveCalendars.get",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/calendar_people.py",
+  "scope": "LiveCalendars.read",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/closure_scrubber.py",
+  "scope": "cmd_check",
+  "handlers": [
+   [
+    "ImportError"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/closure_scrubber.py",
+  "scope": "cmd_new_ask_reply",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/context_export.py",
+  "scope": "download_attachments",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/context_export.py",
+  "scope": "fetch_email_context",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/draft_ab.py",
+  "scope": "assign",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/draft_ab.py",
+  "scope": "note_writer_draft",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/draft_ab.py",
+  "scope": "own_text",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/draft_ab.py",
+  "scope": "snapshot",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/draft_backtest.py",
+  "scope": "build",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/email_writer.py",
+  "scope": "write",
+  "handlers": [
+   [
+    "_Late",
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/graph_actions.py",
+  "scope": "<module>",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/graph_gate.py",
+  "scope": "main",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/invite_eval.py",
+  "scope": "run",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/ledger_sync.py",
+  "scope": "_graph",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/list_digest.py",
+  "scope": "archive",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/list_digest.py",
+  "scope": "collect",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/list_digest.py",
+  "scope": "html_to_text",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/log_missed_closure.py",
+  "scope": "_fetch_evidence",
+  "handlers": [
+   [
+    "(ImportError, PermissionError)"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/mail_actions.py",
+  "scope": "_attachment_source",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/mail_ask.py",
+  "scope": "ask",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/mail_privacy.py",
+  "scope": "_default_graph",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/mail_tagger.py",
+  "scope": "_default_graph",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/native_accounts.py",
+  "scope": "_default_approve",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/offer_holds.py",
+  "scope": "sent_offer",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/open_claims_audit.py",
+  "scope": "_fetch_archive",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/preprocess.py",
+  "scope": "<module>",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/project_dashboard.py",
+  "scope": "resolve_email_weblink",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/sched_backtest.py",
+  "scope": "load_sent_times",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/sched_backtest.py",
+  "scope": "load_threads",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/scheduled_sends.py",
+  "scope": "_check_pass",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "preprocessor/scheduling_engine.py",
+  "scope": "<module>",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/sent_index.py",
+  "scope": "sync",
+  "handlers": [
+   []
+  ]
+ },
+ {
+  "file": "preprocessor/style_analysis.py",
+  "scope": "fetch",
+  "handlers": []
+ },
+ {
+  "file": "preprocessor/style_profiles.py",
+  "scope": "_fetch_sent",
+  "handlers": []
+ },
+ {
+  "file": "scripts/build_closure_corpus.py",
+  "scope": "fetch_snapshot",
+  "handlers": []
+ },
+ {
+  "file": "scripts/install/user_init.py",
+  "scope": "graph_sign_in",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ },
+ {
+  "file": "scripts/install/user_init.py",
+  "scope": "phase_tone",
+  "handlers": [
+   [
+    "Exception"
+   ]
+  ]
+ }
+]
