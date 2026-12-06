@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A file can go by email with no message text.** When you ask for a
+  file sent with no words, Tacitus makes the draft with `create-draft
+  --no-body` and attaches the file; the Send card says "No message text"
+  and names the file. Send still refuses a message with no text and no
+  file, and a reply still needs words.
 - **A room's name stays in its header on a folded phone.** In a narrow
   list a room's name broke one letter to a line and ran down over the
   list. It now takes two lines at most, and where the list sits beside

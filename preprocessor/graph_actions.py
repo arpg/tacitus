@@ -2710,9 +2710,14 @@ def _resolve_body(args):
     elif hasattr(args, "body") and args.body == "-":
         args.body = sys.stdin.read()
 
-    # Guard: reject empty body for draft/reply commands (prevents empty emails)
+    # Guard: reject empty body for draft/reply commands (prevents empty emails).
+    # A new message with --no-body is the one exception: it goes with a file,
+    # and preflight_check refuses its send while it carries none.
     cmd = getattr(args, "func", None)
-    if cmd in (cmd_create_draft, cmd_create_reply, cmd_update_draft, cmd_create_forward):
+    if cmd is cmd_create_draft and getattr(args, "no_body", False):
+        if (getattr(args, "body", "") or "").strip() in ("", "x"):
+            args.body = ""
+    elif cmd in (cmd_create_draft, cmd_create_reply, cmd_update_draft, cmd_create_forward):
         body = getattr(args, "body", "") or ""
         if not body.strip() or body.strip() == "x":
             print(json.dumps({"error": "Empty body — write the body to reply-body.txt "
@@ -2771,6 +2776,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--subject", required=True)
     p.add_argument("--body", required=True)
     p.add_argument("--body-file", default=None, help="Read body from file (overrides --body)")
+    p.add_argument("--no-body", action="store_true", dest="no_body",
+                   help="A message with no text, sent with a file the owner asked for "
+                        "(attach-file); the send refuses it while it has no file")
     p.add_argument("--content-type", default="Text", choices=["Text", "HTML"])
     p.add_argument("--force-new-thread", action="store_true",
                    help="Allow a Re:/Fwd: subject on a genuinely NEW thread. "

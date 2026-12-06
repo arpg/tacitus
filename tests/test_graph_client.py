@@ -186,6 +186,27 @@ def test_preflight_flags_em_dash_in_html_draft():
     assert any("dash" in e.lower() for e in result["errors"])
 
 
+def test_preflight_passes_a_new_message_with_no_text_only_with_a_file():
+    """create-draft --no-body makes a message that is only its file. The
+    send runs this check last, so no text and no file never goes out."""
+    def run(draft):
+        with patch.object(gc, "get_message_full", return_value=draft):
+            return gc.preflight_check("fake-id")
+    with_file = dict(_fake_draft("", subject="Report"), hasAttachments=True)
+    result = run(with_file)
+    assert result["ok"] is True and result["errors"] == [], result
+    assert result["draft_summary"]["has_attachments"] is True
+    no_file = "Email body is completely empty, and no file is attached."
+    assert run(_fake_draft("", subject="Report"))["errors"] == [no_file]
+    # an HTML body with only a head, a style sheet and spaces is empty too
+    html = ("<html><head><style>p { margin: 0 }</style></head>"
+            "<body><div>&nbsp;</div><!-- x --></body></html>")
+    assert run(_fake_draft(html, body_type="html", subject="Report"))["errors"] == [no_file]
+    # a reply with no words of its own stays an error, file or not
+    reply = dict(_fake_draft("", subject="RE: Report"), hasAttachments=True)
+    assert any("Reply body is empty" in e for e in run(reply)["errors"])
+
+
 def test_preflight_clean_reply_passes():
     """A clean reply with no em-dashes should not trigger the dash check."""
     body = (

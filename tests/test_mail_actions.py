@@ -310,6 +310,112 @@ def test_writes_refuse_an_empty_body_and_outlook_only_gaps():
     assert rc == 2 and runs == []
 
 
+def _parse_fails(*argv) -> bool:
+    try:
+        with redirect_stdout(io.StringIO()), patch("sys.stderr", io.StringIO()):
+            mail_actions.build_parser().parse_args(list(argv))
+    except SystemExit as e:
+        return e.code == 2
+    return False
+
+
+def test_a_new_message_with_no_text_takes_the_flag_and_no_body_file():
+    """A file sent with no text, when the owner asks for exactly that: the
+    flag goes to the provider verb, and no body file is read."""
+    rc, out, runs = _write("create-draft", "--provider", "outlook", "--to", "a@example.edu",
+                           "--subject", "Report", "--no-body", "--ledger-id", "row-1")
+    assert rc == 0 and out["id"] == "AAMkNEW="
+    assert runs == [("graph_actions", ["create-draft", "--body=", "--no-body",
+                                       "--ledger-id", "row-1", "--to", "a@example.edu",
+                                       "--subject", "Report"])]
+    rc, out, runs = _write("create-draft", "--provider", "gmail", "--account", ME,
+                           "--to", "a@example.com", "--subject", "Report", "--no-body")
+    assert rc == 0 and out["id"] == "r-9"
+    assert runs[0][1] == ["create-draft", "--email", ME, "--no-body",
+                          "--to", "a@example.com", "--subject", "Report"]
+    # one or the other: the flag and a body file together are refused
+    assert _parse_fails("create-draft", "--provider", "outlook", "--to", "a@example.edu",
+                        "--subject", "Report", "--no-body", "--body-file", _body())
+    assert _parse_fails("create-draft", "--provider", "outlook", "--to", "a@example.edu",
+                        "--subject", "Report")
+
+
+def test_an_empty_body_without_the_flag_and_an_empty_reply_are_refused():
+    empty = _body("  \n")
+    for argv in (("create-draft", "--provider", "outlook", "--to", "a@example.edu",
+                  "--subject", "Report"),
+                 ("create-draft", "--provider", "gmail", "--account", ME, "--to", "a@example.com",
+                  "--subject", "Report"),
+                 ("create-reply", "--provider", "outlook", "--message-id", "AAMkOUT="),
+                 ("create-reply", "--provider", "gmail", "--account", ME, "--message-id", "18abc")):
+        rc, out, runs = _write(*argv, "--body-file", empty)
+        assert rc == 2 and "empty" in out["error"] and runs == [], argv
+    # a reply always has text: the flag is create-draft's alone
+    for argv in (("create-reply", "--provider", "outlook", "--message-id", "AAMkOUT="),
+                 ("create-forward", "--provider", "outlook", "--message-id", "AAMkOUT=",
+                  "--to", "a@example.edu"),
+                 ("update-draft", "--provider", "outlook", "--draft-id", "AAMkOUT=")):
+        assert _parse_fails(*argv, "--no-body"), argv
+
+
+def test_graph_actions_makes_a_draft_with_no_text_only_with_the_flag():
+    import graph_actions as ga
+    made = []
+
+    def run(*argv):
+        args = ga.build_parser().parse_args(list(argv))
+        out = io.StringIO()
+        with redirect_stdout(out), patch("sys.stderr", io.StringIO()), \
+             patch.object(ga.graph, "create_draft", lambda **k: made.append(k) or {"id": "AAMkNEW="}), \
+             patch.object(ga, "_draft_events", types.SimpleNamespace(record=lambda *a, **k: None)), \
+             patch.object(ga, "_draft_capture", types.SimpleNamespace(capture=lambda *a, **k: None)):
+            ga._resolve_body(args)
+            args.func(args)
+        return json.loads(out.getvalue())
+
+    base = ("create-draft", "--to", "a@example.edu", "--subject", "Report")
+    for body in ("--body=", "--body=x"):
+        assert run(*base, body, "--no-body")["status"] == "draft_created"
+        assert made.pop()["body"] == ""
+    for body in ("--body=", "--body=x"):
+        try:
+            run(*base, body)
+        except SystemExit as e:
+            assert e.code == 1
+        else:
+            raise AssertionError("an empty body without --no-body made a draft")
+    assert made == []
+
+
+def test_gmail_create_draft_with_no_body_is_a_new_message_only():
+    import gmail_client
+    made = []
+
+    def run(*argv):
+        out, saved = io.StringIO(), sys.argv
+        sys.argv = ["gmail_client.py", "create-draft", "--email", ME, *argv]
+        code = 0
+        try:
+            with redirect_stdout(out), \
+                 patch.object(gmail_client, "create_draft",
+                              lambda email, to, subject, body, **k: made.append(body)
+                              or {"draft_id": "r-1"}), \
+                 patch.object(gmail_client, "_journal", lambda *a, **k: None):
+                gmail_client.main()
+        except SystemExit as e:
+            code = e.code
+        finally:
+            sys.argv = saved
+        return code, json.loads(out.getvalue())
+
+    code, out = run("--to", "a@example.com", "--subject", "Report", "--no-body")
+    assert code in (0, None) and out["draft_id"] == "r-1" and made == [""]
+    for target in (("--thread-id", "18thr"), ("--reply-to-message-id", "18abc")):
+        code, out = run(*target, "--no-body")
+        assert code == 2 and "new message" in out["error"], target
+    assert made == [""]
+
+
 def test_update_and_delete_name_the_draft_the_provider_way():
     f = _body()
     _, _, runs = _write("update-draft", "--provider", "outlook", "--draft-id", "AAMkOUT=",
@@ -490,6 +596,28 @@ def test_the_gmail_preflight_checks_the_new_text_like_outlook():
             setattr(gm, k, v)
 
 
+def test_the_gmail_preflight_passes_no_text_only_with_a_file():
+    def draft(body, subject="Report", files=()):
+        return lambda email, did, with_fingerprint=False: {
+            "to": "a@example.com", "cc": "", "subject": subject, "body": body,
+            "attachments": list(files)}
+    gm, saved = _gmail_lib(get_draft=draft("", files=["report.pdf"]))
+    try:
+        r = gm.preflight_check("me@example.com", "r-1")
+        assert r["ok"], r
+        gm.get_draft = draft("  \n")
+        r = gm.preflight_check("me@example.com", "r-1")
+        assert r["errors"] == ["Email body is completely empty, and no file is attached."]
+        # a reply with only the quote stays an error, file or not
+        gm.get_draft = draft("On Mon, 1 Oct 2026 A <a@example.com> wrote:\n> the original\n",
+                             subject="Re: Plan", files=["report.pdf"])
+        r = gm.preflight_check("me@example.com", "r-1")
+        assert any("only the quoted thread" in e for e in r["errors"]), r
+    finally:
+        for k, v in saved.items():
+            setattr(gm, k, v)
+
+
 
 
 # ---- step 4: the provider verbs are denied ------------------------------
@@ -511,7 +639,9 @@ ELSEWHERE = {
     ("delete-draft", "graph_actions"): {"--message-id": "--draft-id"},
     ("preflight-check", "graph_actions"): {"--message-id": "--draft-id"},
     ("send-draft", "graph_actions"): {"--message-id": "--draft-id"},
-    ("create-reply", "gmail_client"): {"--reply-to-message-id": "--message-id"},
+    # a reply always has text: --no-body is create-draft's alone
+    ("create-reply", "gmail_client"): {"--reply-to-message-id": "--message-id",
+                                       "--no-body": "create-draft --no-body"},
     # a Gmail create-draft that answers a message is create-reply
     ("create-draft", "gmail_client"): {"--reply-to-message-id": "create-reply --message-id",
                                        "--thread-id": "create-reply --thread-id",

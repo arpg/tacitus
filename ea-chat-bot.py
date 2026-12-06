@@ -1153,10 +1153,23 @@ def _long_body_refusal(draft: dict, email_system: str = "outlook") -> str:
             f"from there.")
 
 
+def _no_text_line(draft: dict) -> str:
+    """The card line for a draft with no text that carries files
+    (create-draft --no-body), or "". The card shows no body then, so this
+    line stands where the body would be. Each file name is an inert span."""
+    names = [str(n) for n in draft.get("attachments") or [] if n]
+    if not names or (draft.get("body") or "").strip() or (draft.get("quoted") or "").strip():
+        return ""
+    shown = ", ".join(_chat.card_text.inert(n, 300) for n in names)
+    return f"*No message text.* {len(names)} file{'s' if len(names) != 1 else ''} attached: {shown}."
+
+
 def _draft_card_lines(draft: dict, sched_warning: str) -> list:
     """The warning lines of a Send or Schedule card: the scheduling and
-    redirect warnings, and the remote resources the HTML loads."""
-    return [w for w in (sched_warning, draft.get("resource_warning", "")) if w]
+    redirect warnings, the remote resources the HTML loads, and for a
+    message with no text the files it carries."""
+    return [w for w in (sched_warning, draft.get("resource_warning", ""), _no_text_line(draft))
+            if w]
 
 
 def _withhold_approval(card: "_chat.ConfirmationCard", draft: dict, email_system: str,
