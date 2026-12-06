@@ -1103,16 +1103,29 @@ def _resident_sees(pid: int) -> bool | None:
         return None
 
 
-def check_proc(ctx: Ctx, probe=None, held_gids=None) -> list[dict]:
+def check_proc(ctx: Ctx, probe=None, held_gids=None, system=None) -> list[dict]:
     """hidepid=invisible on /proc hides every other user's processes from the
     resident; the gid= group keeps the owner's full view (the bot's start-up
     reap of orphaned dispatch runs lists the resident's processes).
     deploy/stage-proc-hidepid.sh writes the fstab line and the boot applies
     it. The probe child runs as the resident, so its answer only counts
     against a pass: a PASS also needs the mount options and the resident's
-    groups to show that the resident is blind."""
+    groups to show that the resident is blind.
+
+    Off Linux there is no /proc and no hidepid: every user lists every
+    process, and nothing the install runs changes that. The line stays a
+    WARN, since the resident does see the owner's processes, and its fix
+    names the Linux step so that apply-host.sh prints it as not available
+    on this system rather than as a step to do by hand."""
     name = "proc: the resident sees only its own processes"
     fix = "sudo bash deploy/stage-proc-hidepid.sh, then reboot"
+    system = system or platform.system()
+    if system != "Linux":
+        label = "macOS" if system == "Darwin" else system
+        return [res("WARN", name, f"{label} has no setting that hides one user's processes from "
+                    f"another, so {RESIDENT_USER} can list every process on this machine",
+                    f"none on {label} yet (deploy/stage-proc-hidepid.sh is the Linux step and "
+                    "does not run here)")]
     who = ctx.resident
     if who is None:
         return [res("WARN", name, f"no {RESIDENT_USER} user; nothing to judge")]
@@ -1446,7 +1459,9 @@ def check_ssh(ctx: Ctx) -> list[dict]:
     except OSError as e:
         return [res("WARN", name, f"could not read {SSHD_CONFIG} ({type(e).__name__})")]
     if not re.search(r"(?m)^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf", main):
-        return [res("FAIL", name, f"{SSHD_CONFIG} does not include sshd_config.d, so the drop-in is ignored")]
+        # ssh-deny-resident.sh stops on this too: the line goes in by hand.
+        return [res("FAIL", name, f"{SSHD_CONFIG} does not include sshd_config.d, so the drop-in is ignored",
+                    f"add the line \"DenyUsers {RESIDENT_USER}\" to {SSHD_CONFIG} by hand, then reload sshd")]
     return [res("PASS", name, f"{SSH_DROPIN.name} denies {RESIDENT_USER}")]
 
 

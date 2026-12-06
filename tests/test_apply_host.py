@@ -65,7 +65,7 @@ def _run_plan(tmp_path, system, audit_results):
     """Run the script's --plan as if root on `system`: fake id, uname and
     sudo on PATH (sudo prints the audit), the real python3 and awk after."""
     fake = tmp_path / "bin"
-    fake.mkdir()
+    fake.mkdir(parents=True)
     (fake / "id").write_text("#!/bin/sh\necho 0\n")
     (fake / "uname").write_text(f"#!/bin/sh\necho {system}\n")
     (fake / "sudo").write_text("#!/bin/sh\ncat \"$AUDIT_JSON\"\n")
@@ -79,32 +79,119 @@ def _run_plan(tmp_path, system, audit_results):
 
 
 _MAC_AUDIT = [
-    {"status": "WARN", "name": "services: in /opt", "fix": "sudo bash deploy/harden-permissions.sh"},
-    {"status": "WARN", "name": "net: policy", "fix": "sudo bash deploy/enable-resident-netpolicy.sh"},
-    {"status": "WARN", "name": "ssh: resident", "fix": "sudo bash deploy/ssh-deny-resident.sh"},
-    {"status": "WARN", "name": "mail: mediation", "fix": "sudo bash deploy/enable-mail-mediation.sh"},
+    {"status": "WARN", "name": "resident cron: no jobs", "detail": "cron would take one",
+     "fix": "sudo bash deploy/harden-permissions.sh"},
+    {"status": "WARN", "name": "net: policy", "detail": "not installed",
+     "fix": "sudo bash deploy/enable-resident-netpolicy.sh"},
+    {"status": "WARN", "name": "ssh: resident", "detail": "not staged", "fix": "sudo bash deploy/ssh-deny-resident.sh"},
+    {"status": "WARN", "name": "mail: mediation", "detail": "off", "fix": "sudo bash deploy/enable-mail-mediation.sh"},
 ]
+
+
+def _audit_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("boundary_audit_for_apply_host",
+                                                  ROOT / "scripts" / "boundary-audit.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod   # dataclasses look their module up
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def mac_audit(tmp_path):
+    """The audit's lines on a healthy Mac, as a contributor's Mac run gave
+    them (#511): ea-bot's cron, the network policy, ssh and /proc. Each comes
+    from the audit's own check where it runs off a Mac; the network policy
+    reads this host's systemd, so that one is its text."""
+    audit = _audit_module()
+    who = audit.Who(2 ** 31 - 7, frozenset({2 ** 31 - 7}))
+    none = tmp_path / "none"
+    ctx = audit.Ctx(ea_dir=none / "ea", private=none / "private", owner_home=none, owner_logs=none / "logs",
+                    live_tree=none / "live", lanes_tree=None, eabot_home=None, resident=who, repo=ROOT,
+                    fstab=none / "fstab", mountinfo=none / "mountinfo")
+    audit.SSH_DROPIN = none / "01-ea-deny-resident.conf"
+    files = {"cron": (none / "cron.allow", none / "cron.deny"), "at": (none / "at.allow", none / "at.deny")}
+    results = (audit.check_resident_cron(ctx, probe=lambda: ("none", []), files=files, kinds=["cron"])
+               + [audit.res("WARN", "netpolicy: the resident's network policy is installed",
+                            "not installed: the resident can open connections to this host and to "
+                            "local networks", audit.NETPOLICY_FIX)]
+               + audit.check_ssh(ctx)
+               + audit.check_proc(ctx, system="Darwin"))
+    assert [r["status"] for r in results] == ["WARN"] * 4, results
+    return results
 
 
 def test_on_macos_the_linux_only_scripts_are_not_steps_and_mediation_still_is(tmp_path):
     """On a macOS install (2026-11-09) the audit named three Linux-only
     scripts; each calls systemctl, nft or the sshd drop-in directory and
-    stops part-way. They are printed as not available, with the macOS root
-    step, and only mail mediation (which knows launchd) is a step."""
+    stops part-way. They are printed as not available, each with what its
+    audit line found, and only mail mediation (which knows launchd) is a step."""
     r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT)
     assert r.returncode == 0, r.stdout + r.stderr
     steps = r.stdout.split("Steps to run", 1)[1].split("Not available", 1)[0]
-    assert "enable-mail-mediation" in steps
+    assert "enable-mail-mediation" in steps and "because: mail: off" in steps
     for s in ("harden-permissions", "enable-resident-netpolicy", "ssh-deny-resident"):
         assert s not in steps, s
-    unavailable = r.stdout.split("Not available on Darwin", 1)[1]
-    assert "ssh-deny-resident" in unavailable and "deploy/macos/install-services.sh" in unavailable
+    unavailable = r.stdout.split("Not available on macOS yet", 1)[1]
+    for line in ("  resident cron: cron would take one", "  net: not installed", "  ssh: not staged"):
+        assert line + "\n" in unavailable, line
 
 
 def test_on_macos_only_unavailable_findings_is_a_clean_exit(tmp_path):
     r = _run_plan(tmp_path, "Darwin", _MAC_AUDIT[:3])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "Steps to run" not in r.stdout and "Not available on Darwin" in r.stdout
+    assert "Steps to run" not in r.stdout and "Not available on macOS yet" in r.stdout
+
+
+def test_the_macos_proc_line_is_not_available_there_not_a_step_by_hand(tmp_path):
+    """#511: off Linux the audit read no /proc and gave no fix, so this
+    command listed the line by hand with no fix text, and a run without
+    --plan ended 1 on a healthy Mac. Its fix now names the Linux step."""
+    results = mac_audit(tmp_path)
+    assert [(st, script) for st, script, *_ in _findings(results)] == [
+        ("WARN", "harden-permissions"), ("WARN", "enable-resident-netpolicy"),
+        ("WARN", "ssh-deny-resident"), ("WARN", "stage-proc-hidepid")]
+    r = _run_plan(tmp_path, "Darwin", results)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Not fixed by this command" not in r.stdout
+    unavailable = r.stdout.split("Not available on macOS yet", 1)[1]
+    assert "  proc: macOS has no setting that hides one user's processes" in unavailable
+
+
+def test_each_macos_line_says_only_what_its_audit_line_found(tmp_path):
+    """#511: the hardening line spoke of services in /opt when only the cron
+    line named it, and the note pointed at an install step "above" that a
+    run with every step done does not show."""
+    r = _run_plan(tmp_path, "Darwin", mac_audit(tmp_path))
+    unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("(--plan", 1)[0]
+    lines = [ln for ln in unavailable.splitlines() if ln.startswith("  ") and ln.strip()]
+    assert lines[0] == "  resident cron: ea-bot has no crontab; cron would accept one from it (no deny line)"
+    assert lines[1].startswith("  netpolicy: not installed:") and lines[2].startswith("  ssh: not staged:")
+    assert lines[3].startswith("  proc: macOS has no setting")
+    for word in ("/opt", "services", "above", "Darwin"):
+        assert word not in unavailable, word
+    assert lines[4:] == ["  The scripts that fix these are written for Linux and do not run on a Mac.",
+                         "  Every Mac shows these lines for now, and this command does not fail on them."]
+
+
+def test_on_macos_a_hardening_line_about_the_services_is_by_hand_with_its_mac_fix(tmp_path):
+    """The services and the settings they trust have a Mac form of the
+    hardening (deploy/macos/install-services.sh): such a line is not one
+    every Mac shows, so it is a step by hand, with that fix, and not a
+    clean exit."""
+    tree = {"status": "FAIL", "name": "code: the services' tree", "detail": "/opt above it is not root's alone",
+            "fix": "sudo bash deploy/harden-permissions.sh"}
+    r = _run_plan(tmp_path, "Darwin", [tree] + mac_audit(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    unavailable = r.stdout.split("Not available on macOS yet", 1)[1].split("Not fixed by this command", 1)[0]
+    assert "code:" not in unavailable and "resident cron:" in unavailable
+    by_hand = r.stdout.split("Not fixed by this command (do these by hand)", 1)[1]
+    assert "  FAIL: code: the services' tree" in by_hand
+    assert "      found: /opt above it is not root's alone" in by_hand
+    assert "      fix: sudo bash deploy/macos/install-services.sh, from your checkout" in by_hand
+    # On Linux the same line is the hardening step.
+    r = _run_plan(tmp_path / "linux", "Linux", [tree])
+    assert "because: code: /opt above it is not root's alone" in r.stdout.split("Steps to run", 1)[1]
 
 
 def test_on_linux_every_script_is_still_a_step(tmp_path):
@@ -285,6 +372,24 @@ def test_a_new_install_is_one_command_with_one_screen(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "The install's root steps: all done." in r.stdout
     assert "Every value this run uses" not in r.stdout and len(_logged(log)) == 7
+
+
+def test_plan_on_a_done_install_lists_each_step_as_done(tmp_path):
+    """A run without --plan says "all done" in one line; --plan names each
+    step it checked, so a person sees what "done" covers (#511)."""
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all done" not in r.stdout
+    section = r.stdout.split("The install's root steps (each runs", 1)[1].split("Checking this machine", 1)[0]
+    listed = re.findall(r"^  done   (.+)$", section, re.M)
+    assert listed == ["the service account", "the install overlay", "ea-bot's Claude login",
+                      "the web chat on your tailnet", "the hardened services", "the cron lines"], section
+    assert "to do" not in section and "  Every step is done." in section
+    assert len(_logged(log)) == 7, "--plan ran nothing"
 
 
 def test_a_value_not_typed_back_changes_nothing(tmp_path):

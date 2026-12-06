@@ -1270,14 +1270,16 @@ Then, and on every run after setup and after every update
 (`sudo bash /opt/ea-system/deploy/apply-host.sh`), it runs every step
 below that the boundary audit finds missing, in order, and checks again.
 On an install where the install's own steps are done it says so in one
-line and asks nothing. On macOS the install's own steps take the macOS
+line and asks nothing (`--plan` lists each step as done). On macOS the install's own steps take the macOS
 order (`deploy/apply-host-macos.sh`, behind the same one screen): the
 service account (`scripts/install/setup-ea-user-macos.sh`), the overlay,
 ea-bot's token login, the `tailscale serve` line, the LaunchDaemons
 (`deploy/macos/install-services.sh --confirmed`, [launchd](#launchd)),
 mail mediation and the cron lines. Of the audit's scripts it runs mail
 mediation only and prints the others as not available (they are
-Linux-only). The sections below say what each step does.
+Linux-only), each with what the audit found; a hardening line about the
+services themselves is printed to do by hand, with its macOS fix,
+`deploy/macos/install-services.sh`. The sections below say what each step does.
 
 The bot and the mail mediator run as you, but by default they load their
 environment and run their code from ea-bot's home, which ea-bot can
