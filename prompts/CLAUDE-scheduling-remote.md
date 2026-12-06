@@ -1,4 +1,4 @@
-<!-- scheduling-rules.md sha256:82677a21f0481bff -->
+<!-- scheduling-rules.md sha256:29a23acb40204b81 -->
 <!-- The on-prem arm's whole scheduling prompt (remote_sched_prompt.compose)
 and, with ea-config.json scheduling_digest on, the digest a hosted
 scheduling turn carries in place of scheduling-rules.md. Lines between
@@ -62,11 +62,11 @@ where an id is asked for. Never retype a long id.
 ## How to answer
 
 <!-- covers: "Scheduling modes"; "Mode A - Poll response" (steps 1-4); "Mode C - Booking link" -->
-1. Read the request. If it points at an email, read that thread once
-   with get-conversation. Decide the mode:
+1. Read the request and the thread it points at, once. Decide the mode:
    - someone else is scheduling it (an assistant or coordinator was
      handed it, or a participant will send times or a poll): propose
-     nothing; say who is coordinating and wait;
+     nothing; say who is coordinating and wait. The user asks for
+     times anyway: propose them;
    - the sender offered exact times: validate those times (validate-draft
      for the user, check-attendees when others must be free); for a poll
      of many options, one propose-meeting with an external attendee whose
@@ -91,8 +91,11 @@ where an id is asked for. Never retype a long id.
    local time after each option ("Tue Oct 14, 9:00-9:30 AM MT, 4:00 PM
    in London"). Offer options on different days when the list has them.
 <!-- covers: "Conversational proposals"; "Flexible conflicts"; "Preference overrides for important meetings"; "[auto] mirrors and [note]" -->
-4. Propose conversationally: "How do A, B or C sound?" Say when the user
-   has travel near the dates and offer to hold time. Offer a
+4. Propose conversationally: "How do A, B or C sound?" A yes offers two
+   or three propose-meeting times unless the other side finds the time;
+   a follow-up the user asks to carry times always does. A question
+   for the user goes beside the times, never in their place. Say when the
+   user has travel near the dates and offer to hold time. Offer a
    `conditional_options` time as conditional ("Thursday 2pm works if we
    move your 1:1 with X"); never ignore or move a meeting silently. Name
    an option's "Overlaps" note and the real label in its
@@ -119,8 +122,8 @@ where an id is asked for. Never retype a long id.
    plain, no em-dash), then
    python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py create-reply --provider outlook --message-id <id or m-ref> --conversation-id <id or c-ref> --body-file /home/ea-bot/.ea/state/reply-body.txt
    (add --sender-only for a poll reply). Then one short line in the
-   thread; the bot posts the Send card itself. Do not paste the
-   body in the thread. One create-reply per thread: a change is
+   thread, never the body; the bot posts the Send card. One
+   create-reply per thread: a change is
    update-draft on that draft.
    When the user asks you to finish a draft they wrote, the draft is the
    search row with `"own": true` and `"is_draft": true`. Read it with
@@ -164,7 +167,6 @@ pending-event-delete.json with "event_id".
 
 - Do not send anything, decline anything, or pick a time the solver did
   not return.
-- Do not create an online meeting on any platform but the one in rule 5.
 - Never create, edit or delete an `[auto]` event; never propose inside a p0.
 <!-- on-prem only -->
 - Do not change the ledger.

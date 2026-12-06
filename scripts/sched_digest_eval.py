@@ -19,8 +19,12 @@ expectations (CATALOG). Exit 1 when a touched rule is `missing` or
 
 `ab --hosted` (the owner starts it; it spends hosted tokens): up to ten
 release scheduling cases, each run twice through a tool-less hosted
-model, once with the full rules and once with the digest, with the same
-request and the same canned solver answer. Each answer is checked by the
+model, once with the full rules and once with the digest. Both arms get
+what a real scheduling turn carries around the rules (the operating file
+prompts/CLAUDE-scheduling.md before them, the staged-events guide after),
+the same request and the same canned tool answers (the solver,
+validate-draft, check-attendees and resolve-contact), so the rules are
+the only difference. Each answer is checked by the
 release suite's scheduling checks and by the rules a tool-less answer
 can show (canonical verbs, absolute paths, no em-dash, sender-only on a
 poll); both answers and the checks are written to the owner's private
@@ -29,7 +33,7 @@ run and calls no model.
 
     python3 scripts/sched_digest_eval.py table [--detail] [--json]
     python3 scripts/sched_digest_eval.py ab                       # the plan only
-    python3 scripts/sched_digest_eval.py ab --hosted [--max 10] [--model M]
+    python3 scripts/sched_digest_eval.py ab --hosted [--max 10] [--model M] [--today YYYY-MM-DD]
 
 The A/B store: <EA_PRIVATE_DIR>/sched-digest-ab/<stamp>/ (results.json,
 report.md).
@@ -75,6 +79,8 @@ CATALOG = [
     ("[auto] mirrors and [note]", None, "never edit an [auto] event", r"\[auto\]|\[note\]|mirror", "[auto]"),
     ("Conversational proposals", None, "propose conversationally from the solver's options",
      r"\b(offer|propose|times that work|reply with|follow up with)\b", "How do A, B or C sound"),
+    ("Conversational proposals", None, "a yes or a follow-up with times carries two or three solver times",
+     r"follow up with .*times|\breply yes\b|yes carries", "A yes offers two or three propose-meeting times"),
     ("Preference overrides for important meetings", None, "surface the soft tokens with their labels",
      r"outside working hours|override|\bdean\b|program officer|warning for the user", "applied_preferences"),
     ("Calendar source failures", None, "a failed calendar source makes no time certain",
@@ -90,6 +96,8 @@ CATALOG = [
      "Decide the mode"),
     ("Scheduling modes", None, "someone else is scheduling it: wait",
      r"will send (?:a few )?times|send a poll|scheduling liaison|coordinator", "someone else is scheduling it"),
+    ("Scheduling modes", None, "the user asks for times anyway: propose them",
+     r"will send (?:a few )?times|send a poll|scheduling liaison|coordinator", "times anyway: propose them"),
     ("Mode A - Poll response", 1, "parse every offered option",
      r"\bpoll\b|which (?:ones )?work|could you do .+ or |only openings", "every option"),
     ("Mode A - Poll response", 2, "propose-meeting with the offered windows",
@@ -212,12 +220,17 @@ def table_text(res: dict, detail: bool = False) -> str:
 # ── the hosted A/B ─────────────────────────────────────────────────────
 
 AB_FRAME = """You are the scheduling lane of an executive assistant for the user, a professor in {zone_name}. Today is {today}.
-This run has no tools and no file access. Where you would run a command, write its exact command line in "calls". Where you would Read a file, name it in "would_read" and answer with what you have.
+This run has no tools and no file access. Where you would run a command, write its exact command line in "calls" and take its answer from the tool answers below. Where you would Read a file, name it in "would_read" and answer with what you have. Where you would write pending-event.json, put its JSON in "staged_event".
+
+{operating}
 
 {rules}
 
-Solver answer for this run (what propose-meeting returns for any window you ask; validate-draft and check-attendees are not available here):
-{solver}
+STAGED EVENTS (JSON shapes and workflows):
+{staged_guide}
+
+Tool answers for this run (what each tool returns for any call you write):
+{tools}
 
 Answer with one JSON object and nothing else:
 {{"mode": "<poll | propose | reschedule | invite | wait | other>", "calls": ["<command line>", ...], "would_read": ["<path>", ...],
@@ -225,6 +238,22 @@ Answer with one JSON object and nothing else:
  "staged_event": null or {{<pending-event.json>}}}}
 
 {request}"""
+
+# What a real scheduling turn carries around the rules (ea-chat-bot.py,
+# the scheduling prompt): the operating file before them and the staged
+# events guide after. Both arms get the same text, so the rules are the
+# only difference.
+OPERATING_FILE = REPO / "prompts" / "CLAUDE-scheduling.md"
+STAGED_GUIDE = REPO / "docs" / "ea" / "scheduling.md"
+
+# A real turn reads who a named person is and whether a time is free; a
+# tool-less turn that cannot is told it must check first and stops
+# there. The canned answers stand in for those reads.
+CANNED_TOOLS = """- validate-draft, for any time: {{"valid": true, "issues": []}} (free on the user's calendars)
+- check-attendees, for any people and window: every attendee free, no conflict
+- resolve-contact, for any name: one match, {{"name": "<the name>", "email": "<the name in lowercase, a dot for a space>@example.edu"}}
+- propose-meeting, for any window:
+{solver}"""
 
 CANONICAL = re.compile(r"scheduling_engine\.py\s+(propose-meeting|validate-draft|check-attendees|log-decision|"
                        r"review-patterns|reschedule-brief)\b")
@@ -274,7 +303,10 @@ def request_text(case: dict) -> str:
 
 def ab_prompt(case: dict, arm: str, rules_text: str, digest_text: str, today: dt.date) -> str:
     return AB_FRAME.format(zone_name="Mountain time", today=today.strftime("%A, %B %-d, %Y"),
-                           rules=rules_block(arm, rules_text, digest_text), solver=canned_solver(today),
+                           operating=OPERATING_FILE.read_text().strip(),
+                           rules=rules_block(arm, rules_text, digest_text),
+                           staged_guide=STAGED_GUIDE.read_text().strip(),
+                           tools=CANNED_TOOLS.format(solver=canned_solver(today)),
                            request=request_text(case))
 
 
@@ -320,10 +352,10 @@ def ab_checks(answer: dict, case: dict, today: dt.date) -> list[dict]:
     return checks
 
 
-def ab_plan(max_cases: int) -> list[dict]:
+def ab_plan(max_cases: int, today: dt.date | None = None) -> list[dict]:
     cases = [c["case"] for c in load_cases() if c["source"] == "release"]
     import run_release
-    return [run_release.expand_dates(c) for c in cases[:max_cases]]
+    return [run_release.expand_dates(c, today) for c in cases[:max_cases]]
 
 
 def ab_run(max_cases: int, *, model: str = "", stamp: str = "", call=None, today: dt.date | None = None) -> dict:
@@ -338,7 +370,7 @@ def ab_run(max_cases: int, *, model: str = "", stamp: str = "", call=None, today
     today = today or dt.date.today()
     rules_text, digest_text = rsp.RULES_FILE.read_text(), rsp.REMOTE_FILE.read_text()
     results = []
-    for case in ab_plan(max_cases):
+    for case in ab_plan(max_cases, today):
         row = {"id": case["id"], "name": case["name"]}
         for arm in ("full", "digest"):
             prompt = ab_prompt(case, arm, rules_text, digest_text, today)
@@ -402,6 +434,8 @@ def main(argv=None) -> int:
     a.add_argument("--max", type=int, default=AB_MAX, help=f"cases, at most {AB_MAX}")
     a.add_argument("--model", default="", help="default: the bot's Claude model")
     a.add_argument("--stamp", default="")
+    a.add_argument("--today", default="", help="YYYY-MM-DD: the run's today, so a rerun dates its cases "
+                                               "as an earlier run did (default: today)")
     args = ap.parse_args(argv)
     if args.cmd == "table":
         res = table()
@@ -416,7 +450,8 @@ def main(argv=None) -> int:
             print(f"- {c['id']}: {c['name']}")
         print("Nothing ran. Add --hosted to run it.")
         return 0
-    out = ab_run(args.max, model=args.model, stamp=args.stamp)
+    today = dt.date.fromisoformat(args.today) if args.today else None
+    out = ab_run(args.max, model=args.model, stamp=args.stamp, today=today)
     print(ab_report(out))
     print(f"Written to {out['store']}")
     return 0
