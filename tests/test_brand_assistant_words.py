@@ -108,6 +108,8 @@ def _run(tmp_path, doc: dict | None) -> dict:
     priv = tmp_path / "priv"
     priv.mkdir(mode=0o700, exist_ok=True)
     (tmp_path / "ea" / "config").mkdir(parents=True, exist_ok=True)
+    # the academic pack asks every first-week question there is (packs.py)
+    (tmp_path / "ea" / "config" / "pack-choice.json").write_text('{"pack": "academic"}')
     env = {**os.environ, "EA_DIR": str(tmp_path / "ea"), "EA_PRIVATE_DIR": str(priv)}
     env.pop("EA_BRAND_FILE", None)
     if doc is not None:

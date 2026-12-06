@@ -250,7 +250,7 @@ def test_the_owner_keeps_the_copy_in_step(env, monkeypatch):
 
 def test_the_bot_keeps_the_copy_with_the_other_copies():
     src = (ROOT / "preprocessor" / "owner_staged.py").read_text()
-    assert '("autonomy_tiers", "privacy_rules", "brand", "role_vocabulary")' in src
+    assert '("autonomy_tiers", "privacy_rules", "brand", "role_vocabulary", "packs")' in src
     assert "_brand.sync_view()" in (ROOT / "ea-chat-bot.py").read_text()
 
 

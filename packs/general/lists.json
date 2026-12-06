@@ -1,0 +1,22 @@
+{
+  "_doc": "The general pack's word lists (preprocessor/packs.py LISTS): the roles that make a reply the user's decision, matched as whole words in any case, and the kinds of confidential mail the mail record names. It defines every list; another pack sets the ones it words its own way.",
+  "lists": {
+    "rail_roles": [
+      "chief executive",
+      "board member",
+      "regulator",
+      "investor",
+      "funder"
+    ],
+    "sensitive_kinds": [
+      "none",
+      "personnel",
+      "health",
+      "letter",
+      "confidential-review",
+      "legal-financial",
+      "client-record",
+      "other"
+    ]
+  }
+}

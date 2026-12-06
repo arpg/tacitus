@@ -22,9 +22,11 @@ Five places read it instead of a constant:
   prompt_logic.py      the install's own house-style lines, set between the
                        product's drafting rules (`style_rules`)
 
-Sources, key by key: the install's own file, else the shipped default
-config/defaults/role-vocabulary.json (neutral: a person with mail, meetings
-and paperwork). config/examples/academic/ holds the academic set.
+Sources, key by key: the install's own file, else its pack's file
+(packs/<id>/role-vocabulary.json, when the install chose a pack; packs.py),
+else the shipped default packs/general/role-vocabulary.json (neutral: a
+person with mail, meetings and paperwork). packs/academic/ holds the
+academic set.
 
 The install's own file: in an owner process (owner_trust.is_owner_process:
 the crons, the bot, the mediator) `role-vocabulary.json` in the
@@ -39,11 +41,12 @@ changes nothing an owner process does. `sync_view` (the bot, through
 owner_staged.sync_views, and `adopt`) rewrites the copy from the owner's
 file, for the resident's own lanes.
 
-An install set up before the vocabulary existed has no file. When its
-profile shows an academic address (`academic_signal`), it reads the
-academic example and the house-style lines every install had then
-(config/examples/academic/earlier-installs.json), so it keeps the words it
-had. The profile is in the resident's space, so the most it can do is pick
+An install set up before the vocabulary existed has no file and chose no
+pack. When its profile shows an academic address (`academic_signal`), it
+reads the academic pack's words and the house-style lines every install
+had then (packs/academic/earlier-installs.json), so it keeps the words it
+had; with no choice recorded, an install with its own file reads it over
+the default alone, as it did before packs existed. The profile is in the resident's space, so the most it can do is pick
 between the two sets the repository ships; it adds no value of its own.
 `adopt` writes that choice as the install's own file, once: setup runs it
 after the identity answers and run-agent.sh before each run. It never
@@ -80,9 +83,10 @@ except ImportError:  # imported as preprocessor.role_vocabulary
 
 FILE_NAME = "role-vocabulary.json"
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_FILE = REPO / "config" / "defaults" / FILE_NAME
-ACADEMIC_FILE = REPO / "config" / "examples" / "academic" / FILE_NAME
-EARLIER_FILE = REPO / "config" / "examples" / "academic" / "earlier-installs.json"
+PACKS_DIR = REPO / "packs"
+DEFAULT_FILE = PACKS_DIR / "general" / FILE_NAME
+ACADEMIC_FILE = PACKS_DIR / "academic" / FILE_NAME
+EARLIER_FILE = PACKS_DIR / "academic" / "earlier-installs.json"
 
 MAX_FILE_BYTES = 64 * 1024
 
@@ -405,6 +409,37 @@ def _shipped() -> dict:
     return out
 
 
+def _packs():
+    """preprocessor/packs.py. With preprocessor/ off sys.path and the
+    repository root on it, `import packs` finds the root's packs/ directory
+    (a namespace package, the pack data); the module is then
+    preprocessor.packs."""
+    try:
+        import packs as mod
+    except ImportError:
+        mod = None
+    if mod is None or not hasattr(mod, "recorded"):
+        if mod is not None:
+            sys.modules.pop("packs", None)
+        from preprocessor import packs as mod  # type: ignore
+    return mod
+
+
+def _recorded_pack(base: Path) -> str | None:
+    """The pack the install chose (packs.recorded), or None."""
+    try:
+        return _packs().recorded(base)
+    except Exception:
+        return None
+
+
+def _pack_choice_file(base: Path) -> Path:
+    try:
+        return _packs().install_file(base)
+    except Exception:
+        return base / "config" / "pack-choice.json"
+
+
 def _earlier_install(base: Path) -> bool:
     """No copy in the EA tree: nothing since the vocabulary existed wrote
     one (setup writes it for a new install), so the install is older."""
@@ -413,12 +448,14 @@ def _earlier_install(base: Path) -> bool:
 
 def resolve(base: Path | None = None) -> tuple[dict, str]:
     """The effective vocabulary and where it comes from: "install" (the
-    install's file), "academic-earlier" or "academic" (no file, an
-    academic profile) or "default"."""
+    install's file), "pack:<id>" (no file, the pack the install chose),
+    "academic-earlier" or "academic" (no file and no choice, an academic
+    profile) or "default"."""
     base = base or ea_dir()
     owner = _owner()
     own = install_file(base)
-    sig = _signature([own, copy_file(base), base / "config" / "user-profile.json",
+    choice = _pack_choice_file(base)
+    sig = _signature([own, copy_file(base), base / "config" / "user-profile.json", choice,
                       DEFAULT_FILE, ACADEMIC_FILE, EARLIER_FILE])
     key = f"{'owner' if owner else 'tree'}:{base}"
     hit = _CACHE.get(key)
@@ -426,9 +463,16 @@ def resolve(base: Path | None = None) -> tuple[dict, str]:
         return hit[1], hit[2]
     try:
         vocab = _shipped()
+        pack = _recorded_pack(base)
+        if pack and pack != "general":
+            pack_file = PACKS_DIR / pack / FILE_NAME
+            if pack_file.is_file():
+                vocab.update(_layer(pack_file, vocab))
         if _read_install(own, owner) is not None:
             vocab.update(_layer(own, vocab, owner))
             src = "install"
+        elif pack:
+            src = "default" if pack == "general" else f"pack:{pack}"
         elif academic_signal(base):
             earlier = not owner or _earlier_install(base)
             for layer in ((ACADEMIC_FILE, EARLIER_FILE) if earlier else (ACADEMIC_FILE,)):
@@ -475,9 +519,9 @@ def adoption_doc(earlier: bool = True) -> dict | None:
     if not isinstance(doc, dict):
         return None
     out = {"_doc": ("Written once by role_vocabulary.py adopt from "
-                    "config/examples/academic/: this install's profile shows an academic "
+                    "packs/academic/: this install's profile shows an academic "
                     "address. Edit it freely; nothing rewrites it. A key you remove comes "
-                    "from config/defaults/role-vocabulary.json.")}
+                    "from packs/general/role-vocabulary.json.")}
     out.update({k: v for k, v in doc.items() if not k.startswith("_")})
     if earlier:
         extra = _read_json(EARLIER_FILE)
@@ -502,7 +546,7 @@ def _default_writer(path: Path, text: str) -> bool:
 def adopt(base: Path | None = None, *, earlier: bool | None = None, writer=None) -> dict:
     """Write the academic example as the install's own role-vocabulary.json
     (the owner's file in an owner process, else the EA tree's) when the
-    install has none and its profile is academic. `earlier` adds the
+    install has none, its profile is academic and it chose no other pack. `earlier` adds the
     house-style lines older installs had; None: when the EA tree holds no
     copy yet. Never replaces an entry at that name, a link or an empty
     file included. Returns {"written": bool, "why": str, "path": str}."""
@@ -522,6 +566,9 @@ def adopt(base: Path | None = None, *, earlier: bool | None = None, writer=None)
             return {**res, "why": "no config directory"}
         if not academic_signal(base):
             return {**res, "why": "the profile shows no academic address"}
+        pack = _recorded_pack(base)
+        if pack and pack != "academic":
+            return {**res, "why": f"the install chose the {pack} pack"}
         doc = adoption_doc(earlier)
         if doc is None:
             return {**res, "why": f"{ACADEMIC_FILE} cannot be read"}

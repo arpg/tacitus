@@ -154,6 +154,41 @@ def _preprocessor_on_path() -> None:
         sys.path.append(path)  # appended: never shadows a module the caller has
 
 
+def work_kind_choices() -> list[list[str]]:
+    """The packs the repository ships (preprocessor/packs.py) as the
+    choices of `work-kind`: [id, "id: what it is for", n, aliases...],
+    general last, so the academic pack is 1 as it was the only kind
+    before."""
+    _preprocessor_on_path()
+    try:
+        import packs
+        names = sorted(packs.names(), key=lambda n: n == packs.DEFAULT)
+        rows = []
+        for i, n in enumerate(names, 1):
+            meta = packs._pack(n)["meta"]
+            rows.append([n, f"{n}: {meta['for']}", str(i), *meta.get("aliases", [])])
+        if rows:
+            return rows
+    except Exception:  # noqa: BLE001 - the question still offers the two shipped packs
+        pass
+    return [["academic", "academic: teaching or research", "1"],
+            ["general", "general: any other work", "2"]]
+
+
+def pack_of_address(addr) -> str | None:
+    """The pack an address suggests: academic for a university address
+    (role_vocabulary.academic_signal's test), else general; None for no
+    address."""
+    if not isinstance(addr, str) or "@" not in addr:
+        return None
+    _preprocessor_on_path()
+    try:
+        import role_vocabulary
+        return "academic" if role_vocabulary._academic_domain(addr) else "general"
+    except Exception:  # noqa: BLE001
+        return "general"
+
+
 def published_graph_client_id() -> str:
     """The project's published Graph client id (preprocessor/published_apps.py,
     docs/published-oauth-apps.md), "" until the maintainer registers it."""
@@ -354,6 +389,10 @@ PHASES: list[dict] = [
             _q("full-name", "Full name", required=True, default=[_ex(PROFILE_FILE, "name")]),
             _q("work-email", "Primary work email", required=True, check="email",
                default=[_ex(PROFILE_FILE, "email")]),
+            _q("work-kind", "What kind of work do you do", "choice",
+               web_label="What kind of work you do",
+               choices=work_kind_choices(),
+               default=[["ctx", "recorded_pack"], ["pack_of", "work-email"], _lit("general")]),
             _q("role-description", "Role description (title, focus area)",
                default=[_ex(PROFILE_FILE, "role_description")]),
             _q("department", "Department", default=[_ex(PROFILE_FILE, "department")]),
@@ -732,6 +771,8 @@ WHY = {
                  "by it.",
     "work-email": "{assistant} finds your sent mail and your own replies by this address. Its domain "
                   "is the default for your internal mail.",
+    "work-kind": "This picks the words {assistant} uses for your work and the guides it loads. "
+                 "You can change it later with one command.",
     "role-description": "Your role tells {assistant} which mail matters to you and how formal a reply "
                         "must be.",
     "department": "{assistant} uses your department to tell internal mail from outside mail and to "
@@ -1131,6 +1172,8 @@ def _source(src: list, values: dict, ctx: dict):
     if kind == "first_of":
         items = values.get(src[1]) or []
         return items[0] if isinstance(items, list) and items else None
+    if kind == "pack_of":
+        return pack_of_address(values.get(src[1]))
     if kind == "ctx":
         got = ctx.get(src[1])
         return got() if callable(got) else got

@@ -111,7 +111,7 @@ def test_the_committed_corpus_holds_only_example_addresses():
     stray = sorted(d for d in doms if not bcc._domain_of(d, bcc.EXAMPLE_DOMAINS))
     # Only the confirmation systems signal 4 matches by address: the
     # built-in ones and the academic install's, whose mail the corpus is.
-    academic = json.loads((REPO / "config" / "examples" / "academic" / "role-vocabulary.json").read_text())
+    academic = json.loads((REPO / "packs" / "academic" / "role-vocabulary.json").read_text())
     vendors = {s.rpartition("@")[2] for s in
                [*cs.CONFIRMATION_SENDER_SUBSTRINGS, *academic["confirmation_senders"]]}
     assert stray and set(stray) <= vendors, stray

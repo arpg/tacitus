@@ -513,11 +513,12 @@ def test_preprocess_sweeps_before_every_triage_mode():
 def test_run_agent_wires_the_weekly_digest():
     src = (REPO / "run-agent.sh").read_text()
     assert 'PREPROCESS_MODE="admissions-digest"' in src
-    assert 'SKILL_FILE="$SKILL_DIR/admissions-digest.md"' in src
+    # the skill is the academic pack's: run-agent.sh asks packs.py for its file
+    assert 'packs.py" \\\n            skill-path admissions-digest' in src
     assert 'admissions-digest) OUTPUT_FILE="$STATE_DIR/admissions-digest-latest.json"' in src
     assert 'log "Done (no admissions inquiries this week)."' in src
     assert "morning-briefing|afternoon-catchup|list-digest|admissions-digest)" in src
-    skill = (REPO / "skills" / "admissions-digest.md").read_text()
+    skill = (REPO / "packs" / "academic" / "skills" / "admissions-digest.md").read_text()
     assert "<!-- scopes: admissions -->" in skill and "—" not in skill.split("```")[0]
     import preferences
     assert "admissions" in preferences.SCOPES

@@ -1,0 +1,32 @@
+{
+  "_doc": "The general pack's prompt fragments (preprocessor/packs.py FRAGMENTS): the role sentence each lane's prompt opens with, and the clauses that name the work. It defines every fragment; another pack's prompts.json sets the ones it words its own way.",
+  "fragments": {
+    "briefing.morning": "You plan the user's morning briefing for their assistant.",
+    "briefing.afternoon": "You write the user's short afternoon update for their assistant.",
+    "briefing.backlog": "You clear the user's reply backlog for their assistant.",
+    "briefing.audit": "You check the briefing the user's assistant wrote.",
+    "rail.senior": "a senior leader, a funder or a regulator",
+    "review.role": "You check the user's {what} before it goes out. Their assistant's local model wrote it from the assistant's records.",
+    "review.others": "a collaborator, a client, a contractor, an office",
+    "audit.role": "You write the weekly audit of the user's open work for the assistant.",
+    "audit.waiting": "a client or a funder waiting",
+    "audit.handoff": "a reply to a client or a funder",
+    "reconcile.role": "You reconcile the user's obligation ledger with their mail for their assistant.",
+    "reconcile.user": "\"the user\" is the person the assistant works for.",
+    "record.role": "You read one email for the user's assistant and fill a JSON record.",
+    "record.sensitive": "a personnel or hiring matter about a named person, health or family-medical information, a reference letter or what it says, a confidential review of a proposal or a contract, a legal or money matter about a person, or a client's private records",
+    "record.people": "colleague, staff, manager, client, external, family",
+    "record.letter_for": "an employee, a colleague, a tenant or a client",
+    "record.counterpart": "an office, a client, an agency",
+    "record.item": "a proposal, contract or form number",
+    "digest.list": "You triage one mailing-list email for the user's assistant: you pick out what the user would want to see.",
+    "digest.eligibility": "career stage, years of experience, citizenship, field, organization limits",
+    "profile.none": "{who} handles their own mail, meetings and paperwork.",
+    "profile.bio": "Work",
+    "ask.role": "You answer one question about the email below for the user's assistant.",
+    "commute.reader": "a busy professional",
+    "deadline.institution": "work",
+    "admissions.who": "The user",
+    "admissions.program": "the user's own program"
+  }
+}

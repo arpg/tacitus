@@ -1412,11 +1412,12 @@ owner's processes read it only from `~/.ea-private/role-vocabulary.json`;
 the bot keeps a copy in `~/.ea/config/role-vocabulary.json` for the
 assistant's own lanes, and an edit to the copy is overwritten. To change
 the words, edit the private file and restart the bot.
-Every key you leave out comes from the shipped default,
-`config/defaults/role-vocabulary.json`: a person with mail, meetings and
+Every key you leave out comes from your pack's file when you chose a
+pack ([Packs](#packs)), then from the shipped default,
+`packs/general/role-vocabulary.json`: a person with mail, meetings and
 paperwork, with no academic words, no institution and no funder. Setup
-never copies that file; it is read in place, so a later release can
-improve it.
+never copies those files; they are read in place, so a later release can
+improve them.
 
 | Key | What it sets |
 |---|---|
@@ -1429,8 +1430,8 @@ improve it.
 | `automated_sender_domains`, `automated_subjects` | Publisher domains and subject phrases of automated mail, beside the built-in ones |
 | `style_rules` | Your own house-style lines, added to the product's drafting rules |
 
-`config/examples/academic/role-vocabulary.json` is the academic set.
-`config/examples/academic/earlier-installs.json` holds the house-style
+`packs/academic/role-vocabulary.json` is the academic set.
+`packs/academic/earlier-installs.json` holds the house-style
 lines every install had before this file existed. An install set up
 before then, whose profile names an academic address (`.edu`, `.edu.<cc>`
 or `.ac.<cc>`; example domains do not count), keeps both with no step:
@@ -1448,6 +1449,57 @@ prints the words in use and their source; `role_vocabulary.py check
 rewrites the copy from your file; `tests/validate_config.py` checks the
 copy. The modules read the file once when they start: restart
 the bot after an edit.
+
+### Packs
+
+A pack is the kind of work an install does, as data
+(`preprocessor/packs.py`). Setup asks one question, "What kind of work
+do you do?", and records the answer. Two packs ship:
+
+- `general`, the default: an independent professional or an office
+  worker. It defines every prompt fragment and word list.
+- `academic`: a professor, a lecturer or a researcher. It is everything
+  the engine carried for a professor before packs existed: the funder
+  and agency keywords, the review and funder systems whose mail confirms
+  a submission, the publishers whose mail is automated, the roles that
+  make a reply a decision (a dean, a program officer), the first-week
+  questions about funding, reviewing and applicant mail, the Overleaf
+  and admissions guides and the admissions digest.
+
+A pack is a directory `packs/<id>/`:
+
+| File | What it holds |
+|---|---|
+| `pack.json` | `id`, `title`, `for`, `description`, `aliases`, `mode`, `vocabulary`, `examples`, `first_questions`, `guides`, `skills`, `add_ons` |
+| `role-vocabulary.json` | The [role vocabulary](#role-vocabulary) an install of this kind starts from |
+| `prompts.json` | The prompt fragments: the role sentence each lane's prompt opens with ("You plan the user's morning briefing for their assistant.") and the clauses that name the work (`packs.FRAGMENTS` lists them) |
+| `lists.json` | Word lists code matches against: the roles that make a reply a decision, the kinds of confidential mail |
+| `questions.json` | The first-week questions only this kind of work needs, and its own wording of shared ones |
+| `prompts/`, `guides/`, `skills/` | A whole prompt, a topic guide or a skill only this pack carries |
+
+A pack other than `general` sets only what it words its own way; the rest
+comes from `general`. `guides` names the optional topic guides the
+assistant loads (letters, reviews, reports, overleaf,
+admissions-inquiries); every other guide always loads. `mode`,
+`vocabulary` and `examples` are what the product front shows and
+suggests; the engine does not act on them. The keys `pack.json` shares
+with the front's starting packs mean the same there, and a front pack
+names an engine pack by an alias: `professor` is `academic`,
+`independent` and `office` are `general`.
+
+The choice decides prompts, the senders whose mail closes items and the
+words that make a reply a decision, so the owner's processes read it
+only from `~/.ea-private/pack-choice.json`; the bot keeps a copy in
+`~/.ea/config/pack-choice.json` for the assistant's own lanes, and an
+edit to the copy is overwritten. An install with no choice recorded runs
+`academic` when its profile names an academic address (as for the role
+vocabulary) and `general` otherwise.
+
+To change the pack, run `python3 preprocessor/packs.py choose general`
+(or `academic`) as the owner, from the checkout, then restart the bot.
+
+`packs.py show` prints the pack in use and why; `packs.py list` lists
+the packs; `packs.py check` checks each pack directory.
 
 ### Secrets
 

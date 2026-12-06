@@ -1444,6 +1444,16 @@ rules, and where each is enforced:
   academic reads the academic set the repository ships, so the profile
   can only choose between two shipped sets (docs/SETUP.md, Role
   vocabulary).
+- **The pack is the owner's choice.** The pack picks prompt text, the
+  roles that make a reply a decision and, under the role vocabulary, the
+  senders whose mail closes rows, so owner processes read the choice only
+  from `~/.ea-private/pack-choice.json`, after the owner checks. The copy
+  in `~/.ea/config/pack-choice.json` is for the resident's lanes, written
+  by the bot with ea-bot's access; an owner process never opens it. A
+  choice names a pack the repository ships and nothing else: the pack's
+  files are code, so neither the choice nor the resident adds a word of
+  its own. With no choice, an academic profile picks the academic pack,
+  as for the role vocabulary (docs/SETUP.md, Packs).
 - **Where the bot posts is the owner's choice.** A staged file, a thread
   key and the room registry (`ea-channels.json`) are ea-bot space, so each
   only asks. The bot posts a staged action, or a background delivery, only

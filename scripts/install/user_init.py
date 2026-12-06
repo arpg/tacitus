@@ -489,7 +489,9 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     recorded_gmail_labels: the label answer the Gmail choice records (True,
            False, or None when none was asked);
     gmail_labels_ask: whether a Gmail install's first sign-in asks for
-           label changes (gmail_labels_asked)."""
+           label changes (gmail_labels_asked);
+    recorded_pack: the pack the install chose (preprocessor/packs.py), or
+           None."""
     cfg = load_existing("ea-config.json")
     files = {name: (load_existing(name) if load else {})
              for name in (Q.PROFILE_FILE, Q.SCHED_FILE, Q.AUTONOMY_FILE)}
@@ -527,7 +529,40 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
         else None,
         "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
+        "recorded_pack": recorded_pack(),
     }
+
+
+def _packs():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import packs
+    return packs
+
+
+def recorded_pack() -> str | None:
+    """The pack this install chose (packs.recorded), or None."""
+    try:
+        return _packs().recorded(EA_DIR)
+    except Exception:
+        return None
+
+
+def choose_pack(value) -> dict:
+    """Record the work-kind answer as the install's pack (packs.choose:
+    the owner-private file when setup runs as the owner, and the copy). A
+    failure is one line, never a stop."""
+    if not value:
+        return {"written": False}
+    try:
+        res = _packs().choose(str(value), EA_DIR)
+    except Exception as e:  # setup goes on without it
+        print(f"  pack: not recorded ({type(e).__name__})")
+        return {"written": False}
+    if res.get("written"):
+        print(f"  -> Saved {res['path']} (the {res['pack']} pack; packs.py choose changes it)")
+    else:
+        print(f"  pack: not recorded ({res.get('why')})")
+    return res
 
 
 def gmail_token_file(account: str) -> Path:
@@ -719,6 +754,7 @@ def write_identity(values: dict, ctx: dict) -> dict:
     merged = dict(kept)
     merged.update(profile)
     save_config(Q.PROFILE_FILE, merged)
+    choose_pack(values.get("work-kind"))
     adopt_role_vocabulary(earlier=_is_address(kept.get("email")))
     return merged
 

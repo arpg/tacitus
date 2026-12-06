@@ -1,0 +1,22 @@
+{
+  "_doc": "The general pack and the engine's default (preprocessor/packs.py, docs/SETUP.md 'Packs'): it defines every prompt fragment and word list, and another pack takes from it what it does not word its own way.",
+  "id": "general",
+  "title": "General",
+  "for": "An independent professional or an office worker: a consultant, a coach, someone who keeps a team's calendar",
+  "description": "Mail from clients, colleagues and offices. Meetings to place, forms and reports owed by a date, references someone asked you to write, invoices and receipts.",
+  "aliases": ["independent", "office", "other", "business"],
+  "mode": "assistant",
+  "vocabulary": {"people": "colleagues and clients", "work": "requests"},
+  "examples": [
+    "Reply to Sam and say Tuesday works.",
+    "Find an hour with Dana next week.",
+    "What is still waiting on me?"
+  ],
+  "first_questions": [
+    "vip-senders", "skip-lists", "urgent-means", "never-alone", "protected-days",
+    "quiet-times", "sign-off", "never-draft-to", "standing-facts", "briefing-length"
+  ],
+  "guides": ["letters", "reviews", "reports"],
+  "skills": [],
+  "add_ons": []
+}
