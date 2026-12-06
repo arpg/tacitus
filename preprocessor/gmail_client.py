@@ -109,11 +109,25 @@ SCOPES = [
 ]
 # modify: change a message's labels (the mail tagger's labels, the
 # admissions label, an archive, the read flag) and make labels. Asked only
-# by a sign-in with --labels (setup --email <a> --labels), on an install
-# whose mail is Gmail and that turns on a reader that writes labels; a
-# token that holds it keeps it on every refresh (_token_scopes).
+# by a sign-in with --labels (setup --email <a> --labels): a new Gmail
+# install's setup puts --labels on its first sign-in when the person says
+# yes (published_apps.gmail_labels_offered decides whether setup asks),
+# and anyone can add it later. A token that holds it keeps it on every
+# refresh and every sign-in again (_token_scopes, authenticate_account);
+# one that does not is never widened without --labels.
 LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 LABEL_SCOPES = SCOPES + [LABEL_SCOPE]
+
+
+def labels_why() -> str:
+    """The one sentence a sign-in that asks for label changes prints."""
+    try:
+        import brand
+        name = brand.assistant()
+    except Exception:  # noqa: BLE001 - the sentence reads without the name
+        name = "the assistant"
+    return (f"Google also asks to let {name} change your Gmail labels, so it can sort your "
+            f"mail into labels and take a posted list digest out of your inbox.")
 
 
 def _token_path(email: str) -> Path:
@@ -213,13 +227,43 @@ def _client_flow(scopes: list | None = None) -> InstalledAppFlow:
 # -------------------------------------------------------------------
 # Authentication (mirrors google_calendar_client.py pattern)
 # -------------------------------------------------------------------
+def _as_granted(creds: Credentials, token: dict, email: str) -> Optional[Credentials]:
+    """A label sign-in's credentials with the scopes Google granted.
+    Google's screen lets a person untick one permission: without label
+    changes the token keeps SCOPES and the sign-in says how to allow them
+    later; without a scope of SCOPES nothing is saved."""
+    scope = (token or {}).get("scope")
+    if scope is None:
+        return creds
+    granted = set(scope.split() if isinstance(scope, str) else scope)
+    if not set(SCOPES) <= granted:
+        print(f"The sign-in for {email} did not allow reading and drafting your Gmail, so "
+              f"nothing was saved. Sign in again and leave each box ticked.", file=sys.stderr)
+        return None
+    if LABEL_SCOPE in granted:
+        return creds
+    print(f"Label changes were not allowed. The mail tagger, the admissions filter and the "
+          f"list digests then read your mail and change nothing. To allow them later: "
+          f"python3 preprocessor/gmail_client.py setup --email {email} --labels",
+          file=sys.stderr)
+    kept = Credentials(creds.token, refresh_token=creds.refresh_token, id_token=creds.id_token,
+                       token_uri=creds.token_uri, client_id=creds.client_id,
+                       client_secret=creds.client_secret, scopes=list(SCOPES),
+                       granted_scopes=sorted(granted))
+    kept.expiry = creds.expiry
+    return kept
+
+
 def authenticate_account(email: str, interactive: bool = True,
                          labels: bool = False) -> Optional[Credentials]:
     """Get valid Gmail credentials. Opens browser on first run. `labels`
     asks for the label scope too (setup --labels): a token without it then
-    signs in again."""
+    signs in again. A sign-in again for a token that holds the label scope
+    asks for it again; a token without it is never widened unless `labels`
+    asks."""
     token_file = _token_path(email)
     creds = None
+    keep_labels = False
 
     if token_file.exists():
         try:
@@ -227,7 +271,8 @@ def authenticate_account(email: str, interactive: bool = True,
         except _owner_trust.OwnerTrustError as e:
             print(f"Gmail token refused for {email}: {e}", file=sys.stderr)
             return None
-        if labels and LABEL_SCOPE not in (creds.scopes or []):
+        keep_labels = LABEL_SCOPE in (creds.scopes or [])
+        if labels and not keep_labels:
             if not interactive:
                 print(f"The Gmail sign-in for {email} does not allow label changes.",
                       file=sys.stderr)
@@ -266,9 +311,12 @@ def authenticate_account(email: str, interactive: bool = True,
         print("Make sure the Gmail API is enabled in your Google Cloud project:", file=sys.stderr)
         print("  APIs & Services > Library > search 'Gmail API' > Enable\n", file=sys.stderr)
 
+    labels = labels or keep_labels
     if labels:
-        print("This sign-in also allows label changes (gmail.modify): the mail tagger's "
-              "labels, the admissions label and archiving list digests.", file=sys.stderr)
+        print(labels_why(), file=sys.stderr)
+        # Google returns only the scopes the person left ticked; _as_granted
+        # reads them instead of oauthlib's scope-change exception.
+        os.environ["OAUTHLIB_RELAX_TOKEN_SCOPE"] = "1"
     os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
     flow = _client_flow(LABEL_SCOPES if labels else SCOPES)
     flow.redirect_uri = "http://localhost:8400"
@@ -278,8 +326,12 @@ def authenticate_account(email: str, interactive: bool = True,
     print("After signing in, paste the full redirect URL here:", file=sys.stderr)
 
     redirect_response = input("Paste URL: ").strip()
-    flow.fetch_token(authorization_response=redirect_response)
+    token = flow.fetch_token(authorization_response=redirect_response)
     creds = flow.credentials
+    if labels:
+        creds = _as_granted(creds, token, email)
+        if creds is None:
+            return None
 
     _save_token(token_file, creds)
     print(f"Gmail token saved for {email}", file=sys.stderr)
