@@ -1614,7 +1614,7 @@ Draft, Draft with my words, an answer and Ask: The item unfolded, below):
 | question (no reply) | Answer, Later, Ask | a new conversation with the owner's answer, sent; Ask as on an item |
 | conversation (one list) | Ask, Done | Ask opens the conversation; Done is the thread header's Done, after the Undo window |
 | item | Ask, Done, Later: waiting on them, Later | Ask: a new conversation in Ask Tacitus (the row's project room when it has one) that opens with Tacitus's message about the item (the deeper briefing when it is ready, else the quick briefing) and waits for the owner's words; nothing runs until he writes |
-| request | Open it in Action requests | nothing: Send and Create stay there |
+| request | Open it in Action requests (a card that lives in its conversation: Open it in its conversation) | nothing: Send and Create stay on the card |
 | proposal (one list) | Done, Not done, Ask | the close card's Done (after the Undo window) and Not done |
 | which (one list) | its answers | the "Which one was it?" card's pick |
 | room | Open a room, Not now | Open a room: the room `open a channel for <project>` opens (`Hooks.room`); Not now: after the Undo window, kept in Home's store for good (A room for a new project, below) |

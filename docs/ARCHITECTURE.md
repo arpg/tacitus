@@ -242,7 +242,11 @@ model never to say it, and the bot takes such a clause out of a turn's
 reply before posting it (`style_guard.strip_card_pointers`). The result
 of a press shows on the block itself; the conversation that asked for it
 gets the line once more, with no web push (`_post_result`), and a request
-made in the DM gets none there.
+made in the DM gets none there. On the web chat with Where you answer set
+to in the conversation, a card a conversation asked for is posted in that
+conversation under the reply (`_card_home`): no pointer, no second line,
+and every later state on the same message; Action requests and Home list
+it as a link (docs/webchat.md, Home, One list).
 
 A click reaches the bot as an interaction payload on its own Socket
 Mode websocket, opened with the app-level token; the bot verifies no
