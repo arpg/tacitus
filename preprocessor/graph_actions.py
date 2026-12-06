@@ -59,6 +59,10 @@ if __name__ == "__main__":
     # verb (plugin_verbs.py); a core verb always wins.
     import plugin_verbs as _plugin_verbs
     _plugin_verbs.forward_alias("graph_actions", sys.argv[1:])
+    # On a Gmail install a mail verb answers with its Gmail twin, or why it
+    # has none, before the call leaves (mail_routes.py).
+    import mail_routes as _mail_routes
+    _mail_routes.refuse_on_gmail(sys.argv[1:])
     from mail_mediation import forward_or_none
     forward_or_none("graph_actions", sys.argv[1:], transform=_id_handles.annotate_output)
     # The verb runs in this process: the owner's own action unless the
@@ -1842,11 +1846,35 @@ def cmd_mark_unread(args):
     print(json.dumps(graph.mark_message_unread(args.message_id)))
 
 
+def _mail_routes_mod():
+    try:
+        import mail_routes
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import mail_routes
+    return mail_routes
+
+
 def cmd_archive_message(args):
     """Move a message to the Archive folder. A message id is stale once the
     message has moved (Graph gives a message a new id per folder), so a 404
     is answered as {"archived": false, "gone": true}: the message is not in
-    the inbox under that id, and the caller archives by conversation."""
+    the inbox under that id, and the caller archives by conversation. On a
+    Gmail install the INBOX label comes off instead (mail_routes.ON_GMAIL)."""
+    gmail = _mail_routes_mod().gmail_client_or_none()
+    if gmail is not None:
+        try:
+            result = gmail.move_message(args.message_id, "archive")
+        except PermissionError as e:
+            print(json.dumps({"status": "error", "message": str(e)}))
+            return
+        except Exception as e:
+            if "404" in str(e):
+                print(json.dumps({"archived": False, "gone": True,
+                                  "message": "no message with this id: it was deleted"}))
+                return
+            raise
+        print(json.dumps({"archived": True, "id": result.get("id", args.message_id)}))
+        return
     try:
         result = graph.graph_post(
             f"/me/messages/{args.message_id}/move",
@@ -1895,11 +1923,22 @@ def cmd_archive_conversation(args):
     conversation to Archive.
     """
     cid = args.conversation_id
-    # $filter on conversationId to find inbox messages in this thread
-    resp = graph.graph_get("/me/mailFolders/inbox/messages", {
-        "$filter": f"conversationId eq '{str(cid).replace(chr(39), chr(39) * 2)}'",
-        "$select": "id,subject", "$top": 50})
-    items = resp.get("value", [])
+    gmail = _mail_routes_mod().gmail_client_or_none()
+    if gmail is not None:
+        # Gmail: the thread's inbox messages lose the INBOX label.
+        items = gmail.get_folder_conversation("inbox", str(cid), ("id", "subject"), top=50)
+
+        def move(mid):
+            gmail.move_message(mid, "archive")
+    else:
+        # $filter on conversationId to find inbox messages in this thread
+        resp = graph.graph_get("/me/mailFolders/inbox/messages", {
+            "$filter": f"conversationId eq '{str(cid).replace(chr(39), chr(39) * 2)}'",
+            "$select": "id,subject", "$top": 50})
+        items = resp.get("value", [])
+
+        def move(mid):
+            graph.graph_post(f"/me/messages/{mid}/move", {"destinationId": "archive"})
 
     archived_ids = []
     errors = []
@@ -1908,8 +1947,7 @@ def cmd_archive_conversation(args):
         if not mid:
             continue
         try:
-            graph.graph_post(f"/me/messages/{mid}/move",
-                             {"destinationId": "archive"})
+            move(mid)
             archived_ids.append(mid)
         except Exception as e:
             errors.append({"id": mid, "error": str(e)})

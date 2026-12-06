@@ -207,13 +207,29 @@ def _web_prompt_strings() -> dict:
         return dict(_WEB_WORDING)
 
 
-def _accounts_section(profile: dict) -> list[str]:
+def _mail_backend_line(cfg: dict) -> str:
+    """On an install whose mail is Gmail (mail.backend "gmail"), where the
+    assistant's mail tools are; "" on an Outlook install."""
+    mail = cfg.get("mail") if isinstance(cfg.get("mail"), dict) else {}
+    if mail.get("backend") != "gmail":
+        return ""
+    acct = str(mail.get("account") or "").strip().lower()
+    return (f"- Mail comes from Gmail{f' ({acct})' if acct else ''}, not Outlook: every mail "
+            f"verb is `mail_actions.py <verb> --provider gmail`, and `--account` defaults to "
+            f"this address. A `graph_actions.py` mail verb answers with its Gmail command or "
+            f"says it is Outlook only (docs/ea/gmail.md, \"A Gmail install\").")
+
+
+def _accounts_section(profile: dict, cfg: dict | None = None) -> list[str]:
     gmail = [a for a in profile.get("gmail_accounts") or [] if isinstance(a, str)]
     cals = [a for a in profile.get("calendar_accounts") or [] if isinstance(a, str)]
     drive = [a for a in profile.get("drive_accounts") or [] if isinstance(a, str)]
-    if not (gmail or cals or drive):
+    backend = _mail_backend_line(cfg or {})
+    if not (gmail or cals or drive or backend):
         return []
     lines = ["## Accounts", ""]
+    if backend:
+        lines.append(backend)
     if gmail:
         lines.append(f"- Gmail accounts the EA may draft from: {_join(gmail)}")
     if cals:
@@ -267,7 +283,7 @@ def render_text() -> str:
         _user_section(profile),
         _institution_section(),
         _chat_section(cfg, profile),
-        _accounts_section(profile),
+        _accounts_section(profile, cfg),
         _github_section(_json("github.json")),
         _lists_section(_json("list-digests.json")),
     ]

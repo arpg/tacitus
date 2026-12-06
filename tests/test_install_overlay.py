@@ -246,3 +246,16 @@ def test_install_reads_its_source_without_following_a_link(ea, tmp_path):
     with pytest.raises(SystemExit, match="cannot read"):
         io_.install([str(tree)])
     assert not (tree / "CLAUDE.local.md").exists()
+
+
+def test_a_gmail_install_is_told_where_its_mail_tools_are(ea):
+    (ea / "config" / "ea-config.json").write_text(json.dumps({
+        "profile": "assistant", "chat": {"frontend": "web"},
+        "mail": {"backend": "gmail", "account": "ana.lopez@example.com"}}))
+    text = io_.render_text()
+    assert "Mail comes from Gmail (ana.lopez@example.com), not Outlook" in text
+    assert "--provider gmail" in text and "A Gmail install" in text
+
+
+def test_an_outlook_install_gets_no_gmail_line(ea):
+    assert "Mail comes from Gmail" not in io_.render_text()
