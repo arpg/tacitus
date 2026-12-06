@@ -27,7 +27,11 @@ from pathlib import Path
 
 # Ensure the preprocessor package is importable
 sys.path.insert(0, str(Path(__file__).parent))
-import graph_client as graph
+# The mail and calendar clients of the configured backend (accounts.py):
+# graph_client itself for the graph backend, imported here as before.
+import accounts
+graph = accounts.mail()
+calendar_client = accounts.calendar()
 import institution as _institution
 import role_vocabulary as _vocab
 import google_calendar_client as gcal
@@ -2661,8 +2665,8 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Archive: unavailable ({e})", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = graph.get_calendar_view(days_ahead=14)
-    working_hours = graph.get_working_hours()
+    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    working_hours = calendar_client.get_working_hours()
 
     # Pre-briefing closure scrubber: walks open ledger items and closes
     # any where the user has already replied (Outlook or Gmail) or the
@@ -3168,8 +3172,8 @@ def run_scheduling_check() -> dict:
 
     inbox = graph.get_messages("inbox", days_back=2)
     sent = graph.get_sent(days_back=7)
-    calendar = graph.get_calendar_view(days_ahead=14)
-    working_hours = graph.get_working_hours()
+    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    working_hours = calendar_client.get_working_hours()
 
     gate = _mail_gate(inbox, "scheduling-check")
     new_scheduling, _queued = queue_scheduling(detect_scheduling_requests(inbox, sent, gate=gate), gate)
@@ -3357,12 +3361,12 @@ def run_full_weekly() -> dict:
     print(f"  Sent: {len(sent)} messages ({sent_days_back}d window)", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = graph.get_calendar_view(days_ahead=21)
-    past_calendar = graph.get_calendar_view(
+    calendar = calendar_client.get_calendar_view(days_ahead=21)
+    past_calendar = calendar_client.get_calendar_view(
         start=datetime.now(timezone.utc) - timedelta(days=60),
         end=datetime.now(timezone.utc),
     )
-    working_hours = graph.get_working_hours()
+    working_hours = calendar_client.get_working_hours()
     todo_lists = graph.get_todo_lists()
 
     gate = _mail_gate(inbox, "full-weekly", budget_s=120.0)

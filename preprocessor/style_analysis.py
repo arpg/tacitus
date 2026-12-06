@@ -125,7 +125,8 @@ def fetch(days: int = DEFAULT_DAYS) -> list:
     caps every message at 255 characters: the endings would all be
     missing, and endings are half of what this measures.
     """
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     cutoff = (datetime.now(timezone.utc)
               - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return graph.graph_get_all("/me/mailfolders/sentitems/messages", {

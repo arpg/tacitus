@@ -2821,7 +2821,8 @@ def cmd_new_ask_reply(args) -> int:
     conv = (entry.get("conversation_id") or "").strip()
     if conv and closure.renewed_at(entry):
         try:
-            import graph_client as graph
+            import accounts
+            graph = accounts.mail()
         except Exception:
             graph = None
         fetch = thread_reader(graph)
@@ -2839,7 +2840,8 @@ def cmd_check(args) -> int:
     """
     # Lazy import: graph_client requires MSAL tokens to be present.
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     except ImportError:
         graph = None  # type: ignore
 

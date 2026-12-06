@@ -287,8 +287,11 @@ the agent, so it reports the agent's grants, not the shell's:
 | `native accounts: Mail account <name>` | its role mailboxes exist | | not in Mail, or a mailbox is missing |
 | `native accounts: calendars` | every scope calendar exists | | one is gone |
 
-With mail and calendar on `macos` and availability `owa` or `none`,
-`auth: graph and google tokens` reads "not needed".
+Until the readers take the native clients (Rollout, step 4), intake reads
+Outlook whatever `mail.backend` says. So the doctor fails `mail backend`
+and `calendar backend` for `macos` (`check_backends`, `accounts.doctor_rows`)
+with a sentence that says only `graph` is read today, and it checks the
+Microsoft sign-in on every install.
 
 The binary is signed ad hoc. A grant is tied to the code signature, so a
 rebuild with changed code is expected to ask again (to verify); build once
@@ -460,7 +463,12 @@ Cloud project with its consent screen and test users per Google account.
 4. **The readers:** `preprocess.py`, `closure_scrubber.cmd_check`,
    `ledger_sync` and `scheduling_engine._fetch_all_events` take their
    lists from the native clients; the solver skips events with
-   `blocks_availability` false.
+   `blocks_availability` false. The readers already take their client
+   from `accounts.mail()` and `accounts.calendar()`
+   (`preprocessor/accounts.py`, whose docstring holds the contract a
+   backend meets); this step wires `macos` there, behind the owner-private
+   choice. `tests/test_accounts.py` prints what the native clients still
+   lack.
 5. **Setup:** a `/setup` screen for the Mac path and the scope file.
 
 ## First tests on a Mac
@@ -515,7 +523,8 @@ In order; each later step assumes the earlier ones.
 | `preprocessor/native_accounts.py` | the protocol, the transports, `NativeHelper` and its gated-verb rule, the handles, `NativeScope` and `backends()`, `NativeMailClient`, `NativeCalendarClient`, `DraftRegistry`, `FakeNativeHelper`, the doctor rows, the owner CLI |
 | `preprocessor/availability.py` | the providers `graph`, `owa`, `none`, `LocalFirst`, the seam `scheduling_engine._schedule_detail` calls |
 | `preprocessor/ea_config.py` | `mail.backend`, `calendar.backend`, `availability.provider` and `get_backends()` |
-| `scripts/ea-doctor.py` | `check_native_accounts`; `check_auth` needs no Graph token on a fully native install |
+| `preprocessor/accounts.py` | the seam the readers take their mail and calendar client from, the contract a backend meets, the doctor's backend rows |
+| `scripts/ea-doctor.py` | `check_native_accounts`; `check_backends` fails a backend the seam has not wired |
 | `deploy/macos/tacitus-native/main.swift` | the helper: EventKit, Contacts, the permission checks, `call` and `serve` |
 | `deploy/macos/tacitus-native/mail.js` | the Mail verbs, JXA |
 | `deploy/macos/tacitus-native/Info.plist` | the usage descriptions linked into the binary |

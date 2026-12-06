@@ -923,7 +923,8 @@ def collect(cfg: dict | None = None, inbox: list | None = None,
         return out
 
     if inbox is None or fetch_full is None:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
         if inbox is None:
             inbox = graph.get_messages("inbox", days_back=cfg["lookback_days"])
         if fetch_full is None:
@@ -958,7 +959,8 @@ def archive(data: dict, disposition: str, mover=None) -> dict:
     """Move every digest in `data` to Archive and log one history line per
     digest. Returns a summary; `failed` > 0 means at least one stayed."""
     if mover is None:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
 
         def mover(mid: str) -> dict:
             return graph.graph_post(f"/me/messages/{mid}/move",

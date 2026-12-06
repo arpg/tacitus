@@ -267,7 +267,8 @@ def sent_offer(conversation_id: str, since: float, messages=None) -> dict:
         if not conversation_id:
             return {}
         try:
-            import graph_client
+            import accounts
+            graph_client = accounts.mail()
             messages, _trunc = graph_client.get_conversation_messages(conversation_id, top=20)
         except Exception:
             return {}

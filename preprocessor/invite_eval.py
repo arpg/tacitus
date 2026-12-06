@@ -226,7 +226,8 @@ def run(days: int, *, post: bool, json_path: str) -> dict:
         if chat_notify.diagnostic_muted(chat_notify.health_channel_key(), "the invite eval"):
             return {"skipped": "debug mode is off"}
     import remote_llm
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     import sched_thread_state as st
     from sched_agent import DEFAULT_TZ
     tz = ZoneInfo(DEFAULT_TZ)
