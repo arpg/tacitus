@@ -545,10 +545,13 @@ def preflight_check(email: str, draft_id: str) -> dict:
     to_list = _addresses(d.get("to", ""))
     is_reply = subject.lower().startswith(("re:", "fwd:", "fw:"))
     errors = []
-    if not new_text:
+    if not new_text and (is_reply or has_quoted):
         errors.append("Reply body is empty: only the quoted thread is present. "
                       "The actual reply text is missing." if is_reply and has_quoted
                       else "Email body is completely empty.")
+    elif not new_text and not d.get("attachments"):
+        # A new message with no text goes only with a file (create-draft --no-body).
+        errors.append("Email body is completely empty, and no file is attached.")
     if not to_list:
         errors.append("No recipients (To field is empty).")
     try:
@@ -1602,12 +1605,31 @@ def send_draft(email: str, draft_id: str, fingerprint: str = "") -> dict:
                           "try Send again in a minute.")}
 
 
+def _no_text_and_no_file(raw_b64url: str) -> bool:
+    """True when a message in base64url RFC 822 form has no visible text in
+    any text part and carries no file: a message that must never go out. A
+    message with no text and a file is the one create-draft --no-body makes."""
+    raw = base64.urlsafe_b64decode((raw_b64url or "").encode("ascii") + b"==")
+    parts = _dfp.gmail_parts(raw)
+    if parts["attachments"]:
+        return False
+    for ctype, content in parts["body"]:
+        if ctype == "text/html":
+            content = re.sub(r"<[^>]+>", " ", _drop_invisible(content))
+            content = re.sub(r"&nbsp;", " ", content)
+        if content.strip():
+            return False
+    return True
+
+
 def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
     """The content check and the send, run under the draft's lock
-    (send_draft)."""
+    (send_draft). A message with no text and no file is never sent."""
     try:
         d = service.users().drafts().get(userId="me", id=draft_id, format="raw").execute()
-        current = _dfp.gmail_fingerprint_raw((d.get("message") or {}).get("raw") or "")
+        raw_b64 = (d.get("message") or {}).get("raw") or ""
+        current = _dfp.gmail_fingerprint_raw(raw_b64)
+        empty = _no_text_and_no_file(raw_b64)
     except HttpError as e:
         return {"status": "error", "error": f"Gmail API error reading draft: {e}"}
     except Exception as e:
@@ -1617,6 +1639,10 @@ def _checked_send(service, draft_id: str, fingerprint: str) -> dict:
                 "error": ("The draft changed after it was approved. Nothing was sent; "
                           "the owner reviews the new content on a new card."),
                 "fingerprint": current}
+    if empty:
+        return {"status": "blocked",
+                "errors": ["Email body is completely empty, and no file is attached."],
+                "message": "Draft NOT sent. Fix the errors above, then retry."}
 
     try:
         result = service.users().drafts().send(
@@ -1690,8 +1716,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "defaults to the original sender)")
     cdraft.add_argument("--subject", default="",
                         help="Subject line (a reply defaults to Re: the original)")
-    cdraft.add_argument("--body-file", required=True,
-                        help="Path to a file whose contents become the plain-text body")
+    cdraft_text = cdraft.add_mutually_exclusive_group(required=True)
+    cdraft_text.add_argument("--body-file",
+                             help="Path to a file whose contents become the plain-text body")
+    cdraft_text.add_argument("--no-body", action="store_true",
+                             help="A new message with no text, sent with a file the owner "
+                                  "asked for (attach-file); the send refuses it while it "
+                                  "has no file. Never a reply")
     cdraft.add_argument("--cc", default="", help="Comma-separated Cc recipients")
     cdraft.add_argument("--bcc", default="", help="Comma-separated Bcc recipients")
     cdraft.add_argument("--reply-to-message-id", default="",
@@ -1930,8 +1961,13 @@ def main():
         print(json.dumps(results, indent=2))
 
     elif args.command == "create-draft":
-        with open(args.body_file, "r", encoding="utf-8") as f:
-            body = f.read()
+        if args.no_body and (args.reply_to_message_id or args.thread_id):
+            print(json.dumps({"error": "--no-body is for a new message: a reply carries text"}))
+            sys.exit(2)
+        body = ""
+        if not args.no_body:
+            with open(args.body_file, "r", encoding="utf-8") as f:
+                body = f.read()
         to = [a.strip() for a in args.to.split(",") if a.strip()]
         cc = [a.strip() for a in args.cc.split(",") if a.strip()] if args.cc else None
         bcc = [a.strip() for a in args.bcc.split(",") if a.strip()] if args.bcc else None

@@ -2715,10 +2715,13 @@ def preflight_check(message_id: str) -> dict:
     to_list = [r.get("emailAddress", {}).get("address", "")
                for r in draft.get("toRecipients", [])]
 
-    # Extract text from HTML for content checks
+    # Extract text from HTML for content checks: what a reader sees, so a
+    # body of only a head, a style sheet or spaces counts as empty.
     if body_type.lower() == "html":
-        text_body = re.sub(r"<[^>]+>", " ", body_content)
-        text_body = re.sub(r"\s+", " ", text_body).strip()
+        text_body = re.sub(r"<(style|script|head|title)\b[^>]*>.*?</\1\s*>|<!--.*?-->", " ",
+                           body_content, flags=re.IGNORECASE | re.DOTALL)
+        text_body = re.sub(r"<[^>]+>", " ", text_body)
+        text_body = re.sub(r"(?:&nbsp;|\s)+", " ", text_body).strip()
     else:
         text_body = body_content.strip()
 
@@ -2741,8 +2744,10 @@ def preflight_check(message_id: str) -> dict:
                 "Reply body is empty — only the quoted thread is present. "
                 "The actual reply text is missing."
             )
-    elif not text_body:
-        errors.append("Email body is completely empty.")
+    elif not text_body and not draft.get("hasAttachments"):
+        # A new message with no text goes only with a file (create-draft
+        # --no-body). Graph's hasAttachments leaves inline images out.
+        errors.append("Email body is completely empty, and no file is attached.")
 
     # No recipients
     if not to_list or all(not t for t in to_list):
@@ -2796,6 +2801,7 @@ def preflight_check(message_id: str) -> dict:
         "body_length": len(text_body),
         "is_reply": is_reply,
         "has_quoted_thread": has_quoted,
+        "has_attachments": bool(draft.get("hasAttachments")),
     }
 
     return {
