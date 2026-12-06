@@ -88,6 +88,13 @@ made: how many, and how many of them the owner dropped. It is the measure
 of draft_gate's rule 7, and Home's first visit of a week shows last week's
 under the closing line.
 
+And one counts the archive check's comparison (ledger_sync's record, its
+`reads` setting): on how many runs its lighter way, one listing of the
+inbox, was tried beside every row's own read, how many times the two
+disagreed, and the requests each way used. Home shows last week's under
+the drafts line while the check runs a comparing way (shadow, or the
+listing's daily full pass); with the per-row way there is no line.
+
 Usage:
     python3 preprocessor/closure_scorecard.py weeks [--weeks 6] [--json]
     python3 preprocessor/closure_scorecard.py line [--json]
@@ -432,11 +439,12 @@ def week_line(*, today: date | None = None, zone: ZoneInfo | None = None,
               conn: sqlite3.Connection | None = None,
               missed: list[tuple[str, str]] | None = None) -> dict:
     """The line for the ISO week before today's: {"week", "line",
-    "finished", "caught", "came_back", "drafts", "drafts_line"}, the line
-    "" when nothing finished. `drafts` and `drafts_line` are the drafts
-    nobody asked for that week (unasked_week): how many were made, sent
-    and dropped, and their own line ("" when none was made, or when they
-    cannot be read). Opens the ledger read-only and reads the log unless
+    "finished", "caught", "came_back", "drafts", "drafts_line", "sync"},
+    the line "" when nothing finished. `drafts` and `drafts_line` are the
+    drafts nobody asked for that week (unasked_week): how many were made,
+    sent and dropped, and their own line ("" when none was made, or when
+    they cannot be read). `sync` is the archive check's comparison that
+    week (sync_week). Opens the ledger read-only and reads the log unless
     given them."""
     zone = zone or _zone()
     today = today or datetime.now(zone).date()
@@ -458,7 +466,64 @@ def week_line(*, today: date | None = None, zone: ZoneInfo | None = None,
     return {"week": w["week"], "line": sentence(w), "finished": w["finished"],
             "caught": sum(w["paths"][p] for p in CAUGHT), "came_back": w["came_back"],
             "drafts": {k: int(d.get(k) or 0) for k in ("made", "sent", "dropped", "open")},
-            "drafts_line": str(d.get("line") or "")}
+            "drafts_line": str(d.get("line") or ""),
+            "sync": sync_week(w["week"])}
+
+
+# ── the archive check's two ways of reading ──────────────────────────
+
+def sync_counts(label: str) -> dict:
+    """ledger_sync's record for one ISO week (ledger_sync.week_counts):
+    its runs, the runs that compared the inbox listing with every row's
+    own read, the disagreements and the rows they named, and the requests
+    of each way on the compared runs. Zeros when there is no record."""
+    try:
+        import ledger_sync as _sync
+    except ModuleNotFoundError:
+        from preprocessor import ledger_sync as _sync
+    start = week_start(label)
+    return _sync.week_counts(start, start + timedelta(days=7))
+
+
+def sync_line(c: dict) -> str:
+    """One plain line for a week of the archive check's comparison, or ""
+    when it did not run a comparing way that week: "Last week the check
+    that closes items you archive tried a lighter way to read your inbox on
+    672 runs. It agreed with the full way on every item. It used 1,344
+    mailbox requests where the full way used 20,832.\""""
+    runs, compared = int(c.get("runs") or 0), int(c.get("compared") or 0)
+    if not runs:
+        return ""
+    if not compared:
+        return (f"Last week the check that closes items you archive could not try its lighter "
+                f"way to read your inbox on any of its {runs:,} runs.")
+    k, rows = int(c.get("disagreed") or 0), int(c.get("rows_disagreed") or 0)
+    text = (f"Last week the check that closes items you archive tried a lighter way to read "
+            f"your inbox on {compared:,} {'run' if compared == 1 else 'runs'}.")
+    if not k:
+        text += " It agreed with the full way on every item."
+    else:
+        text += (f" It disagreed with the full way {k:,} {'time' if k == 1 else 'times'}, "
+                 f"on {rows:,} {'item' if rows == 1 else 'items'}.")
+    old, new = int(c.get("cmp_per_row") or 0), int(c.get("cmp_listing") or 0)
+    if old:
+        text += f" It used {new:,} mailbox requests where the full way used {old:,}."
+    return text
+
+
+def sync_week(label: str) -> dict:
+    """{"line", "runs", "compared", "disagreed", "rows"} for one ISO week;
+    the line "" when the check compared nothing that week or the record
+    cannot be read."""
+    try:
+        c = sync_counts(label)
+    except Exception as e:
+        print(f"closure_scorecard: the archive check's record was not read: {str(e)[:160]}",
+              file=sys.stderr)
+        c = {}
+    return {"line": sync_line(c), "runs": int(c.get("runs") or 0),
+            "compared": int(c.get("compared") or 0), "disagreed": int(c.get("disagreed") or 0),
+            "rows": int(c.get("rows_disagreed") or 0)}
 
 
 def unasked_week(*, today: date, zone: ZoneInfo) -> dict:
@@ -550,18 +615,23 @@ def main(argv=None) -> int:
         if args.cmd == "line":
             got = week_line(today=today, zone=zone, conn=conn, missed=missed)
             print(json.dumps(got, indent=2) if args.json else "\n".join(
-                x for x in (got["line"] or "Nothing finished last week.", got["drafts_line"]) if x))
+                x for x in (got["line"] or "Nothing finished last week.", got["drafts_line"],
+                            got["sync"]["line"]) if x))
             return 0
         rows = scorecard(conn, missed, zone=zone, today=today, weeks=max(1, args.weeks))
         now = open_now(conn)
     finally:
         conn.close()
     drafts = unasked_weeks([w["week"] for w in rows], zone=zone)
+    syncs = [dict(sync_week(w["week"]), week=w["week"]) for w in rows]
     if args.json:
-        print(json.dumps({"weeks": rows, "open_now": now, "unasked_drafts": drafts}, indent=2))
+        print(json.dumps({"weeks": rows, "open_now": now, "unasked_drafts": drafts,
+                          "archive_check": syncs}, indent=2))
     else:
         made = any(w["made"] for w in drafts)
-        print(table(rows) + "\n\n" + open_line(now) + ("\n" + unasked_line(drafts) if made else ""))
+        ran = any(s["runs"] for s in syncs)
+        print(table(rows) + "\n\n" + open_line(now) + ("\n" + unasked_line(drafts) if made else "")
+              + ("\n" + sync_table_line(syncs) if ran else ""))
     return 0
 
 
@@ -585,6 +655,12 @@ def unasked_line(weeks: list[dict]) -> str:
     """The weeks' drafts nobody asked for as one line under the table."""
     return "Drafts nobody asked for, dropped of made: " + "; ".join(
         f"{w['week']} {w['dropped']} of {w['made']}" for w in weeks) + "."
+
+
+def sync_table_line(weeks: list[dict]) -> str:
+    """The archive check's comparison as one line under the table."""
+    return "Archive check, lighter way, disagreements of compared runs: " + "; ".join(
+        f"{w['week']} {w['disagreed']} of {w['compared']}" for w in weeks) + "."
 
 
 if __name__ == "__main__":

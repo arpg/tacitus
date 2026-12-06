@@ -1070,6 +1070,14 @@ age and the listings a day. Their cron lines need no change for it. The
 deferred-send check and the quiet-hours flush end at once when their queue
 is empty.
 
+The ledger sync (`ledger_sync.py check`) reads each open row's mail on
+every run, and beside it tries a lighter way: one listing of the whole
+inbox, which answers most rows at once. Until you switch, the lighter way
+only compares; `python3 /opt/ea-system/preprocessor/ledger_sync.py reads`
+shows the comparison, and Home's first visit of a week gives last week's
+count. `reads --set listing` makes the listing decide (docs/RUNBOOK.md,
+"The ledger sync's reads").
+
 What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` features):
 
 ```
