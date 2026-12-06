@@ -43,7 +43,17 @@ def _now() -> str:
 def record(message_id: str, new_id: str = "", destination: str = "",
            conversation_id: str = "") -> None:
     """Append one move. The id changes on every Outlook move, so both the
-    id before and the id after are kept."""
+    id before and the id after are kept. The scheduled readers' shared
+    inbox listing predates the move, so it is retired and the next reader
+    lists again (mail_snapshot)."""
+    try:
+        try:
+            import mail_snapshot as _snap
+        except ModuleNotFoundError:
+            from preprocessor import mail_snapshot as _snap
+        _snap.retire_quietly()
+    except Exception:
+        pass
     try:
         path = journal_path()
         line = json.dumps({"ts": _now(), "from_id": message_id or "",

@@ -485,7 +485,11 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     acknowledged: whether the README notice is recorded as accepted;
     detected_timezone: `tz`, else this machine's zone, looked up on use;
     recorded_mail_source, recorded_gmail_account: gmail and its account when
-           ea-config.json records the Gmail backend."""
+           ea-config.json records the Gmail backend;
+    recorded_gmail_labels: the label answer the Gmail choice records (True,
+           False, or None when none was asked);
+    gmail_labels_ask: whether a Gmail install's first sign-in asks for
+           label changes (gmail_labels_asked)."""
     cfg = load_existing("ea-config.json")
     files = {name: (load_existing(name) if load else {})
              for name in (Q.PROFILE_FILE, Q.SCHED_FILE, Q.AUTONOMY_FILE)}
@@ -520,7 +524,31 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         "graph_method": recorded_graph_method(),
         "recorded_mail_source": "gmail" if mail.get("backend") == "gmail" else None,
         "recorded_gmail_account": str(mail.get("account") or "") or None,
+        "recorded_gmail_labels": mail.get("labels") if isinstance(mail.get("labels"), bool)
+        else None,
+        "gmail_labels_ask": gmail_labels_asked(str(mail.get("account") or "")),
     }
+
+
+def gmail_token_file(account: str) -> Path:
+    """gmail_client's token file for one account (gmail_client._token_path),
+    named here without its Google imports."""
+    safe = account.replace("@", "_at_").replace(".", "_")
+    return AUTH_DIR / f"google_token_{safe}_gmail.json"
+
+
+def gmail_labels_asked(account: str = "") -> bool:
+    """Whether setup asks a Gmail install to allow label changes at its
+    first sign-in: only while `account` (the recorded Gmail account, when
+    there is one) has no Gmail sign-in, so an install that has signed in is
+    never asked again, and only when the Google client may ask for the scope
+    (published_apps.gmail_labels_offered: the person's own client always,
+    the published one once its switch is on)."""
+    if account and gmail_token_file(account).exists():
+        return False
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import published_apps
+    return published_apps.gmail_labels_offered(AUTH_DIR / "google_client_secret.json")
 
 
 def recorded_graph_method() -> str:
@@ -1013,27 +1041,34 @@ def google_sign_in() -> None:
         print("  You can set this up later.")
 
 
-def gmail_sign_in_commands(account: str) -> list[str]:
+def gmail_sign_in_commands(account: str, labels: bool = False) -> list[str]:
     """The two sign-ins a Gmail install needs: Gmail, then the same
-    account's Google Calendar."""
-    return [f"python3 preprocessor/gmail_client.py --setup --email {account}",
+    account's Google Calendar. With `labels` the Gmail sign-in also asks to
+    allow label changes."""
+    return [f"python3 preprocessor/gmail_client.py --setup --email {account}"
+            + (" --labels" if labels else ""),
             "python3 preprocessor/google_calendar_client.py --setup"]
 
 
-def write_gmail_choice(account: str) -> dict:
+def write_gmail_choice(account: str, labels: bool | None = None) -> dict:
     """Mail from Gmail, the calendar from the same Google account, and no
     one else's free/busy read (there is no Microsoft account to ask): into
     ea-config.json, the resident's copy, and <private dir>/accounts.json,
     the copy owner processes read (preprocessor/accounts.py). The Google
     account also goes into scheduling-preferences.json's calendars, so its
     calendar counts toward free time and its sign-in is the one
-    google_calendar_client.py --setup asks for."""
+    google_calendar_client.py --setup asks for. `labels`, the answer to
+    gmail-labels when it was asked, goes into ea-config.json's mail block
+    only: it shapes the sign-in line the setup page and the doctor print,
+    and no sign-in reads it."""
     account = account.strip().lower()
     choice = {"mail": {"backend": "gmail", "account": account},
               "calendar": {"backend": "google", "account": account}}
     path = CONFIG_DIR / "ea-config.json"
     data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
     data.update({k: dict(v) for k, v in choice.items()})
+    if isinstance(labels, bool):
+        data["mail"]["labels"] = labels
     data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
                                else {}), "provider": "none"}
     save_config("ea-config.json", data)
@@ -1054,29 +1089,33 @@ def write_gmail_choice(account: str) -> dict:
     return data
 
 
-def gmail_sign_in(account: str) -> None:
+def gmail_sign_in(account: str, labels: bool = False) -> None:
     """The Gmail and Google Calendar sign-ins of one account, in this
-    process (the terminal only)."""
+    process (the terminal only). With `labels` the Gmail sign-in also asks
+    to allow label changes, on the same Google screen."""
     secret_file = AUTH_DIR / "google_client_secret.json"
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
     import published_apps
     if not published_apps.google_client_source(secret_file):
         print(f"\n  Place your Google OAuth client secret at {secret_file} first")
         print("  (docs/SETUP.md 'Google OAuth app'), then run:")
-        for cmd in gmail_sign_in_commands(account):
+        for cmd in gmail_sign_in_commands(account, labels):
             print(f"    {cmd}")
         return
     try:
         import gmail_client
         import google_calendar_client as gcal
-        if gmail_client.authenticate_account(account, interactive=True):
-            print(f"  {account}: signed in to Gmail.")
+        creds = gmail_client.authenticate_account(account, interactive=True, labels=labels)
+        if creds:
+            print(f"  {account}: signed in to Gmail"
+                  + (", label changes allowed." if gmail_client.LABEL_SCOPE in (creds.scopes or [])
+                     else "."))
         if gcal.authenticate_account(account, interactive=True):
             print(f"  {account}: signed in to Google Calendar.")
     except Exception as e:  # noqa: BLE001 - the sign-in prints its own cause
         print(f"  The Google sign-in failed: {e}")
         print("  Retry later:")
-        for cmd in gmail_sign_in_commands(account):
+        for cmd in gmail_sign_in_commands(account, labels):
             print(f"    {cmd}")
 
 
@@ -1134,13 +1173,22 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     method = values.get("graph-auth-method") if outlook else None
     if not outlook:
         gmail = values["gmail-account"].strip().lower()
-        write_gmail_choice(gmail)
+        # gmail-labels is in values only when it was asked: a new install
+        # whose Google client may ask for the scope. Absent, the sign-in
+        # asks for what it always has.
+        asked = values.get("gmail-labels")
+        labels = asked is True
+        write_gmail_choice(gmail, asked if isinstance(asked, bool) else None)
         if sign_in and values.get("gmail-sign-in-now"):
-            gmail_sign_in(gmail)
+            gmail_sign_in(gmail, labels)
         else:
             print("  Sign in later, in a terminal:")
-            for cmd in gmail_sign_in_commands(gmail):
+            for cmd in gmail_sign_in_commands(gmail, labels):
                 print(f"    {cmd}")
+        if asked is False:
+            print("  Label changes stay off: the mail tagger, the admissions filter and the "
+                  "list digests read your mail and change nothing. To allow them later: "
+                  f"python3 preprocessor/gmail_client.py setup --email {gmail} --labels")
     elif method == "skip":
         print("  Skipped. You can authenticate later via:")
         print("    python3 preprocessor/graph_client.py")

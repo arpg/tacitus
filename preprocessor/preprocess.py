@@ -3550,6 +3550,13 @@ if __name__ == "__main__":
 
     import requests as _req
 
+    # The inbox window reads of this run (the admissions sweep's and the
+    # check's own) come from the last tick's listing when there is a fresh
+    # one (mail_snapshot); the whole inbox and sent mail are read as before.
+    import mail_snapshot
+    if accounts.share_tick_reads(mail_snapshot.MAX_AGE_WINDOW):
+        graph = accounts.with_shared_reads(graph)
+
     if args.mode in ADMISSIONS_SWEEP_MODES:
         import admissions_filter
         admissions_filter.preprocess_hook()

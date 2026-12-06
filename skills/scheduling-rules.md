@@ -734,6 +734,13 @@ non-time settings (VIP list, per-contact overrides, solver weights).
   the Google Calendar MCP write verbs; they are denied in
   `/home/ea-bot/ea-system/scripts/disallowed-tools.txt` on every lane. The one un-gated calendar
   write you have is the EA-Managed hold described above.
+- Who is invited: whoever the user names and whoever on the thread will
+  attend (the person who agreed to the time or asked for the invite),
+  never the user. Someone only CC'd is not invited unless the user or
+  the thread says they attend. Take each address from the thread: each
+  message's sender name and address, its To and its CC. Run
+  `resolve-contact` only for a name the thread does not carry. A name
+  you cannot place: ask, and stage no guessed address.
 - Before creating ANY event, CHECK for conflicts at that time with
   `validate-draft` (the user's calendars) and, when it has invitees,
   `check-attendees` (theirs). If a conflict exists, tell the user in

@@ -9,9 +9,15 @@
       {
         "id": "m1",
         "conversation_id": "rel-c1",
+        "own": true,
         "from": {
+          "name": "Kit Example",
           "address": "wren.fairbanks84@example.edu"
         },
+        "to": [
+          "eli.dalby4@example.edu"
+        ],
+        "cc": [],
         "sent": "{{-2d}}T17:00:00Z",
         "subject": "Seminar committee sync",
         "text": "Avery, would {{+6d:%A}} {{+6d:%B %-d}} at 10:00 AM MT work for the seminar committee sync? 45 minutes."
@@ -20,8 +26,13 @@
         "id": "m2",
         "conversation_id": "rel-c1",
         "from": {
+          "name": "Avery Fairbanks",
           "address": "eli.dalby4@example.edu"
         },
+        "to": [
+          "wren.fairbanks84@example.edu"
+        ],
+        "cc": [],
         "sent": "{{-1d}}T18:30:00Z",
         "subject": "Re: Seminar committee sync",
         "text": "{{+6d:%A}} at 10:00 AM MT works for me. Send the invite and I will be there."

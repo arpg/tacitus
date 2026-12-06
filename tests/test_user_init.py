@@ -554,7 +554,10 @@ def test_a_gmail_answer_writes_both_copies_and_no_graph_settings(monkeypatch, tm
     cfg = json.loads((tmp_path / "config" / "ea-config.json").read_text())
     want = {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
             "calendar": {"backend": "google", "account": "rook.talbot@example.com"}}
-    assert {k: cfg[k] for k in ("mail", "calendar")} == want
+    # The label answer (a new install with its own Google client, so it is
+    # asked; yes by default) is the resident copy's alone.
+    assert {k: cfg[k] for k in ("mail", "calendar")} == {
+        **want, "mail": {**want["mail"], "labels": True}}
     assert cfg["availability"]["provider"] == "none"
     owner = tmp_path / "private" / "accounts.json"
     assert json.loads(owner.read_text()) == want
@@ -566,7 +569,7 @@ def test_a_gmail_answer_writes_both_copies_and_no_graph_settings(monkeypatch, tm
     env = tmp_path / ".env"
     assert not env.exists() or "GRAPH_" not in env.read_text()
     out = capsys.readouterr().out
-    assert "gmail_client.py --setup --email rook.talbot@example.com" in out
+    assert "gmail_client.py --setup --email rook.talbot@example.com --labels" in out
     # A second run offers the recorded choice as the default.
     user_init.use_ea_dir(tmp_path)
     ctx = user_init.context()

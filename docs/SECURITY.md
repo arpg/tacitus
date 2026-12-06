@@ -71,6 +71,35 @@ injection. The LLM has no mechanism to click Slack buttons.
 | Read Teams DMs | ungated | Read-only. Through Graph, the SAFE verb `graph_actions.py get-teams-chats` with a separate delegated Chat.Read token; or a SAFE verb of the teams-dms owner plugin (`get-teams-dms`, the Teams chat service), run by the mediator from the owner's lock. The plugin wins when installed |
 | Create/move/delete an attendee-less hold on the EA-Managed calendar | ungated | The assistant's own rule store. Nothing on it has attendees, so nothing there mails anyone, and `calendar_reconciler.py` rewrites it every 30 minutes anyway. Enforced on both sides of the mediation boundary; every other calendar write stays button-required. Which calendar that is comes from the owner-private `calendars.json` (`owner_trust.py seed --calendar`), never from the resident's own `scheduling-preferences.json`; with no such file, no calendar write is ungated and the reconciler writes nothing. Only a process known to be the resident (its user, or a test's scratch tree) reads the config's id, as a hint; every other process, including an owner process the owner checks misclassify, reads the private file only (`mail_mediation.owner_side`). A move or delete there also needs the event to have no attendees and EA-Managed as its organizer. |
 
+### Gmail label changes
+
+On a Gmail install the mail tagger, the admissions filter, the list
+digests and an archive on close change labels, which needs Google's
+`gmail.modify` scope beside the `gmail.send`, `gmail.readonly` and
+`gmail.compose` every Gmail sign-in holds. A new install's setup asks for
+it at the first sign-in when the person says yes (docs/SETUP.md, "Gmail,
+with no Microsoft account"); anyone can add it later with
+`gmail_client.py setup --email <account> --labels`.
+
+- **What it allows.** Adding and removing labels on messages (the
+  tagger's labels, `admissions-inquiries`, the read flag, the inbox
+  label that an archive removes) and making labels. Google's scope also
+  allows moving a message to Trash and sending; no Tacitus verb trashes
+  or deletes mail, and sending is no new power, since `gmail.send` was
+  already held.
+- **What does not change.** The token stays the owner's (Layer 5): the
+  `ea-bot` user cannot read it, and the resident reaches Gmail only
+  through the mediator's SAFE verbs. `send-draft` and `send-gmail-draft`
+  stay GATED, refused at the shim and at the mediator, and a send still
+  needs the owner's click on Send and its one-time token (Layer 3).
+- **Who decides.** The scope request is fixed in code: the person's
+  answer becomes a `--labels` flag on the command they type, and the
+  published client asks for it only once `GMAIL_LABELS_AT_NEW_SIGN_IN`
+  in `preprocessor/published_apps.py` is on (after Google's
+  restricted-scope review). Nothing in `~/.ea` widens a sign-in, a token
+  without the scope is never widened without `--labels`, and an install
+  that signed in before is never asked again.
+
 ### How the gate works
 
 When the LLM creates an email draft or prepares a calendar action, the

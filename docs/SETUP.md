@@ -350,10 +350,11 @@ else's free/busy is read (`availability.provider` `none`: the people you
 invite pick from the times offered).
 
 The sign-ins, after the Google OAuth app below (turn on the Gmail API as
-well as the Calendar API):
+well as the Calendar API). Setup prints them with your address, and with
+`--labels` when you allowed label changes (below):
 
 ```bash
-python3 preprocessor/gmail_client.py --setup --email you@gmail.com
+python3 preprocessor/gmail_client.py --setup --email you@gmail.com --labels
 python3 preprocessor/google_calendar_client.py --setup
 ```
 
@@ -369,16 +370,41 @@ writing-style refresh and the sent index read the same Gmail account.
 Three of them change labels: the tagger's categories become Gmail labels
 of the same names, an applicant's mail moves to the label
 `admissions-inquiries`, and a posted digest leaves the inbox. Changing
-labels needs one more permission (`gmail.modify`), which the sign-in
-above does not ask for. Before you turn one of those three on, sign in
-again with it:
+labels needs one more Google permission, `gmail.modify`.
+
+**Label changes at the first sign-in.** A new Gmail install answers one
+more question, `gmail-labels` ("Let the assistant change your Gmail
+labels?", yes by default). A yes puts `--labels` on the Gmail sign-in,
+and Google asks for label changes on the same screen as the rest. A no
+leaves it off. You can also untick it on Google's screen: the sign-in
+then saves the other permissions and prints the command for later.
+
+What `gmail.modify` allows: adding and removing labels on your messages
+(the tagger's labels, the admissions label, the read flag, taking a
+message out of the inbox) and making labels. Google's scope would also
+allow moving a message to Trash; no Tacitus command does that, and none
+deletes mail. Nothing else changes. The token stays in the owner-private
+auth directory, which the assistant's own user cannot read, and every
+send still waits for your click on Send (docs/SECURITY.md, "Gmail label
+changes").
+
+Setup asks the question only when the Google client may ask for the
+scope. Through your own Google Cloud client (this section's path today)
+it always does. Through the Tacitus desktop client it waits until Google
+approves `gmail.modify` for that client
+(`GMAIL_LABELS_AT_NEW_SIGN_IN` in `preprocessor/published_apps.py`);
+`python3 preprocessor/published_apps.py gmail-labels` says which applies.
+An install that has already signed in to Gmail is never asked again,
+and a sign-in again keeps what its token has. To allow label changes
+later:
 
 ```bash
 python3 preprocessor/gmail_client.py setup --email you@gmail.com --labels
 ```
 
-Without it they read your mail and change nothing, and the doctor names
-the command.
+Without it the three read your mail and change nothing, and the doctor
+shows one informational line, `auth: gmail label changes`, with the
+command.
 
 ## Google OAuth app
 
@@ -1032,6 +1058,17 @@ local timezone. Each line starts off minute 0 and 30 where its exact
 minute does not matter, since many jobs starting together on the hour
 draw Microsoft's throttling of mail reads; the deferred-send check keeps
 `*/5`.
+
+The jobs that read the inbox (the mail tagger, the admissions sweep and
+the three checks) share one listing of it: the first job of a minute lists
+the inbox, and the others take that listing while no move came after it
+and it is fresh enough for them (under a minute for the tagger, which runs
+every two; under two and a half for the rest). See
+`preprocessor/mail_snapshot.py`; `python3
+/opt/ea-system/preprocessor/mail_snapshot.py status` shows the listing's
+age and the listings a day. Their cron lines need no change for it. The
+deferred-send check and the quiet-hours flush end at once when their queue
+is empty.
 
 What `scripts/install/setup.sh` writes, by mode (`preprocessor/ea_config.py` features):
 

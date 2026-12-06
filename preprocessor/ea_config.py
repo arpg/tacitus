@@ -75,7 +75,8 @@ DEFAULTS = {
     "log_level": "INFO",
     # Project rooms: a reply that states a status the turn never read, or
     # says something does not exist, goes back to its session once with
-    # the sentences to verify before it posts (ea-chat-bot.py _reply_check).
+    # the sentences to verify before it posts (preprocessor/reply_check.py;
+    # a turn Claude answered, since the second pass resumes its session).
     "room_reply_check": True,
     # Admissions filter (preprocessor/admissions_filter.py): cold mail from
     # prospective PhD/MS students moves to the Outlook folder

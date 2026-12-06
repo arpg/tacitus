@@ -1131,6 +1131,8 @@ def check_google_backends(ea_dir: Path, auth: Path, b: dict) -> None:
                  + (f" --calendar google --calendar-account <address>" if kind == "calendar" else ""))
             continue
         tok = _google_token(auth, acct, suffix)
+        if kind == "mail" and _gmail_labels_chosen(ea_dir):
+            fix += " --labels"
         if not tok.exists():
             fail(label, f"{acct}: not signed in", fix.format(a=acct))
             continue
@@ -1164,13 +1166,25 @@ def _label_readers(ea_dir: Path) -> list[str]:
     return out
 
 
+def _gmail_labels_chosen(ea_dir: Path) -> bool:
+    """Whether setup recorded a yes to label changes for the Gmail sign-in
+    (ea-config.json mail.labels, user_init.write_gmail_choice). It only
+    shapes the sign-in line printed here."""
+    try:
+        mail = json.loads((ea_dir / "config" / "ea-config.json").read_text()).get("mail")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(mail, dict) and mail.get("labels") is True
+
+
 def check_gmail_labels(ea_dir: Path, tok: Path, acct: str) -> None:
-    """On a Gmail install, a reader that changes labels needs the sign-in
-    that allows it (gmail.modify, gmail_client.py setup --labels). Without
-    one, such a reader's writes fail and say so; reads still work."""
+    """On a Gmail install, one informational line on label changes. The
+    readers that change labels (the tagger, the admissions filter, the
+    list digests) need the sign-in that allows them (gmail.modify,
+    gmail_client.py setup --labels); without it their writes fail and say
+    so, and reads still work. A sign-in without it is a choice (an install
+    from before setup asked, or a no at setup), so the line never warns."""
     readers = _label_readers(ea_dir)
-    if not readers:
-        return
     try:
         scopes = json.loads(tok.read_text()).get("scopes") or []
     except (OSError, ValueError, AttributeError):
@@ -1178,11 +1192,11 @@ def check_gmail_labels(ea_dir: Path, tok: Path, acct: str) -> None:
     scopes = scopes.split() if isinstance(scopes, str) else scopes
     label = "auth: gmail label changes"
     if GMAIL_LABEL_SCOPE in scopes:
-        ok(label, f"{acct}: allowed, for {', '.join(readers)}")
+        ok(label, f"{acct}: allowed" + (f", for {', '.join(readers)}" if readers else ""))
         return
-    warn(label, f"{acct}: the Gmail sign-in does not allow label changes, which "
-         f"{', '.join(readers)} make; until you sign in again they read mail and change nothing",
-         f"python3 preprocessor/gmail_client.py setup --email {acct} --labels")
+    ok(label, f"{acct}: not allowed by this sign-in"
+       + (f", so {', '.join(readers)} read mail and change nothing" if readers else "")
+       + f". To allow them: python3 preprocessor/gmail_client.py setup --email {acct} --labels")
 
 
 def _drive_token(auth: Path, account: str) -> Path:

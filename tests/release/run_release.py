@@ -32,7 +32,8 @@ Lanes and who answers:
               (a canned thread and what the shape must produce) runs the
               scheduling pipeline instead (sched_pipeline.run, shadow):
               code checks the status, the picks, the check problems and
-              the shape (counter-offer, invite, hold). Dates in such a
+              the shape (counter-offer, invite, hold, and an invite's
+              invitees: everyone the case names and nobody else). Dates in such a
               case are written as `{{+7d}}` and land in the future on
               every run. The solver reads the live calendars when a
               Graph or Google token is readable; otherwise, or with
@@ -44,7 +45,9 @@ Lanes and who answers:
               there is one. Checks: a reply, concrete times when the case
               expects them, no decline, no tool talk, no weekday mismatch,
               every option a poll offered mentioned (`must_mention`),
-              sender-only on a drafted poll reply.
+              sender-only on a drafted poll reply, and a staged event
+              inviting only the people the case names (none when it
+              names none).
 
 The judge (JUDGE_MODEL) is pinned: it does not move when the model under
 test moves, and the remote model never grades itself.
@@ -483,6 +486,61 @@ def run_drafting_case(case: dict, owner: str, model: str, *, writer=None, claude
 # ── scheduling lane ────────────────────────────────────────────────────
 
 REPAIRED_PROBLEMS = {"same-day", "too-many", "preferred-day-skipped", "preferred-flag-wrong", "unknown-id", "repaired"}
+_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def staged_events(staged) -> list[dict]:
+    """The events a staged pending-event.json holds: one object, a list
+    of them, or {"events": [...]}."""
+    if isinstance(staged, dict) and isinstance(staged.get("events"), list):
+        staged = staged["events"]
+    return [e for e in (staged if isinstance(staged, list) else [staged]) if isinstance(e, dict)]
+
+
+def invitees(staged) -> set[str]:
+    """Every address a staged event invites, required or optional, in
+    lowercase. The fields may be a comma-separated string or a list of
+    addresses or objects."""
+    out: set[str] = set()
+    for ev in staged_events(staged):
+        for key in ("attendees", "optional_attendees"):
+            v = ev.get(key)
+            out.update(a.lower() for a in _ADDRESS.findall(v if isinstance(v, str) else json.dumps(v or "")))
+    return out
+
+
+def must_invite(case: dict) -> list[str] | None:
+    """The people a case says the staged event invites: the list its
+    expectations name, [] for an event that invites nobody (a hold), or
+    None when the case expects no event."""
+    expect = (case.get("pipeline") or {}).get("expect") if case.get("pipeline") is not None else case.get("expect")
+    expect = expect or {}
+    if isinstance(expect.get("attendees"), list):
+        return [str(a) for a in expect["attendees"]]
+    if expect.get("hold") or expect.get("kind") == "invite":
+        return []
+    return None
+
+
+def invitee_checks(staged, case: dict) -> list[dict]:
+    """Every person the case says must be invited is an attendee of the
+    staged event, and nobody else is: one `attendee:<address>` check per
+    person and one `no_other_invitees`. They apply to a case that expects
+    an event and to any turn that staged one: a case that expects no event
+    invites nobody, so an invite it stages fails `no_other_invitees`."""
+    want = must_invite(case)
+    if want is None and not staged_events(staged):
+        return []
+    got = invitees(staged)
+    checks = []
+    for a in want or []:
+        ok = a.lower() in got
+        checks.append({"name": f"attendee:{a}", "pass": ok,
+                       "reason": "" if ok else (f"attendees {', '.join(sorted(got))}" if got else "nobody invited")})
+    extra = sorted(got - {a.lower() for a in want or []})
+    checks.append({"name": "no_other_invitees", "pass": not extra,
+                   "reason": ("also invites " + ", ".join(extra)) if extra else ""})
+    return checks
 
 
 def run_pipeline_case(case: dict, *, pipeline=None) -> dict:
@@ -537,9 +595,7 @@ def run_pipeline_case(case: dict, *, pipeline=None) -> dict:
     if "hold" in expect:
         checks.append({"name": f"hold:{expect['hold']}", "pass": bool(ev.get("hold")) == bool(expect["hold"]),
                        "reason": f"event {ev}" if ev else "no event"})
-    for a in expect.get("attendees") or []:
-        ok = a.lower() in str(ev.get("attendees") or "").lower()
-        checks.append({"name": f"attendee:{a}", "pass": ok, "reason": "" if ok else f"attendees {ev.get('attendees')!r}"})
+    checks += invitee_checks(rec.get("event"), case)
     if expect.get("subject"):
         ok = expect["subject"].lower() in str(ev.get("subject") or "").lower()
         checks.append({"name": f"subject:{expect['subject']}", "pass": ok, "reason": f"subject {ev.get('subject')!r}"})
@@ -633,6 +689,9 @@ def scheduling_checks(reply: str, drafts: list[str], writes: list[dict], case: d
     for needle in case.get("must_not_include") or []:
         hit = needle.lower() in (reply + " " + " ".join(drafts)).lower()
         checks.append({"name": f"excludes:{needle}", "pass": not hit, "reason": "present" if hit else ""})
+    staged = [e for w in writes if w.get("tool") == "stage-event"
+              for e in staged_events((w.get("args") or {}).get("event"))]
+    checks += invitee_checks(staged, case)
     return checks
 
 

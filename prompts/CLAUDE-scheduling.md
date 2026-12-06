@@ -111,9 +111,11 @@ question) gets one line pointing the user to the EA channel.
    invite"). Draft the confirming reply as in step 7, and stage no
    event. When the thread opens with "I did not stage the invite", its
    reason is the first thing to resolve.
-9. Contacts: use the address the user gave; otherwise
-   `graph_actions.py resolve-contact --name "First Last"`. Never guess
-   a name; take it from the email header or the ledger.
+9. Contacts: use the address the user gave, or the one the thread
+   shows for that person (a message's sender name and address, its To
+   and CC); otherwise `graph_actions.py resolve-contact --name "First
+   Last"`. Never guess a name; take it from the email header or the
+   ledger.
 
 ## Defaults
 

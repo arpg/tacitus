@@ -192,7 +192,7 @@ soon after, once the change replicates.
 | Client type | Desktop app (Google's `installed` client JSON) |
 | Redirect | Loopback, `http://localhost:8400`; a desktop client takes any loopback port [G1] |
 | PKCE | S256; `google-auth-oauthlib` makes the verifier (`Flow.authorization_url`) [G1] |
-| Scopes the code requests | `calendar` (sensitive); `gmail.send` (sensitive); `gmail.readonly`, `gmail.compose` and `drive.readonly` (restricted) [G7]; `gmail.modify` (restricted) only from a Gmail sign-in with `--labels`, which a Gmail install that turns on the mail tagger, the admissions filter or the list digests asks for |
+| Scopes the code requests | `calendar` (sensitive); `gmail.send` (sensitive); `gmail.readonly`, `gmail.compose` and `drive.readonly` (restricted) [G7]; `gmail.modify` (restricted) only from a Gmail sign-in with `--labels`: a new Gmail install's setup adds it on a yes to `gmail-labels`, once `GMAIL_LABELS_AT_NEW_SIGN_IN` is on (below), and anyone can add it later |
 | Audience | External, In production |
 
 Google treats a desktop app as a public client that cannot keep secrets,
@@ -377,7 +377,12 @@ Google, in a Cloud project the project owns:
 4. **Data access:** add exactly the scopes the code requests: `calendar`,
    `gmail.send`, `gmail.readonly`, `gmail.compose`, `gmail.modify` (asked only with
    `gmail_client.py setup --labels`), `drive.readonly`. A request outside the
-   list shows the unverified screen [G2].
+   list shows the unverified screen [G2]. The justification for
+   `gmail.modify`: "Tacitus adds and removes labels the user chose to have
+   it manage: it files incoming mail under category labels, moves
+   admissions inquiries to one label and archives a mailing-list digest
+   after posting its summary to the user. It never deletes or trashes
+   mail; sending stays on gmail.send behind the user's click."
 5. **Clients, Create client, Desktop app** (`Tacitus desktop`); download
    the JSON.
 6. **Verification Center:** submit for the sensitive scopes; then the
@@ -392,6 +397,15 @@ Google, in a Cloud project the project owns:
    partner [G9]; bypass it as a public value.
 8. Commit `PUBLISHED_GOOGLE_CLIENT_ID` (and the secret, if step 7 needs
    it).
+9. Once the restricted-scope review approves `gmail.modify` for the
+   client, set `GMAIL_LABELS_AT_NEW_SIGN_IN = True` in
+   `preprocessor/published_apps.py`. From then on a new Gmail install that
+   signs in through the Tacitus client is asked `gmail-labels` at setup,
+   and a yes asks for the scope on the same consent screen as the rest.
+   An install that has signed in already is not asked and its token is
+   not widened. Until then only installs with their own Google client
+   are asked; `python3 preprocessor/published_apps.py gmail-labels`
+   prints which applies.
 
 After the commit, `python3 -m pytest -q tests/test_published_oauth.py`
 covers both states, and the doctor of an install with no registration

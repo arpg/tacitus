@@ -712,7 +712,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
     assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
                      "timezone", "chat-platform", "web-chat-host", "web-chat-login",
-                     "mail-source", "gmail-account", "gmail-sign-in-now",
+                     "mail-source", "gmail-account", "gmail-labels", "gmail-sign-in-now",
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
                      "google-calendar-now", "slack-bot-token", "slack-app-token",

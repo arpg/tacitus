@@ -209,6 +209,41 @@ def test_scheduling_case_scores_the_agent_turn(monkeypatch):
     names = {c["name"]: c["pass"] for c in r["checks"]}
     assert names["sender_only"] and names["proposes_times>=1"] and not names["drafts_reply"]
     assert names["mentions:Tue"] and names["mentions:Wed"] and not names["mentions:Fri"]
+    assert "no_other_invitees" not in names
+
+    # The case asks for no event: a staged invite fails, an attendee-less
+    # hold passes.
+    staged = dict(turn, writes=turn["writes"] + [{"tool": "stage-event", "args": {"event": {
+        "subject": "Sync", "start": "2026-10-20T14:00:00", "end": "2026-10-20T14:30:00",
+        "attendees": "priya.made-up@example.edu"}}}])
+    r = rr.run_scheduling_case(case, agent=lambda job: (staged, [], []))
+    names = {c["name"]: c for c in r["checks"]}
+    assert not names["no_other_invitees"]["pass"] and not r["pass"]
+    assert names["no_other_invitees"]["reason"] == "also invites priya.made-up@example.edu"
+    hold = dict(turn, writes=[{"tool": "stage-event", "args": {"event": [{"subject": "Hold", "attendees": "",
+                                                                          "hold": True}]}}])
+    r = rr.run_scheduling_case(case, agent=lambda job: (hold, [], []))
+    assert {c["name"]: c["pass"] for c in r["checks"]}["no_other_invitees"]
+
+
+def test_invitee_checks_read_every_shape_of_a_staged_event():
+    case = {"pipeline": {"thread": [{"id": "m1"}], "expect": {"kind": "invite",
+                                                              "attendees": ["A.One@example.edu", "b.two@example.org"]}}}
+    shapes = ["a.one@example.edu, B.Two@example.org",
+              ["a.one@example.edu", {"email": "b.two@example.org"}],
+              [{"emailAddress": {"address": "a.one@example.edu"}}, "b.two@example.org"]]
+    for attendees in shapes:
+        checks = rr.invitee_checks({"attendees": attendees}, case)
+        assert all(c["pass"] for c in checks) and len(checks) == 3, attendees
+    # one person on each of two events, and an optional attendee, count
+    multi = {"events": [{"attendees": "a.one@example.edu"}, {"optional_attendees": "b.two@example.org"}]}
+    assert all(c["pass"] for c in rr.invitee_checks(multi, case))
+    # a hold case invites nobody
+    hold = {"pipeline": {"thread": [{"id": "m1"}], "expect": {"hold": True}}}
+    assert rr.must_invite(hold) == [] and rr.invitee_checks({"hold": True, "attendees": ""}, hold)[0]["pass"]
+    assert not rr.invitee_checks({"attendees": "a.one@example.edu"}, hold)[0]["pass"]
+    assert rr.must_invite({"expect": {"times": True}}) is None
+    assert rr.invitee_checks(None, {"expect": {"times": True}}) == []
 
 
 def test_scheduling_case_agent_failure_is_an_error():
@@ -399,12 +434,27 @@ def test_pipeline_case_checks_the_shape():
            "event": {"subject": "Seminar sync", "start": "2026-10-23T10:00:00-06:00", "attendees": "sage.bancroft74@example.edu", "online": True}}
     r = rr.run_scheduling_case(case, pipeline=lambda text, **kw: rec)
     assert r["pass"] and r["score"] == 1.0 and r["arm"] == "pipeline" and "--- event ---" in r["output"]
+    names = {c["name"]: c["pass"] for c in r["checks"]}
+    assert names["attendee:sage.bancroft74@example.edu"] and names["no_other_invitees"]
+    # everyone the case names and nobody else: an extra invitee fails, and
+    # so does an address that only contains the expected one
+    for attendees in ("sage.bancroft74@example.edu,kit@example.edu", "nosage.bancroft74@example.edu"):
+        bad = dict(rec, event=dict(rec["event"], attendees=attendees))
+        r = rr.run_scheduling_case(case, pipeline=lambda text, **kw: bad)
+        assert not r["pass"], attendees
+    r = rr.run_scheduling_case(case, pipeline=lambda text, **kw: dict(
+        rec, event=dict(rec["event"], attendees="sage.bancroft74@example.edu,kit@example.edu")))
+    names = {c["name"]: c for c in r["checks"]}
+    assert names["attendee:sage.bancroft74@example.edu"]["pass"] and not names["no_other_invitees"]["pass"]
+    assert names["no_other_invitees"]["reason"] == "also invites kit@example.edu"
     counter = {"id": "scheduling-c", "name": "c", "category": "regression", "text": "handle Oakley",
                "pipeline": {"thread": [{"id": "m1"}], "expect": {"status": "ok", "counter": True, "min_picks": 2}}}
     rec = {"status": "ok", "counter": 0, "picked": ["o1"], "problems": ["same-day"], "reply": "x", "body": "Hi"}
     r = rr.run_scheduling_case(counter, pipeline=lambda text, **kw: rec)
     names = {c["name"]: c["pass"] for c in r["checks"]}
     assert not names["counter:True"] and not names["picks>=2"] and names["no_unrepaired_problems"] and not r["pass"]
+    # a case that stages no event gets no invitee check
+    assert "no_other_invitees" not in names
     rec = {"status": "ok", "counter": 1, "picked": ["o1", "o2"], "problems": ["clock-in-opening"], "reply": "x", "body": "Hi"}
     r = rr.run_scheduling_case(counter, pipeline=lambda text, **kw: rec)
     assert not {c["name"]: c["pass"] for c in r["checks"]}["no_unrepaired_problems"]

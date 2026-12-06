@@ -428,6 +428,11 @@ def main():
     args = ap.parse_args()
 
     if args.command in ("flush", "flush-force"):
+        # An empty queue (no file, or "[]") ends the flush before it starts
+        # a process as the resident to read it.
+        if resident_io.looks_empty(QUEUE_FILE):
+            print(json.dumps({"flushed": 0, "queue_remaining": 0}))
+            return
         n = flush_if_clear(force=(args.command == "flush-force"))
         print(json.dumps({"flushed": n, "queue_remaining": len(_load_queue())}))
     elif args.command == "local-due":
