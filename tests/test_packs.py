@@ -134,7 +134,7 @@ def test_general_defines_every_fragment_and_list():
     assert set(g["fragments"]) == set(packs.FRAGMENTS)
     assert set(g["lists"]) == set(packs.LISTS)
     for key, text in g["fragments"].items():
-        assert "—" not in text and "–" not in text, key
+        assert chr(0x2014) not in text and chr(0x2013) not in text, key
 
 
 def test_every_fragment_code_names_is_one_a_pack_may_set():
