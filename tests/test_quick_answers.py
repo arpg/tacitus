@@ -612,7 +612,7 @@ def test_the_bot_records_each_failure_the_owner_can_retry():
     # own: neither leaves a retry record
     assert body.count("_quick_failed(") == 3
     fail = _fn_src("_quick_failed")
-    assert "session_key or asked.get(\"handoff\")" in fail
+    assert "side or asked.get(\"handoff\")" in fail
 
 
 # ── the note for the conversation's session ───────────────────────────
@@ -703,7 +703,7 @@ def test_the_bot_runs_the_step_only_on_a_typed_phrase_in_a_quiet_conversation():
     assert f("main", "t1", "w9", "Done.", is_thread_reply=True).outcome == "answered"
     assert calls == [("done", "Done.")]
     assert f("main", "t1", "w9", "Done.", is_thread_reply=False) is None      # a new conversation
-    assert f("main", "t1", "w9", "Done.", is_thread_reply=True, session_key="t1::x") is None
+    assert f("main", "t1", "w9", "Done.", is_thread_reply=True, side="t1::x") is None
     assert f("main", "t1", "w9", "Done.\n\n[The user attached a file to THIS message]",
              is_thread_reply=True) is None                                       # a file came with it
     off, _ = _quick_answer_ns(_quick_on=lambda: False)

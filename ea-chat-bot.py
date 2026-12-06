@@ -623,7 +623,6 @@ def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
 from preprocessor import turn_cancel as _turn_cancel
 from preprocessor import turn_progress as _turn_progress
 from preprocessor import turn_watch as _turn_watch
-from preprocessor import quick_answers as _quick
 
 # The Claude processes running now, by run id, so a `stop` in a thread
 # can end that thread's turn (_cancel_thread_runs).
@@ -631,12 +630,6 @@ _LIVE_RUNS = _turn_cancel.LiveRuns()
 # Messages the user deleted. One that waits behind a running turn is
 # withdrawn and never starts.
 _WITHDRAWN = _turn_cancel.Withdrawn()
-# The turns that ended in a failure the bot posted, one per conversation,
-# for a typed "try again" (quick_answers.Failures). The file holds the text
-# a retry runs as the owner's message, so it lives in the owner-private dir
-# alone: no copy is ever taken from the resident's space (_private_state
-# would take one).
-_QUICK_FAILURES = _quick.Failures(_chat.private_dir() / "failed-turns.json")
 
 
 class _TurnCancelled(Exception):
@@ -16470,6 +16463,15 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
 # presses its one card's Cancel, "send it" points at the card that waits for
 # the owner's tap and presses nothing, "try again" runs the message whose
 # turn failed once more. Anything else runs the model turn as before.
+from preprocessor import quick_answers as _quick
+
+# The turns that ended in a failure the bot posted, one per conversation,
+# for a typed "try again" (quick_answers.Failures). The file holds the text
+# a retry runs as the owner's message, so it lives in the owner-private dir
+# alone: no copy is ever taken from the resident's space (_private_state
+# would take one).
+_QUICK_FAILURES = _quick.Failures(_chat.private_dir() / "failed-turns.json")
+
 
 def _quick_on() -> bool:
     """The quick answers run: the web chat alone, and the web block's
@@ -16541,14 +16543,14 @@ def _quick_hooks() -> "_quick.Hooks":
 
 
 def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
-                  is_thread_reply: bool, session_key: str = ""):
+                  is_thread_reply: bool, side: str = ""):
     """The quick answer to the owner's message, or None when the step does
     not look at it: the step is off, the message is no reply in a
     conversation, not words he typed (a tap's text, a pasted block, a file
     with it, a hand-off ask), not one of the phrases, or a turn runs in the
-    conversation. An answer with no outcome did nothing either; the model
-    turn runs on the message as it is."""
-    if not is_thread_reply or session_key or not _quick_on():
+    conversation, or it runs in a side session (`side`). An answer with no
+    outcome did nothing either; the model turn runs on the message as it is."""
+    if not is_thread_reply or side or not _quick_on():
         return None
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
     words = " ".join(str(asked.get("words") or "").split())
@@ -16593,12 +16595,13 @@ def _quick_corrected(channel: str, thread_ts: str) -> None:
 
 
 def _quick_failed(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind: str, *,
-                  session_key: str = "") -> None:
+                  side: str = "") -> None:
     """Record that this turn ended in a failure the bot posted, so his
     "try again" runs the message once more (quick_answers.Failures). A side
-    session's or a hand-off's turn is left out: those start elsewhere."""
+    session's (`side`) or a hand-off's turn is left out: those start
+    elsewhere."""
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
-    if session_key or asked.get("handoff") or not _quick_on():
+    if side or asked.get("handoff") or not _quick_on():
         return
     try:
         _QUICK_FAILURES.note(channel, thread_ts, msg_ts, user_msg, kind=kind)
@@ -16739,7 +16742,7 @@ def handle_message_async(
     quick = None
     try:
         quick = _quick_answer(channel, thread_ts, msg_ts, turn_msg,
-                              is_thread_reply=is_thread_reply, session_key=session_key)
+                              is_thread_reply=is_thread_reply, side=session_key)
     except Exception as e:
         log.warning(f"quick answer failed, the model turn runs: {e}")
     if quick is not None:
@@ -16889,7 +16892,7 @@ actually want.
                          "20 minutes, so I did not start this one. Send it again in a bit.")
                 _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "x")
                 _quick_failed(channel, thread_ts, msg_ts, turn_msg, "not_started",
-                              session_key=session_key)
+                              side=session_key)
                 return
             # the turn before may have minted or replaced the session
             session_id, resuming, session_meta = _sessions.lookup(skey)
@@ -17715,7 +17718,7 @@ Reminders:
                 "a thread. (See slack-bot.log for stderr.)"
             )
             _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
-                          session_key=session_key)
+                          side=session_key)
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
@@ -18135,7 +18138,7 @@ Reminders:
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
         FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)
-        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", session_key=session_key)
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
     finally:
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
