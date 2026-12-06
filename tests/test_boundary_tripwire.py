@@ -270,6 +270,8 @@ UNLISTED = {
     "ea-chat-bot.py": "its writers run inside the bot's event handlers "
                        "(tests/test_owner_writes_resident_space.py pins them)",
     # The bot's code, moved out of ea-chat-bot.py (docs/dev/bot-split.md).
+    "preprocessor/chatbot/staged_claims.py": "the staged-file claim, run by the bot's sweepers and "
+                                             "turns (tests/test_owner_writes_resident_space.py pins it)",
     "preprocessor/chatbot/turns.py": "its one atomic write is the bot's inflight mirror, in the "
                                      "owner-private directory (tests/test_owner_writes_resident_space.py)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",
