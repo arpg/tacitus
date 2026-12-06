@@ -31,7 +31,7 @@ def test_compose_is_compact_and_carries_the_parts():
 
 def test_rebuild_from_a_recorded_lane_prompt():
     lane = ("# Scheduling Assistant – Operating Instructions\n\nlong\n\n=== USER PROFILE ===\n" + PROFILE
-            + "\n=== END USER PROFILE ===\n\nSCHEDULING RULES (authoritative source):\n" + "rule " * 5000
+            + "\n=== END USER PROFILE ===\n\nSCHEDULING RULES (authoritative source):\n" + "rule " * 8000
             + "\n\n## User rules (scopes: scheduling)\n- No Fridays.\n\nTools available:\n- Bash\n\n"
             "The user posted this NEW message in #ea-scheduling:\n\n> find time with Ana\n")
     p = rsp.from_lane_prompt(lane)

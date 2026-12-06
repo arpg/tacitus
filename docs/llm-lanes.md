@@ -1749,14 +1749,22 @@ changes answer those:
   {"enabled": true}`, off by default). A scheduling turn on Claude or
   Codex, in the scheduling channel or in a thread, carries the compact
   prompt less its on-prem-only lines (`remote_sched_prompt.hosted_rules`:
-  about 6 KB) and one line naming `skills/scheduling-rules.md` for the
+  about 9.5 KB) and one line naming `skills/scheduling-rules.md` for the
   model to Read when a rule question comes up, in place of that whole
   file (about 39 KB). The compact prompt is written by hand; its stamp
   line names the rules text it was last checked against, and a turn
   takes it only while the rules file has that hash
   (`remote_sched_prompt.py check`; `stamp` after the check). Otherwise
-  the turn carries the full file and the bot logs why once. The arm's
-  own prompt is the same text with every line kept.
+  the turn carries the full file and the bot logs why once. Every
+  section and numbered step of the rules file is named in it: a
+  `covers:` comment beside the text that carries it, or a line of the
+  hosted-only list "Read the full rules file for these"
+  (`remote_sched_prompt.coverage`; `check` fails on an unnamed one, and
+  so does the wall). The arm's own prompt is the same text less the
+  hosted-only list, which names a file the arm has no tool to open.
+  `scripts/sched_digest_eval.py table` lists, for each recorded
+  scheduling case, the rules it touches and where the digest has each;
+  `ab --hosted` is the owner's A/B of the full file against the digest.
 - *Id handles* (`preprocessor/id_handles.py`). Within a run (EA_RUN_ID)
   every id a read verb prints gets a short handle beside it (`"ref":
   "m3"`, `"conversation_ref": "c2"`, an event's `"ref": "e4"`), kept

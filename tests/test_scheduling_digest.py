@@ -126,6 +126,118 @@ def test_the_repo_digest_marks_its_on_prem_lines():
     assert len(hosted) < len(rsp.RULES_FILE.read_text()) / 4
 
 
+
+# ── coverage: every rule of the rules file is carried or sent to the file ──
+
+COVER_RULES = """# Rules
+
+## Defaults
+Thirty minutes.
+
+### Mode X - Polls (sender lists times)
+1. Read every option.
+2. Reply to the sender only.
+
+```bash
+# a comment in a code block is no heading
+1. nor is this a step
+```
+
+## `Decision` log (`log-decision`)
+Log it.
+
+## Holds
+1. Hold it.
+2. Release it.
+"""
+
+COVER_DIGEST = """<!-- covers: "Defaults"; "Mode X - Polls" (step 2) -->
+Thirty minutes. Sender only.
+<!-- on-prem only -->
+<!-- covers: "Holds" (steps 1-2) -->
+- "Decision log": hidden from a hosted turn.
+<!-- end on-prem only -->
+<!-- hosted only -->
+## Read the full rules file for these
+- "Mode X - Polls" (step 1): reading the options.
+- "Holds": every step.
+<!-- end hosted only -->
+"""
+
+
+def test_the_coverage_walk_names_each_section_and_step():
+    units = rsp.rule_units(COVER_RULES)
+    assert units == {"Defaults": [], "Mode X - Polls": [1, 2], "Decision log": [], "Holds": [1, 2]}
+    rows = {rsp.unit_label(r): r["where"] for r in rsp.coverage(COVER_RULES, COVER_DIGEST)}
+    assert rows == {"Defaults": "digest", "Mode X - Polls": "digest", "Mode X - Polls, step 1": "full file",
+                    "Mode X - Polls, step 2": "digest", "Decision log": "",
+                    "Holds": "full file", "Holds, step 1": "full file", "Holds, step 2": "full file"}
+
+
+def test_a_covers_comment_without_steps_leaves_the_steps_unnamed():
+    digest = '<!-- covers: "Defaults"; "Mode X - Polls"; "Decision log"; "Holds" (step 1) -->\n'
+    unnamed = [rsp.unit_label(r) for r in rsp.coverage(COVER_RULES, digest) if not r["where"]]
+    assert unnamed == ["Mode X - Polls, step 1", "Mode X - Polls, step 2", "Holds, step 2"]
+
+
+def test_the_hosted_list_reaches_a_hosted_turn_and_not_the_arm():
+    hosted = rsp.hosted_digest(COVER_DIGEST)
+    arm = rsp.fill(COVER_DIGEST)
+    assert "Read the full rules file for these" in hosted and "hidden from a hosted turn" not in hosted
+    assert "Read the full rules file for these" not in arm and "hidden from a hosted turn" in arm
+    assert "<!--" not in hosted and "<!--" not in arm
+
+
+def test_the_repo_digest_names_every_rule_of_the_rules_file():
+    """A section or numbered step added to skills/scheduling-rules.md fails
+    here until prompts/CLAUDE-scheduling-remote.md carries it (a covers
+    comment beside the text) or lists it under "Read the full rules file
+    for these"."""
+    rows = rsp.coverage(rsp.RULES_FILE.read_text(), rsp.REMOTE_FILE.read_text())
+    assert len(rows) >= 30
+    unnamed = [rsp.unit_label(r) for r in rows if not r["where"]]
+    assert unnamed == [], "the digest names none of: " + "; ".join(unnamed)
+    hosted = rsp.hosted_digest(rsp.REMOTE_FILE.read_text())
+    assert "Read the full rules file for these" in hosted
+    assert "Read the full rules file for these" not in rsp.instructions_text()
+    # every name the digest uses is a section of the rules file
+    names = rsp.digest_names(rsp.REMOTE_FILE.read_text())
+    sections = set(rsp.rule_units(rsp.RULES_FILE.read_text()))
+    assert set(names["covers"]) | set(names["pointer"]) <= sections
+
+
+
+def test_the_repo_digest_is_stamped_with_the_current_rules_file():
+    """skills/scheduling-rules.md changed and the digest's stamp did not:
+    every hosted turn falls back to the full file. Check the digest
+    against the changed rules (carry or list each new rule), then run
+    `python3 preprocessor/remote_sched_prompt.py stamp`."""
+    digest, rules = rsp.REMOTE_FILE.read_text(), rsp.RULES_FILE.read_text()
+    assert rsp.digest_stamp(digest) == rsp.rules_sha(rules), (
+        "skills/scheduling-rules.md changed since the digest was stamped: check "
+        "prompts/CLAUDE-scheduling-remote.md against it, then run remote_sched_prompt.py stamp")
+    assert len(rsp.STAMP.findall(digest)) == 1
+    assert rsp.hosted_rules(rules, digest, model_path=MODEL_PATH)["mode"] == "digest"
+    assert rsp.main(["check"]) == 0
+
+
+def test_check_fails_on_a_stale_stamp_or_an_unnamed_rule(tmp_path, monkeypatch, capsys):
+    rules = tmp_path / "rules.md"
+    digest = tmp_path / "digest.md"
+    rules.write_text(COVER_RULES)
+    digest.write_text(rsp.stamp_digest(COVER_DIGEST, COVER_RULES))
+    monkeypatch.setattr(rsp, "RULES_FILE", rules)
+    monkeypatch.setattr(rsp, "REMOTE_FILE", digest)
+    assert rsp.main(["check"]) == 1                      # "Decision log" is unnamed
+    assert "unnamed: the digest names none of these rules; carry or list each one: Decision log" in capsys.readouterr().out
+    digest.write_text(digest.read_text().replace('"Holds": every step.', '"Holds": every step.\n- "Decision log": the log.'))
+    assert rsp.main(["check"]) == 0
+    rules.write_text(COVER_RULES + "\n## A new rule\nIt is new.\n")
+    assert rsp.main(["check"]) == 1
+    out = capsys.readouterr().out
+    assert "stale: the digest's stamp is sha256:" in out and "A new rule" in out
+
+
 # ── the bot's scheduling context in both modes ─────────────────────────
 
 def _bot(tmp_path: Path, *, on: bool, digest: str):
