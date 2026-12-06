@@ -78,7 +78,7 @@ DENIED_RULES: tuple[str, ...] = (
 # user config, auto-memory, rules, output styles, a project's settings or
 # MCP file anywhere, the memory files in the docs and research folders
 # (inside the write paths) and the lane directories
-# (slack_sessions.LANE_ROOT), whose sessions load a CLAUDE.md found there
+# (session_registry.LANE_ROOT), whose sessions load a CLAUDE.md found there
 # or above. They sit in the shared deny list, so they hold in the bypass
 # lanes too, where the deny list is the only tool layer.
 STEERING_RULES: tuple[str, ...] = (

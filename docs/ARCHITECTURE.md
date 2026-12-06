@@ -779,7 +779,7 @@ a draft that exists it posts a new Send card instead. "Draft" takes one
 line of the owner's words (`CardAction.ask`): the turn writes the reply
 that says it, a decline too, and on a question that line is the answer.
 Each row's turn runs in a side session of the thread
-(`slack_sessions.side_key`, one per row) with its own brief and body
+(`session_registry.side_key`, one per row) with its own brief and body
 files, so drafts started one after another are written at the same time
 and post in the thread. The turn that only asks the owner a question runs
 on the thread's own session, which reads the owner's typed answer; a
@@ -2010,7 +2010,7 @@ Two prompts carry all their instructions: the scheduling prompt
 (`prompts/CLAUDE-scheduling.md`, and its compact form for the remote arm) and
 the slim reply prompt. They run outside the tree, each in its own
 directory under the resident's `~/.local/state/ea-lanes/`
-(`slack_sessions.LANES`, `prepare_lane_dir`), so Claude Code adds no
+(`session_registry.LANES`, `prepare_lane_dir`), so Claude Code adds no
 CLAUDE.md or CLAUDE.local.md to them. Claude Code also reads memory
 files above the working directory, and `~/.ea` holds a copy of
 CLAUDE.md, which is why the directories are not under `~/.ea`;
@@ -2018,7 +2018,7 @@ CLAUDE.md, which is why the directories are not under `~/.ea`;
 directory cannot be made clean runs in the tree. Only the project
 subagents are mirrored in. A session's transcript lives in its working
 directory's project folder, so a resume runs where the session began
-(`slack_sessions.session_cwd`), and the paths those prompts use are
+(`session_registry.session_cwd`), and the paths those prompts use are
 absolute.
 
 The core names no person and no institution. The install's own facts
@@ -2698,7 +2698,7 @@ Lifecycle: `scripts/ea-resident-pane.sh ensure|status|stop|rotate`;
 a crashed pane resumes the SAME session id. Sentinel check:
 `resident_pane`.
 
-### 3b. Per-thread sessions (fallback) — `slack_sessions.py`
+### 3b. Per-thread sessions (fallback) — `session_registry.py`
 
 Used when the pane is down, or for threads already sticky to this
 lane. Each Slack thread maps to a persistent headless Claude session:
@@ -2825,7 +2825,7 @@ claim protocol"): the dispatch calls `_claim_event_actions(newer_than=
 dispatch to the files ITS OWN turn staged; anything older belongs to
 whoever wrote it, and the out-of-band sweepers pick that up instead.
 A per-thread turn also has a staging token, the first 8 hex characters
-of its session id (`slack_sessions.stage_token`). Its prompt names the
+of its session id (`session_registry.stage_token`). Its prompt names the
 token (`STAGE_TOKEN_NOTE`), and the turn writes
 `pending-event.<token>.json` in place of `pending-event.json`, and the
 same for every other kind. Two turns that stage at the same time, such
@@ -4252,7 +4252,7 @@ Files that participate in prompt construction and action execution:
 
 Every place the user talks to the EA is a Claude session run as ea-bot in
 `/home/ea-bot/ea-system`; what makes one "a Slack thread's", "a channel's"
-or "the shell's" is a registry row. `preprocessor/slack_sessions.py` maps
+or "the shell's" is a registry row. `preprocessor/session_registry.py` maps
 thread_ts to a session (`adopt()` binds a thread to an EXISTING session,
 `set_title()`/`recent()` are the conversation index, and `names()` gives
 the web chat the names the owner gave conversations, its titles in Recent);
@@ -4267,7 +4267,7 @@ session has no transcript yet starts with the full prompt. A project
 room's session that has passed `rooms.rotate_bytes` (ea-config) is
 replaced before the turn (`_maybe_rotate_room_session`): the room keeps
 its model and effort, its threads move to the new session
-(`slack_sessions.repoint_session`), and the new session starts with the
+(`session_registry.repoint_session`), and the new session starts with the
 project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through

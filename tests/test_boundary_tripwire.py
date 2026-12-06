@@ -243,14 +243,14 @@ WRITERS = [
     W("outbound_review", lambda m, p: m.write_cursor("2026-09-29T00:00:00", p), name="state/outbound-review-seen.json"),
     W("resident_context", lambda m, p: m._write_state({"threads": {}}), attr="STATE_FILE"),
     W("resident_bridge", lambda m, p: m._save_router_state({"posted": []}), attr="ROUTER_STATE_FILE"),
-    W("slack_sessions", lambda m, p: m._mutate(lambda rows: True), attr="REGISTRY"),
+    W("session_registry", lambda m, p: m._mutate(lambda rows: True), attr="REGISTRY"),
     W("retry_policy", lambda m, p: m._save_all({}), attr="STATE_FILE"),
     # atomic_io after a read of the target with the resident's access
     W("retry_policy", lambda m, p: m.CircuitBreaker("tripwire").record_failure("x"), attr="STATE_FILE"),
     W("retry_policy", lambda m, p: m.TickBackoff("tripwire").throttled("x"), attr="TICK_BACKOFF_FILE"),
     W("retry_policy", lambda m, p: (m.TickBackoff("tripwire").throttled("x"),
                                     m.TickBackoff("tripwire").take()), attr="TICK_BACKOFF_FILE"),
-    W("slack_sessions", lambda m, p: m.adopt(ONE_TS, ONE_SESSION, require_file=False), attr="REGISTRY"),
+    W("session_registry", lambda m, p: m.adopt(ONE_TS, ONE_SESSION, require_file=False), attr="REGISTRY"),
     # plugins (docs/plugins.md): the click token, the verb alias hint, an
     # agent-zone release written into the resident's plugins dir
     W("plugin_mail", lambda m, p: m.deliver("x", "agent", [{"id": "m1", "received": "",

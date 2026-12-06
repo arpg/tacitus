@@ -57,7 +57,7 @@ def test_a_link_into_ea_bots_tree_is_resolved_first(tmp_path):
 def test_the_owner_side_python_comes_from_the_checked_tree():
     body = SHELL[SHELL.index("esac\n"):]
     assert "$SCRIPT_DIR/../preprocessor" not in SHELL
-    for script in ("ea_config.py", "plugin_registry.py", "slack_sessions.py"):
+    for script in ("ea_config.py", "plugin_registry.py", "session_registry.py"):
         assert f'"$CODE_DIR/preprocessor/{script}"' in body, script
     # the inline snippets never import from the caller's working directory
     assert "python3 -c" not in SHELL.replace("`python3 -c`", "")

@@ -397,9 +397,9 @@ def test_the_context_files_are_the_ones_claude_code_finds_and_are_read_as_the_re
 
 
 def test_the_memory_folder_is_the_one_claude_code_keeps_for_the_directory():
-    import slack_sessions
+    import session_registry
     assert ct.memory_dir(ct.BOT_TREE) == (ct.BOT_HOME / ".claude" / "projects"
-                                          / slack_sessions.project_dir_name(os.path.realpath(str(ct.BOT_TREE)))
+                                          / session_registry.project_dir_name(os.path.realpath(str(ct.BOT_TREE)))
                                           / "memory")
 
 

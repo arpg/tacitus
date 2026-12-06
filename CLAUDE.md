@@ -234,7 +234,7 @@ that skill is authoritative for the request.
 ## Channels, threads, DMs and the shell: one colleague, many rooms
 
 Every place the user talks to you is a Claude session in this project
-directory; registries say which (`preprocessor/slack_sessions.py`,
+directory; registries say which (`preprocessor/session_registry.py`,
 `preprocessor/ea_channels.py`).
 
 - **The EA channel.** Each thread is its own session. `conversations`

@@ -276,7 +276,7 @@ _MEMORY_HEAD = """Your memory is the folder {dir}. The Claude sessions of this E
 
 def memory_dir(claude_cwd) -> Path:
     """The Claude memory folder for a working directory (the project folder
-    slack_sessions.project_dir_name names)."""
+    session_registry.project_dir_name names)."""
     name = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(str(claude_cwd)))
     return BOT_HOME / ".claude" / "projects" / name / "memory"
 

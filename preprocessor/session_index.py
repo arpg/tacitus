@@ -46,11 +46,11 @@ if str(_HERE) not in sys.path:
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 CLAUDE_HOME = Path(os.environ.get("EA_CLAUDE_HOME", str(Path.home() / ".claude")))
 HISTORY = CLAUDE_HOME / "history.jsonl"
-from slack_sessions import LANES, ea_bot_home, lane_dir, project_dir_name  # noqa: E402
+from session_registry import LANES, ea_bot_home, lane_dir, project_dir_name  # noqa: E402
 PROJECT_DIR_NAME = os.environ.get("EA_CLAUDE_PROJECT_DIR") or project_dir_name(
     os.path.realpath(os.path.join(ea_bot_home(), "ea-system")))
 SESSIONS_DIR = CLAUDE_HOME / "projects" / PROJECT_DIR_NAME
-# The lanes that run outside the tree (slack_sessions.LANES) keep their
+# The lanes that run outside the tree (session_registry.LANES) keep their
 # transcripts in their own working directory's project folder.
 LANE_SESSIONS_DIRS = [CLAUDE_HOME / "projects" / project_dir_name(os.path.realpath(str(lane_dir(lane))))
                       for lane in LANES]
@@ -178,7 +178,7 @@ def _registries() -> tuple[dict, dict]:
     threads: dict = {}
     rooms: dict = {}
     try:
-        import slack_sessions as ss
+        import session_registry as ss
         for ts, entry in ss._load().items():
             sid = (entry.get("session_id") or "").lower()
             if sid:

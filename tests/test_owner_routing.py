@@ -361,8 +361,8 @@ def test_an_existing_room_answer_names_only_a_room_the_bot_serves(monkeypatch):
 
 def test_an_existing_session_room_the_bot_did_not_create_is_refused(monkeypatch, tmp_path):
     sid = "0123abcd-0000-4000-8000-000000000000"
-    from preprocessor import slack_sessions
-    monkeypatch.setattr(slack_sessions, "session_file", lambda s: tmp_path)
+    from preprocessor import session_registry
+    monkeypatch.setattr(session_registry, "session_file", lambda s: tmp_path)
     ns, fe, _, _, _ = _room_ns(monkeypatch, owned=[],
                                registry={STRANGER_ROOM: {"session_id": sid, "kind": "session"}})
     res = ns["_open_session_channel"](sid)

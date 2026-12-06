@@ -26,7 +26,7 @@ sys.path.insert(0, str(REPO / "preprocessor"))
 
 from preprocessor import ea_channels as ch  # noqa: E402
 from preprocessor import ea_config  # noqa: E402
-from preprocessor import slack_sessions as ss  # noqa: E402
+from preprocessor import session_registry as ss  # noqa: E402
 
 BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
 CHANNEL = "C0ROOMROT01"

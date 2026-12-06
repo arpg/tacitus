@@ -54,7 +54,7 @@ A chat message can be handled in one of two ways. The bot
 | Lane | What it is | When used |
 |---|---|---|
 | **Resident pane** (primary) | One persistent interactive Claude session in a tmux pane, running as `ea-bot`. Every message is pasted into it. | Default. `resident_bridge.py` owns it. |
-| **Per-thread session** (fallback) | A `claude --resume <uuid>` subprocess, one session id per Slack thread. | Only when the pane is down, unhealthy, or already busy with another thread. `slack_sessions.py` owns it. |
+| **Per-thread session** (fallback) | A `claude --resume <uuid>` subprocess, one session id per Slack thread. | Only when the pane is down, unhealthy, or already busy with another thread. `session_registry.py` owns it. |
 
 The bot reaches its chat platform through a front-end layer
 (`preprocessor/chat/`). `FRONTEND` is the platform `chat.frontend` in
@@ -64,7 +64,7 @@ platform's events into neutral `InboundMessage` and `ActionEvent`
 values and dispatches them through one handler registry, which the bot
 binds as `app`, so the lanes above never see which platform a message
 came from. A thread key is an opaque string: a Slack ts, or a web chat
-`t<seq>` key. It is the key `slack_sessions.py` and
+`t<seq>` key. It is the key `session_registry.py` and
 the bridge's `[slack-dispatch thread=...]` marker already carry. The
 dispatch text the resident receives and the prompt wording come from the
 frontend's `prompt_strings()`; on Slack they are the sentences they have

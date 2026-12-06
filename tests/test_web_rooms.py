@@ -170,7 +170,7 @@ def bot(tmp_path, monkeypatch):
     """(namespace, frontend, project store, adopted sessions, log) with the
     bot's room functions exec'd against `frontend`, a started web chat."""
     import preprocessor
-    from preprocessor import ea_config, slack_sessions
+    from preprocessor import ea_config, session_registry
     import briefing_rooms  # noqa: F401  (its `import ea_channels` is the bare module)
     import ea_channels as bare_channels
     private = tmp_path / "private"
@@ -188,11 +188,11 @@ def bot(tmp_path, monkeypatch):
     transcript = tmp_path / f"{SID}.jsonl"
     transcript.write_text("{}\n")
     adopted: list = []
-    monkeypatch.setattr(slack_sessions, "session_file", lambda sid: transcript)
-    monkeypatch.setattr(slack_sessions, "describe", lambda key: None)
-    monkeypatch.setattr(slack_sessions, "find_thread", lambda sid: "")
-    monkeypatch.setattr(slack_sessions, "has", lambda key: False)
-    monkeypatch.setattr(slack_sessions, "adopt",
+    monkeypatch.setattr(session_registry, "session_file", lambda sid: transcript)
+    monkeypatch.setattr(session_registry, "describe", lambda key: None)
+    monkeypatch.setattr(session_registry, "find_thread", lambda sid: "")
+    monkeypatch.setattr(session_registry, "has", lambda key: False)
+    monkeypatch.setattr(session_registry, "adopt",
                         lambda key, sid, **kw: adopted.append((key, sid, kw)))
     monkeypatch.setattr(ea_config, "get_models", lambda: {"room_specialist": "spec-model"})
     monkeypatch.setattr(ea_config, "get_efforts", lambda: {"room_specialist": "high"})

@@ -88,7 +88,7 @@ def _seed():
               (THREAD, "[Pasted text #1 +173 lines]", 60 * 30),
               (ME, "hello", 1)])
     # registries: the thread has a title, the fable session has a room
-    import slack_sessions as ss
+    import session_registry as ss
     ss.REGISTRY = EA_DIR / "state" / "slack-sessions.json"
     ss.REGISTRY.write_text(json.dumps({"1788000000.1": {
         "session_id": THREAD, "created": NOW.isoformat(), "last_used": NOW.isoformat(),

@@ -428,7 +428,7 @@ def test_each_rows_draft_runs_beside_the_others():
     """Draft it on two rows, one after the other: each turn has a side
     session of the thread, keyed by its row, and files named by its own
     status line, so neither waits for the other or writes over its body."""
-    from preprocessor import slack_sessions as ss
+    from preprocessor import session_registry as ss
     ns, calls = _bot([_q("ann", 4), _q("bo", 5)])
     _tick(ns)
     ns["handle_review_replies"](_ev(calls["cards"][0].actions[0].value, "m1", "t1"))
@@ -476,7 +476,7 @@ def test_the_question_first_is_the_threads_own_turn():
     turn asks, and the owner answers with a message in the thread, so it
     runs on the thread's session. An answer, picked or written, drafts in
     the row's side session."""
-    from preprocessor import slack_sessions as ss
+    from preprocessor import session_registry as ss
     ns, calls = _bot([_q("lee", 8, queued=ASKED)])
     _tick(ns)
     card = calls["cards"][0]

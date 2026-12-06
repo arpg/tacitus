@@ -2195,7 +2195,7 @@ _SESSION_LOCKS: dict[str, threading.Lock] = {}
 _SESSION_LOCKS_GUARD = threading.Lock()
 SESSION_WAIT_MAX_S = 20 * 60
 # What a resumed thread session reads before the thread so far, when side
-# sessions (slack_sessions.side_key) have posted in its thread.
+# sessions (session_registry.side_key) have posted in its thread.
 SIDE_HISTORY_NOTE = (
     "Turns started from the cards in this thread ran in sessions of their own, so "
     "this conversation has not seen all of the thread. A question one of them asked "
@@ -2204,7 +2204,7 @@ SIDE_HISTORY_NOTE = (
 
 
 # What a per-thread turn's prompt says about staged files: the session's
-# staging token (slack_sessions.stage_token) and the names it gives them.
+# staging token (session_registry.stage_token) and the names it gives them.
 STAGE_TOKEN_NOTE = (
     "Button files: this conversation stages them under its own token, {token}, because "
     "other conversations stage theirs at the same time. Wherever your instructions name a "
@@ -2267,7 +2267,7 @@ def _cancel_thread_runs(channel: str, thread_ts: str) -> list[str]:
         # the thread's next turn withdraws it (turn_cancel.take_stop_note).
         # Written before the stop, so a message waiting on this session
         # reads it.
-        from preprocessor import slack_sessions as _ss
+        from preprocessor import session_registry as _ss
         keys = _turn_cancel.stopped_session_keys(d)
         for key in _turn_cancel.record_stop(_ss, keys, str(d.get("user_msg") or "")):
             log.warning(f"could not record the stopped request on session {key}")
@@ -2566,10 +2566,10 @@ _LANE_CWDS: dict[str, Path] = {}
 
 def _lane_cwd(lane: str) -> "Path | None":
     """The working directory of a lane that runs outside the deployed tree
-    (slack_sessions.prepare_lane_dir), made once per process and checked
+    (session_registry.prepare_lane_dir), made once per process and checked
     on every turn. None, and the tree, when it cannot be made or a memory
     file sits in it or above it."""
-    from preprocessor import slack_sessions as _sessions_mod
+    from preprocessor import session_registry as _sessions_mod
     d = _LANE_CWDS.get(lane)
     if d is not None and d.is_dir() and not _claude_cli.memory_on_path(d):
         return d
@@ -6495,7 +6495,7 @@ def _letter_turn(prompt: str, channel: str, thread: str, user_id: str, case_id: 
         log.warning(f"case turn status post failed: {e}")
         return ""
     ts = posted.id
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     key = _sessions.side_key(thread or ts, f"letter-{case_id}")
     threading.Thread(target=handle_message_async,
                      args=(channel, thread or ts, ts, prompt, user_id, True),
@@ -7741,7 +7741,7 @@ def _dispatch_reply_draft(row: dict, channel: str, thread_ts: str, user_id: str,
         if ts in _active_threads:
             return True
         _active_threads.add(ts)
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     key = "" if asks else _sessions.side_key(thread_ts or ts, f"reply-{row['id']}")
     files = (_body_file_path(ts, "brief"), _body_file_path(ts))
     parts: list = []
@@ -8968,7 +8968,7 @@ def _commute_turn(spec: dict) -> str:
     while len(_TURN_WORDS) >= _TURN_WORDS_MAX:
         _TURN_WORDS.pop(next(iter(_TURN_WORDS)))
     _TURN_WORDS[str(ts)] = {"kind": "order", "words": "", "handoff": False}
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     skey = _sessions.side_key(thread or ts, f"commute-{spec.get('commute')}-{spec.get('label')}")
     threading.Thread(target=handle_message_async,
                      args=(channel, thread or ts, ts, str(spec["prompt"]), OWNER_SLACK_USER_ID, True),
@@ -13091,7 +13091,7 @@ def _recard_event_change(kind: str, channel: str, thread_ts: str, event_data: di
 # for it.
 #
 # Staging tokens. A per-thread turn's prompt names its session's token
-# (slack_sessions.stage_token), and the turn writes
+# (session_registry.stage_token), and the turn writes
 # state/<name>.<token>.json in place of state/<name>.json. Two turns that
 # stage at the same time then never write over each other, and a turn's
 # claim takes its own token's files and the bare names staged during the
@@ -13252,7 +13252,7 @@ def _token_route(token: str) -> dict:
     """The route of a staged file that names none: the thread of the
     session whose staging token it carries, and that thread's channel."""
     try:
-        from preprocessor import slack_sessions as _sessions
+        from preprocessor import session_registry as _sessions
         thread, meta = _sessions.by_stage_token(token)
     except Exception as e:
         log.warning(f"staging token {token} has no thread: {e}")
@@ -14050,7 +14050,7 @@ def _try_resident_dispatch(channel: str, thread_ts: str, msg_ts: str,
     from preprocessor import resident_bridge as _resident
     from preprocessor import resident_context as _rctx
     from preprocessor import draft_events as _draft_events
-    from preprocessor import slack_sessions as _sticky
+    from preprocessor import session_registry as _sticky
 
     # Sticky routing: a thread already living on the per-thread session
     # path stays there (its context is in THAT session, not the pane).
@@ -14716,9 +14716,9 @@ NAMES_TTL_S = 30.0
 
 
 def _conversation_names() -> dict:
-    """{thread key: name} for the web chat's titles (slack_sessions.names)."""
+    """{thread key: name} for the web chat's titles (session_registry.names)."""
     if _NAMES_CACHE[0] is None or time.monotonic() - _NAMES_CACHE[0] > NAMES_TTL_S:
-        from preprocessor import slack_sessions as _sessions_mod
+        from preprocessor import session_registry as _sessions_mod
         _NAMES_CACHE[:] = [time.monotonic(), _sessions_mod.names()]
     return _NAMES_CACHE[1]
 
@@ -14736,7 +14736,7 @@ def _colleague_command(channel: str, thread_ts: str, msg_ts: str,
 
     Returns None when the message is not one of them; otherwise
     {"ok": bool, "text": reply}. No Claude call on this path."""
-    from preprocessor import slack_sessions as _sessions_mod
+    from preprocessor import session_registry as _sessions_mod
     text = (user_msg or "").strip()
 
     if _VERSION_RE.match(text):
@@ -14911,7 +14911,7 @@ def _open_session_channel(session_id: str, model: str = "") -> dict:
     if not _rooms_on():
         return {"ok": False, "rooms_off": True, "text": ROOMS_OFF_TEXT}
     from preprocessor import ea_channels as _ea_channels
-    from preprocessor import slack_sessions as _sessions_mod
+    from preprocessor import session_registry as _sessions_mod
     sid = (session_id or "").strip().lower()
     if not _sessions_mod.SESSION_ID_RE.match(sid):
         return {"ok": False, "text": f":x: `{session_id}` is not a session id."}
@@ -15719,7 +15719,7 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
     if _cmd:
         try:
             from preprocessor import model_arms as _arms
-            from preprocessor import slack_sessions as _sess
+            from preprocessor import session_registry as _sess
             lane = _turn_lane(channel, "")
             floor_note = _tiers.chat_floor_note(lane) if _cmd.get("tier") == "local" else ""
             if floor_note:
@@ -15760,7 +15760,7 @@ def _handle_bot_command(channel: str, thread_ts: str, msg_ts: str,
         r"(?:\s+(?:as|with|model)\s+(\S+))?\s*$",
         user_msg.strip(), re.I)
     if _adopt:
-        from preprocessor import slack_sessions as _sessions_mod
+        from preprocessor import session_registry as _sessions_mod
         sid, model = _adopt.group(1).lower(), (_adopt.group(2) or "")
         try:
             # `as fable` / `as opus` name a tier; any other word is a model id
@@ -15822,7 +15822,7 @@ def _bind_room_session(channel: str, thread_ts: str) -> None:
     own specialist, minted on the room's first message and kept on the
     channel row. Every new thread in either kind of room is bound to that
     session before the registry lookup."""
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     room = _channel_scope(channel) if channel != CHANNEL_ID else None
     if not room or _sessions.has(thread_ts):
         return
@@ -15862,7 +15862,7 @@ ROOM_ROTATION_NOTE = (
 def _session_bytes(session_id: str) -> int | None:
     """Size of a session's transcript, read as ea-bot (its home is not the
     owner's to stat). None when it cannot be read."""
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     try:
         r = subprocess.run(["sudo", "-n", "-u", EA_BOT_USER, "stat", "-c", "%s",
                             str(_sessions.session_file(session_id))],
@@ -15903,7 +15903,7 @@ def _maybe_rotate_room_session(channel: str, thread_ts: str,
         return ""
     from preprocessor import ea_config as _ea_config
     from preprocessor import ea_channels as _ea_channels
-    from preprocessor import slack_sessions as _sessions
+    from preprocessor import session_registry as _sessions
     limit = _ea_config.get_room_rotate_bytes()
     if limit <= 0:
         return ""
@@ -16810,14 +16810,14 @@ def handle_message_async(
     """Run Claude in a background thread and post the response.
     `timeout_s` replaces the mono limit for this turn (a batched hand-off).
     `session_key` runs the turn in a side session of the thread
-    (slack_sessions.side_key) in place of the thread's own, so it does not
+    (session_registry.side_key) in place of the thread's own, so it does not
     wait for the thread's other turns; its posts still go to the thread.
     A hand-off ask with `handoff_reads` off runs in a fresh side session
     of its own: what earlier turns of the conversation read at a higher
     level is not in its context (handoff_file.py)."""
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
     if asked.get("handoff") and asked.get("mode") != "full" and not session_key:
-        from preprocessor import slack_sessions as _hs
+        from preprocessor import session_registry as _hs
         session_key = _hs.side_key(thread_ts, f"handoff-{msg_ts}")
     skey = session_key or thread_ts
     run_id = ""          # set once the mono lane actually spawns Claude
@@ -16940,7 +16940,7 @@ def handle_message_async(
                       thread_ts, t_started)
     if quick is not None and quick.outcome in ("answered", "repeat"):
         if quick.note:
-            from preprocessor import slack_sessions as _qs
+            from preprocessor import session_registry as _qs
             _quick.remember_note(_qs, thread_ts, quick.note)
         _swap_reaction(channel, msg_ts, ack, "white_check_mark")
         with _active_lock:
@@ -17050,7 +17050,7 @@ actually want.
         # decisions, and plans its own multi-step work sequentially inside
         # the session. Nothing splits one intent into parallel blind steps,
         # and no regex fast-path intercepts a nuanced request.
-        from preprocessor import slack_sessions as _sessions
+        from preprocessor import session_registry as _sessions
         # A #tmp- channel mirrors ONE session: every new thread in it is
         # bound to that session before lookup, so the whole room is one
         # conversation.
@@ -17504,7 +17504,7 @@ blocked tools in your output — the user does not need to know.
         if conv_block:
             prompt = prompt + "\n\n" + conv_block
             size_parts.append(("indexes", conv_block))
-        # Side sessions post in this thread too (slack_sessions.side_key),
+        # Side sessions post in this thread too (session_registry.side_key),
         # and this conversation did not make their drafts: their ids, so a
         # change the owner asks for here revises the right one.
         side_drafts = (_side_drafts_note(thread_ts)
@@ -17523,9 +17523,9 @@ blocked tools in your output — the user does not need to know.
         fresh_parts, fresh_kind = list(size_parts), prompt_kind
         # The scheduling prompt and the slim reply prompt carry all their
         # instructions, so they run outside the deployed tree, where Claude
-        # Code adds no CLAUDE.md or CLAUDE.local.md (slack_sessions.LANES).
+        # Code adds no CLAUDE.md or CLAUDE.local.md (session_registry.LANES).
         # A fresh run takes the directory of this turn's prompt; a resume
-        # takes the one its session began in (slack_sessions.session_cwd).
+        # takes the one its session began in (session_registry.session_cwd).
         prompt_lane = "scheduling" if scheduling_only else "reply" if reply_only else ""
         prompt_cwd = _lane_cwd(prompt_lane) if prompt_lane else None
         # The Claude redo of a remote turn runs without --bare in the

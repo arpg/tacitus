@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for preprocessor/slack_sessions.py (session-per-thread registry).
+"""Tests for preprocessor/session_registry.py (session-per-thread registry).
 
 Each Slack thread maps to one persistent Claude session. Covers
 lookup() semantics, age expiry, meta persistence (use_mcp),
@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE.parent / "preprocessor"))
 # so the calls act directly on the test's temp paths.
 os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-slack-sessions-")
 
-import slack_sessions as ss  # noqa: E402
+import session_registry as ss  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
 
@@ -310,7 +310,7 @@ def test_registry_cli_round_trip():
         (d / "sessions" / f"{sid}.jsonl").write_text("{}\n")
         env = dict(EA_DIR=str(d), EA_CLAUDE_SESSIONS_DIR=str(d / "sessions"),
                    PATH=host_tools.stub_path(base="/usr/bin:/bin"))
-        cli = str(HERE.parent / "preprocessor" / "slack_sessions.py")
+        cli = str(HERE.parent / "preprocessor" / "session_registry.py")
         r = subprocess.run([sys.executable, cli, "adopt", "--thread", "1.2",
                             "--session", sid], capture_output=True, text=True, env=env)
         assert r.returncode == 0 and json.loads(r.stdout)["ok"], r.stdout + r.stderr

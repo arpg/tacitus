@@ -12,7 +12,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "preprocessor"))
 import claude_cli  # noqa: E402
-import slack_sessions as ss  # noqa: E402
+import session_registry as ss  # noqa: E402
 
 ARGS = ["-p", "x", "--output-format", "json"]
 SID = "0f0e0d0c-0b0a-4908-8706-050403020100"

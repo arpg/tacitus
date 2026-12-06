@@ -16,7 +16,7 @@
 # A new interactive session prints its id first. In Slack, "adopt session
 # <uuid>" in any thread continues that conversation there; --resume or
 # --thread brings it back here. One driver at a time (see
-# preprocessor/slack_sessions.py).
+# preprocessor/session_registry.py).
 #
 # Why this exists:
 #   The button-required confirm-token gate (graph_actions.py:cmd_send_draft
@@ -37,7 +37,7 @@ EA_BOT_HOME=$(cd / && python3 -I -c 'import pwd; print(pwd.getpwnam("ea-bot").pw
     || { echo "ea-bot-shell: no ea-bot user" >&2; exit 1; }
 
 # This script and the owner-side code it runs (the deny lists,
-# ea_config.py, plugin_registry.py, slack_sessions.py) come from the tree it
+# ea_config.py, plugin_registry.py, session_registry.py) come from the tree it
 # sits in. ea-bot owns the directory above its ~/ea-system and can swap that
 # tree, so the owner never runs it from there: run the deployed copy in
 # /opt/ea-system, whose parent root owns (deploy/harden-permissions.sh), or
@@ -110,7 +110,7 @@ case "${1:-}" in
     --thread)
         THREAD_TS="${2:?--thread needs a Slack thread_ts}"; shift 2
         RESUME_ID=$(EA_DIR="$EA_BOT_HOME/.ea" python3 \
-            "$CODE_DIR/preprocessor/slack_sessions.py" show \
+            "$CODE_DIR/preprocessor/session_registry.py" show \
             --thread "$THREAD_TS" 2>/dev/null \
             | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print((d.get("entry") or {}).get("session_id",""))')
         if [[ -z "$RESUME_ID" ]]; then

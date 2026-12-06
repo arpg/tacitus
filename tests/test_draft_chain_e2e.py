@@ -822,7 +822,7 @@ def test_s3_a_token_names_the_thread_of_its_session():
     gives its thread's key, and a token two sessions share gives none."""
     import importlib
     sys.path.insert(0, str(HERE.parent))
-    ss = importlib.import_module("preprocessor.slack_sessions")   # what _token_route imports
+    ss = importlib.import_module("preprocessor.session_registry")   # what _token_route imports
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         saved = ss.REGISTRY
