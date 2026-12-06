@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 REPO = Path(__file__).resolve().parent.parent
 SETUP = REPO / "docs/SETUP.md"
@@ -185,7 +186,7 @@ def test_connectors_are_the_claude_ai_account_ones_the_allowlists_grant():
     """The lanes grant mcp__claude_ai_* tools: claude.ai account connectors,
     enabled in claude.ai, never servers `claude mcp add` makes (whose flag
     is --transport, not --type)."""
-    lanes = (REPO / "run-agent.sh").read_text() + (REPO / "ea-chat-bot.py").read_text()
+    lanes = (REPO / "run-agent.sh").read_text() + bot_source.text()
     assert "mcp__claude_ai_Gmail__" in lanes and "mcp__claude_ai_Google_Calendar__" in lanes
     stale = []
     for p in tree_files():

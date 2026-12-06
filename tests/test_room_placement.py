@@ -328,7 +328,8 @@ def test_the_repair_reads_turn_windows_from_the_bot_log(tmp_path):
 
 # ── the bot passes the room to every run of the turn ──────────────────
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def test_the_bot_sets_the_room_project_for_every_run_of_a_room_turn():
@@ -337,9 +338,8 @@ def test_the_bot_sets_the_room_project_for_every_run_of_a_room_turn():
     import uuid
     ns = {"threading": threading, "time": time, "uuid": uuid,
           "TIMEOUT_SECONDS": 600, "ROOM_TIMEOUT_SECONDS": 1200}
-    start = BOT_SRC.index("# Dispatch run identity")
-    end = BOT_SRC.index("# Watchdog: track last message received", start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[block]", "exec"), ns)
+    block = bot_source.block("# Dispatch run identity", "# Watchdog: track last message received")
+    exec(compile(block, "ea-chat-bot.py[block]", "exec"), ns)
     ns["_register_dispatch"]("run-1", "r13", "t100", room_project="tern-geo")
     ns["_register_dispatch"]("run-2", "main", "t101")
     assert ns["_room_env"]("run-1") == {"EA_ROOM_PROJECT": "tern-geo"}

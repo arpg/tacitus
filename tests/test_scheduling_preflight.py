@@ -26,7 +26,8 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-BOT_SRC = (HERE.parent / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 DENVER = ZoneInfo("America/Denver")
 NOW = datetime(2026, 6, 1, 9, 0, tzinfo=DENVER)        # a Monday
 

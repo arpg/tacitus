@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import google_calendar_client as g  # noqa: E402
 import graph_actions as ga  # noqa: E402
 import mail_mediation as M  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 FAMILY = "xan.marchetti45@example.com"
 
@@ -162,7 +163,7 @@ def test_the_resident_still_cannot_reach_it():
 # --- the bot ----------------------------------------------------------------
 
 def _bot_fn(name):
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index(f"\ndef {name}(")
     ends = [i for i in (src.find("\ndef ", start + 1), src.find("\n@", start + 1),
                         src.find("\n# ", start + 1)) if i > 0]
@@ -176,7 +177,7 @@ def _cards_ns():
 
     import brand
     import chat
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("# ── Confirmation cards")
     ns = {"json": json, "_chat": chat, "dataclasses": dataclasses, "_brand": brand,
           "FRONTEND": types.SimpleNamespace()}

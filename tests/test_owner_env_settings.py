@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 
 import owner_trust  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _clear(monkeypatch, *names):
@@ -78,7 +79,7 @@ def test_graph_redirect_only_loopback():
 def test_bot_takes_only_known_secrets():
     """The bot fills os.environ from owner_trust.owner_secrets, not from a
     file's every line."""
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     head = src[: src.index("FRONTEND = _chat.load_frontend()")]
     assert "_owner_trust.owner_secrets()" in head
     assert ".env.secrets\"" not in head.replace("~/.ea/.env.secrets", "")

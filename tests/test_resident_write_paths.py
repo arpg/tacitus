@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 
 import resident_write_paths as RW  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 HOME = "/home/ea-bot"
 EA = "/home/ea-bot/.ea"
@@ -114,7 +115,7 @@ def _grant_tokens(text: str) -> set[str]:
 
 
 def test_bot_grants_no_bare_write_or_edit():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     m = re.search(r"_BASH_ONLY_TOOLS = \((.*?)\n\)", src, re.S)
     assert m
     toks = _grant_tokens(m.group(1))

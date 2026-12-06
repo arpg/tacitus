@@ -283,7 +283,8 @@ def test_the_missed_closure_log_still_takes_a_claimed_row(led, monkeypatch, caps
 
 # ── the bot's side of the check ───────────────────────────────────────
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _bot_block(start: str, end: str, ns: dict) -> dict:

@@ -26,6 +26,7 @@ import ledger  # noqa: E402
 import model_routing as mr  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import web_thread_state as wts  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOW = 1_800_000_000.0
 MIN = 60.0
@@ -1738,7 +1739,7 @@ def test_the_routing_table_names_the_task_and_never_warns_for_its_default(monkey
 
 
 def test_the_bot_turns_the_states_on_for_its_web_chat():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "_web_thread_state.enable(_web)" in bot
     f = WebFrontend.from_config({}, store_path="/nonexistent/webchat.sqlite")
     assert wts.enable(f) and f.thread_states.ledger is wts.ledger_rows \

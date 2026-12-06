@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import doc_write as dw  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 docx = pytest.importorskip("docx")
 
@@ -106,7 +107,7 @@ def test_the_cli_writes_from_a_file_and_reports_json(tmp_path):
 
 
 def test_the_lanes_allow_the_writer():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "Bash(python3 {script_dir}/preprocessor/doc_write.py *)," in bot
     assert "doc_write.py docx --in" in bot, "the chat prompt names the writer"
     agent = (ROOT / "run-agent.sh").read_text()

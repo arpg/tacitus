@@ -450,7 +450,8 @@ def test_the_send_checks_read_his_dashes_from_the_record(box):
 
 # ── the wiring ────────────────────────────────────────────────────────
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text(encoding="utf-8")
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _fn_body(name: str) -> str:

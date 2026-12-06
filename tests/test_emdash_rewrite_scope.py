@@ -33,7 +33,8 @@ import atomic_io as _atomic  # noqa: E402
 import chat as _chat  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 # One scratch dir for the pure-function tests; the behavioural
 # ones take their own TemporaryDirectory.
 _TMPROOT = Path(tempfile.mkdtemp(prefix="ea-emdash-tests-"))

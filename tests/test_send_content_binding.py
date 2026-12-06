@@ -83,7 +83,8 @@ import mail_actions as ma  # noqa: E402
 import mail_mediation as MM  # noqa: E402
 import scheduled_sends as S  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 DRAFT = "AAMkDraftUnderReview="
 CONV = "AAQkConversation="
