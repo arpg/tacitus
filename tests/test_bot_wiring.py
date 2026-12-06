@@ -1398,6 +1398,55 @@ def test_a_lapsed_login_posts_the_fix_not_the_cli_line():
     assert "ea-bot-token.sh" in msg
 
 
+# ---------------------------------------------------------------------------
+# Every name the bot's functions read exists in the file
+# ---------------------------------------------------------------------------
+
+def _undefined_names(src: str, name: str) -> dict:
+    """{name: the function that reads it} for each global a function of
+    `src` reads that the module never defines, imports or assigns (and that
+    is no builtin). Python finds such a name only when the line runs."""
+    import builtins
+    import symtable
+    top = symtable.symtable(src, name, "exec")
+    defined = {s.get_name() for s in top.get_symbols()
+               if s.is_assigned() or s.is_imported() or s.is_namespace()}
+    defined |= set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__package__",
+                                     "__conditional_annotations__"}
+
+    def assigned_as_global(table):
+        for s in table.get_symbols():
+            if s.is_global() and s.is_assigned():
+                defined.add(s.get_name())           # `global x` then `x = ...` in a function
+        for child in table.get_children():
+            assigned_as_global(child)
+
+    out: dict = {}
+
+    def read(table):
+        for s in table.get_symbols():
+            if s.is_referenced() and s.is_global() and s.get_name() not in defined:
+                out.setdefault(s.get_name(), table.get_name())
+        for child in table.get_children():
+            read(child)
+
+    for child in top.get_children():
+        assigned_as_global(child)
+    for child in top.get_children():
+        read(child)
+    return out
+
+
+def test_no_function_of_the_bot_reads_a_name_the_file_does_not_define():
+    """Two changes that each pass alone can leave one: the first calls a
+    helper, the second removes it. The Send tap then failed with a
+    NameError the day both were on main, and no test had run that line."""
+    assert _undefined_names(BOT_SRC, "ea-chat-bot.py") == {}
+    broken = BOT_SRC.replace("batches=dict)", "batches=_a_helper_that_is_gone)")
+    assert broken != BOT_SRC
+    assert _undefined_names(broken, "ea-chat-bot.py") == {"_a_helper_that_is_gone": "_gate_proof"}
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

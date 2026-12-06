@@ -5094,12 +5094,16 @@ def _card_value(ev) -> dict:
 # ---------------------------------------------------------------------------
 def _gate_proof(ev, answer):
     """The web chat's hook for a tap (WebFrontend.proof): the request the
-    owner's device must sign for this Send, Schedule or Send all, or the
-    device's answer handed to the gate (gate_passkey_page.tap). The drafts
-    and their fingerprints come from the bot's own records of its cards."""
+    owner's device must sign for this Send or Schedule, or the device's
+    answer handed to the gate (gate_passkey_page.tap). The drafts and their
+    fingerprints come from the bot's own records of its cards. The bot
+    posts no "send all" card, so no tap stands for a batch.
+
+    A name this function reads must exist in this file: an undefined one
+    fails every Send tap (tests/test_bot_wiring.py checks it)."""
     from preprocessor import gate_passkey_page as _page
     return _page.tap(ev.action_id, ev.value, ev.card.id, answer,
-                     confirms=_load_draft_confirms, batches=_load_bulk_batches)
+                     confirms=_load_draft_confirms, batches=dict)
 
 
 # Confirmation buttons are self-contained (the payload carries draft/event
