@@ -98,6 +98,10 @@ the loop where that is safe:
   `log_missed_closure.py` with the same words and source `web-chat`. The
   tap runs in the bot, an owner process, so it closes at once; the same
   words from a model lane would be a claim, checked when its turn ends.
+  The owner's typed "done" that the bot answers in code (quick answers,
+  `preprocessor/quick_answers.py`) runs the same plan and write-back when
+  the conversation has one open row and no waiting card, with his own
+  words in place of that phrase in both records.
 - **Not done** on a conversation whose row carries a close proposal:
   `ledger.py reject` (on a live card, its Not done, and the card gives
   way to its status line). On a row a signal closed in the last 7 days

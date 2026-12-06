@@ -59,7 +59,9 @@ start() refuses (Identity and auth):
 
 `"frontend": "web"` with no `shadow` runs the web front end alone, with
 the Scheduling channel; `"sched": false` in the web block leaves it out
-(Implementation notes, Channels and ids). An
+(Implementation notes, Channels and ids). `"quick_answers": false` in the
+web block turns off the bot's quick answers (Quick answers, below); they
+run only where the web chat runs alone. An
 optional `notify` map takes the notifier's channel keys and names a web
 channel for each (`{"personal": {"channel": "dm"}}`); a key it does not
 name posts to the EA channel, and `scheduling` (the proactive
@@ -385,6 +387,29 @@ primary would be the bot's, among its status marks. So the primary
 keeps the message as it was sent, and the bot's turns there read the
 primary's copy: an edit or a removal on the web changes what the web
 chat shows.
+
+## Quick answers
+
+A few messages need no model turn. When the owner's whole message is one
+of these phrases (trimmed, in any case, with a trailing `.` or `!`), and
+the conversation gives it one target, the bot answers in code at once
+(`preprocessor/quick_answers.py`):
+
+| Action | Phrases | When it acts | What it does |
+|---|---|---|---|
+| Done | done, all done, it's done, that's done, this is done, handled, taken care of, already done, i already did, completed, finished, close it, mark it done, sent, i sent it, submitted, and their few other forms | The conversation's Done button would close or confirm exactly one ledger row, and no card waits in it but a "This looks done" card for that row | The Done button's own write-back: the row closes on his words, with the missed-closure log; one line names the item (a kept item in fixed words) with Not done |
+| Cancel | cancel, cancel it, cancel that, cancel this, never mind, nevermind, don't send, do not send | Exactly one card waits for the conversation, a Send, Schedule, Create, Reschedule or Delete card, posted or changed after his previous message | The card's own Cancel handler, with the value stored with the card |
+| Send it | send, send it, yes send it, go ahead and send, approve, approved, create it, schedule it, book it, and their few other forms | Exactly one card waits for the conversation | One line that the card waits for his tap, with a link to it. Nothing is pressed: Send and Create stay a tap on the card |
+| Try again | try again, retry, again, try that again, try it again | His previous message in the conversation ended in a failure the bot posted (an error, no output, or a turn that never started) in the last 24 hours | One line, then that message runs again through the model turn |
+
+A phrase inside a longer message, a quoted phrase, a question ("done?")
+or anything else runs the model turn as before, and so does a phrase in a
+conversation with two items, none, two cards or a turn still running. A
+`stop` or `cancel` while a turn runs stops the turn first, as before. Each
+use is a dispatch-log row on path `quick` (docs/ARCHITECTURE.md, section
+8); the thread's next turn reads one line on what the bot did. Not done on
+a quick close opens the row again, holds it, and sets the conversation to
+Not done as its header button does.
 
 ## Muted channels
 

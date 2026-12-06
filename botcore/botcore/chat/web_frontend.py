@@ -3430,12 +3430,15 @@ class WebFrontend(ChatFrontend):
         relay = self.relay
         return relay.devices() if relay is not None else None
 
-    def web_set_state(self, channel: str, thread_key: str, state: str) -> dict:
+    def web_set_state(self, channel: str, thread_key: str, state: str, *,
+                      tap: bool = True) -> dict:
         """The owner's override: `state` (done, needs_you or waiting) on the
         thread, by the owner, until a new message lands in it. A thread
         marked done clears its notifications everywhere (_clear_thread).
         The answer is the thread's row as the threads route gives it, with
-        `channel_name`."""
+        `channel_name`. `tap` False leaves the host's observer out: a host
+        button that already wrote what the tap would write back (the bot's
+        Not done on a quick close) sets the state alone."""
         if state not in _ts.SETTABLE:
             raise _HttpError(400, "state is done, needs_you or waiting")
         if self.store.channel(channel) is None:
@@ -3450,7 +3453,7 @@ class WebFrontend(ChatFrontend):
         self._label(row, before)
         if state == "done":
             self._clear_thread(channel, key, "marking the thread done")
-        if self.thread_states is not None:
+        if self.thread_states is not None and tap:
             # The host hears the tap too (closure labels, the ledger write-back).
             self.thread_states.owner_tap(channel, key, row, before)
         return self.store.thread_row(channel, key) or row
