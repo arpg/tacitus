@@ -130,23 +130,39 @@ def items_for(action_id: str, value, card_id, confirms: dict, batches: dict) -> 
 
 def tap(action_id: str, value, card_id, answer, *, confirms: Callable[[], dict],
         batches: Callable[[], dict]) -> dict | None:
-    """One tap on a card in the web chat. With no `answer`: the request the
-    owner's device must sign, or None when this tap needs none (no gate, no
-    passkey installed, not a send). With the device's `answer`
-    ({"challenge", "assertion"}): hand it to the gate, which keeps a
-    ticket for each draft. A refusal is a ValueError in plain words."""
+    """One tap on a card in the web chat. None: the tap goes on (no gate,
+    no passkey installed, not a send, or the gate now holds its tickets).
+    Else one of
+
+      {"ask": {...}}    the request the owner's device must sign; `pass_ok`
+                        says a day pass may answer it instead
+      {"grant": {...}}  the tap goes on, and the app keeps this day pass
+                        ("pass", "pass_until") for the next ones
+      {"ended": True}   the day pass the app sent is wrong or ended; the
+                        device signs the request it already has
+
+    `answer` is None, the device's signature ({"challenge", "assertion"})
+    or its day pass ({"challenge", "pass"}). The pass is handed to the
+    gate and kept nowhere here. Every other refusal is a ValueError in
+    plain words."""
     if not gate.needs_proof():
         return None
     try:
+        if isinstance(answer, dict) and "pass" in answer:
+            got = gate.use_pass(str(answer.get("challenge") or ""), answer.get("pass"))
+            return None if got.get("ok") else {"ended": True}
         if isinstance(answer, dict):
-            gate.approve(str(answer.get("challenge") or ""), answer.get("assertion"))
+            got = gate.approve(str(answer.get("challenge") or ""), answer.get("assertion"))
+            if got.get("pass"):
+                return {"grant": {"pass": got["pass"], "pass_until": got.get("pass_until")}}
             return None
         items, after = items_for(action_id, value, card_id, confirms(), batches())
         if not items:
             return None
         got = gate.challenge(items, after)
-        return {"challenge": got["challenge"], "timeout_s": got.get("timeout_s", 300),
-                "keys": got.get("keys") or []}
+        return {"ask": {"challenge": got["challenge"], "timeout_s": got.get("timeout_s", 300),
+                        "keys": got.get("keys") or [],
+                        "pass_ok": after is None and float(gate.info().get("pass_hours") or 0) > 0}}
     except gate.GateRefused as e:
         raise ValueError(str(e)) from None
     except Exception as e:

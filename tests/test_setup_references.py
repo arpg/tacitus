@@ -214,16 +214,16 @@ def test_the_skill_runs_nothing_that_reads_the_terminal():
     assert "! python3 preprocessor/graph_client.py" in skill
     assert "sudo: A terminal is required to authenticate" in skill
     assert "! sudo" not in skill and "! cd /" not in skill
-    for typed in ("`sudo ./scripts/install/setup-ea-user.sh`", "`sudo ./scripts/install/setup-ea-user-macos.sh`",
+    for typed in ("`sudo ./scripts/install/setup-ea-user-macos.sh`",
                   "`python3 preprocessor/google_calendar_client.py --setup`",
-                  "`sudo -u ea-bot env HOME=/home/ea-bot claude`",
-                  "`sudo bash deploy/harden-permissions.sh`"):
+                  "`sudo bash deploy/apply-host.sh`",
+                  "`sudo bash deploy/macos/install-services.sh`"):
         assert typed in skill, typed
         line_start = skill.rfind("\n\n", 0, skill.index(typed))
         assert "second" in skill[line_start:skill.index(typed)], f"{typed} is not a second-terminal step"
     assert "--install-cron" in skill
     for check in ("calendar-view --days 1", "google_calendar_client.py --test",
-                  "id ea-bot && test -L ~/.ea", ".claude/.credentials.json"):
+                  "id ea-bot && test -L ~/.ea", "boundary-audit.py --dry-run"):
         assert check in skill, check
     # the skill lets scripts/install/setup.sh copy the templates before anything writes config
     sec1 = skill[skill.index("## 1. Mode"):skill.index("## 2. Identity")]

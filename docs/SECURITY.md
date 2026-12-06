@@ -992,8 +992,29 @@ It is optional and Linux-only: `sudo bash deploy/enable-graph-gate.sh`.
     lives five minutes and is used once; a ticket lives fifteen minutes
     and sends once. A draft changed after the tap has another fingerprint
     and no ticket.
-  - *A scheduled send.* The tap on Schedule signs for the draft, its
-    content and its send time. The gate keeps that ticket in its own
+  - *The day pass.* A signature for every send is one prompt too many
+    for most days. On an accepted signature for a send, the gate makes a
+    day pass: a long random value that goes back once, through the bot's
+    answer, to the device that signed, which keeps it (the app's IndexedDB
+    on that address, sealed with a non-extractable key). The gate keeps only its SHA-256, in memory. A later
+    tap on Send carries the pass; the gate checks it against the hash and
+    gives the tickets for that card's drafts with no new signature. The
+    log line of such a send says `"proof":"pass"`. A pass lives 12 hours
+    (`EA_GATE_PASS_HOURS` in `/etc/ea-gate/gate.env`, or `--pass-hours N`;
+    0 means a signature for every send) and ends when the gate restarts
+    or a passkey is removed. A wrong or ended pass is refused, the app
+    drops it, and the device signs.
+    The pass is in no file on the computer and in no log, and the bot
+    keeps nothing of it after the request. So a process of the owner's
+    user (a coding session, a script) has no pass: its send is refused
+    inside the window as outside it. Reading the pass out of the bot's
+    memory or off the loopback connection needs root. What is left: such
+    a process could change the bot's deployed code, restart the bot, and
+    catch the pass at the owner's next tap. That is a deliberate change
+    with a trace in the deploy record, not an accident or one injected
+    command.
+  - *A scheduled send.* The tap on Schedule always signs, pass or no
+    pass, for the draft, its content and its send time. The gate keeps that ticket in its own
     home, across restarts, valid from the send time for seven days.
   - *Send all.* One tap, one signature, one ticket for each draft the card
     listed with unchanged content.

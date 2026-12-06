@@ -94,6 +94,7 @@ import re
 import secrets as _secrets
 import stat
 import sys
+import urllib.parse
 from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -890,9 +891,12 @@ def _confirm(what: str, shown: list[tuple[str, str]],
     not confirmed."""
     name = _assistant()
     print(f"  {what}: these values were copied from the config of {name}, which {name}")
-    print("  can edit. Your processes will trust them from now on, so check that each")
-    print("  is yours. Type a value back exactly to confirm it; press Enter to stop")
-    print("  without writing anything.")
+    if all(given.get(key) is not None for key, _, _ in must):
+        print("  can edit. Each one below was confirmed before this step.")
+    else:
+        print("  can edit. Your processes will trust them from now on, so check that each")
+        print("  is yours. Type a value back exactly to confirm it; press Enter to stop")
+        print("  without writing anything.")
     for key, val in shown:
         print(f"    {key} = {val}")
     out: dict = {}
@@ -1067,6 +1071,81 @@ def frontend_refusal(frontend: str) -> str | None:
             f"self-hosted web chat) or slack")
 
 
+def _profile(tree: Path) -> str:
+    """The mode ea-bot's ea-config.json names, an old name read as its mode
+    (ea_config.resolve_profile); "" when it names none."""
+    try:
+        doc = _read_tree_json(tree / "config" / "ea-config.json")
+    except (OSError, ValueError):
+        return ""
+    if not doc.get("profile"):
+        return ""
+    ea_config = _ea_config()
+    return ea_config.resolve_profile(doc)[0] if ea_config else str(doc["profile"])
+
+
+def _ea_config():
+    """preprocessor/ea_config.py (the modes), or None where it is absent."""
+    try:
+        import ea_config
+    except ModuleNotFoundError:  # imported as preprocessor.owner_trust
+        try:
+            from preprocessor import ea_config
+        except ImportError:
+            return None
+    return ea_config
+
+
+def _no_chat(profile: str) -> bool:
+    """True for a mode with no chat (ea_config.PROFILE_FEATURES): the seed
+    writes no chat.json for it. A config that names such a mode only keeps
+    the file from being written, and the bot runs no frontend without it."""
+    if not profile:
+        return False
+    ea_config = _ea_config()
+    if ea_config is None:
+        return profile == "reviewer"
+    return not ea_config.PROFILE_FEATURES.get(profile, {}).get("slack", True)
+
+
+def _chat_plan(tree: Path, given: dict) -> tuple[dict, list[tuple[str, str, str]], str | None]:
+    """For a new chat.json: the block it starts from (ea-bot's copy, any
+    section for another platform dropped), the values to confirm (key,
+    value, flag), and why the seed refuses it (None when it takes it)."""
+    conf = tree / "config" / "ea-config.json"
+    try:
+        doc = _read_tree_json(conf)
+    except (OSError, ValueError) as e:
+        return {}, [], f"cannot read the chat block from {conf}: {e}"
+    block = doc.get("chat") if isinstance(doc, dict) else None
+    if not isinstance(block, dict):
+        block = {}
+    # Of the sections, only web and slack are copied: a section for any
+    # other platform is dropped, never trusted.
+    block = {k: v for k, v in block.items()
+             if not isinstance(v, dict) or k in SEED_FRONTENDS}
+    frontend = str(given.get("frontend") or block.get("frontend") or "slack")
+    why = frontend_refusal(frontend)
+    if why:
+        return block, [], (f"NOT written: {why} in {conf}, or pass --chat-frontend web or "
+                           f"--chat-frontend slack")
+    slack_owner = read_env_values(tree / ".env", ("EA_SLACK_OWNER_ID",)).get(
+        "EA_SLACK_OWNER_ID", "")
+    must = [("frontend", str(block.get("frontend", "slack")), "--chat-frontend")]
+    if frontend == "slack":
+        must.append(("owner_user_id", slack_owner, "--chat-owner-id"))
+    web = block.get("web") if isinstance(block.get("web"), dict) else {}
+    if runs_web(block, frontend):
+        # The values that would be written: ea-bot's copy, or the flag.
+        planned = {**web, **{wkey: given[key] for key, wkey, _ in CHAT_WEB
+                             if given.get(key) is not None}}
+        why = web_block_refusal(planned, tree)
+        if why:
+            return block, [], f"NOT written: {why}"
+        must += _web_must(web, given)
+    return block, must, None
+
+
 def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
     target = priv / CHAT_FILE
     slack_owner = read_env_values(tree / ".env", ("EA_SLACK_OWNER_ID",)).get(
@@ -1086,38 +1165,14 @@ def _seed_chat(priv: Path, tree: Path, given: dict | None = None) -> int:
             print(f"  chat: slack.owner_user_id added to {target}")
     else:
         given = dict(given or {})
-        conf = tree / "config" / "ea-config.json"
-        try:
-            doc = _read_tree_json(conf)
-        except (OSError, ValueError) as e:
-            print(f"  chat: cannot read the chat block from {conf}: {e}", file=sys.stderr)
-            return 1
-        block = doc.get("chat") if isinstance(doc, dict) else None
-        if not isinstance(block, dict):
-            block = {}
-        # Of the sections, only web and slack are copied: a section for any
-        # other platform is dropped, never trusted.
-        block = {k: v for k, v in block.items()
-                 if not isinstance(v, dict) or k in SEED_FRONTENDS}
-        frontend = str(given.get("frontend") or block.get("frontend") or "slack")
-        why = frontend_refusal(frontend)
+        profile = _profile(tree)
+        if _no_chat(profile) and not any(v is not None for v in given.values()):
+            print(f"  chat: the {profile} mode has no chat; {target} not written")
+            return 0
+        block, must, why = _chat_plan(tree, given)
         if why:
-            print(f"  chat: NOT written: {why} in {conf}, or pass --chat-frontend web or "
-                  f"--chat-frontend slack", file=sys.stderr)
+            print(f"  chat: {why}", file=sys.stderr)
             return 1
-        must = [("frontend", str(block.get("frontend", "slack")), "--chat-frontend")]
-        if frontend == "slack":
-            must.append(("owner_user_id", slack_owner, "--chat-owner-id"))
-        web = block.get("web") if isinstance(block.get("web"), dict) else {}
-        if runs_web(block, frontend):
-            # The values that would be written: ea-bot's copy, or the flag.
-            planned = {**web, **{wkey: given[key] for key, wkey, _ in CHAT_WEB
-                                 if given.get(key) is not None}}
-            why = web_block_refusal(planned, tree)
-            if why:
-                print(f"  chat: NOT written: {why}", file=sys.stderr)
-                return 1
-            must += _web_must(web, given)
         ok = _confirm("chat", _flat(block) or [("frontend", "slack")], must, given)
         if ok is None:
             return 1
@@ -1202,6 +1257,189 @@ def _seed_profile(priv: Path, tree: Path, given_name: str | None = None, *,
     return 0
 
 
+# ── The root step's one screen ─────────────────────────────────────────
+# deploy/apply-host.sh shows, before its first change, every value the run
+# uses, and passes the confirmed ones to the seed (`seed --confirmed`), which
+# then asks nothing. Of the values the seed copies from ea-bot's config,
+# these are the ones a wrong copy would turn into a credential or a send path
+# for ea-bot: the operator types each of them back. The others take one yes.
+# The seed run on its own still has every value it trusts typed back.
+TYPE_BACK = frozenset({"owner_user_id", "web.public_url", "web.port", "web.tailscale_login",
+                       "web.pair_token_file", "ea_managed_calendar_id"})
+# The seed's flag for each value a confirmed file may carry.
+CONFIRMED_FLAGS = {**{key: f"chat_{key}" for key, _, _ in CHAT_TRUSTED},
+                   **{key: f"chat_web_{wkey}" for key, wkey, _ in CHAT_WEB},
+                   "name": "profile_name", "ea_managed_calendar_id": "calendar_id",
+                   "ea_managed_account": "calendar_account"}
+_SERVE_PATH = re.compile(r"/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*")
+
+
+def serve_values(block: dict) -> dict | None:
+    """The `tailscale serve` values of a chat block that runs the web chat:
+    the HTTPS port and the path of its public_url, and its loopback port.
+    None without a web chat, or with a public_url or port that is not one."""
+    if not isinstance(block, dict) or not runs_web(block):
+        return None
+    web = block.get("web") if isinstance(block.get("web"), dict) else {}
+    try:
+        parts = urllib.parse.urlsplit(str(web.get("public_url") or ""))
+        https = parts.port or 443
+    except ValueError:
+        return None
+    path = parts.path.rstrip("/") or "/chat"
+    port = str(web.get("port") or WEB_DEFAULT_PORT)
+    if parts.scheme != "https" or not parts.hostname or not _SERVE_PATH.fullmatch(path) \
+            or not port.isdigit() or not 0 < int(port) < 65536:
+        return None
+    return {"https_port": https, "path": path, "port": int(port)}
+
+
+def serve_args(serve: dict) -> str:
+    """The arguments of `tailscale serve` for serve_values()."""
+    return (f"--bg --https={serve['https_port']} --set-path {serve['path']} "
+            f"http://127.0.0.1:{serve['port']}{serve['path']}")
+
+
+def seed_plan(priv: Path, tree: Path) -> dict:
+    """What the bare seed would have the operator confirm, and the web
+    chat's serve values: {"profile", "web" (the chat runs the web chat),
+    "groups": [[title, [[key, value]]]], "must": [[key, value, flag]],
+    "serve": {...} or None, "refusals": [why]}.
+    A file already in the private dir is kept by the seed and adds nothing to
+    confirm; chat.json then gives the serve values."""
+    groups: list = []
+    must: list = []
+    refusals: list = []
+    serve = None
+    web = False
+    profile = _profile(tree)
+    chat = priv / CHAT_FILE
+    if chat.exists():
+        try:
+            block = json.loads(read_owner_file(chat))
+            web = isinstance(block, dict) and runs_web(block)
+            serve = serve_values(block)
+        except (OSError, ValueError, OwnerTrustError) as e:
+            refusals.append(f"chat: {chat}: {e}")
+    elif not _no_chat(profile):
+        block, chat_must, why = _chat_plan(tree, {})
+        if why:
+            refusals.append(f"chat: {why}")
+        else:
+            web = runs_web(block)
+            serve = serve_values(block)
+            rows = _flat(block) or [("frontend", "slack")]
+            if serve:
+                rows.append(("tailscale serve", serve_args(serve)))
+            groups.append(("Chat", rows))
+            must += chat_must
+    if not (priv / CALENDARS_FILE).exists():
+        try:
+            ea = _read_tree_json(tree / "config" / "scheduling-preferences.json").get(
+                "ea_managed_calendar") or {}
+        except (OSError, ValueError):
+            ea = {}
+        cal = str(ea.get("calendar_id") or "").strip() if isinstance(ea, dict) else ""
+        if cal:
+            acct = str(ea.get("email") or "").strip()
+            groups.append(("Calendar", [("ea_managed_calendar_id", cal),
+                                        ("ea_managed_account", acct)]))
+            must.append(("ea_managed_calendar_id", cal, "--calendar-id"))
+            if acct:
+                must.append(("ea_managed_account", acct, "--calendar-account"))
+    if not (priv / PROFILE_FILE).exists():
+        try:
+            name = str(_read_tree_json(tree / "config" / "user-profile.json").get("name") or "")
+        except (OSError, ValueError):
+            name = ""
+        if name.strip():
+            groups.append(("Profile", [("name", name.strip())]))
+            must.append(("name", name.strip(), "--profile-name"))
+    return {"profile": profile, "web": web,
+            "groups": [[t, [list(r) for r in rows]] for t, rows in groups],
+            "must": [list(m) for m in must], "serve": serve, "refusals": refusals}
+
+
+def confirm_screen(plan: dict, machine: list[tuple[str, str]], ask: bool = False) -> dict | None:
+    """The root step's one screen: every value at once (`machine` first),
+    then each TYPE_BACK value typed back and one yes for the rest. Asks the
+    yes alone when `ask` and nothing else is to confirm. Returns {key:
+    confirmed value} ({} when nothing is asked), or None when a value is not
+    confirmed (the reason on stderr)."""
+    name = _assistant()
+    must = [tuple(m) for m in plan.get("must") or []]
+    print("\nEvery value this run uses, on one screen")
+    if machine:
+        print("  This machine")
+        for key, val in machine:
+            print(f"    {key} = {val}")
+    if plan.get("groups"):
+        print(f"  Copied from the config setup wrote, which {name} can edit. Your own processes")
+        print("  trust these from now on, so check that each one is yours.")
+        for title, rows in plan["groups"]:
+            print(f"  {title}")
+            for key, val in rows:
+                print(f"    {key} = {val}")
+    if not must and not ask:
+        return {}
+    if not _interactive():
+        print("  NOT confirmed: this needs a terminal. Run the command in a terminal of your "
+              "own; nothing was changed.", file=sys.stderr)
+        return None
+    out: dict = {}
+    typed = [m for m in must if m[0] in TYPE_BACK]
+    if typed:
+        print(f"\n  Type each value below back. A wrong one would hand {name}'s account your Send")
+        print("  button or a credential. Press Enter on an empty line to stop; nothing changes.")
+    for key, val, _flag in typed:
+        h = _help(key)
+        if h:
+            print(f"\n  {key}: {h[0]}.")
+            print(f"    Why it matters: {h[1]}.")
+        try:
+            got = _prompt(f"  type the value of {key} back: ").strip()
+        except EOFError:
+            got = ""
+        if not got or got != val:
+            print(f"  NOT confirmed: {key} was not typed back as shown. Nothing was changed. "
+                  f"Correct it in setup and run this again.", file=sys.stderr)
+            return None
+        out[key] = got
+    try:
+        yes = _prompt("\n  Are the other values above yours? Type yes to go on: ").strip().lower()
+    except EOFError:
+        yes = ""
+    if yes != "yes":
+        print("  NOT confirmed: nothing was changed.", file=sys.stderr)
+        return None
+    for key, val, _flag in must:
+        out.setdefault(key, val)
+    return out
+
+
+def _confirmed_values(path: str, priv: Path) -> dict:
+    """The {key: value} a confirm run wrote to `path`. The file must lie in
+    the owner-private directory `priv` itself, and it is read through that
+    directory, never through the directory the path names: the directory
+    and the file are then checked on their open descriptors (owned by this
+    euid, writable by no one else, no symlink, one link). A file anywhere
+    else is refused whatever its owner, its mode or the umask that made its
+    directory."""
+    p = Path(path)
+    try:
+        inside = p.parent.resolve() == priv.resolve()
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside or p.name in ("", ".", ".."):
+        raise OwnerTrustError(f"{path} is not in the owner-private directory {priv}; "
+                              f"only a file `confirm --out` wrote there is taken")
+    doc = json.loads(read_owner_file(priv / p.name))
+    given = doc.get("given") if isinstance(doc, dict) else None
+    if not isinstance(given, dict):
+        raise ValueError(f"{path} has no confirmed values")
+    return {k: str(v) for k, v in given.items() if k in CONFIRMED_FLAGS and v is not None}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="owner trust checks and the private-dir seed")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1226,6 +1464,22 @@ def main(argv=None) -> int:
                    help="the EA-Managed calendar id to write, confirmed without a prompt")
     p.add_argument("--calendar-account", dest="calendar_account", default=None,
                    help="the Google account that holds it, confirmed without a prompt")
+    p.add_argument("--confirmed", default=None, metavar="FILE",
+                   help="the values a `confirm` run wrote, a file in the owner-private "
+                        "directory: each one is confirmed without a prompt; a flag above "
+                        "wins over it")
+    p = sub.add_parser("plan", help="print, as JSON, what the bare seed would have the "
+                                    "operator confirm and the web chat's serve values")
+    p.add_argument("--ea-dir", default=None, help="the EA tree (default: EA_DIR or ~/.ea)")
+    p = sub.add_parser("confirm", help="the root step's one screen: show every value, have "
+                                       "the ones that matter typed back, write them to FILE")
+    p.add_argument("--ea-dir", default=None, help="the EA tree (default: EA_DIR or ~/.ea)")
+    p.add_argument("--out", required=True, metavar="FILE",
+                   help="where the confirmed values go (in the private dir, mode 600)")
+    p.add_argument("--show", action="append", default=[], metavar="LABEL=VALUE",
+                   help="a value of the run to show first (repeatable)")
+    p.add_argument("--ask", action="store_true",
+                   help="ask for a yes even when no value needs confirming")
     p = sub.add_parser("token-modes", help="set every harvested token file in the auth "
                                            "directory to the mail mediation rule")
     p.add_argument("--ea-dir", default=None, help="the EA tree (default: EA_DIR or ~/.ea)")
@@ -1249,12 +1503,44 @@ def main(argv=None) -> int:
             print(f"  no harvested token file in {auth}")
         return 1 if problems else 0
     priv, tree = private_dir(), Path(a.ea_dir) if a.ea_dir else ea_dir()
+    if a.cmd == "plan":
+        # A read: the private dir is not made here (apply-host.sh --plan
+        # changes nothing).
+        print(json.dumps(seed_plan(priv, tree)))
+        return 0
     try:
         priv.mkdir(mode=0o700, exist_ok=True)
         check_owner_dir(priv)
     except (OSError, OwnerTrustError) as e:
         print(f"  private dir {priv}: {e}", file=sys.stderr)
         return 1
+    if a.cmd == "confirm":
+        plan = seed_plan(priv, tree)
+        for why in plan["refusals"]:
+            print(f"  {why}", file=sys.stderr)
+        if plan["refusals"]:
+            print("  NOT confirmed: nothing was changed.", file=sys.stderr)
+            return 1
+        machine = [tuple(s.split("=", 1)) for s in a.show if "=" in s]
+        given = confirm_screen(plan, machine, ask=a.ask)
+        if given is None:
+            return 1
+        out = Path(a.out)
+        if out.parent.resolve() != priv.resolve():
+            print(f"  --out must name a file in {priv}", file=sys.stderr)
+            return 1
+        write_owner_file(out, json.dumps({"given": given, "serve": plan["serve"]}, indent=1)
+                         + "\n", mode=0o600)
+        return 0
+    if a.confirmed:
+        try:
+            confirmed = _confirmed_values(a.confirmed, priv)
+        except (OSError, ValueError, OwnerTrustError) as e:
+            print(f"  --confirmed {a.confirmed}: {e}", file=sys.stderr)
+            return 1
+        for key, value in confirmed.items():
+            if getattr(a, CONFIRMED_FLAGS[key], None) is None:
+                setattr(a, CONFIRMED_FLAGS[key], value)
     every = not (a.secrets or a.chat or a.calendar or a.profile)
     rc = 0
     try:

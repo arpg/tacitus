@@ -18,14 +18,22 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 import graph_gate_passkey as pk  # noqa: E402
 
 
+_AUTH = {}
+
+
 def _device(page, verified=True):
     """A phone's authenticator, made up, that answers at once."""
     cdp = page.context.new_cdp_session(page)
     cdp.send("WebAuthn.enable")
-    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+    _AUTH[id(cdp)] = cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
         "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
-        "hasUserVerification": True, "isUserVerified": verified, "automaticPresenceSimulation": True}})
+        "hasUserVerification": True, "isUserVerified": verified,
+        "automaticPresenceSimulation": True}})["authenticatorId"]
     return cdp
+
+
+def _auth_id(cdp) -> str:
+    return _AUTH[id(cdp)]
 
 
 def _open(app):
@@ -105,3 +113,66 @@ def test_no_passkey_row_without_the_gate(app):
     page.click("#open-settings")
     expect(page.locator("#go-routing")).to_be_visible()
     expect(page.locator("#passkey-row")).to_be_hidden()
+
+
+HELD = "idb('readonly', (st) => st.get('send-pass')).then((r) => Boolean(r))"   # the device holds a day pass
+
+
+def _made(page, stub):
+    """A passkey made in Settings on this page: the key as root would install it."""
+    page.click("#open-settings")
+    page.locator("#passkey-row").click()
+    wait_for(lambda: stub.passkey_posts)
+    page.keyboard.press("Escape")
+    made = stub.passkey_posts[0]
+    return {"id": made["id"], "public_key": made["public_key"], "rp_id": "localhost",
+            "origin": page.url.split("/chat")[0], "name": "test"}
+
+
+def _send(page, stub, n):
+    """Open the n-th waiting Send card and tap Send."""
+    block = page.locator("#thread-list .reqs:not(.done) > .req").nth(n)
+    block.locator(".req-head").click()
+    block.locator(".card button:has-text('Send')").click()
+
+
+def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_nothing(app):
+    """The first Send is signed by the device and its answer carries the
+    day pass, which the app keeps on the device. The second Send carries
+    the pass and no signature: the authenticator is taken away, so a prompt
+    would fail. A pass the bot says has ended is dropped, and the device
+    signs again."""
+    page, stub, errors = _open(app)
+    cdp = _device(page)
+    key = _made(page, stub)
+    stub.day_pass = "the-pass-of-the-day-0123456789abcdefghijk"
+    stub.proof_ask = {"challenge": pk.b64u(b"1" * 32), "timeout_s": 300, "pass_ok": True,
+                      "keys": [{"id": key["id"], "rp_id": "localhost", "origin": key["origin"]}]}
+    for _ in range(3):
+        _request(stub, actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},
+                                 "style": "primary", "word": "send"}])
+    page.evaluate("location.hash = '#/stream%3A7'")
+    page.wait_for_selector("#thread-list .reqs:not(.done) > .req")
+
+    _send(page, stub, 0)                                           # the first: the device signs
+    wait_for(lambda: len(stub.clicks), equals=1)
+    assert pk.verify(stub.clicks[0]["proof"]["assertion"], stub.proof_ask["challenge"], [key])
+    wait_for(lambda: page.evaluate(HELD), equals=True)
+    # sealed in IndexedDB with a key the page cannot export; Web Storage holds none of it
+    wait_for(lambda: page.evaluate("JSON.stringify(Object.entries(localStorage)).includes('the-pass-of-the-day')"), equals=False)
+    wait_for(lambda: page.evaluate("idb('readonly', (st) => st.get('send-pass')).then((r) => r.key.extractable)"), equals=False)
+
+    # No authenticator now: a Send that asked the device would fail.
+    for a in cdp.send("WebAuthn.getCredentials", {"authenticatorId": _auth_id(cdp)})["credentials"]:
+        cdp.send("WebAuthn.removeCredential", {"authenticatorId": _auth_id(cdp), "credentialId": a["credentialId"]})
+    _send(page, stub, 1)                                           # the second: the pass, no prompt
+    wait_for(lambda: len(stub.clicks), equals=2)
+    assert stub.clicks[1]["proof"] == {"challenge": stub.proof_ask["challenge"], "pass": stub.day_pass}
+
+    # The bot ends the pass (the gate restarted): the app drops it and asks the device, which has no key now.
+    stub.day_pass = "another-pass-0123456789abcdefghijklmnopqrs"
+    _send(page, stub, 2)
+    wait_for(lambda: stub.passes_refused, equals=["the-pass-of-the-day-0123456789abcdefghijk"])
+    wait_for(lambda: page.evaluate(HELD), equals=False)
+    wait_for(lambda: len(stub.clicks), equals=2)                   # nothing was sent on the ended pass
+    assert [e for e in errors if "428" not in e] == []

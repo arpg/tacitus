@@ -250,7 +250,7 @@ async function request(method, path, body) {
   try { data = await res.json(); } catch { /* an empty or non-JSON body */ }
   if (res.status === 401 && !T.relay) { showPair(); throw new Error('This browser is not signed in.'); }
   if (T.relay) relayNote(res.status === 403 && data && data.pending ? pendingNote(T.rec) : '');
-  if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status, proof: data && data.proof });
+  if (!res.ok) throw Object.assign(new Error((data && (data.error || data.said)) || `HTTP ${res.status}`), { status: res.status, proof: data && data.proof, passEnded: Boolean(data && data.pass_ended) });
   return data;
 }
 
@@ -722,6 +722,26 @@ function cancelId(card) {
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unB64u = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
+// The day pass the gate gave this device after a signed send: kept here,
+// on the device, and sent with a Send tap in place of a new signature. It
+// lies in IndexedDB sealed with a key WebCrypto made non-extractable; Web
+// Storage holds none of it. With no storage the device signs each send.
+const passGet = async () => {
+  try {
+    const r = await idb('readonly', (st) => st.get('send-pass'));
+    return r ? new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: r.iv }, r.key, r.ct)) : '';
+  } catch { return ''; }
+};
+const passSet = async (value) => {
+  try {
+    if (!value) return void await idb('readwrite', (st) => st.put(null, 'send-pass')); // over: an empty place
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(value));
+    await idb('readwrite', (st) => st.put({ key, iv, ct }, 'send-pass'));
+  } catch { /* not kept */ }
+};
+
 // The device signs the gate's request for a send (Face ID, a finger, the
 // device's code). Only a passkey made on this address can answer.
 async function passkeySign(ask) {
@@ -744,19 +764,31 @@ async function act(msg, body, box) {
     // A send with a passkey installed: the first answer is the request to
     // sign (428); the tap goes again with the device's answer. A device
     // that wants a fresh tap for its prompt keeps the request for it.
+    // After one signed send the gate hands this device a day pass: the
+    // next sends carry it, with no prompt, until it ends.
     let r;
     try {
       r = await post(box.proofAsk ? { ...body, proof: await passkeySign(box.proofAsk) } : body);
     } catch (e) {
       if (e.status !== 428 || !e.proof) throw e;
-      note.textContent = 'Confirm on this device...';
-      try { r = await post({ ...body, proof: await passkeySign(e.proof) }); } catch (e2) {
-        if (e2.name !== 'NotAllowedError' && e2.name !== 'SecurityError') throw e2;
-        box.proofAsk = e.proof;
-        note.textContent = 'Nothing was sent. Tap again to confirm on this device.';
-        return;
+      const ask = e.proof, held = ask.pass_ok ? await passGet() : '';
+      if (held) {
+        try { r = await post({ ...body, proof: { challenge: ask.challenge, pass: held } }); } catch (e1) {
+          if (e1.status !== 428 || !e1.passEnded) throw e1;
+          await passSet(''); // over: the device signs the request it has
+        }
+      }
+      if (!r) {
+        note.textContent = 'Confirm on this device...';
+        try { r = await post({ ...body, proof: await passkeySign(ask) }); } catch (e2) {
+          if (e2.name !== 'NotAllowedError' && e2.name !== 'SecurityError') throw e2;
+          box.proofAsk = ask;
+          note.textContent = 'Nothing was sent. Tap again to confirm on this device.';
+          return;
+        }
       }
     }
+    if (r && r.pass) passSet(r.pass);
     box.proofAsk = null;
     note.textContent = `Received. The card updates when ${B.assistant} answers.`;
     // A button that opens a window (Edit) answers it here once Tacitus has it.

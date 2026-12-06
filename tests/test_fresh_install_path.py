@@ -413,7 +413,7 @@ def test_one_bot_unit_path_the_system_unit_harden_writes():
     assert "Prefer a **system** unit" not in services and ".venv/bin/python3" not in services
     assert "harden-permissions.sh` writes it" in services
     skill = (REPO / ".claude" / "skills" / "setup" / "SKILL.md").read_text()
-    assert "installs the bot unit" not in skill and "`sudo bash deploy/harden-permissions.sh`" in skill
+    assert "installs the bot unit" not in skill and "`deploy/harden-permissions.sh`" in skill
 
 
 # ── the docs the quick start reads ───────────────────────────────────
@@ -423,7 +423,9 @@ def test_docs_put_setup_sh_before_the_service_account_and_name_the_report_file()
     setup_md = (REPO / "docs/SETUP.md").read_text()
     readme = (REPO / "README.md").read_text()
     sec5 = _segment(skill, "## 5. Service account", "## 6. Chat platform")
-    assert sec5.index("./scripts/install/setup.sh --profile <name>") < sec5.index("sudo ./scripts/install/setup-ea-user.sh")
+    assert sec5.index("./scripts/install/setup.sh --profile <name>") \
+        < sec5.index("sudo ./scripts/install/setup-ea-user-macos.sh")
+    assert "one root step (section 8)" in " ".join(sec5.split())
     assert "## 0. Resume" in skill and "picks up at this section" not in skill
     for text, name in ((skill, "SKILL.md"), (setup_md, "docs/SETUP.md"), (readme, "README.md")):
         assert "web board" not in text, name

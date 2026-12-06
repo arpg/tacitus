@@ -12,7 +12,9 @@ the same ones in a browser. Both check an answer with the same code and
 write it with the same writer (the write_* functions below).
 
 Usage:
-    python3 scripts/install/user_init.py                     # Full interactive setup
+    python3 scripts/install/user_init.py                     # The first-run questions; the rest
+                                             # keep their defaults, asked later
+    python3 scripts/install/user_init.py --all               # Every question now
     python3 scripts/install/user_init.py --update            # Re-run on existing config
     python3 scripts/install/user_init.py --style-only        # Re-run writing style detection
     python3 scripts/install/user_init.py --phase tone --out FILE
@@ -76,6 +78,9 @@ ALL_PHASES = [
 # setup_questions.parse reads a value the same way for the setup page.
 ANSWERS: dict | None = None
 ANSWERS_USED: set[str] = set()
+# The full run asks only the first-run questions (setup_questions.LATER);
+# --all, --update and a single --phase ask every one.
+FIRST_RUN_ONLY = False
 
 
 def answer_key(question: str) -> str:
@@ -593,9 +598,16 @@ def ask_phase(pid: str, ctx: dict) -> dict:
                      check=lambda text: Q.problem(q, text))
         return Q.typed(q, got)
 
+    if FIRST_RUN_ONLY:
+        # The first run asks only its own questions; a later one takes its
+        # default, the value Enter would give it.
+        ask = answer
+
+        def answer(q, default, values):  # noqa: F811
+            return Q.typed(q, default) if q.get("later") else ask(q, default, values)
     again = None
     spec = Q.phase(pid).get("again")
-    if spec and ANSWERS is None:
+    if spec and ANSWERS is None and not (FIRST_RUN_ONLY and spec.get("later")):
         # An answers file gives one entry: the loop's questions share their keys.
         def again(values):
             return prompt_yn(Q.label_of(spec, values), default=Q.default_of(spec, values, ctx),
@@ -1206,6 +1218,50 @@ def write_push(values: dict, ctx: dict | None = None) -> dict | None:
     return settings
 
 
+# The file (and key) each phase with no first-run question writes. Until
+# setup writes the phase, the shipped template is there; the first run then
+# writes the phase's question defaults, the values Enter on each question
+# gives, and leaves a file anyone has written since alone. The other later
+# phases (drive, reimbursement, VIP senders, phone push, writing style)
+# write nothing on their defaults.
+LATER_TARGETS = {"inbox": ("preprocessor-config.json", None),
+                 "autonomy": (Q.AUTONOMY_FILE, None),
+                 "groups": ("group-senders.json", None),
+                 "deadlines": ("deadline-senders.json", None),
+                 "style": (Q.SCHED_FILE, "response_style")}
+
+
+def untouched(pid: str) -> bool:
+    """True when a later phase's target is absent or still the template's."""
+    name, key = LATER_TARGETS[pid]
+    if not (CONFIG_DIR / name).exists():
+        return True
+    now, tpl = load_existing(name), template_values(name)
+    if key:
+        return now.get(key) in (None, {}, tpl.get(key))
+    return now == tpl
+
+
+def write_later_defaults(ctx: dict, skip=(), inbox: dict | None = None) -> list[str]:
+    """Write the question defaults of each phase the first run leaves for
+    later and nothing has written yet (`skip`: phases answered in this
+    run; `inbox`: the inbox phase's result when it was one of them).
+    Returns the phases written."""
+    written: list[str] = []
+    for pid in Q.web_phases():
+        if pid in skip or pid not in LATER_TARGETS or Q.first_run_phase(pid, "web") \
+                or not untouched(pid):
+            continue
+        values, errors = Q.resolve(pid, {}, ctx, "web")
+        if errors:
+            continue
+        result = apply_phase(pid, values, ctx, inbox)
+        if pid == "inbox":
+            inbox = result
+        written.append(pid)
+    return written
+
+
 def apply_phase(pid: str, values: dict, ctx: dict, inbox: dict | None = None):
     """Write one phase's checked answers: the setup page's way in to the
     writers the terminal phases call. `inbox` is the inbox phase's
@@ -1665,7 +1721,8 @@ def phase_summary():
 # ---------------------------------------------------------------------------
 
 def main():
-    global ANSWERS
+    global ANSWERS, FIRST_RUN_ONLY
+    FIRST_RUN_ONLY = False
 
     parser = argparse.ArgumentParser(
         description=f"{product_name.product_name()} user initialization",
@@ -1678,7 +1735,12 @@ def main():
     )
     parser.add_argument(
         "--update", action="store_true",
-        help="Re-run on existing config, showing current values as defaults",
+        help="Re-run on existing config, showing current values as defaults (every question)",
+    )
+    parser.add_argument(
+        "--all", action="store_true",
+        help="Ask every question, not only the first-run ones (the later ones keep "
+             "their defaults otherwise and are asked later)",
     )
     parser.add_argument(
         "--force", action="store_true",
@@ -1804,21 +1866,37 @@ def main():
     # The existing configs give the defaults only with --update.
     ctx = context(args.chat, load=args.update)
 
-    # Run phases
-    phase_identity(ctx)
-    phase_scheduling(ctx)
-    inbox_config = phase_inbox(ctx)
-    phase_autonomy(ctx, inbox_config)
-    phase_groups(ctx)
-    phase_deadlines(ctx)
-    phase_response_style(ctx)
-    phase_chat(ctx)
-    phase_auth(ctx)
-    phase_drive(ctx)
-    phase_tone(ctx=ctx)
-    phase_reimbursement(ctx)
-    phase_vip(ctx)
-    phase_push(ctx)
+    # An answers file is a scripted run of every question it gives.
+    FIRST_RUN_ONLY = not (args.all or args.update or args.answers)
+    if FIRST_RUN_ONLY:
+        # The first run: the questions the install cannot work without.
+        # Every other one keeps its default and is asked later.
+        print("  These are the first-run questions. The rest keep their defaults; each is")
+        print("  asked later, and `user_init.py --all` asks them all now.\n")
+        phase_identity(ctx)
+        phase_scheduling(ctx)
+        phase_chat(ctx)
+        phase_auth(ctx)
+        written = write_later_defaults(ctx)
+        if written:
+            print(f"  Defaults written for: {', '.join(written)}.")
+        print("  More questions: python3 scripts/install/user_init.py --all")
+        print("  Your writing style: python3 scripts/install/user_init.py --style-only\n")
+    else:
+        phase_identity(ctx)
+        phase_scheduling(ctx)
+        inbox_config = phase_inbox(ctx)
+        phase_autonomy(ctx, inbox_config)
+        phase_groups(ctx)
+        phase_deadlines(ctx)
+        phase_response_style(ctx)
+        phase_chat(ctx)
+        phase_auth(ctx)
+        phase_drive(ctx)
+        phase_tone(ctx=ctx)
+        phase_reimbursement(ctx)
+        phase_vip(ctx)
+        phase_push(ctx)
     if prompt_yn("Answer the first-week preference questions now?", default=False):
         phase_preferences()
     else:

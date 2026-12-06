@@ -16,6 +16,7 @@
 #     sudo bash deploy/enable-graph-gate.sh --sign-in    # a new Microsoft sign-in, as the gate
 #     sudo bash deploy/enable-graph-gate.sh --passkey    # install the passkey you made in the web app (Settings)
 #     sudo bash deploy/enable-graph-gate.sh --passkey-remove CODE|all   # a lost device: take its passkey out
+#     sudo bash deploy/enable-graph-gate.sh --pass-hours N   # how long one confirmed send covers the next ones (0: never)
 #     sudo bash deploy/enable-graph-gate.sh --status     # show the state (no sudo needed)
 #     sudo bash deploy/enable-graph-gate.sh --rollback   # give the sign-in back to the owner
 #
@@ -101,6 +102,7 @@ status(){
     say "  tree:       $GATE_TREE at $(cat "$GATE_TREE/COMMIT" 2>/dev/null || echo '?')"
     say "  signed in:  $(info_field "$got" signed_in) $(info_field "$got" account)"
     say "  passkeys:   $(info_field "$got" passkeys) (with one or more, a send needs your device to confirm it)"
+    say "  day pass:   $(info_field "$got" pass_hours) hour(s) (after one confirmed send, the same device sends without a prompt for this long; 0: never)"
     local left
     left="$( (tc_enter "$AUTH" && for t in $TOKENS; do [ -e "./$t" ] && printf ' %s' "$t"; done) 2>/dev/null)"
     say "  token files still the owner's:${left:- none}"
@@ -190,7 +192,9 @@ write_env(){
         printf 'EA_DIR=%s\n' "$GATE_HOME/.ea"
         printf 'HOME=%s\n' "$GATE_HOME"
         if [ -f "$GATE_ENV" ]; then
-            grep -E '^GRAPH_[A-Z_]+=' "$GATE_ENV" || true
+            # The owner's own settings stay: the sign-in, the day pass's
+            # hours and the send limits.
+            grep -E '^(GRAPH_[A-Z_]+|EA_GATE_PASS_HOURS|EA_GATE_SEND_PER_HOUR|EA_GATE_SEND_PER_DAY)=' "$GATE_ENV" || true
         else
             # Only the owner-private files: the resident can write its own
             # .env, and the gate takes no setting from it.
@@ -437,6 +441,18 @@ passkey_remove(){
     grn "Removed. With no passkey installed, a send needs only the Send button, as before."
 }
 
+pass_hours(){
+    need_root
+    [ -e "$MARKER" ] || die "The Graph gate is not installed."
+    case "${1:-}" in ''|*[!0-9.]*) die "Give the hours as a number, for example 12, or 0 for a prompt at every send." ;; esac
+    local tmp
+    tmp="$(mktemp "$GATE_ETC/.gate.env.XXXXXX")"
+    { grep -v '^EA_GATE_PASS_HOURS=' "$GATE_ENV"; printf 'EA_GATE_PASS_HOURS=%s\n' "$1"; } > "$tmp"
+    chown root:"$GATE_USER" "$tmp"; chmod 640 "$tmp"; mv "$tmp" "$GATE_ENV"
+    restart_gate && signed_in || die "The gate did not come back. See: journalctl -u ea-graph-gate"
+    grn "The day pass is $1 hour(s). Every pass given before now has ended."
+}
+
 rollback(){
     need_root
     systemctl stop ea-graph-gate 2>/dev/null
@@ -458,7 +474,8 @@ case "${1:-}" in
     --sign-in)   sign_in ;;
     --passkey)   passkey_add ;;
     --passkey-remove) passkey_remove "${2:-}" ;;
+    --pass-hours) pass_hours "${2:-}" ;;
     --status)    status ;;
     --rollback)  rollback ;;
-    *)           sed -n '2,39p' "$0"; exit 2 ;;
+    *)           sed -n '2,40p' "$0"; exit 2 ;;
 esac
