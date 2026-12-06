@@ -476,6 +476,15 @@ Cloud project with its consent screen and test users per Google account.
 
 ## First tests on a Mac
 
+Before the helper is built, `scripts/dev/mac_accounts_probe.py`
+([dev/mac-accounts-probe.md](dev/mac-accounts-probe.md)) answers the read
+questions below with no build, from a terminal: the permission states
+(item 3, with the prompts naming the terminal, not the helper), the
+calendars and their fields (5 and 6), the mailbox names per kind of
+account (8), the time to read every inbox date (9), the form of Mail's
+`message id` and a lookup by it (10), and which threading headers the
+messages carry (12). It reads only, so items 7 and 13 to 17 stay here.
+
 In order; each later step assumes the earlier ones.
 
 1. `build.sh` compiles with the Command Line Tools on macOS 14 and 15;
