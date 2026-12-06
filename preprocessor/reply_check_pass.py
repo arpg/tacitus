@@ -218,10 +218,10 @@ def second_pass(*, harness: str, check: dict, code: dict | None, first: str, fir
     shape); `hold_staged()` claims the first pass's staged files and
     returns their actions; `drafts()` is the run's net drafts
     (run_drafts); `tokens`: the harness reports tokens, not dollars, and
-    the pass's cost is `pass_units`. Returns {"final", "ok", "changed", "failure", "result",
-    "held", "second_s", "pass_cost", "pass_units", "reads_after",
-    "writes", "drafts_lost"}; `final` is the first reply unless the pass
-    gave one."""
+    the pass's cost is `pass_units`. Returns {"final", "ok", "changed",
+    "failure", "result", "held", "second_s", "pass_cost", "pass_units",
+    "reads_after", "writes", "drafts_lost"}; `final` is the first reply
+    unless the pass gave one."""
     held: list = []
     if hold_staged is not None:
         try:
@@ -315,7 +315,8 @@ def examine(*, harness: str, reply: str, tool_calls, room: str, thread_ts: str, 
                 if p["writes"] or p["drafts_lost"]:
                     log.warning("reply check second pass wrote: %d write command(s), %d first-pass draft(s) "
                                 "deleted", p["writes"], p["drafts_lost"])
-                total = float(_get(p["result"], "cost_usd") or 0.0) if p["ok"] else float(turn_cost_usd or 0)
+                # The session's running total after the pass, a failed one too.
+                total = float(_get(p["result"], "cost_usd") or 0.0)
                 rec.update(_rc.pass_fields(
                     check_result=check, first=reply, final=p["final"], ok=p["ok"], changed=p["changed"],
                     reads_after=p["reads_after"], second_s=p["second_s"], pass_cost=p["pass_cost"],

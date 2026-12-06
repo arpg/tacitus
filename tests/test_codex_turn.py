@@ -662,6 +662,7 @@ def test_the_reply_check_pass_is_a_new_ephemeral_thread_in_the_live_sandbox(priv
     assert call["resume"] == "" and call["ephemeral"] is True and call["search"] is True
     assert call["cwd"] == ct.LIVE_CWD and call["sandbox"] == "workspace-write" and call["add_dirs"] == FAKE_WRITES
     assert call["tmp_dir"] == cg.CODEX_TMP and call["timeout"] == reply_check.SECOND_PASS_TIMEOUT_S
+    assert callable(call["on_event"]), "read as a stream: a pass past its limit gets SIGTERM, which sudo relays"
     env = {p.split("=", 1)[0]: p.split("=", 1)[1] for p in call["prefix"][5:]}
     assert env["EA_RUN_ID"] == "run-77" and env["EA_ROOM_PROJECT"] == "tern-geo"
     assert env["EA_DIR"] == str(ct.REAL_EA_DIR)

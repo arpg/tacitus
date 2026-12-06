@@ -581,6 +581,10 @@ CHECK_NET_SANDBOXED = ("Your shell has no network: web_search searches the web. 
                        "nothing about a site.")
 
 
+def _no_event(ev) -> None:
+    return None
+
+
 def check_prompt(prompt: str, mediated: bool | None = None) -> str:
     """The verify prompt (reply_check_pass.prompt) and what a Codex run
     needs beside it: where the code is, that the run only reads, and how
@@ -615,10 +619,13 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
                                    "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
     sent = check_prompt(prompt, mediated)
     started = time.time()
+    # Read as a stream: a pass past its time limit is stopped with SIGTERM,
+    # which sudo hands to codex (a SIGKILL would end sudo alone and leave
+    # codex running under the turn's run id).
     res = (codex_run or codex_cli.run)(
         sent, cwd=LIVE_CWD, sandbox="workspace-write", add_dirs=live_write_paths(), tmp_dir=tmp_dir,
         model=model, timeout=timeout, prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes",
-        ephemeral=True, resume="", search=True)
+        ephemeral=True, resume="", search=True, on_event=_no_event)
     _work_record(res, sent, started=started, run_id=run_id, live=True, lane="room", model=model)
     return _shape(res, str(res.get("thread_id") or ""), "check")
 
