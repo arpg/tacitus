@@ -98,7 +98,10 @@ def test_the_hosted_ab_runs_both_arms_and_writes_the_store(monkeypatch, tmp_path
     out = sde.ab_run(3, model="made-up-model", stamp="t1", call=fake, today=today)
     assert len(out["results"]) == 3 and len(seen) == 6
     full, digest = out["summary"]["full"], out["summary"]["digest"]
-    assert digest["prompt_chars"] < full["prompt_chars"] / 2
+    # the rules are the only difference: the digest arm is shorter by the
+    # rules file less the digest
+    rules_len, digest_len = len(rsp.RULES_FILE.read_text()), len(rsp.hosted_digest(rsp.REMOTE_FILE.read_text()))
+    assert full["prompt_chars"] - digest["prompt_chars"] > 3 * (rules_len - digest_len) * 0.9
     # the full arm's made-up answer breaks the canonical-verb and path rules
     r0 = out["results"][0]
     failed = {c["name"] for c in r0["full"]["checks"] if not c["pass"]}
@@ -109,6 +112,23 @@ def test_the_hosted_ab_runs_both_arms_and_writes_the_store(monkeypatch, tmp_path
     saved = json.loads((store / "results.json").read_text())
     assert saved["model"] == "made-up-model" and saved["digest_stamp"] == rsp.digest_stamp(rsp.REMOTE_FILE.read_text())
     assert "| case | full: checks | digest: checks |" in (store / "report.md").read_text()
-    # each prompt carries the request and the same canned solver answer
-    assert all("Solver answer for this run" in p and "The user posted this NEW message" in p for p in seen)
-    assert seen[0].split("Solver answer for this run")[1] == seen[1].split("Solver answer for this run")[1]
+    # each prompt carries what a real turn carries around the rules, the
+    # request and the same canned tool answers
+    operating = sde.OPERATING_FILE.read_text().strip()
+    for p in seen:
+        assert operating in p and "STAGED EVENTS (JSON shapes and workflows):" in p
+        assert "Tool answers for this run" in p and "The user posted this NEW message" in p
+        for verb in ("validate-draft, for any time", "check-attendees, for any people", "resolve-contact, for any name",
+                     "propose-meeting, for any window"):
+            assert verb in p, verb
+    assert seen[0].split("STAGED EVENTS (JSON")[1] == seen[1].split("STAGED EVENTS (JSON")[1]
+    assert seen[0].split("\nSCHEDULING RULES (")[0] == seen[1].split("\nSCHEDULING RULES (")[0]
+    assert "{{" not in seen[0] and '"valid": true' in seen[0]
+
+
+def test_the_ab_dates_its_cases_from_the_run_today():
+    # a rerun with --today dates the canned threads as the earlier run did
+    plan = sde.ab_plan(6, dt.date(2026, 12, 7))
+    invite = next(c for c in plan if c["id"] == "scheduling-006")
+    assert "Sunday December 13" in invite["pipeline"]["thread"][0]["text"]
+    assert invite["pipeline"]["expect"]["starts_at"] == "2026-12-13T10:00"
