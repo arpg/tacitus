@@ -93,6 +93,13 @@ INSTALL_UNITS="service-account overlay bot-login web-serve harden trust cron"
 OWNER_PY=/usr/bin/python3
 [ -x "$REAL_HOME/.local/share/ea-system/bin/python3" ] && OWNER_PY="$REAL_HOME/.local/share/ea-system/bin/python3"
 OWNER_PATH="$REAL_HOME/.local/share/ea-system/bin:$REAL_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# Setup's code needs Python 3.10 or newer. An older one stops with a trace
+# no person can read, so say it here, before any step.
+if ! "$OWNER_PY" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+  red "This step needs Python 3.10 or newer, and $OWNER_PY is older or missing."
+  red "Run ./install.sh first: it finds a new enough python3 and records it. Nothing was changed."
+  exit 1
+fi
 PRODUCT="$("$OWNER_PY" -I "$CODE/scripts/install/product_name.py" 2>/dev/null)" || PRODUCT=""
 [ -n "$PRODUCT" ] || PRODUCT=Tacitus
 

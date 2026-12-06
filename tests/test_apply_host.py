@@ -141,6 +141,11 @@ def _host(tmp_path, chat=None):
     for d in (owner / ".ea" / "config", bot, state, fake):
         d.mkdir(parents=True)
     (owner / ".ea-private").mkdir(mode=0o700)
+    # The python3 install.sh chose and recorded: the root step runs the
+    # owner's code with it, whatever the system's own python3 is.
+    recorded = owner / ".local" / "share" / "ea-system" / "bin"
+    recorded.mkdir(parents=True)
+    (recorded / "python3").symlink_to(sys.executable)
     log = state / "log"
     (code / "deploy").mkdir(parents=True)
     (code / "deploy" / "apply-host.sh").write_bytes(SCRIPT.read_bytes())
@@ -312,3 +317,17 @@ def test_the_install_steps_are_linux_only():
     src = SCRIPT.read_text()
     body = src[src.index("install_steps(){"):]
     assert body.index('if [ "$OS" = Darwin ]; then') < body.index("read_plan")
+
+
+def test_an_old_python_is_said_in_one_line_before_any_step(tmp_path):
+    """Setup's code needs Python 3.10. With an older python3 recorded, the
+    step says so and what to run, and changes nothing."""
+    script, env, log, state, owner = _host(tmp_path)
+    old = owner / ".local" / "share" / "ea-system" / "bin" / "python3"
+    old.unlink()
+    _sh(old, 'exit 1\n')
+    r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "needs Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
+    assert "Traceback" not in r.stdout + r.stderr
+    assert not log.exists() or not _logged(log), "a step ran"
