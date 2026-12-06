@@ -2231,6 +2231,14 @@ signature is `403` with the gate's words. A device that wants a fresh tap
 for its prompt keeps the request, says "Tap again to confirm on this
 device", and signs on that tap.
 
+The day pass: the `200` answer to a signed Send carries `pass` (and
+`pass_until`). The app keeps it on the device, in IndexedDB, sealed with a
+key WebCrypto made non-extractable; Web Storage holds none of it. When a later `428` says `"pass_ok": true`, the app
+posts the action again with `proof`: `{"challenge", "pass"}` and no
+signature. A pass that is wrong or over is answered `428` with
+`"pass_ended": true`; the app drops it and asks the device to sign the
+request it already has. A scheduled send says `"pass_ok": false`.
+
 A passkey belongs to the address it was made on. The app on another
 address (the relay's, the hosted copy) says so and sends nothing; make a
 passkey there too, or send from the first address.

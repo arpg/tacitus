@@ -3171,9 +3171,10 @@ class WebFrontend(ChatFrontend):
         self.settings_pages: dict[str, Any] = {}
         # The host's hook for a tap that needs the owner's device to sign
         # (a send, with a passkey installed for the Graph gate):
-        # proof(event, None) is the request to sign or None; proof(event,
-        # the device's answer) hands the answer on and raises ValueError
-        # with the reason when it is refused.
+        # proof(event, the device's answer or None) is None when the tap
+        # goes on, {"ask": the request to sign}, {"grant": keys for the
+        # app to keep, the tap goes on} or {"ended": True} (the day pass
+        # the app sent is over); a refusal is a ValueError with the reason.
         self.proof: Callable[[ActionEvent, Any], dict | None] | None = None
         # Whether the host opens project rooms (a callable the host sets;
         # None means it does). /api/me says so, and the app shows its New
@@ -5257,13 +5258,16 @@ class WebFrontend(ChatFrontend):
 
     def web_action(self, channel: str, msg_id: str, action_id: str,
                    selected: str = "", text: str = "",
-                   trigger_id: str = "", proof: Any = None) -> Callable[[], None] | None:
+                   trigger_id: str = "", proof: Any = None,
+                   grant: dict | None = None) -> Callable[[], None] | None:
         """Check a click against the stored card and build its ActionEvent;
         the value is the one stored with the card, never the browser's.
         `text` is the owner's line, kept only for an action the card
         stored with `ask`. A click that needs the owner's device to sign
         (self.proof) is answered 428 with the request; the app sends the
-        click again with the device's answer in `proof`."""
+        click again with the device's answer in `proof`. What the hook
+        grants the app (a day pass) is put in `grant` for the HTTP answer
+        and kept nowhere here."""
         row = self.store.message(channel, msg_id)
         if row is None or row["kind"] not in ("card", "status") or not row["card"]:
             raise _HttpError(404, "no such card")
@@ -5293,11 +5297,15 @@ class WebFrontend(ChatFrontend):
                          text=text, trigger_id=trigger_id)
         if self.proof is not None:
             try:
-                ask = self.proof(ev, proof if isinstance(proof, dict) else None)
+                said = self.proof(ev, proof if isinstance(proof, dict) else None) or {}
             except ValueError as e:
                 raise _HttpError(403, str(e)[:300] or "The passkey was not accepted.") from None
-            if ask:
-                raise _HttpError(428, "Confirm this send on your device.", extra={"proof": ask})
+            if said.get("ask"):
+                raise _HttpError(428, "Confirm this send on your device.", extra={"proof": said["ask"]})
+            if said.get("ended"):
+                raise _HttpError(428, "Confirm this send on your device.", extra={"pass_ended": True})
+            if grant is not None and isinstance(said.get("grant"), dict):
+                grant.update(said["grant"])
         if self.inbound is not None:
             self._hand_in(ev)
             return None
@@ -5975,15 +5983,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(400, "action_id is required")
                 selected, text = body.get("selected"), body.get("text")
                 trigger = fe.new_modal_trigger()
+                grant: dict = {}
                 after = fe.web_action(segs[1], segs[2], action_id,
                                       selected if isinstance(selected, str) else "",
                                       text if isinstance(text, str) else "", trigger,
-                                      proof=body.get("proof"))
+                                      proof=body.get("proof"), grant=grant)
                 if after is None:
                     fe.modal_done(trigger)
                 else:
                     after = functools.partial(fe.run_then_done, after, trigger)
-                self._json(200, {"ok": True, "trigger": trigger})
+                self._json(200, {"ok": True, "trigger": trigger, **grant})
                 return after
             if n == 2 and segs[0] == "modals":
                 # Saving a window a card button opened (a draft's text): the

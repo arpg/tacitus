@@ -15,6 +15,13 @@ repository that preceded it.
   presses nothing; "try again" runs your last message again after a
   failed turn. Anything else goes to the model as before. The web block's
   `quick_answers: false` in `chat.json` turns it off.
+- **One confirmation covers the day's sends.** With a passkey for Send,
+  the first send of the day asks your device to confirm it is you; the
+  sends after it, from the same device, do not ask for 12 hours. The
+  permission is kept on your phone and not on the computer, so a program
+  on the computer still cannot send. A scheduled send always asks.
+  `sudo bash deploy/enable-graph-gate.sh --pass-hours N` changes the
+  hours; 0 asks at every send.
 - **A file can go by email with no message text.** When you ask for a
   file sent with no words, Tacitus makes the draft with `create-draft
   --no-body` and attaches the file; the Send card says "No message text"

@@ -622,11 +622,11 @@ def test_a_tap_asks_the_gate_and_hands_the_answer_on(served):
     g._passkeys = lambda: [phone.entry]
     client._info.update(at=0.0, value=None)
     assert tap(aid="cancel_send") is None     # not a send
-    ask_ = tap()
-    assert ask_["keys"][0]["origin"] == ORIGIN and ask_["timeout_s"] == 300
+    ask_ = tap()["ask"]
+    assert ask_["keys"][0]["origin"] == ORIGIN and ask_["timeout_s"] == 300 and ask_["pass_ok"] is False
     with pytest.raises(ValueError, match="did not accept"):
         tap({"challenge": ask_["challenge"], "assertion": Device().sign(ask_["challenge"])})
-    ask_ = tap()
+    ask_ = tap()["ask"]
     assert tap({"challenge": ask_["challenge"], "assertion": phone.sign(ask_["challenge"])}) is None
     up.answers[("POST", SEND)] = (202, {})
     with client.confirming("send", "AAA=", "f1"):
@@ -651,3 +651,148 @@ def test_the_settings_page_keeps_a_request_and_installs_nothing(served, tmp_path
                   {**body, "client_data_json": pk.b64u(b'{"type":"webauthn.get","origin":"%s"}' % ORIGIN.encode())}, "x"):
         with pytest.raises(ValueError):
             page.save(wrong)
+
+
+# -- the day pass ---------------------------------------------------------------------
+def passed(tmp_path=None, hours=12.0, clock=None):
+    """A gate with one passkey and a day pass of `hours`."""
+    phone = Device()
+    up, lines = Upstream(), []
+    g = gate_mod.Gate(token_for=lambda kind: "tok", send=up, api_base=lambda: G, log=lines.append,
+                      passkeys=lambda: [phone.entry], pass_s=hours * 3600,
+                      tickets_path=str(tmp_path / "tickets.json") if tmp_path else None,
+                      **({"clock": clock} if clock else {}))
+    return g, up, lines, phone
+
+
+def signed_tap(g, phone, items, **kw):
+    ch = g.handle({"op": "challenge", "items": items, **kw}, (1000, 1))["challenge"]
+    return g.handle({"op": "approve", "challenge": ch, "assertion": phone.sign(ch)}, (1000, 1))
+
+
+def pass_tap(g, value, items, **kw):
+    ch = g.handle({"op": "challenge", "items": items, **kw}, (1000, 1))["challenge"]
+    return ch, g.handle({"op": "pass", "challenge": ch, "pass": value}, (1000, 1))
+
+
+ONE, TWO = [{"id": "AAA=", "fingerprint": "f1"}], [{"id": "BBB=", "fingerprint": "f2"}]
+SEND2 = f"{G}/me/messages/BBB=/send"
+
+
+def test_one_signed_tap_gives_a_pass_and_the_next_send_needs_no_signature(tmp_path):
+    g, up, lines, phone = passed(tmp_path)
+    assert g.handle({"op": "info"}, (1000, 1))["pass_hours"] == 12
+    first = signed_tap(g, phone, ONE)
+    value = first["pass"]
+    assert first["ok"] and len(value) >= 40 and first["pass_until"] > 0
+    up.answers[("POST", SEND)] = (202, {})
+    up.answers[("POST", SEND2)] = (202, {})
+    assert ask(g, "POST", SEND, json={}, confirm=WORD)["status"] == 202
+    # the next draft: the pass, no signature
+    _ch, got = pass_tap(g, value, TWO)
+    assert got == {"ok": True, "drafts": 1}
+    assert ask(g, "POST", SEND2, json={}, confirm={"action": "send", "id": "BBB=", "fingerprint": "f2"})["status"] == 202
+    proofs = [l["proof"] for l in lines if l.get("verdict") == "confirm"]
+    assert proofs == ["passkey", "pass"]
+    assert [l["why"] for l in lines if l.get("op") == "pass"] == ["the owner's day pass"]
+    # the pass is in no log line and in no file of the gate's: only its hash is kept, in memory
+    assert value not in json.dumps(lines) and value not in (tmp_path / "tickets.json").read_text()
+    assert value not in repr(vars(g))
+    assert hashlib.sha256(value.encode()).hexdigest() in g._passes
+
+
+def test_without_the_pass_a_send_still_needs_the_device():
+    g, up, _lines, phone = passed()
+    signed_tap(g, phone, ONE)
+    # a process with no pass: the caller's word, a made-up pass, the hash itself
+    assert ask(g, "POST", SEND2, json={}, confirm={"action": "send", "id": "BBB=", "fingerprint": "f2"})["refused"]
+    ch, got = pass_tap(g, "x" * 43, TWO)
+    assert got["ended"] and got["refused"]
+    assert pass_tap(g, next(iter(g._passes)), TWO)[1]["ended"]
+    assert pass_tap(g, None, TWO)[1]["ended"]
+    assert ask(g, "POST", SEND2, json={}, confirm={"action": "send", "id": "BBB=", "fingerprint": "f2"})["refused"]
+    # the refused pass left the challenge for the device to sign
+    assert g.handle({"op": "approve", "challenge": ch, "assertion": phone.sign(ch)}, (1000, 1))["ok"]
+    assert [c for c in up.calls if c["method"] == "POST"] == []
+
+
+def test_a_pass_ends_with_its_hours_and_with_the_gate(tmp_path):
+    now = [1000.0]
+    g, _up, _lines, phone = passed(tmp_path, hours=12, clock=lambda: now[0])
+    value = signed_tap(g, phone, ONE)["pass"]
+    now[0] += 12 * 3600 - 5
+    assert pass_tap(g, value, TWO)[1]["ok"]
+    now[0] += 10
+    assert pass_tap(g, value, TWO)[1]["ended"]
+    # a new gate process (a restart, a passkey removed with --passkey-remove): no pass lives
+    value = signed_tap(g, phone, ONE)["pass"]
+    g2 = gate_mod.Gate(token_for=lambda k: "tok", send=Upstream(), api_base=lambda: G, log=lambda l: None,
+                       passkeys=lambda: [phone.entry], pass_s=12 * 3600,
+                       tickets_path=str(tmp_path / "tickets.json"), clock=lambda: now[0])
+    assert pass_tap(g2, value, TWO)[1]["ended"]
+    # the keys are gone while the gate runs: no pass is taken
+    g._passkeys = lambda: []
+    assert g.handle({"op": "pass", "challenge": "x", "pass": value}, (1000, 1))["refused"]
+
+
+def test_a_scheduled_send_is_never_given_under_a_pass():
+    now = [1000.0]
+    g, _up, _lines, phone = passed(clock=lambda: now[0])
+    value = signed_tap(g, phone, ONE)["pass"]
+    later = now[0] + 3600
+    _ch, got = pass_tap(g, value, TWO, send_after=later)
+    assert got["ended"]
+    # and a signed Schedule tap gives no pass
+    assert "pass" not in signed_tap(g, phone, TWO, send_after=later)
+
+
+def test_zero_hours_is_a_signature_for_every_send():
+    g, _up, _lines, phone = passed(hours=0)
+    first = signed_tap(g, phone, ONE)
+    assert first["ok"] and "pass" not in first
+    assert pass_tap(g, "x" * 43, TWO)[1]["ended"]
+    assert g.handle({"op": "info"}, (1000, 1))["pass_hours"] == 0
+
+
+def test_a_pass_challenge_is_spent_once_and_an_old_one_is_refused():
+    now = [1000.0]
+    g, _up, _lines, phone = passed(clock=lambda: now[0])
+    value = signed_tap(g, phone, ONE)["pass"]
+    ch, got = pass_tap(g, value, TWO)
+    assert got["ok"]
+    again = g.handle({"op": "pass", "challenge": ch, "pass": value}, (1000, 1))
+    assert again["refused"] and "ended" not in again
+    ch = g.handle({"op": "challenge", "items": TWO}, (1000, 1))["challenge"]
+    now[0] += gate_mod.CHALLENGE_FOR_S + 1
+    assert g.handle({"op": "pass", "challenge": ch, "pass": value}, (1000, 1))["refused"]
+
+
+def test_a_tap_with_the_day_pass_through_the_client_and_the_tap_logic(served):
+    g, up, lines = served
+    phone = Device()
+    g._passkeys = lambda: [phone.entry]
+    g._pass_s = 12 * 3600
+    client._info.update(at=0.0, value=None)
+    rows = {"AAA=": {"status": "live", "fingerprint": "f1", "message_ts": "w1"},
+            "BBB=": {"status": "live", "fingerprint": "f2", "message_ts": "w2"}}
+    tap = lambda did, card, answer=None, aid="approve_send", **v: page_mod.tap(  # noqa: E731
+        aid, {"draft_id": did, **v}, card, answer, confirms=lambda: rows, batches=dict)
+    ask_ = tap("AAA=", "w1")["ask"]
+    assert ask_["pass_ok"] is True
+    granted = tap("AAA=", "w1", {"challenge": ask_["challenge"], "assertion": phone.sign(ask_["challenge"])})
+    value = granted["grant"]["pass"]
+    assert set(granted) == {"grant"} and granted["grant"]["pass_until"] > 0
+    # the second draft: the pass in place of a signature
+    ask_ = tap("BBB=", "w2")["ask"]
+    assert tap("BBB=", "w2", {"challenge": ask_["challenge"], "pass": value}) is None
+    up.answers[("POST", SEND2)] = (202, {})
+    with client.confirming("send", "BBB=", "f2"):
+        assert client.request("POST", SEND2, json={}).status_code == 202
+    # a wrong pass: the app is told it ended, and signs the request it holds
+    ask_ = tap("AAA=", "w1")["ask"]
+    assert tap("AAA=", "w1", {"challenge": ask_["challenge"], "pass": "y" * 43}) == {"ended": True}
+    assert tap("AAA=", "w1", {"challenge": ask_["challenge"], "assertion": phone.sign(ask_["challenge"])})["grant"]["pass"] != value
+    # a scheduled send says the pass cannot answer it
+    assert tap("AAA=", "w1", aid="approve_schedule_send", send_after="2031-05-06T09:00:00+00:00")["ask"]["pass_ok"] is False
+    # nothing of the client's or the page's keeps a pass
+    assert value not in repr(vars(client)) and value not in repr(vars(page_mod)) and value not in json.dumps(lines)
