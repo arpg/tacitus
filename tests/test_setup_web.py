@@ -598,11 +598,11 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator("#f-timezone")).to_have_value("America/Denver")
     expect(page.locator('[data-key="cluster-meetings"]')).to_have_count(0)
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Outlook and chat")
+    expect(page.locator("#title")).to_have_text("Mail and chat")
     page.click("#prev")
     expect(page.locator("#title")).to_have_text("Scheduling")
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Outlook and chat")
+    expect(page.locator("#title")).to_have_text("Mail and chat")
     page.check("input[name=f-graph-auth-method][value=skip]")
     expect(page.locator('[data-key="graph-client-id"]')).to_be_hidden()
     expect(page.locator('[data-key="slack-bot-token"]')).to_have_count(0)
@@ -633,7 +633,7 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_hidden()
     page.check("input[name=f-inbox-zero]")
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_visible()
-    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Outlook and chat"):
+    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Mail and chat"):
         page.click("#next")
         expect(page.locator("#title")).to_have_text(title)
     page.check("input[name=f-graph-auth-method][value=skip]")
@@ -716,6 +716,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
     assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
                      "timezone", "chat-platform", "web-chat-host", "web-chat-login",
+                     "mail-source", "gmail-account", "gmail-sign-in-now",
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
                      "google-calendar-now", "slack-bot-token", "slack-app-token",
@@ -741,7 +742,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]
     assert asked == ["profile", "acknowledged", "full-name", "work-email", "timezone",
-                     "chat-platform", "graph-auth-method"], asked
+                     "chat-platform", "mail-source"], asked
 
 
 def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):

@@ -11,9 +11,13 @@ calendar client.
      The sites that keep `import graph_client` are listed with their reason.
   3. What a failed import raises reaches the caller unchanged; a request
      through the seam leaves through the gate when the gate is on.
-  4. The contract: graph_client meets it; the native and Gmail clients'
-     gaps are reported, not failed.
+  4. The contract: graph_client, the Gmail backend and the Google
+     calendar backend meet it; the native and gmail_client gaps are
+     reported, not failed.
   5. The doctor fails a backend that is not wired, in a plain sentence.
+  6. Owner processes read the owner's copy of the choice, resident
+     processes ea-config.json; the doctor names a difference.
+  7. The doctor on a Gmail install checks the Google sign-ins.
 """
 from __future__ import annotations
 
@@ -101,7 +105,6 @@ def _fresh_config():
 @pytest.mark.parametrize("doc", [
     None,
     {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}},
-    {"mail": {"backend": "gmail"}, "calendar": {"backend": "google"}},
     {"mail": {"backend": "macos"}, "calendar": {"backend": "macos"}},
     {"mail": {"backend": "bogus"}, "calendar": "not a block"},
 ])
@@ -113,17 +116,41 @@ def test_both_calls_return_the_graph_client_module(doc):
     assert accounts.mail() is sys.modules["graph_client"]
 
 
+def test_gmail_and_google_give_their_backends_in_a_process_that_holds_tokens():
+    import gmail_backend
+    import google_calendar_backend
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                   "calendar": {"backend": "google"}})
+    mail, cal = accounts.mail(), accounts.calendar()
+    assert isinstance(mail, gmail_backend.GmailBackend) and mail.account == "rook.talbot@example.com"
+    assert isinstance(cal, google_calendar_backend.GoogleCalendarBackend)
+    assert cal.account == "rook.talbot@example.com"  # the Gmail account, when none is named
+    assert mail._service is None and cal._service is None  # no token read until a call
+
+
+def test_a_mediated_resident_gets_permission_error_for_gmail_and_google(monkeypatch):
+    """As the refused graph_client import does: the caller's own fallback
+    to the mediator runs, and the resident never holds a Google token."""
+    import mail_mediation
+    monkeypatch.setattr(mail_mediation, "should_mediate", lambda: True)
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                   "calendar": {"backend": "google"}})
+    for call in (accounts.mail, accounts.calendar):
+        with pytest.raises(PermissionError):
+            call()
+
+
 def test_a_torn_config_file_still_gives_graph():
     ea_config.CONFIG_FILE.write_text("{not json")
     assert accounts.configured("mail") == "graph"
     assert accounts.mail() is graph_client
 
 
-def test_configured_reports_the_value_and_wired_only_graph():
+def test_configured_reports_the_value_and_what_is_wired():
     _write_config({"mail": {"backend": "gmail"}, "calendar": {"backend": "macos"}})
     assert accounts.configured("mail") == "gmail"
     assert accounts.configured("calendar") == "macos"
-    assert accounts.WIRED == {"mail": ("graph",), "calendar": ("graph",)}
+    assert accounts.WIRED == {"mail": ("graph", "gmail"), "calendar": ("graph", "google")}
     assert set(accounts.KNOWN["mail"]) == set(ea_config.BACKEND_CHOICES["mail"][1])
     assert set(accounts.KNOWN["calendar"]) == set(ea_config.BACKEND_CHOICES["calendar"][1])
 
@@ -314,6 +341,15 @@ def test_graph_client_meets_the_contract():
     assert contract_gaps(graph_client, accounts.CALENDAR_CONTRACT) == {}
 
 
+def test_the_gmail_and_google_backends_meet_the_contract():
+    import gmail_backend
+    import google_calendar_backend
+    assert contract_gaps(gmail_backend.GmailBackend("rook.talbot@example.com"),
+                         accounts.MAIL_CONTRACT) == {}
+    assert contract_gaps(google_calendar_backend.GoogleCalendarBackend("rook.talbot@example.com"),
+                         accounts.CALENDAR_CONTRACT) == {}
+
+
 def test_the_contract_is_written_in_the_docstring():
     doc = accounts.__doc__
     for name in list(accounts.MAIL_CONTRACT) + list(accounts.CALENDAR_CONTRACT):
@@ -361,13 +397,18 @@ def test_the_doctor_passes_graph_and_fails_what_is_not_wired():
     assert rows["mail backend"]["status"] == "PASS"
     assert rows["calendar backend"]["status"] == "PASS"
     rows = {r["name"]: r for r in accounts.doctor_rows(
-        {"mail": "gmail", "calendar": "macos", "availability": "owa"})}
+        {"mail": "gmail", "calendar": "google", "availability": "none"})}
+    assert rows["mail backend"]["status"] == rows["calendar backend"]["status"] == "PASS"
+    assert rows["mail backend"]["detail"] == "gmail: Gmail"
+    rows = {r["name"]: r for r in accounts.doctor_rows(
+        {"mail": "macos", "calendar": "macos", "availability": "owa"})}
     mail, cal = rows["mail backend"], rows["calendar backend"]
     assert mail["status"] == cal["status"] == "FAIL"
-    assert mail["detail"] == ('mail.backend is "gmail", but Tacitus cannot read mail from Gmail yet. '
-                              'Today it reads mail and calendars only through Microsoft 365 (Outlook) '
+    assert mail["detail"] == ('mail.backend is "macos", but Tacitus cannot read mail from this Mac\'s '
+                              'own accounts yet. It reads mail through Microsoft 365 (Outlook) ("graph") '
+                              'or Gmail ("gmail"); with this value it reads Microsoft 365 (Outlook) '
                               '("graph"), so this install still needs a Microsoft sign-in and reads '
-                              'nothing from Gmail.')
+                              'nothing from this Mac\'s own accounts.')
     assert "this Mac's own accounts" in cal["detail"]
     assert 'set calendar.backend to "graph"' in cal["fix"]
     assert "\u2014" not in mail["detail"] + cal["detail"] + mail["fix"]
@@ -419,3 +460,180 @@ def test_an_untracked_tree_inside_the_checkout_is_not_counted(tmp_path):
     (repo / "preprocessor" / "untracked.py").write_text("import graph_client\n")
     files = [p.relative_to(repo).as_posix() for p in A.source_files(repo)]
     assert files == ["preprocessor/a.py"]
+
+
+# ── 6. where the choice is read ───────────────────────────────────────
+
+@pytest.fixture()
+def private(tmp_path, monkeypatch):
+    """An owner-private directory of this test's own."""
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    return priv
+
+
+def _owner_copy(priv: Path, doc) -> None:
+    p = priv / accounts.OWNER_FILE
+    p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    os.chmod(p, 0o600)
+
+
+def test_a_resident_process_reads_ea_config(private):
+    _write_config({"mail": {"backend": "gmail", "account": "Rook.Talbot@Example.com"}})
+    _owner_copy(private, {"mail": {"backend": "graph"}})
+    assert accounts.configured("mail", owner=False) == "gmail"
+    assert accounts.account("mail", owner=False) == "rook.talbot@example.com"
+    assert accounts.configured("calendar", owner=False) == "graph"
+
+
+def test_an_owner_process_reads_its_private_copy(private, monkeypatch):
+    _write_config({"mail": {"backend": "graph"}})
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                          "calendar": {"backend": "google", "account": "rook.talbot@example.com"}})
+    assert accounts.configured("mail", owner=True) == "gmail"
+    assert accounts.account("mail", owner=True) == "rook.talbot@example.com"
+    assert accounts.configured("calendar", owner=True) == "google"
+
+
+def test_gmail_in_ea_config_changes_nothing_for_an_owner_whose_copy_says_graph(private, monkeypatch):
+    """The resident writes ea-config.json; an owner process whose private
+    copy says graph still reads graph and still gets graph_client."""
+    _owner_copy(private, {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}})
+    _write_config({"mail": {"backend": "gmail", "account": "someone.else@example.com"},
+                   "calendar": {"backend": "google", "account": "someone.else@example.com"}})
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.configured("mail") == "graph"
+    assert accounts.configured("calendar") == "graph"
+    assert accounts.account("mail") == ""
+    assert accounts.mail() is graph_client
+    assert accounts.calendar() is graph_client
+
+
+def test_an_owner_with_no_copy_reads_graph_whatever_ea_config_says(private, monkeypatch):
+    _write_config({"mail": {"backend": "gmail", "account": "someone.else@example.com"}})
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.configured("mail") == "graph"
+    assert accounts.account("mail") == ""
+    assert accounts.mail() is graph_client
+
+
+@pytest.mark.parametrize("raw", ["{torn", "[1, 2]"])
+def test_a_bad_owner_copy_reads_graph_and_is_named(private, raw):
+    _owner_copy(private, raw)
+    _write_config({"mail": {"backend": "gmail"}})
+    assert accounts.configured("mail", owner=True) == "graph"
+    diffs = accounts.disagreements()
+    assert any("accounts.json" in d for d in diffs), diffs
+
+
+def test_a_group_writable_owner_copy_is_refused(private):
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    os.chmod(private / accounts.OWNER_FILE, 0o666)
+    assert accounts.configured("mail", owner=True) == "graph"
+    assert accounts.owner_choice()[1]
+
+
+def test_the_macs_native_accounts_block_is_the_owner_copy_when_there_is_no_accounts_json(private):
+    p = private / "native-accounts.json"
+    p.write_text(json.dumps({"backend": {"mail": "macos", "calendar": "macos"}}))
+    os.chmod(p, 0o600)
+    assert accounts.configured("mail", owner=True) == "macos"
+    assert accounts.mail() is graph_client  # macos is not wired
+
+
+def test_disagreements_name_each_difference(private):
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    _write_config({"mail": {"backend": "graph"}})
+    diffs = accounts.disagreements()
+    assert len(diffs) == 1 and 'mail.backend is "graph" in ea-config.json but "gmail"' in diffs[0]
+    _write_config({"mail": {"backend": "gmail", "account": "other.box@example.com"}})
+    assert ["account differs" in d for d in accounts.disagreements()] == [True]
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    assert accounts.disagreements() == []
+    assert all("—" not in d for d in diffs)
+
+
+def test_the_doctor_names_a_disagreement_in_an_owner_process(private, tmp_path, monkeypatch):
+    doc = _doctor()
+    _owner_copy(private, {"mail": {"backend": "graph"}})
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True)
+    (ea / "config" / "ea-config.json").write_text(json.dumps({"mail": {"backend": "gmail"}}))
+    monkeypatch.setattr(doc, "RESULTS", [])
+    doc.check_backends(ea, owner=True)
+    rows = {r["name"]: r for r in doc.RESULTS}
+    assert rows["mail backend"]["status"] == "PASS"
+    assert rows["mail backend"]["detail"].startswith("graph")
+    assert rows["backend choice"]["status"] == "WARN"
+    assert "owner processes" in rows["backend choice"]["detail"]
+    monkeypatch.setattr(doc, "RESULTS", [])
+    (ea / "config" / "ea-config.json").write_text(json.dumps({"mail": {"backend": "graph"}}))
+    doc.check_backends(ea, owner=True)
+    assert {r["name"]: r["status"] for r in doc.RESULTS}["backend choice"] == "PASS"
+
+
+def test_set_writes_the_owner_copy_only_in_an_owner_process(private, monkeypatch, capsys):
+    assert accounts.main(["set", "--mail", "gmail", "--mail-account", "rook.talbot@example.com"]) == 2
+    assert not (private / accounts.OWNER_FILE).exists()
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.main(["set", "--mail", "gmail", "--mail-account", "rook.talbot@example.com"]) == 0
+    st = (private / accounts.OWNER_FILE).stat()
+    assert st.st_mode & 0o777 == 0o600
+    assert accounts.owner_choice()[0]["mail"] == {"backend": "gmail",
+                                                 "account": "rook.talbot@example.com"}
+    assert accounts.owner_choice()[0]["calendar"] == {"backend": "graph", "account": ""}
+
+
+# ── 7. the doctor on a Gmail install ──────────────────────────────────
+
+def _gmail_install(tmp_path, *, calendar="google", availability="none", token=True):
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True)
+    (ea / "auth").mkdir()
+    (ea / "config" / "ea-config.json").write_text(json.dumps({
+        "mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+        "calendar": {"backend": calendar}, "availability": {"provider": availability}}))
+    if token:
+        (ea / "auth" / "google_token_rook_talbot_at_example_com_gmail.json").write_text("{}")
+        (ea / "auth" / "google_token_rook_talbot_at_example_com.json").write_text("{}")
+    return ea
+
+
+def _auth_rows(doc, ea, monkeypatch):
+    monkeypatch.setattr(doc, "RESULTS", [])
+    monkeypatch.setattr(doc, "_graph_auth_sources", lambda: [])
+    monkeypatch.setattr(accounts, "is_owner", lambda: False)
+    doc.check_backends(ea)
+    doc.check_auth(ea, env={})
+    return {r["name"]: r for r in doc.RESULTS}
+
+
+def test_the_doctor_checks_the_gmail_sign_in_and_needs_no_microsoft_one(tmp_path, monkeypatch):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path), monkeypatch)
+    assert rows["mail backend"]["status"] == rows["calendar backend"]["status"] == "PASS"
+    assert rows["auth: gmail sign-in"]["status"] == "PASS"
+    assert rows["auth: google calendar sign-in"]["status"] == "PASS"
+    assert rows["auth: graph sign-in"]["status"] == "PASS"
+    assert rows["auth: graph sign-in"]["detail"].startswith("not needed")
+    assert "auth: msal_token_cache.json" not in rows
+
+
+def test_the_doctor_fails_a_missing_gmail_sign_in_with_the_command(tmp_path, monkeypatch):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path, token=False), monkeypatch)
+    row = rows["auth: gmail sign-in"]
+    assert row["status"] == "FAIL"
+    assert row["fix"] == "python3 preprocessor/gmail_client.py --setup --email rook.talbot@example.com"
+    assert rows["auth: google calendar sign-in"]["status"] == "FAIL"
+
+
+@pytest.mark.parametrize("calendar,availability", [("graph", "none"), ("google", "graph")])
+def test_a_calendar_or_free_busy_on_graph_still_needs_the_microsoft_sign_in(
+        tmp_path, monkeypatch, calendar, availability):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path, calendar=calendar, availability=availability),
+                      monkeypatch)
+    assert rows["auth: gmail sign-in"]["status"] == "PASS"
+    assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"

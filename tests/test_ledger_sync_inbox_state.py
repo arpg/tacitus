@@ -53,7 +53,25 @@ def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE", tmp_path / "tick-backoff.json")
 
 
-class FakeGraph:
+class NamedReads:
+    """ledger_sync's three reads of the accounts contract, each making the
+    graph_get graph_client's own implementation makes
+    (test_the_named_reads_match_graph_clients proves it), so a stand-in
+    that answers graph_get answers them."""
+
+    def get_folder(self, name):
+        return self.graph_get(f"/me/mailFolders/{name}", {"$select": "id"})
+
+    def get_message_fields(self, message_id, fields):
+        return self.graph_get(f"/me/messages/{message_id}", {"$select": ",".join(fields)})
+
+    def get_conversation_fields(self, conversation_id, fields, top=25):
+        return self.graph_get("/me/messages", {
+            "$filter": f"conversationId eq '{conversation_id}'",
+            "$select": ",".join(fields), "$top": top}).get("value") or []
+
+
+class FakeGraph(NamedReads):
     """Minimal stand-in for graph_client.
 
     `messages` maps message id -> parentFolderId. An id that is absent
@@ -625,3 +643,30 @@ def test_archive_is_heard_on_intakes_rows_and_never_on_a_row_the_ea_named():
     assert not any(ledger_sync.archive_heard(i) for i in
                    ("task-journal-manuscript-first-pass", "survey-paper-outline-0928",
                     "deadline-short"))
+
+
+def test_the_named_reads_match_graph_clients(monkeypatch):
+    """The stand-in's three reads make the same graph_get as graph_client's."""
+    import graph_client
+
+    seen = []
+
+    def record(endpoint, params=None, **_kw):
+        seen.append((endpoint, dict(params or {})))
+        return {"id": "X", "value": [{"id": "Y"}]}
+
+    monkeypatch.setattr(graph_client, "graph_get", record)
+
+    class Rec(NamedReads):
+        def graph_get(self, endpoint, params=None):
+            return record(endpoint, params)
+
+    for client in (graph_client, Rec()):
+        assert client.get_folder("sentitems") == {"id": "X", "value": [{"id": "Y"}]}
+        client.get_message_fields("M1", ("parentFolderId",))
+        assert client.get_conversation_fields("C1", ("id", "isDraft"), top=50) == [{"id": "Y"}]
+    assert seen[:3] == seen[3:]
+    assert seen[:3] == [
+        ("/me/mailFolders/sentitems", {"$select": "id"}),
+        ("/me/messages/M1", {"$select": "parentFolderId"}),
+        ("/me/messages", {"$filter": "conversationId eq 'C1'", "$select": "id,isDraft", "$top": 50})]
