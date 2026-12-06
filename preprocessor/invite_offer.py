@@ -22,10 +22,19 @@ gives it (get-conversation, run by the bot) and the reply's own words:
           (sched_thread_state.analyze: an acceptance needs his own offer),
           and the reply names that time or no time, and no sentence of it
           says a time does not work.
+  set     their latest message offers no time (or none came from them),
+          and the reply sets one: its own words name exactly one dated
+          time, in a sentence that is no question and sets it ("let's",
+          "see you then", "is confirmed"), or the reply says the owner
+          sends the invite. A "works" or a "great" beside a time the reply
+          only mentions is not enough.
 
 The remote record of the thread (mail_privacy.thread_brief), when there is
 one, adds their offered times or their acceptance where the code reading
-of the text found none; an acceptance still needs the owner's offer.
+of the text found none; an acceptance still needs the owner's offer. The
+thread is read only for a reply whose own words name a dated time, or a
+day and a clock, or whose record says their message offers or takes a
+time (worth_reading).
 
 Not offered (`why`): a reply that names several of their times, a time
 they did not offer, or hedges ("probably", "instead"); a reply that asks
@@ -69,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -97,6 +107,7 @@ DEFAULT_MINUTES = 30
 MAX_MINUTES = 240
 GRACE = timedelta(minutes=15)
 THREAD_CHARS = 4000
+MAX_EVENT_READS = 3
 
 BUSY_LINE = ":hourglass_flowing_sand: Staging the invite..."
 GONE_LINE = ":information_source: This invite has its answer. Nothing was done."
@@ -127,6 +138,13 @@ _THEY_SEND = re.compile(
     r"|\byou(?:'ll| will| should)\s+(?:get|receive|see)\s+(?:an?|the)\s+(?:calendar\s+)?(?:invite|invitation)"
     r"|\b(?:i|we)(?:'ve| have)?\s+(?:just\s+)?sent\s+(?:you\s+)?(?:an?|the)\s+(?:calendar\s+)?"
     r"(?:invite|invitation)", re.I)
+# The reply says the owner sends the invite himself.
+_HE_SENDS = re.compile(r"\bi(?:'ll| will| am going to|'m going to)\s+(?:\w+\s+){0,2}?send\b[^.?!\n]{0,30}"
+                       r"\binvit", re.I)
+# A sentence that sets a time rather than asks about it.
+_SETS = re.compile(r"\b(?:let'?s|let us|(?<!to )see you (?:then|on|at|next|this|\w+day)|talk (?:to you )?then|"
+                   r"plan(?:ning)? (?:on|for)|"
+                   r"(?:is|are) (?:set|confirmed|booked)|i'?ll (?:call|see|meet|send))\b", re.I)
 # Outlook's own meeting responses ("Accepted: <subject>"): an invite exists.
 _CALENDAR_RESPONSE = re.compile(
     r"^\s*(?:accepted|tentative|tentatively accepted|new time proposed)\s*:", re.I)
@@ -192,6 +210,14 @@ def invitees(to, user) -> list[str]:
     skip = {str(a).lower() for a in user or ()}
     bad = _acc().NOT_AN_ATTENDEE
     return [a for a in addresses(to) if a not in skip and not bad.search(a)]
+
+
+def own_words(text: str) -> str:
+    """A message's own words: HTML made text and quoted history cut, by
+    the thread reader's markers (sched_thread_state.new_text) and the draft
+    gate's (offer_check.QUOTE_SPLIT_RE, which also finds an Outlook header
+    block whose "From:" ends its line)."""
+    return _oc().QUOTE_SPLIT_RE.split(_sts().new_text(str(text or "")), maxsplit=1)[0]
 
 
 def _clauses(text: str) -> list[str]:
@@ -304,10 +330,16 @@ def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
     picks: list[dict] = []
     others = 0
     yes_no_time = False
+    named = False
     for c in _clauses(text):
-        if not _YES.search(c) or _not_free(c):
+        if _not_free(c):
             continue
         dated = _dated(c, now, tz)
+        named = named or bool(dated)
+        if not _YES.search(c):
+            # a time it names elsewhere that they did not offer is a counter
+            others += sum(1 for t in dated if sts._taken(t, offered) is None)
+            continue
         if dated:
             for t in dated:
                 slot = sts._taken(t, offered)
@@ -338,11 +370,35 @@ def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
         return "several", None
     if picks:
         return "took", picks[0]
-    if yes_no_time and len(offered) == 1:
+    if yes_no_time and not named and len(offered) == 1:
         o = offered[0]
         return "took", {"start": o["start"], "end": o.get("end"), "named_end": False,
                         "window": {"start": o["start"], "end": o.get("end")}}
     return "none", None
+
+
+def _set(text: str, now: datetime, tz) -> dict | None:
+    """The one time the reply itself sets, or None: its own words name
+    exactly one dated time, in a sentence that is no question, and that
+    sentence sets it ("let's", "see you", "is confirmed"), or the reply says
+    the owner sends the invite. A plain "works" or "great" beside a time
+    the reply only mentions is not enough."""
+    he_sends = bool(_HE_SENDS.search(text))
+    found: list[dict] = []
+    setting = False
+    for c in _clauses(text):
+        dated = _dated(c, now, tz)
+        if not dated:
+            continue
+        if "?" in c or _not_free(c):
+            return None
+        found += dated
+        setting = setting or bool(_SETS.search(c))
+    found = _dedupe(found)
+    if len(found) != 1 or not (setting or he_sends):
+        return None
+    t = found[0]
+    return {"start": t["start"], "end": t.get("end"), "named_end": bool(t.get("end")), "window": {}}
 
 
 def _length(slot: dict, start: datetime, texts: list[str], default: int, tz) -> int:
@@ -374,23 +430,26 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
     tz = ZoneInfo(ctx.get("tz") or "UTC")
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     user = {str(a).lower() for a in ctx.get("addrs") or ()}
-    own = sts.new_text(str(draft.get("text") or ""))
+    own = own_words(draft.get("text") or "")
     if acc._HEDGE.search(own):
         return {"why": "The reply is not a plain yes."}
     if _ASKS_THEM.search(own):
         return {"why": "The reply asks them for the invite."}
     msgs = [m for m in sts.thread_order(thread.get("messages") or []) if isinstance(m, dict)]
     i = _theirs(msgs, user)
-    if i is None:
-        return {"why": "No message from them in the thread."}
-    m = msgs[i]
-    their_text = sts._text(m)
-    if any(_CALENDAR_RESPONSE.match(str(x.get("subject") or "")) for x in msgs[i + 1:]):
+    if any(_CALENDAR_RESPONSE.match(str(x.get("subject") or "")) for x in (msgs[i + 1:] if i is not None else msgs)):
         return {"why": "A meeting response came after their message: an invite exists."}
+    m = msgs[i] if i is not None else {}
+    their_text = sts._text(m) if m else ""
     rec = record or {}
-    a = sts.analyze(msgs[:i + 1], user, tz=tz)
+    a = sts.analyze(msgs[:i + 1], user, tz=tz) if m else {}
     slot, case = None, ""
-    if a.get("state") == "accepted" and a.get("inbound_index") == i:
+    if not m:
+        slot = _set(own, now, tz)
+        if slot is None:
+            return {"why": "No message from them, and the reply sets no one time."}
+        case = "set"
+    elif a.get("state") == "accepted" and a.get("inbound_index") == i:
         slot, case = a["accepted"], "agreed"
     elif (str(rec.get("scheduling") or "") == "confirmation" and _record_is(rec, m)
           and a.get("offered")):
@@ -403,10 +462,14 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
         named = _dated(own, now, tz)
         if any(not _same(t["start"], slot["start"]) and sts._taken(t, [slot]) is None for t in named):
             return {"why": "The reply names another time."}
-    else:
+    elif case != "set":
         offered = their_slots(m, tz, rec)
         if not offered:
-            return {"why": "Their latest message offers no time."}
+            slot = _set(own, now, tz)
+            if slot is None:
+                return {"why": "Their latest message offers no time, and the reply sets no one time."}
+            case = "set"
+    if case not in ("agreed", "set"):
         what, slot = _took(own, offered, now, tz)
         if what != "took":
             return {"why": {"several": "The reply names several of their times.",
@@ -442,12 +505,15 @@ def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
             "names": [w for w in their_name.replace(",", " ").split() if len(w) >= 3]}
 
 
-def worth_reading(text: str, record: dict | None) -> bool:
+def worth_reading(text: str, record: dict | None, now: datetime | None = None, tz=None) -> bool:
     """Whether a sent reply may confirm a time, before the thread is read:
-    its own words name a day or a clock, or the thread's record says it is
-    about a meeting time."""
-    own = _sts().new_text(str(text or ""))
-    if _ANY_CLOCK.search(own) or _says_day(own, datetime.now()) is not None:
+    its own words name a dated time, or a day and a clock ("Tuesday at
+    2"), or the thread's record says their latest message offers times or
+    takes one."""
+    own = own_words(text)
+    tz = tz or _oc()._zone()
+    now = now or datetime.now(timezone.utc)
+    if _dated(own, now, tz) or (_ANY_CLOCK.search(own) and _says_day(own, now) is not None):
         return True
     return str((record or {}).get("scheduling") or "") in ("proposes-times", "confirmation")
 
@@ -458,14 +524,55 @@ def _event_people(e: dict) -> set[str]:
     return set(addresses([e.get("attendees") or "", e.get("optional_attendees") or ""]))
 
 
+def graph_read(argv: list[str]) -> dict:
+    """One graph_actions read as this process (the owner's own calendar);
+    {} when it printed no JSON. Tests replace it."""
+    try:
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "graph_actions.py")] + argv,
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        out = p.stdout or ""
+        return json.loads(out[out.index("{"):]) if "{" in out else {}
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return {}
+
+
+def on_calendar(event: dict, names=(), read=None) -> str:
+    """Why the meeting is on the calendar already, or '': an event over its
+    time (shown busy, tentative or free alike, never an EA hold or an
+    all-day entry) whose title is the subject or names one of them, or
+    that one of the invitees is on (its attendees and organizer, read for
+    at most MAX_EVENT_READS events). A calendar that cannot be read says
+    nothing."""
+    read = read or graph_read
+    view = read(["calendar-view", "--start", str(event.get("start")), "--end", str(event.get("end"))])
+    events = view.get("events") if isinstance(view, dict) else None
+    if not isinstance(events, list):
+        return ""
+    timed = [e for e in events if isinstance(e, dict) and not e.get("ea_hold") and not e.get("all_day")]
+    for e in timed:
+        subj = str(e.get("subject") or "")
+        if _acc().same_meeting(subj, event, list(names or ())):
+            return f"it is on your calendar already ({_inert(subj)})."
+    people = _event_people(event)
+    for e in [e for e in timed if e.get("id") and (e.get("attendees") or e.get("others"))][:MAX_EVENT_READS]:
+        full = read(["get-event", "--event-id", str(e["id"])])
+        who = {str(((a.get("emailAddress") or {}).get("address")) or "").lower()
+               for a in (full or {}).get("attendees") or [] if isinstance(a, dict)}
+        who.add(str((((full or {}).get("organizer") or {}).get("emailAddress") or {}).get("address") or "").lower())
+        if who & people:
+            return f"it is on your calendar already ({_inert(str(e.get('subject') or 'a meeting'))})."
+    return ""
+
+
 def check(event: dict, *, names=(), staged=(), acceptances=None, offers=None, draft_id: str = "",
-          runner=None, holds=None) -> dict:
+          runner=None, holds=None, read=None) -> dict:
     """{"exists": why, "refused": why, "taken": [subjects]} for the event's
     time. `staged` are the events of the Create cards that wait, and
     `acceptances` the acceptance step's records (sched_acceptance LOG), read
-    when None; `offers` the store's other offers. The calendar is read with
-    the thread's own holds left out (validate-draft); a calendar that cannot
-    be read says nothing."""
+    when None; `offers` the store's other offers. The calendar is read for
+    the meeting itself (on_calendar, `read`), then with the thread's own
+    holds left out for what else is there (validate-draft, `runner`); a
+    calendar that cannot be read says nothing."""
     start, conv = event.get("start"), str(event.get("conversation_id") or "")
     people = _event_people(event)
     for e in staged or ():
@@ -485,6 +592,9 @@ def check(event: dict, *, names=(), staged=(), acceptances=None, offers=None, dr
         if d != draft_id and o.get("state") in ("offered", "staging", "staged") \
                 and ev.get("conversation_id") == conv and _same(ev.get("start"), start):
             return {"exists": "another card offers this invite already.", "refused": "", "taken": []}
+    there = on_calendar(event, names, read)
+    if there:
+        return {"exists": there, "refused": "", "taken": []}
     oc = _oc()
     if holds is None:
         try:
@@ -638,7 +748,7 @@ def _record(conversation_id: str) -> dict:
 
 def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where: dict, route: dict,
           read, staged=(), ctx: dict | None = None, record: dict | None = None,
-          now: datetime | None = None, runner=None, acceptances=None, holds=None):
+          now: datetime | None = None, runner=None, acceptances=None, holds=None, cal=None):
     """After a send: the card that offers the invite, or None. `draft` is
     the reply ({"to", "subject", "text"}), `said` the status line the send
     left on its card, `where` that card ({"channel", "id"}), `route` the
@@ -648,9 +758,9 @@ def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where:
     if not draft_id or not conversation_id:
         return None
     rec_ = _record(conversation_id) if record is None else record
-    if not worth_reading(draft.get("text") or "", rec_):
-        return None
     ctx = ctx or _acc().context()
+    if not worth_reading(draft.get("text") or "", rec_, now, ZoneInfo(ctx.get("tz") or "UTC")):
+        return None
     thread = read(conversation_id) or {}
     if not thread.get("messages"):
         return None
@@ -659,7 +769,7 @@ def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where:
     if not got.get("event"):
         return None
     seen = check(got["event"], names=got.get("names") or (), staged=staged, acceptances=acceptances,
-                 offers=load(), draft_id=draft_id, runner=runner, holds=holds)
+                 offers=load(), draft_id=draft_id, runner=runner, holds=holds, read=cal)
     if seen["exists"] or seen["refused"]:
         return None
     t = time.time() if now is None else now.timestamp()
@@ -671,7 +781,7 @@ def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where:
 
 
 def tap(draft_id: str, rec: dict, *, staged=(), now: float | None = None, runner=None,
-        acceptances=None, holds=None) -> dict:
+        acceptances=None, holds=None, cal=None) -> dict:
     """The tap on Send an invite, after claim(): {"event"} to stage for the
     Create card, or {"said"} with why nothing is staged (the store says so
     too). The time and the calendar are read again first."""
@@ -682,7 +792,7 @@ def tap(draft_id: str, rec: dict, *, staged=(), now: float | None = None, runner
         settle(draft_id, "retired", "passed")
         return {"said": ":zzz: Not staged: the meeting time has passed."}
     seen = check(ev, names=rec.get("names") or (), staged=staged, acceptances=acceptances,
-                 offers=load(), draft_id=draft_id, runner=runner, holds=holds)
+                 offers=load(), draft_id=draft_id, runner=runner, holds=holds, read=cal)
     if seen["exists"]:
         settle(draft_id, "retired", "exists")
         return {"said": f":calendar: Not staged: {seen['exists']}"}
@@ -710,7 +820,8 @@ def result(rec: dict, line: str) -> str:
     return f"{rec.get('said') or ':white_check_mark: Sent.'}\n{line}"
 
 
-def sweep(*, staged=(), now: float | None = None, runner=None, acceptances=None, holds=None) -> list:
+def sweep(*, staged=(), now: float | None = None, runner=None, acceptances=None, holds=None,
+          cal=None) -> list:
     """[(draft id, record, status line)] for each live offer whose button
     goes now: its time passed, its click window ended, or the meeting is on
     the calendar or staged (read again at most every RECHECK_S). Each one
@@ -730,7 +841,7 @@ def sweep(*, staged=(), now: float | None = None, runner=None, acceptances=None,
             line, why = ":zzz: No invite was sent.", "expired"
         elif now - float(rec.get("checked_at") or 0) >= RECHECK_S:
             seen = check(ev, names=rec.get("names") or (), staged=staged, acceptances=acceptances,
-                         offers=offers, draft_id=d, runner=runner, holds=holds)
+                         offers=offers, draft_id=d, runner=runner, holds=holds, read=cal)
             if seen["exists"]:
                 line, why = f":calendar: No invite needed: {seen['exists']}", "exists"
             else:

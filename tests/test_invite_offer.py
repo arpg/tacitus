@@ -28,6 +28,9 @@ os.environ.setdefault("EA_DIR", str(Path(_TMP) / "ea"))
 
 import invite_offer as io  # noqa: E402
 
+# No test reads a real calendar: the calendar read answers an empty view.
+io.graph_read = lambda argv: {"events": []}
+
 BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
 OWNER = "robin.vale@example.edu"
 SAM = "sam.okafor@example.org"
@@ -92,6 +95,30 @@ def test_one_offered_time_is_taken_by_a_plain_yes():
     assert "event" not in _plan("Thanks for the note.", one)
 
 
+def test_a_reply_that_sets_one_time_itself_is_one():
+    """Their message asks to meet with no time, or there is none from them:
+    a reply that sets one time in a sentence that is no question ("let's",
+    "see you", or "I'll send an invite") is one; a time it only mentions
+    beside a "works" or a "great" is not."""
+    ask = _msg(SAM, "Happy to meet next week to go over the draft.", "2026-12-04T17:00:00Z")
+    got = _plan("Let's do Tue Dec 8 at 2pm. Talk soon.", ask)
+    assert got["case"] == "set" and got["event"]["start"] == "2026-12-08T14:00:00-07:00"
+    assert _plan("I'll send an invite for Tue Dec 8 at 2pm.", ask)["case"] == "set"
+    for text in ("Tue Dec 8 at 2pm works.", "How about Tue Dec 8 at 2pm? Let's see.",
+                 "Let's do Tue Dec 8 at 2pm or Wed Dec 9 at 3pm."):
+        assert "sets no one time" in _plan(text, ask).get("why", ""), text
+    mine = _msg(OWNER, "Hi Sam, a note before we meet.", "2026-12-04T16:00:00Z", to=(SAM,))
+    assert _plan("I'll send you a calendar invite for Wed Dec 9 at 3pm.", mine)["case"] == "set"
+    assert "sets no one time" in _plan("My talk is Thu Dec 10 at 10:05am, great to see you there.", mine)["why"]
+
+
+def test_a_time_named_beside_the_yes_is_a_counter():
+    one = _msg(SAM, "Would Thu Dec 10 at 9am work for a quick call?", "2026-12-04T17:00:00Z")
+    assert "did not offer" in _plan("Sounds good. I am free Fri Dec 11 at 9am instead.", one)["why"] or \
+        "plain yes" in _plan("Sounds good. I am free Fri Dec 11 at 9am instead.", one)["why"]
+    assert "did not offer" in _plan("Sounds good. I am free Fri Dec 11 at 9am.", one)["why"]
+
+
 def test_the_confirmation_of_the_time_they_took_from_his_offer_is_one():
     mine = _msg(OWNER, "I could do Mon Dec 7 at 10am or Tue Dec 8 at 1pm.", "2026-12-03T16:00:00Z",
                 to=(SAM,))
@@ -149,9 +176,14 @@ def test_who_is_invited_and_how_long():
 
 
 def test_worth_reading_needs_a_time_or_a_meeting_record():
-    assert io.worth_reading("Tuesday at 2 works.", None)
-    assert io.worth_reading("See you at 3pm.", None)
+    tz = __import__("zoneinfo").ZoneInfo(CTX["tz"])
+    assert io.worth_reading("Tuesday at 2 works.", None, NOW, tz)
+    assert io.worth_reading("See you Wed Dec 9 at 3pm.", None, NOW, tz)
+    assert not io.worth_reading("See you at 3pm.", None, NOW, tz), "a clock with no day"
     assert not io.worth_reading("Thanks, that works.", None)
+    # a quoted header's date and clock are not the reply's words
+    assert not io.worth_reading("Thanks!\n\nFrom:\nSam Okafor\nSent: Friday, December 4, 2026 10:00 AM\n"
+                                "To: Robin Vale\nCould we meet Tue Dec 8 at 2pm?", None, NOW, tz)
     assert io.worth_reading("Thanks, that works.", {"scheduling": "proposes-times"})
     assert not io.worth_reading("Thanks, that works.", {"scheduling": "none"})
 
@@ -192,6 +224,36 @@ def test_an_invite_that_exists_or_waits_stops_the_offer():
     other = {"d-other": {"state": "offered", "event": dict(EVENT)}}
     assert "another card" in _check(offers=other, draft_id="d-this")["exists"]
     assert _check(offers=other, draft_id="d-other")["exists"] == ""
+
+
+def test_an_invite_on_the_calendar_counts_even_when_shown_free():
+    """The meeting itself is found on the calendar by its title or by an
+    invitee on it, busy, tentative or free alike; never an EA hold or an
+    all-day entry. At most MAX_EVENT_READS events are read in full."""
+    view = {"events": [
+        {"id": "h", "subject": "Hold: offered to sam", "ea_hold": True, "attendees": 0, "others": 0},
+        {"id": "d", "subject": "Conference", "all_day": True, "attendees": 3, "others": 3},
+        {"id": "e1", "subject": "Planning", "show_as": "free", "attendees": 1, "others": 1}]}
+    reads = []
+
+    def read(argv):
+        reads.append(argv[0])
+        if argv[0] == "calendar-view":
+            assert argv[argv.index("--start") + 1] == EVENT["start"]
+            return view
+        return {"attendees": [{"emailAddress": {"address": SAM.upper()}}],
+                "organizer": {"emailAddress": {"address": OWNER}}}
+    assert "Planning" in io.on_calendar(EVENT, ["Sam"], read)
+    assert reads == ["calendar-view", "get-event"], "only the timed, non-hold event is read"
+    assert "calendar already" in io.check(EVENT, runner=_runner([]), acceptances=[], read=read,
+                                          holds=types.SimpleNamespace(hold_ids=lambda c: []))["exists"]
+    named = {"events": [{"id": "x", "subject": "Coffee with Sam", "attendees": 0, "others": 0}]}
+    assert "Coffee with Sam" in io.on_calendar(EVENT, ["Sam"], lambda a: named)
+    many = {"events": [{"id": f"e{i}", "subject": "Other", "attendees": 2, "others": 2} for i in range(6)]}
+    reads.clear()
+    assert io.on_calendar(EVENT, [], lambda a: reads.append(a[0]) or (many if a[0] == "calendar-view" else {})) == ""
+    assert reads.count("get-event") == io.MAX_EVENT_READS
+    assert io.on_calendar(EVENT, [], lambda a: {}) == "", "a calendar that cannot be read says nothing"
 
 
 def test_the_calendar_check_leaves_out_the_threads_holds():
