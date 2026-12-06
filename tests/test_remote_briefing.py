@@ -284,6 +284,13 @@ def test_the_afternoon_update(mountain, priv):
     assert "Answer needed" in text
 
 
+def test_a_briefing_from_before_the_key_rename_still_marks_an_item_in_chat(priv):
+    """A briefing written before the rename names the key by its old name."""
+    b = _briefing()
+    b["new_needs_response"][2]["mentioned_in_slack"] = {"sender": "user", "ts": "1"}  # old name
+    assert rb.candidates(b, today=NOW.date())["R3"]["in_chat"]
+
+
 def test_the_afternoon_update_holds_back_what_the_sent_folder_already_shows(priv):
     """The model picked Pat's slides and Lee's section as news; code found
     Kit wrote to Pat after Pat's mail and Lee's ask is already in the
