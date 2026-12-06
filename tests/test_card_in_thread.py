@@ -201,7 +201,8 @@ def bot(tmp_path):
               "_send_card": lambda *a, **k: card("", "", DRAFT)[0], "_draft_sendable": lambda c: True,
               "_close_ledger_for_draft": lambda *a, **k: None, "_with_closed": lambda s, c: s,
               "_note_draft_sent": lambda *a, **k: None, "_file_admissions_after_send": lambda *a: None,
-              "_hold_offered_times": lambda *a, **k: None, "_send_error_is_missing": lambda e: False,
+              "_hold_offered_times": lambda *a, **k: None, "_offer_invite": lambda *a, **k: None,
+              "_send_error_is_missing": lambda e: False,
               "_plain_error": lambda e, *a: str(e), "_mail_client_name": lambda s: "Outlook",
               "_draft_events": types.SimpleNamespace(system_of=lambda ev, did: ("outlook", "")),
               "_post_ownerless_refusal": lambda ev: None, "SCRIPT_DIR": ROOT, "posts": posts}

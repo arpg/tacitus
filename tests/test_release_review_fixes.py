@@ -724,6 +724,7 @@ def _sent_myself(monkeypatch, *, unsent: bool, owner_sent: str = "", system: str
           "_with_closed": lambda text, closed: text,
           "_file_admissions_after_send": lambda conv: None,
           "_hold_offered_times": lambda conv, **k: out.setdefault("held", []).append(conv),
+          "_offer_invite": lambda *a, **k: None,
           "SCRIPT_DIR": REPO, "json": json,
           "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)}
     _bot_function("handle_sent_myself", ns)(ev)

@@ -622,6 +622,7 @@ def _click_ns(current_fp: str, send_status: str = "sent", body: str = "b"):
         "_with_closed": lambda status, closed: status,
         "_file_admissions_after_send": lambda *a, **k: None,
         "_hold_offered_times": lambda *a, **k: None,
+        "_offer_invite": lambda *a, **k: None,
         "_send_error_is_missing": lambda e: False,
         "_cards_in_thread": lambda: False,
     }
