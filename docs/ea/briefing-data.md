@@ -60,9 +60,18 @@ The preprocessor (Python, no Claude tokens) produces a DELTA briefing JSON:
 - Held rows: the user tapped Not done on a row ("still open, not now").
   It is in no list of this file. `ledger.py list`, `get` and `search` show
   it with `held: true`: never brief it, count it or draft for it. It comes
-  back on its own (new mail on its thread, or a date that was further off
-  when it was held coming two days away), and `held` is gone then. When the user asks for one back in chat, run
+  back on its own (new mail on its thread, a date that was further off
+  when it was held coming two days away, or a week after the hold), and `held` is gone then. When the user asks for one back in chat, run
   `ledger.py unhold --id <id>`.
+- Still open: an item a post or Home showed before, with no act and no
+  change since (no work event on its row, no new mail on its thread, no
+  date come, under a week), is not in this file's lists for the post: the
+  post counts such items in one line, and Home folds them under Still
+  open. Never name one as new. A snoozed row the other side wrote on since
+  the owner put it off is open again (`resurrected`), as on its day.
+- One item, one place: an item whose card waits in Action requests (a Send
+  card, a close card, the Replies card) is the card's. Never list it as a
+  line of its own; a draft is its Send card.
 - `recently_closed`: ledger items closed in the last 7 days.
   DO-NOT-SURFACE list. Never brief anything here as open or pending.
 - `lapsed`: rows this run closed because their date passed and their
