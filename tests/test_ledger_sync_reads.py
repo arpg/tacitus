@@ -237,15 +237,20 @@ class WorldGmail(FakeGmail):
 
     def _call(self, name, kw, fn):
         w = self.world
+
+        def refuse(reason):
+            def answer():
+                raise http_error(400, reason)
+            return answer
         if name == "messages.get" and kw.get("id") in w.fail_ids:
-            return super()._call(name, kw, lambda: (_ for _ in ()).throw(http_error(400, "badRequest")))
-        if name == "threads.get" and kw.get("id") in w.conv_fail:
-            return super()._call(name, kw, lambda: (_ for _ in ()).throw(http_error(400, "failedPrecondition")))
-        if name == "messages.list" and w.index_fault == "fail":
-            return super()._call(name, kw, lambda: (_ for _ in ()).throw(http_error(400, "failedPrecondition")))
-        if name == "labels.get" and w.index_fault == "short":
-            return super()._call(name, kw, lambda: {"id": kw["id"],
-                                                    "messagesTotal": len(w.inbox()) + 1})
+            fn = refuse("badRequest")
+        elif name == "threads.get" and kw.get("id") in w.conv_fail:
+            fn = refuse("failedPrecondition")
+        elif name == "messages.list" and w.index_fault == "fail":
+            fn = refuse("failedPrecondition")
+        elif name == "labels.get" and w.index_fault == "short":
+            def fn():
+                return {"id": kw["id"], "messagesTotal": len(w.inbox()) + 1}
         return super()._call(name, kw, fn)
 
 
