@@ -726,7 +726,10 @@ def file_conversation(conversation_id: str, *, force: bool = False, graph=None,
     keep = _keep_folder_ids(graph, state) | {folder_id}
     moved = 0
     for m in msgs:
-        if _addr(m.get("from")) in user or m.get("parentFolderId") in keep:
+        # On Gmail a filed message is out of the inbox with the folder's
+        # label on it (its labelIds); on Outlook it is in the folder.
+        if (_addr(m.get("from")) in user or m.get("parentFolderId") in keep
+                or folder_id in (m.get("labelIds") or ())):
             continue
         try:
             res = graph.move_message(m["id"], folder_id)

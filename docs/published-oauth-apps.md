@@ -192,7 +192,7 @@ soon after, once the change replicates.
 | Client type | Desktop app (Google's `installed` client JSON) |
 | Redirect | Loopback, `http://localhost:8400`; a desktop client takes any loopback port [G1] |
 | PKCE | S256; `google-auth-oauthlib` makes the verifier (`Flow.authorization_url`) [G1] |
-| Scopes the code requests | `calendar` (sensitive); `gmail.send` (sensitive); `gmail.readonly`, `gmail.compose` and `drive.readonly` (restricted) [G7] |
+| Scopes the code requests | `calendar` (sensitive); `gmail.send` (sensitive); `gmail.readonly`, `gmail.compose` and `drive.readonly` (restricted) [G7]; `gmail.modify` (restricted) only from a Gmail sign-in with `--labels`, which a Gmail install that turns on the mail tagger, the admissions filter or the list digests asks for |
 | Audience | External, In production |
 
 Google treats a desktop app as a public client that cannot keep secrets,
@@ -375,7 +375,8 @@ Google, in a Cloud project the project owns:
    status ends refresh tokens after seven days (SETUP.md "Google OAuth
    app").
 4. **Data access:** add exactly the scopes the code requests: `calendar`,
-   `gmail.send`, `gmail.readonly`, `gmail.compose`, `drive.readonly`. A request outside the
+   `gmail.send`, `gmail.readonly`, `gmail.compose`, `gmail.modify` (asked only with
+   `gmail_client.py setup --labels`), `drive.readonly`. A request outside the
    list shows the unverified screen [G2].
 5. **Clients, Create client, Desktop app** (`Tacitus desktop`); download
    the JSON.

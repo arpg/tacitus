@@ -26,10 +26,10 @@ A resident process under mail mediation gets the same PermissionError the
 graph import gives it, so it never holds a Google token either. These
 backends carry the contract below and failure_line (and, for the calendar,
 is_ea_hold), which the solver asks; a reader outside intake and ledger_sync
-that calls another Graph-only function (search_messages, graph_get_all,
-...) gets an AttributeError on a Gmail install; the closure scrubber, which
-intake runs, catches it as a failed Outlook read and reads Gmail sent mail
-on its own.
+that calls a Graph-only function outside the contract and READER_CONTRACT
+(search_messages, graph_get_all, ...) gets an AttributeError on a Gmail
+install; the closure scrubber, which intake runs, catches it as a failed
+Outlook read and reads Gmail sent mail on its own.
 
 A value that is not wired (`macos`) gives the `graph` client, which is what
 every reader did before the seam with any value, and the doctor fails it
@@ -170,9 +170,11 @@ that sign-in.
   admissions filter, the list digest archive.
 - get_folder(name) as above, for "sentitems", "drafts" and "deleteditems"
   too (Gmail: SENT, DRAFT, TRASH). The admissions filter.
-- list_conversation_messages(conversation_id, fields, top=50) and
-  list_messages_from(address, fields, top=50) -> list[dict]. Every message
-  of a thread, or from one address, in any folder. The admissions filter.
+- list_conversation_messages(conversation_id, fields, top=50) -> list[dict].
+  Every message of a thread, in any folder (Gmail: each with its labelIds
+  as well). The admissions filter.
+- list_messages_from(address, fields, top=50) -> list[dict]. Every message
+  from one address, in any folder. The admissions filter.
 - get_messages(folder) as above, where `folder` may also be the id
   ensure_folder gave. The admissions filter's weekly collection.
 - get_sent_full(since) -> list[message] with `body`, newest first. The

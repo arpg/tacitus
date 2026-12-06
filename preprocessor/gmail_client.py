@@ -107,6 +107,13 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
 ]
+# modify: change a message's labels (the mail tagger's labels, the
+# admissions label, an archive, the read flag) and make labels. Asked only
+# by a sign-in with --labels (setup --email <a> --labels), on an install
+# whose mail is Gmail and that turns on a reader that writes labels; a
+# token that holds it keeps it on every refresh (_token_scopes).
+LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+LABEL_SCOPES = SCOPES + [LABEL_SCOPE]
 
 
 def _token_path(email: str) -> Path:
@@ -130,10 +137,40 @@ def _load_json_file(path: Path) -> dict:
     return json.loads(_owner_trust.read_owner_file(path, allow_private_group=True))
 
 
-def _load_token(token_file: Path) -> Credentials:
+def _token_scopes(info: dict) -> list:
+    """The scopes a token is loaded with: the ones it was granted when they
+    are SCOPES and the label scope (a --labels sign-in), so a refresh keeps
+    the label scope; else SCOPES, as every token was loaded before."""
+    granted = info.get("scopes") if isinstance(info, dict) else None
+    if isinstance(granted, str):
+        granted = granted.split()
+    if (isinstance(granted, list) and set(SCOPES) <= set(granted)
+            and set(granted) <= set(LABEL_SCOPES)):
+        return [x for x in LABEL_SCOPES if x in granted]
+    return SCOPES
+
+
+def _token_info(token_file: Path) -> dict:
     if _checked_token_io():
-        return Credentials.from_authorized_user_info(_load_json_file(token_file), SCOPES)
-    return Credentials.from_authorized_user_file(str(token_file), SCOPES)
+        return _load_json_file(token_file)
+    return json.loads(token_file.read_text())
+
+
+def _load_token(token_file: Path) -> Credentials:
+    info = _token_info(token_file)
+    return Credentials.from_authorized_user_info(info, _token_scopes(info))
+
+
+def has_label_scope(email: str) -> bool | None:
+    """Whether the account's Gmail sign-in allows label changes (the label
+    scope, gmail_client.py setup --labels); None with no sign-in."""
+    token_file = _token_path(email)
+    if not token_file.exists():
+        return None
+    try:
+        return LABEL_SCOPE in _token_scopes(_token_info(token_file))
+    except (OSError, ValueError, _owner_trust.OwnerTrustError):
+        return None
 
 
 def _save_token(token_file: Path, creds: Credentials) -> None:
@@ -158,19 +195,23 @@ def _client_source() -> str:
     return _published.google_client_source(CLIENT_SECRET_FILE)
 
 
-def _client_flow() -> InstalledAppFlow:
+def _client_flow(scopes: list | None = None) -> InstalledAppFlow:
+    scopes = scopes or SCOPES
     if _client_source() == "published":
-        return InstalledAppFlow.from_client_config(_published.google_client_config(), SCOPES)
+        return InstalledAppFlow.from_client_config(_published.google_client_config(), scopes)
     if _checked_token_io():
-        return InstalledAppFlow.from_client_config(_load_json_file(CLIENT_SECRET_FILE), SCOPES)
-    return InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET_FILE), SCOPES)
+        return InstalledAppFlow.from_client_config(_load_json_file(CLIENT_SECRET_FILE), scopes)
+    return InstalledAppFlow.from_client_secrets_file(str(CLIENT_SECRET_FILE), scopes)
 
 
 # -------------------------------------------------------------------
 # Authentication (mirrors google_calendar_client.py pattern)
 # -------------------------------------------------------------------
-def authenticate_account(email: str, interactive: bool = True) -> Optional[Credentials]:
-    """Get valid Gmail credentials. Opens browser on first run."""
+def authenticate_account(email: str, interactive: bool = True,
+                         labels: bool = False) -> Optional[Credentials]:
+    """Get valid Gmail credentials. Opens browser on first run. `labels`
+    asks for the label scope too (setup --labels): a token without it then
+    signs in again."""
     token_file = _token_path(email)
     creds = None
 
@@ -180,6 +221,12 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
         except _owner_trust.OwnerTrustError as e:
             print(f"Gmail token refused for {email}: {e}", file=sys.stderr)
             return None
+        if labels and LABEL_SCOPE not in (creds.scopes or []):
+            if not interactive:
+                print(f"The Gmail sign-in for {email} does not allow label changes.",
+                      file=sys.stderr)
+                return None
+            creds = None
 
     if creds and creds.valid:
         return creds
@@ -213,8 +260,11 @@ def authenticate_account(email: str, interactive: bool = True) -> Optional[Crede
         print("Make sure the Gmail API is enabled in your Google Cloud project:", file=sys.stderr)
         print("  APIs & Services > Library > search 'Gmail API' > Enable\n", file=sys.stderr)
 
+    if labels:
+        print("This sign-in also allows label changes (gmail.modify): the mail tagger's "
+              "labels, the admissions label and archiving list digests.", file=sys.stderr)
     os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
-    flow = _client_flow()
+    flow = _client_flow(LABEL_SCOPES if labels else SCOPES)
     flow.redirect_uri = "http://localhost:8400"
     auth_url, _ = flow.authorization_url(prompt="consent", access_type="offline")
 
@@ -1684,6 +1734,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     setup = sub.add_parser("setup", help="Authenticate a Gmail account", allow_abbrev=False)
     setup.add_argument("--email", required=True, help="Gmail address")
+    setup.add_argument("--labels", action="store_true",
+                       help="Also allow label changes (gmail.modify), for the mail tagger, "
+                            "the admissions filter and the list digests on a Gmail install")
 
     get = sub.add_parser("get-draft", help="Fetch a draft", allow_abbrev=False)
     get.add_argument("--email", required=True)
@@ -1879,6 +1932,8 @@ def build_parser() -> argparse.ArgumentParser:
     # Legacy: --setup flag
     parser.add_argument("--setup", action="store_true", help="Run setup")
     parser.add_argument("--email", help="Gmail address for setup")
+    parser.add_argument("--labels", action="store_true", dest="setup_labels",
+                        help="With --setup: also allow label changes (gmail.modify)")
     return parser
 
 
@@ -1913,9 +1968,11 @@ def main():
         email = getattr(args, "email", None)
         if not email:
             email = input("Gmail address: ").strip()
-        creds = authenticate_account(email, interactive=True)
+        labels = bool(getattr(args, "labels", False) or getattr(args, "setup_labels", False))
+        creds = authenticate_account(email, interactive=True, labels=labels)
         if creds:
-            print(f"Authenticated {email} for Gmail API")
+            print(f"Authenticated {email} for Gmail API"
+                  + (" (label changes allowed)" if LABEL_SCOPE in (creds.scopes or []) else ""))
             service = build("gmail", "v1", credentials=creds, cache_discovery=False)
             profile = service.users().getProfile(userId="me").execute()
             print(f"  Email: {profile.get('emailAddress')}")

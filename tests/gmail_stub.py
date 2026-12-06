@@ -1,8 +1,10 @@
 """A made-up Gmail API for the tests: the subset of the googleapiclient
-service gmail_backend calls (users().messages().list/get, attachments().get,
-threads().get, labels().list), answered from a dict of raw messages, with
-every call recorded. `from_graph` turns a Graph message dict of the tests
-into the raw Gmail message the same mail would be."""
+service gmail_backend calls (users().messages().list/get/modify,
+attachments().get, threads().get, labels().list/create), answered from a
+dict of raw messages, with every call recorded. `from_graph` turns a Graph
+message dict of the tests into the raw Gmail message the same mail would
+be. A modify or a create checks the sign-in's scopes (`scopes`): without
+gmail.modify it answers 403 insufficientPermissions, as Gmail does."""
 from __future__ import annotations
 
 import base64
@@ -36,8 +38,11 @@ def _person(r: dict) -> str:
     return f"{name} <{addr}>" if name and name != addr else addr
 
 
-def from_graph(m: dict, labels=(), *, folder: str = "INBOX") -> dict:
-    """The raw Gmail message (format=full) for a Graph message dict."""
+def from_graph(m: dict, labels=(), *, folder: str = "INBOX", headers=()) -> dict:
+    """The raw Gmail message (format=full) for a Graph message dict, with
+    `headers` ((name, value) pairs) added to the ones it implies. A body
+    the Graph dict carries is the text part; else the preview."""
+    extra = list(headers)
     headers = [{"name": "From", "value": _person(m["from"])},
                {"name": "To", "value": ", ".join(_person(r) for r in m.get("toRecipients") or [])},
                {"name": "Subject", "value": m.get("subject", "")},
@@ -47,6 +52,7 @@ def from_graph(m: dict, labels=(), *, folder: str = "INBOX") -> dict:
         headers.append({"name": "Cc", "value": ", ".join(_person(r) for r in m["ccRecipients"])})
     if m.get("importance") in ("high", "low"):
         headers.append({"name": "Importance", "value": m["importance"]})
+    headers += [{"name": n, "value": v} for n, v in extra]
     label_ids = [folder] if folder else []
     if not m.get("isRead"):
         label_ids.append("UNREAD")
@@ -56,10 +62,11 @@ def from_graph(m: dict, labels=(), *, folder: str = "INBOX") -> dict:
         label_ids.append("DRAFT")
     label_ids += list(labels)
     preview = m.get("bodyPreview", "")
+    text = ((m.get("body") or {}).get("content")) or preview
     return {"id": m["id"], "threadId": m["conversationId"], "labelIds": label_ids,
             "snippet": html.escape(preview), "internalDate": _ms(m["receivedDateTime"]),
             "payload": {"mimeType": "text/plain", "headers": headers,
-                        "body": {"size": len(preview), "data": _b64(preview)}}}
+                        "body": {"size": len(text), "data": _b64(text)}}}
 
 
 class _Req:
@@ -76,13 +83,20 @@ class FakeGmail:
     ("messages.get", ...) to a list of errors raised in turn before it
     answers."""
 
+    MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+
     def __init__(self, messages: dict | None = None, labels: list | None = None,
-                 attachments: dict | None = None):
+                 attachments: dict | None = None, scopes=None):
         self.messages_by_id = dict(messages or {})
         self.label_list = list(labels or [])
         self.attachment_data = dict(attachments or {})
+        self.scopes = set(scopes if scopes is not None else [self.MODIFY])
         self.calls: list = []
         self.fail: dict = {}
+
+    def _may_write(self):
+        if self.MODIFY not in self.scopes:
+            raise http_error(403, "insufficientPermissions")
 
     # the resource chain
     def users(self):
@@ -107,11 +121,38 @@ class FakeGmail:
         return _Req(run)
 
     # answers
+    @staticmethod
+    def _headers(m: dict) -> dict:
+        return {h["name"].lower(): h["value"] for h in m["payload"]["headers"]}
+
+    def _term(self, m: dict, tok: str) -> bool:
+        """from:<addr> or list:<addr> on one message."""
+        h = self._headers(m)
+        if tok.startswith("from:"):
+            return tok[5:].lower() in h.get("from", "").lower()
+        if tok.startswith("list:"):
+            addr = tok[5:].lower()
+            dotted = addr.replace("@", ".", 1)
+            return addr in h.get("list-post", "").lower() or dotted in h.get("list-id", "").lower()
+        raise AssertionError(f"the stub does not read {tok!r}")
+
     def _match(self, m: dict, label_ids, q: str) -> bool:
         labels = set(m.get("labelIds") or [])
         if any(lb not in labels for lb in label_ids or []):
             return False
-        for tok in (q or "").split():
+        q = q or ""
+        if "(" in q:
+            head, group = q.split("(", 1)
+            group = group.rsplit(")", 1)[0]
+            alts = [t.strip() for t in group.split(" OR ") if t.strip()]
+            if not any(self._term(m, t) for t in alts):
+                return False
+            q = head
+        for tok in q.split():
+            if tok.startswith(("from:", "list:")):
+                if not self._term(m, tok):
+                    return False
+                continue
             if tok.startswith("after:"):
                 if int(m["internalDate"]) // 1000 <= int(tok[6:]):
                     return False
@@ -161,6 +202,19 @@ class _Messages:
     def attachments(self):
         return _Attachments(self.svc)
 
+    def modify(self, **kw):
+        def fn():
+            self.svc._may_write()
+            m = self.svc.messages_by_id.get(kw["id"])
+            if m is None:
+                raise http_error(404, "notFound")
+            body = kw.get("body") or {}
+            labels = [x for x in m.get("labelIds") or [] if x not in (body.get("removeLabelIds") or [])]
+            labels += [x for x in body.get("addLabelIds") or [] if x not in labels]
+            m["labelIds"] = labels
+            return {"id": m["id"], "threadId": m["threadId"], "labelIds": list(labels)}
+        return self.svc._call("messages.modify", kw, fn)
+
 
 class _Attachments:
     def __init__(self, svc: FakeGmail):
@@ -197,6 +251,17 @@ class _Labels:
 
     def list(self, **kw):
         return self.svc._call("labels.list", kw, lambda: {"labels": list(self.svc.label_list)})
+
+    def create(self, **kw):
+        def fn():
+            self.svc._may_write()
+            name = kw["body"]["name"]
+            if any(lb["name"].lower() == name.lower() for lb in self.svc.label_list):
+                raise http_error(409, "duplicate")
+            lb = {"id": f"Label_{len(self.svc.label_list) + 1}", "name": name, "type": "user"}
+            self.svc.label_list.append(lb)
+            return dict(lb)
+        return self.svc._call("labels.create", kw, fn)
 
 
 def utc_now() -> datetime:
