@@ -340,7 +340,8 @@ def test_the_resident_replay_applies_no_tier_and_the_file_tools_do_not_reach_it(
 
 def test_the_verb_is_granted_where_preferences_is_and_the_core_names_it():
     for path, needle in ((ROOT / "run-agent.sh", "preprocessor/autonomy_tiers.py *)"),
-                         (ROOT / "ea-chat-bot.py", "preprocessor/autonomy_tiers.py *),"),
+                         (ROOT / "preprocessor" / "chatbot" / "turn_prompt.py",
+                          "preprocessor/autonomy_tiers.py *),"),
                          (ROOT / "CLAUDE.md", "autonomy_tiers.py promote")):
         assert needle in path.read_text(), path.name
     assert "autonomy_tiers.py promote" in (ROOT / "preprocessor" / "codex_harness.py").read_text()

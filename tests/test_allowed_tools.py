@@ -5,8 +5,8 @@ Bash-tool allowlist the Claude subprocess is handed.
 The invariant: every preprocessor helper script whose skill is
 registered in `prompt_logic.SKILL_SIGNALS` (or which exposes a CLI
 `if __name__ == "__main__"`) must appear in the Bash-tool allowlist
-string. If this fails, open ea-chat-bot.py and append the missing
-script to `_BASH_ONLY_TOOLS`.
+string. If this fails, open preprocessor/chatbot/turn_prompt.py and
+append the missing script to `_BASH_ONLY_TOOLS`.
 
 The cron lane enforces its own allowlist, since the resident launches
 with `--dangerously-skip-permissions`. This file also parses
@@ -25,7 +25,8 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-BOT = REPO / "ea-chat-bot.py"
+# The bot's tools text moved to preprocessor/chatbot/turn_prompt.py.
+BOT = REPO / "preprocessor" / "chatbot" / "turn_prompt.py"
 PREPROC = REPO / "preprocessor"
 SKILLS = REPO / "skills"
 RUN_AGENT = REPO / "run-agent.sh"
@@ -396,7 +397,7 @@ def main():
         bot_src, flags=re.DOTALL,
     )
     if not m:
-        print("FAIL: could not locate _BASH_ONLY_TOOLS in ea-chat-bot.py")
+        print("FAIL: could not locate _BASH_ONLY_TOOLS in preprocessor/chatbot/turn_prompt.py")
         print("       (was the name changed? this test needs updating)")
         sys.exit(1)
     allowlist = m.group(1)
@@ -419,7 +420,7 @@ def main():
 
     if missing:
         print(f"FAIL: {len(missing)} required helper(s) missing from "
-              f"_BASH_ONLY_TOOLS in ea-chat-bot.py:")
+              f"_BASH_ONLY_TOOLS in preprocessor/chatbot/turn_prompt.py:")
         for h in missing:
             print(f"    - {h}")
         print()
