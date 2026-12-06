@@ -365,6 +365,16 @@ def test_the_first_week_questions_follow_the_pack(tmp_path):
     assert onboarding.validate_bank(acad) == [] and onboarding.validate_bank(gen) == []
 
 
+def test_every_shared_first_week_question_is_in_each_packs_order():
+    """A pack's first_questions is the order, and a question it does not
+    list is not asked: a question added to the bank goes in every list."""
+    import onboarding
+    shared = [q["id"] for q in json.loads(onboarding.BANK_FILE.read_text())["questions"]]
+    for n in packs.names():
+        order = packs._pack(n)["meta"]["first_questions"]
+        assert [i for i in order if i in shared] == shared, n
+
+
 # ── setup ────────────────────────────────────────────────────────────
 
 def test_setup_asks_the_kind_of_work_and_defaults_from_the_address():

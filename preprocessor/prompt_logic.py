@@ -97,9 +97,18 @@ TOPIC_FILES = {
 
 
 def _packs():
+    """preprocessor/packs.py. With preprocessor/ off sys.path and the
+    repository root on it, `import packs` finds the root's packs/ directory
+    (a namespace package, the pack data); the module is then
+    preprocessor.packs."""
+    import sys
     try:
         import packs as mod
-    except ImportError:  # imported as preprocessor.prompt_logic
+    except ImportError:
+        mod = None
+    if mod is None or not hasattr(mod, "chosen"):
+        if mod is not None:
+            sys.modules.pop("packs", None)
         from preprocessor import packs as mod  # type: ignore
     return mod
 

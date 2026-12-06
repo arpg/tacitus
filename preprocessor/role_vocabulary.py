@@ -409,25 +409,33 @@ def _shipped() -> dict:
     return out
 
 
+def _packs():
+    """preprocessor/packs.py. With preprocessor/ off sys.path and the
+    repository root on it, `import packs` finds the root's packs/ directory
+    (a namespace package, the pack data); the module is then
+    preprocessor.packs."""
+    try:
+        import packs as mod
+    except ImportError:
+        mod = None
+    if mod is None or not hasattr(mod, "recorded"):
+        if mod is not None:
+            sys.modules.pop("packs", None)
+        from preprocessor import packs as mod  # type: ignore
+    return mod
+
+
 def _recorded_pack(base: Path) -> str | None:
     """The pack the install chose (packs.recorded), or None."""
     try:
-        try:
-            import packs as _packs
-        except ImportError:
-            from preprocessor import packs as _packs  # type: ignore
-        return _packs.recorded(base)
+        return _packs().recorded(base)
     except Exception:
         return None
 
 
 def _pack_choice_file(base: Path) -> Path:
     try:
-        try:
-            import packs as _packs
-        except ImportError:
-            from preprocessor import packs as _packs  # type: ignore
-        return _packs.install_file(base)
+        return _packs().install_file(base)
     except Exception:
         return base / "config" / "pack-choice.json"
 

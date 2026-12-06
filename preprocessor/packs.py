@@ -13,7 +13,8 @@ A pack is a directory packs/<id>/ in the repository:
   prompts.json          the prompt fragments: the role sentence each lane's
                         prompt opens with, and the few clauses that name
                         the kind of work ({"fragments": {key: text}})
-  lists.json            word lists code matches mail against
+  lists.json            word lists code reads: the roles that make a reply
+                        the user's decision, the kinds of confidential mail
                         ({"lists": {key: [words]}})
   questions.json        the first-week questions only this kind of work
                         needs, and this pack's wording of shared ones

@@ -75,6 +75,10 @@ def env(tmp_path, monkeypatch):
     for sub in ("config", "state"):
         (ea / sub).mkdir(parents=True)
     (ea / "config" / "user-profile.json").write_text(json.dumps({"email": ME}))
+    # the applicant-mail question is the academic pack's (packs.py), on
+    # either side of the boundary
+    (ea / "config" / "pack-choice.json").write_text('{"pack": "academic"}')
+    owner_trust.write_owner_file(priv / "pack-choice.json", '{"pack": "academic"}', mode=0o600)
     monkeypatch.setenv("EA_DIR", str(ea))
     monkeypatch.setattr(prefs, "PREFS_FILE", ea / "config" / "preferences.json")
     monkeypatch.setattr(ost, "STAGED_FILE", ea / "state" / "owner-staged.jsonl")
