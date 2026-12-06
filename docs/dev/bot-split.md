@@ -80,9 +80,9 @@ The parts are modules of the package `preprocessor/chatbot/`, beside
 
 ## Part 1
 
-Nine parts, 4,291 lines and 151 functions and classes, from the areas
+Nine parts, 4,285 lines and 151 functions and classes, from the areas
 least tied to the bot's globals. `ea-chat-bot.py` goes from 20,171 lines to
-16,006 (the imports back add 126).
+16,013 (the imports back add 127).
 
 | Part | What it holds | Lines moved | Defs | Bound |
 |---|---|---|---|---|
@@ -93,7 +93,7 @@ least tied to the bot's globals. `ea-chat-bot.py` goes from 20,171 lines to
 | `cards.py` | The confirmation card builders and `_post_card` | 677 | 33 | 2 |
 | `event_reads.py` | The owner-side event reads behind Reschedule and Delete cards | 225 | 9 | 3 |
 | `staged_claims.py` | The staged-action claim protocol: files, tokens, the atomic claim, recovery | 422 | 18 | 2 |
-| `arms.py` | The reply check for project rooms, the Codex and remote arms' turns, withheld revisions, Claude's backstop | 537 | 18 | 11 |
+| `arms.py` | The reply check for project rooms, the Codex and remote arms' turns, withheld revisions, Claude's backstop | 531 | 18 | 11 |
 | `handoffs.py` | Hand-offs from the remote briefing and their loop | 306 | 12 | 9 |
 
 The isolation check (Layer 1, docs/SECURITY.md) stays in the bot with its
