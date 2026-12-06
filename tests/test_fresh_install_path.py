@@ -142,7 +142,7 @@ def test_cron_prompt_says_there_are_no_buttons_without_a_chat_channel(tmp_path):
     assert "## No chat channel" in out
     block = out[out.index("## No chat channel"):out.index("## User rules")]
     for must in ("pending-event.json", "pending-schedule-send.json", "Drafts folder",
-                 "recent_slack_messages", "morning-briefing-latest.md", "profile email"):
+                 "recent_chat_messages", "morning-briefing-latest.md", "profile email"):
         assert must in block, must
     assert "click Send" in block
     assert out.index("## Install facts") < out.index("## No chat channel") < out.index("## User rules")

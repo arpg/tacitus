@@ -347,7 +347,7 @@ def test_feature_slack_aliases_chat(monkeypatch, name):
             Exact("preprocessor/remote_briefing.py",
                   '"in_chat": bool(it.get("mentioned_in_chat")),',
                   '"in_chat": bool(it.get("mentioned_in_chat") or it.get("mentioned_in_slack")),'
-                  '  # and the old name'),
+                  '  # the old name too: a briefing written before the rename'),
             Exact("preprocessor/preprocess.py",
                   "# Slack mention reconciliation\n",
                   "# Chat mention reconciliation\n"),

@@ -363,7 +363,7 @@ asks: `create-draft --no-body`, then `attach-file`.
 
 1. ALWAYS read the briefing JSON and the open ledger (`ledger.py list --status open`) before starting.
 2. ALWAYS check for user replies since the last run. The briefing carries
-   them in `recent_slack_messages` (see `pending_instructions`); read the
+   them in `recent_chat_messages` (see `pending_instructions`); read the
    channel only when a chat read tool is granted and you have no briefing.
 3. Check the autonomy tier before acting. Post to chat for ask-first tasks.
 4. Mail is `python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py <verb> --provider outlook|gmail`. A draft: `mail_actions.py create-draft --provider outlook --to <addr> --subject "<subj>" --body-file /path/to/body.txt`

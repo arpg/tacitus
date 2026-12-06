@@ -259,7 +259,7 @@ def candidates(b: dict, *, today: date) -> dict[str, dict]:
                     "summary": it.get("body_preview") or "", "ask": rec.get("ask") or "",
                     "people": rec.get("people") or [], "due": due, "tags": tags,
                     "cc_only": bool(it.get("user_is_cc_only")),
-                    "in_slack": bool(it.get("mentioned_in_slack")),
+                    "in_chat": bool(it.get("mentioned_in_chat") or it.get("mentioned_in_slack")),  # the old name too: a briefing written before the rename
                     # Sent mail checked in code (preprocess.split_replied_items):
                     # the user wrote to this sender, in another thread, after
                     # their message. Not a reply, but not untouched news.
@@ -544,7 +544,7 @@ It is {now}.
 
 He wants an ordered do-list fitted to the gaps in his day, then the flexes, then one-line bookkeeping. Every line tells him what to do. Write short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.
 
-- get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_slack` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time ("before your 9:30", "in the 1-2:30 gap", "first thing"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.
+- get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_chat` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time ("before your 9:30", "in the 1-2:30 gap", "first thing"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.
 - flexes: at most 4 more refs, one short line each.
 - drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; <<rail.senior>>; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.
 - An item with `owner_said` is a thread he already decided: his words in quotes, else what he did. Never draft against it and never put it on the do-list; when it says no reply goes out or that he marked it as needing no reply, leave it to code, which asks him once.
@@ -560,7 +560,7 @@ AFTERNOON_PROMPT = _packs.fill("""<<briefing.afternoon>> Answer with JSON only, 
 {profile}
 It is {now}. The morning briefing already covered the day.
 
-- since_morning: at most 4 refs of mail that came in since the morning (R, D and V refs) and needs him, one short line each. Leave out what can wait. Never an item with `wrote_since` or `in_slack`: his sent mail or the EA channel already shows him on it, and the update lists those separately.
+- since_morning: at most 4 refs of mail that came in since the morning (R, D and V refs) and needs him, one short line each. Leave out what can wait. Never an item with `wrote_since` or `in_chat`: his sent mail or the EA channel already shows him on it, and the update lists those separately.
 - pending: at most 4 open items (any ref) with no action today that still need him, one short line each. An item of kind `letter` or `case` is work he delivers, never a reply; code lists the work due soon itself.
 Write short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.
 
@@ -637,7 +637,7 @@ def in_motion(c: dict) -> str:
     already shows. Empty when nothing does."""
     if c.get("wrote_since"):
         return _wrote_since_line(c)
-    if c.get("in_slack"):
+    if c.get("in_chat"):
         return "already in the EA channel"
     return ""
 
@@ -660,7 +660,7 @@ def _due_in(due, today: date) -> str:
 
 
 def _prompt_items(cands: dict[str, dict], today: date | None = None) -> list[dict]:
-    keep = ("kind", "title", "who", "summary", "ask", "due", "cc_only", "in_slack",
+    keep = ("kind", "title", "who", "summary", "ask", "due", "cc_only", "in_chat",
             "replied_earlier", "last_action", "tags", "type")
     out = []
     for r, c in cands.items():

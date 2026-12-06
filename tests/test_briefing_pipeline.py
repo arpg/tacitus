@@ -2,7 +2,7 @@
 """Tests for the briefing pipeline stages that keep the briefing short.
 
 Covers sent-reply cross-referencing (split_replied_items), Slack mention
-reconciliation (annotate_slack_mentions), and the deterministic priority
+reconciliation (annotate_chat_mentions), and the deterministic priority
 queue (build_today_top).
 
 Usage:
@@ -27,7 +27,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from preprocessor.preprocess import (
     _norm_subject,
     _parse_deadline_date,
-    annotate_slack_mentions,
+    annotate_chat_mentions,
     build_sent_reply_index,
     build_today_top,
     split_replied_items,
@@ -127,17 +127,17 @@ def test_slack_mention_by_name_and_subject():
     ]
     msgs = [{"text": "I sent the quad chart to sponsor already", "sender": "user",
              "ts": "1"}]
-    n = annotate_slack_mentions(items, msgs)
+    n = annotate_chat_mentions(items, msgs)
     assert n == 1
-    assert items[0]["mentioned_in_slack"]["sender"] == "user"
-    assert "mentioned_in_slack" not in items[1]
+    assert items[0]["mentioned_in_chat"]["sender"] == "user"
+    assert "mentioned_in_chat" not in items[1]
 
 
 def test_slack_single_weak_token_does_not_match():
     items = [_item("kit.bancroft59@example.edu", "Budget planning committee", "2026-08-10T15:00:00Z",
                    from_name="Al")]
     # Only ONE significant subject token appears — should not tag.
-    n = annotate_slack_mentions(
+    n = annotate_chat_mentions(
         items, [{"text": "the budget looks fine", "sender": "user"}])
     assert n == 0
 

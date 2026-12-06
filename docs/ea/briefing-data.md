@@ -109,7 +109,7 @@ The preprocessor (Python, no Claude tokens) produces a DELTA briefing JSON:
 - `onboarding_question`: the first-week question of the day
   (`preprocessor/onboarding.py next`, docs/ea/onboarding.md), or null.
   The morning briefing ends with it under `:seedling: *One question*`.
-- `recent_slack_messages`: the last 24h of the EA channel, already
+- `recent_chat_messages`: the last 24h of the EA channel, already
   fetched. Includes `pending_instructions` (user messages with no bot
   reply yet). Read this instead of a chat read.
 - `recent_teams_dms`: Teams 1:1 and group chats from the last 24h (whole text in each message's `body`), read by the
@@ -158,7 +158,7 @@ use gcal MCP tools — they are unreliable in subprocess environments.
 
 The chat is the web chat (on a Slack install the same rules hold, and
 the Slack read tool a lane may grant is for when you have no briefing).
-You have no chat read tool on the web chat: `recent_slack_messages` in
+You have no chat read tool on the web chat: `recent_chat_messages` in
 the briefing (the name predates the web chat) carries the recent
 EA-channel messages, and a dispatch carries its own thread. You hold no
 chat credential either: the bot's credentials live in the owner's

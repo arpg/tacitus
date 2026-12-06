@@ -2431,7 +2431,7 @@ Invoked by cron (morning, afternoon, weekly) or manually.
        |    full-daily also now emits: today_top / everything_else
        |    (priority queue scored in code), handled_by_reply
        |    (sent-mail cross-referencing incl. new-thread replies to
-       |    the same person+subject), and per-item mentioned_in_slack.)
+       |    the same person+subject), and per-item mentioned_in_chat.)
        v
   DELTA SIZE CHECK
   Is delta empty AND agent is NOT always-run?
@@ -3620,7 +3620,7 @@ Runs before Claude, consumes zero Claude tokens.
     "travel_reimbursement": [...],
     "deadline_items": [...],
     "pending_rsvps": [...],
-    "recent_slack_messages": {...},
+    "recent_chat_messages": {...},
     "availability_merged": [...],
     "todays_events": [...],
     "tomorrows_events": [...],

@@ -38,11 +38,11 @@ scheduling, take autonomous action where trusted, and post to chat.
 
 ### 2. Check the chat for user replies (from preprocessor)
 This step applies when a chat channel is configured (the `assistant`
-and `collaborator` modes). Without one the briefing JSON has no `recent_slack_messages`
+and `collaborator` modes). Without one the briefing JSON has no `recent_chat_messages`
 and there are no replies to check: skip to step 3.
 
 The preprocessor fetches the last 24 hours of messages from the EA channel.
-Check `recent_slack_messages` in the briefing JSON:
+Check `recent_chat_messages` in the briefing JSON:
 - `pending_instructions` = user messages with NO bot reply yet (act on these)
 - `handled_instructions` = user messages the bot already responded to (skip)
 - Only act on `pending_instructions`. Do NOT re-process handled instructions.
@@ -265,7 +265,7 @@ you may drop a today_top entry that steps 6a/6b just closed or
 suppressed, and you may promote something the scorer cannot see (a
 semantic urgency in a body_preview), saying why. What you may NOT do is
 flatten the ranking back into an undifferentiated list. Items carrying
-`mentioned_in_slack` are already being discussed with the user — refer
+`mentioned_in_chat` are already being discussed with the user — refer
 to that thread ("in play in chat") instead of re-raising them cold.
 
 **Step 6e: A window that opens today is today's first item.** A

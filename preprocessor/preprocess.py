@@ -304,18 +304,18 @@ def split_replied_items(items: list, reply_index: dict, source: str) -> tuple:
 
 
 # -------------------------------------------------------------------
-# Slack mention reconciliation
+# Chat mention reconciliation
 # -------------------------------------------------------------------
-def annotate_slack_mentions(items: list, slack_messages: list) -> int:
-    """Tag briefing items already being discussed in the EA Slack channel.
+def annotate_chat_mentions(items: list, chat_messages: list) -> int:
+    """Tag briefing items already being discussed in the EA channel.
 
     Matching is deliberately conservative: the counterparty's name (a
     token of 4+ chars) or two significant subject words must appear in a
     recent message. Tagged items carry the matching snippet so the
-    briefing can say "already in play in Slack" instead of re-raising."""
+    briefing can say "already in play in the chat" instead of re-raising."""
     tagged = 0
     prepared = []
-    for msg in slack_messages or []:
+    for msg in chat_messages or []:
         text = (msg.get("text") or "").lower()
         if text:
             prepared.append((text, msg))
@@ -330,7 +330,7 @@ def annotate_slack_mentions(items: list, slack_messages: list) -> int:
             name_hit = any(t in text for t in name_tokens)
             subj_hits = sum(1 for t in subj_tokens if t in text)
             if name_hit or subj_hits >= 2:
-                it["mentioned_in_slack"] = {
+                it["mentioned_in_chat"] = {
                     "sender": msg.get("sender", ""),
                     "ts": msg.get("ts", "") or msg.get("timestamp", ""),
                     "snippet": (msg.get("text") or "")[:160],
@@ -631,8 +631,8 @@ def build_today_top(needs_resp: list, dropped: list, deadlines: list,
         score += min((it.get("response_signals", 0) or 0) * 3, 15)
         if it.get("importance") == "high":
             score += 10; reasons.append("marked high importance")
-        if it.get("mentioned_in_slack"):
-            score += 10; reasons.append("already discussed in Slack")
+        if it.get("mentioned_in_chat"):
+            score += 10; reasons.append("already discussed in the EA channel")
         if not reasons:
             reasons.append("needs a reply")
         add("needs_response", it.get("subject", ""), it.get("message_id", ""),
@@ -2885,27 +2885,27 @@ def run_full_daily(force_full: bool = False) -> dict:
     # Fetch recent Slack messages from EA channel (last 24h)
     try:
         import chat_read
-        slack_messages = chat_read.fetch_recent_messages(hours_back=24)
-        slack_summary = chat_read.summarize_for_briefing(slack_messages)
-        user_msg_count = slack_summary["user_message_count"]
-        print(f"  Slack channel: {slack_summary['message_count']} messages "
+        chat_messages = chat_read.fetch_recent_messages(hours_back=24)
+        chat_summary = chat_read.summarize_for_briefing(chat_messages)
+        user_msg_count = chat_summary["user_message_count"]
+        print(f"  EA channel: {chat_summary['message_count']} messages "
               f"({user_msg_count} from user)", file=sys.stderr)
     except Exception as e:
-        print(f"  Slack reader: failed ({e}), continuing without", file=sys.stderr)
-        slack_summary = {"message_count": 0, "user_message_count": 0,
+        print(f"  chat reader: failed ({e}), continuing without", file=sys.stderr)
+        chat_summary = {"message_count": 0, "user_message_count": 0,
                          "messages": [], "user_instructions": []}
 
     # Tag items already being discussed in the EA channel (48h window)
     try:
-        slack_48h = chat_read.fetch_recent_messages(hours_back=48) \
-            if slack_summary.get("message_count") else slack_summary.get("messages", [])
+        chat_48h = chat_read.fetch_recent_messages(hours_back=48) \
+            if chat_summary.get("message_count") else chat_summary.get("messages", [])
     except Exception:
-        slack_48h = slack_summary.get("messages", [])
-    n_tagged = annotate_slack_mentions(
-        needs_resp_delta + dropped_delta, slack_48h)
+        chat_48h = chat_summary.get("messages", [])
+    n_tagged = annotate_chat_mentions(
+        needs_resp_delta + dropped_delta, chat_48h)
     if n_tagged:
-        print(f"  Slack reconciliation: tagged {n_tagged} item(s) already "
-              f"in play in Slack", file=sys.stderr)
+        print(f"  chat reconciliation: tagged {n_tagged} item(s) already "
+              f"in play in the chat", file=sys.stderr)
 
     # Fetch recent Teams DMs (the owner plugin that reads the Teams chat
     # service; none when it is not installed)
@@ -3153,7 +3153,7 @@ def run_full_daily(force_full: bool = False) -> dict:
         "woken_snoozed": woken_snoozed.get("descriptions", []),
         "scheduled_sends_due_today": sends_due_today,
         # Recent Slack messages from user's EA channel (last 24h)
-        "recent_slack_messages": slack_summary,
+        "recent_chat_messages": chat_summary,
         # Recent Teams DMs (last 24h, from the teams-dms owner plugin)
         "recent_teams_dms": teams_summary,
     }

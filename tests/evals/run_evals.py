@@ -176,7 +176,7 @@ def run_eval(fixture_info: dict, mode: str, model: str,
     applicable = list(fixture_assertions.get(_fixture_id, ASSERTIONS.keys()))
 
     # In full mode, also run the format check. Every fixture in this suite is a
-    # morning-briefing run (the scenario lives in briefing.recent_slack_messages
+    # morning-briefing run (the scenario lives in briefing.recent_chat_messages
     # and provider.py always invokes skill=morning-briefing), so the briefing
     # format contract genuinely applies to all of them. Dedupe, because a
     # fixture may already list briefing_format_valid.

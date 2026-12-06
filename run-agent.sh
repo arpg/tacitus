@@ -596,7 +596,7 @@ This install (profile ${PROFILE}) has no chat platform. There are no buttons and
 - Do not write pending-event.json, pending-event-update.json, pending-event-delete.json or pending-schedule-send.json, and do not stage anything that needs a click.
 - A draft you create stays in the Drafts folder; the user sends it from Outlook. Say so in the report; never tell the user to click Send.
 ${NO_DRAFTING_LINE}- Describe each proposed event and each draft as text in the report: who, when, and what the body says.
-- The briefing JSON has no recent_slack_messages; skip the chat-replies step.
+- The briefing JSON has no recent_chat_messages; skip the chat-replies step.
 - The report is delivered as a file (~/.ea/state/reports/${AGENT}-latest.md) and as a phone push when one is configured. Write it for that: plain text, nothing that assumes a chat thread.
 EOF
 )
@@ -704,7 +704,7 @@ WORKFLOW ORDER:
 2. Update state (ledger add/close) — tool calls
 3. Write the briefing text — your FINAL output, NO tool calls after this
 The preprocessor has already fetched the last 24h of Slack messages — check
-recent_slack_messages in the briefing JSON. Do NOT use Slack MCP tools.
+recent_chat_messages in the briefing JSON. Do NOT use Slack MCP tools.
 Do NOT use Slack MCP to send/post messages — the orchestrator posts your text output to Slack.
 Use Slack emoji shortcodes (:sunny:, :email:) not unicode emoji.
 Use *single asterisks* for bold (Slack mrkdwn), NOT **double**.
