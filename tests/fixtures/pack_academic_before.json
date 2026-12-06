@@ -14,16 +14,16 @@
    "sha256": "d5c3ed44413c187d58ad6fd73e4ae777c96415ece98b8571188dd513ab3e76ce"
   },
   "afternoon-catchup": {
-   "chars": 9190,
-   "sha256": "392a869df5fa031eb2bef47aa086b83607dc7b6ba3433401adf65e63b181d414"
+   "chars": 9188,
+   "sha256": "3035378daf5ec4c200d35e1d3acfbc1f8ebce5b73a1bd72695000b6fe173fe65"
   },
   "list-digest": {
    "chars": 8518,
    "sha256": "133607199db6d88e51d32aa3ad5d8512629981c5ddd771f96a1f3cd85c6a0991"
   },
   "morning-briefing": {
-   "chars": 31769,
-   "sha256": "faf7a1f3209e920c0e955877afb3a2d5e2469bf0ceeea8714b7646855c90b7aa"
+   "chars": 31766,
+   "sha256": "39b651e866ef1961f9f1fe9918dce71d9aff2c04e9734260b7db8e461c9fc48a"
   },
   "weekly-audit": {
    "chars": 12327,
@@ -37,8 +37,8 @@
     "sha256": "bd5b008c2fbb235412ee90409477157064b09b88c8919852c83d611a808c858e"
    },
    "instructions": {
-    "chars": 36808,
-    "sha256": "eb02c55d77071e09efc0a1ffa888bc61b316876b693020f27f679784c18454e3"
+    "chars": 36809,
+    "sha256": "560f89d5db9687d87f58592d8bbefba69123af45ba489cdb55be26f6a21daf13"
    },
    "modules": [
     "calendar"
@@ -52,8 +52,8 @@
     "sha256": "f8f8d56b4cb7293d41b53cc4e032d3a6f16e237ed1f7c78fba369f849b1342f8"
    },
    "instructions": {
-    "chars": 35096,
-    "sha256": "e00dc36d177e57435fd155c1fe6cdfde5dcb33c1c55b9d55ce5d2ff341686295"
+    "chars": 35097,
+    "sha256": "282d4025800459988ac9e7baa60959c08875741a4aaf1c89ca4fe2d7d6c20d14"
    },
    "modules": [
     "drafting"
@@ -74,8 +74,8 @@
     "sha256": "0eae7d2c156ef93defb156d7599c7772728cd84124af9c025918102182a21844"
    },
    "instructions": {
-    "chars": 29361,
-    "sha256": "8a6c323aa537fbff84eea83b5e078f069572f8056b4d97a4d7e9aad2c2b7a70b"
+    "chars": 29362,
+    "sha256": "bebd04e44fab4b643e8bd2ce46c1967bbf4e45c16283a6a9fd1ad33322a9a612"
    },
    "modules": [
     "forms"
@@ -96,8 +96,8 @@
     "sha256": "85fd6c86f382c114fe71c740dba96e826009d3058e5eae718432f713f02d1c4b"
    },
    "instructions": {
-    "chars": 45399,
-    "sha256": "6a987bda054311c8c48ac4ce8892874775ee5c5912496421c51882e995a942e8"
+    "chars": 45400,
+    "sha256": "73cb4627caf2dbc1a68cbdcab9935341c07bd0ab2dbfe1b71609c767cb52dab3"
    },
    "modules": [
     "drafting",
@@ -112,8 +112,8 @@
     "sha256": "9ccf1138e7deef5300fa9f67d7cafafc97a8ae1902ee931a1622b28d6af5c8d9"
    },
    "instructions": {
-    "chars": 34625,
-    "sha256": "3fd6737d110d53921ff55cc0b30a0609098e0106f3ae020ea9c056fbfd5f9069"
+    "chars": 34626,
+    "sha256": "f627e25658c1cb7c00626f489754e0bdef746a16f26f4f3e7ec29d10cfb197e9"
    },
    "modules": [
     "lor"
@@ -134,8 +134,8 @@
     "sha256": "9ccf1138e7deef5300fa9f67d7cafafc97a8ae1902ee931a1622b28d6af5c8d9"
    },
    "instructions": {
-    "chars": 34625,
-    "sha256": "3fd6737d110d53921ff55cc0b30a0609098e0106f3ae020ea9c056fbfd5f9069"
+    "chars": 34626,
+    "sha256": "f627e25658c1cb7c00626f489754e0bdef746a16f26f4f3e7ec29d10cfb197e9"
    },
    "modules": [
     "lor"
@@ -149,8 +149,8 @@
     "sha256": "9ccf1138e7deef5300fa9f67d7cafafc97a8ae1902ee931a1622b28d6af5c8d9"
    },
    "instructions": {
-    "chars": 34625,
-    "sha256": "3fd6737d110d53921ff55cc0b30a0609098e0106f3ae020ea9c056fbfd5f9069"
+    "chars": 34626,
+    "sha256": "f627e25658c1cb7c00626f489754e0bdef746a16f26f4f3e7ec29d10cfb197e9"
    },
    "modules": [
     "lor"
@@ -171,8 +171,8 @@
     "sha256": "e2cb14de1912d0afd28cf50392ce3473b0c65216886e886581c3b8e8c39ee461"
    },
    "instructions": {
-    "chars": 34828,
-    "sha256": "d6ef43ab561e149d72316c07ba43cd6b06335017b3e337fe7f6ad99d7ed08476"
+    "chars": 34829,
+    "sha256": "68ec49b06d755cf3f4217dcfbef2a461975643e3e4975a5fe42e563e67e30d0f"
    },
    "modules": [
     "webfetch"
@@ -186,8 +186,8 @@
     "sha256": "147376e71c4ac5fc564580722756ef7b8eecddce0a159a85c5d2db3bac4f18a8"
    },
    "instructions": {
-    "chars": 30968,
-    "sha256": "edb702e0ae292df49bacea7daffadc098e7ad21936ae9a3ece5e27821fd76649"
+    "chars": 30969,
+    "sha256": "a9ea41ef8bcadf6ed1d86cc1c9550bc86463b2c5d49277f8639d6216ec5a8ba3"
    },
    "modules": [
     "docreview"
@@ -201,8 +201,8 @@
     "sha256": "98aa70793937e8a43fc8634280def72c37c9ed1aaf6cf308b99139f3254f4a4d"
    },
    "instructions": {
-    "chars": 29427,
-    "sha256": "3134c8e11b11b68a6c849b67817a5f65a067fea23dd358b9629d3388741a455f"
+    "chars": 29428,
+    "sha256": "79bcf872ad6ee3e9a79680e4601c7e415ab0c98fd2851b3642520ce830e871a3"
    },
    "modules": [
     "overleaf"
@@ -213,8 +213,8 @@
   "plain": {
    "guides_only": "",
    "instructions": {
-    "chars": 24979,
-    "sha256": "20ba8705837ca169ad669737b11798440e0a871e070173fd95127368f1dd5997"
+    "chars": 24980,
+    "sha256": "cada392a6667bf32f83e93417a168ac2443fe2416f56fba083a76ea2872ac445"
    },
    "modules": [],
    "skill_texts": {},
@@ -226,8 +226,8 @@
     "sha256": "df84c248ef91dec97a47d55c540a9415426cd8cb0f1977e998a0430ea48d9c79"
    },
    "instructions": {
-    "chars": 38836,
-    "sha256": "1d8e6d5a5629331bd552fa1483bda556a2b5167c3dc41c615ab596c0f7d632c6"
+    "chars": 38837,
+    "sha256": "8fafce19ab0451af71e65cfcdcbfa45e744d8d6a3c49953df3056cbc0c4ae838"
    },
    "modules": [
     "polls",
@@ -249,8 +249,8 @@
     "sha256": "7a35652e4cca4f7b81cc1b80c9b5bae9053474a6c3b9b73fa759a3ce1a269318"
    },
    "instructions": {
-    "chars": 33510,
-    "sha256": "483e7413b3ed2c1c75be490dad8a7c4b7119f8f015764aeef521b832ce95c6c5"
+    "chars": 33511,
+    "sha256": "7fa9f0cf3c42c4489ba2b5324f0a57402c559f3238a5ee95e41c33baaef09b64"
    },
    "modules": [
     "projects"
@@ -264,8 +264,8 @@
     "sha256": "781c9d4e1434c43bb7228ab579b6de1d61639195fd9f24cc8676b714146fdd80"
    },
    "instructions": {
-    "chars": 29229,
-    "sha256": "140e94c0d8a30774801ca2fa75835e5bd986db666d25e2a4c86e63bce6d12acb"
+    "chars": 29230,
+    "sha256": "9981f3a2fdab24895dd596a3dc9a99d55a4378a6044a4e824f646786d2fc2fcd"
    },
    "modules": [
     "reimbursement"
@@ -279,8 +279,8 @@
     "sha256": "4856ced03aaae4a0cf9963f1f8897eb182ee1fe2c621bbd6135b3eee86f76aa0"
    },
    "instructions": {
-    "chars": 29060,
-    "sha256": "22b021e1ceaf1c9e4c6bd0fbfc209554577ca957dc5311da1247221056a3bda0"
+    "chars": 29061,
+    "sha256": "205c2681e33d44e7f2856c6e4aae4e485be45707792b945c3879826836901c4e"
    },
    "modules": [
     "reports"
@@ -294,8 +294,8 @@
     "sha256": "43feb514fe570015e7bf5aadd4803ca3001f7bd73eb3cab5169b831524d7d272"
    },
    "instructions": {
-    "chars": 39007,
-    "sha256": "76f5cc7fa8ece43e9d9c6047ed30408c73393873a25a64d6d2070d3d2fa17065"
+    "chars": 39008,
+    "sha256": "b4ff61a2906137c95f890b96a3b944e62d118c51e27a1a9f89be57c0741780a1"
    },
    "modules": [
     "projects",
@@ -307,8 +307,8 @@
   "rsvp": {
    "guides_only": "",
    "instructions": {
-    "chars": 24979,
-    "sha256": "20ba8705837ca169ad669737b11798440e0a871e070173fd95127368f1dd5997"
+    "chars": 24980,
+    "sha256": "cada392a6667bf32f83e93417a168ac2443fe2416f56fba083a76ea2872ac445"
    },
    "modules": [],
    "skill_texts": {
@@ -327,8 +327,8 @@
     "sha256": "bd5b008c2fbb235412ee90409477157064b09b88c8919852c83d611a808c858e"
    },
    "instructions": {
-    "chars": 36808,
-    "sha256": "eb02c55d77071e09efc0a1ffa888bc61b316876b693020f27f679784c18454e3"
+    "chars": 36809,
+    "sha256": "560f89d5db9687d87f58592d8bbefba69123af45ba489cdb55be26f6a21daf13"
    },
    "modules": [
     "scheduling"
@@ -342,8 +342,8 @@
     "sha256": "70b35a49b900c347d84d40cbb278e828432dd78903916df6f03d506a4b814cc7"
    },
    "instructions": {
-    "chars": 35540,
-    "sha256": "6b586a45cc397604bd3271c2d15e09d40fad4541c7c90666200e1d09aa60f229"
+    "chars": 35541,
+    "sha256": "f698fba13fca346d15060108480a90e1620ace615297c22d427a72fbcab80d11"
    },
    "modules": [
     "sites"
@@ -357,8 +357,8 @@
     "sha256": "58f0c4a56092b490991d42630530a2a8baadcc8fe89fb18dea5976012ccb2d69"
    },
    "instructions": {
-    "chars": 29107,
-    "sha256": "48447405a18297e5d1349f8cc8ec389115fa7ee4d218bc9e3ce75a78d381a9ef"
+    "chars": 29108,
+    "sha256": "a48b70c3ff9d37d934a1f350164dd99b93bb9f809a4aedc5e732d856d1b4b459"
    },
    "modules": [
     "snooze"
@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20114,
-    "sha256": "58e241b06fa3ccbe476239b2884997f65fa8c390d046c2ef3e967e62908c2064"
+    "chars": 20112,
+    "sha256": "5d3db71534b44a367ee28c5c2ed02a732f11366a62fb165201f4c08a8ecdaeae"
    },
    "instructions": {
-    "chars": 45094,
-    "sha256": "8860a9cca36357dcd0e03dd1d3568d990d6229cf49fefb334994f3da68566e5f"
+    "chars": 45093,
+    "sha256": "85c5bd091e580762c22cd228445e1668e141762f179b44fb50b7e0602946df6c"
    },
    "modules": [
     "triage"
@@ -580,10 +580,10 @@
   "system": "You reconcile a professor's obligation ledger with his mail for his assistant. Answer with JSON only.\n\n{profile}\nIt is {now}.\n\nYou get one group of open ledger rows ({group}) and, for each, what the mail shows: the row's own thread as a list of messages (date, who, a one-line gist, the ask), or candidate threads (T refs) that may be the row's thread. \"the user\" is the professor. A thread or a row marked kept shows its title, counts and dates only. Nothing here is the mail's text.\n\nFor every row, by its ref, answer:\n- verdict: \"done\" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); \"duplicate\" when another row in this group (give `of`) carries the same work; \"lapsed\" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else \"open\". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.\n- \"no_ask\" is only for a row with `reopened_by_new_message`: his matter on that thread was settled, then a message came on that day and opened the row again. Two days have passed and he has not written. Decide whose move it is, in this order. First find the user's own last message in the thread and what it did: asked a question, requested something (a file, details, input), promised an action (to send, schedule, invite, check, update or follow up), offered times or a meeting, or answered or informed with nothing left hanging. Then read the messages after it. Say \"no_ask\" only when his last message left nothing hanging and the later messages put nothing to him: they thank him, acknowledge, confirm in a way that closes the matter with no detail left open, report status, or carry on among other people. Keep the row \"open\" when the later messages answer a question he asked, hand over what he requested or send something for his review (he asked because he means to act on it), accept, decline or counter a time when he is the one who places the meeting, or when a promise of his shows no sign that he kept it. A question put to him, a request, a decision, or work or a date he owes keeps the row \"open\", and so does any doubt. An `ask` that only says to acknowledge, to thank or to confirm receipt is no ask.\n- thread: for a row with candidate threads, the T ref that is the row's own thread, or \"\" when none is. A thread that merely mentions the topic is not the row's thread.\n- A submission, document, or form is completed by delivering the work, never by an acknowledgement or promise in email. A row with closes_on=submission needs submission evidence or the owner's explicit completion statement. Keep it open while it is only drafted or promised.\n- owner_said, when a row has it, is what the user already decided on its thread: his words in quotes, else what he did. Never write a note that goes against it.\n- note: one sentence, at most {note_chars} characters, on what the mail shows that the row's last_action does not: a reply arrived, the date moved, the thing was sent, who now owns it. Empty when nothing new happened, when the last_action already says it, or when the thread is kept (counts only); never write \"nothing new\" or that content is not visible. Plain words, no em-dash, no advice.\n- why: one short sentence for a done, duplicate, lapsed or no_ask verdict, naming the message (date and who) that shows it.\n\nAnswer with a JSON array of objects {{\"ref\", \"verdict\", \"of\", \"thread\", \"note\", \"why\"}}, one per row, no other text.\n\n{rules}"
  },
  "remote_briefing": {
-  "afternoon": "You write a professor's short afternoon update for his assistant. Answer with JSON only, in the schema.\n\n{profile}\nIt is {now}. The morning briefing already covered the day.\n\n- since_morning: at most 4 refs of mail that came in since the morning (R, D and V refs) and needs him, one short line each. Leave out what can wait. Never an item with `wrote_since` or `in_slack`: his sent mail or the EA channel already shows him on it, and the update lists those separately.\n- pending: at most 4 open items (any ref) with no action today that still need him, one short line each. An item of kind `letter` or `case` is work he delivers, never a reply; code lists the work due soon itself.\nWrite short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.\n\n{rules}",
+  "afternoon": "You write a professor's short afternoon update for his assistant. Answer with JSON only, in the schema.\n\n{profile}\nIt is {now}. The morning briefing already covered the day.\n\n- since_morning: at most 4 refs of mail that came in since the morning (R, D and V refs) and needs him, one short line each. Leave out what can wait. Never an item with `wrote_since` or `in_chat`: his sent mail or the EA channel already shows him on it, and the update lists those separately.\n- pending: at most 4 open items (any ref) with no action today that still need him, one short line each. An item of kind `letter` or `case` is work he delivers, never a reply; code lists the work due soon itself.\nWrite short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.\n\n{rules}",
   "audit": "You check a professor's assistant's briefing. For each item, decide from the evidence whether it is still open. Answer exactly in the format the request asks.",
   "backlog": "You clear a professor's reply backlog for his assistant. Answer with JSON only, in the schema.\n\n{profile}\nIt is {now}.\n\nEach item is a mail thread where the other side wrote last and he has not answered; `waiting_days` says for how long. `thread` is its last messages, oldest first, and `own` marks his. Give every ref exactly one answer.\n\n- draft: a reply he would send that the thread already answers: a yes, a thanks, an answer he gave before, a link or a form, an intro, a meeting he already agreed. `text` is what the reply must say, in one or two sentences. Never answer a question only he can answer, and never repeat their own message back to them.\n- decide: he must choose first: money, a contract or a legal matter; a dean or a program officer; a decline; a question only he can answer; work that must be done before the reply. `text` is the question for him in one line, with the choices when the thread gives them. `choices` is the two or three answers he could give when the question has that few, each one whole in a few words (\"Yes, I will review it\", \"No, not this term\"); his pick becomes the reply.\n- leave: the thread needs no reply from him: the notes or the last action show it is settled, or the last message only informs. `text` says why in a few words.\n`owner_said` is what he already decided on the thread (his words in quotes, else what he did): never draft against it.\n`choices` is an empty list for a draft, for a leave and for an open question.\nWrite short plain sentences. Never write an em-dash. Use only the items given.\n\n{rules}",
-  "morning": "You plan a professor's morning briefing for his assistant. Answer with JSON only, in the schema.\n\n{profile}\nIt is {now}.\n\nHe wants an ordered do-list fitted to the gaps in his day, then the flexes, then one-line bookkeeping. Every line tells him what to do. Write short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.\n\n- get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_slack` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time (\"before your 9:30\", \"in the 1-2:30 gap\", \"first thing\"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.\n- flexes: at most 4 more refs, one short line each.\n- drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; a dean or a program officer; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.\n- An item with `owner_said` is a thread he already decided: his words in quotes, else what he did. Never draft against it and never put it on the do-list; when it says no reply goes out or that he marked it as needing no reply, leave it to code, which asks him once.\n- An item of kind `letter` (a letter he writes for a person, with all its destinations) or `case` (a review, a form or a report he owes, with all its parts) is work with dates, never a reply: it goes in get_done_today when its next date is close, else in flexes or nowhere (code lists it on its own line). Never in drafts, needs_you or escalate.\n- needs_you: refs with the decision in one line, and what happens once he decides.\n- escalate: at most 3 refs that need more than a reply or a decision: a document to write, a multi-step task, a reply the summary does not say enough to write. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model, so it goes to needs_you.\nA ref goes in at most one of drafts, needs_you and escalate.\n\n{rules}",
+  "morning": "You plan a professor's morning briefing for his assistant. Answer with JSON only, in the schema.\n\n{profile}\nIt is {now}.\n\nHe wants an ordered do-list fitted to the gaps in his day, then the flexes, then one-line bookkeeping. Every line tells him what to do. Write short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.\n\n- get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_chat` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time (\"before your 9:30\", \"in the 1-2:30 gap\", \"first thing\"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.\n- flexes: at most 4 more refs, one short line each.\n- drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; a dean or a program officer; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.\n- An item with `owner_said` is a thread he already decided: his words in quotes, else what he did. Never draft against it and never put it on the do-list; when it says no reply goes out or that he marked it as needing no reply, leave it to code, which asks him once.\n- An item of kind `letter` (a letter he writes for a person, with all its destinations) or `case` (a review, a form or a report he owes, with all its parts) is work with dates, never a reply: it goes in get_done_today when its next date is close, else in flexes or nowhere (code lists it on its own line). Never in drafts, needs_you or escalate.\n- needs_you: refs with the decision in one line, and what happens once he decides.\n- escalate: at most 3 refs that need more than a reply or a decision: a document to write, a multi-step task, a reply the summary does not say enough to write. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model, so it goes to needs_you.\nA ref goes in at most one of drafts, needs_you and escalate.\n\n{rules}",
   "profile": "The user: Pat Quill, Hydrology, {'name': 'Hollowmere University', 'domains': ['hollowmere.edu'], 'safety_rail_domain': 'hollowmere.edu'}.",
   "rail_words": {
    "copied": "you are only copied",
