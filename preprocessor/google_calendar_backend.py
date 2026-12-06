@@ -157,3 +157,14 @@ class GoogleCalendarBackend:
 
     def get_working_hours(self) -> dict:
         return {}
+
+    def failure_line(self, exc) -> None:
+        """No plain line for a Google error: the solver's verb runner
+        raises it as it is (graph_client.failure_line's answer for an error
+        that is not Graph's)."""
+        return None
+
+    def is_ea_hold(self, event: dict) -> tuple:
+        """EA holds are Outlook events; on Google the EA's holds live on
+        the EA-Managed calendar, which the solver reads apart."""
+        return False, "not an Outlook event"

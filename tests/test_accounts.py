@@ -11,9 +11,13 @@ calendar client.
      The sites that keep `import graph_client` are listed with their reason.
   3. What a failed import raises reaches the caller unchanged; a request
      through the seam leaves through the gate when the gate is on.
-  4. The contract: graph_client meets it; the native and Gmail clients'
-     gaps are reported, not failed.
+  4. The contract: graph_client, the Gmail backend and the Google
+     calendar backend meet it; the native and gmail_client gaps are
+     reported, not failed.
   5. The doctor fails a backend that is not wired, in a plain sentence.
+  6. Owner processes read the owner's copy of the choice, resident
+     processes ea-config.json; the doctor names a difference.
+  7. The doctor on a Gmail install checks the Google sign-ins.
 """
 from __future__ import annotations
 
@@ -335,6 +339,15 @@ def contract_gaps(client, contract: dict) -> dict:
 def test_graph_client_meets_the_contract():
     assert contract_gaps(graph_client, accounts.MAIL_CONTRACT) == {}
     assert contract_gaps(graph_client, accounts.CALENDAR_CONTRACT) == {}
+
+
+def test_the_gmail_and_google_backends_meet_the_contract():
+    import gmail_backend
+    import google_calendar_backend
+    assert contract_gaps(gmail_backend.GmailBackend("rook.talbot@example.com"),
+                         accounts.MAIL_CONTRACT) == {}
+    assert contract_gaps(google_calendar_backend.GoogleCalendarBackend("rook.talbot@example.com"),
+                         accounts.CALENDAR_CONTRACT) == {}
 
 
 def test_the_contract_is_written_in_the_docstring():

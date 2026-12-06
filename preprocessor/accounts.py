@@ -24,9 +24,12 @@ its first call, which goes through the client the Gmail draft verbs and the
 Google free-time read already use (gmail_client, google_calendar_client).
 A resident process under mail mediation gets the same PermissionError the
 graph import gives it, so it never holds a Google token either. These
-backends carry the contract below and nothing else: a reader outside
-intake and ledger_sync that calls a Graph-only function (search_messages,
-graph_get_all, ...) gets an AttributeError on a Gmail install.
+backends carry the contract below and failure_line (and, for the calendar,
+is_ea_hold), which the solver asks; a reader outside intake and ledger_sync
+that calls another Graph-only function (search_messages, graph_get_all,
+...) gets an AttributeError on a Gmail install; the closure scrubber, which
+intake runs, catches it as a failed Outlook read and reads Gmail sent mail
+on its own.
 
 A value that is not wired (`macos`) gives the `graph` client, which is what
 every reader did before the seam with any value, and the doctor fails it

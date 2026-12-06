@@ -482,3 +482,9 @@ class GmailBackend:
 
     def throttled_calls(self) -> int:
         return throttled_calls()
+
+    def failure_line(self, exc) -> None:
+        """No plain line for a Gmail error: the caller raises it as it is
+        (graph_client.failure_line's answer for an error that is not
+        Graph's)."""
+        return None
