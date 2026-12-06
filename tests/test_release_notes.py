@@ -231,7 +231,7 @@ def test_parse_reads_a_subject_that_ends_in_parentheses_and_skips_other_lines():
 def test_the_cli_prints_markdown_and_json(repo, capsys):
     assert rn.main(["v0.1.0..v0.1.1", "--repo", str(repo), "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
-    assert set(doc) == {"tag", "previous", "changes", "owner_steps"}
+    assert set(doc) == {"tag", "previous", "changes", "owner_steps", "entries"}
     assert doc["tag"] == "v0.1.1" and doc["previous"] == "v0.1.0"
     assert all(set(c) == {"subject", "pr", "sha"} for c in doc["changes"])
     assert doc["changes"][0]["pr"] == 12 and len(doc["owner_steps"]) == 3

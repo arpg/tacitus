@@ -30,6 +30,12 @@ repository that preceded it.
   pointer and no second line; Action requests and Home link to it. A new
   install starts with it; an install from before keeps its cards in
   Action requests until you pick it.
+Each change since the last version is a file in `changelog.d/`;
+`python3 scripts/changelog_fragments.py list` prints them, newest first.
+
+The entries below came before `changelog.d/`; the next version's fold
+moves them with the files.
+
 - **One confirmation covers the day's sends.** With a passkey for Send,
   the first send of the day asks your device to confirm it is you; the
   sends after it, from the same device, do not ask for 12 hours. The

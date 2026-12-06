@@ -77,8 +77,10 @@ def tree_files() -> list[Path]:
 
 
 def _text(p: Path) -> str:
-    # The changelog quotes headings as they were when each entry was written.
-    if p.suffix not in TEXT_SUFFIXES or p.name in (Path(__file__).name, "CHANGELOG.md"):
+    # The changelog and its entries in changelog.d/ quote headings as they
+    # were when each entry was written.
+    if p.suffix not in TEXT_SUFFIXES or p.name in (Path(__file__).name, "CHANGELOG.md") \
+            or "changelog.d" in p.parts:
         return ""
     try:
         return p.read_text(errors="ignore")
