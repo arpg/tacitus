@@ -1597,7 +1597,7 @@ def test_the_turn_s_own_end_the_send_card_and_the_tick_are_wired():
 def _home_bot(queue, **kw):
     import threading as _threading
     ns, calls = _bot(queue, **kw)
-    ns.update(OWNER_SLACK_USER_ID="U1", _DRAINING=False, _dispatch_lock=_threading.Lock(),
+    ns.update(OWNER_USER_ID="U1", _DRAINING=False, _dispatch_lock=_threading.Lock(),
               _active_dispatches={})
     return ns, calls
 

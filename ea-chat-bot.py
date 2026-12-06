@@ -230,7 +230,7 @@ EA_CHANNEL_LABEL = f"#{CHANNEL_NAME}" if CHANNEL_NAME else "the EA channel"
 SCHED_CHANNEL_ID = FRONTEND.sched_channel
 MODEL = os.environ.get("EA_MODEL", "claude-opus-5-5[1m]")
 BOT_USER_ID = None  # Resolved at startup
-OWNER_SLACK_USER_ID = FRONTEND.owner_id or None  # Explicit owner; unset = every click is refused
+OWNER_USER_ID = FRONTEND.owner_id or None  # Explicit owner; unset = every click is refused
 # A turn's clocks (preprocessor/turn_watch.py). A turn that keeps calling
 # tools is working, however long: the heartbeat says what it does and
 # `cancel` ends it. STALL_SECONDS of silence on the stream (a hung tool
@@ -4201,7 +4201,7 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
     status), never a tap's fixed text, a pasted return block or the words
     a Home step wrote for him (owner_staged.typed_of), so a model lane's
     claim of his words is checked against what he typed."""
-    if not channel or not thread_ts or not OWNER_SLACK_USER_ID:
+    if not channel or not thread_ts or not OWNER_USER_ID:
         return []
     try:
         msgs = FRONTEND.thread_replies(channel, thread_ts, CLAIM_CHECK_MESSAGES)
@@ -4209,7 +4209,7 @@ def _owner_words(channel: str, thread_ts: str) -> list[str]:
         log.warning(f"claim check: the conversation could not be read: {e}")
         return []
     mine = [(m.msg_id, str(m.text or "")) for m in msgs
-            if m.user_id == OWNER_SLACK_USER_ID and not m.is_bot and not m.is_self
+            if m.user_id == OWNER_USER_ID and not m.is_bot and not m.is_self
             and (m.text or "").strip()]
     return [w[:CLAIM_CHECK_CHARS] for w in _owner_staged.typed_of(mine)]
 
@@ -5105,7 +5105,7 @@ def _verify_button_user(ev: "_chat.ActionEvent") -> bool:
     shown to be the owner, and taking the first clicker as the owner would
     hand the buttons to whoever clicks first."""
     user_id = ev.user_id
-    if not OWNER_SLACK_USER_ID:
+    if not OWNER_USER_ID:
         log.error(f"Refused a button click by {user_id}: no owner id is set. Set "
                   f"slack.owner_user_id in ~/.ea-private/chat.json.")
         _post_ownerless_refusal(ev)
@@ -5113,7 +5113,7 @@ def _verify_button_user(ev: "_chat.ActionEvent") -> bool:
     if user_id and user_id == str(getattr(FRONTEND, "bot_user_id", "") or ""):
         log.error(f"Refused a card action by the bot's own user id {user_id}")
         return False
-    return bool(user_id) and user_id == OWNER_SLACK_USER_ID
+    return bool(user_id) and user_id == OWNER_USER_ID
 
 
 # A click refused for want of an owner id gets a visible reply where the
@@ -6520,19 +6520,19 @@ def _home_kind(surface, cases: list, case_id: str, answer: str, part: str, words
                          if joins or answer in ("yes", "yes_ask", "yes_date", "no") else "")
     out = {"ok": bool(got.get("ok")), "said": str(got.get("said") or "")}
     dm = _resolve_dm_channel()
-    if got.get("turn") and dm and OWNER_SLACK_USER_ID and _one_list():
+    if got.get("turn") and dm and OWNER_USER_ID and _one_list():
         # One list: the turn runs in the case's one conversation (Ask on its
         # item opens it), and Home keeps the owner where he pressed.
         kept = surface.level(case, _case_rows()) in ("local", "facts")
         channel, thread = _item_conversation(f"case:{case_id}", case_rows=surface.ledger_ids(case),
                                              room=not kept)
-        ts = _letter_turn(str(got["turn"]), channel, thread, OWNER_SLACK_USER_ID, case_id, out["said"])
+        ts = _letter_turn(str(got["turn"]), channel, thread, OWNER_USER_ID, case_id, out["said"])
         if ts and not thread:
             _keep_item_conversation(f"case:{case_id}", channel, ts)
         if not ts:
             out.update(ok=False, said="It did not start. Try again in a minute.")
-    elif got.get("turn") and dm and OWNER_SLACK_USER_ID:
-        ts = _letter_turn(str(got["turn"]), dm, "", OWNER_SLACK_USER_ID, case_id, out["said"])
+    elif got.get("turn") and dm and OWNER_USER_ID:
+        ts = _letter_turn(str(got["turn"]), dm, "", OWNER_USER_ID, case_id, out["said"])
         out.update({"channel": dm, "id": ts} if ts else {"ok": False,
                                                           "said": "It did not start. Try again in a minute."})
     try:
@@ -8388,7 +8388,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
     if row is None:
         return {"ok": False, "said": why}
     dm = _resolve_dm_channel()
-    if not dm or not OWNER_SLACK_USER_ID:
+    if not dm or not OWNER_USER_ID:
         return {"ok": False, "said": f"{_brand.assistant()} cannot reach Action requests. Nothing was done."}
     state, draft_id = _reply_state(row, _reply_linked_drafts())
     if state == "card":
@@ -8420,7 +8420,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
             if not thread:
                 _keep_item_conversation(key, channel, ts)
         try:
-            ok = _dispatch_reply_draft(row, channel, thread, OWNER_SLACK_USER_ID, answer, words,
+            ok = _dispatch_reply_draft(row, channel, thread, OWNER_USER_ID, answer, words,
                                        started=began)
         finally:
             _reply_unclaim(rid)
@@ -8430,7 +8430,7 @@ def _home_draft(rid: str, words: str = "", answer: str = "") -> dict:
         return {"ok": True, "home": True,
                 "said": f"Drafting the reply. Its Send card comes to {_CARDS_HERE}."}
     try:
-        ok = _dispatch_reply_draft(row, dm, "", OWNER_SLACK_USER_ID, answer, words,
+        ok = _dispatch_reply_draft(row, dm, "", OWNER_USER_ID, answer, words,
                                    started=got.append)
     finally:
         _reply_unclaim(rid)
@@ -8837,7 +8837,7 @@ def _home_note(item: dict, words: str, tap: str = "") -> dict:
     def run() -> None:
         with _work_about("home_note", rows=[lid], conv=conv, case=str(item.get("case") or ""),
                          keep=str(item.get("kept") or ""), parts=parts):
-            handle_message_async(channel, thread, ts, prompt, OWNER_SLACK_USER_ID, True)
+            handle_message_async(channel, thread, ts, prompt, OWNER_USER_ID, True)
     threading.Thread(target=run, daemon=True).start()
     log.info(f"home note: a turn started for {lid or ref}" + (f" ({tap})" if tap else ""))
     _home_tell(ref)
@@ -8939,7 +8939,7 @@ def _commute_turn(spec: dict) -> str:
     """One item turn of a work order (commute_order.drain): the id of the
     line that opened it, '' when it did not start."""
     key, case = str(spec.get("key") or ""), str(spec.get("case") or "")
-    if not key or not spec.get("prompt") or not OWNER_SLACK_USER_ID:
+    if not key or not spec.get("prompt") or not OWNER_USER_ID:
         return ""
     rows: tuple = ()
     if case:
@@ -8971,7 +8971,7 @@ def _commute_turn(spec: dict) -> str:
     from preprocessor import session_registry as _sessions
     skey = _sessions.side_key(thread or ts, f"commute-{spec.get('commute')}-{spec.get('label')}")
     threading.Thread(target=handle_message_async,
-                     args=(channel, thread or ts, ts, str(spec["prompt"]), OWNER_SLACK_USER_ID, True),
+                     args=(channel, thread or ts, ts, str(spec["prompt"]), OWNER_USER_ID, True),
                      kwargs={"session_key": skey}, daemon=True).start()
     return ts
 
@@ -9809,7 +9809,7 @@ def _room_members_ok(channel_id: str) -> bool:
     hit = _ROOM_MEMBERS_CACHE.get(channel_id)
     if hit and now - hit[0] < ROOM_MEMBERS_TTL_S:
         return hit[1]
-    allowed = {str(x) for x in (OWNER_SLACK_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID) if x}
+    allowed = {str(x) for x in (OWNER_USER_ID, FRONTEND.bot_user_id, BOT_USER_ID) if x}
     ok = False
     try:
         members = FRONTEND.channel_members(channel_id)
@@ -9818,7 +9818,7 @@ def _room_members_ok(channel_id: str) -> bool:
         members = None
     if members is None:
         log.warning(f"room {channel_id}: membership unknown; the bot does not post there")
-    elif not OWNER_SLACK_USER_ID:
+    elif not OWNER_USER_ID:
         log.warning(f"room {channel_id}: no owner id is set; the bot does not post there")
     else:
         others = {str(m) for m in members} - allowed
@@ -9916,7 +9916,7 @@ def _adopt_registered_rooms() -> list:
         log.error(f"owner room record {_owner_rooms.path()} is unreadable ({e}); no "
                   f"registered room is served until it is fixed")
         return []
-    owner = str(OWNER_SLACK_USER_ID or "")
+    owner = str(OWNER_USER_ID or "")
     bots = {str(x) for x in (FRONTEND.bot_user_id, BOT_USER_ID) if x}
     adopt: dict = {}
     for cid, e in (_ea_channels.load() or {}).items():
@@ -9996,7 +9996,7 @@ def _publish_home():
                 _run_project_store_list()) if p["status"] == "active"],
             loose_count=len(project_dashboard.loose_items()),
         )
-        FRONTEND.publish_home(OWNER_SLACK_USER_ID, view)
+        FRONTEND.publish_home(OWNER_USER_ID, view)
         return True
     except Exception as e:
         log.warning(f"App Home publish failed: {e}")
@@ -10013,7 +10013,7 @@ def _run_project_store_list() -> str:
 
 @app.event("home_opened")
 def on_home_opened(payload: dict):
-    if payload.get("user") == OWNER_SLACK_USER_ID:
+    if payload.get("user") == OWNER_USER_ID:
         _publish_home()
 
 
@@ -10154,7 +10154,7 @@ def _view_from_owner(ev: "_chat.ViewEvent", what: str) -> bool:
     if _verify_button_user(ev):
         return True
     log.warning(f"Refused {what} submitted by {ev.user_id or 'an unknown user'}: not the owner")
-    if OWNER_SLACK_USER_ID and ev.user_id != OWNER_SLACK_USER_ID:
+    if OWNER_USER_ID and ev.user_id != OWNER_USER_ID:
         now = time.monotonic()
         if now - _foreign_view_at[0] >= _FOREIGN_VIEW_NOTICE_S:
             _foreign_view_at[0] = now
@@ -11973,7 +11973,7 @@ def _post_schedule_send_confirmation(channel: str, thread_ts: str | None,
 
 def _resolve_dm_channel() -> str | None:
     """Open a DM with the owner for confirmation delivery."""
-    return FRONTEND.dm_channel(OWNER_SLACK_USER_ID or "") or None
+    return FRONTEND.dm_channel(OWNER_USER_ID or "") or None
 
 
 # What THIS run posted: every confirmation poster appends a kind. One list
@@ -14943,8 +14943,8 @@ def _open_session_channel(session_id: str, model: str = "") -> dict:
     cid = room.id
     _record_owner_room(cid, name, "session")
     try:
-        if OWNER_SLACK_USER_ID:
-            FRONTEND.invite(cid, OWNER_SLACK_USER_ID)
+        if OWNER_USER_ID:
+            FRONTEND.invite(cid, OWNER_USER_ID)
     except Exception as e:
         log.warning(f"invite to {cid} failed: {e}")
     url = room.url
@@ -15198,8 +15198,8 @@ def _open_project_channel(channel: str, thread_ts: str, name: str,
     cid = room.id
     _record_owner_room(cid, slack_name, "project")
     try:
-        if OWNER_SLACK_USER_ID:
-            FRONTEND.invite(cid, OWNER_SLACK_USER_ID)
+        if OWNER_USER_ID:
+            FRONTEND.invite(cid, OWNER_USER_ID)
     except Exception as e:
         log.warning(f"invite to {cid} failed: {e}")
     try:
@@ -16639,7 +16639,7 @@ def _quick_hooks() -> "_quick.Hooks":
         post=lambda channel, key, text: FRONTEND.post(channel=channel, thread_ts=key, text=text,
                                                       unfurl=False),
         post_card=post_card, press=press, link=link, failures=_quick_failures(),
-        owner_id=str(OWNER_SLACK_USER_ID or ""), card_place=_PS["card_place"])
+        owner_id=str(OWNER_USER_ID or ""), card_place=_PS["card_place"])
 
 
 def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
@@ -18371,7 +18371,7 @@ def on_message(msg: "_chat.InboundMessage"):
         # The owner's direct message with the bot is a lane of its own:
         # quick asks, no project scope, same per-thread sessions. Owner only.
         if msg.is_dm:
-            if not OWNER_SLACK_USER_ID or msg.user_id != OWNER_SLACK_USER_ID:
+            if not OWNER_USER_ID or msg.user_id != OWNER_USER_ID:
                 return
             _is_dm = True
         else:
@@ -18382,7 +18382,7 @@ def on_message(msg: "_chat.InboundMessage"):
             # else in the room (people or apps) is read as ambient noise: the
             # EA speaks with the user's data and must not be promptable by
             # third parties in a shared room.
-            if msg.user_id != OWNER_SLACK_USER_ID:
+            if msg.user_id != OWNER_USER_ID:
                 return
 
     # The bot's own messages are never instructions, whatever they start
@@ -18430,7 +18430,7 @@ def on_message(msg: "_chat.InboundMessage"):
     # Only the owner's own messages are instructions, in every channel: the
     # main and scheduling channels as well as DMs and rooms. The check is on
     # the user id; a sender's address or bot flag proves nothing.
-    if not OWNER_SLACK_USER_ID or str(msg.user_id) != str(OWNER_SLACK_USER_ID):
+    if not OWNER_USER_ID or str(msg.user_id) != str(OWNER_USER_ID):
         log.info(f"message from {msg.user_id} in {channel} ignored: not the owner")
         return
 
@@ -18897,7 +18897,7 @@ def _is_owner_message(m) -> bool:
     the bot's own. Checked by id; the bot flag and the sender's address
     prove nothing."""
     uid = str(getattr(m, "user_id", "") or "")
-    return (bool(OWNER_SLACK_USER_ID) and uid == str(OWNER_SLACK_USER_ID)
+    return (bool(OWNER_USER_ID) and uid == str(OWNER_USER_ID)
             and uid != str(BOT_USER_ID or "") and not getattr(m, "is_self", False))
 
 
@@ -20020,7 +20020,7 @@ if __name__ == "__main__":
     # bot creates are served.
     _adopt_registered_rooms()
 
-    if not OWNER_SLACK_USER_ID:
+    if not OWNER_USER_ID:
         log.error("No owner id is set: every button click is refused until it is. Set "
                   "slack.owner_user_id in ~/.ea-private/chat.json and restart the bot.")
 

@@ -203,7 +203,7 @@ def bot(tmp_path, monkeypatch):
     ns = {"json": json, "re": re, "time": time, "uuid": __import__("uuid"),
           "dataclasses": dataclasses, "log": log, "FRONTEND": fe, "_chat": _chat, "_brand": __import__("brand"),
           "CHANNEL_ID": fe.main_channel, "SCHED_CHANNEL_ID": fe.sched_channel,
-          "OWNER_SLACK_USER_ID": fe.owner_id, "BOT_USER_ID": fe.bot_user_id,
+          "OWNER_USER_ID": fe.owner_id, "BOT_USER_ID": fe.bot_user_id,
           "EA_DIR": tmp_path, "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300,
           "_ROOM_MEMBERS_CACHE": {}, "_owner_rooms": _owner_rooms,
           "_resolve_dm_channel": lambda: fe.dm_channel(fe.owner_id),
@@ -627,7 +627,7 @@ def test_shadow_mode_keeps_the_primarys_room_ids(bot, tmp_path):
     web = _web(tmp_path / "shadow")
     composite = ShadowFrontend(SlackLike(), web)
     ns.update({"FRONTEND": composite, "CHANNEL_ID": composite.main_channel,
-               "OWNER_SLACK_USER_ID": composite.owner_id, "BOT_USER_ID": composite.bot_user_id,
+               "OWNER_USER_ID": composite.owner_id, "BOT_USER_ID": composite.bot_user_id,
                "_resolve_dm_channel": lambda: "D_OWNER"})
     res = ns["_open_project_channel"]("C_MAIN", "", "", "atlas")
     assert res["ok"] and res["room"] == "C0ROOM41", res
@@ -665,7 +665,7 @@ def test_shadow_mode_renames_the_primarys_room_and_the_registry_follows(bot, tmp
     web = _web(tmp_path / "shadow")
     composite = ShadowFrontend(primary, web)
     ns.update({"FRONTEND": composite, "CHANNEL_ID": composite.main_channel,
-               "OWNER_SLACK_USER_ID": composite.owner_id, "BOT_USER_ID": composite.bot_user_id,
+               "OWNER_USER_ID": composite.owner_id, "BOT_USER_ID": composite.bot_user_id,
                "_resolve_dm_channel": lambda: "D_OWNER"})
     composite.registry.event("message")(ns["on_message"])
     res = ns["_open_project_channel"]("C_MAIN", "", "", "atlas")

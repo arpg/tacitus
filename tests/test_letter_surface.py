@@ -1033,7 +1033,7 @@ def test_home_opens_a_letter_item_with_its_brief_and_choices(monkeypatch, tmp_pa
 
 def test_the_bots_home_hook_runs_the_answer_and_its_turn(monkeypatch):
     ns, calls, _store = _bot(monkeypatch, [jordan()])
-    ns["OWNER_SLACK_USER_ID"] = "U1"
+    ns["OWNER_USER_ID"] = "U1"
     from preprocessor import letter_surface as PL
     seen = []
     monkeypatch.setattr(PL, "answer", lambda case, choice, dest="", text="", question="": seen.append(

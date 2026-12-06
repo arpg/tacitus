@@ -108,7 +108,7 @@ def _ns(monkeypatch, *, registry=None, owner="U_OWNER", dm="D_OWNER", owned=None
     log = _Log()
     ns = {"json": json, "re": re, "time": time, "threading": threading, "log": log,
           "FRONTEND": fe, "_chat": _chat, "_brand": _brand, "CHANNEL_ID": fe.main_channel,
-          "SCHED_CHANNEL_ID": SCHED, "OWNER_SLACK_USER_ID": owner, "BOT_USER_ID": "U_BOT",
+          "SCHED_CHANNEL_ID": SCHED, "OWNER_USER_ID": owner, "BOT_USER_ID": "U_BOT",
           "_CHANNEL_SCOPE_CACHE": {}, "ROOM_MEMBERS_TTL_S": 300, "_ROOM_MEMBERS_CACHE": {},
           "_resolve_dm_channel": lambda: dm,
           "_owner_rooms": _Rooms(list(reg) if owned is None else owned), **extra}
@@ -517,7 +517,7 @@ def test_only_the_owner_instructs_in_the_main_and_scheduling_channels(monkeypatc
 
 def test_no_owner_id_means_no_instructions(monkeypatch):
     ns, _, dispatched = _on_message_ns(monkeypatch)
-    ns["OWNER_SLACK_USER_ID"] = None
+    ns["OWNER_USER_ID"] = None
     ns["on_message"](_msg("C_MAIN", "U_OWNER"))
     assert not dispatched
 
@@ -543,7 +543,7 @@ def test_the_catchup_dispatches_only_the_owners_messages(monkeypatch):
 
 def test_the_on_message_gate_checks_the_owner_by_id():
     gate = _fn_body("on_message")
-    assert 'str(msg.user_id) != str(OWNER_SLACK_USER_ID)' in gate
+    assert 'str(msg.user_id) != str(OWNER_USER_ID)' in gate
     assert "_is_owner_message(m)" in _fn_body("_catchup_walk")
 
 

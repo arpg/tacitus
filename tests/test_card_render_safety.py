@@ -235,12 +235,12 @@ def test_a_double_schedule_click_runs_once():
 
 
 def test_the_bots_own_id_never_passes_the_owner_check():
-    ns = {"OWNER_SLACK_USER_ID": "U_BOT", "log": QUIET,
+    ns = {"OWNER_USER_ID": "U_BOT", "log": QUIET,
           "FRONTEND": types.SimpleNamespace(bot_user_id="U_BOT"),
           "_post_ownerless_refusal": lambda ev: None}
     exec(compile(_fn_src("_verify_button_user"), "bot[verify]", "exec"), ns)
     assert ns["_verify_button_user"](types.SimpleNamespace(user_id="U_BOT")) is False
-    ns["OWNER_SLACK_USER_ID"] = "U_OWNER"
+    ns["OWNER_USER_ID"] = "U_OWNER"
     assert ns["_verify_button_user"](types.SimpleNamespace(user_id="U_OWNER")) is True
 
 

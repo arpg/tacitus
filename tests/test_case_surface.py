@@ -612,7 +612,7 @@ def _bot(monkeypatch, case_list, questions=()):
           "_verify_button_user": lambda ev: True, "_resolve_dm_channel": lambda: "dm",
           "_post_card": post_card, "_replace_buttons_with_status": replace, "FRONTEND": Frontend(),
           "handle_message_async": lambda *a, session_key="": calls["turns"].append((a, session_key)),
-          "OWNER_SLACK_USER_ID": "U1",
+          "OWNER_USER_ID": "U1",
           "_one_list": lambda: False}
     exec(compile(src[start:end], "bot[cases]", "exec"), ns)
     ns["_load_case_cards"] = lambda: json.loads(json.dumps(store))

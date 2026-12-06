@@ -878,7 +878,7 @@ class SlackFrontend(ChatFrontend):
 
     def dm_channel(self, user_id: str) -> str:
         if not user_id:
-            log.warning("Cannot DM confirmation: OWNER_SLACK_USER_ID not set")
+            log.warning("Cannot DM confirmation: OWNER_USER_ID not set")
             return ""
         try:
             resp = self.client.conversations_open(users=[user_id])

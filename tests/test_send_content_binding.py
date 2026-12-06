@@ -717,7 +717,7 @@ def test_the_registry_stores_and_updates_the_fingerprint():
 
 def _verify_ns(owner):
     rec = _Recorder()
-    ns = {"OWNER_SLACK_USER_ID": owner, "time": time, "FRONTEND": _frontend_stub(rec),
+    ns = {"OWNER_USER_ID": owner, "time": time, "FRONTEND": _frontend_stub(rec),
           "log": types.SimpleNamespace(error=lambda *a, **k: None,
                                        warning=lambda *a, **k: None)}
     exec(compile(_fn_src("_verify_button_user"), "ea-chat-bot.py[owner]", "exec"), ns)
@@ -735,7 +735,7 @@ def test_slack_with_no_owner_id_refuses_every_click():
     ns, _rec = _verify_ns(None)
     for user in ("U_FIRST", "U_SECOND", ""):
         assert ns["_verify_button_user"](_click_ev(user)) is False
-    assert ns["OWNER_SLACK_USER_ID"] is None, "a click must not make its clicker the owner"
+    assert ns["OWNER_USER_ID"] is None, "a click must not make its clicker the owner"
     ns, rec = _verify_ns("U_OWNER")
     assert ns["_verify_button_user"](_click_ev("U_OWNER")) is True
     assert ns["_verify_button_user"](_click_ev("U_OTHER")) is False
