@@ -1,0 +1,73 @@
+{
+  "_doc": "The role vocabulary of an academic install: whose mail the tagger reads, its domain and topic words, the grant keywords, the review and funder systems whose mail confirms a submission, and the publishers whose mail is automated. Copy it to ~/.ea/config/role-vocabulary.json, or the keys you want; a key you leave out keeps the shipped default (docs/SETUP.md, 'Role vocabulary'). confirmation_senders names funder addresses one by one: mail from a funder's program staff is work to do, so a bare funder domain must never be listed.",
+  "mail_owner": "a professor's",
+  "profile_fallback": "The user is a university professor.",
+  "domains": [
+    "research",
+    "service",
+    "teaching",
+    "professional",
+    "personal"
+  ],
+  "topics": {
+    "lor": "a letter of recommendation or reference.",
+    "recruiting": "a prospective student or job seeker writing in, or a company asking to share jobs.",
+    "hiring": "appointing students or staff.",
+    "purchasing": "quotes, orders, invoices.",
+    "funding": "grants, solicitations, seed programs.",
+    "manuscripts": "editorial or reviewing work."
+  },
+  "grant_keywords": [
+    "no.cost extension",
+    "nce",
+    "progress report",
+    "annual report",
+    "final report",
+    "project report",
+    "continuation",
+    "renewal",
+    "closeout",
+    "award",
+    "subaward",
+    "sponsored research",
+    "program officer",
+    "nsf",
+    "darpa",
+    "aro",
+    "afosr",
+    "onr",
+    "doe",
+    "nih",
+    "nasa"
+  ],
+  "confirmation_senders": [
+    "@easychair.org",
+    "noreply@hotcrp.com",
+    "@hotcrp.com",
+    "noreply@acm.org",
+    "no-reply@acm.org",
+    "noreply.events@ieee.org",
+    "noreply@nsf.gov",
+    "no-reply@nsf.gov",
+    "donotreply@nsf.gov",
+    "do-not-reply@nsf.gov",
+    "noreply.events@nsf.gov",
+    "registration@nsf.gov",
+    "nsf-registration@nsf.gov"
+  ],
+  "automated_sender_domains": [
+    "mdpi.com",
+    "mail.wandb.ai",
+    "papercept.net",
+    "aimgroup.eu",
+    "wiley.com",
+    "elsevier.com",
+    "springer.com",
+    "ieee.org",
+    "acm.org"
+  ],
+  "automated_subjects": [
+    "invitation to review",
+    "manuscript id:"
+  ]
+}

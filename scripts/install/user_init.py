@@ -686,7 +686,42 @@ def write_identity(values: dict, ctx: dict) -> dict:
     merged = dict(kept)
     merged.update(profile)
     save_config(Q.PROFILE_FILE, merged)
+    adopt_role_vocabulary(earlier=_is_address(kept.get("email")))
     return merged
+
+
+# The templates' example addresses: a profile that still holds one was never answered.
+PLACEHOLDER_EMAILS = {"you@example.edu", "you@example.com", "you@gmail.com"}
+
+
+def _is_address(value) -> bool:
+    """An address the user gave, not a template's placeholder."""
+    return isinstance(value, str) and "@" in value and value.strip().lower() not in PLACEHOLDER_EMAILS
+
+
+def adopt_role_vocabulary(earlier: bool = False) -> dict:
+    """The role vocabulary (preprocessor/role_vocabulary.py): an academic
+    profile with no role-vocabulary.json gets the academic example as its
+    file, once. `earlier` (the profile was answered before this run) adds
+    the house-style lines every install had before the vocabulary. Never
+    replaces a file; a failure is one line, never a stop."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+        import role_vocabulary
+
+        def write(path: Path, text: str) -> bool:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o664)
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+            return True
+
+        res = role_vocabulary.adopt(EA_DIR, earlier=earlier, writer=write)
+    except Exception as e:  # setup goes on without it
+        print(f"  role vocabulary: not written ({type(e).__name__})")
+        return {"written": False}
+    if res.get("written"):
+        print(f"  -> Saved {res['path']} (the academic words; edit it to change them)")
+    return res
 
 
 def write_scheduling(values: dict, ctx: dict) -> dict:

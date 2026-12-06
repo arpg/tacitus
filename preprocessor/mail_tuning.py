@@ -48,6 +48,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
+import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
 
 TUNE = "tuning"
@@ -76,7 +77,8 @@ SCHED_KINDS = ("none", "request", "proposes-times", "reschedule", "booking-link"
                "poll", "confirmation", "cancellation")
 TONES = ("distress", "escalation", "withdrawal", "urgent", "complaint")
 STATES = ("needs-reply", "todo", "decide", "scheduling", "awaiting-reply", "fyi")
-DOMAINS = ("research", "service", "teaching", "professional", "personal")
+DOMAINS = _vocab.domains()  # role_vocabulary.py, as mail_privacy.DOMAINS
+DEFAULT_DOMAIN = "professional" if "professional" in DOMAINS else DOMAINS[-1]
 
 # What every candidate returns. The decision fields keep their names and
 # meanings so they can be scored; `brief` is free text whose content and
@@ -672,7 +674,7 @@ def validate(obj: dict) -> dict:
                    for p in obj.get("people") or [] if isinstance(p, dict) and p.get("name")][:8],
         "tone": [t for t in obj.get("tone") or [] if t in TONES],
         "state": pick("state", STATES, "fyi"),
-        "domain": pick("domain", DOMAINS, "professional"),
+        "domain": pick("domain", DOMAINS, DEFAULT_DOMAIN),
     })
     d.pop("why", None)
     return d
