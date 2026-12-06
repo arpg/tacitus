@@ -212,7 +212,8 @@ function eventFields(events, opts) {
       if (me.ok && me.value) ownStatus += 1;
     });
     count(f['organizer'], () => !isNil(ev.organizer));
-    const url = count(f['url'], () => str(ev.URL));
+    // An NSURL does not unwrap to text; its absoluteString does.
+    const url = count(f['url'], () => (isNil(ev.URL) ? '' : str(ev.URL.absoluteString)));
     const a = count(f['availability'], () => {
       const v = Number(ev.availability);
       bump(availability, AVAILABILITY[v] || 'other');

@@ -169,7 +169,7 @@ function event(spec) {
     title: nsString(spec.title),
     attendees: nsArray(people),
     organizer: spec.organizer ? {isNil: () => false, name: nsString(spec.organizer)} : NIL,
-    URL: nsString(spec.url),
+    URL: spec.url ? {isNil: () => false, absoluteString: nsString(spec.url)} : NIL,
     availability: spec.availability === undefined ? 0 : spec.availability,
     hasRecurrenceRules: Boolean(spec.recurring),
     calendarItemExternalIdentifier: nsString(spec.externalId),
