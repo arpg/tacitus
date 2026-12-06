@@ -28,12 +28,13 @@
 #   EA_CODEX_MODEL the model to write into ea-bot's config (default: the
 #                  owner's config.toml model, else gpt-5.6-sol)
 set -euo pipefail
-# This script takes no arguments and starts changing the resident's
-# install at once, so anything on the command line stops it first.
+# This script starts changing the resident's install at once, so any
+# argument it does not know stops it first.
 if [ "$#" -gt 0 ]; then
     case "$1" in
+        --print-source) ;;
         -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; exit 0 ;;
-        *) echo "usage: bash $0   (no arguments; --help prints what it does)" >&2; exit 2 ;;
+        *) echo "usage: bash $0   (no arguments installs; --help prints what it does)" >&2; exit 2 ;;
     esac
 fi
 EA_BOT_HOME="$(getent passwd ea-bot 2>/dev/null | cut -d: -f6 || true)"
