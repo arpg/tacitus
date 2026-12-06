@@ -93,13 +93,6 @@ INSTALL_UNITS="service-account overlay bot-login web-serve harden trust cron"
 OWNER_PY=/usr/bin/python3
 [ -x "$REAL_HOME/.local/share/ea-system/bin/python3" ] && OWNER_PY="$REAL_HOME/.local/share/ea-system/bin/python3"
 OWNER_PATH="$REAL_HOME/.local/share/ea-system/bin:$REAL_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
-# Setup's code needs Python 3.10 or newer. An older one stops with a trace
-# no person can read, so say it here, before any step.
-if ! "$OWNER_PY" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
-  red "This step needs Python 3.10 or newer, and $OWNER_PY is older or missing."
-  red "Run ./install.sh first: it finds a new enough python3 and records it. Nothing was changed."
-  exit 1
-fi
 PRODUCT="$("$OWNER_PY" -I "$CODE/scripts/install/product_name.py" 2>/dev/null)" || PRODUCT=""
 [ -n "$PRODUCT" ] || PRODUCT=Tacitus
 
@@ -260,6 +253,14 @@ install_steps(){
   if [ -z "$REAL_HOME" ]; then
     red "no home for $REAL_USER in the passwd file: the install's root steps are skipped"
     return 0
+  fi
+  # Setup's code needs Python 3.10 or newer. An older one stops with a trace
+  # no person can read, so say it here, before any install step. The audit
+  # loop below asks nothing of it.
+  if ! "$OWNER_PY" -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+    red "The install's root steps need Python 3.10 or newer, and $OWNER_PY is older or missing."
+    red "Run ./install.sh first: it finds a new enough python3 and records it. Nothing was changed."
+    exit 1
   fi
   read_plan
   [ -n "$PLAN_JSON" ] || red "could not read setup's config as $REAL_USER (owner_trust.py plan): the web chat step is skipped"

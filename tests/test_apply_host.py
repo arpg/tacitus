@@ -328,6 +328,6 @@ def test_an_old_python_is_said_in_one_line_before_any_step(tmp_path):
     _sh(old, 'exit 1\n')
     r = subprocess.run(["bash", str(script)], env=env, input="", capture_output=True, text=True)
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "needs Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
+    assert "need Python 3.10 or newer" in r.stdout and "./install.sh" in r.stdout
     assert "Traceback" not in r.stdout + r.stderr
     assert not log.exists() or not _logged(log), "a step ran"
