@@ -540,13 +540,14 @@ _SYNCED: dict = {"at": 0.0}
 
 def sync_views(*, force: bool = False, now: float | None = None) -> None:
     """Rewrite the copies the resident reads (the tiers file, the privacy
-    rules for display, the brand) when they differ from the owner's
-    stores: at most once per SYNC_S unless `force`. Never raises."""
+    rules for display, the brand, the role vocabulary) when they differ
+    from the owner's stores: at most once per SYNC_S unless `force`. Never
+    raises."""
     now = time.monotonic() if now is None else now
     if not force and now - _SYNCED["at"] < SYNC_S:
         return
     _SYNCED["at"] = now
-    for mod in ("autonomy_tiers", "privacy_rules", "brand"):
+    for mod in ("autonomy_tiers", "privacy_rules", "brand", "role_vocabulary"):
         try:
             __import__(mod).sync_view()
         except Exception as e:

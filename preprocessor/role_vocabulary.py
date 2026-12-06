@@ -22,18 +22,34 @@ Five places read it instead of a constant:
   prompt_logic.py      the install's own house-style lines, set between the
                        product's drafting rules (`style_rules`)
 
-Sources, key by key: the install's ~/.ea/config/role-vocabulary.json, else
-the shipped default config/defaults/role-vocabulary.json (neutral: a person
-with mail, meetings and paperwork). config/examples/academic/ holds the
-academic set.
+Sources, key by key: the install's own file, else the shipped default
+config/defaults/role-vocabulary.json (neutral: a person with mail, meetings
+and paperwork). config/examples/academic/ holds the academic set.
+
+The install's own file: in an owner process (owner_trust.is_owner_process:
+the crons, the bot, the mediator) `role-vocabulary.json` in the
+owner-private directory, which the resident cannot write; in any other
+process the copy in the EA tree, ~/.ea/config/role-vocabulary.json. The
+words steer owner decisions: the confirmation senders close ledger rows,
+the automated senders and subjects keep mail out of the ledger, the domain
+and topic words become categories that route mail to plugins. So an owner
+process takes none of them from the resident's space (docs/SECURITY.md,
+Owner trust rules) and never opens the copy; a change made to the copy
+changes nothing an owner process does. `sync_view` (the bot, through
+owner_staged.sync_views, and `adopt`) rewrites the copy from the owner's
+file, for the resident's own lanes.
 
 An install set up before the vocabulary existed has no file. When its
 profile shows an academic address (`academic_signal`), it reads the
 academic example and the house-style lines every install had then
 (config/examples/academic/earlier-installs.json), so it keeps the words it
-had. `adopt` writes that choice as the install's own file, once: setup
-runs it after the identity answers and run-agent.sh before each run. It
-never replaces a file that is there.
+had. The profile is in the resident's space, so the most it can do is pick
+between the two sets the repository ships; it adds no value of its own.
+`adopt` writes that choice as the install's own file, once: setup runs it
+after the identity answers and run-agent.sh before each run. It never
+replaces a file that is there. When the EA tree already holds a copy
+(setup wrote it for a new install), the earlier house-style lines are left
+out.
 
 A file that cannot be read, is not a JSON object or is too large is left
 out whole; a key whose value fails its check is left out alone. Either way
@@ -44,6 +60,7 @@ Usage:
     python3 role_vocabulary.py show [--json]      the effective vocabulary and its source
     python3 role_vocabulary.py check FILE         the problems a file has, exit 1 when any
     python3 role_vocabulary.py adopt [--quiet]    write the academic file once, when it applies
+    python3 role_vocabulary.py sync               (owner) rewrite the EA tree's copy from the owner's file
 """
 from __future__ import annotations
 
@@ -55,6 +72,11 @@ import re
 import stat
 import sys
 from pathlib import Path
+
+try:
+    import owner_trust
+except ImportError:  # imported as preprocessor.role_vocabulary
+    from preprocessor import owner_trust  # type: ignore
 
 FILE_NAME = "role-vocabulary.json"
 REPO = Path(__file__).resolve().parent.parent
@@ -111,8 +133,27 @@ def ea_dir() -> Path:
     return Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 
 
-def install_file(base: Path | None = None) -> Path:
+def _owner() -> bool:
+    """True in an owner process: the only kind that reads the owner's file."""
+    try:
+        return owner_trust.is_owner_process()
+    except Exception:
+        return False
+
+
+def copy_file(base: Path | None = None) -> Path:
+    """The copy in the EA tree: the resident's lanes read it."""
     return (base or ea_dir()) / "config" / FILE_NAME
+
+
+def owner_file() -> Path:
+    """The install's own file in the owner-private directory."""
+    return owner_trust.private_dir() / FILE_NAME
+
+
+def install_file(base: Path | None = None) -> Path:
+    """The file this process reads as the install's own."""
+    return owner_file() if _owner() else copy_file(base)
 
 
 # ── checks ───────────────────────────────────────────────────────────
@@ -268,10 +309,33 @@ def _read_json(path: Path):
         return "is not valid JSON"
 
 
-def _layer(path: Path, base: dict) -> dict:
+def _read_owner_json(path: Path):
+    """As _read_json, for a file in the owner-private directory, after the
+    owner checks on the directory and the file (owner_trust)."""
+    try:
+        data = owner_trust.read_owner_file(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, owner_trust.OwnerTrustError):
+        return "fails the owner checks"
+    if len(data) > MAX_FILE_BYTES:
+        return f"is larger than {MAX_FILE_BYTES} bytes"
+    if not data.strip():
+        return None
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return "is not valid JSON"
+
+
+def _read_install(path: Path, owner: bool):
+    return _read_owner_json(path) if owner else _read_json(path)
+
+
+def _layer(path: Path, base: dict, owner: bool = False) -> dict:
     """The checked keys of the file at `path` (empty when it is missing or
     unusable); problems are logged once."""
-    doc = _read_json(path)
+    doc = _read_install(path, owner)
     if doc is None:
         return {}
     if isinstance(doc, str):
@@ -341,26 +405,35 @@ def _shipped() -> dict:
     return out
 
 
+def _earlier_install(base: Path) -> bool:
+    """No copy in the EA tree: nothing since the vocabulary existed wrote
+    one (setup writes it for a new install), so the install is older."""
+    return not os.path.lexists(copy_file(base))
+
+
 def resolve(base: Path | None = None) -> tuple[dict, str]:
     """The effective vocabulary and where it comes from: "install" (the
-    install's file), "academic-earlier" (no file, an academic profile) or
-    "default"."""
+    install's file), "academic-earlier" or "academic" (no file, an
+    academic profile) or "default"."""
     base = base or ea_dir()
+    owner = _owner()
     own = install_file(base)
-    sig = _signature([own, base / "config" / "user-profile.json",
+    sig = _signature([own, copy_file(base), base / "config" / "user-profile.json",
                       DEFAULT_FILE, ACADEMIC_FILE, EARLIER_FILE])
-    hit = _CACHE.get(str(base))
+    key = f"{'owner' if owner else 'tree'}:{base}"
+    hit = _CACHE.get(key)
     if hit and hit[0] == sig:
         return hit[1], hit[2]
     try:
         vocab = _shipped()
-        if _read_json(own) is not None:
-            vocab.update(_layer(own, vocab))
+        if _read_install(own, owner) is not None:
+            vocab.update(_layer(own, vocab, owner))
             src = "install"
         elif academic_signal(base):
-            for layer in (ACADEMIC_FILE, EARLIER_FILE):
+            earlier = not owner or _earlier_install(base)
+            for layer in ((ACADEMIC_FILE, EARLIER_FILE) if earlier else (ACADEMIC_FILE,)):
                 vocab.update(_layer(layer, vocab))
-            src = "academic-earlier"
+            src = "academic-earlier" if earlier else "academic"
         else:
             src = "default"
         # A topic list that names a domain word of a later layer is unusable.
@@ -371,7 +444,7 @@ def resolve(base: Path | None = None) -> tuple[dict, str]:
     except Exception as e:  # never into a caller
         _warn_once(f"cannot build the vocabulary ({type(e).__name__}); the built-in words are used")
         vocab, src = {k: v for k, v in BUILTIN.items()}, "default"
-    _CACHE[str(base)] = (sig, vocab, src)
+    _CACHE[key] = (sig, vocab, src)
     return vocab, src
 
 
@@ -426,14 +499,19 @@ def _default_writer(path: Path, text: str) -> bool:
         return False
 
 
-def adopt(base: Path | None = None, *, earlier: bool = True, writer=None) -> dict:
-    """Write the academic example as the install's role-vocabulary.json
-    when the install has no such file and its profile is academic. Never
-    replaces an entry at that name, a link or an empty file included.
-    Returns {"written": bool, "why": str, "path": str}."""
+def adopt(base: Path | None = None, *, earlier: bool | None = None, writer=None) -> dict:
+    """Write the academic example as the install's own role-vocabulary.json
+    (the owner's file in an owner process, else the EA tree's) when the
+    install has none and its profile is academic. `earlier` adds the
+    house-style lines older installs had; None: when the EA tree holds no
+    copy yet. Never replaces an entry at that name, a link or an empty
+    file included. Returns {"written": bool, "why": str, "path": str}."""
     base = base or ea_dir()
+    owner = _owner()
     path = install_file(base)
     res = {"written": False, "path": str(path)}
+    if earlier is None:
+        earlier = _earlier_install(base)
     try:
         try:
             os.lstat(path)
@@ -456,11 +534,48 @@ def adopt(base: Path | None = None, *, earlier: bool = True, writer=None) -> dic
             return {**res, "why": "the install has its own file"}
         except FileNotFoundError:
             pass
-        ok = (writer or _default_writer)(path, text)
-        _CACHE.pop(str(base), None)
+        if owner:
+            owner_trust.write_owner_file(path, text, mode=0o600)
+            ok = True
+        else:
+            ok = (writer or _default_writer)(path, text)
+        _CACHE.clear()
+        if ok and owner:
+            sync_view(base)
         return {**res, "written": bool(ok), "why": "written" if ok else "the write was refused"}
     except Exception as e:
         return {**res, "why": f"{type(e).__name__}"}
+
+
+VIEW_DOC = ("A copy of the owner's role vocabulary (role_vocabulary.py), kept for the "
+            "resident's lanes. The owner's processes never read it: an edit here changes "
+            "nothing they do and is overwritten.")
+
+
+def sync_view(base: Path | None = None) -> bool:
+    """Rewrite the EA tree's copy from the owner's file when it differs
+    (owner process; a no-op elsewhere, and when the owner has no file).
+    True when it was rewritten. Never raises."""
+    if not _owner():
+        return False
+    try:
+        doc = _read_owner_json(owner_file())
+        if not isinstance(doc, dict):
+            return False
+        text = json.dumps({"_doc": VIEW_DOC, **{k: v for k, v in doc.items()
+                                                 if not k.startswith("_")}},
+                          indent=2, ensure_ascii=False) + "\n"
+        try:
+            import resident_io as _rio
+        except ImportError:
+            from preprocessor import resident_io as _rio  # type: ignore
+        path = copy_file(base)
+        if _rio.read_text(path) == text:
+            return False
+        return bool(_rio.replace_text(path, text, 0o664))
+    except Exception as e:
+        _warn_once(f"the copy in the EA tree was not written ({type(e).__name__})")
+        return False
 
 
 # ── command line ─────────────────────────────────────────────────────
@@ -476,6 +591,7 @@ def main(argv=None) -> int:
     ad.add_argument("--quiet", action="store_true")
     ad.add_argument("--new-install", action="store_true",
                     help="leave out the house style earlier installs had")
+    sub.add_parser("sync")
     args = ap.parse_args(argv)
     if args.cmd == "show":
         vocab, src = resolve()
@@ -497,7 +613,10 @@ def main(argv=None) -> int:
         if not problems:
             print(f"{args.file}: ok")
         return 1 if problems else 0
-    res = adopt(earlier=not args.new_install)
+    if args.cmd == "sync":
+        print(json.dumps({"rewritten": sync_view()}))
+        return 0
+    res = adopt(earlier=False if args.new_install else None)
     if not args.quiet or res["written"]:
         print(json.dumps(res))
     return 0

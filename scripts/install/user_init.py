@@ -702,20 +702,15 @@ def _is_address(value) -> bool:
 def adopt_role_vocabulary(earlier: bool = False) -> dict:
     """The role vocabulary (preprocessor/role_vocabulary.py): an academic
     profile with no role-vocabulary.json gets the academic example as its
-    file, once. `earlier` (the profile was answered before this run) adds
-    the house-style lines every install had before the vocabulary. Never
-    replaces a file; a failure is one line, never a stop."""
+    file, once (the owner-private file when setup runs as the owner, else
+    the EA tree's). `earlier` (the profile was answered before this run)
+    adds the house-style lines every install had before the vocabulary.
+    Never replaces a file; a failure is one line, never a stop."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
         import role_vocabulary
 
-        def write(path: Path, text: str) -> bool:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o664)
-            with os.fdopen(fd, "w") as f:
-                f.write(text)
-            return True
-
-        res = role_vocabulary.adopt(EA_DIR, earlier=earlier, writer=write)
+        res = role_vocabulary.adopt(EA_DIR, earlier=earlier)
     except Exception as e:  # setup goes on without it
         print(f"  role vocabulary: not written ({type(e).__name__})")
         return {"written": False}

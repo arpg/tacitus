@@ -1316,8 +1316,14 @@ by `scripts/install/user_init.py --phase state` or by hand before the first run.
 
 ### Role vocabulary
 
-The words the engine uses for your kind of work come from
-`~/.ea/config/role-vocabulary.json` (`preprocessor/role_vocabulary.py`).
+The words the engine uses for your kind of work come from the install's
+own `role-vocabulary.json` (`preprocessor/role_vocabulary.py`). Its words
+steer decisions (which mail confirms a submission and closes an item,
+which mail is automated, which topics route mail to a plugin), so the
+owner's processes read it only from `~/.ea-private/role-vocabulary.json`;
+the bot keeps a copy in `~/.ea/config/role-vocabulary.json` for the
+assistant's own lanes, and an edit to the copy is overwritten. To change
+the words, edit the private file and restart the bot.
 Every key you leave out comes from the shipped default,
 `config/defaults/role-vocabulary.json`: a person with mail, meetings and
 paperwork, with no academic words, no institution and no funder. Setup
@@ -1344,13 +1350,15 @@ or `.ac.<cc>`; example domains do not count), keeps both with no step:
 (after the identity answers; a new install gets the academic set without
 the earlier lines) and from `run-agent.sh` before each run, and until
 then the loader reads them in its place. Nothing replaces a file that is
-there.
+there. The profile sits in the assistant's space, so it can only choose
+between the two sets the repository ships.
 
 A file that cannot be read, or a key that fails its check, is left out
 with one log line, and the default applies. `role_vocabulary.py show`
 prints the words in use and their source; `role_vocabulary.py check
-<file>` checks a file before you install it; `tests/validate_config.py`
-checks yours. The modules read the file once when they start: restart
+<file>` checks a file before you install it; `role_vocabulary.py sync`
+rewrites the copy from your file; `tests/validate_config.py` checks the
+copy. The modules read the file once when they start: restart
 the bot after an edit.
 
 ### Secrets

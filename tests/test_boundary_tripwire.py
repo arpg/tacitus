@@ -142,6 +142,14 @@ def _adopt_vocabulary(m, p: Path) -> None:
     m.adopt(p.parents[1])
 
 
+def _sync_vocabulary(m, p: Path) -> None:
+    """role_vocabulary's copy of the owner's file into the EA tree (the
+    owner's file is in the sandbox's private dir)."""
+    import owner_trust
+    owner_trust.write_owner_file(m.owner_file(), '{"mail_owner": "a coach\'s"}\n')
+    m.sync_view(p.parents[1])
+
+
 def _plugin_ctx(m, plugins_dir: Path):
     """An ea-plugin context whose resident tree is the case directory."""
     return m.Context(private=PRIV, agent_dir=plugins_dir, ea_dir=plugins_dir.parent,
@@ -200,6 +208,7 @@ WRITERS = [
       name="reports/list-digest-latest.md"),
     W("install_overlay", lambda m, p: m.render(str(p)), name="config/CLAUDE.install.md"),
     W("role_vocabulary", _adopt_vocabulary, name="config/role-vocabulary.json"),
+    W("role_vocabulary", _sync_vocabulary, name="config/role-vocabulary.json", owner_seam="_owner"),
     W("ea_config", lambda m, p: m._write_config(p, {"profile": "collaborator", "profile_version": 2}),
       name="config/ea-config.json"),
     W("remote_briefing", lambda m, p: m.queue_escalations(

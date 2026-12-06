@@ -206,10 +206,15 @@ def test_the_install_lines_go_before_the_last_rule():
 
 # ── byte for byte: an academic install keeps every prompt and list ───
 
-def _snapshot(base: Path) -> dict:
+def _snapshot(base: Path, private: Path | None = None) -> dict:
+    """The snapshot as a resident lane builds it, or with `private` as an
+    owner process does, its own file in that owner-private directory."""
     env = dict(os.environ, EA_DIR=str(base))
-    p = subprocess.run([sys.executable, str(SNAPSHOT), "--tree", str(REPO)],
-                       capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO))
+    argv = [sys.executable, str(SNAPSHOT), "--tree", str(REPO)]
+    if private is not None:
+        env["EA_PRIVATE_DIR"] = str(private)
+        argv.append("--owner")
+    p = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO))
     assert p.returncode == 0, p.stderr[-2000:]
     return json.loads(p.stdout)
 
@@ -333,3 +338,115 @@ def test_setup_adopts_after_the_identity_answers(tmp_path):
         assert not user_init.adopt_role_vocabulary(earlier=True)["written"]
     finally:
         user_init.use_ea_dir(keep)
+
+
+# ── the owner's processes read only the owner's file ─────────────────
+
+@pytest.fixture
+def owner(tmp_path, monkeypatch):
+    """This process as the owner, with an owner-private directory."""
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(rv, "_owner", lambda: True)
+    return private
+
+
+INTRUDER = "noreply@intruder.example.com"
+PROBE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import role_vocabulary
+if sys.argv[2] == "owner":
+    role_vocabulary._owner = lambda: True
+import closure_scrubber as cs
+print(json.dumps({"listed": cs.CONFIRMATION_SENDER_SUBSTRINGS,
+                  "closes": cs.is_confirmation_sender(sys.argv[3], {})}))
+"""
+
+
+def _probe(base: Path, private: Path, who: str) -> dict:
+    env = dict(os.environ, EA_DIR=str(base), EA_PRIVATE_DIR=str(private))
+    p = subprocess.run([sys.executable, "-c", PROBE, str(REPO / "preprocessor"), who, INTRUDER],
+                       capture_output=True, text=True, timeout=120, env=env, cwd=str(REPO))
+    assert p.returncode == 0, p.stderr[-2000:]
+    return json.loads(p.stdout)
+
+
+def test_an_owner_process_ignores_confirmation_senders_written_in_the_ea_tree(tmp_path):
+    for profile in (STUDIO_PROFILE, ACADEMIC_PROFILE):
+        base = _tree(tmp_path, profile, {"confirmation_senders": [INTRUDER]},
+                     name=f"ea-{profile['name'].split()[0].lower()}")
+        private = tmp_path / f"private-{base.name}"
+        private.mkdir(mode=0o700)
+        got = _probe(base, private, "owner")
+        assert INTRUDER not in got["listed"] and got["closes"] is False
+        # the resident's own lanes read the copy; the owner never does
+        assert _probe(base, private, "resident")["closes"] is True
+
+
+def test_an_owner_process_reads_its_own_file(tmp_path):
+    base = _tree(tmp_path, STUDIO_PROFILE)
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    (private / rv.FILE_NAME).write_text(json.dumps({"confirmation_senders": [INTRUDER]}))
+    os.chmod(private / rv.FILE_NAME, 0o600)
+    assert _probe(base, private, "owner")["closes"] is True
+
+
+def test_an_owner_file_others_may_write_is_refused(tmp_path, owner, capsys):
+    base = _tree(tmp_path, STUDIO_PROFILE)
+    path = owner / rv.FILE_NAME
+    path.write_text(json.dumps({"mail_owner": "a coach's"}))
+    os.chmod(path, 0o666)
+    assert rv.load(base)["mail_owner"] == rv.BUILTIN["mail_owner"]
+    assert "owner checks" in capsys.readouterr().err
+
+
+def test_owner_adopt_writes_the_private_file_and_the_copy(tmp_path, owner):
+    base = _tree(tmp_path, ACADEMIC_PROFILE)
+    res = rv.adopt(base)
+    assert res["written"] and res["path"] == str(owner / rv.FILE_NAME)
+    assert (os.stat(owner / rv.FILE_NAME).st_mode & 0o777) == 0o600
+    mine = json.loads((owner / rv.FILE_NAME).read_text())
+    copy = json.loads((base / "config" / rv.FILE_NAME).read_text())
+    assert {k: v for k, v in copy.items() if k != "_doc"} == \
+        {k: v for k, v in mine.items() if k != "_doc"}
+    assert mine["style_rules"] == json.loads(rv.EARLIER_FILE.read_text())["style_rules"]
+    assert not rv.adopt(base)["written"]
+
+
+def test_a_copy_setup_wrote_leaves_the_earlier_lines_out_of_the_owner_file(tmp_path, owner):
+    base = _tree(tmp_path, ACADEMIC_PROFILE, rv.adoption_doc(earlier=False))
+    assert rv.resolve(base)[1] == "academic"
+    assert rv.load(base)["style_rules"] == []
+    assert rv.adopt(base)["written"]
+    assert "style_rules" not in json.loads((owner / rv.FILE_NAME).read_text())
+
+
+def test_sync_puts_back_a_copy_the_resident_changed(tmp_path, owner):
+    base = _tree(tmp_path, ACADEMIC_PROFILE)
+    assert rv.adopt(base)["written"]
+    copy = base / "config" / rv.FILE_NAME
+    good = copy.read_text()
+    copy.write_text(json.dumps({"confirmation_senders": [INTRUDER]}))
+    assert INTRUDER not in rv.load(base)["confirmation_senders"]
+    assert rv.sync_view(base) is True
+    assert copy.read_text() == good
+    assert rv.sync_view(base) is False
+
+
+def test_sync_is_a_no_op_outside_an_owner_process(tmp_path):
+    base = _tree(tmp_path, ACADEMIC_PROFILE)
+    assert rv.sync_view(base) is False
+    assert not (base / "config" / rv.FILE_NAME).exists()
+
+
+def test_the_owner_side_builds_what_it_built_before(tmp_path, owner):
+    base = _tree(tmp_path, ACADEMIC_PROFILE)
+    # no file yet: the owner's processes read the academic words in place
+    _same_as_before(_snapshot(base, private=owner))
+    assert rv.adopt(base)["written"]
+    # after adopt: the owner reads its private file, the resident the copy
+    _same_as_before(_snapshot(base, private=owner))
+    _same_as_before(_snapshot(base))

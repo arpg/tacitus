@@ -2,7 +2,7 @@
 """Print, as JSON, every prompt and word list the role vocabulary feeds,
 built by the code of one tree for the EA tree in EA_DIR.
 
-    EA_DIR=<tree> python3 tests/role_vocabulary_snapshot.py --tree <repo>
+    EA_DIR=<tree> python3 tests/role_vocabulary_snapshot.py --tree <repo> [--owner]
 
 tests/test_role_vocabulary.py runs it on a made-up academic install and
 compares the result with tests/fixtures/role_vocabulary_academic_before.json,
@@ -19,8 +19,14 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--tree", required=True)
+ap.add_argument("--owner", action="store_true",
+                help="build as an owner process does (the role vocabulary from the "
+                     "owner-private directory, EA_PRIVATE_DIR)")
 args = ap.parse_args()
 sys.path.insert(0, str(Path(args.tree).resolve() / "preprocessor"))
+if args.owner:
+    import role_vocabulary  # noqa: E402
+    role_vocabulary._owner = lambda: True
 
 import closure_scrubber  # noqa: E402
 import mail_privacy  # noqa: E402
