@@ -157,8 +157,14 @@ def _token_info(token_file: Path) -> dict:
 
 
 def _load_token(token_file: Path) -> Credentials:
-    info = _token_info(token_file)
-    return Credentials.from_authorized_user_info(info, _token_scopes(info))
+    if _checked_token_io():
+        info = _load_json_file(token_file)
+        return Credentials.from_authorized_user_info(info, _token_scopes(info))
+    try:
+        scopes = _token_scopes(json.loads(token_file.read_text()))
+    except (OSError, ValueError):
+        scopes = SCOPES
+    return Credentials.from_authorized_user_file(str(token_file), scopes)
 
 
 def has_label_scope(email: str) -> bool | None:
