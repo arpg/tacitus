@@ -485,7 +485,9 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     acknowledged: whether the README notice is recorded as accepted;
     detected_timezone: `tz`, else this machine's zone, looked up on use;
     recorded_mail_source, recorded_gmail_account: gmail and its account when
-           ea-config.json records the Gmail backend."""
+           ea-config.json records the Gmail backend;
+    recorded_pack: the pack the install chose (preprocessor/packs.py), or
+           None."""
     cfg = load_existing("ea-config.json")
     files = {name: (load_existing(name) if load else {})
              for name in (Q.PROFILE_FILE, Q.SCHED_FILE, Q.AUTONOMY_FILE)}
@@ -520,7 +522,40 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         "graph_method": recorded_graph_method(),
         "recorded_mail_source": "gmail" if mail.get("backend") == "gmail" else None,
         "recorded_gmail_account": str(mail.get("account") or "") or None,
+        "recorded_pack": recorded_pack(),
     }
+
+
+def _packs():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import packs
+    return packs
+
+
+def recorded_pack() -> str | None:
+    """The pack this install chose (packs.recorded), or None."""
+    try:
+        return _packs().recorded(EA_DIR)
+    except Exception:
+        return None
+
+
+def choose_pack(value) -> dict:
+    """Record the work-kind answer as the install's pack (packs.choose:
+    the owner-private file when setup runs as the owner, and the copy). A
+    failure is one line, never a stop."""
+    if not value:
+        return {"written": False}
+    try:
+        res = _packs().choose(str(value), EA_DIR)
+    except Exception as e:  # setup goes on without it
+        print(f"  pack: not recorded ({type(e).__name__})")
+        return {"written": False}
+    if res.get("written"):
+        print(f"  -> Saved {res['path']} (the {res['pack']} pack; packs.py choose changes it)")
+    else:
+        print(f"  pack: not recorded ({res.get('why')})")
+    return res
 
 
 def recorded_graph_method() -> str:
@@ -691,6 +726,7 @@ def write_identity(values: dict, ctx: dict) -> dict:
     merged = dict(kept)
     merged.update(profile)
     save_config(Q.PROFILE_FILE, merged)
+    choose_pack(values.get("work-kind"))
     adopt_role_vocabulary(earlier=_is_address(kept.get("email")))
     return merged
 

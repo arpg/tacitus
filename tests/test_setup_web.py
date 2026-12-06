@@ -271,7 +271,8 @@ def test_lists_post_as_text_as_the_page_sends_them(start, tmp_path):
     assert profile["institution"]["domains"] == ["uni.example", "med.uni.example"]
     assert profile["institution"]["safety_rail_domain"] == "uni.example"
     assert profile["institution"]["name"] == "" and profile["calendar_accounts"] == []
-    assert doc["saved"] == [str(tmp_path / "web" / "config" / "user-profile.json")]
+    assert doc["saved"] == [str(tmp_path / "web" / "config" / "user-profile.json"),
+                            str(tmp_path / "web" / "config" / "pack-choice.json")]
 
 
 def test_a_phase_posted_again_keeps_what_later_phases_wrote(start, tmp_path):
@@ -711,7 +712,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     question names where it is asked instead, and the full list keeps all."""
     first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
     assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
-                     "timezone", "chat-platform", "web-chat-host", "web-chat-login",
+                     "work-kind", "timezone", "chat-platform", "web-chat-host", "web-chat-login",
                      "mail-source", "gmail-account", "gmail-sign-in-now",
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
@@ -737,8 +738,8 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
         "the full list is still the page's"
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]
-    assert asked == ["profile", "acknowledged", "full-name", "work-email", "timezone",
-                     "chat-platform", "mail-source"], asked
+    assert asked == ["profile", "acknowledged", "full-name", "work-email", "work-kind",
+                     "timezone", "chat-platform", "mail-source"], asked
 
 
 def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):

@@ -167,13 +167,18 @@ prints what the mode turns on. The table is docs/SETUP.md "Choose a mode".
 
 **Why:** the EA signs, sorts and drafts under this name, in this zone.
 Ask, one at a time: full name and work email (each an "Other" answer),
-then the home timezone: offer the machine's zone (`timedatectl show -p
+then "What kind of work do you do?": offer "Teaching or research
+(academic)" and "Any other work (general)", the first one first for a
+university address; the answer picks the pack (docs/SETUP.md "Packs"),
+and `python3 preprocessor/packs.py choose <id>` changes it later. Then
+the home timezone: offer the machine's zone (`timedatectl show -p
 Timezone --value`, or `readlink /etc/localtime` on macOS) and "Other".
 These are the first-run questions; every other identity and scheduling
 question keeps its default and is asked later (`LATER` in
 `scripts/install/setup_questions.py` says where). Working hours are
-asked once, in section 4, where they are used. Write `full-name` and
-`work-email` to `answers-identity.json` and run the `identity` phase,
+asked once, in section 4, where they are used. Write `full-name`,
+`work-email` and `work-kind` (`academic` or `general`) to
+`answers-identity.json` and run the `identity` phase,
 then `timezone` to `answers-scheduling.json` and the `scheduling` phase.
 Check: `python3 tests/validate_config.py` names no placeholder in
 `user-profile.json`. The keys of every config file are in docs/SETUP.md
