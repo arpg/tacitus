@@ -77,7 +77,7 @@ different tone, removing content) is ask-first: describe it and wait.
    as the bot account and returns the full `commit`. Nothing leaves the host.
 5. Stage the publish: write `~/.ea/state/pending-publish.json` with
    `{"site": "<slug>", "commit": "<commit>", "thread_ts": "<this thread>"}`.
-   The bot posts the Publish card in the user's DM: the site, the files the
+   The bot posts the Publish card: the site, the files the
    commit changes, and a scan of the added lines for email headers, email
    addresses, phone numbers and message ids. `preview --site <slug>
    --commit <commit>` shows you the same, read only.

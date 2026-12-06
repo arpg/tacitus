@@ -6,6 +6,22 @@ repository that preceded it.
 
 ## Unreleased
 
+- **"Done", "cancel", "send it" and "try again" get an answer at once.**
+  In the web chat, when your whole message is one of a few such phrases
+  and the conversation gives it one meaning, Tacitus answers in code with
+  no model turn: "done" closes the conversation's one open item as its
+  Done button does, with Not done on the line; "cancel" presses Cancel on
+  its one card; "send it" points at the card that waits for your tap and
+  presses nothing; "try again" runs your last message again after a
+  failed turn. Anything else goes to the model as before. The web block's
+  `quick_answers: false` in `chat.json` turns it off.
+- **A Send card can come in the conversation where you asked.** Settings,
+  Home, Where you answer has a third choice, In the conversation: a Send,
+  Create, Reschedule, Delete, Publish or Schedule card you ask for in a
+  conversation comes under the reply there and changes in place, with no
+  pointer and no second line; Action requests and Home link to it. A new
+  install starts with it; an install from before keeps its cards in
+  Action requests until you pick it.
 Each change since the last version is a file in `changelog.d/`;
 `python3 scripts/changelog_fragments.py list` prints them, newest first.
 
@@ -24,6 +40,27 @@ moves them with the files.
   --no-body` and attaches the file; the Send card says "No message text"
   and names the file. Send still refuses a message with no text and no
   file, and a reply still needs words.
+- **The install steps use the product's name.** The steps setup lists,
+  the root step's lines and the installer name the assistant from the
+  brand, and the installer checks the brand's name with the app's own
+  rule (a name with an accented letter now shows too).
+- **Setup asks about eight questions first.** The setup page and
+  `user_init.py` ask the mode and the notice, your name and work address,
+  your time zone, the chat and how Outlook signs in. The other questions
+  keep their defaults and say where they are asked later: in the first
+  week, at first use, or when you ask. "More questions" (or
+  `user_init.py --all`) shows the full list.
+- **One root step on Linux.** `sudo bash deploy/apply-host.sh` now does
+  every install step that needs your password: the service account, its
+  Claude login, the web chat's address on your tailnet, the hardening
+  and the scheduled jobs, then the audit's root scripts. It shows every
+  value on one screen first and runs only what is missing. A new
+  `assistant` install has seven steps of yours, not twelve.
+- **The installer takes Codex in place of Claude Code.** With Codex on
+  the machine and no Claude Code, `./install.sh` installs no Claude Code,
+  says setup will use Codex, and opens the setup page in your browser.
+  With both, `--harness codex` (or `EA_HARNESS=codex`) picks Codex. The
+  pick is recorded, and setup's "Claude or Codex" question starts from it.
 - **A room's name stays in its header on a folded phone.** In a narrow
   list a room's name broke one letter to a line and ran down over the
   list. It now takes two lines at most, and where the list sits beside

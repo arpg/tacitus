@@ -165,7 +165,8 @@ BOT_FNS = (
     "_sched_owner_word", "_sched_word_note", "_proactive_scheduling_prompt", "_proactive_followup_prompt", "_scheduling_proactive_tick",
     "_turn_lane", "_core_room_names", "_core_channel", "_owner_dm_channels",
     "_owner_destination", "_thread_channel", "_web_thread_channel", "_delivery_channel",
-    "_staged_route", "_owner_card_channel", "_post_dm_breadcrumb", "_deliver_confirmation",
+    "_staged_route", "_owner_card_channel", "_cards_in_thread", "_card_home", "_post_dm_breadcrumb",
+    "_deliver_confirmation",
     "on_message",
 )
 

@@ -81,8 +81,19 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # --- who owns the services (the human account), and ea-bot (the EA user) ----
+# --owner NAME names the account; --confirmed FILE hands the seed in step 3
+# the values deploy/apply-host.sh's one screen confirmed (owner_trust.py
+# confirm), so it asks nothing. Without it the seed has each value typed back.
 OWNER="${SUDO_USER:-}"
-if [ "${1:-}" = "--owner" ] && [ -n "${2:-}" ]; then OWNER="$2"; fi
+CONFIRMED=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --owner) [ -n "${2:-}" ] && OWNER="$2"; shift 2 || shift ;;
+        --confirmed) CONFIRMED="${2:-}"; shift 2 || shift ;;
+        *) echo "usage: sudo bash deploy/harden-permissions.sh [--owner NAME] [--confirmed FILE]" >&2
+           exit 2 ;;
+    esac
+done
 if [ -z "$OWNER" ] || [ "$OWNER" = root ]; then
     echo "cannot tell which account owns the services; re-run with --owner NAME" >&2
     exit 1
@@ -243,7 +254,15 @@ echo "[harden] 3/7  owner-private secrets and chat settings ($OWNER_SECRETS, $OW
 # Creates each file only when it is missing: secrets.env from the legacy
 # .env.secrets if that passes the ownership checks, chat.json from the chat
 # block of ea-config.json, once the operator types each trusted value back.
-if ! as_owner "$VENV_PY" "$REPO_DIR/preprocessor/owner_trust.py" seed --ea-dir "$EA_TREE"; then
+seed() {
+    if [ -n "$CONFIRMED" ]; then
+        as_owner "$VENV_PY" "$REPO_DIR/preprocessor/owner_trust.py" seed --ea-dir "$EA_TREE" \
+            --confirmed "$CONFIRMED"
+    else
+        as_owner "$VENV_PY" "$REPO_DIR/preprocessor/owner_trust.py" seed --ea-dir "$EA_TREE"
+    fi
+}
+if ! seed; then
     echo "[harden] the owner-private seed failed; nothing else was changed after step 2" >&2
     exit 1
 fi

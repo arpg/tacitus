@@ -160,8 +160,9 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
         lines.append(f"- The DM is named {web['card_place']} here and takes button presses "
                      f"only: the user types in {ask}, quick asks too. Where CLAUDE.md, a "
                      f"skill or a guide says the user's DM, say {web['card_place']}.")
-        lines.append(f"- Each confirmation card goes to {web['card_place']}, and the bot posts its "
-                     "own one-line pointer to it in the thread: never write where the card is "
+        lines.append(f"- Each confirmation card goes where the user's Where you answer setting "
+                     f"puts it: under your reply in the thread, or in {web['card_place']} with the "
+                     "bot's own one-line pointer in the thread. Never write where the card is "
                      f"(\"{web['confirm_location']}\") yourself.")
     else:
         channel = profile.get("slack_channel_name") or ""

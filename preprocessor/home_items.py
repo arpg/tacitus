@@ -190,6 +190,9 @@ START = dict(ASK, style="primary")
 DONE = {"id": "done", "label": "Done"}
 WAITING = {"id": "waiting", "label": "Later: waiting on them"}
 OPEN = {"id": "open", "label": "Open it in Action requests", "style": "primary"}
+# The same for a card that lives in the conversation that asked for it
+# (Where you answer: in the conversation): its link goes there.
+OPEN_THERE = {"id": "open", "label": "Open it in its conversation", "style": "primary"}
 OUTLOOK = {"id": "outlook", "label": "Open in Outlook", "style": "primary"}
 REOPEN = {"id": "reopen", "label": "Not done"}
 # A close proposal's answers on Home (one list): Done confirms it, after the
@@ -1121,9 +1124,9 @@ def choices(f: Found, src) -> list[dict]:
     today = _today(src)
     note = noting(f, src)
     if kind == "request":
-        return [dict(OPEN)]
+        return [_open_choice(f, src)]
     if kind == "answered":
-        return [dict(OPEN)] if f.item.get("href") else []
+        return [_open_choice(f, src)] if f.item.get("href") else []
     if kind == "closed":
         return [dict(REOPEN)] if f.lid and not f.keep else []
     if kind in CASE_ITEMS:
@@ -1181,6 +1184,12 @@ def choices(f: Found, src) -> list[dict]:
         waits = _ledger().is_waiting(f.row or {})
         out += [dict(DONE)] + ([] if waits else [dict(WAITING)]) + [later_choice(today)]
     return out
+
+
+def _open_choice(f: Found, src) -> dict:
+    """Open it: in Action requests, or in its conversation for a card that
+    lives there (the request's `elsewhere`, kept on the item as `_there`)."""
+    return dict(OPEN_THERE) if f.item.get("_there") else dict(OPEN)
 
 
 def _goto(f: Found) -> str:

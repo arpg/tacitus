@@ -30,7 +30,7 @@ invited it yet: ask them to share the project with the EA account.
    the new `commit`). Then stage the push: write
    `~/.ea/state/pending-publish.json` with `{"overleaf": "<clone dir>",
    "commit": "<commit>", "thread_ts": "<this thread>"}`. The bot posts a
-   :lock: Push card in the user's DM: the project, the files the commit
+   :lock: Push card: the project, the files the commit
    changes, and a scan of the added lines for email headers, email
    addresses, phone numbers and message ids. `preview --dir <clone>
    --commit <commit>` shows you the same, read only. Never call `push`: it

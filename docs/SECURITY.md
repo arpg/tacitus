@@ -248,11 +248,28 @@ other people.
   way, since Graph reads `dateTime` in the `timeZone` sent with it.
 
 **On the web chat** the confirmation card posts in the owner's DM in
-the bot's own web app, with a real button for each action. A click is a
+the bot's own web app, with a real button for each action; with Settings,
+Home, Where you answer set to in the conversation, a card a conversation
+asked for posts in that conversation instead (docs/webchat.md, Home). Every
+place of the web chat holds the owner and the bot alone, so the card shows
+nothing to anyone the DM would not, and where the card is drawn changes
+nothing about who can press it. A click is a
 request to the bot's own API, which serves only the owner's signed-in
 devices (Web chat, below); a device paired through the relay presses a
 card button only when the owner allowed it there. The value the core
-receives is the one stored with the card, never one from the browser.
+receives is the one stored with the card, never one from the browser,
+and the token is minted at the click, bound to the fingerprint of what
+that card shows, wherever it is. A draft that changed before the click
+sends nothing: in the DM the card gives way to a new one, and in its
+conversation the same card is drawn again with the current text and its
+new fingerprint, so the next click sends only what it then shows.
+**A typed approval sends nothing.** The bot answers a typed "send it",
+"approve" or "create it" in code when one card waits in the conversation
+(quick answers, `preprocessor/quick_answers.py`): one line that the card
+waits for the owner's tap, with a link to it. The step builds an action
+event only for a card's own Cancel (`CANCEL_ACTIONS`), the bot's press
+refuses any other action id before a handler runs, and no code in the
+step mints or uses a confirmation token (`tests/test_quick_answers.py`).
 On Slack the bot refuses to start when `EA_SLACK_OWNER_ID` is the bot's
 own id, and a card action by the bot's own id is refused whatever the
 setting. The same 48-hour stale-card guard refuses an old card on both.
@@ -1566,7 +1583,8 @@ tools, and the install and diagnostic steps run at a terminal).
 Calendar events follow the same pattern: Claude writes a pending JSON
 file, the bot detects it and posts a confirmation block, the user
 clicks to approve, and the bot executes with a one-time token. On the
-web chat the column on the right is the DM in the web app, and the
+web chat the column on the right is the DM in the web app (or the
+conversation that asked for the card, Where you answer), and the
 click is a press of the card's button there; every other step is the
 same.
 

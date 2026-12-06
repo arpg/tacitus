@@ -23,7 +23,8 @@ DOCTOR = REPO / "scripts" / "ea-doctor.py"
 @pytest.mark.parametrize("value,ok", [
     ("Acme Desk", True), ("A", True), ("O'Brien Desk", True), ("Desk-2.0", True), ("A" * 24, True),
     ("A" * 25, False), ("9 Lives", False), (" Acme", False), ("", False), ("Acme;", False),
-    ("Acme\x1b[31m", False), ("Acme\nDesk", False), ("Ácme", False), (7, False), (None, False),
+    ("Acme\x1b[31m", False), ("Acme\nDesk", False), ("Ácme", True), ("Acme\u202e", False),
+    (7, False), (None, False),
 ])
 def test_a_name_is_short_plain_and_starts_with_a_letter(value, ok):
     assert P.valid(value) is ok

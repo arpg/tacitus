@@ -218,6 +218,10 @@ class ChatFrontend(ABC):
     # True where Home is the one place to act (the web chat's one list): a
     # card whose press needs no token is a Home item, never a card in the DM.
     one_list: bool = False
+    # True where a card a conversation asked for is posted in that
+    # conversation, under the reply (the web chat's Where you answer: in the
+    # conversation); elsewhere the card goes to the owner's DM.
+    cards_in_thread: bool = False
 
     def tagging(self, tag: str):
         """A context in which this thread's posts carry `tag`, where the

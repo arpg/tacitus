@@ -348,13 +348,15 @@ CARD_BUSY = f"{_names.assistant()} is acting on the button you pressed."
 # Where a linked card sits, in the prompt's line for it.
 LINKED_PLACE = CARD_PLACE
 # The words that name the place in the bot's pointer, on Slack (the DM) and
-# on the web chat (front end prompt strings, `card_place`).
-POINTER_PLACES = ("your DM", CARD_PLACE)
+# on the web chat (front end prompt strings, `card_place`), and for a card
+# that lives in another conversation (ea-chat-bot.CARD_IN_CONVERSATION).
+POINTER_PLACES = ("your DM", CARD_PLACE, "its conversation")
 # The pointer the bot leaves where a card was asked for
 # (ea-chat-bot._post_dm_breadcrumb: ":lock: <What> is in <the place>: <link|open
 # it>"), as the web chat stores it: a Markdown link after the words, the
 # lock under its core name, or Zulip's in history imported from Zulip.
-POINTER_RE = re.compile(r":lock(?:ed)?:[^\n]{0,160}? (?:is|are) in (?:your DM|Action requests):? *"
+POINTER_RE = re.compile(r":lock(?:ed)?:[^\n]{0,160}? (?:is|are) in "
+                        r"(?:your DM|Action requests|its conversation):? *"
                         r"\[[^\]\n]{1,40}\]\((\S+?)\)")
 
 

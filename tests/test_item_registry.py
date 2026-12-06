@@ -485,6 +485,7 @@ def test_a_settings_save_keeps_the_switch_and_the_page_never_shows_it(monkeypatc
     block = {"web": {"home": {"tone": "dry", "registry": "shadow"}}}
     monkeypatch.setattr(wns, "_rewrite", lambda change, what: change(block))
     fe = _FE({"tone": "dry", "registry": "shadow"})
+    fe.cards_default = lambda: "dm"  # an install from before Where you answer had its third choice
     fe.home = H.Home(fe, sources=lambda tz: T.sources(), background=False)
     page = H.HomeSettings(fe)
     assert page.get() == {"tone": "dry", "briefing": "home", "answers": "home", "evening": "short"}

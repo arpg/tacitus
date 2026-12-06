@@ -238,7 +238,10 @@ DEFAULTS = {
         # runs alone (web_sched_on); scheduling requests then wait in the EA
         # channel. notify maps a notifier channel key to a web channel
         # ({"health": {"channel": "<id>"}}); a key it does not name goes to
-        # the EA channel (chat_notify).
+        # the EA channel (chat_notify). quick_answers false turns off the
+        # bot's quick answers (quick_answers_on): "done", "cancel", "send
+        # it" and "try again" answered in code when the conversation gives
+        # each one meaning.
         "web": {
             "bind": "127.0.0.1",
             "port": 8470,
@@ -250,6 +253,7 @@ DEFAULTS = {
             "store_path": "",
             "backfill_days": 7,
             "sched": True,
+            "quick_answers": True,
         },
     },
 }
@@ -371,6 +375,20 @@ def web_sched_on(chat: dict | None) -> bool:
         return False
     web = chat.get("web") if isinstance(chat.get("web"), dict) else {}
     val = web.get("sched", True)
+    return val is not False and str(val).strip().lower() not in ("false", "0", "no", "off")
+
+
+def quick_answers_on(chat: dict | None) -> bool:
+    """True when the bot answers a few fixed phrases in code
+    (preprocessor/quick_answers.py): the web chat runs alone (`"frontend":
+    "web"`, no shadow) and the web block's `quick_answers` is not turned
+    off (false, or "false", "0", "no" or "off"). An owner process reads the
+    block from the owner-private chat.json (get_chat)."""
+    chat = chat if isinstance(chat, dict) else {}
+    if chat.get("frontend") != "web" or chat.get("shadow"):
+        return False
+    web = chat.get("web") if isinstance(chat.get("web"), dict) else {}
+    val = web.get("quick_answers", True)
     return val is not False and str(val).strip().lower() not in ("false", "0", "no", "off")
 
 

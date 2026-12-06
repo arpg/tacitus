@@ -477,6 +477,9 @@ HOME_KEY_PREFIX = "home:"
 # only to a request that may act on a card (WebHandler._file).
 OWNER_FILE_PREFIX = "owner-"
 HOME_TICK_KEY = "home_tick"
+# The meta key of the store's own default for Where you answer
+# (WebStore.cards_default), written once when the store first opens.
+CARDS_DEFAULT_KEY = "cards_default"
 HOME_TICK_S = 60.0
 # The longest ref of a Home item (`request:<id>`, `reply:<ledger id>`,
 # `item:<conversation id>`).
@@ -595,6 +598,7 @@ CREATE TABLE IF NOT EXISTS card_link(
     PRIMARY KEY (channel, thread_key, card_channel, card_id));
 CREATE INDEX IF NOT EXISTS card_link_card ON card_link(card_id);
 CREATE INDEX IF NOT EXISTS messages_id ON messages(id);
+CREATE INDEX IF NOT EXISTS messages_kind ON messages(kind, posted_at);
 CREATE TABLE IF NOT EXISTS message_tags(
     channel TEXT, id TEXT, tag TEXT, PRIMARY KEY (channel, id));
 CREATE TABLE IF NOT EXISTS nudges(
@@ -1153,6 +1157,13 @@ class WebStore:
             if "stale" not in cols:
                 # A store from before the stale shelf: the next tick marks them.
                 self._conn.execute("ALTER TABLE thread_state ADD COLUMN stale INT DEFAULT 0")
+            if not self._conn.execute("SELECT 1 FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,)).fetchone():
+                # Where a conversation's card goes while the web block's `home`
+                # names no place (Where you answer, cards_default): a store made
+                # now is a new install's, whose cards come in the conversation;
+                # a store from before keeps them in Action requests.
+                self._conn.execute("INSERT INTO meta(key, value) VALUES (?, ?)",
+                                   (CARDS_DEFAULT_KEY, "thread" if fresh else "dm"))
             self._conn.commit()
             # "fts5" or "like": how search() reads the messages in this process.
             self.search_mode = self._open_search()
@@ -1309,8 +1320,16 @@ class WebStore:
                "muted": bool(row["muted"]), "color": row["color"] or "",
                "last_at": last["t"] if last else None, **self._counts(cid)}
         if out["kind"] == "dm":
-            out["waiting"] = sum(self.waiting_cards(cid).values())
+            out["waiting"] = sum(self.waiting_cards(cid).values()) + self.waiting_elsewhere(cid)
         return out
+
+    def cards_default(self) -> str:
+        """Where a conversation's card goes while the web block's `home`
+        names no place: "thread" for a store made after the choice existed
+        (a new install), "dm" for one from before (its cards stay in Action
+        requests until the owner picks the choice)."""
+        row = self._one("SELECT value FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+        return "thread" if row and row["value"] == "thread" else "dm"
 
     def one_list(self) -> bool:
         """The front end's one-list switch, False without one or when it fails."""
@@ -1720,7 +1739,9 @@ class WebStore:
         press (action_requests.working), listed with the waiting ones;
         `next`: the request in this place a status line links to (the
         draft's Send request); `lines`: the bot's lines in its thread that
-        belong to it (action_requests.lines_of: by tag, never by text). Every waiting one, newest first; of the rest
+        belong to it (action_requests.lines_of: by tag, never by text). Then
+        each gated card that lives in a conversation (_elsewhere: `elsewhere`
+        and `place`), which the app lists as a link to it. Every waiting one, newest first; of the rest
         the newest `limit`. With one list on, only what action_requests.listed
         keeps: no card of a kind Home holds, no thread a reply turn opened;
         `every` reads them all (the bot's own read). It moves no read mark."""
@@ -1759,8 +1780,45 @@ class WebStore:
                     waiting.append(j)
                 elif len(done) < int(limit):
                     done.append(j)
-            return {"waiting": waiting[:REQUESTS_CAP], "done": done, "as_of": self.max_event_seq()}
+            for j in self._elsewhere(channel, kinds, now):
+                (waiting if j["waiting"] or j["working"] else done).append(j)
+            done.sort(key=lambda j: -float(j.get("posted_at") or 0))
+            return {"waiting": waiting[:REQUESTS_CAP], "done": done[:int(limit)],
+                    "as_of": self.max_event_seq()}
         return self._snapshot(read)
+
+    def _elsewhere(self, dm: str, kinds: dict, now: float) -> list[dict]:
+        """The gated cards (action_requests.GATED) that live in a
+        conversation and not in the DM (Where you answer: in the
+        conversation), and their status lines, posted within the card's
+        life (thread_state.CARD_LIVE_S), in channels not archived, newest
+        first: each as the message JSON with `waiting` and `working` as in
+        requests(), `elsewhere` true and `place` ({"channel", "thread_key",
+        "kind", "name"}), the conversation the block links to. Action
+        requests lists them as links, never as a second copy of the card."""
+        out: list[dict] = []
+        for r in self._all(
+                "SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel "
+                "WHERE m.kind IN ('card', 'status') AND m.posted_at > ? AND m.channel != ? "
+                "AND m.deleted_at IS NULL AND m.card IS NOT NULL AND c.archived = 0 "
+                "AND c.kind != 'dm' ORDER BY m.seq DESC", (now - _ts.CARD_LIVE_S, dm)):
+            j = self._msg_json(r, 0)
+            if str((j.get("card") or {}).get("kind") or "") not in _requests.GATED:
+                continue
+            kind, name = kinds.get(j["channel"], ("", ""))
+            j.update(waiting=_ts.is_live_card(j, now), working=_requests.working(j, now),
+                     elsewhere=True, lines=[],
+                     place={"channel": j["channel"], "thread_key": j["thread_key"], "kind": kind,
+                            "name": name or j["channel"]})
+            out.append(j)
+        return out
+
+    def waiting_elsewhere(self, dm: str) -> int:
+        """How many gated cards outside the DM wait for a tap (_elsewhere):
+        they count in Action requests' `waiting` as the cards there do."""
+        now = time.time()
+        kinds = {r["id"]: (r["kind"], r["name"]) for r in self._all("SELECT id, kind, name FROM channels")}
+        return sum(1 for j in self._elsewhere(dm, kinds, now) if j["waiting"])
 
     # One thread's row as threads() gives it, by channel and thread key.
     _THREAD_ROW = (
@@ -3062,9 +3120,10 @@ class WebFrontend(ChatFrontend):
                               "Write Markdown: **bold**, _italic_, [text](url) links."),
         "confirm_location": "the Send button is on the card in Action requests",
         "confirm_sentence": ("The bot posts a :lock: confirmation card with Send and Cancel "
-                             "buttons in Action requests (the user's DM on this web chat), "
-                             "and its own one-line pointer to it in this thread; never write "
-                             "where the card or its buttons are."),
+                             "buttons itself, as the user's setting says: under your reply in "
+                             "this thread, or in Action requests (the user's DM on this web "
+                             "chat) with its own one-line pointer here; never write where the "
+                             "card or its buttons are."),
         # The place where every card waits, as a sentence names it ("is in
         # Action requests"); Slack's is "your DM".
         "card_place": _ts.CARD_PLACE,
@@ -3079,8 +3138,8 @@ class WebFrontend(ChatFrontend):
             "[text](url) links.\n"
             "Use emoji shortcodes (:white_check_mark:, :email:) not unicode emoji."),
         "confirm_sentence_wrapped": (
-            "buttons themselves are posted on a card in Action requests, and the bot\n"
-            "points to it in this thread itself: never write where the card is."),
+            "buttons themselves are posted on a card by the bot, under your reply or in\n"
+            "Action requests with its pointer here: never write where the card is."),
     }
 
     def __init__(self, cfg: dict | None = None, *, store_path: str | Path,
@@ -3239,6 +3298,32 @@ class WebFrontend(ChatFrontend):
         block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
         return not (isinstance(block, dict) and block.get("one_list") is False)
 
+    @property
+    def cards_in_thread(self) -> bool:  # type: ignore[override]
+        """Where you answer: in the conversation (docs/webchat.md, Home,
+        "Where you answer"). A card a conversation asked for is posted in
+        that conversation under the reply, and Action requests and Home link
+        to it there. On with one list and the web block's `home.cards`
+        "thread", or with no `cards` where the store's default is "thread"
+        (cards_default: a new install; home_screen.card_place is the same
+        rule); never in shadow mode, where one list is off."""
+        if not self.one_list:
+            return False
+        block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
+        block = block if isinstance(block, dict) else {}
+        if block.get("cards") in ("thread", "dm"):
+            return block["cards"] == "thread"
+        return self.cards_default() == "thread"
+
+    def cards_default(self) -> str:
+        """The store's default for Where you answer (WebStore.cards_default);
+        "dm" before the store is open."""
+        store = getattr(self, "_store", None)
+        try:
+            return store.cards_default() if store is not None else "dm"
+        except sqlite3.Error:
+            return "dm"
+
     def rooms_on(self) -> bool:
         """The host's answer to "does this install open project rooms";
         True when the host set no rooms_enabled or its answer failed."""
@@ -3319,7 +3404,7 @@ class WebFrontend(ChatFrontend):
             mine = ctx.get(j["id"]) if isinstance(ctx.get(j["id"]), dict) else {}
             j.update(_requests.block(j))
             j.update(_requests.urgency(j, j["waiting"], mine, now))
-            origin = j.get("origin") or {}
+            origin = j.get("origin") or j.get("place") or {}
             room = str(origin.get("name") or "").removeprefix("ea-") if origin.get("kind") == "room" else ""
             j["project"] = card_text.one_line(str(mine.get("project") or room), 60)
             brief = mine.get("briefing")
@@ -3430,12 +3515,15 @@ class WebFrontend(ChatFrontend):
         relay = self.relay
         return relay.devices() if relay is not None else None
 
-    def web_set_state(self, channel: str, thread_key: str, state: str) -> dict:
+    def web_set_state(self, channel: str, thread_key: str, state: str, *,
+                      tap: bool = True) -> dict:
         """The owner's override: `state` (done, needs_you or waiting) on the
         thread, by the owner, until a new message lands in it. A thread
         marked done clears its notifications everywhere (_clear_thread).
         The answer is the thread's row as the threads route gives it, with
-        `channel_name`."""
+        `channel_name`. `tap` False leaves the host's observer out: a host
+        button that already wrote what the tap would write back (the bot's
+        Not done on a quick close) sets the state alone."""
         if state not in _ts.SETTABLE:
             raise _HttpError(400, "state is done, needs_you or waiting")
         if self.store.channel(channel) is None:
@@ -3450,7 +3538,7 @@ class WebFrontend(ChatFrontend):
         self._label(row, before)
         if state == "done":
             self._clear_thread(channel, key, "marking the thread done")
-        if self.thread_states is not None:
+        if self.thread_states is not None and tap:
             # The host hears the tap too (closure labels, the ledger write-back).
             self.thread_states.owner_tap(channel, key, row, before)
         return self.store.thread_row(channel, key) or row

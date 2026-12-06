@@ -108,7 +108,8 @@ def _ns(tmp: Path):
     _exec_block("# ── Confirmation cards", "# ── End confirmation cards", ns)
     _exec_block("# ── Staged button payloads",
                 "def _post_event_confirmation", ns)
-    for fn in ("_clicked_card", "_card_value", "_owner_card_channel", "_deliver_confirmation",
+    for fn in ("_clicked_card", "_card_value", "_owner_card_channel", "_cards_in_thread",
+               "_card_home", "_deliver_confirmation",
                "_post_event_confirmation",
                "_post_event_update_confirmation", "_post_event_delete_confirmation"):
         exec(compile(_fn_src(fn), "ea-chat-bot.py[fn]", "exec"), ns)

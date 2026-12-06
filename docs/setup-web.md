@@ -78,6 +78,22 @@ as green, amber and red rows, with each fix, and the commands that are
 left. The page is phone first, follows the system's dark or light theme,
 and is three files: `setup_web/index.html`, `setup.js`, `setup.css`.
 
+The page opens on the first run: only the questions the install cannot
+work without (`first_run` in `setup_questions.py`): the mode and the
+notice, the name and the work address, the time zone, the chat and its
+address, and the Outlook sign-in's values, in `profile`, `identity`,
+`scheduling`, `chat` and `auth`. Each other question carries `later`,
+where it is asked instead: a first-week question
+(`config/onboarding-questions.json`), its first use, or on request
+("settings"), and the page shows that line under it. A first-run screen
+posts its first-run answers; the later ones take their defaults. When the
+last screen runs `state`, each later phase that was not posted and whose
+file is still the template's (or absent) gets its question defaults
+(`user_init.write_later_defaults`): the values Enter on each question
+gives. A file written since stays as it is. "More questions" on every
+screen opens the full list in the order above; the terminal's
+`user_init.py --all` asks the same full list.
+
 The `profile` phase is new and also on the terminal
 (`user_init.py --phase profile`, keys `profile`, `acknowledged`, and for
 `reviewer` `drafting` and `reports`). It records `"profile"` with
@@ -98,12 +114,13 @@ docs/INSTALL.md "Your steps" and `/setup` read):
   config templates the page did not write, the saved cron lines;
 - the Graph and Google sign-ins (a browser redirect on this machine or a
   pasted address), and the writing-style scan, which reads sent mail;
-- the service account, ea-bot's Claude login, the install overlay, the
-  chat platform's own step on `assistant` and `collaborator` (the `tailscale serve` line for
-  the web chat, or the Slack app), the hardening and
-  services (on macOS, then mail mediation), the cron install, on Linux
-  the remaining root steps (`deploy/apply-host.sh`), the doctor, the
-  first briefing, the first-week questions.
+- on Linux, the one root step (`sudo bash deploy/apply-host.sh`): the
+  service account, the install overlay, ea-bot's Claude login, the web
+  chat's `tailscale serve` line, the hardening and services, the cron
+  install and the remaining root steps, with one screen of values first;
+  on macOS, those as separate steps (then mail mediation); the Slack app
+  on a Slack install; the doctor, the first briefing, the first-week
+  questions.
 
 Also terminal only: more than one group list or deadline domain per
 run, `--style-only`, and the one model question, Claude or Codex, which

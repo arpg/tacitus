@@ -77,6 +77,8 @@ from preprocessor import atomic_io as _atomic
 from preprocessor import resident_io as _resident_io
 from preprocessor import reply_files as _reply_files
 from preprocessor import mail_links as _mail_links
+# Quick answers: a few fixed phrases answered in code before a model turn.
+from preprocessor import quick_answers as _quick
 # Every `claude -p` command line takes its login flags from claude_cli.
 from preprocessor import claude_cli as _claude_cli
 try:
@@ -4525,6 +4527,48 @@ def _close_ledger_for_draft(channel: str, thread_ts: str,
 
 _CHANGED_DRAFT_NOTE = (":pencil2: This draft changed after the card was posted, so "
                        "nothing was sent. A new card shows what it says now.")
+# The same, on a card in its conversation that is drawn again in place.
+_CHANGED_IN_PLACE_NOTE = ("This draft changed after the card was posted, so nothing was sent. "
+                          "The card shows what it says now.")
+
+
+def _recard_in_place(channel: str, thread_ts: str, card_channel: str, card_ts: str,
+                     draft_id: str, *, email_system: str = "outlook",
+                     gmail_email: str = "") -> bool:
+    """A Send card in its conversation (_card_home) whose draft changed: the
+    same card is drawn again with what the draft says now and the reason
+    nothing was sent, and the registry row names its new fingerprint, so a
+    press sends only what the card shows, as a new card would. True when
+    it was drawn; False leaves the caller to retire it and post a new one
+    (a card in the DM, or a draft that cannot be read)."""
+    if not (_cards_in_thread() and card_channel and card_ts) or FRONTEND.is_dm(card_channel):
+        return False
+    card, err = _build_send_confirmation(channel, thread_ts, draft_id, email_system, gmail_email)
+    if card is None:
+        log.warning(f"changed draft ...{draft_id[-12:]} unreadable, its card is retired: {err}")
+        return False
+    card = dataclasses.replace(card, failed=_CHANGED_IN_PLACE_NOTE)
+    old = _CARDS.by_ref(card_channel, card_ts) or {}
+    ref = _chat.MessageRef(card_channel, card_ts, str(old.get("card_thread") or card_ts),
+                           old.get("posted_at"))
+    try:
+        if not FRONTEND.update_card(ref, card):
+            return False
+    except Exception as e:
+        log.warning(f"the card of changed draft ...{draft_id[-12:]} was not drawn again: {e}")
+        return False
+    if not FRONTEND.supports("registers_cards"):
+        try:
+            _CARDS.add(ref, card, code=None)
+        except Exception as e:
+            log.warning(f"card registry write failed: {e}")
+    _note_draft_confirmation(draft_id, card_channel, card_ts, channel, thread_ts,
+                             email_system=email_system, gmail_email=gmail_email,
+                             fingerprint=getattr(card, "content_fingerprint", "") or "",
+                             summary=_card_summary(card), drafted_body=getattr(card, "body", None),
+                             keep_drafted=True)
+    log.info(f"changed draft ...{draft_id[-12:]}: its card drawn again in place")
+    return True
 
 
 def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
@@ -4537,6 +4581,10 @@ def _recard_changed_draft(channel: str, thread_ts: str, confirm_channel: str,
     send. Returns False, the click's result."""
     log.warning(f"draft ...{draft_id[-12:]} changed after its card was posted; "
                 f"nothing sent, new card posted")
+    if schedule is None and confirm_msg_ts and _recard_in_place(
+            channel, thread_ts, confirm_channel, confirm_msg_ts, draft_id,
+            email_system=email_system, gmail_email=gmail_email):
+        return False
     if confirm_msg_ts:
         try:
             _replace_buttons_with_status(confirm_channel, confirm_msg_ts, _CHANGED_DRAFT_NOTE)
@@ -6027,6 +6075,24 @@ def handle_reopen_closed(ev: "_chat.ActionEvent"):
     _replace_buttons_with_status(ev.card.channel, ev.card.id,
                                  f":leftwards_arrow_with_hook: {HOLD_SAID}" if ok
                                  else ":information_source: It changed since the card. Nothing was done.")
+    if v.get("quick"):
+        _quick_reopened(ev.card.channel, ev.card.thread_key, ok)
+
+
+def _quick_reopened(channel: str, thread_ts: str, ok: bool) -> None:
+    """Not done on a quick close's line, in the conversation the owner
+    typed "done" in: the quick answer was wrong (the dispatch log says so),
+    and the conversation takes his Not done as its header button sets it,
+    so it waits with the held item instead of reading as done. The row is
+    already open and held; the state's own write-back is not run again."""
+    _quick_corrected(channel, thread_ts)
+    setter = getattr(FRONTEND, "web_set_state", None)
+    if not (ok and channel and thread_ts and callable(setter)):
+        return
+    try:
+        setter(channel, thread_ts, "needs_you", tap=False)
+    except Exception as e:
+        log.warning(f"quick close reopened in {thread_ts}, its state not set: {e}")
 
 
 # The web chat's Mark done or Needs me on a proposal card's thread answers
@@ -8999,6 +9065,10 @@ def handle_edit_draft(ev: "_chat.ActionEvent"):
             # card's own text gives the next turn its context.
             FRONTEND.post(channel=ev.card.channel, thread_ts=ev.card.id, text=question)
             return
+        if _cards_in_thread() and ev.card.channel == channel and not FRONTEND.is_dm(channel):
+            # The card lives in that conversation (_card_home): the question
+            # is under it already, and a pointer would point at itself.
+            return
         link = ""
         try:
             link = FRONTEND.permalink(channel, asked.id)
@@ -11128,11 +11198,14 @@ def _run_plugin_card(ev: "_chat.ActionEvent", which: str) -> None:
             return
     res = _pcards.execute(lp, spec, item, which, token=token, ea_dir=EA_DIR)
     status = res.get("status") or (":white_check_mark: Done" if res.get("ok") else ":x: Failed")
+    # A card in the conversation it reports to carries the message itself.
+    here = _cards_in_thread() and result_channel == dm_channel and not FRONTEND.is_dm(dm_channel)
     try:
-        _replace_buttons_with_status(dm_channel, message_ts, status)
+        _replace_buttons_with_status(dm_channel, message_ts, status + (
+            f"\n{res['message']}" if here and res.get("message") else ""))
     except Exception as e:
         log.warning(f"plugin card {action_type}: status update failed: {e}")
-    if res.get("message"):
+    if res.get("message") and not here:
         FRONTEND.post(channel=result_channel, thread_ts=thread_ts, text=res["message"])
     log.info(f"plugin card {action_type} {which}: ok={res.get('ok')} rc={res.get('rc')}")
 
@@ -11276,11 +11349,15 @@ def _run_publish(ev: "_chat.ActionEvent") -> None:
         return
     res = _pg.execute(item, token, tree=SCRIPT_DIR, ea_dir=str(EA_DIR))
     status, message = _pg.result_lines(item, res)
+    # A card in the conversation it reports to carries the message itself.
+    here = _cards_in_thread() and result_channel == dm_channel and not FRONTEND.is_dm(dm_channel)
     try:
-        _replace_buttons_with_status(dm_channel, message_ts, status)
+        _replace_buttons_with_status(dm_channel, message_ts,
+                                     status + (f"\n{message}" if here and message else ""))
     except Exception as e:
         log.warning(f"publish card: status update failed: {e}")
-    FRONTEND.post(channel=result_channel, thread_ts=value.get("thread_ts"), text=message)
+    if not here:
+        FRONTEND.post(channel=result_channel, thread_ts=value.get("thread_ts"), text=message)
     log.info(f"publish card {item.get('target')} {item.get('commit', '')[:7]}: "
              f"{res.get('status')}")
 
@@ -11642,11 +11719,11 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                             what: str = "The Send button for this draft",
                             keep_drafted: bool = False,
                             edited_in_card: bool = False):
-    """Post the :lock: confirmation block as a DM to the owner.
-
-    Sending confirmations as DMs keeps them visible and out of the way
-    of ongoing EA channel threads. The button value includes the original
-    channel so results (sent/cancelled) are posted back to the right thread.
+    """Post the :lock: confirmation block where it goes (_card_home): as a
+    DM to the owner, or in the conversation that asked for it on the web
+    chat with Where you answer set to in the conversation. The button value
+    includes the original channel, so a result posts back to the right
+    thread where the card is not.
 
     email_system: "outlook" or "gmail"
     gmail_email: required for Gmail (e.g., "you@gmail.com")
@@ -11665,12 +11742,12 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                       text=_draft_read_failed_line(err, email_system))
         return
 
-    # The owner's DM, top level; never the thread (_owner_card_channel).
-    dm_channel = _owner_card_channel(channel, thread_ts, what)
-    if not dm_channel:
+    # The conversation that asked for it, or the owner's DM, top level
+    # (_card_home).
+    confirm_channel, card_thread = _card_home(channel, thread_ts, what)
+    if not confirm_channel:
         return None
-    confirm_ts = _post_card(dm_channel, card).id
-    confirm_channel = dm_channel
+    confirm_ts = _post_card(confirm_channel, card, thread_ts=card_thread).id
 
     # Registry: this draft now HAS live buttons, and the content they send
     # is the content this card shows.
@@ -11682,9 +11759,9 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                              drafted_body=getattr(card, "body", None),
                              keep_drafted=keep_drafted, edited_in_card=edited_in_card)
     _note_run_post("send")
-    if dm_channel:
-        _post_dm_breadcrumb(channel, thread_ts, dm_channel, confirm_ts, what)
-    return dm_channel, confirm_ts
+    if not card_thread:
+        _post_dm_breadcrumb(channel, thread_ts, confirm_channel, confirm_ts, what)
+    return confirm_channel, confirm_ts
 
 
 def _refresh_send_confirmation(draft_id: str) -> bool:
@@ -11789,19 +11866,19 @@ def _post_schedule_send_confirmation(channel: str, thread_ts: str | None,
         log.warning(f"scheduling preflight wrapper failed: {e}")
 
     when = _format_send_after(send_after)
-    dm_channel = _owner_card_channel(channel, thread_ts, "The Schedule button for this draft")
-    if not dm_channel:
+    confirm_channel, card_thread = _card_home(channel, thread_ts,
+                                              "The Schedule button for this draft")
+    if not confirm_channel:
         return
 
     warning = "\n".join(w for w in (sched_warning, draft.get("link_warning", "")) if w)
     card = _schedule_card(channel, thread_ts, draft_id, draft, send_after, when,
                           description, ledger_id, warning)
-    confirm_ts = _post_card(dm_channel, card).id
-    confirm_channel = dm_channel
+    confirm_ts = _post_card(confirm_channel, card, thread_ts=card_thread).id
 
     _note_run_post("schedule")
-    if dm_channel:
-        _post_dm_breadcrumb(channel, thread_ts, dm_channel, confirm_ts,
+    if not card_thread:
+        _post_dm_breadcrumb(channel, thread_ts, confirm_channel, confirm_ts,
                             "The Schedule button for this draft")
     # The draft HAS live buttons now, so a revision in the same turn must not
     # also post an immediate Send block for it. The Schedule click queues
@@ -11880,16 +11957,26 @@ def _warn_if_button_promised(channel: str, thread_ts: str | None,
     return True
 
 
+# Where a card that lives in a conversation is, as the pointer from another
+# conversation names it (thread_state.POINTER_PLACES reads the same words).
+CARD_IN_CONVERSATION = "its conversation"
+
+
 def _post_dm_breadcrumb(ea_channel: str, thread_ts: str | None, dm_channel: str,
                         dm_ts: str | None, what: str) -> None:
     """One line in the originating thread pointing at the block in the DM.
 
-    Every :lock: block is delivered to the owner's DM (the review surface).
-    The thread where the request was made has to say so, or a reply that
+    A :lock: block delivered to the owner's DM (the review surface) leaves
+    this line in the thread where the request was made, or a reply that
     says "click Send" points at nothing. Skipped when there is no thread
     (a channel-root or cron draft's card is in the DM already) and when
-    the request was made in the DM itself."""
-    if not thread_ts or not dm_channel or not ea_channel or ea_channel == dm_channel:
+    the request was made in the DM itself. A card that lives in a
+    conversation (_card_home) gets this line only in another conversation
+    (a revision asked for elsewhere), naming CARD_IN_CONVERSATION."""
+    if not thread_ts or not dm_channel or not ea_channel:
+        return
+    in_dm = not _cards_in_thread() or FRONTEND.is_dm(dm_channel)
+    if in_dm and ea_channel == dm_channel:
         return
     link = ""
     if dm_ts:
@@ -11899,7 +11986,8 @@ def _post_dm_breadcrumb(ea_channel: str, thread_ts: str | None, dm_channel: str,
             log.debug(f"permalink lookup failed: {e}")
     # The place by the front end's name for it: "your DM" on Slack,
     # "Action requests" on the web chat (prompt strings, `card_place`).
-    text = f":lock: {what} is in {_PS['card_place']}" + (f": <{link}|open it>" if link else ".")
+    place = _PS['card_place'] if in_dm else CARD_IN_CONVERSATION
+    text = f":lock: {what} is in {place}" + (f": <{link}|open it>" if link else ".")
     try:
         # unfurl OFF: a permalink to a message unfurls as a copy of that
         # message, buttons included and clickable. A click on the copy edits
@@ -11912,10 +12000,12 @@ def _post_dm_breadcrumb(ea_channel: str, thread_ts: str | None, dm_channel: str,
 
 
 def _owner_card_channel(channel: str, thread_ts: str | None, what: str) -> str | None:
-    """The owner's DM, the only place a :lock: card goes. A card carries the
-    full draft or event and its buttons, and the thread it was asked from
-    can hold other people. With no owner DM (no owner id set) it posts one
-    line in the thread naming the setting, and returns None."""
+    """The owner's DM, where a :lock: card goes unless the web chat keeps
+    it in the conversation that asked for it (_card_home: every place there
+    holds the owner and the bot alone). A card carries the full draft or
+    event and its buttons, and a Slack thread it was asked from can hold
+    other people. With no owner DM (no owner id set) it posts one line in
+    the thread naming the setting, and returns None."""
     dm_channel = _resolve_dm_channel()
     if dm_channel:
         return dm_channel
@@ -11930,19 +12020,50 @@ def _owner_card_channel(channel: str, thread_ts: str | None, what: str) -> str |
     return None
 
 
+def _cards_in_thread() -> bool:
+    """Where you answer: in the conversation (the web chat's setting,
+    ChatFrontend.cards_in_thread). Slack and shadow mode never."""
+    return bool(getattr(FRONTEND, "cards_in_thread", False))
+
+
+def _card_home(channel: str, thread_ts: str | None, what: str) -> tuple:
+    """(channel, thread) where a :lock: card goes. With cards in the
+    conversation (_cards_in_thread) a card asked for in a conversation (a
+    thread of the EA channel, the Scheduling channel or a project room,
+    every one the owner's and the bot's alone on the web chat) goes in that
+    conversation, under the reply, and no pointer is needed. A card from no
+    conversation (a cron run, the reply queue's tick, a plugin's job), from
+    the DM, or from a thread the store does not hold goes to the owner's
+    DM, top level, as before: (dm, None). (None, None) with no DM
+    (_owner_card_channel)."""
+    if _cards_in_thread() and channel and thread_ts and not FRONTEND.is_dm(channel):
+        try:
+            info = FRONTEND.channel_info(channel)
+            here = info.exists and not info.is_archived \
+                and bool(FRONTEND.thread_replies(channel, thread_ts, 1))
+        except Exception as e:
+            log.warning(f"{what}: its conversation could not be read, so the card goes to the DM: {e}")
+            here = False
+        if here:
+            return channel, thread_ts
+    return _owner_card_channel(channel, thread_ts, what), None
+
+
 def _deliver_confirmation(channel: str, thread_ts: str | None,
                           card: "_chat.ConfirmationCard", what: str, kind: str) -> tuple:
-    """Post a :lock: card to the owner's DM, leave the pointer in the
-    thread, tally it for the promise check. Returns (confirm_channel,
-    confirm_ts), or (None, None) when there is no owner DM: a card is never
-    posted anywhere else (_owner_card_channel)."""
-    dm_channel = _owner_card_channel(channel, thread_ts, what)
-    if not dm_channel:
+    """Post a :lock: card where it goes (_card_home): in the conversation
+    that asked for it, or in the owner's DM with the pointer left in the
+    thread. Tally it for the promise check. Returns (confirm_channel,
+    confirm_ts), or (None, None) when there is no owner DM for a card that
+    goes there (_owner_card_channel)."""
+    card_channel, card_thread = _card_home(channel, thread_ts, what)
+    if not card_channel:
         return None, None
-    confirm_ts = _post_card(dm_channel, card).id
+    confirm_ts = _post_card(card_channel, card, thread_ts=card_thread).id
     _note_run_post(kind)
-    _post_dm_breadcrumb(channel, thread_ts, dm_channel, confirm_ts, what)
-    return dm_channel, confirm_ts
+    if not card_thread:
+        _post_dm_breadcrumb(channel, thread_ts, card_channel, confirm_ts, what)
+    return card_channel, confirm_ts
 
 
 def _post_new_draft(channel: str, thread_ts: str | None, draft_id: str,
@@ -16436,6 +16557,161 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
     return review, staged
 
 
+# ---------------------------------------------------------------------------
+# Quick answers (preprocessor/quick_answers.py)
+# ---------------------------------------------------------------------------
+# A message that is one of a few fixed phrases, in a conversation that gives
+# it one meaning, is answered in code before any model turn starts: "done"
+# closes the conversation's one open item as its Done button does, "cancel"
+# presses its one card's Cancel, "send it" points at the card that waits for
+# the owner's tap and presses nothing, "try again" runs the message whose
+# turn failed once more. Anything else runs the model turn as before.
+
+def _quick_failures() -> "_quick.Failures":
+    """The turns that ended in a failure the bot posted, one per
+    conversation, for a typed "try again" (quick_answers.Failures). The file
+    holds the text a retry runs as the owner's message, so it lives in the
+    owner-private dir alone: no copy is ever taken from the resident's space
+    (_private_state would take one)."""
+    return _quick.Failures(_chat.private_dir() / "failed-turns.json")
+
+
+def _quick_on() -> bool:
+    """The quick answers run: the web chat alone, and the web block's
+    `quick_answers` not off (ea_config.quick_answers_on)."""
+    try:
+        from preprocessor import ea_config as _ea_config
+        return _ea_config.quick_answers_on(_ea_config.get_chat())
+    except Exception:
+        return False
+
+
+def _quick_item_name(lid: str) -> str:
+    """An item's name in a conversation that hosted turns read: its ledger
+    description, or keep_gate's fixed words for an item kept from hosted
+    models."""
+    try:
+        from preprocessor import keep_gate as _kg
+        from preprocessor import web_thread_state as _wts
+        rows = _wts._entries([lid])
+        if not rows:
+            return "the item"
+        level = _kg.levels(rows[:1]).get(str(rows[0].get("id") or ""), "local")
+        if _kg.kept(level):
+            return _kg.KEPT_NAME
+        return " ".join(str(rows[0].get("description") or "the item").split())[:_quick.ITEM_CHARS]
+    except Exception as e:
+        log.warning(f"quick answer: the item {lid} has no name: {e}")
+        return "the item"
+
+
+def _quick_hooks() -> "_quick.Hooks":
+    """The quick answers' reads and writes, as the bot's own functions."""
+    from preprocessor import web_thread_state as _wts
+    states = getattr(FRONTEND, "thread_states", None)
+
+    def context(channel: str, key: str):
+        got = states.contexts([(channel, key)]) if states is not None else []
+        return got[0] if got else None
+
+    def post_card(channel: str, key: str, title: str, actions: list):
+        card = _chat.ConfirmationCard(
+            kind="closed", title=title,
+            actions=[_chat.CardAction(aid, label, value, "", "reopen") for aid, label, value in actions],
+            block_id=f"quick_{uuid.uuid4().hex[:12]}", fallback_text=title,
+            no_default=True, undo=True)
+        return _post_card(channel, card, thread_ts=key)
+
+    def press(ev) -> bool:
+        # Only a Cancel: a quick answer never presses Send, Create or any
+        # other button, whatever reaches here.
+        if ev.action_id not in _quick.CANCEL_ACTIONS:
+            return False
+        return bool(app.dispatch_action(ev))
+
+    def link(channel: str, msg_id: str) -> str:
+        try:
+            return FRONTEND.permalink(channel, msg_id) or ""
+        except Exception:
+            return ""
+
+    return _quick.Hooks(
+        store=FRONTEND.store, context=context,
+        plan=lambda ctx, now: _wts.writeback_plan(ctx, "done", now=now),
+        write_back=_wts.run_writeback, item_name=_quick_item_name,
+        post=lambda channel, key, text: FRONTEND.post(channel=channel, thread_ts=key, text=text,
+                                                      unfurl=False),
+        post_card=post_card, press=press, link=link, failures=_quick_failures(),
+        owner_id=str(OWNER_SLACK_USER_ID or ""), card_place=_PS["card_place"])
+
+
+def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
+                  is_thread_reply: bool, side: str = ""):
+    """The quick answer to the owner's message, or None when the step does
+    not look at it: the step is off, the message is no reply in a
+    conversation, not words he typed (a tap's text, a pasted block, a file
+    with it, a hand-off ask), not one of the phrases, or a turn runs in the
+    conversation, or it runs in a side session (`side`). An answer with no
+    outcome did nothing either; the model turn runs on the message as it is."""
+    if not is_thread_reply or side or not _quick_on():
+        return None
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    words = " ".join(str(asked.get("words") or "").split())
+    if asked.get("kind") != "typed" or asked.get("handoff") or not words:
+        return None
+    if " ".join(_turn_cancel.own_words(user_msg).split()) != words:
+        return None
+    action = _quick.match(words)
+    if not action or _thread_busy(channel, thread_ts):
+        return None
+    store = getattr(FRONTEND, "store", None)
+    if store is None or store.thread_of(channel, thread_ts) != thread_ts:
+        return None
+    got = _quick.QuickAnswers(_quick_hooks()).answer(action, channel, thread_ts, msg_ts, words)
+    log.info(f"quick answer {action} in {thread_ts}: {got.outcome or 'passed'} ({got.why})")
+    return got
+
+
+def _quick_record(got, words: str, channel: str, thread_ts: str, started: float) -> None:
+    """The quick answer in the dispatch log, where each turn's time is
+    recorded: its action, what it did and the time to the answer."""
+    try:
+        from preprocessor import dispatch_log as _dl
+        ok = (got.extra or {}).get("ok", True)
+        outcome = ("passed" if not got.outcome else "retry" if got.outcome == "retry"
+                   else "answered" if ok else "failed")
+        _dl.log_quick(words, got.action, outcome, duration_ms=int((time.monotonic() - started) * 1000),
+                      ledger_id=got.ledger_id, channel=channel, thread=thread_ts)
+    except Exception as e:
+        log.debug(f"Dispatch log (quick) failed: {e}")
+
+
+def _quick_corrected(channel: str, thread_ts: str) -> None:
+    """The owner corrected the conversation's last quick answer: its row in
+    the dispatch log says so."""
+    try:
+        from preprocessor import dispatch_log as _dl
+        if _dl.mark_quick_corrected(channel, thread_ts):
+            log.info(f"quick answer in {thread_ts} was followed by a correction")
+    except Exception as e:
+        log.debug(f"Dispatch log (quick correction) failed: {e}")
+
+
+def _quick_failed(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind: str, *,
+                  side: str = "") -> None:
+    """Record that this turn ended in a failure the bot posted, so his
+    "try again" runs the message once more (quick_answers.Failures). A side
+    session's (`side`) or a hand-off's turn is left out: those start
+    elsewhere."""
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    if side or asked.get("handoff") or not _quick_on():
+        return
+    try:
+        _quick_failures().note(channel, thread_ts, msg_ts, user_msg, kind=kind)
+    except Exception as e:
+        log.warning(f"the failed turn {msg_ts} was not recorded for a retry: {e}")
+
+
 def handle_message_async(
     channel: str,
     thread_ts: str,
@@ -16470,6 +16746,9 @@ def handle_message_async(
     # and the drafts it made or revised: a Replies row's card reads its
     # outcome from them (_reply_turn_ended).
     turn_end, run_drafts = "", []
+    # When the message reached this turn, and the message the turn runs: a
+    # typed "try again" puts the failed message in its place (quick answers).
+    t_started, turn_msg = time.monotonic(), user_msg
     if _DRAINING:
         # A restart is seconds away. Park the message for the next instance
         # instead of starting a run the restart would kill.
@@ -16559,6 +16838,31 @@ def handle_message_async(
     except Exception:
         pass  # config read failure = fail open, continue normally
 
+    # Quick answers (preprocessor/quick_answers.py): "done", "cancel", "send
+    # it" or "try again" as the whole message, in a conversation that gives
+    # it one meaning, is answered in code with no model. Read on the
+    # message as he typed it (turn_msg); a tier tag makes it no phrase.
+    quick = None
+    try:
+        quick = _quick_answer(channel, thread_ts, msg_ts, turn_msg,
+                              is_thread_reply=is_thread_reply, side=session_key)
+    except Exception as e:
+        log.warning(f"quick answer failed, the model turn runs: {e}")
+    if quick is not None:
+        _quick_record(quick, " ".join(_turn_cancel.own_words(turn_msg).split()), channel,
+                      thread_ts, t_started)
+    if quick is not None and quick.outcome == "answered":
+        if quick.note:
+            from preprocessor import slack_sessions as _qs
+            _quick.remember_note(_qs, thread_ts, quick.note)
+        _swap_reaction(channel, msg_ts, ack, "white_check_mark")
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+        return
+    if quick is not None and quick.outcome == "retry" and quick.user_msg:
+        turn_msg = quick.user_msg
+        turn_tag, user_msg = _tiers.split_tag(turn_msg)
+
     try:
         # Detect user corrections to handler responses (dispatch instrumentation)
         if is_thread_reply:
@@ -16567,6 +16871,10 @@ def handle_message_async(
                 r"that wasn't|incorrect|oops)\b", re.IGNORECASE)
             if _CORRECTION_RE.search(user_msg):
                 log.info(f"Correction signal detected in thread reply: {user_msg[:60]!r}")
+                # A quick answer just before it in the conversation was wrong
+                # (not when the text is a failed message run once more).
+                if quick is None or quick.outcome != "retry":
+                    _quick_corrected(channel, thread_ts)
 
         # Build thread context for follow-up messages
         thread_context = history = ""
@@ -16686,6 +16994,8 @@ actually want.
                     text=":x: The previous message in this thread is still running after "
                          "20 minutes, so I did not start this one. Send it again in a bit.")
                 _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "x")
+                _quick_failed(channel, thread_ts, msg_ts, turn_msg, "not_started",
+                              side=session_key)
                 return
             # the turn before may have minted or replaced the session
             session_id, resuming, session_meta = _sessions.lookup(skey)
@@ -16703,6 +17013,12 @@ actually want.
         if stopped_note:
             log.info(f"thread {thread_ts}: the turn withdraws the request the user stopped")
             task_block = task_block + "\n\n" + stopped_note
+        # What the bot answered in code since this session's last turn
+        # (quick answers): an item it closed, a card it cancelled. The
+        # session never saw those messages.
+        quick_note = _quick.take_note(_sessions, skey, session_meta)
+        if quick_note:
+            task_block = task_block + "\n\n" + quick_note
         # One token for the whole turn: the prompt names it and the claims
         # below take it, even if a failed resume mints a new session.
         stage_tok = _sessions.stage_token(session_id)
@@ -17154,6 +17470,8 @@ blocked tools in your output — the user does not need to know.
             # The note sits before the reply, so the reply is what the turn
             # reads last.
             stopped_block = f"{stopped_note}\n\n" if stopped_note else ""
+            if quick_note:
+                stopped_block = f"{quick_note}\n\n" + stopped_block
             prompt = f"""{_PS['continuation_header']}
 
 {stopped_block}The user replied:
@@ -17502,6 +17820,8 @@ Reminders:
                 "message rather than a thread reply if you were replying in "
                 "a thread. (See slack-bot.log for stderr.)"
             )
+            _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
+                          side=session_key)
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
@@ -17921,6 +18241,7 @@ Reminders:
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
         FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
     finally:
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
