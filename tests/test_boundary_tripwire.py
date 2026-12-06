@@ -274,6 +274,8 @@ UNLISTED = {
                                              "turns (tests/test_owner_writes_resident_space.py pins it)",
     "preprocessor/chatbot/turns.py": "its one atomic write is the bot's inflight mirror, in the "
                                      "owner-private directory (tests/test_owner_writes_resident_space.py)",
+    "preprocessor/chatbot/handoffs.py": "its one atomic write is the hand-offs' seen list, in the "
+                                        "owner-private directory (the bot's _private_state)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",
     "preprocessor/graph_client.py": "the --align --write path of its CLI, after a Graph sign-in",
     "preprocessor/gate_passkey_page.py": "its one atomic write is the passkey request, in the owner-private directory",
