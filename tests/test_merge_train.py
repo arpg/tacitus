@@ -324,5 +324,5 @@ def test_the_script_parses_and_never_pushes_or_arms_auto_merge():
     for line in text.splitlines():
         assert not re.match(r"\s*(git|ghr|gh)\s+push\b", line), line
         assert not re.match(r"\s*git\s+(checkout|switch|reset|merge|pull|rebase)\b", line), line
-    assert "—" not in text
+    assert chr(0x2014) not in text, "no em-dash"
     assert os.access(SCRIPT, os.X_OK)
