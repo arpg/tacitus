@@ -104,11 +104,10 @@ def test_reply_with_times_has_its_own_row_and_no_row_holds_more_than_three(app, 
         .index("brief") < parts.index("choices") < parts.index("tell"))          # under what Tacitus has, above the note
     expect(block.locator("[data-part='row'] .btn")).to_have_text(["Later", "No reply needed"])
     settled(page)
-    assert block.evaluate(MOST_IN_A_ROW) <= 3
-    box = times.bounding_box()
-    assert box["height"] >= 36 and box["width"] >= 44                           # a thumb's target
+    wait_for(lambda: 0 < block.evaluate(MOST_IN_A_ROW) <= 3)
+    wait_for(lambda: (box := times.bounding_box())["height"] >= 36 and box["width"] >= 44)   # a thumb's target
     wait_for(lambda: page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
-    assert stub.tap_presses == [] and stub.note_presses == [] and stub.acts == []   # opening starts nothing
+    wait_for(lambda: (stub.tap_presses, stub.note_presses, stub.acts), equals=([], [], []))  # opening starts nothing
     assert not errors, errors
 
 
@@ -125,7 +124,7 @@ def test_a_tap_sends_once_and_the_item_shows_its_turn_as_a_notes(app):
     assert which == "times" and info["lid"] == "response-r1" and info["key"] == "conv-r1"
     expect(block.locator(".h-note")).to_have_text("")                            # one line, the note's, not two
     wait_for(lambda: page.evaluate("location.hash"), equals="#/home")                    # he stays where he tapped
-    assert len(stub.tap_presses) == 1
+    wait_for(lambda: len(stub.tap_presses), equals=1)
     assert not errors, errors
 
 
@@ -137,7 +136,7 @@ def test_send_an_invite_shows_where_they_took_a_time_and_carries_it(app):
     expect(block.locator("[data-part='choices'] .btn")).to_have_text(["Send an invite"])
     expect(block.locator(".h-then")).to_have_text(I.INVITE_NEXT)
     expect(block.get_by_role("button", name="Reply with times")).to_have_count(0)
-    assert block.evaluate(MOST_IN_A_ROW) <= 3
+    wait_for(lambda: 0 < block.evaluate(MOST_IN_A_ROW) <= 3)
     block.get_by_role("button", name="Send an invite").click()
     wait_for(lambda: len(stub.tap_presses), equals=1)
     ((info, which),) = stub.tap_presses
