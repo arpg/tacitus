@@ -2515,6 +2515,20 @@ them hold where one list is off.
   A card that lives in its conversation (Home, One list, "Where you
   answer: in the conversation") shows the result on itself there, and the
   conversation gets no second line.
+- **A sent reply that agrees a time offers the invite.** When the reply on
+  a Send card takes one of their times, confirms the time they took from
+  the owner's offer, or sets one time itself, and no invite for it is on
+  the calendar or waits, the same card is drawn again once it went
+  (`invite_offer.py`, kind `invite_offer`, "Send an invite" folded): the
+  send's status line, "Next step: the calendar invite for Tue Dec 8,
+  2:00-2:30 PM MT. Nothing goes out until you tap Create." and one button,
+  Send an invite. It waits in the list again and stays open where Send was
+  pressed. A tap stages the Create card for that time with the reply's To
+  line as attendees, and the card's line links to it ("The invite for ...
+  is ready. Tap Create on its card to send it."); Create is still the
+  gate. The button goes by itself when the time passes, after 48 hours, or
+  once the meeting shows up on the calendar. The same holds after a send
+  from Outlook that settles the card; Slack draws the card plain.
 - **One pointer, from the bot.** The bot posts one line in the asking
   conversation that points to the card (":lock: The Send button for this
   draft is in Action requests: open it"); none where the card itself is
@@ -2727,7 +2741,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
-| Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
+| Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences, and Send an invite on a sent reply's card that agrees a time; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

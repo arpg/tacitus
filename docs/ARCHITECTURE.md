@@ -325,6 +325,42 @@ stage opens the thread as before, its reason in the first line.
 `invite_eval` scores the staged invites nightly; `sched_backtest`
 replays the window's threads and counts what code would stage.
 
+## Confirmed times: the invite offered on the sent reply's card
+
+A reply that agrees a meeting time leaves one step, the calendar invite,
+which the owner used to type. When such a reply goes out (the Send
+button, or a send from Outlook that settles its card), the bot hands the
+settled card to `invite_offer.offer` in the background (`_offer_invite`;
+Outlook drafts only). Code alone decides, from the owner's own read of the
+thread (`get-conversation`) and the reply's own words
+(`invite_offer.own_words`): the reply takes exactly one of the times their
+latest message offered (`took`), confirms the time they took from the
+owner's own offer (`agreed`, `sched_thread_state.analyze`), or sets one
+time itself in a sentence that is no question and sets it (`set`). The
+thread is read only when the reply names a dated time or a day and a
+clock, or the thread's record says their message offers or takes a time.
+No offer when the reply hedges, names several or other times, or asks
+them for the invite; when their message says they send it; when the
+meeting is on the calendar already (`on_calendar`: an event over the slot
+whose title names it or that an invitee is on, shown free too, never an EA
+hold); or when an invite for that time waits already (the acceptance
+step's log, a Create card's stored payload, another offer). The event
+invites the reply's To line, never the owner or anyone only CC'd.
+
+An offer turns the settled card into kind `invite_offer`: the send's own
+status line, a line naming the invite, and one button, Send an invite,
+whose value names the draft alone. The card waits in Action requests. A
+tap (`handle_send_invite`) claims the offer once, reads the time and the
+calendar again (`invite_offer.tap`), and posts the Create card through
+`_post_event_confirmation`, which returns where the card went, so the
+status line links to it; the event is created only by Create, and its
+creation releases the thread's hold under it. The router's sweep
+(`_sweep_invite_offers`, every five minutes) takes the button away when
+the time passes, after the 48-hour click window, or once the meeting shows
+up on the calendar (read again at most every half hour). Offers live in
+the owner-private `invite-offers.json`; `invite_offer.py report` counts
+them by state.
+
 ## Holds the EA may clear itself
 
 A sent offer holds its times (`offer_holds.py`). When a message that
@@ -4197,8 +4233,9 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/mail_links.py` | Redirect links in an email body (google.com/url?q=, SafeLinks) and where its quoted history starts; the Send card warning and gmail_client's quoting use it |
 | `preprocessor/reply_files.py` | The files a reply names, for the bot to attach after the turn: path extraction, the turn's own uploads, the (thread, digest) sent log |
 | `preprocessor/draft_gate.py` | Whether a scheduled lane may draft a reply without the owner's word in that turn: never against his earlier decision on the thread (`item_context.owner_word`, read live; a no-reply thread gets one quiet question; the proactive scheduler's turns are held by this rule alone), never for a choice only he makes, a yes or no to taking part in a program, committee, panel or board, a reply-all to 10 or more, or a thread kept on the machine, or a `facts` thread whose body is not the local writer's (`keep_gate`), or a letter request (`letters.is_letter_request`, or a conversation with an open letter row); a meeting request is the scheduling lane's and is never read as a choice or an invitation; `check` for the remote briefing, `cron_refusal` for `graph_actions` create-reply and create-draft and `mail_actions` on Gmail (status `needs_owner`) |
-| `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; fails open |
+| `preprocessor/offer_check.py` | The times a draft names: `proposed_times` (the Send card preflight), `offered_times` and `offered_slots` (the lines that offer or confirm a time, one per date, a "between" window kept whole); `refusal`, the draft gate on times that `graph_actions` create-reply, create-draft and update-draft and `mail_actions` on Gmail run where the draft is made: a draft naming a time not free now is refused for any recipient (status `refused`, with the time, the meeting and what to do), with the outside rule named for someone outside the institution, unless `--owner-allows` carries the owner's words; `event_check` for a staged invite's Create card; `dated_slots`, a reply's dated times without the proposal cue (invite_offer); fails open |
 | `preprocessor/calendar_people.py` | Meetings with people, read by person: one read of every calendar (Outlook, each Google account) per five minutes, matched by attendee and organizer against every address of a person (people store, merges followed), a title alone only `possible`; `events_with` (the mediated `graph_actions.py events-with`), `check_tie` (`check-tie`, for `ledger.py --before-event`), `follow` (tied rows follow their meetings, from the calendar reconciler's tick); the `calendar.days_ahead` setting |
+| `preprocessor/invite_offer.py` | The invite a confirming reply leaves, offered on its settled Send card: `plan` (code only: the reply takes one of their times, confirms the one they took from the owner's offer, or sets one time itself; the event for the reply's To line), `check` and `on_calendar` (no offer when the meeting is on the calendar, shown free too, or an invite for that time waits), `offer` (the card: the send's line and one button, Send an invite), `claim` and `tap` (one tap stages the Create card, never creates), `sweep` (the button goes when the time passes, the click window ends or the meeting appears); owner-private `invite-offers.json`, `report` counts by state |
 | `preprocessor/offer_holds.py` | Holds on the times a sent offer promised: `place` after a send (Outlook EA holds titled "Hold: offered to <address>", at most four, only on free times), `release` when the other side picks one, `release_overlapping` when an event is created there, `sweep` for the stale (`offer_holds.days`) and the past; `--no-hold` marks; owner-private `offer-holds.json` |
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
