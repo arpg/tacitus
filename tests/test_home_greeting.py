@@ -159,11 +159,19 @@ def test_news_is_what_tacitus_did_since_the_last_look_and_its_count_is_the_news(
     assert "news" not in cands(src_at(13, 10))
 
 
-def test_nothing_left_and_one_thing_left_are_news_on_a_normal_day():
+def test_one_thing_left_is_news_and_nothing_left_is_the_clear_cards_to_say():
     done = build(quiet_since(src_at(13, 10, state="done", prev=at(WED, 8, 12))))
-    assert done["facts"]["lead"] == {"lead": "left", "left": 0}
-    assert done["greeting"]["text"] in ("All clear. Go do something fun.", "You are done for today. Really.",
-                                        "Nothing left for you. Enjoy the quiet.")
+    # the clear card says the list is empty; the line says the next thing that holds, never a cheer
+    assert done["clear"]["head"] == "You are clear for today."
+    assert done["facts"]["lead"] == {"lead": "calendar", "next_at": "2:00", "long": False, "last": True}
+    assert done["greeting"]["text"] == "Your next meeting is at 2:00. It is the last one today."
+    # late, with nothing left and nothing on the calendar: no lead holds, the line says nothing,
+    # and no model is asked for one
+    empty = quiet_since(src_at(22, 30, state="done", prev=at(WED, 13, 10), evening=False))
+    empty.briefing = {**empty.briefing, "todays_events": [], "tomorrows_events": []}
+    p = build(empty)
+    assert p["facts"]["lead"] == {"lead": "hello"}
+    assert p["greeting"] == {"text": "", "by": "code", "tone": "breezy", "plain": True}
     one = quiet_since(src_at(13, 10, prev=at(WED, 8, 12)))
     one.requests = {"waiting": [], "done": one.requests["done"]}
     one.replies, one.briefing["today_top"] = one.replies[:1], []
@@ -194,7 +202,7 @@ def test_the_calendar_says_busy_until_the_next_meeting_a_clear_run_or_an_open_da
         assert H.template(f, "breezy", "k") == line
 
 
-def test_the_order_of_leads_and_rain_or_snow_only_when_little_else_holds():
+def test_the_order_of_leads_and_the_weather_is_the_sky_tiles_to_say():
     src = src_at(13, 10)                      # no visit before: no news
     assert cands(src) == ["due_tomorrow", "calendar", "first"]
     with F.on(WED):
@@ -202,32 +210,30 @@ def test_the_order_of_leads_and_rain_or_snow_only_when_little_else_holds():
         evs = H.events(src)
         md = H.mode(src, evs)
         got = H.leads(src, shown=src.listed["shown"], morning=[], md=md, eve={"on": False}, after=False, evs=evs,
-                      gone=[], sky={"fall": "snow", "line": "Snow from 5:00"})
+                      gone=[])
     # the calendar's shapes in the order it would say them; build lets the first it can say lead
-    assert [c["lead"] for c in got] == ["due_tomorrow", "calendar", "calendar", "sky", "first"]
+    assert [c["lead"] for c in got] == ["due_tomorrow", "calendar", "calendar", "first"]
     assert got[1:3] == [{"lead": "calendar", "next_at": "2:00", "long": False, "last": True},
                         {"lead": "calendar", "last_starts_at": "2:00"}]
-    assert got[3] == {"lead": "sky", "weather": "Snow from 5:00"}
-    f = {"part_of_day": "afternoon", "light": "ok", "overdue": 0, "left": 6, "lead": got[3]}
-    assert H.template(f, "breezy", "k") == "Snow from 5:00. Dress for it."
-    # the sky tile shows that very line: the greeting says it another way
-    sky = {}
-    H.card_says(sky, "sky", "Snow from 5:00", {("weather", "Snow from 5:00")})
-    assert H.template({**f, "cards": sky}, "breezy", "k") == "Bring a coat if you head out after 5:00."
-    # the sky's own clock ("5 pm"), and rain that falls now
-    for line, said in (("Snow from 5 pm", "Bring a coat if you head out after 5 pm."),
-                       ("Rain until 4:30 pm", "Bring a coat if you head out before 4:30 pm."),
-                       ("Heavy snow all day", "Bring a coat if you head out.")):
-        tile = {}
-        H.card_says(tile, "sky", line, {("weather", line)})
-        assert H.template({**f, "lead": {"lead": "sky", "weather": line}, "cards": tile}, "breezy", "k") == said
-    # only rain or snow leads: a dry day's line is the sky's to say
+    # rain or snow is the sky tile's: the line never gives weather advice
+    src.sky = {"show": True}
     with F.on(WED):
-        dry = H.leads(src, shown=src.listed["shown"], morning=[], md=md, eve={"on": False}, after=False, evs=evs,
-                      gone=[], sky={"fall": "", "line": "Dry today, high 41°"})
-    assert "sky" not in [c["lead"] for c in dry]
-    assert list(H.LEADS) == ["problem", "overdue", "due", "away", "evening", "news", "left", "due_tomorrow",
-                             "calendar", "sky", "first"]
+        p = H.build(src)
+    assert "coat" not in p["greeting"]["text"].lower() and "dress" not in p["greeting"]["text"].lower()
+    assert "sky" not in H.LEADS and "sky" not in H._LINES
+    assert list(H.LEADS) == ["problem", "overdue", "due", "away", "evening", "insight", "news", "left",
+                             "due_tomorrow", "calendar", "first"]
+
+
+def test_what_tacitus_closed_with_no_draft_is_a_bare_count_and_comes_last():
+    """The news with a draft leads where it did (the draft waits for his
+    Send); a bare count of what Tacitus closed only when nothing else holds."""
+    src = src_at(13, 10, prev=at(WED, 8, 12))
+    for r in src.requests["waiting"]:
+        r["posted_at"] = at(WED, 6)             # no new draft since the last look
+    order = cands(src)
+    assert order[-1] == "news" and order[0] != "news", order
+    assert build(src)["facts"]["lead"]["lead"] != "news"
 
 
 def test_the_same_counts_on_two_afternoons_give_two_lines():
@@ -501,9 +507,9 @@ def test_a_lead_that_shares_a_fact_with_a_card_says_it_in_its_own_words_or_gives
     done = cards("clear", "You are clear for today. Nothing waits for you. Close the app and go do something else.",
                  {("left", 0)})
     assert line({"lead": "left", "left": 0}, done, "facts") == "All clear."
-    for k in ("a", "b", "c", "d", "e", "f"):
+    for k in ("a", "b", "c", "d", "e", "f"):   # never a cheer, in any tone
         assert H.template({"part_of_day": "afternoon", "light": "ok", "overdue": 0, "left": 0, "cards": done,
-                           "lead": {"lead": "left", "left": 0}}, "breezy", k) == "All clear. Go do something fun."
+                           "lead": {"lead": "left", "left": 0}}, "breezy", k) == "All clear."
     # the same fact in other words is allowed: the first version's line stays
     tally = cards("tally", "2 done today, 1 left for you", {("left", 1), ("done", 2)})
     assert line({"lead": "left", "left": 1, "what": "a reply"}, tally) == "Just one thing left: a reply."
@@ -584,7 +590,8 @@ SAFE = re.compile(r"^(?:Since (?:\d{1,2}:\d{2}|this (?:morning|afternoon|evening
                   r"\d{1,2}:\d{2}|tonight|now|for (?:the )?(?:morning|afternoon|later)|"
                   r"for [A-Z][a-z]+ (?:morning|afternoon)|until \d{1,2}:\d{2}|until [A-Z][a-z]+ \d{1,2}|"
                   r"morning|afternoon|evening|night|normal|travel|vacation|evening|"
-                  r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|" + "|".join(H.LEADS) + r")$")
+                  r"Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|plain|gentle|push|"
+                  + "|".join(H.LEADS + H._insight.KINDS) + r")$")
 FIXTURE_WORDS = ("Sam", "Rivera", "Alex", "Kim", "Pat", "Jo ", "Lee", "Lab budget", "Planning call", "Seminar",
                  "Group meeting", "workshop", "Data access", "committee", "Parking", "Newsletter", "Room booking",
                  "visit request", "example", "conv-", "row-", "deadline-w1", "response-r", "task-")

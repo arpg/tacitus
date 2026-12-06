@@ -1,0 +1,6 @@
+# The logo after an update, Mark all as read where its counts are, and installing from Settings.
+
++7  a logo or image that fails loads once more a moment later, and the logo hides while it fails
+-1  Mark all as read made in the list it heads, with no line of its own in the page and no listener apart
++12  an Install as an app row in Settings that is always there: the browser's prompt, the steps in this browser, or that the app is installed
+-9  Home and Needs you, and Needs you's counts, set for the menu and the phone's bar in one loop each

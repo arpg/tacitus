@@ -307,7 +307,8 @@ def test_settings_home_saves_the_tone_and_the_briefings_place(app):
     page.click("#home-rows label:has-text('As a message')")
     wait_for(lambda: len(stub.home_posts) == 2)
     assert stub.home_posts[1] == {"briefing": "post"}
-    wait_for(lambda: stub.home_settings, equals={"tone": "facts", "briefing": "post", "evening": "short"})
+    wait_for(lambda: stub.home_settings, equals={"tone": "facts", "push": "plain", "briefing": "post",
+                                                  "evening": "short"})
     assert not errors, errors
 
 

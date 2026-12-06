@@ -1362,7 +1362,12 @@ chat's Settings and `chat_notify.py debug on|off` write); the operational toggle
 paused"; token refresh and ledger sync continue),
 `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug
 mode in the chat; the bot needs a restart for this one); `quiet_hours` and `travel_mode`;
-`admissions_filter`; `mail_gate`. Missing toggles default to on. The
+`admissions_filter`; `mail_gate`; `priority_alerts.mode`, which new mail
+breaks through as a priority alert: `"people"` (the default: mail from
+someone in `vip_senders.txt` and mail you flagged), `"all"` (also mail
+the sender marked important and mail that says "urgent", "deadline" and
+the like) or `"off"` (`preprocessor/priority_alerts.py`; `report`
+measures each trigger on your own alerts). Missing toggles default to on. The
 nightly full-mode evals and the weekly release tests run a model as the
 owner, so their switches (`eval_full_enabled`, `release_tests_enabled`)
 are in the owner-private `~/.ea-private/evals.json` instead
@@ -1391,7 +1396,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
-**`vip_senders.txt`**: one address per line.
+**`vip_senders.txt`**: one address per line; new mail from these people
+is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
 and archives.
 **`reimbursement-config.json`**: submitter name and email, the form URL;

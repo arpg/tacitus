@@ -93,6 +93,42 @@ def test_the_worker_serves_the_signed_app_and_refuses_a_changed_file(app):
     wait_for(lambda: _worker_state(page, "refused") is None)
 
 
+LOGO = "(() => { const i = document.querySelector('img.logo'); return Boolean(i && i.complete && i.naturalWidth > 0); })()"
+
+
+def test_the_worker_serves_its_checked_copy_while_the_proxy_answers_an_error(app):
+    """While the bot restarts for an update, the proxy in front of it
+    (tailscale serve) answers 502. The service worker serves its checked
+    copy then, as when the network fails: the logo loads, and a page
+    opened in that moment is the app, not the proxy's error page. A
+    changed file with no copy still stops the app."""
+    pytest.importorskip("cryptography")
+    from playwright.sync_api import expect
+    page, stub, errors = app(sign=True)
+    page.wait_for_selector(".thread-item")
+    wait_for(lambda: _worker_state(page, "trusted"), 15)
+    page.reload()
+    page.wait_for_selector(".thread-item")
+    wait_for(lambda: page.evaluate("Boolean(navigator.serviceWorker.controller)"))
+    wait_for(lambda: _kept(page, "favicon.svg") is not None)
+    stub.files_down["favicon.svg"] = 502
+    page.reload()
+    page.wait_for_selector(".thread-item")
+    wait_for(lambda: page.evaluate(LOGO))
+    stub.files_down.update({"index.html": 502, "app.js": 503})
+    page.reload()
+    page.wait_for_selector(".thread-item")
+    wait_for(lambda: page.evaluate(LOGO))
+    assert not errors, errors
+
+    stub.files_down.clear()
+    stub.files_served["app.css"] = (WEBUI / "app.css").read_bytes() + b"\n/* changed */\n"
+    page.evaluate("caches.open('tacitus-webchat-v3').then((c) => c.delete('app.css'))")
+    page.reload()
+    expect(page.locator("h1")).to_have_text("Tacitus stopped", timeout=15000)
+    expect(page.locator("body")).to_contain_text("app.css")
+
+
 @pytest.fixture
 def relay_bot_changed(tmp_path):
     """As relay_bot, with a relay whose copy of the app has a changed app.js."""

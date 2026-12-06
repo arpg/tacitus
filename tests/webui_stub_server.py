@@ -472,7 +472,7 @@ class Stub:
         # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
         # one-list stub starts with only when a test asks (`cards_in_thread`).
         self.cards_in_thread = bool(one_list and cards_in_thread)
-        self.home_settings = {"tone": "breezy", "briefing": "home",
+        self.home_settings = {"tone": "breezy", "push": "plain", "briefing": "home",
                               **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {}),
                               "evening": "short"}
         self.home_posts: list[dict] = []
@@ -555,9 +555,13 @@ class Stub:
         self.notify = dict(NOTIFY)
         self.notify_posts: list[dict] = []
         # The signed bundle of WEBUI (web_bundle.Bundle) when `sign`; the
-        # bytes served in place of a file, by name.
+        # bytes served in place of a file, by name; and the status a proxy in
+        # front of the bot answers for a file while the bot restarts
+        # (tailscale serve says 502), by name: always, or with a list one per
+        # request in order, then the file.
         self.bundle = None
         self.files_served: dict[str, bytes] = {}
+        self.files_down: dict[str, int | list[int]] = {}
         if sign:
             import sys
             sys.path.insert(0, str(WEBUI.parents[2]))
@@ -1893,7 +1897,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "home"] and "home" in s.settings:
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
-            ok = {"tone": ("breezy", "dry", "facts"), "briefing": ("home", "post"),
+            ok = {"tone": ("breezy", "dry", "facts"), "push": ("gentle", "plain", "push"), "briefing": ("home", "post"),
                   "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
@@ -2096,6 +2100,11 @@ class Handler(BaseHTTPRequestHandler):
         path = (WEBUI / name).resolve()
         if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
             return self._json(404, {"error": "not found"})
+        down = self.stub.files_down.get(path.name)
+        if isinstance(down, list):
+            down = down.pop(0) if down else None
+        if down:
+            return self._send(down, b"Bad gateway", "text/plain")
         data = self.stub.files_served.get(path.name, None)
         self._send(200, path.read_bytes() if data is None else data,
                    TYPES.get(path.suffix, "application/octet-stream"),

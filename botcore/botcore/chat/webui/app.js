@@ -1043,14 +1043,16 @@ function takeCounts(ch, row) {
   for (const [tk, n] of Object.entries(row.unread_threads)) S.unread.set(tkey(ch, tk), Number(n) || 0);
   S.counted.set(ch, row.as_of || 0);
 }
-// Mark all as read: each channel with unread messages is read up to its newest message; Action requests that wait
-// for a tap stay. A failure leaves that channel's count for the next try.
+// Mark all as read heads the places, under Recent, while one shows its count in bold: each such place is read up to its
+// newest message. A muted place keeps its grey count, a tally of what waits to be read at leisure (digests are muted by
+// default); Action requests keep their requests and the unread marks inside; a failure keeps that place's count.
+const loudUnread = (c) => !c.muted && !c.archived && !c.hidden && c.kind !== 'dm' && unreadFor(c.id) > 0;
 async function markAllRead() {
-  $('read-all').disabled = true;
-  for (const c of S.channels.filter((c) => unreadFor(c.id) > 0)) {
+  S.readAll.disabled = true;
+  for (const c of S.channels.filter(loudUnread)) {
     await call('POST', `/channels/${enc(c.id)}/read`, {}).then((out) => takeCounts(c.id, out)).catch(() => {});
   }
-  $('read-all').disabled = false;
+  S.readAll.disabled = false;
   redraw();
 }
 // The stream brings events in order: the page's counts of a channel take in this event and each one before it.
@@ -1106,12 +1108,12 @@ function renderChannels() {
   const open = rows.filter((c) => !c.archived), top = (c) => c.kind === 'main' || c.kind === 'dm';
   const more = open.filter((c) => !top(c) && c.kind !== 'room').map(item);
   const rooms = open.filter((c) => c.kind === 'room').map(item);
-  box.replaceChildren(...recentPart(), ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
+  const readAll = S.readAll ||= h('button', { type: 'button', id: 'read-all', class: 'btn plain small', onclick: markAllRead }, 'Mark all as read');
+  if (!S.channels.some(loudUnread)) readAll.disabled = false;
+  box.replaceChildren(...recentPart(), ...(S.channels.some(loudUnread) ? [readAll] : []),
+    ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
     ...(more.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
     ...(rooms.length ? [h('h2', { class: 'nav-head' }, 'Rooms'), ...rooms] : []));
-  const readAll = $('read-all');
-  readAll.hidden = !S.channels.some((c) => unreadFor(c.id) > 0);
-  if (readAll.hidden) readAll.disabled = false;
   const old = rows.filter((c) => c.archived);
   if (old.length) { // the owner's open or shut stays through every redraw (a message's count, Recent)
     const fold = h('details', { class: 'archived', open: S.archivedOpen ?? old.some((c) => c.id === S.channel) },
@@ -1124,23 +1126,14 @@ function renderChannels() {
   const here = !S.homeView && chan(S.channel);
   const others = total - (here && !here.archived && !here.muted && !here.hidden ? countFor(here) : 0);
   $('menu').dataset.unread = others > 0 ? String(others) : '';
-  // The Needs you entry above the channels, with the count of threads that need the owner this week.
+  // Home and Needs you above the channels, Needs you with the count of threads that need the owner this week, and the
+  // same on a phone's bar under the list, a thumb away, beside Find or ask. One list puts what Needs you listed on Home.
   const need = needsRows().filter((r) => stateOf(r.channel, threadOf(r)) === 'needs_you' && !staleOf(r)).length;
-  $('needs-link').hidden = oneList(); // one list: what it listed is on Home, with Home's one count
-  $('needs-link').classList.toggle('active', S.needsView);
-  $('home-link').hidden = !homeOn();
-  $('home-link').classList.toggle('active', S.homeView);
-  $('needs-count').hidden = !need;
-  $('needs-count').textContent = String(need);
+  for (const [id, off, here] of [['home-link', !homeOn(), S.homeView], ['tab-home', !homeOn(), S.homeView],
+    ['needs-link', oneList(), S.needsView], ['tab-needs', oneList(), S.needsView]]) { $(id).hidden = off; $(id).classList.toggle('active', here); }
+  for (const id of ['needs-count', 'tab-count']) Object.assign($(id), { hidden: !need, textContent: String(need) });
   $('needs-count').setAttribute('aria-label', `${need} ${need === 1 ? 'conversation needs' : 'conversations need'} you`);
-  // A phone's bar under the list: the same places a thumb away, and Find or ask.
-  $('tab-home').hidden = !homeOn();
-  $('tab-needs').hidden = oneList();
   $('tab-new').hidden = !mainChannel();
-  $('tab-home').classList.toggle('active', S.homeView);
-  $('tab-needs').classList.toggle('active', S.needsView);
-  $('tab-count').hidden = !need;
-  $('tab-count').textContent = String(need);
   $('new-room').hidden = !mainChannel() || Boolean(S.me && S.me.rooms === false);
   $('new-message').hidden = !mainChannel();
   $('new-row').hidden = $('new-message').hidden && $('new-room').hidden;
@@ -1180,7 +1173,7 @@ function recentPart() {
   return [h('section', { class: 'recent', 'aria-labelledby': 'recent-head' }, h('h2', { id: 'recent-head', class: 'nav-head' }, 'Recent'),
     rows.slice(0, S.recentAll ? rows.length : RECENT_SHOWN).map((r) => {
       const tk = threadOf(r), c = chan(r.channel), n = countOf(tkey(r.channel, tk));
-      return h('a', { class: 'chan recent-item' + (r.channel === S.channel && tk === S.thread ? ' active' : '') + (n ? ' unread' : ''),
+      return h('a', { class: 'chan recent-item' + (r.channel === S.channel && tk === S.thread ? ' active' : '') + (n && !c.muted ? ' unread' : ''),
         href: hashFor(r.channel, tk) }, h('span', { class: 'r-text' }, h('span', { class: 'r-title' }, threadTitle(r)),
         h('span', { class: 'r-where' }, `${channelName(c)} · ${when(r.last_at || r.posted_at, true)}`)),
       n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': `${n} unread` }, String(n)) : null);
@@ -3145,7 +3138,6 @@ function ownerActions() {
   box.addEventListener('click', (e) => { const b = e.target.closest('.msg-act'); if (b) openStrip(b.closest('.msg'), true); });
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
-  $('read-all').addEventListener('click', markAllRead);
   $('search-open').addEventListener('click', openFind);
   $('tab-find').addEventListener('click', openFind);
   $('tab-new').addEventListener('click', () => newMessage());
@@ -3316,13 +3308,19 @@ async function toggleNotify() {
 
 /* -- Installing the app, and the phone's viewport -------------------- */
 
-// Outside the installed app a line at the drawer's foot says how to install
-// it: on iOS (navigator.standalone false) Share, then Add to Home Screen; in
-// Chrome its own prompt. Hidden, it stays so 30 days, in this browser only.
+// Outside the installed app a line at the drawer's foot says how to install it: on iOS (navigator.standalone false) Share,
+// then Add to Home Screen; in Chrome its own prompt. Hidden, it stays so 30 days, in this browser only. Settings always
+// says it: the browser's prompt, else the steps in this browser (howToInstall), else that this is the installed app.
 const INSTALL_KEY = 'tacitus-install-hidden';
 let installPrompt = null;
 let installHidden = 0;
 try { installHidden = Number(localStorage.getItem(INSTALL_KEY)) || 0; } catch { /* no storage: shown each visit */ }
+const howToInstall = (ios, ua = navigator.userAgent) => (ios || /iPhone|iPad/.test(ua) ? 'Tap Share, then Add to Home Screen.'
+  : /Android/.test(ua) ? "Open the browser's menu (⋮), then Add to Home screen."
+  : /Firefox\//.test(ua) ? 'Firefox does not install apps. Open this page in Chrome, Edge or Safari to install it.'
+  : /Edg\//.test(ua) ? 'Open the menu (…) at the top right, then Apps, then Install this site as an app.'
+  : /Chrome\//.test(ua) ? "Open Chrome's menu (⋮) at the top right, then Cast, save, and share, then Install."
+  : /Safari\//.test(ua) ? 'In the menu bar, choose File, then Add to Dock.' : 'Open this page in Chrome, Edge or Safari to install it.');
 
 function installHint(prompt) {
   if (prompt !== undefined) installPrompt = prompt;
@@ -3332,6 +3330,9 @@ function installHint(prompt) {
     : 'Tap Share, then Add to Home Screen, so notifications work.';
   $('install-btn').hidden = !installPrompt;
   $('install').hidden = installed || !(installPrompt || ios) || Date.now() - installHidden < 30 * 864e5;
+  $('install-go').hidden = installed || !installPrompt;
+  $('install-how').textContent = installed ? 'Already installed: you are using the app.'
+    : installPrompt ? 'Opens in a window of its own, with its own icon.' : howToInstall(ios);
   footer();
 }
 
@@ -5210,6 +5211,13 @@ async function boot() {
 
 async function init() {
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
+  // An image that fails loads once more a moment later; a logo hides while it fails (the name, never a broken image).
+  ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
+    if (img.tagName !== 'IMG') return;
+    if (img.classList.contains('logo')) img.hidden = type === 'error';
+    if (type === 'error' && !img.dataset.again) { img.dataset.again = '1'; setTimeout(() => img.setAttribute('src', img.getAttribute('src')), 1500); }
+  }, true));
+  if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
   $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
   $('scrim').addEventListener('click', () => document.body.classList.remove('drawer'));
@@ -5248,7 +5256,7 @@ async function init() {
   $('pair-form').addEventListener('submit', pair);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installHint(e); });
   window.addEventListener('appinstalled', () => installHint(null));
-  $('install-btn').addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); });
+  ['install-btn', 'install-go'].forEach((id) => $(id).addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); }));
   $('install-close').addEventListener('click', () => {
     installHidden = Date.now();
     try { localStorage.setItem(INSTALL_KEY, String(installHidden)); } catch { /* hidden for this visit */ }
