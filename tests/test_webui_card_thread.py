@@ -194,7 +194,7 @@ def test_settings_offers_the_conversation_and_keeps_a_stored_choice(app):
     wait_for(lambda: stub.home_posts and stub.home_posts[-1], equals={"answers": "thread"})
     expect(page.locator("#home-note")).to_have_text("Saved.")
     expect(page.locator("input[name='answers'][value='thread']")).to_be_checked()
-    assert stub.cards_in_thread is True and stub.one_list is True
+    wait_for(lambda: (stub.one_list, stub.cards_in_thread), equals=(True, True))
     page.click("#home-rows label:has-text('In Action requests')")
     wait_for(lambda: stub.home_posts[-1], equals={"answers": "requests"})
     wait_for(lambda: (stub.one_list, stub.cards_in_thread), equals=(False, False))

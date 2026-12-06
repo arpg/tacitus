@@ -1188,11 +1188,8 @@ def choices(f: Found, src) -> list[dict]:
 
 def _open_choice(f: Found, src) -> dict:
     """Open it: in Action requests, or in its conversation for a card that
-    lives there (its link names another place than the DM)."""
-    href = str(f.item.get("href") or "")
-    place = href.split("/")[1] if href.startswith("#/") and href.count("/") >= 2 else ""
-    dm = str(getattr(src, "dm", "") or "")
-    return dict(OPEN_THERE) if place and dm and place != dm else dict(OPEN)
+    lives there (the request's `elsewhere`, kept on the item as `_there`)."""
+    return dict(OPEN_THERE) if f.item.get("_there") else dict(OPEN)
 
 
 def _goto(f: Found) -> str:

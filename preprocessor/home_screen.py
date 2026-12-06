@@ -992,6 +992,7 @@ def left(src: Sources) -> list[dict]:
                 "label": _plain(r.get("action"), 40) or "Request", "urgency": urgency, "due": due,
                 "fire": _fire(urgency, due, now), "mins": _mins("request"), "href": _request_href(r, src.dm),
                 "_rid": str(r.get("id") or ""), "_lid": ids[0] if len(ids) == 1 else "", "_conv": convs[0] if convs else "",
+                "_there": bool(r.get("elsewhere")),
                 "_card": str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")}
         if is_kept(r.get("keep_level")):
             card = r.get("card") if isinstance(r.get("card"), dict) else {}
@@ -1546,7 +1547,7 @@ def done(src: Sources, since: float | None = None) -> list[dict]:
             out.append({"id": f"answered:{r.get('id')}", "kind": "answered", "by": "you",
                         "title": kept_name() if is_kept(r.get("keep_level"))
                         else _plain(r.get("text"), 120) or "A request", "at": changed, "href": href,
-                        "_rid": str(r.get("id") or "")})
+                        "_rid": str(r.get("id") or ""), "_there": bool(r.get("elsewhere"))})
     out.sort(key=lambda x: -x["at"])
     return out[:_setting("home.done_max", DONE_MAX)]
 

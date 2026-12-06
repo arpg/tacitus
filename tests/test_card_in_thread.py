@@ -410,7 +410,7 @@ def test_action_requests_and_home_link_to_the_card_in_its_conversation(bot):
 
 def test_home_opens_a_card_in_its_conversation_by_name():
     from preprocessor import home_items as I
-    there = types.SimpleNamespace(item={"href": "#/main/t5/w9"})
+    there = types.SimpleNamespace(item={"href": "#/main/t5/w9", "_there": True})
     here = types.SimpleNamespace(item={"href": "#/dm/t5/w9"})
     src = types.SimpleNamespace(dm="dm")
     assert I._open_choice(there, src)["label"] == "Open it in its conversation"
