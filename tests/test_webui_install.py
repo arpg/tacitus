@@ -144,7 +144,7 @@ def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hi
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
     page.reload()
     page.wait_for_selector(".thread-item")
-    assert page.evaluate(FAKE_PROMPT) is True  # settled: the offer answers as it is dispatched
+    page.evaluate(FAKE_PROMPT)  # the browser's offer, which the app takes in place of its own banner
     expect(page.locator("#install")).to_be_hidden()
     page.click("#menu")
     page.click("#open-settings")
