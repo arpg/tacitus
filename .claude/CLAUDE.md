@@ -29,6 +29,14 @@ never reads it.
   Each GitHub Release lists the entries it shipped; a `#minor` or
   `#major` pull request runs `fold --version vX.Y.0` to move them into
   `CHANGELOG.md` (docs/updates.md, "The changelog").
+- **Several pull requests at once: the merge train.** When the owner asks
+  to land a list, `scripts/merge-train.sh 101 102 103` prints the plan
+  (merges clean, will conflict in which files, not green yet) and changes
+  nothing; `--go` squash merges them in that order as each `ci` turns
+  green, stops at the first red check or conflict with the commands to
+  fix it, and skips merged ones when run again. Merging stays the
+  owner's call: run `--go` only on his word, never arm auto-merge for a
+  chain, and leave the `git pull` it prints (the deploy) to him.
 - **Inbound issues and ideas.** Questions and ideas go to Discussions;
   bugs come through the issue forms with `ea-doctor.py --share` output.
   Triage by hand costs the maintainer's time and the EA's quota, so

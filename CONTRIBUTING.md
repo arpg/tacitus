@@ -285,6 +285,28 @@ smoke, the browser files under stress) run only when a maintainer adds the `full
 Actions > CI > Run workflow on a branch. Run the wall locally
 before you ask for it.
 
+### Landing several pull requests
+
+A maintainer lands several pull requests in a set order with the merge
+train, from any checkout or worktree (it needs `gh` signed in and git
+2.38 or newer):
+
+```bash
+scripts/merge-train.sh 101 102 103        # the plan; nothing changes
+scripts/merge-train.sh --go 101 102 103   # merge them, in this order
+```
+
+The plan simulates each squash merge against the `main` the ones before
+it would leave and prints, for each, whether it merges clean, the files
+it will conflict in, or that its `ci` check is not green yet. `--go`
+squash merges each one once its `ci` check is green on its head; it
+stops at a red check (with the failed jobs and the command to read them),
+at a conflict (with the commands to resolve it; it never resolves one)
+or after `--timeout` (60 minutes). Run the same command again after a
+stop: merged ones are skipped. It never arms auto-merge, never pushes and
+writes no working tree; at the end it prints the `git pull` that deploys,
+without running it.
+
 ## Running a session as the bot
 
 To reproduce the bot's behavior, run a session as `ea-bot` with sending
