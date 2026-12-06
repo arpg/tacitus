@@ -79,6 +79,11 @@ DEFAULTS = {
     # or Codex answered, the second pass on that harness:
     # reply_check_pass.py).
     "room_reply_check": True,
+    # Priority alerts (preprocessor/priority_alerts.py): which new mail the
+    # priority check posts as an alert. "people": mail from someone in
+    # vip_senders.txt and mail the user flagged; "all": those, plus the
+    # sender's importance mark and the urgency words; "off": none.
+    "priority_alerts": {"mode": "people"},
     # Admissions filter (preprocessor/admissions_filter.py): cold mail from
     # prospective PhD/MS students moves to the Outlook folder
     # admissions-inquiries and is summarised weekly. Off unless the install

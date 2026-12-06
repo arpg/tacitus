@@ -239,12 +239,22 @@ esac
 # scheduled runs (preprocessor/scheduled_runs.py): the exit status and,
 # for a failure, the last error line of this run's log. A mode whose last
 # three runs failed shows on the status light; one clean run clears it.
-# A record that cannot be written never changes the run's own exit.
+# A record that cannot be written never changes the run's own exit. A run
+# that posted a status line in place of its work (RUN_FAILED_WHY: Claude
+# was unavailable, the remote briefing failed, a digest stayed in the
+# inbox) is recorded as failed with that line, though it exits 0; its post
+# is a system notice (system_notices.py, `run:<job>`) that stops counting
+# as unread once a later run of the job ends cleanly.
+RUN_FAILED_WHY=""
 on_exit() {
     local rc=$?
+    local rec_rc=$rc
     rm -f "$RUN_MARK"
+    if [[ "$rc" == 0 && -n "${RUN_FAILED_WHY:-}" ]]; then
+        rec_rc=1
+    fi
     "$PYTHON3" "$SCRIPT_DIR/preprocessor/scheduled_runs.py" record --job "$AGENT" \
-        --rc "$rc" --log "$LOG_FILE" >/dev/null 2>&1 || true
+        --rc "$rec_rc" --log "$LOG_FILE" ${RUN_FAILED_WHY:+--error "${RUN_FAILED_WHY}"} >/dev/null 2>&1 || true
     exit "$rc"
 }
 trap on_exit EXIT
@@ -377,7 +387,7 @@ print(items)
             "$PYTHON3" -c "
 import sys; sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
 import chat_alerts as alerts
-alerts.post_to_chat('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.')
+alerts.post_to_chat('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.', diagnostic=True)
 " 2>&1 | tee -a "$LOG_FILE" || true
         fi
         exit 0
@@ -492,6 +502,7 @@ case "$AGENT" in
         elif [[ "$REMOTE_RC" != "3" ]]; then
             REMOTE_BRIEFING=1
             CLAUDE_OUTPUT=":warning: ${AGENT}: the remote briefing failed (rc=${REMOTE_RC}). The run log has the error. No Claude run was made; the next scheduled run tries again."
+            RUN_FAILED_WHY="the remote briefing failed (rc=${REMOTE_RC})"
             log "Remote briefing failed rc=$REMOTE_RC; posting a status line."
         fi
         ;;
@@ -1083,6 +1094,7 @@ if [[ "$VALIDATION" != "ok" && -n "$CLAUDE_OUTPUT" ]]; then
         FIRST_LINE=$(printf '%s' "$CLAUDE_OUTPUT" | head -1 | head -c 160)
         log "Harness-level failure; posting a status line, not the raw CLI error."
         CLAUDE_OUTPUT=":warning: ${AGENT} could not run — Claude was unavailable (${FIRST_LINE}). The attempt is logged; the next scheduled run catches up."
+        RUN_FAILED_WHY="Claude was unavailable (${FIRST_LINE})"
     fi
 fi
 
@@ -1290,14 +1302,19 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
         # below as a post does.
         HOME_KIND=""
         case "$AGENT" in morning-briefing|afternoon-catchup) HOME_KIND="$AGENT" ;; esac
+        # A status line in place of the report is a system notice of the job
+        # (system_notices.py, run:<job>).
+        RUN_NOTICE=""
+        if [[ -n "$RUN_FAILED_WHY" ]]; then RUN_NOTICE="run:${AGENT}"; fi
         set +e
         "$PYTHON3" -c "
 import sys, os
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
 import chat_alerts as alerts
 msg = sys.stdin.read().strip()
-sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])) else 1)
-" "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
+sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2],
+                                           notice=sys.argv[3])) else 1)
+" "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" "$RUN_NOTICE" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
         POST_RC="${PIPESTATUS[0]}"
         set -e
     else
@@ -1378,11 +1395,12 @@ if [[ "$AGENT" == "list-digest" ]]; then
         set -e
         log "list-digest archive (rc=$ARCHIVE_RC): $ARCHIVE_OUT"
         if [[ "$ARCHIVE_RC" != "0" ]]; then
+            RUN_FAILED_WHY="a digest could not be archived"
             "$PYTHON3" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import chat_alerts as alerts
-alerts.post_to_chat("ea-assistant", sys.argv[2])
+alerts.post_to_chat("ea-assistant", sys.argv[2], notice="run:list-digest")
 ' "$SCRIPT_DIR/preprocessor" ":warning: list-digest: a digest was judged but could not be archived; it is still in the inbox. Details: $LOG_FILE" \
                 2>&1 | tee -a "$LOG_FILE" || true
         fi

@@ -40,7 +40,7 @@ SPLIT_MARKER = "---===FF_BRIEFING_SPLIT===---"
 def post_to_chat(channel_key: str, text: str, blocks: Optional[list] = None,
                   priority: str = "normal", _bypass_quiet: bool = False,
                   diagnostic: bool = False, light: str = "", home: str = "", home_run: str = "",
-                  conversation_id: str = "", message_id: str = "") -> bool:
+                  conversation_id: str = "", message_id: str = "", notice: str = "") -> bool:
     """Post a message through chat_notify.post (debug-mode and quiet-hours
     gates, split, route by frontend). `diagnostic=True` marks one of the
     bot's own reports, posted only in debug mode; `light` names the alert
@@ -48,14 +48,15 @@ def post_to_chat(channel_key: str, text: str, blocks: Optional[list] = None,
     names a report the web chat's Home carries (chat_notify.HOME_KINDS),
     `home_run` the run that wrote it. `conversation_id` and `message_id`
     name the mail a post is about: on the web chat it joins that
-    conversation's thread (item_threads).
+    conversation's thread (item_threads). `notice` names a system notice
+    (system_notices.KINDS), which stops counting as unread once settled.
     Returns True on success, deferral, a diagnostic left out, an alert
     the light carries or a report Home carries, False on a real send
     failure."""
     return bool(chat_notify.post(channel_key, text, blocks=blocks, priority=priority,
                                  _bypass_quiet=_bypass_quiet, diagnostic=diagnostic, light=light,
                                  home=home, home_run=home_run, conversation_id=conversation_id,
-                                 message_id=message_id))
+                                 message_id=message_id, notice=notice))
 
 
 # The old name of post_to_chat: plugins and their skills still call it.
@@ -99,33 +100,42 @@ def notify_scheduling_requests(scheduling_data: list, availability: list):
         post_to_chat(scheduling_channel_key(), text)
 
 
+def _alert_reason(email: dict) -> str:
+    """Why the alert fired, in plain words: the detector's own `reason`, or
+    one built from the flags of a row from before it gave one."""
+    if email.get("reason"):
+        return str(email["reason"])
+    try:
+        import priority_alerts
+    except ImportError:
+        from preprocessor import priority_alerts
+    trigs = ["vip"] * bool(email.get("is_vip")) + ["flag"] * bool(email.get("is_flagged"))
+    return priority_alerts.reason(trigs) or ("it looks urgent" if email.get("is_urgent") else "")
+
+
 def notify_priority_emails(priority_data: list):
-    """Post priority alerts to #ea-assistant. On the web chat an alert about
-    a mail conversation that already has a thread there (an earlier alert,
-    a briefing's hand-off) goes into that thread, and an alert about a
-    message the thread already carries posts nothing (item_threads)."""
+    """Post priority alerts to #ea-assistant, each saying why it fired. On
+    the web chat an alert about a mail conversation that already has a
+    thread there (an earlier alert, a briefing's hand-off) goes into that
+    thread, and an alert about a message the thread already carries posts
+    nothing (item_threads). Each is recorded as a system notice
+    (system_notices): once its mail is answered, archived or closed it
+    stops counting as unread."""
     if not priority_data:
         return
 
     for email in priority_data:
-        flags = []
-        if email.get("is_vip"):
-            flags.append("⭐ VIP")
-        if email.get("is_urgent"):
-            flags.append("🔴 Urgent")
-        if email.get("is_flagged"):
-            flags.append("🚩 Flagged")
-
+        why = _alert_reason(email)
         text = (
-            f"{' '.join(flags)} *New priority email*\n"
+            f"*New priority email*{': ' + why if why else ''}.\n"
             f"From: {email['from_name'] or email['from']}\n"
             f"Subject: {email['subject']}\n"
             f"Received: {email['received'][:16].replace('T', ' ')}\n"
             f"Preview: _{email['body_preview'][:200]}_\n\n"
-            f"Reply *draft* to have Claude compose a response."
+            f"Reply *draft* for a draft reply."
         )
         # Tag as urgent so it sorts to the top of the morning digest (and can
         # break through quiet hours if the user sets allow_urgent).
         post_to_chat("ea-assistant", text, priority="urgent",
                       conversation_id=email.get("conversation_id") or "",
-                      message_id=email.get("message_id") or "")
+                      message_id=email.get("message_id") or "", notice="priority")
