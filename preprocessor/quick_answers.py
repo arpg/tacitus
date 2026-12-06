@@ -44,7 +44,7 @@ The actions (QuickAnswers.answer):
            conversation ended in a failure the bot posted (Failures),
            within RETRY_HOURS. One line says so, and the bot runs that
            message again through the model path. The record is taken
-           (Failures.take), so the Retry button on the failure line, which
+           (Failures.take), so the Try again button on the failure line, which
            reads the same record, does not run it a second time.
 
 Each answer returns a line for the conversation's model session
@@ -286,7 +286,7 @@ class Failures:
              now: float | None = None) -> dict | None:
         """The conversation's failed turn when it is the one of `msg_id`,
         from the last RETRY_HOURS, taken off the record so it runs again
-        once (a typed "try again" or the Retry button, whichever comes
+        once (a typed "try again" or the Try again button, whichever comes
         first); else None, and the record is unchanged."""
         now = time.time() if now is None else now
         key = f"{channel}|{thread}"

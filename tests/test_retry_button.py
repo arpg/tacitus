@@ -1,5 +1,5 @@
-"""Retry on a failed turn: the line the bot posts when a turn fails carries
-a Retry button that runs the owner's message again through the normal
+"""Try again on a failed turn: the line the bot posts when a turn fails carries
+a Try again button that runs the owner's message again through the normal
 path, once (ea-chat-bot.py _failed_line, _retry_button, handle_retry_turn).
 
 The button reads the record a typed "try again" reads (quick_answers.
@@ -61,7 +61,7 @@ def test_a_failed_turn_s_line_carries_retry_and_one_tap_runs_the_message_again(r
     card = line["card"]
     assert card["title"] == LINE and card["undo"] and card["kind"] == "retry"
     assert [(a["id"], a["label"], a["value"]) for a in card["actions"]] == [
-        ("retry_turn", ":repeat: Retry", {"msg_id": mid})]
+        ("retry_turn", ":repeat: Try again", {"msg_id": mid})]
     assert not ts.is_live_card(line, time.time())        # no request: it waits on nobody
     assert "x" in str(fe.store.message("main", mid).get("reactions"))
     fe.web_action("main", line["id"], "retry_turn")()

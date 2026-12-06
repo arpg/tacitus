@@ -413,7 +413,7 @@ a quick close opens the row again, holds it, and sets the conversation to
 Not done as its header button does.
 
 The line the bot posts when a turn fails (an error, no output, or a turn
-that never started) carries a Retry button where the failure is recorded
+that never started) carries a Try again button where the failure is recorded
 (the web chat alone, whether or not the quick answers are on; not a side
 session's or a hand-off's turn, and not in Action requests). One tap runs
 the failed message again through the normal path, as a reply in the

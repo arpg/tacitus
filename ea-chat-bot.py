@@ -16742,14 +16742,14 @@ RETRY_SAID = ":repeat: Trying your message again."
 def _failed_line(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind: str,
                  text: str, *, side: str = "") -> None:
     """Post the line that says this turn failed, record the failure for a
-    retry (_quick_failed), and put the Retry button on the line."""
+    retry (_quick_failed), and put the Try again button on the line."""
     ref = FRONTEND.post(channel=channel, thread_ts=thread_ts, text=text)
     _quick_failed(channel, thread_ts, msg_ts, user_msg, kind, side=side)
     _retry_button(channel, thread_ts, msg_ts, ref, text)
 
 
 def _retry_button(channel: str, thread_ts: str, msg_ts: str, ref, text: str) -> bool:
-    """Draw the failure line `ref` again as a note with a Retry button,
+    """Draw the failure line `ref` again as a note with a Try again button,
     when the record holds this message's failure (a turn the owner can run
     again: the web chat alone, no side session, no hand-off) and the line
     is not in Action requests. The note waits on nobody (`undo`): it is no
@@ -16761,7 +16761,7 @@ def _retry_button(channel: str, thread_ts: str, msg_ts: str, ref, text: str) -> 
             return False
         card = _chat.ConfirmationCard(
             kind="retry", title=text, fallback_text=text,
-            actions=[_chat.CardAction(RETRY_ACTION, ":repeat: Retry", {"msg_id": str(msg_ts)},
+            actions=[_chat.CardAction(RETRY_ACTION, ":repeat: Try again", {"msg_id": str(msg_ts)},
                                       "primary", "retry")],
             block_id=f"retry_{uuid.uuid4().hex[:12]}", no_default=True, undo=True)
         if not FRONTEND.update_card(ref, card):
@@ -16770,41 +16770,42 @@ def _retry_button(channel: str, thread_ts: str, msg_ts: str, ref, text: str) -> 
             _CARDS.add(ref, card, code=None)
         return True
     except Exception as e:
-        log.warning(f"the failure line in {thread_ts} has no Retry button: {e}")
+        log.warning(f"the failure line in {thread_ts} has no Try again button: {e}")
         return False
 
 
 @app.action(RETRY_ACTION)
 def handle_retry_turn(ev: "_chat.ActionEvent"):
-    """Retry on a failure line: the owner's message whose turn failed runs
+    """Try again on a failure line: the owner's message whose turn failed runs
     again through the normal path, once. The record is taken
     (Failures.take), so a second tap, or a typed "try again" after the tap,
     runs nothing; the button gives way to a line that says so."""
     if not _verify_button_user(ev):
         return
     v = ev.value if isinstance(ev.value, dict) else {}
-    channel, thread_ts, msg_ts = ev.card.channel, ev.card.thread_key, str(v.get("msg_id") or "")
+    # `ts`: the failed message's own id, the key the dedupe guard takes.
+    channel, thread_ts, ts = ev.card.channel, ev.card.thread_key, str(v.get("msg_id") or "")
     row = (getattr(FRONTEND, "store", None) and FRONTEND.store.message(channel, ev.card.id)) or {}
     said = str(row.get("text") or "").strip()
-    rec = _quick_failures().take(channel, thread_ts, msg_ts) if msg_ts else None
+    rec = _quick_failures().take(channel, thread_ts, ts) if ts else None
     with _active_lock:
-        running = rec is not None and msg_ts in _active_threads
+        running = rec is not None and ts in _active_threads
         if rec is not None and not running:
-            _active_threads.add(msg_ts)
+            _active_threads.add(ts)
     line = RETRY_SAID if rec is not None and not running else \
         ":information_source: That message already ran again."
     _replace_buttons_with_status(channel, ev.card.id, f"{said}\n{line}" if said else line)
     if rec is None or running:
         return
     try:
-        FRONTEND.unreact(channel, msg_ts, "x")
+        FRONTEND.unreact(channel, ts, "x")
     except Exception:
         pass
-    log.info(f"retry tapped in {thread_ts}: message {msg_ts} runs again ({rec.get('kind')})")
+    log.info(f"retry tapped in {thread_ts}: message {ts} runs again ({rec.get('kind')})")
     # A reply in the conversation, which holds the failure line now, as a
     # typed "try again" runs it.
     threading.Thread(target=handle_message_async,
-                     args=(channel, thread_ts, msg_ts, str(rec.get("user_msg") or ""),
+                     args=(channel, thread_ts, ts, str(rec.get("user_msg") or ""),
                            ev.user_id, True), daemon=True).start()
 
 
@@ -16842,7 +16843,7 @@ def handle_message_async(
     # and the drafts it made or revised: a Replies row's card reads its
     # outcome from them (_reply_turn_ended).
     turn_end, run_drafts = "", []
-    # A turn that wrote nothing: its line gets the Retry button once posted.
+    # A turn that wrote nothing: its line gets the Try again button once posted.
     failed_ref = False
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
@@ -18170,7 +18171,7 @@ Reminders:
             )
             log.info(f"Posted chunk {i+1}/{len(chunks)} to Slack thread {thread_ts}")
         if failed_ref and chunks:
-            # The turn wrote nothing: its line carries the Retry button.
+            # The turn wrote nothing: its line carries the Try again button.
             _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
 
         # Swap eyes → checkmark on success
