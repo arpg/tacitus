@@ -3148,15 +3148,19 @@ def cmd_reschedule_brief(args):
     caller for the Reschedule button."""
     user = _user_email()
     msgs: list = []
+    # The thread comes from the mail client (graph_client, or the Gmail
+    # backend), which need not be the calendar client `graph` is.
+    import accounts
+    mail = accounts.mail()
     if args.conversation_id:
         try:
-            msgs, _trunc = graph.get_conversation_messages(args.conversation_id, top=30)
+            msgs, _trunc = mail.get_conversation_messages(args.conversation_id, top=30)
         except Exception as e:
             print(json.dumps({"error": f"thread read failed: {e}"}))
             return
     elif args.message_id:
         try:
-            msgs = [graph.get_message_full(args.message_id)]
+            msgs = [mail.get_message_full(args.message_id)]
         except Exception as e:
             print(json.dumps({"error": f"message read failed: {e}"}))
             return

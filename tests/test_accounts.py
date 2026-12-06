@@ -174,7 +174,12 @@ NOW = accounts_sites.sites()
 # Intake's one module import became two seam calls: its mail client and
 # its calendar client, side by side where the import was.
 SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
-NOW_ROUTED = [s for s in NOW["accounts"] if (s["file"], s["scope"], s["kind"]) not in SPLIT]
+# Seam calls with no import before them: the reschedule brief read its
+# thread through the solver's calendar client and now reads it through the
+# mail client, which on a Gmail install is not the calendar's.
+ADDED = {("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail")}
+NOW_ROUTED = [s for s in NOW["accounts"]
+              if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
 ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]
 
 

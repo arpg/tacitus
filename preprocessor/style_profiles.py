@@ -936,8 +936,9 @@ def _fetch_sent(days: int) -> list:
 
     `get_sent` selects bodyPreview, which Outlook caps at 255 chars, so
     a profile built from it stores openings and never an ending. Ask for
-    `body` explicitly and fall back to previews if the folder query is
-    unavailable. Raises when neither read works.
+    `body` explicitly (get_sent_full, on Outlook or Gmail alike) and fall
+    back to previews if that read is unavailable. Raises when neither read
+    works.
     """
     import accounts
     graph = accounts.mail()
@@ -945,12 +946,7 @@ def _fetch_sent(days: int) -> list:
     cutoff = (datetime.now(timezone.utc)
               - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        return graph.graph_get_all("/me/mailfolders/sentitems/messages", {
-            "$select": graph.MAIL_FIELDS_FULL,
-            "$filter": f"sentDateTime ge {cutoff}",
-            "$orderby": "sentDateTime desc",
-            "$top": 100,
-        })
+        return graph.get_sent_full(cutoff)
     except Exception as exc:
         print(json.dumps({"warning": f"full-body fetch failed ({exc}); "
                                      "falling back to previews"}),

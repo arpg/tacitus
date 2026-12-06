@@ -56,6 +56,9 @@ class Graph:
     def __init__(self, bulk=(), fail=()):
         self.bulk, self.fail, self.gets = set(bulk), set(fail), []
 
+    def get_message_fields(self, mid, fields):
+        return self.graph_get(f"/me/messages/{mid}", {"$select": ",".join(fields)})
+
     def graph_get(self, url, params=None):
         mid = url.rsplit("/", 1)[-1]
         self.gets.append(mid)
@@ -270,6 +273,12 @@ def test_old_copies_age_out(d):
 class TagGraph:
     def __init__(self):
         self.patches = []
+
+    def set_categories(self, mid, cats):
+        return self.graph_patch(f"/me/messages/{mid}", {"categories": list(cats)})
+
+    def get_folder_conversation(self, folder, cid, fields, top=50):
+        return self.graph_get(f"/me/mailFolders/{folder}/messages").get("value", [])
 
     def graph_patch(self, endpoint, body):
         self.patches.append(endpoint)

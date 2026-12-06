@@ -130,6 +130,58 @@ Calendar (`accounts.calendar()`):
   plus `days_ahead`), recurring ones expanded, in start order.
 - get_working_hours() -> dict. `{"daysOfWeek", "startTime", "endTime",
   "timeZone": {"name"}}`, or {} when the account keeps none.
+
+The other readers (READER_CONTRACT)
+-----------------------------------
+
+What the mail tagger (and the plugin mail fetch of its tick), the list
+digests, the admissions filter, the writing-style refresh, the sent index
+and the reschedule brief call on accounts.mail() beyond the contract
+above. Each graph_client function makes the request its reader made
+itself before (tests/test_accounts_readers.py); the Gmail backend's
+mapping is in gmail_backend.py, "The readers". A write (set_categories,
+ensure_folder, move_message) on Gmail needs the sign-in that allows label
+changes (gmail_client.py setup --labels); without it the backend raises
+gmail_backend.LabelsNotAllowed, a PermissionError whose sentence names
+that sign-in.
+
+- list_folder_messages(folder, top=25, order_by="receivedDateTime",
+  since=None) -> (list[message], has_more). The newest page of one folder
+  since a time. The tagger's tick.
+- get_folder_conversation(folder, conversation_id, fields, top=50) ->
+  list[dict]. The named fields of a thread's messages in one folder. The
+  tagger's answered pass.
+- set_categories(message_id, categories) -> dict. Replace the message's
+  categories (Gmail: its own labels, each made the first time it is used;
+  system labels stay). The tagger.
+- get_message_fields(message_id, fields) -> dict, as above, with `body`,
+  `internetMessageId` and `internetMessageHeaders` as well. The plugin mail
+  fetch.
+- get_list_mail(lists, days_back) -> list[message]. Inbox mail of the
+  window that may be list mail; list_digest.match_list decides. Graph: the
+  whole window. Gmail: the window's mail from a list's sender or carrying a
+  list's address in List-Id (`list:`), each message with `listAddress`.
+- ensure_folder(name) -> str. The id of a top-level folder (Gmail: a
+  label), made when missing. The admissions filter.
+- move_message(message_id, destination) -> dict with the message's `id`
+  after the move. `destination` is a folder id or "archive". Gmail: the
+  destination's label goes on (none for "archive") and INBOX comes off;
+  the id stays. Every move is recorded for ledger_sync (ea_moves). The
+  admissions filter, the list digest archive.
+- get_folder(name) as above, for "sentitems", "drafts" and "deleteditems"
+  too (Gmail: SENT, DRAFT, TRASH). The admissions filter.
+- list_conversation_messages(conversation_id, fields, top=50) and
+  list_messages_from(address, fields, top=50) -> list[dict]. Every message
+  of a thread, or from one address, in any folder. The admissions filter.
+- get_messages(folder) as above, where `folder` may also be the id
+  ensure_folder gave. The admissions filter's weekly collection.
+- get_sent_full(since) -> list[message] with `body`, newest first. The
+  style refresh.
+- get_sent_page(since, fields, top, cursor=None) -> (list[message], next
+  cursor or None), oldest first. The sent index.
+- get_conversation_messages, get_message_full as above. The reschedule
+  brief, which reads its thread through accounts.mail(), not through the
+  solver's calendar client.
 """
 from __future__ import annotations
 
@@ -154,6 +206,19 @@ MAIL_CONTRACT = {
     "get_message_fields": (("message_id", "fields"), "dict"),
     "get_conversation_fields": (("conversation_id", "fields", "top="), "list[dict]"),
     "throttled_calls": ((), "int"),
+}
+
+READER_CONTRACT = {
+    "list_folder_messages": (("folder", "top=", "order_by=", "since="), "(list[message], bool)"),
+    "get_folder_conversation": (("folder", "conversation_id", "fields", "top="), "list[dict]"),
+    "set_categories": (("message_id", "categories"), "dict"),
+    "get_list_mail": (("lists", "days_back"), "list[message]"),
+    "ensure_folder": (("name",), "str"),
+    "move_message": (("message_id", "destination"), "dict"),
+    "list_conversation_messages": (("conversation_id", "fields", "top="), "list[dict]"),
+    "list_messages_from": (("address", "fields", "top="), "list[dict]"),
+    "get_sent_full": (("since",), "list[message]"),
+    "get_sent_page": (("since", "fields", "top", "cursor="), "(list[message], str | None)"),
 }
 
 CALENDAR_CONTRACT = {

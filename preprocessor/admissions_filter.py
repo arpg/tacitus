@@ -11,7 +11,8 @@ turns it into a needs-response row.
 Division of labour:
   * `sweep` (this module, as the owner, zero Claude tokens): reads the
     recent inbox, judges each new outside message with `classify`, and
-    moves the matches to the Outlook folder FOLDER_NAME. It runs from a
+    moves the matches to the folder FOLDER_NAME (on Gmail, the label of
+    that name, with the INBOX label taken off). It runs from a
     five-minute cron around the clock and at the start of every
     preprocess mode, so no other detector sees an inquiry first.
   * `collect` (preprocess --mode admissions-digest): the last week of the
@@ -441,21 +442,16 @@ def _prefilter(msg: dict, ctx: dict) -> bool:
     return not exclusion(msg, ctx)
 
 
-# ── Outlook ───────────────────────────────────────────────────────────
+# ── the mailbox (accounts.mail(): graph_client, or a Gmail account) ──
 
 def ensure_folder(graph, state: dict) -> str:
-    """The id of FOLDER_NAME at the top of the mailbox, created when it is
-    missing. The id is cached in state and re-checked when a move fails."""
+    """The id of FOLDER_NAME at the top of the mailbox (on Gmail, the label
+    of that name), created when it is missing. The id is cached in state
+    and re-checked when a move fails."""
     fid = state.get("folder_id") or ""
     if fid:
         return fid
-    data = graph.graph_get("/me/mailFolders",
-                           {"$filter": f"displayName eq '{FOLDER_NAME}'", "$top": 5})
-    hits = data.get("value") or []
-    if hits:
-        fid = hits[0]["id"]
-    else:
-        fid = graph.graph_post("/me/mailFolders", {"displayName": FOLDER_NAME})["id"]
+    fid = graph.ensure_folder(FOLDER_NAME)
     state["folder_id"] = fid
     return fid
 
@@ -613,14 +609,12 @@ def sweep(*, days: int = SWEEP_DAYS, dry_run: bool = False, graph=None,
         try:
             folder_id = folder_id or ensure_folder(graph, state)
             try:
-                res = graph.graph_post(f"/me/messages/{m['id']}/move",
-                                       {"destinationId": folder_id})
+                res = graph.move_message(m["id"], folder_id)
             except Exception:
                 # a stale cached folder id (deleted or renamed by hand)
                 state["folder_id"] = ""
                 folder_id = ensure_folder(graph, state)
-                res = graph.graph_post(f"/me/messages/{m['id']}/move",
-                                       {"destinationId": folder_id})
+                res = graph.move_message(m["id"], folder_id)
         except Exception as e:
             print(f"admissions_filter: move failed for {m.get('subject')!r}: {e}",
                   file=sys.stderr)
@@ -683,7 +677,7 @@ def _keep_folder_ids(graph, state: dict) -> set[str]:
     for wk in KEEP_FOLDERS:
         if not ids.get(wk):
             try:
-                ids[wk] = graph.graph_get(f"/me/mailFolders/{wk}", {"$select": "id"})["id"]
+                ids[wk] = graph.get_folder(wk)["id"]
             except Exception:
                 ids[wk] = ""
     return {v for v in ids.values() if v}
@@ -723,9 +717,7 @@ def file_conversation(conversation_id: str, *, force: bool = False, graph=None,
     if not conversation_id:
         return {"admissions": False, "moved": 0}
     state = load_state(state_path)
-    msgs = graph.graph_get_all("/me/messages", {
-        "$filter": f"conversationId eq '{conversation_id}'",
-        "$select": _CONV_FIELDS, "$top": 50})
+    msgs = graph.list_conversation_messages(conversation_id, _CONV_FIELDS, top=50)
     msgs = [m for m in msgs if not m.get("isDraft")]
     user = _user_addresses()
     if not force and not is_admissions_conversation(msgs, graph, user):
@@ -737,7 +729,7 @@ def file_conversation(conversation_id: str, *, force: bool = False, graph=None,
         if _addr(m.get("from")) in user or m.get("parentFolderId") in keep:
             continue
         try:
-            res = graph.graph_post(f"/me/messages/{m['id']}/move", {"destinationId": folder_id})
+            res = graph.move_message(m["id"], folder_id)
         except Exception as e:
             print(f"admissions_filter: filing {m.get('subject')!r} failed: {e}", file=sys.stderr)
             continue
@@ -762,9 +754,7 @@ def file_senders(addresses: list[str], *, graph=None, state_path: Path | None = 
     convs: dict[str, str] = {}
     for a in addresses:
         a = a.strip().lower()
-        for m in graph.graph_get_all("/me/messages", {
-                "$filter": f"from/emailAddress/address eq '{a}'",
-                "$select": "id,conversationId", "$top": 50}):
+        for m in graph.list_messages_from(a, "id,conversationId", top=50):
             if m.get("conversationId"):
                 convs[m["conversationId"]] = a
     out = {"conversations": len(convs), "moved": 0}

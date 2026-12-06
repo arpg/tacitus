@@ -416,8 +416,16 @@ def sync(*, since: str = "", max_pages: int = 0, con: sqlite3.Connection | None 
             import accounts
             graph = accounts.mail()
 
-            def fetch(url, params):
-                return graph.graph_get(url, params)
+            def page_of(cursor):
+                return graph.get_sent_page(start, SELECT, PAGE, cursor)
+        else:
+            # A test's fetch(url, params): Graph's own paging by nextLink.
+            def page_of(cursor):
+                data = fetch(cursor, None) if cursor else fetch(
+                    "/me/mailfolders/sentitems/messages", {
+                        "$select": SELECT, "$filter": f"sentDateTime ge {start}",
+                        "$orderby": "sentDateTime asc", "$top": PAGE})
+                return data.get("value") or [], data.get("@odata.nextLink")
         if matcher is None:
             import ea_written
             matcher = ea_written.load()
@@ -427,13 +435,11 @@ def sync(*, since: str = "", max_pages: int = 0, con: sqlite3.Connection | None 
 
             def embedder(texts):
                 return embed(texts, endpoint=endpoint, model=model)
-        url, params = "/me/mailfolders/sentitems/messages", {
-            "$select": SELECT, "$filter": f"sentDateTime ge {start}",
-            "$orderby": "sentDateTime asc", "$top": PAGE}
-        while url:
+        cursor, first = None, True
+        while first or cursor:
+            first = False
             try:
-                data = fetch(url, params)
-                page = data.get("value") or []
+                page, cursor = page_of(cursor)
                 got = add(con, page, matcher=matcher, embedder=embedder,
                           model=totals.get("model", ""))
             except Exception as e:
@@ -446,7 +452,6 @@ def sync(*, since: str = "", max_pages: int = 0, con: sqlite3.Connection | None 
             if last:
                 _state(con, "watermark", last)
                 con.commit()
-            url, params = data.get("@odata.nextLink"), None
             if max_pages and totals["pages"] >= max_pages:
                 break
         totals["watermark"] = _state(con, "watermark")

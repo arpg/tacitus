@@ -2000,6 +2000,90 @@ def get_conversation_fields(conversation_id: str, fields, top: int = 25) -> list
     return data.get("value") or []
 
 
+# The other readers' reads and writes (accounts.READER_CONTRACT): the mail
+# tagger, the list digests, the admissions filter, the style refresh and
+# the sent index. Each makes the request its reader made itself before the
+# readers took them from named functions (tests/test_accounts_readers.py).
+
+def _fields_param(fields) -> str:
+    return fields if isinstance(fields, str) else ",".join(fields)
+
+
+def get_folder_conversation(folder: str, conversation_id: str, fields, top: int = 50) -> list:
+    """The named fields of the messages of one conversation in one folder
+    (a well-known name), one page of up to `top`."""
+    data = graph_get(f"/me/mailFolders/{folder}/messages", {
+        "$filter": f"conversationId eq '{_odata_quote(conversation_id)}'",
+        "$select": _fields_param(fields), "$top": top})
+    return data.get("value", [])
+
+
+def set_categories(message_id: str, categories) -> dict:
+    """Replace the categories list on one message."""
+    return graph_patch(f"/me/messages/{message_id}", {"categories": list(categories)})
+
+
+def ensure_folder(name: str) -> str:
+    """The id of the top-level folder `name`, created when it is missing."""
+    data = graph_get("/me/mailFolders", {"$filter": f"displayName eq '{name}'", "$top": 5})
+    hits = data.get("value") or []
+    if hits:
+        return hits[0]["id"]
+    return graph_post("/me/mailFolders", {"displayName": name})["id"]
+
+
+def move_message(message_id: str, destination: str) -> dict:
+    """Move one message to a folder (an id or a well-known name such as
+    "archive"); the answer carries the message's new id. graph_post
+    records the move for ledger_sync (ea_moves)."""
+    return graph_post(f"/me/messages/{message_id}/move", {"destinationId": destination})
+
+
+def list_conversation_messages(conversation_id: str, fields, top: int = 50) -> list:
+    """The named fields of every message of one conversation, in any
+    folder, every page."""
+    return graph_get_all("/me/messages", {
+        "$filter": f"conversationId eq '{conversation_id}'",
+        "$select": _fields_param(fields), "$top": top})
+
+
+def list_messages_from(address: str, fields, top: int = 50) -> list:
+    """The named fields of every message from one address, every page."""
+    return graph_get_all("/me/messages", {
+        "$filter": f"from/emailAddress/address eq '{address}'",
+        "$select": _fields_param(fields), "$top": top})
+
+
+def get_list_mail(lists, days_back: int) -> list:
+    """The inbox mail of the last `days_back` days that may belong to the
+    mailing lists (list_digest's `lists`): on Outlook the whole window,
+    matched by sender and recipients in list_digest.match_list."""
+    return get_messages("inbox", days_back=days_back)
+
+
+def get_sent_full(since: str) -> list:
+    """Sent mail since a Graph datetime literal, newest first, with bodies
+    (get_sent selects bodyPreview, which Outlook caps at 255 chars)."""
+    return graph_get_all("/me/mailfolders/sentitems/messages", {
+        "$select": MAIL_FIELDS_FULL,
+        "$filter": f"sentDateTime ge {since}",
+        "$orderby": "sentDateTime desc",
+        "$top": 100,
+    })
+
+
+def get_sent_page(since: str, fields, top: int, cursor: Optional[str] = None) -> tuple:
+    """One page of sent mail since `since`, oldest first: (messages, the
+    cursor of the next page or None). The first call passes no cursor."""
+    if cursor:
+        data = graph_get(cursor, None)
+    else:
+        data = graph_get("/me/mailfolders/sentitems/messages", {
+            "$select": _fields_param(fields), "$filter": f"sentDateTime ge {since}",
+            "$orderby": "sentDateTime asc", "$top": top})
+    return data.get("value") or [], data.get("@odata.nextLink")
+
+
 def get_message_full(message_id: str) -> dict:
     """Fetch a single message with full body."""
     return graph_get(f"/me/messages/{_id(message_id)}", {"$select": MAIL_FIELDS_FULL})
