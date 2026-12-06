@@ -396,6 +396,11 @@ echo -n "ea-bot cannot read Outlook token: "; \
     elif [ -e "$EA_BOT_EA_DIR/auth/msal_token_cache.json" ]; then echo "OK (locked -- mediated)"; \
     else echo "n/a (no token minted yet)"; fi
 echo ""
+if [ -n "${EA_APPLY_HOST:-}" ]; then
+    # deploy/apply-host.sh goes on with the login, the hardening and the rest.
+    echo "Done. The root step goes on with the next steps."
+    exit 0
+fi
 echo "=== Next Steps ==="
 echo "1. Re-login or run 'newgrp ea' for group membership to take effect"
 echo "2. Log ea-bot's Claude Code in (/login, then Ctrl+C); the claude.ai Gmail and"

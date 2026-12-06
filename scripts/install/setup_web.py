@@ -152,6 +152,9 @@ class SetupServer(http.server.ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.doctor_lock = threading.Lock()
         self.inbox: dict | None = None
+        # The phases posted this session: a later phase left out of them
+        # gets its question defaults when the page finishes.
+        self.posted: set[str] = set()
         self.idle_s = idle_s
         self.last_seen = time.monotonic()
         self.tz = tz
@@ -387,6 +390,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             out = io.StringIO()
             try:
                 with contextlib.redirect_stdout(out):
+                    if pid == "state":
+                        # The first run's end: each later phase nobody has
+                        # answered gets the defaults Enter would give it.
+                        user_init.write_later_defaults(ctx, srv.posted, srv.inbox)
                     result = user_init.apply_phase(pid, values, ctx,
                                                    srv.inbox if pid == "autonomy" else None)
             except user_init.AnswerError as e:
@@ -405,6 +412,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 sys.stdout.flush()
             if pid == "inbox":
                 srv.inbox = result
+            srv.posted.add(pid)
         lines = [ln.strip() for ln in out.getvalue().splitlines() if ln.strip()]
         saved = [m.group(1) for m in map(_SAVED.match, lines) if m]
         self._json(200, {"ok": True, "saved": saved,

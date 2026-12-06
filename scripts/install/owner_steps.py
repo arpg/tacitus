@@ -13,17 +13,22 @@ runs itself; the setup page lists them too, for a person who finishes at
 the terminal (`page`).
 
     python3 scripts/install/owner_steps.py list [--mode M] [--platform linux|macos]
-        [--chat web|slack] [--no-google] [--codex] [--drive] [--json]
+        [--chat web|slack] [--no-google] [--codex] [--drive] [--harness claude|codex] [--json]
     python3 scripts/install/owner_steps.py summary [--mode M] [--platform linux|macos]
+        [--harness claude|codex]
 
 `list` prints the owner's steps for one install; `summary` prints the
-short count install.sh shows. Standard library only: install.sh runs it
-before the Python packages are installed.
+short count install.sh shows. `--harness` is the program setup runs on:
+install.sh records it (recorded_harness), and with codex the steps that
+would be typed in Claude Code are typed in a terminal and the Codex
+sign-in is one of them. Standard library only: install.sh runs it before
+the Python packages are installed.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import textwrap
 from pathlib import Path
@@ -35,6 +40,7 @@ import setup_questions as Q  # noqa: E402
 
 MODES = ("reviewer", "assistant", "collaborator")
 PLATFORMS = ("linux", "macos")
+HARNESSES = ("claude", "codex")
 FLAGS = ("password", "browser", "device", "it_wait")
 WEB_SERVE_LINE = (f"sudo tailscale serve --bg --https={Q.WEB_SERVE_PORT} --set-path "
                   f"{Q.WEB_BASE_PATH} http://127.0.0.1:{Q.WEB_PORT}{Q.WEB_BASE_PATH}")
@@ -44,9 +50,27 @@ PY = {"linux": "/usr/bin/python3", "macos": "/opt/homebrew/bin/python3"}
 
 HERE_PROMPT = "Claude Code, with a `!` in front"
 SECOND = "the second terminal"
-OUTLOOK_WHY = ("The EA reads your mail and calendar only after you sign in. The token stays "
+# Where a Claude Code step is typed when setup runs without Claude Code.
+TERMINAL = "a terminal in the checkout"
+
+
+def harness_file() -> Path:
+    """Where install.sh records the program setup runs on."""
+    named = os.environ.get("EA_HARNESS_FILE") or ""
+    return Path(named) if named else Path.home() / ".local" / "share" / "ea-system" / "harness"
+
+
+def recorded_harness() -> str:
+    """claude or codex, as install.sh recorded it; "" when nothing usable is
+    recorded."""
+    try:
+        word = harness_file().read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+    return word if word in HARNESSES else ""
+OUTLOOK_WHY = ("{assistant} reads your mail and calendar only after you sign in. The token stays "
                "on this machine, in a file only you can read.")
-DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so the EA cannot "
+DRIVE_WHY = ("A Google Docs link in your mail is private to your account, so {assistant} cannot "
              "open it without this sign-in. The sign-in is read only.")
 DRIVE_FIRST = ("Turn on the Google Drive API in the same Google Cloud project first "
                "(docs/SETUP.md 'Google Drive'). ")
@@ -71,15 +95,17 @@ def _step(id_: str, title: str, why: str, text, commands=(), *, owner: bool = Fa
 # google, codex, drive (Drive accounts named), drafting.
 STEPS: list[dict] = [
     _step("installer", "Start the installer",
-          "It installs Claude Code and the Python packages, then opens setup.",
-          "Installs Claude Code and the Python packages, then opens setup.",
+          "It installs Claude Code (unless Codex is here in its place) and the Python "
+          "packages, then opens setup.",
+          "Installs Claude Code, or uses Codex when only Codex is here, and the Python "
+          "packages, then opens setup.",
           ["./install.sh"], owner=True, page=False, where="a terminal on this machine"),
     _step("checkout", "Go to the checkout",
           "Every command below names its scripts from the checkout.",
           "Run each command below from the checkout, in a terminal on this machine.",
           ["cd {repo}"]),
     _step("packages", "Install the packages and templates",
-          "The EA's scripts need these Python packages, and every config file this page "
+          "{assistant}'s scripts need these Python packages, and every config file this page "
           "did not write starts from its template.",
           "Installs the Python packages, copies the config templates this page did not "
           "write and saves the cron lines without installing them.",
@@ -106,7 +132,7 @@ STEPS: list[dict] = [
                           "the other path. Then answer the Outlook screen again.",
                   "commands": []}}),
     _step("google-app", "Make the Google OAuth app",
-          "The EA signs in to Google through an app of your own, so no one else holds "
+          "{assistant} signs in to Google through an app of your own, so no one else holds "
           "the access.",
           "A project, the Calendar API, the consent screen published, and a Desktop client "
           "whose JSON you save as ~/.ea/auth/google_client_secret.json "
@@ -136,69 +162,78 @@ STEPS: list[dict] = [
           "A draft that matches your greetings, sign-offs and tone needs fewer edits.",
           "Reads 90 days of sent mail, once Outlook is signed in.",
           ["python3 scripts/install/user_init.py --style-only"], when={"drafting": True}),
-    _step("service-account", "Create the service account",
-          "The EA runs as its own user, so a message that tricks it cannot reach your "
-          "files, your tokens or your Send button.",
-          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
-          "the sudoers rule. After it, this page can no longer write the config.",
-          {"linux": ["sudo ./scripts/install/setup-ea-user.sh"],
-           "macos": ["sudo ./scripts/install/setup-ea-user-macos.sh"]},
-          owner=True, where=SECOND, password=True),
-    _step("bot-login", "Log ea-bot's Claude Code in",
-          "The EA works through its own Claude login, kept apart from your own Claude "
-          "Code sessions.",
-          {"linux": "Then type /login, and Ctrl+C when it is done.",
-           "macos": "ea-bot has no keychain: the token goes in ea-bot's settings "
-                    "(docs/macos-claude-binary.md)."},
-          {"linux": ["sudo -u ea-bot env HOME={home} claude"],
-           "macos": ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude "
-                     "setup-token"]},
-          owner=True, where=SECOND, browser=True),
+    _step("slack-app", "Set up the Slack app",
+          "{assistant} talks to you in this chat, and the bot needs its settings to connect.",
+          "docs/SETUP.md 'Slack': the app, its scopes, Socket Mode and the private channel. "
+          "The tokens and ids you gave above are saved; the root step below starts the bot.",
+          owner=True, where="Slack's app settings, in a browser",
+          when={"chat": True, "chat_platform": "slack"}, browser=True),
+    # Linux: every step that needs your password is this one command, which
+    # runs only what its checks find missing (deploy/apply-host.sh): the
+    # service account, the install overlay, ea-bot's token login, the web
+    # chat's tailscale serve line, the hardening, the cron lines, then the
+    # root scripts the boundary audit names.
+    _step("root", "Run the one root step",
+          "One command does each step that needs your password, in order, and only the "
+          "ones still missing: {assistant}'s own account, its Claude login, the web chat's "
+          "address on your tailnet, the hardened services and the scheduled jobs.",
+          "It shows every value it will use on one screen and has you type back the ones "
+          "that decide who can press Send. Then each step says what it does and why before "
+          "it runs; the Claude login prints a link for your browser. Run it again after "
+          "every update (docs/SETUP.md 'Hardening').",
+          ["sudo bash deploy/apply-host.sh"], owner=True, where=SECOND,
+          when={"platform": "linux"}, password=True, browser=True),
     _step("codex", "Sign ea-bot in to Codex",
           "Codex then does the work on your ChatGPT plan, under ea-bot's own sign-in.",
           "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
-          "probes it (docs/SETUP.md 'Claude or Codex').",
-          ["bash deploy/enable-codex-ghost.sh"], owner=True, page=False, where=HERE_PROMPT,
-          when={"codex": True, "platform": "linux"}, browser=True),
+          "probes it; on its OK the second line makes Codex do the work "
+          "(docs/SETUP.md 'Claude or Codex').",
+          ["bash deploy/enable-codex-ghost.sh",
+           "python3 preprocessor/model_routing.py set-hosted codex"],
+          check=["python3 preprocessor/model_routing.py show"],
+          owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},
+          browser=True),
+    # macOS keeps its separate root steps: no ordering script there creates
+    # the account or installs the services.
+    _step("service-account", "Create the service account",
+          "{assistant} runs as its own user, so a message that tricks it cannot reach your "
+          "files, your tokens or your Send button.",
+          "Creates ea-bot, moves ~/.ea into its home and installs its own Claude Code and "
+          "the sudoers rule. After it, this page can no longer write the config.",
+          ["sudo ./scripts/install/setup-ea-user-macos.sh"],
+          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
+    _step("bot-login", "Log ea-bot's Claude Code in",
+          "{assistant} works through its own Claude login, kept apart from your own Claude "
+          "Code sessions.",
+          "ea-bot has no keychain: the token goes in ea-bot's settings "
+          "(docs/macos-claude-binary.md).",
+          ["cd / && sudo -u ea-bot env HOME={home} {home}/.local/bin/claude setup-token"],
+          owner=True, where=SECOND, when={"platform": "macos"}, browser=True),
     _step("overlay", "Render the install overlay",
           "Every Claude session reads your institution's facts from this one file.",
           "Carries your institution's facts into every Claude session. Run both again "
           "after a change to user-profile.json.",
           ["sudo -u ea-bot {py} {home}/ea-system/preprocessor/install_overlay.py render",
-           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"]),
+           "python3 preprocessor/install_overlay.py install --tree {home}/ea-system"],
+          when={"platform": "macos"}),
     _step("web-serve", "Publish the web chat on your tailnet",
           "Your phone reaches the chat through this route, on your tailnet only.",
           "Publishes the web chat on your tailnet, on an HTTPS port of its own "
-          "(docs/SETUP.md 'Web chat'). The hardening step below asks you to type its "
+          "(docs/SETUP.md 'Web chat'). The services step below asks you to type its "
           "settings back, then starts the bot; open the chat's address on your phone and "
           "add it to the Home Screen.",
           ["{serve}"], owner=True, where=SECOND,
-          when={"chat": True, "chat_platform": "web"}, password=True),
-    _step("slack-app", "Set up the Slack app",
-          "The EA talks to you in this chat, and the bot needs its settings to connect.",
-          "docs/SETUP.md 'Slack': the app, its scopes, Socket Mode and the private channel. "
-          "The tokens and ids you gave above are saved; the hardening step below starts "
-          "the bot.",
-          owner=True, where="Slack's app settings, in a browser",
-          when={"chat": True, "chat_platform": "slack"}, browser=True),
-    # A setup-token login (macOS) loads no claude.ai connector.
-    _step("connectors", "Turn on the connectors",
-          "A fallback only: the EA's own clients read Gmail, Calendar and Drive.",
-          "As the account ea-bot logged in with: Gmail and Google Calendar under Settings > "
-          "Connectors (docs/SETUP.md 'Claude Code connectors').",
-          owner=True, page=False, where="claude.ai, in a browser",
-          when={"google": True, "platform": "linux"}, browser=True),
+          when={"chat": True, "chat_platform": "web", "platform": "macos"}, password=True),
     _step("harden", "Harden and start the services",
-          "The services then run from a code tree the EA cannot change, so a tricked EA "
-          "cannot change what runs as you.",
+          "The services then run from a code tree {assistant} cannot change, so a tricked "
+          "{assistant} cannot change what runs as you.",
           "The owner-owned code tree, the owner-private files and the services.",
-          {"linux": ["sudo bash deploy/harden-permissions.sh"],
-           "macos": ["sudo bash deploy/macos/install-services.sh"]},
-          owner=True, where=SECOND, password=True),
+          ["sudo bash deploy/macos/install-services.sh"],
+          owner=True, where=SECOND, when={"platform": "macos"}, password=True),
     # macOS: the root step after the services; mediation is on before the
-    # cron lines (on Linux the service account turned it on).
+    # cron lines.
     _step("mediation", "Turn on mail mediation",
-          "The mail tokens stay yours: the EA reads and drafts mail only through your "
+          "The mail tokens stay yours: {assistant} reads and drafts mail only through your "
           "mediator.",
           "The mediator holds the tokens from here on (docs/SETUP.md 'launchd').",
           ["sudo bash deploy/enable-mail-mediation.sh"], owner=True, where=SECOND,
@@ -206,15 +241,8 @@ STEPS: list[dict] = [
     _step("cron", "Install the cron lines",
           "The briefings and the ledger upkeep then run on their own schedule.",
           "Installs them, pointed at the deployed tree.",
-          ["./scripts/install/setup.sh --profile {profile} --install-cron"]),
-    # Linux: after the cron lines, so the boundary audit it runs finds them.
-    _step("apply-host", "Run the remaining root steps",
-          "One command runs each root step the boundary audit still finds missing: the "
-          "token folder's pin, the network policy, ssh and the process view.",
-          "Runs the boundary audit, then each root script it finds missing, and checks "
-          "again (docs/SETUP.md 'Hardening'). Run it again after every update.",
-          ["sudo bash /opt/ea-system/deploy/apply-host.sh"], owner=True, where=SECOND,
-          when={"platform": "linux"}, password=True),
+          ["./scripts/install/setup.sh --profile {profile} --install-cron"],
+          when={"platform": "macos"}),
     _step("checklist", "Run the checklist and a first briefing",
           "The doctor proves each part works and names the fix for each part that does "
           "not. The briefing shows the whole path once.",
@@ -235,7 +263,7 @@ STEPS: list[dict] = [
           DRIVE_COMMANDS, check=DRIVE_CHECK, owner=True, where="the chat",
           when={"drive": True, "chat": True}, browser=True),
     _step("onboarding", "Answer the first-week questions",
-          "The EA learns your preferences from your own words, not from guesses.",
+          "{assistant} learns your preferences from your own words, not from guesses.",
           "Answer each in your own words: python3 preprocessor/onboarding.py answer --id "
           "<id> --text \"<your words>\".",
           ["python3 preprocessor/onboarding.py ask --count 3"]),
@@ -250,16 +278,19 @@ def platform_name(value: str) -> str:
 def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: str = "web",
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
-           repo: Path | str = REPO) -> list[dict]:
+           harness: str = "claude", repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
-    into the commands as given."""
+    into the commands as given. With harness codex, setup runs without
+    Claude Code: Codex does the work (its sign-in is a step), and a step
+    typed in Claude Code is typed in a terminal."""
     plat = platform_name(platform)
+    codex = codex or harness == "codex"
     facts = {"platform": plat, "chat": mode != "reviewer", "chat_platform": chat_platform,
              "google": google, "codex": codex, "drive": drive, "drafting": drafting}
     accounts = [a for a in accounts if a] or ["<account>"]
     fill = {"profile": mode, "repo": str(repo), "home": HOME[plat], "py": PY[plat],
-            "serve": WEB_SERVE_LINE, "account": accounts[0]}
+            "serve": WEB_SERVE_LINE, "account": accounts[0], "assistant": Q.assistant_name()}
     out = []
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
@@ -271,8 +302,10 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
         for cmd in commands:
             names = accounts if "{account}" in cmd else accounts[:1]
             lines += [cmd.format(**{**fill, "account": a}) for a in names]
-        out.append({"id": s["id"], "title": s["title"], "why": s["why"],
-                    "text": text.format(**fill), "where": s["where"], "commands": lines,
+        where = TERMINAL if harness == "codex" and s["where"] == HERE_PROMPT else s["where"]
+        out.append({"id": s["id"], "title": s["title"].format(**fill),
+                    "why": s["why"].format(**fill),
+                    "text": text.format(**fill), "where": where, "commands": lines,
                     "check": [c.format(**fill) for c in s["check"]], "owner": s["owner"],
                     "page": s["page"], **{f: s[f] for f in FLAGS}})
     return out
@@ -303,18 +336,20 @@ def outlook_method(env: dict, published: bool) -> str:
 def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                repo: Path | str = REPO) -> list[dict]:
     """The steps the setup page lists after its questions, for the mode,
-    chat platform, drafting choice and Drive accounts in ctx and the Outlook
-    method in env. Each step's commands are followed by its check."""
+    chat platform, drafting choice and Drive accounts in ctx, the Outlook
+    method in env and the program install.sh recorded (ctx "harness" when
+    given). Each step's commands are followed by its check."""
     env = env or {}
     profile = ctx.get("profile") or "assistant"
     files = ctx.get("files") or {}
     profile_file = files.get(Q.PROFILE_FILE) or {}
     drive = [str(a) for a in profile_file.get("drive_accounts") or [] if isinstance(a, str)]
     published = bool(Q.published_graph_client_id())
+    harness = ctx.get("harness") or recorded_harness() or "claude"
     steps = select(profile, platform, chat_platform="web" if ctx.get("chat") == "web" else "slack",
                    google=True, drive=bool(drive), accounts=drive,
                    drafting=ctx.get("recorded_drafting", True) is not False,
-                   outlook=outlook_method(env, published), repo=repo)
+                   outlook=outlook_method(env, published), harness=harness, repo=repo)
     return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
              "commands": s["commands"] + s["check"], "owner": s["owner"],
              **{f: s[f] for f in FLAGS}}
@@ -325,13 +360,14 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def summary(mode: str | None = None, platform: str = "linux") -> str:
+def summary(mode: str | None = None, platform: str = "linux", harness: str = "claude") -> str:
     """The short "Yours to do" lines install.sh prints: how many steps are the
     person's after the installer, and what they ask for."""
     chosen = mode in MODES
     mode = mode if chosen else "assistant"
     plat = platform_name(platform)
-    steps = [s for s in owner_steps(mode, plat) if s["id"] != "installer"]
+    harness = harness if harness in HARNESSES else "claude"
+    steps = [s for s in owner_steps(mode, plat, harness=harness) if s["id"] != "installer"]
     c = counts(steps)
     asks = [_plural(c["password"], "asks for your password", "ask for your password"),
             _plural(c["browser"], "happens in a browser", "happen in a browser")]
@@ -382,6 +418,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--mode", choices=MODES, default=None)
         p.add_argument("--platform", default=sys.platform,
                        help="linux or macos (default: this machine)")
+        p.add_argument("--harness", choices=HARNESSES, default=None,
+                       help="the program setup runs on (default: what install.sh recorded, "
+                            "else claude)")
         if name == "list":
             p.add_argument("--chat", choices=("web", "slack"), default="web")
             p.add_argument("--no-google", action="store_true")
@@ -389,12 +428,13 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--drive", action="store_true")
             p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    harness = a.harness or recorded_harness() or "claude"
     if a.cmd == "summary":
-        print(summary(a.mode, a.platform))
+        print(summary(a.mode, a.platform, harness))
         return 0
     mode = a.mode or "assistant"
     steps = owner_steps(mode, a.platform, chat_platform=a.chat, google=not a.no_google,
-                        codex=a.codex, drive=a.drive)
+                        codex=a.codex, drive=a.drive, harness=harness)
     if a.json:
         print(json.dumps({"mode": mode, "platform": platform_name(a.platform),
                           "counts": counts(steps), "steps": steps}, indent=1))

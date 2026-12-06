@@ -4,7 +4,11 @@
 
 (function () {
   const $ = (id) => document.getElementById(id);
-  const S = { token: '', phases: [], values: {}, context: {}, finish: [], idx: 0, busy: false };
+  // all: the full list (More questions); else the first-run questions only,
+  // each later one keeping its default (setup_questions.py LATER).
+  const S = { token: '', phases: [], values: {}, context: {}, finish: [], idx: 0, busy: false, all: false };
+  const list = () => (S.all ? S.phases : S.phases.filter((p) => p.first_run));
+  const shown = (ph) => (S.all ? ph.questions : ph.questions.filter((q) => !q.later));
 
   function readToken() {
     const m = /(?:^|[#&])t=([A-Za-z0-9_-]+)/.exec(location.hash);
@@ -103,6 +107,7 @@
     const why = q.why ? [el('p', { class: 'why' }, el('strong', { text: 'Why: ' }), el('span', { text: q.why }))] : [];
     const help = [...why, ...[...(q.help || []), q.hint, q.kind === 'list' ? 'Separate them with commas.' : '']
       .filter(Boolean).map((t) => el('p', { class: 'help', text: t }))];
+    if (q.later) help.push(el('p', { class: 'later', text: q.later.text }));
     if (q.kind === 'yesno') {
       const box = el('input', { type: 'checkbox', id, name: id });
       box.checked = v === true;
@@ -141,9 +146,9 @@
   // Shows the questions whose condition holds for the answers above them,
   // the way the server walks the phase; returns those answers.
   function refresh() {
-    const ph = S.phases[S.idx];
+    const ph = list()[S.idx];
     const vals = {};
-    for (const q of ph.questions) {
+    for (const q of shown(ph)) {
       const row = $('fields').querySelector(`[data-key="${q.key}"]`);
       row.hidden = !holds(q.when, vals);
       const label = row.querySelector('.label');
@@ -154,7 +159,7 @@
   }
 
   function showPhase() {
-    const ph = S.phases[S.idx];
+    const ph = list()[S.idx];
     $('phase').hidden = false;
     $('finish').hidden = true;
     $('title').textContent = ph.title;
@@ -165,13 +170,34 @@
     if (ph.id === 'profile' && S.context.acknowledged_on) {
       $('intro').append(el('p', { text: `You accepted the notice on ${S.context.acknowledged_on}.` }));
     }
-    $('fields').replaceChildren(...ph.questions.map(field));
+    $('fields').replaceChildren(...shown(ph).map(field));
     $('phase-error').hidden = true;
     refresh();
-    $('step').textContent = `Step ${S.idx + 1} of ${S.phases.length + 1}`;
+    $('step').textContent = `Step ${S.idx + 1} of ${list().length + 1}`;
     $('prev').hidden = S.idx === 0;
-    $('next').textContent = S.idx === S.phases.length - 1 ? 'Finish' : 'Next';
+    $('next').textContent = S.idx === list().length - 1 ? 'Finish' : 'Next';
+    moreLink();
     window.scrollTo(0, 0);
+  }
+
+  // The link between the first-run questions and the full list.
+  function moreLink() {
+    const later = S.phases.reduce((n, p) => n + p.questions.filter((q) => q.later).length, 0);
+    $('more').hidden = !later;
+    $('more').textContent = S.all ? 'Only the first-run questions'
+      : `More questions: the full list (${later} more, each with its default now)`;
+  }
+
+  function toggleMore() {
+    if (S.busy) return;
+    const here = S.idx < list().length ? list()[S.idx].id : null;
+    S.all = !S.all;
+    const ids = list().map((p) => p.id);
+    if (here && ids.includes(here)) S.idx = ids.indexOf(here);
+    else if (S.all) S.idx = Math.max(0, S.phases.findIndex((p) => !p.first_run));
+    else S.idx = Math.min(S.idx, ids.length - 1);
+    status('');
+    showPhase();
   }
 
   function showErrors(errors, message) {
@@ -196,8 +222,8 @@
 
   async function next() {
     if (S.busy) return;
-    if (S.idx >= S.phases.length) { await done(); return; }
-    const ph = S.phases[S.idx];
+    if (S.idx >= list().length) { await done(); return; }
+    const ph = list()[S.idx];
     const answers = refresh();
     for (const n of $('fields').querySelectorAll('.err')) n.hidden = true;
     for (const n of $('fields').querySelectorAll('.invalid')) n.classList.remove('invalid');
@@ -215,8 +241,9 @@
     // The profile and the chat platform decide what the later screens ask.
     if (!(await load({ phases: ph.id === 'profile' || ph.id === 'chat' }))) return;
     status(saved.length ? `Saved ${saved.join(', ')}.` : 'Saved.');
-    S.idx += 1;
-    if (S.idx < S.phases.length) showPhase(); else await finish();
+    const id = ph.id;
+    S.idx = list().findIndex((p) => p.id === id) + 1;
+    if (S.idx < list().length) showPhase(); else await finish();
   }
 
   function prev() {
@@ -231,9 +258,10 @@
   async function finish() {
     $('phase').hidden = true;
     $('finish').hidden = false;
-    $('step').textContent = `Step ${S.phases.length + 1} of ${S.phases.length + 1}`;
+    $('step').textContent = `Step ${list().length + 1} of ${list().length + 1}`;
     $('prev').hidden = false;
     $('next').textContent = 'Done';
+    moreLink();
     window.scrollTo(0, 0);
     busy(true);
     const r = await api('POST', 'answers', { phase: 'state', answers: {} });
@@ -282,18 +310,20 @@
     status('');
     $('finish').hidden = true;
     $('nav').hidden = true;
+    $('more').hidden = true;
     $('step').textContent = '';
     $('bye').hidden = false;
   }
 
   function back() {
-    if (S.idx >= S.phases.length) { S.idx = S.phases.length - 1; status(''); showPhase(); } else prev();
+    if (S.idx >= list().length) { S.idx = list().length - 1; status(''); showPhase(); } else prev();
   }
 
   async function start() {
     $('next').addEventListener('click', next);
     $('prev').addEventListener('click', back);
     $('again').addEventListener('click', doctor);
+    $('more').addEventListener('click', toggleMore);
     $('phase').addEventListener('submit', (e) => { e.preventDefault(); next(); });
     $('phase').addEventListener('input', refresh);
     $('phase').addEventListener('change', refresh);

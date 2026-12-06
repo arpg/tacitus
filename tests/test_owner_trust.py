@@ -1009,3 +1009,147 @@ def test_the_macos_installer_never_prompts_and_passes_the_values_through(owner, 
     assert r.returncode == 0, r.stdout + r.stderr
     assert json.loads((owner.priv / "calendars.json").read_text())["ea_managed_account"] \
         == "hale.stavros17@example.com"
+
+
+# ── the root step's one screen (deploy/apply-host.sh) ─────────────────
+
+def _slack_and_calendar_tree(owner, dotenv_owner="U_MINE"):
+    _chat_tree(owner, dotenv_owner=dotenv_owner)
+    _write(owner.tree / "config" / "scheduling-preferences.json", json.dumps(
+        {"ea_managed_calendar": {"calendar_id": "cal-1", "email": "me@example.test"}}), 0o644)
+    _write(owner.tree / "config" / "user-profile.json", json.dumps({"name": "Robin Vale"}), 0o644)
+
+
+def test_the_one_screen_types_back_only_what_hands_over_a_send_path(owner, monkeypatch, capsys):
+    """The Slack owner id (who may press Send) and the EA-Managed calendar id
+    (the one calendar written without a button) are typed back; the
+    platform, the calendar's account and the poll name take one yes."""
+    _slack_and_calendar_tree(owner, dotenv_owner="U_PLANTED")
+    plan = ot.seed_plan(owner.priv, owner.tree)
+    assert [m[0] for m in plan["must"]] == ["frontend", "owner_user_id", "ea_managed_calendar_id",
+                                            "ea_managed_account", "name"]
+    asked = []
+    answers = iter(["U_MINE", "cal-1", "yes"])
+
+    def prompt(q):
+        asked.append(q)
+        return next(answers)
+    monkeypatch.setattr(ot, "_interactive", lambda: True)
+    monkeypatch.setattr(ot, "_prompt", prompt)
+    out = ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(owner.priv / "c.json"),
+                   "--show", "your account=robin"])
+    assert out == 1, "the planted owner id is not what was typed"
+    assert "NOT confirmed: owner_user_id" in capsys.readouterr().err
+    assert not (owner.priv / "c.json").exists()
+    _write(owner.tree / ".env", "EA_SLACK_OWNER_ID=U_MINE\n", 0o640)
+    asked.clear()
+    answers = iter(["U_MINE", "cal-1", "yes"])
+    assert ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(owner.priv / "c.json"),
+                    "--show", "your account=robin"]) == 0
+    assert [q.split("type the value of ")[-1].split(" ")[0] for q in asked[:2]] == \
+        ["owner_user_id", "ea_managed_calendar_id"]
+    assert "Type yes" in asked[2] and len(asked) == 3
+    screen = capsys.readouterr().out
+    assert "your account = robin" in screen and "name = Robin Vale" in screen
+    doc = json.loads((owner.priv / "c.json").read_text())
+    assert stat.S_IMODE((owner.priv / "c.json").stat().st_mode) == 0o600
+    assert doc["given"] == {"frontend": "slack", "owner_user_id": "U_MINE",
+                            "ea_managed_calendar_id": "cal-1",
+                            "ea_managed_account": "me@example.test", "name": "Robin Vale"}
+    # The seed takes the file and asks nothing; a flag wins over it.
+    monkeypatch.setattr(ot, "_prompt", lambda q: pytest.fail(f"prompted: {q}"))
+    assert _seed(owner, "--confirmed", str(owner.priv / "c.json"), "--profile-name", "R. Vale") == 0
+    assert json.loads((owner.priv / "chat.json").read_text())["slack"]["owner_user_id"] == "U_MINE"
+    assert json.loads((owner.priv / "calendars.json").read_text())["ea_managed_calendar_id"] == "cal-1"
+    assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "R. Vale"}
+    assert ot.seed_plan(owner.priv, owner.tree)["must"] == [], "nothing left to confirm"
+    assert ot.TYPE_BACK >= {key for key, _, _ in ot.CHAT_WEB}
+
+
+def test_a_confirmed_file_must_be_the_owners_and_in_the_private_dir(owner, monkeypatch, capsys):
+    _slack_and_calendar_tree(owner)
+    other = _write(owner.tmp / "elsewhere" / "c.json", json.dumps({"given": {"name": "X"}}), 0o644)
+    assert _seed(owner, "--profile", "--confirmed", str(other)) == 1
+    assert "--confirmed" in capsys.readouterr().err
+    assert not (owner.priv / "profile.json").exists()
+    monkeypatch.setattr(ot, "_interactive", lambda: True)
+    monkeypatch.setattr(ot, "_prompt", lambda q: "yes")
+    assert ot.main(["confirm", "--ea-dir", str(owner.tree), "--out", str(other)]) == 1
+
+
+def test_the_serve_values_come_from_the_confirmed_address_only():
+    good = {"frontend": "web", "web": {"public_url": "https://h.tail0000.ts.net:8444/chat",
+                                       "port": 8470}}
+    assert ot.serve_values(good) == {"https_port": 8444, "path": "/chat", "port": 8470}
+    assert ot.serve_args(ot.serve_values(good)) == \
+        "--bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat"
+    for web in ({"public_url": "http://h.tail0000.ts.net:8444/chat"},
+                {"public_url": "https://h.tail0000.ts.net:8444/chat x"},
+                {"public_url": "https://h.tail0000.ts.net:8444/a;b"},
+                {"public_url": "https://h.tail0000.ts.net:8444/chat", "port": "80; x"},
+                {"public_url": ""}):
+        assert ot.serve_values({"frontend": "web", "web": web}) is None, web
+    assert ot.serve_values({"frontend": "slack"}) is None
+
+
+def test_a_mode_without_a_chat_seeds_no_chat_json(owner, monkeypatch, capsys):
+    """A reviewer's bare seed had to type back an empty Slack owner id and
+    always failed; it now writes no chat.json and goes on."""
+    _write(owner.tree / "config" / "ea-config.json", json.dumps(
+        {"profile": "reviewer", "chat": {"frontend": "slack"}}), 0o644)
+    monkeypatch.setattr(ot, "_interactive", lambda: False)
+    assert _seed(owner, "--chat") == 0
+    assert "the reviewer mode has no chat" in capsys.readouterr().out
+    assert not (owner.priv / "chat.json").exists()
+    assert ot.seed_plan(owner.priv, owner.tree)["must"] == []
+
+
+def _confirmed(path: Path, given: dict, mode: int = 0o600) -> Path:
+    return _write(path, json.dumps({"given": given}), mode)
+
+
+@pytest.mark.parametrize("umask", [0o002, 0o022, 0o077])
+def test_a_confirmed_file_is_refused_unless_the_owners_and_private_under_any_umask(
+        owner, monkeypatch, capsys, umask):
+    """Where a confirmation comes from never depends on the environment: a
+    file outside the owner-private directory (in a directory the owner
+    owns, mode 0700), a file in it that another user owns, and a file in it
+    that group or others can write are each refused, whatever the umask."""
+    _slack_and_calendar_tree(owner)
+    monkeypatch.setattr(ot, "_interactive", lambda: False)
+    old = os.umask(umask)
+    try:
+        elsewhere = owner.tmp / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        elsewhere.chmod(0o700)
+        outside = _confirmed(elsewhere / "c.json", {"name": "X"})
+        assert _seed(owner, "--profile", "--confirmed", str(outside)) == 1
+        assert "is not in the owner-private directory" in capsys.readouterr().err
+        with pytest.raises(ot.OwnerTrustError, match="not in the owner-private directory"):
+            ot._confirmed_values(str(outside), owner.priv)
+        # a name that leads into the private dir from outside is still refused
+        (owner.tmp / "link").symlink_to(owner.priv)
+        _confirmed(owner.priv / "c.json", {"name": "X"})
+        for mode in (0o620, 0o602, 0o666):
+            (owner.priv / "c.json").chmod(mode)
+            assert _seed(owner, "--profile", "--confirmed", str(owner.priv / "c.json")) == 1, mode
+            assert "writable by" in capsys.readouterr().err, mode
+        (owner.priv / "c.json").chmod(0o600)
+        real_fstat = os.fstat
+
+        def someone_elses(fd):
+            st = real_fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                return types.SimpleNamespace(st_mode=st.st_mode, st_uid=st.st_uid + 1,
+                                             st_gid=st.st_gid, st_nlink=st.st_nlink)
+            return st
+        monkeypatch.setattr(ot.os, "fstat", someone_elses)
+        assert _seed(owner, "--profile", "--confirmed", str(owner.priv / "c.json")) == 1
+        assert "is owned by" in capsys.readouterr().err
+        monkeypatch.setattr(ot.os, "fstat", real_fstat)
+        assert not (owner.priv / "profile.json").exists()
+        # the owner's own file in the private dir, written by confirm, is taken
+        assert _seed(owner, "--profile", "--confirmed", str(owner.tmp / "link" / "c.json")) == 0
+        assert json.loads((owner.priv / "profile.json").read_text()) == {"name": "X"}
+    finally:
+        os.umask(old)

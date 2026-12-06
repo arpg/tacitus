@@ -13,12 +13,25 @@
 # message. The skill asks the setup questions one at a time and ends with
 # scripts/ea-doctor.py green.
 #
+# Codex in place of Claude Code: with the Codex CLI on PATH and no Claude
+# Code, it installs no Claude Code and starts the setup page
+# (scripts/install/setup_web.py), which asks the same questions in a
+# browser with no model behind it and ends with the steps left for the
+# terminal. The pick is recorded in EA_HARNESS_FILE, and setup's "Claude
+# or Codex" step starts from it.
+#
 #   --check       print the prerequisite table and exit 0 (all present) or 1
-#   --no-launch   do everything but start Claude Code; print the two
-#                 commands to run by hand
+#   --no-launch   do everything but start setup; print the two commands to
+#                 run by hand
 #   --profile M   the mode, reviewer, assistant or collaborator: the setup
 #                 skill starts with it as the answer to its first question
 #                 (the old names email and review-only mean reviewer)
+#   --harness H   claude or codex: the one setup runs on when both are
+#                 installed (default claude); claude also installs Claude
+#                 Code when only Codex is here
+#   EA_HARNESS    the same as --harness (the flag wins)
+#   EA_HARNESS_FILE where the pick is recorded (default:
+#                 $HOME/.local/share/ea-system/harness)
 #   EA_SRC        where to clone (default: $HOME/ea-system)
 #   EA_REPO       the clone URL (default: the arpg/tacitus GitHub URL)
 #   EA_PYTHON     the python3 to use when the first on PATH is too old
@@ -51,6 +64,12 @@ DEFAULT_PRODUCT="Tacitus"
 MODE="install"
 SETUP_PROFILE=""
 SETUP_CMD="/setup"
+# The program setup runs on: claude or codex (find_harness), the one the
+# person asked for, and where each is.
+HARNESS=""
+HARNESS_PREF="${EA_HARNESS:-}"
+CLAUDE_PATH=""
+CODEX_PATH=""
 PLATFORM=""
 PLATFORM_NAME=""
 PKG_HINT=""
@@ -95,10 +114,21 @@ die()  { printf '\ninstall.sh stopped: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     say "usage: install.sh [--check | --no-launch] [--profile reviewer|assistant|collaborator]"
+    say "                  [--harness claude|codex]"
     say "  --check      print the prerequisite table; exit 0 when all are present"
-    say "  --no-launch  install everything, then print the commands instead of starting Claude Code"
+    say "  --no-launch  install everything, then print the commands instead of starting setup"
     say "  --profile    the mode setup starts with: reviewer (no chat, reports only),"
     say "               assistant (one chat) or collaborator (a chat plus project rooms)"
+    say "  --harness    the program setup runs on when Claude Code and Codex are both"
+    say "               installed: claude (the default) or codex (also EA_HARNESS)"
+}
+
+# The program for --harness or EA_HARNESS: claude or codex.
+set_harness() {
+    case "$1" in
+        claude|codex) HARNESS_PREF="$1" ;;
+        *) usage >&2; exit 2 ;;
+    esac
 }
 
 # The mode for --profile: one of the three, or an old name mapped with a
@@ -127,26 +157,16 @@ banner() {
     say ""
 }
 
-# PRODUCT: the "product" key of the brand file, when it is 1 to 24
-# letters, digits, spaces, hyphens, apostrophes or periods and starts with
-# a letter (scripts/install/product_name.py checks a name the same way).
-# The python3 is the one the check found; without one the name stays.
+# PRODUCT: the brand file's "product" key, as scripts/install/product_name.py
+# reads and checks it (the check is preprocessor/brand.py's, the app's own),
+# run with the python3 the check found. Before the checkout is here (a piped
+# run's first pass) the name stays Tacitus; it is read again after the clone.
 read_brand() {
-    local file="${EA_BRAND_FILE:-}" name=""
-    if [ -z "$file" ] && [ -n "$SRC" ] && [ -f "$SRC/config/brand.json" ]; then
-        file="$SRC/config/brand.json"
+    local name=""
+    if [ -z "$PY" ] || [ -z "$SRC" ] || [ ! -f "$SRC/scripts/install/product_name.py" ]; then
+        return 0
     fi
-    [ -n "$file" ] && [ -n "$PY" ] || return 0
-    name="$("$PY" -I -c '
-import json, re, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        value = json.load(f).get("product")
-except Exception:
-    sys.exit(0)
-if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9 .\x27-]{0,23}", value):
-    print(value)
-' "$file" 2>/dev/null)" || name=""
+    name="$("$PY" -I "$SRC/scripts/install/product_name.py" 2>/dev/null)" || name=""
     if [ -n "$name" ]; then
         PRODUCT="$name"
     fi
@@ -254,6 +274,98 @@ find_python() {
     return 1
 }
 
+# ── Claude Code or Codex ────────────────────────────────────────────
+
+# HARNESS: the program setup runs on. Claude Code when it is installed;
+# Codex when only Codex is; Claude Code, which this script installs, when
+# neither is. With both, the one --harness names (default claude).
+# --harness claude with only Codex here installs Claude Code; --harness
+# codex with no Codex falls back to Claude Code, and the table says so.
+find_harness() {
+    CLAUDE_PATH="$(command -v claude 2>/dev/null || true)"
+    if [ -z "$CLAUDE_PATH" ] && [ -x "$HOME/.local/bin/claude" ]; then
+        CLAUDE_PATH="$HOME/.local/bin/claude"
+    fi
+    CODEX_PATH="$(command -v codex 2>/dev/null || true)"
+    HARNESS=claude
+    if [ -n "$CODEX_PATH" ]; then
+        if [ "$HARNESS_PREF" = codex ]; then
+            HARNESS=codex
+        elif [ -z "$CLAUDE_PATH" ] && [ "$HARNESS_PREF" != claude ]; then
+            HARNESS=codex
+        fi
+    fi
+}
+
+# The table's rows for Claude Code and Codex. Claude Code's native
+# installer is a self-contained binary in ~/.local/bin, so node is not a
+# prerequisite.
+check_harness() {
+    local v path what=", runs setup"
+    [ "$HARNESS" = claude ] || what="; setup uses Codex"
+    if path="$(command -v claude 2>/dev/null)"; then
+        v="$(claude --version 2>/dev/null || true)"
+        row ok "Claude Code" "${v%% *} ($path)$what"
+    elif [ -n "$CLAUDE_PATH" ]; then
+        if [ "$HARNESS" = claude ]; then what=""; fi
+        row ok "Claude Code" "$CLAUDE_PATH (not on PATH yet; this script adds it)$what"
+    elif [ "$HARNESS" = codex ]; then
+        row skip "Claude Code" "not installed, and setup does not need it"
+    elif [ "$HARNESS_PREF" = codex ]; then
+        row "to do" "Claude Code" "not installed yet; this script installs it, since Codex is not here either"
+    elif [ -n "$CODEX_PATH" ]; then
+        row "to do" "Claude Code" "not installed yet; this script installs it (--harness claude)"
+    else
+        row "to do" "Claude Code" "not installed yet; this script installs it. An installed Codex would also do."
+    fi
+    if [ -n "$CODEX_PATH" ]; then
+        v="$("$CODEX_PATH" --version 2>/dev/null || true)"
+        v="${v##* }"
+        if [ "$HARNESS" = codex ]; then
+            what="runs setup in place of Claude Code"
+        else
+            what="also here; setup uses Claude Code (--harness codex picks Codex)"
+        fi
+        row ok Codex "${v:+$v }($CODEX_PATH), $what"
+    elif [ "$HARNESS_PREF" = codex ]; then
+        row "not here" Codex "--harness codex asks for it, and it is not installed"
+    fi
+}
+
+# What a Codex install means, in plain words, under the table.
+harness_words() {
+    [ "$HARNESS" = codex ] || return 0
+    say ""
+    if [ -n "$CLAUDE_PATH" ]; then
+        say "Setup will use Codex, as --harness codex asks: it opens a page in your"
+        say "browser that needs no AI in place of a Claude Code session, and the page"
+        say "ends with the steps left for this terminal."
+    else
+        say "Setup will use Codex. Claude Code is not installed, and this script does"
+        say "not install it: setup opens a page in your browser that needs no AI,"
+        say "and the page ends with the steps left for this terminal."
+    fi
+    if [ "$PLATFORM" = "linux" ]; then
+        say "Setup then signs $PRODUCT's own account in to Codex, which does the work."
+        say "Reading mail and writing replies stay on Claude, so that account still"
+        say "gets a Claude Code of its own and a Claude login."
+    else
+        say "On macOS Claude still does the work (the Codex step runs on Linux only):"
+        say "$PRODUCT's own account gets a Claude Code of its own and a Claude login."
+    fi
+}
+
+# The pick, one word, for setup's "Claude or Codex" step
+# (scripts/install/owner_steps.py recorded_harness reads it).
+record_harness() {
+    local file="${EA_HARNESS_FILE:-$HOME/.local/share/ea-system/harness}"
+    if mkdir -p "$(dirname "$file")" 2>/dev/null && printf '%s\n' "$HARNESS" > "$file" 2>/dev/null; then
+        say "  Recorded for setup: $HARNESS ($file)."
+    else
+        say "  Could not record the pick in $file; setup asks instead."
+    fi
+}
+
 # ── The prerequisite table ──────────────────────────────────────────
 
 check_prereqs() {
@@ -336,16 +448,7 @@ check_prereqs() {
         MISSING=$((MISSING + 1))
     fi
 
-    # Claude Code's native installer is a self-contained binary in
-    # ~/.local/bin, so node is not a prerequisite.
-    if path="$(command -v claude 2>/dev/null)"; then
-        v="$(claude --version 2>/dev/null || true)"
-        row ok "Claude Code" "${v%% *} ($path), runs setup"
-    elif [ -x "$HOME/.local/bin/claude" ]; then
-        row ok "Claude Code" "$HOME/.local/bin/claude (not on PATH yet; this script adds it)"
-    else
-        row "to do" "Claude Code" "not installed yet; this script installs it"
-    fi
+    check_harness
 
     say ""
     if [ "$MISSING" -gt 0 ]; then
@@ -357,6 +460,7 @@ check_prereqs() {
         return 1
     fi
     say "${GREEN}Everything setup needs is here.${RESET}"
+    harness_words
     return 0
 }
 
@@ -368,9 +472,9 @@ owner_summary() {
     [ "$SUMMARY_SHOWN" = 0 ] && [ -n "$PY" ] && [ -n "$SRC" ] \
         && [ -f "$SRC/scripts/install/owner_steps.py" ] || return 0
     if [ -n "$SETUP_PROFILE" ]; then
-        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --mode "$SETUP_PROFILE" --platform "$PLATFORM" 2>/dev/null)" || out=""
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --mode "$SETUP_PROFILE" --platform "$PLATFORM" --harness "$HARNESS" 2>/dev/null)" || out=""
     else
-        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --platform "$PLATFORM" 2>/dev/null)" || out=""
+        out="$("$PY" -I "$SRC/scripts/install/owner_steps.py" summary --platform "$PLATFORM" --harness "$HARNESS" 2>/dev/null)" || out=""
     fi
     [ -n "$out" ] || return 0
     SUMMARY_SHOWN=1
@@ -380,8 +484,20 @@ owner_summary() {
 
 # ── Steps ───────────────────────────────────────────────────────────
 
-install_claude() {
+# Step 1: the program setup runs on, and the pick recorded for setup.
+install_harness() {
     export PATH="$HOME/.local/bin:$PATH"
+    if [ "$HARNESS" = codex ]; then
+        heading "Step 1 of 3: Codex, in place of Claude Code"
+        say "  Codex: already installed ($CODEX_PATH). Setup needs no Claude Code."
+        say "  This needs no password."
+    else
+        install_claude
+    fi
+    record_harness
+}
+
+install_claude() {
     heading "Step 1 of 3: Claude Code, the program that runs setup"
     if command -v claude >/dev/null 2>&1; then
         say "  Claude Code: already installed ($(command -v claude))."
@@ -511,8 +627,67 @@ what_next() {
     say "  Setup says before each step that needs your password."
 }
 
+# The setup page listens on this machine's tailnet address when it has
+# one, so a phone or laptop on the tailnet can open it; else on loopback.
+PAGE_BIND=""
+page_bind() {
+    local ts ip=""
+    ts="$(command -v tailscale 2>/dev/null || true)"
+    if [ -z "$ts" ] && [ -x /usr/bin/tailscale ]; then ts=/usr/bin/tailscale; fi
+    if [ -n "$ts" ]; then
+        ip="$("$ts" ip -4 2>/dev/null || true)"
+        ip="${ip%%"$NL"*}"
+    fi
+    case "$ip" in
+        100.*) PAGE_BIND="$ip" ;;
+        *) PAGE_BIND="" ;;
+    esac
+}
+
+what_next_page() {
+    say "  The setup page asks its questions in your browser, one screen per topic."
+    say "  When you press Done, it lists the steps left for this terminal, in order,"
+    say "  each with the line to type and why."
+    if [ -n "$PAGE_BIND" ]; then
+        say "  It listens on this machine's tailnet address, so your phone or laptop"
+        say "  on the tailnet can open it too."
+    else
+        say "  No browser on this machine? From your laptop, type"
+        say "  ssh -L 8480:127.0.0.1:8480 <this machine>, then open the address it prints."
+    fi
+    if [ -n "$SETUP_PROFILE" ]; then
+        say "  Pick $SETUP_PROFILE on its first screen (the page asks the mode itself)."
+    fi
+}
+
+# Codex in place of Claude Code: the setup page, which needs no model.
+launch_page() {
+    local args=""
+    page_bind
+    [ -z "$PAGE_BIND" ] || args=" --bind $PAGE_BIND"
+    if [ "$MODE" = "no-launch" ]; then
+        heading "Ready. To finish the install, run:"
+        say "  cd $SRC"
+        say "  $PY scripts/install/setup_web.py$args"
+        say ""
+        what_next_page
+        exit 0
+    fi
+    heading "What happens next"
+    what_next_page
+    say ""
+    say "Starting the setup page..."
+    if [ -n "$PAGE_BIND" ]; then
+        exec "$PY" scripts/install/setup_web.py --bind "$PAGE_BIND"
+    fi
+    exec "$PY" scripts/install/setup_web.py
+}
+
 launch() {
     cd "$SRC"
+    if [ "$HARNESS" = codex ]; then
+        launch_page
+    fi
     if [ "$MODE" = "no-launch" ]; then
         heading "Ready. To finish the install, run:"
         case ":$ORIG_PATH:" in
@@ -540,6 +715,9 @@ launch() {
 }
 
 main() {
+    if [ -n "$HARNESS_PREF" ]; then
+        set_harness "$HARNESS_PREF"
+    fi
     while [ $# -gt 0 ]; do
         case "$1" in
             --check) MODE="check" ;;
@@ -549,6 +727,11 @@ main() {
                 set_profile "$2"
                 shift ;;
             --profile=*) set_profile "${1#--profile=}" ;;
+            --harness)
+                [ $# -ge 2 ] || { usage >&2; exit 2; }
+                set_harness "$2"
+                shift ;;
+            --harness=*) set_harness "${1#--harness=}" ;;
             -h|--help) usage; exit 0 ;;
             *) usage >&2; exit 2 ;;
         esac
@@ -564,6 +747,7 @@ main() {
     read_version
     introduce
     detect_platform
+    find_harness
     if ! check_prereqs; then
         exit 1
     fi
@@ -573,8 +757,9 @@ main() {
         say "This was only a check: nothing was installed. To install, run install.sh without --check."
         exit 0
     fi
-    install_claude
+    install_harness
     find_or_clone_src
+    read_brand
     owner_summary
     install_python_packages
     prefer_python
