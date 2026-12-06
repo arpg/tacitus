@@ -387,6 +387,14 @@ def quick_answers_on(chat: dict | None) -> bool:
     chat = chat if isinstance(chat, dict) else {}
     if chat.get("frontend") != "web" or chat.get("shadow"):
         return False
+    return quick_answers_switch(chat)
+
+
+def quick_answers_switch(chat: dict | None) -> bool:
+    """The web block's `quick_answers` as the app's Settings switch shows
+    it: on unless turned off (false, or "false", "0", "no" or "off"),
+    whatever front end runs."""
+    chat = chat if isinstance(chat, dict) else {}
     web = chat.get("web") if isinstance(chat.get("web"), dict) else {}
     val = web.get("quick_answers", True)
     return val is not False and str(val).strip().lower() not in ("false", "0", "no", "off")

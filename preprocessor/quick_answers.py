@@ -47,6 +47,15 @@ The actions (QuickAnswers.answer):
 
 Each answer returns a line for the conversation's model session
 (remember_note, take_note), so its next turn knows what changed.
+
+One answer at a time per conversation (Gate): a second message waits for
+the first's answer, and the same words again within REPEAT_S of an answer
+(a message sent twice, a double tap) get no second answer and no model
+turn (outcome "repeat").
+
+The owner turns the step off in the app's Settings ("Answer done, cancel
+and try again at once", web_notify_settings.QuickSettings), which writes
+the web block's `quick_answers` in the owner-private chat.json.
 """
 from __future__ import annotations
 
@@ -128,6 +137,9 @@ DONE_OPS = ("close", "confirm")
 # (ea-chat-bot.py handle_reopen_closed), which reopens the row and holds it.
 REOPEN_ACTION = "reopen_closed"
 RETRY_HOURS = 24
+# The same words in a conversation within this many seconds of an answer
+# there are a repeat (Gate).
+REPEAT_S = 2.0
 ITEM_CHARS = 110
 NOTE_KEY = "quick_answer_notes"
 NOTE_MAX = 5
@@ -473,3 +485,39 @@ class QuickAnswers:
         self.h.post(channel, key, ":repeat: Trying your previous message again.")
         return Answer("retry", "retry", why=str(rec.get("kind") or ""),
                       user_msg=str(rec.get("user_msg") or ""))
+
+
+# ── one answer at a time ─────────────────────────────────────────────
+
+class Gate:
+    """One quick answer at a time in each conversation, and one answer for
+    the same words sent twice. once() holds the conversation's lock while
+    the step runs, so a second message waits for the first's answer; the
+    same words (normalize) within REPEAT_S of an answer that acted get
+    Answer(outcome="repeat") and the step does not run again."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[tuple[str, str], threading.Lock] = {}
+        self._last: dict[tuple[str, str], tuple[str, float]] = {}
+
+    def _lock(self, key: tuple[str, str]) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(key, threading.Lock())
+
+    def once(self, action: str, channel: str, key: str, words: str,
+             step: Callable[[], Answer], *, clock: Callable[[], float] = time.time) -> Answer:
+        """step()'s answer, or a repeat when the same words got an answer
+        in this conversation within REPEAT_S."""
+        conv, said = (str(channel), str(key)), normalize(words)
+        with self._lock(conv):
+            last = self._last.get(conv)
+            if last and last[0] == said and clock() - last[1] < REPEAT_S:
+                return Answer(action, "repeat", why="the same words were just answered")
+            got = step()
+            if got.outcome:
+                with self._guard:
+                    self._last[conv] = (said, clock())
+                    for k in [k for k, (_w, at) in self._last.items() if clock() - at >= REPEAT_S]:
+                        self._last.pop(k, None)
+            return got

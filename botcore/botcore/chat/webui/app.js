@@ -4319,7 +4319,7 @@ async function settingsPage(page) {
   $('settings').scrollTop = 0;
   if (page === 'menu') {
     connLine();
-    if (!$('debug-row').hidden) call('GET', '/settings/debug').then((d) => { $('debug').checked = d.on === true; }, () => {});
+    for (const k of ['debug', 'quick']) if (!$(`${k}-row`).hidden) call('GET', `/settings/${k}`).then((d) => { $(k).checked = d.on === true; }, () => {});
     if (!$('details-row').hidden) loadShowDetails().catch(() => {});
     if (from && from !== 'menu') $(`go-${from}`).focus(); // back where Back came from
     return;
@@ -4378,7 +4378,8 @@ function settingsMenu() {
   $('passkey-row').addEventListener('click', passkeyMake);
   $('settings-save').addEventListener('click', saveSettings);
   $('notify-rows').addEventListener('change', saveNotify);
-  $('debug').addEventListener('change', saveDebug);
+  $('debug').addEventListener('change', (e) => saveSwitch(e));
+  $('quick').addEventListener('change', (e) => saveSwitch(e, 'quick', 'Quick answers'));
   $('show-details').addEventListener('change', saveShowDetails);
 }
 
@@ -4476,12 +4477,13 @@ async function saveSky(body) {
 }
 
 // Debug mode (docs/webchat.md): saved at once; the bot's `channel` event then shows or hides its place on every open app.
-async function saveDebug(e) {
+// Answer done, cancel and try again at once (quick answers) saves the same way.
+async function saveSwitch(e, page = 'debug', what = 'Debug mode') {
   const box = e.target;
   box.disabled = true;
-  try { box.checked = (await call('POST', '/settings/debug', { on: box.checked })).on === true; } catch (err) {
+  try { box.checked = (await call('POST', `/settings/${page}`, { on: box.checked })).on === true; } catch (err) {
     box.checked = !box.checked;
-    $('settings-conn').textContent = `Debug mode not saved: ${err.message}`;
+    $('settings-conn').textContent = `${what} not saved: ${err.message}`;
   } finally { box.disabled = false; }
 }
 
@@ -5166,7 +5168,7 @@ async function boot() {
   $('open-settings').hidden = false;
   footer();
   $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy
-  $('details-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('details'); // saved only from the owner's own copy
+  for (const k of ['details', 'quick']) $(`${k}-row`).hidden = T.relay || !((S.me && S.me.settings) || []).includes(k); // the owner's own copy
   welcomeOnce();
   if (!T.relay) checkBundle().then((v) => v && homeScreenLink(true)).catch(() => {}); // the bot's own copy: checked meanwhile
   else if (!relayCopy()) { // the bot's own copy off the tailnet: a new release comes through the relay

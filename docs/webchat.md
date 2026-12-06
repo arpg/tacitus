@@ -60,8 +60,9 @@ start() refuses (Identity and auth):
 `"frontend": "web"` with no `shadow` runs the web front end alone, with
 the Scheduling channel; `"sched": false` in the web block leaves it out
 (Implementation notes, Channels and ids). `"quick_answers": false` in the
-web block turns off the bot's quick answers (Quick answers, below); they
-run only where the web chat runs alone. An
+web block turns off the bot's quick answers (Quick answers, below), as
+the Settings switch "Answer done, cancel and try again at once" does;
+they run only where the web chat runs alone. An
 optional `notify` map takes the notifier's channel keys and names a web
 channel for each (`{"personal": {"channel": "dm"}}`); a key it does not
 name posts to the EA channel, and `scheduling` (the proactive
@@ -410,6 +411,18 @@ use is a dispatch-log row on path `quick` (docs/ARCHITECTURE.md, section
 8); the thread's next turn reads one line on what the bot did. Not done on
 a quick close opens the row again, holds it, and sets the conversation to
 Not done as its header button does.
+
+One quick answer runs at a time in a conversation: a second message waits
+for the first's answer, and the same words again within two seconds of an
+answer (a message sent twice) get no second answer and no model turn
+(`quick_answers.Gate`, a dispatch-log row `quick-repeat`).
+
+The switch "Answer done, cancel and try again at once" in the Settings
+menu turns them off and on (`/api/settings/quick`,
+`web_notify_settings.QuickSettings`): it writes the web block's
+`quick_answers` in the owner-private `chat.json`, which the bot reads on
+each message. The bot serves the page only where the web chat runs alone,
+and only the owner's own copy of the app shows the row.
 
 ## Muted channels
 

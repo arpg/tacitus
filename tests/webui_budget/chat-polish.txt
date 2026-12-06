@@ -1,0 +1,3 @@
+# Follow-ups to the quick answers, the card in its conversation and the attached file.
+
++3  the quick answers switch in the Settings menu

@@ -123,6 +123,10 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         # Show agent and model details: whether a reply keeps its model, time and tool
         # trace lines in the app (docs/webchat.md, Agent and model details).
         _web.settings_pages["details"] = _web_notify_settings.DetailsSettings()
+        # Answer done, cancel and try again at once: the quick answers'
+        # switch (quick_answers.py), where they run: the web chat alone.
+        if _web is FRONTEND and getattr(_web, "inbound", None) is None:
+            _web.settings_pages["quick"] = _web_notify_settings.QuickSettings()
         # The names the owner gave conversations title them in the app.
         _web.conversation_names = lambda: _conversation_names()
         # Action requests' blocks: each request's project, deadline and event
@@ -16576,6 +16580,11 @@ def _quick_failures() -> "_quick.Failures":
     return _quick.Failures(_chat.private_dir() / "failed-turns.json")
 
 
+# One quick answer at a time in each conversation, and one for the same
+# words sent twice (quick_answers.Gate).
+_QUICK_GATE = _quick.Gate()
+
+
 def _quick_on() -> bool:
     """The quick answers run: the web chat alone, and the web block's
     `quick_answers` not off (ea_config.quick_answers_on)."""
@@ -16652,7 +16661,8 @@ def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
     conversation, not words he typed (a tap's text, a pasted block, a file
     with it, a hand-off ask), not one of the phrases, or a turn runs in the
     conversation, or it runs in a side session (`side`). An answer with no
-    outcome did nothing either; the model turn runs on the message as it is."""
+    outcome did nothing either; the model turn runs on the message as it is.
+    A "repeat" is the same words just answered here: nothing more is done."""
     if not is_thread_reply or side or not _quick_on():
         return None
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
@@ -16667,7 +16677,8 @@ def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
     store = getattr(FRONTEND, "store", None)
     if store is None or store.thread_of(channel, thread_ts) != thread_ts:
         return None
-    got = _quick.QuickAnswers(_quick_hooks()).answer(action, channel, thread_ts, msg_ts, words)
+    got = _QUICK_GATE.once(action, channel, thread_ts, words, lambda: _quick.QuickAnswers(
+        _quick_hooks()).answer(action, channel, thread_ts, msg_ts, words))
     log.info(f"quick answer {action} in {thread_ts}: {got.outcome or 'passed'} ({got.why})")
     return got
 
@@ -16678,7 +16689,7 @@ def _quick_record(got, words: str, channel: str, thread_ts: str, started: float)
     try:
         from preprocessor import dispatch_log as _dl
         ok = (got.extra or {}).get("ok", True)
-        outcome = ("passed" if not got.outcome else "retry" if got.outcome == "retry"
+        outcome = ("passed" if not got.outcome else got.outcome if got.outcome in ("retry", "repeat")
                    else "answered" if ok else "failed")
         _dl.log_quick(words, got.action, outcome, duration_ms=int((time.monotonic() - started) * 1000),
                       ledger_id=got.ledger_id, channel=channel, thread=thread_ts)
@@ -16851,7 +16862,7 @@ def handle_message_async(
     if quick is not None:
         _quick_record(quick, " ".join(_turn_cancel.own_words(turn_msg).split()), channel,
                       thread_ts, t_started)
-    if quick is not None and quick.outcome == "answered":
+    if quick is not None and quick.outcome in ("answered", "repeat"):
         if quick.note:
             from preprocessor import slack_sessions as _qs
             _quick.remember_note(_qs, thread_ts, quick.note)
