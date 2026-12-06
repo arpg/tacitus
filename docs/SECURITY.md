@@ -263,6 +263,13 @@ that card shows, wherever it is. A draft that changed before the click
 sends nothing: in the DM the card gives way to a new one, and in its
 conversation the same card is drawn again with the current text and its
 new fingerprint, so the next click sends only what it then shows.
+**A typed approval sends nothing.** The bot answers a typed "send it",
+"approve" or "create it" in code when one card waits in the conversation
+(quick answers, `preprocessor/quick_answers.py`): one line that the card
+waits for the owner's tap, with a link to it. The step builds an action
+event only for a card's own Cancel (`CANCEL_ACTIONS`), the bot's press
+refuses any other action id before a handler runs, and no code in the
+step mints or uses a confirmation token (`tests/test_quick_answers.py`).
 On Slack the bot refuses to start when `EA_SLACK_OWNER_ID` is the bot's
 own id, and a card action by the bot's own id is refused whatever the
 setting. The same 48-hour stale-card guard refuses an old card on both.

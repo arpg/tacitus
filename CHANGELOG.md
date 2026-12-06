@@ -6,6 +6,15 @@ repository that preceded it.
 
 ## Unreleased
 
+- **"Done", "cancel", "send it" and "try again" get an answer at once.**
+  In the web chat, when your whole message is one of a few such phrases
+  and the conversation gives it one meaning, Tacitus answers in code with
+  no model turn: "done" closes the conversation's one open item as its
+  Done button does, with Not done on the line; "cancel" presses Cancel on
+  its one card; "send it" points at the card that waits for your tap and
+  presses nothing; "try again" runs your last message again after a
+  failed turn. Anything else goes to the model as before. The web block's
+  `quick_answers: false` in `chat.json` turns it off.
 - **A Send card can come in the conversation where you asked.** Settings,
   Home, Where you answer has a third choice, In the conversation: a Send,
   Create, Reschedule, Delete, Publish or Schedule card you ask for in a

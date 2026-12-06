@@ -1610,9 +1610,9 @@ def test_get_chat_defaults_the_web_block(tmp_path):
     assert web["port"] == 9000 and web["bind"] == "127.0.0.1" and web["base_path"] == "/chat"
     assert set(web) == {"bind", "port", "base_path", "public_url", "tailscale_login",
                         "trust_tailscale_header", "pair_token_file", "store_path",
-                        "backfill_days", "sched"}
+                        "backfill_days", "sched", "quick_answers"}
     assert web["backfill_days"] == 7 and web["trust_tailscale_header"] is True
-    assert web["sched"] is True
+    assert web["sched"] is True and web["quick_answers"] is True
     assert ea_config.get_chat(tmp_path / "missing.json")["web"]["port"] == 8470
 
 

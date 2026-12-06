@@ -2580,7 +2580,10 @@ loads them.
 > It split single intents into blind parallel steps ("update the
 > draft" → two new drafts) and intercepted nuanced requests with
 > pattern matching. The model now plans its own work inside a
-> persistent conversation.
+> persistent conversation. One narrow step runs before it on the web
+> chat, quick answers (below, after the bot's own commands): a whole
+> message that is one of a few fixed phrases, in a conversation that
+> gives it one target, with no words read for the target.
 
 Two dispatch lanes, in priority order:
 
@@ -3721,7 +3724,12 @@ decides what to promote/intercept/pre-fetch.
   Message dispatched
        |
   dispatch_log.py records:
-    - path: handler | fast_reschedule | claude_single | claude_multi
+    - path: claude_single, or quick for a message answered in code
+      (quick_answers.py: its action, what it did, the time to the answer
+      and the conversation's hash; flagged user_correction when his next
+      message corrects it or he taps Not done on it); handler,
+      fast_reschedule and claude_multi in rows from before the
+      session-per-thread lane
     - entities extracted + ledger match score + gap to runner-up
     - briefing IDs injected into prompt
     - Claude tool calls (name, elapsed, args summary)
@@ -4152,6 +4160,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
 | `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
+| `preprocessor/quick_answers.py` | Quick answers on the web chat: "done", "cancel", "send it" and "try again" as the whole message, answered in code when the conversation gives each one target (the Done button's write-back, the card's own Cancel, a pointer to the card, the failed message once more); the failed-turn record and the note for the session's next turn |
 | `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
@@ -4249,6 +4258,31 @@ them off and says in its prompt that the request is withdrawn
 (`turn_cancel.take_stop_note`); without that note the resumed session
 did the stopped request and then the new one. A message deleted while it waits
 behind a running turn never starts (`on_delete_message`, `_WITHDRAWN`).
+**Quick answers** (`preprocessor/quick_answers.py`, `_quick_answer`): on
+the web chat, after the stop check and the EA switch and before the
+model turn, a reply the owner typed whose whole text, trimmed and in lower
+case with a trailing `.` or `!` taken off, is one of a fixed list of
+phrases is answered in code when the conversation gives it one target.
+"done" closes the conversation's one open row through the Done button's
+own planner and write-back (`web_thread_state.writeback_plan` and
+`run_writeback`, with his words as the `--user-said` record and the
+missed-closure log after the answer) when no card waits there, and the
+line it posts has Not done; "cancel" runs the one waiting card's own
+Cancel handler (a Send, Schedule, Create, Reschedule or Delete card for
+this conversation, posted or changed after his previous message); "send
+it" points at the one waiting card and presses nothing; "try again" runs
+his previous message again through the model path when the bot recorded
+that its turn failed (an error, no output, or never started; the
+owner-private `failed-turns.json`). Anything else, or a conversation with
+two items, none, two cards or a card the store does not hold, runs the
+model turn as before. The step is what the deleted fast path was not: the
+old handlers matched words inside any sentence and scored ledger rows
+against the names in the text, and one closed an unrelated row; this one
+reads no target from the words. Each use is a dispatch-log row on path
+`quick` (section 8), and the answer leaves one line on the session's row
+(`quick_answer_notes`) that the thread's next turn reads, as the stop
+note is read. The web block's `quick_answers: false` in the owner-private
+`chat.json` turns it off (`ea_config.quick_answers_on`).
 The clock does not cut a turn that is working
 (`preprocessor/turn_watch.py`): a run stops when its stream has been
 quiet for `STALL_SECONDS` (600 s, a hung tool call) or at the turn's
