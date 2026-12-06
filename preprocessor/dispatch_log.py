@@ -19,6 +19,12 @@ Usage:
 Programmatic API:
     from preprocessor.dispatch_log import log_claude, log_correction
     from preprocessor.dispatch_log import analyze_tool_calls
+    from preprocessor.dispatch_log import log_quick, mark_quick_corrected
+
+A message the bot answers in code with no model (quick_answers.py) is a
+row on path `quick`: its action, what it did, the time to the answer and
+the conversation's hash, flagged `user_correction` when the owner's next
+message in the conversation corrects it. `stats` counts them by path.
 """
 
 import argparse
@@ -80,7 +86,10 @@ CREATE TABLE IF NOT EXISTS dispatch_log (
     -- never text
     lane                  TEXT,
     prompt_bytes          INTEGER,
-    prompt_parts          TEXT
+    prompt_parts          TEXT,
+
+    -- A quick answer's conversation (log_quick): a short hash, never the key
+    thread_ref            TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_dispatch_timestamp ON dispatch_log(timestamp);
@@ -91,7 +100,8 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_category ON dispatch_log(category);
 
 # Columns added after the table first shipped: a database made before them
 # gets each on its first open (_migrate).
-ADDED_COLUMNS = (("lane", "TEXT"), ("prompt_bytes", "INTEGER"), ("prompt_parts", "TEXT"))
+ADDED_COLUMNS = (("lane", "TEXT"), ("prompt_bytes", "INTEGER"), ("prompt_parts", "TEXT"),
+                 ("thread_ref", "TEXT"))
 
 # ── DB helpers ──────────────────────────────────────────────────────────
 
@@ -184,6 +194,62 @@ def log_claude(msg: str, path: str, tool_calls: list[dict],
         )
         db.commit()
         return cur.lastrowid
+    finally:
+        db.close()
+
+
+# A quick answer (quick_answers.py): the path, and how long after it the
+# owner's message in the same conversation counts as a correction of it.
+QUICK_PATH = "quick"
+QUICK_CORRECTION_S = 30 * 60
+
+
+def thread_ref(channel: str, thread: str) -> str:
+    """A conversation's short hash, the one log_quick and mark_quick_corrected
+    match on."""
+    return hashlib.sha256(f"{channel}|{thread}".encode()).hexdigest()[:16]
+
+
+def log_quick(msg: str, action: str, outcome: str, *, duration_ms: int = 0,
+              ledger_id: str = "", channel: str = "", thread: str = "") -> int:
+    """Log a message answered in code with no model (quick_answers.py): path
+    `quick`, the action (done, cancel, approve, retry) as handler_name, what
+    it did as category (`quick-<outcome>`), the row a done closed, the time
+    to the answer and the conversation's thread_ref. Returns the row id."""
+    db = _get_db()
+    try:
+        cur = db.execute(
+            """INSERT INTO dispatch_log
+               (timestamp, message_hash, message_preview, path, handler_name,
+                ledger_match_id, duration_ms, cost_usd, num_turns,
+                produced_ledger_op, category, thread_ref)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)""",
+            (_now_iso(), _msg_hash(msg), msg[:120], QUICK_PATH, action, ledger_id or None,
+             int(duration_ms), int(action == "done" and bool(ledger_id)),
+             f"quick-{outcome}", thread_ref(channel, thread) if channel and thread else None),
+        )
+        db.commit()
+        return cur.lastrowid
+    finally:
+        db.close()
+
+
+def mark_quick_corrected(channel: str, thread: str, *, within_s: float = QUICK_CORRECTION_S) -> bool:
+    """Flag the conversation's newest quick answer of the last `within_s`
+    seconds as followed by a correction (the owner's next message reads as
+    one, or he tapped Not done on it). True when a row was flagged."""
+    since = (datetime.now(timezone.utc) - timedelta(seconds=within_s)).isoformat()
+    db = _get_db()
+    try:
+        cur = db.execute(
+            """UPDATE dispatch_log SET user_correction = 1
+               WHERE id = (SELECT id FROM dispatch_log
+                           WHERE path = ? AND thread_ref = ? AND timestamp > ?
+                           AND user_correction = 0 ORDER BY id DESC LIMIT 1)""",
+            (QUICK_PATH, thread_ref(channel, thread), since),
+        )
+        db.commit()
+        return cur.rowcount > 0
     finally:
         db.close()
 

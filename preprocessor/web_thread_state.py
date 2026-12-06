@@ -151,6 +151,7 @@ import logging
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from datetime import date
 from pathlib import Path
@@ -884,23 +885,51 @@ def _hold(lid: str, kept_open, where: tuple = ()) -> None:
                     res.get("error") or res.get("_exit"))
 
 
+def _log_missed(lid: str, said: str, later: bool) -> None:
+    """The missed-closure log of a close on the owner's word. It reads his
+    mail and calendar for its autopsy, which takes seconds, so `later` runs
+    it on a thread of its own (LOGGING keeps the live ones) and the caller's
+    answer does not wait for it."""
+    args = ("log_missed_closure.py", "--ledger-id", lid, "--user-message", said,
+            "--source", WEB_SOURCE, "--quiet")
+    if not later:
+        RUN(*args)
+        return
+
+    def run() -> None:
+        try:
+            RUN(*args)
+        except Exception as e:
+            log.warning("web chat: the missed closure of %s was not logged: %s", lid, e)
+    t = threading.Thread(target=run, name="missed-closure", daemon=True)
+    LOGGING[:] = [x for x in LOGGING if x.is_alive()] + [t]
+    t.start()
+
+
+# The missed-closure logs running on their own threads (_log_missed).
+LOGGING: list[threading.Thread] = []
+
+
 def run_writeback(plan: dict) -> list[dict]:
     """Carry out a plan's ops through the CLIs; one result per op. A
     proposal card the plan answers then gives way to its status line. A
-    plan's `surface` (home, chat) goes to the row's history."""
+    plan's `surface` (home, chat) goes to the row's history. A plan's
+    `said` is the owner's own words for a close on his word (a typed
+    "done", quick_answers.py), in place of WEB_DONE_PHRASE; `log_after`
+    runs the missed-closure log after the close returns (_log_missed)."""
     today = date.today().isoformat()
     done = []
     where = ("--surface", str(plan["surface"])) if plan.get("surface") else ()
+    said = " ".join(str(plan.get("said") or "").split()) or WEB_DONE_PHRASE
     for op, lid in plan.get("ops") or []:
         try:
             if op == "confirm":
                 res = RUN("ledger.py", "confirm", "--id", lid, "--actor", WEB_SOURCE, *where)
             elif op == "close":
-                res = RUN("ledger.py", "close", "--id", lid, "--user-said", WEB_DONE_PHRASE,
+                res = RUN("ledger.py", "close", "--id", lid, "--user-said", said,
                           "--note", WEB_DONE_NOTE, *where)
                 if res.get("action") == "closed":
-                    RUN("log_missed_closure.py", "--ledger-id", lid, "--user-message",
-                        WEB_DONE_PHRASE, "--source", WEB_SOURCE, "--quiet")
+                    _log_missed(lid, said, bool(plan.get("log_after")))
             elif op == "reject":
                 res = RUN("ledger.py", "reject", "--id", lid, "--actor", WEB_SOURCE, *where)
                 _hold(lid, res.get("ok"), where)
