@@ -2535,6 +2535,22 @@ the card settles. `send_record.py report [--weeks N] [--json]` gives, by
 week, the share sent by each path, the share edited before sending
 (overall and by path) and the median edit size.
 
+**Draft outcomes** (`preprocessor/draft_outcomes.py`) count how each
+draft with a Send card ends, by who asked for it, read-only and in
+counts alone. A draft nobody asked for is one a scheduled lane's run or
+the proactive scheduler made (`draft_gate.gated_run`); a briefing run's
+record splits its morning sweep's drafts from its reply queue's. The
+outcome is the send record's line, else the card's settled line in the
+web chat store (sent, cancelled, deleted in the mail program, Handled),
+else live or retired in the card registry. The row a draft answers gives
+its categories: the ledger type, the sender (inside or outside the
+institution, VIP, first contact from the sent index), the thread's age
+when drafted, whether the mail asks for a reply, the record's kind, a
+meeting or a reply. `draft_outcomes.py report [--weeks N] [--json]`
+prints the drop rate of each, the asked-for drafts beside them, and the
+edit measure of the send record and of the drafting A/B's Send-button
+record.
+
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
 preprocessor finds each mail named in `~/.ea/config/list-digests.json`
@@ -4087,6 +4103,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |
 | `preprocessor/send_record.py` | One line per draft that goes out (owner-only, numbers only): the path, the card and send times, and how far the sent words moved from the drafted ones; `report` by week |
+| `preprocessor/draft_outcomes.py` | How each draft with a Send card ends (sent, dropped, open), by who asked for it: the morning sweep, the reply queue, the proactive scheduler or the owner; the drop rate by ledger type, sender, contact, age, ask, record kind and meeting; the edit measure; read-only, counts only |
 | `preprocessor/voice_eval.py` | Blind test of the writer's voice: held-out real emails, back-translated briefs, one draft per arm, a judge and the user's vote |
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
