@@ -363,7 +363,7 @@ matches when every key it names matches:
 |---|---|
 | `id` | the trigger's name, a slug, unique in the plugin |
 | `from` | the sender, a full address or an `@domain` |
-| `topics` | the tagger's topic tag: `lor`, `recruiting`, `hiring`, `purchasing`, `funding`, `manuscripts` |
+| `topics` | a topic tag of the install's role vocabulary (docs/SETUP.md, Role vocabulary): the default gives `purchasing`, `hiring`, `paperwork`, `travel`; an academic install `lor`, `recruiting`, `hiring`, `purchasing`, `funding`, `manuscripts`. A topic the install does not give fails the plugin's check. |
 | `subject` | any one of the substrings is in the subject (four characters or more) |
 | `bulk` | `true`: the message carries `List-Unsubscribe`, `List-Id` or a `Precedence` of bulk or list |
 | `exclude_from` | the sender is none of these |

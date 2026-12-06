@@ -693,7 +693,8 @@ def compare(items: list[Item], left: list, held: list, done: list, requests: lis
     holds, `done`: So far today, each as home_screen builds it before the
     app's copy) and the waiting requests disagree with the items: a list of
     {"code", "key", "home"?, "state"?, "was"?, "now"?}. `hidden` are the
-    lines a choice took off while its undo runs (skipped); `prev_refs` the
+    lines a choice took off while its undo runs, and the ones folded under
+    Still open (home_screen.still_open), skipped; `prev_refs` the
     refs at the last look (refs_of), for `ref_differs`."""
     snap = snap if snap is not None else _snap_of(items)
     by_key = {it.key: it for it in items}
@@ -908,7 +909,8 @@ def shadow(src, state: dict, *, now: float | None = None, path: Path | None = No
     items = build(snap)
     left, held, done = listed.get("left") or [], listed.get("held") or [], listed.get("done") or []
     found = compare(items, left, held, done, (src.requests or {}).get("waiting") or [], snap=snap,
-                    hidden=listed.get("hidden") or [], prev_refs=state.get("refs"))
+                    hidden=list(listed.get("hidden") or []) + list(listed.get("quiet") or []),
+                    prev_refs=state.get("refs"))
     state["refs"] = refs_of(placed(left, held, done, snap))
     return append(found, day=snap.today.isoformat(), at=now, state=state,
                   path=path if path is not None else log_path())

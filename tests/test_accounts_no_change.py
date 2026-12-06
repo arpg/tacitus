@@ -333,6 +333,13 @@ def test_ledger_sync_reads_through_named_functions_that_make_the_calls_it_made(w
 RUN_CLOCK = ("created_at", "updated_at", "date_identified", "closed_at")
 
 
+def _config_file() -> Path:
+    """The ea-config.json the seam reads in this process (ea_config's own
+    path, fixed at its first import)."""
+    import ea_config
+    return Path(ea_config.CONFIG_FILE)
+
+
 def _gmail_service():
     """The made-up mail above as Gmail API answers (tests/gmail_stub.py):
     the inbox under INBOX, the sent copy under SENT, and the moved-away
@@ -403,7 +410,7 @@ def test_the_same_mail_through_gmail_gives_the_same_ledger_rows(world, tmp_path,
     _seed_ledger()
     svc = _gmail_service()
     backend = gmail_backend.GmailBackend(OWNER, service=svc)
-    (EA_DIR / "config" / "ea-config.json").write_text(json.dumps(
+    _config_file().write_text(json.dumps(
         {"mail": {"backend": "gmail", "account": OWNER}, "calendar": {"backend": "graph"}}))
     monkeypatch.setitem(accounts._CLIENTS["mail"], "gmail", lambda: backend)
     monkeypatch.setattr(pp, "graph", backend)
@@ -412,7 +419,7 @@ def test_the_same_mail_through_gmail_gives_the_same_ledger_rows(world, tmp_path,
         assert accounts.mail() is backend
         gmail = _replay(world, STEPS)
     finally:
-        (EA_DIR / "config" / "ea-config.json").unlink()
+        _config_file().unlink()
 
     for step in STEPS:
         mail_paths = [c["path"] for c in gmail[step]["calls"]
@@ -477,7 +484,7 @@ def test_full_daily_and_weekly_run_on_gmail_and_a_google_calendar_with_no_micros
     cal = google_calendar_backend.GoogleCalendarBackend(OWNER, service=_NoEvents())
     monkeypatch.setitem(accounts._CLIENTS["mail"], "gmail", lambda: backend)
     monkeypatch.setitem(accounts._CLIENTS["calendar"], "google", lambda: cal)
-    (EA_DIR / "config" / "ea-config.json").write_text(json.dumps(
+    _config_file().write_text(json.dumps(
         {"mail": {"backend": "gmail", "account": OWNER},
          "calendar": {"backend": "google", "account": OWNER}}))
     monkeypatch.setattr(pp, "graph", backend)
@@ -491,7 +498,7 @@ def test_full_daily_and_weekly_run_on_gmail_and_a_google_calendar_with_no_micros
             daily = pp.run_full_daily(force_full=True)
             weekly = pp.run_full_weekly()
     finally:
-        (EA_DIR / "config" / "ea-config.json").unlink()
+        _config_file().unlink()
     assert world.calls == []
     assert daily["mode"] and weekly
     assert "Ledger sync: reconciled with inbox" in out.getvalue()

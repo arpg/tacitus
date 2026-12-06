@@ -39,6 +39,12 @@ the same file, off unless it is a literal true. GET is {"on": bool}; POST
 the end of a bot reply that names the model, the time and the plan's use
 ("EA · opus: 11s"), and the scheduler's tool trace (botcore's
 web_frontend.details_at marks where they begin).
+
+`QuickSettings` is the page at /api/settings/quick, the "Answer done,
+cancel and try again at once" switch in the Settings menu: the web block's
+`quick_answers` in the same file (quick_answers.py, on unless turned off).
+GET is {"on": bool}; POST {"on": bool} saves it the same way, and the bot
+reads it on each message (ea_config.quick_answers_on).
 """
 from __future__ import annotations
 
@@ -230,3 +236,43 @@ class DetailsSettings:
         if not isinstance(body, dict) or set(body) != {"on"}:
             raise NotifyRefused("Show agent and model details takes on or off.")
         return {"on": save_details(body["on"], who), "saved": True}
+
+
+def quick_on() -> bool:
+    """Whether the bot answers done, cancel, send it and try again in code
+    (the web block's `quick_answers`, ea_config.quick_answers_switch)."""
+    return _ea_config.quick_answers_switch(_ea_config.get_chat())
+
+
+def save_quick(on: Any, who: dict | None = None) -> bool:
+    """Write the web block's `quick_answers` into the owner-private
+    chat.json; the value saved. Raises NotifyRefused."""
+    if not isinstance(on, bool):
+        raise NotifyRefused(f"{QUICK_NAME} takes on or off.")
+
+    def change(block: dict) -> None:
+        web = block.get("web")
+        if not isinstance(web, dict):
+            web = block["web"] = {}
+        web["quick_answers"] = on
+    _rewrite(change, "quick answers")
+    log.info("web chat: quick answers saved (%s): %s",
+             str((who or {}).get("credential") or "unknown")[:20], "on" if on else "off")
+    return on
+
+
+# The switch's name in the Settings menu.
+QUICK_NAME = "Answer done, cancel and try again at once"
+
+
+class QuickSettings:
+    """The quick answers switch in the web chat's Settings menu, served by
+    botcore's WebFrontend at /api/settings/quick."""
+
+    def get(self) -> dict:
+        return {"on": quick_on()}
+
+    def save(self, body: dict, who: dict | None = None) -> dict:
+        if not isinstance(body, dict) or set(body) != {"on"}:
+            raise NotifyRefused(f"{QUICK_NAME} takes on or off.")
+        return {"on": save_quick(body["on"], who), "saved": True}

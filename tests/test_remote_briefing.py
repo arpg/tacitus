@@ -988,7 +988,8 @@ def test_a_morning_run_works_the_reply_queue(mountain, priv):
                          ("row-jo", "decision", "Renew for one year or for three?")]
     assert mark.inbound["row-kim"] == b["reply_backlog"][1]["since"]
     assert mark.choices == {"row-jo": ["Renew for one year", "Renew for three years"]}
-    assert "*Drafts ready* (1)" in text and "- *Reply to Kim* (Kim): Yes, the date works." in text
+    # the draft is its Send card: the post counts it and names it nowhere else
+    assert "*Drafts ready* (1)" in text and "Reply to Kim" not in text
     assert "- *Reply to Jo* (Jo): Renew for one year or for three? (2d)" in text.split("*Answer needed* (1)")[1]
     assert _queue_text(text) == (
         ":inbox_tray: *Replies owed*: 8, the oldest for 7 days. 2 have a draft ready for "
@@ -1027,7 +1028,7 @@ def test_the_afternoon_update_carries_the_queues_drafts(mountain, priv):
                        drafter=lambda c, says, run_id: {"ok": True, "draft_id": "draft-2"},
                        audit=lambda *a, **k: {})
     assert chat.calls == ["briefing-afternoon", "briefing-backlog"]
-    assert ":envelope: *Drafts ready* (1)" in text and "- *Reply to Kim* (Kim): Yes, the date works." in text
+    assert ":envelope: *Drafts ready* (1)" in text and "Reply to Kim" not in text   # its card is the one place
     assert "- *Reply to Jo* (Jo): Renew for one year or for three? (3d)" in \
         text.split("*Answer needed:*")[1]
     assert _queue_text(text) == (":inbox_tray: *Replies owed*: 2, the oldest for 3 days. "
@@ -1330,7 +1331,7 @@ def test_the_local_writer_drafts_a_facts_reply_and_never_a_local_one(priv):
                        queue=lambda *a, **k: 0, audit=lambda *a, **k: {})
     assert made == ["m-fac"] and rec["drafts"] == 1
     drafts = text.split("*Drafts ready*")[1].split("\n\n")[0]
-    assert "- A reply to the kept message from Pat Rivera on Oct 11 is ready: Lab access form." in drafts
+    assert "\n- " not in drafts   # the draft is its Send card, with no line of its own here
     assert "the form is signed" not in text and "renew it" not in text
     needs = text.split("*Answer needed*")[1].split("\n\n")[0]
     assert "- A kept message from Oct 11 needs you. Open it in Outlook." in needs

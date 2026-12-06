@@ -68,7 +68,7 @@ def cli(ea_dir: Path, script: str, *argv: str, room: str = "") -> tuple[int, dic
 
 def add_project(ea_dir: Path, pid: str, name: str, aliases: str = "") -> None:
     rc, out = cli(ea_dir, PS_CLI, "add-project", "--id", pid, "--name", name,
-                  "--domain", "research", "--aliases", aliases)
+                  "--domain", "work", "--aliases", aliases)
     assert rc == 0, out
 
 

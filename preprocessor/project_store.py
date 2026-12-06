@@ -52,7 +52,14 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 EA_DIR = Path(os.environ.get("EA_DIR", os.path.expanduser("~/.ea")))
 DB_PATH = EA_DIR / "state" / "obligations-ledger.db"
 
-DOMAINS = ("research", "teaching", "service", "professional", "personal")
+try:
+    import role_vocabulary as _vocab
+except ImportError:  # imported as preprocessor.project_store
+    from preprocessor import role_vocabulary as _vocab  # type: ignore
+
+# A project's domain is one of the install's domain words
+# (role_vocabulary.py), the same the mail tagger gives.
+DOMAINS = _vocab.domains()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (

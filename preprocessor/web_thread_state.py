@@ -871,7 +871,7 @@ RUN = _cli
 CARD_STATUS = None
 # The status line a proposal card takes when a tap on its thread answered it.
 CARD_DONE = {"confirm": ":white_check_mark: Done. It is off your list.",
-             "reject": ":pushpin: Not done. Tacitus holds it until you want it.",
+             "reject": ":pushpin: Not done. Tacitus holds it for a week, or until something changes.",
              "none": ":information_source: It changed since the card. Nothing was done."}
 
 

@@ -214,7 +214,7 @@ def test_not_done_on_a_proposal_is_the_close_cards_not_done_at_once():
     h, seen, _clock, fe = _home(one_list())
     got, _after = h.act("proposal:task-s2", "not_done")
     assert got["ok"] and seen["close"] == [("task-s2", True)] and got["held"]
-    assert got["said"] == "Not done. Tacitus holds it until you want it."
+    assert got["said"] == "Not done. Tacitus holds it for a week, or until something changes."
     plain(got["said"])
     assert fe.changed
 
@@ -402,8 +402,8 @@ def test_homes_close_hooks_run_the_close_cards_own_ledger_verbs():
                 "update": {"entry": {"status": "open"}}}.get(a[0], {})
     ns["_ledger_cli"] = ledger_cli
     assert ns["_home_close"]("ae28", False) == {"ok": True, "said": "Done. It is off your list."}
-    assert ns["_home_close"]("ae28", True) == {"ok": True, "said": "Not done. Tacitus holds it until you want it."}
-    assert ns["_home_reopen"]("t1") == {"ok": True, "said": "Not done. Tacitus holds it until you want it."}
+    assert ns["_home_close"]("ae28", True) == {"ok": True, "said": "Not done. Tacitus holds it for a week, or until something changes."}
+    assert ns["_home_reopen"]("t1") == {"ok": True, "said": "Not done. Tacitus holds it for a week, or until something changes."}
     # Not done is "still open, not now": the row is kept open or opened again, then held
     assert [a[:3] for a in cli] == [("confirm", "--id", "ae28"), ("reject", "--id", "ae28"),
                                     ("hold", "--id", "ae28"), ("update", "--id", "t1"), ("hold", "--id", "t1")]

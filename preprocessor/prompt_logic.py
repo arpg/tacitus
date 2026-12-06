@@ -18,8 +18,11 @@ from pathlib import Path
 # `reply_only` prompt and the monolithic Slack prompt so the two paths
 # cannot drift; the slim path skips CLAUDE.md and would otherwise carry
 # only "no em-dashes". Keep the adverb list in sync with the
-# `feedback-no-llm-tells-in-proposals` memory.
-STYLE_RULES = """=== HOUSE STYLE (applies to all drafted content) ===
+# `feedback-no-llm-tells-in-proposals` memory. The rules here are the
+# product's; the install's own voice (how the user ends a long email, the
+# asides they keep) is `style_rules` in its role vocabulary
+# (role_vocabulary.py), set between them as more bullets.
+_STYLE_HEAD = """=== HOUSE STYLE (applies to all drafted content) ===
 - NEVER use em-dashes or en-dashes (-- or —). Use commas, periods,
   colons, semicolons, or parentheses instead.
 - Strip non-technical LLM-tell adverbs. These read as machine-written
@@ -39,21 +42,28 @@ STYLE_RULES = """=== HOUSE STYLE (applies to all drafted content) ===
   recent real emails to that person. MIMIC those examples: same
   formality, same length class, same sign-off. If `found: false`, use
   the writing_style.default_* values from the briefing. Do not write a
-  200-word draft to someone the user answers in 60.
-- Mark judgments as judgments. The user adds "as I see it", "IMO",
-  "I think" to anything a draft asserts flatly. Facts stay flat; opinions
-  read as opinions. To disagree, prefer "I don't follow the X argument"
-  over telling someone they are wrong.
-- End a long email with an invitation or an open question, often a
-  request to talk in real time. Do NOT end with a summary paragraph, a
-  verdict, or a rhetorical last line; the user deletes those every time.
-- Name the concrete local thing (the course, the person, the meeting)
-  instead of citing a principle. Use "we" for departmental action.
-- Keep the user's parenthetical asides and exclamation marks in
-  collegial mail. They are the user's register, not noise to smooth out.
-- Cut anything the recipient already knows, starting with context the
+  200-word draft to someone the user answers in 60."""
+_STYLE_TAIL = """- Cut anything the recipient already knows, starting with context the
   thread already contains.
 === END HOUSE STYLE ==="""
+
+
+def house_style(voice_rules=None) -> str:
+    """The house style with the install's own lines (`voice_rules`, else
+    its role vocabulary's `style_rules`) as bullets before the last rule."""
+    if voice_rules is None:
+        try:
+            try:
+                import role_vocabulary as _vocab
+            except ImportError:  # imported as preprocessor.prompt_logic
+                from preprocessor import role_vocabulary as _vocab  # type: ignore
+            voice_rules = _vocab.get("style_rules")
+        except Exception:
+            voice_rules = []
+    return "\n".join([_STYLE_HEAD, *(f"- {r}" for r in voice_rules), _STYLE_TAIL])
+
+
+STYLE_RULES = house_style()
 
 # Topic guides appended to the CLAUDE.md core for the modules a message
 # needs. CLAUDE.md is the short core (identity, safety, rooms, rules);

@@ -444,6 +444,24 @@ def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_s
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
 
 
+def test_an_untracked_tree_inside_the_checkout_is_not_counted(tmp_path):
+    """An agent's worktree under .claude or any untracked copy of the code
+    inside the checkout holds no running code: its imports are not sites."""
+    import subprocess
+    import accounts_sites as A
+    repo = tmp_path / "repo"
+    (repo / "preprocessor").mkdir(parents=True)
+    (repo / "preprocessor" / "a.py").write_text("import graph_client\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "preprocessor/a.py"], check=True)
+    stray = repo / ".claude" / "worktrees" / "x" / "preprocessor"
+    stray.mkdir(parents=True)
+    (stray / "b.py").write_text("import graph_client\n")
+    (repo / "preprocessor" / "untracked.py").write_text("import graph_client\n")
+    files = [p.relative_to(repo).as_posix() for p in A.source_files(repo)]
+    assert files == ["preprocessor/a.py"]
+
+
 # ── 6. where the choice is read ───────────────────────────────────────
 
 @pytest.fixture()

@@ -31,11 +31,11 @@ def run(ea_dir, *argv):
 
 def _seed(d):
     run(d, "add-project", "--id", "orion", "--name", "Northwind ORION",
-        "--domain", "research", "--aliases", "ORION,EX-UNI-NW")
+        "--domain", "work", "--aliases", "ORION,EX-UNI-NW")
     run(d, "add-project", "--id", "ai-dir", "--name", "AI Faculty Director",
-        "--domain", "service")
+        "--domain", "admin")
     run(d, "add-project", "--id", "bs-ai", "--name", "BS in AI",
-        "--domain", "service", "--parent", "ai-dir")
+        "--domain", "admin", "--parent", "ai-dir")
     run(d, "add-person", "--email", "kai.brightwater15@example.edu", "--name", "Hale Brightwater",
         "--org", "MIT")
     run(d, "link-person", "--project", "orion", "--email", "kai.brightwater15@example.edu",
@@ -56,13 +56,13 @@ def test_domain_validation_and_slug(d):
                   "--domain", "hobby")
     assert rc == 1 and "domain" in out["error"]
     rc, out = run(d, "add-project", "--id", "Bad Slug", "--name", "X",
-                  "--domain", "research")
+                  "--domain", "work")
     assert rc == 1 and "slug" in out["error"]
 
 
 def test_parent_must_exist(d):
     rc, out = run(d, "add-project", "--id", "orphan", "--name", "O",
-                  "--domain", "research", "--parent", "nope")
+                  "--domain", "work", "--parent", "nope")
     assert rc == 1 and "parent" in out["error"]
 
 
@@ -144,7 +144,7 @@ def test_index_brief_lists_every_active_project_by_domain(d):
     assert rc == 0 and isinstance(out, str), out
     lines = out.splitlines()
     assert lines[0].startswith("PROJECT INDEX (3 active")
-    assert "[research]" in lines and "[service]" in lines
+    assert "[work]" in lines and "[admin]" in lines
     assert any(l.startswith("- orion | Northwind ORION | 0 open | next: send the SOW") for l in lines), lines
     assert any("- bs-ai | BS in AI (under ai-dir) | 0 open" in l for l in lines), lines
     rc, short = run(d, "index", "--max-chars", "80")
@@ -161,7 +161,7 @@ def test_horizon_and_dormancy_scan(d):
     rc, out = run(d, "add-project", "--id", "ladder", "--name", "Advisory ladder",
                   "--domain", "professional", "--horizon", "goal")
     assert rc == 0 and out["ok"], out
-    rc, out = run(d, "add-project", "--id", "bad", "--name", "x", "--domain", "research",
+    rc, out = run(d, "add-project", "--id", "bad", "--name", "x", "--domain", "work",
                   "--horizon", "epoch")
     assert rc != 0
     rc, listing = run(d, "list")

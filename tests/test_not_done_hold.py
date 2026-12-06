@@ -111,10 +111,11 @@ def _held_on(day: date, **kw) -> dict:
 
 def test_a_row_held_with_its_date_past_stays_held():
     """The owner holds a row whose date passed: he knew it, so the date
-    never brings it back; new mail still does."""
+    never brings it back; new mail still does, and so does the next week."""
     row = _held_on(TODAY, deadline=(TODAY - timedelta(days=3)).isoformat())
-    for later in range(0, 30, 3):
+    for later in range(0, 7):
         assert ledger.is_held(row, TODAY + timedelta(days=later)), later
+    assert ledger.hold_released(row, TODAY + timedelta(days=7)) == "week"
     # no date of its own, its thread's two days past (a reminder that came before)
     brief = {"last_inbound": "2026-11-17T09:00:00Z", "deadline": (TODAY - timedelta(days=2)).isoformat()}
     row = _held_on(TODAY, thread_brief=brief)
@@ -130,11 +131,12 @@ def test_a_row_held_with_its_date_tomorrow_stays_held():
         assert ledger.is_held(row, TODAY + timedelta(days=later)), later
 
 
-def test_a_row_held_ten_days_before_its_date_comes_back_two_days_before_it():
+def test_a_row_held_ten_days_before_its_date_comes_back_after_a_week():
     row = _held_on(TODAY, deadline=(TODAY + timedelta(days=10)).isoformat())
     assert ledger.hold_date_counts(row)
-    for later in range(0, 8):
+    for later in range(0, 7):
         assert ledger.is_held(row, TODAY + timedelta(days=later)), later
+    assert ledger.hold_released(row, TODAY + timedelta(days=7)) == "week"   # the week came first
     assert ledger.hold_released(row, TODAY + timedelta(days=8)) == "due"
     assert not ledger.is_held(row, TODAY + timedelta(days=12))             # and stays back after it
 
@@ -353,11 +355,11 @@ def test_a_held_item_unfolds_in_place_with_its_choices_and_what_brings_it_back()
     assert it["kind"] == "item" and it["note"]["open"]
     assert [c["id"] for c in it["acts"]] == ["done", "later", "waiting"]
     # no mail thread and no date: only the owner brings it back
-    assert it["brief"]["standing"][:2] == ["You set it aside yesterday.", "It stays here until you work on it."]
+    assert it["brief"]["standing"][:2] == ["You set it aside yesterday.", "It comes back in a week."]
     reply = I.item(src, "reply:response-r1")
     assert reply["kind"] == "reply" and [c["id"] for c in reply["acts"]] == ["later", "not_needed"]
     day = (datetime.fromtimestamp(src.now, F.ZONE).date() - timedelta(days=3)).strftime("%A")
-    assert reply["brief"]["standing"][:2] == [f"You set it aside on {day}.", "It comes back when new mail arrives."]
+    assert reply["brief"]["standing"][:2] == [f"You set it aside on {day}.", "It comes back in a week, or sooner if new mail arrives."]
     for line in it["brief"]["standing"] + reply["brief"]["standing"]:
         plain(line)
 
@@ -371,7 +373,7 @@ def test_a_row_held_when_it_was_due_tomorrow_stays_in_open_not_now_and_says_only
     p = H.build(src)
     assert "item:deadline-w1" in refs(p["held"]) and "item:deadline-w1" not in refs(p["left"])
     assert I.item(src, "item:deadline-w1")["brief"]["standing"][:2] == [
-        "You set it aside today.", "It comes back when new mail arrives."]
+        "You set it aside today.", "It comes back in a week, or sooner if new mail arrives."]
 
 
 def test_a_conversation_about_a_held_row_is_not_answer_needed():
@@ -394,7 +396,7 @@ def test_new_mail_or_its_date_brings_a_held_row_back_at_once():
     p = H.build(src)
     assert "item:task-h9" in refs(p["held"]) and "item:task-h9" not in refs(p["left"])
     assert I.item(src, "item:task-h9")["brief"]["standing"][1] == \
-        "It comes back when new mail arrives or it is due in two days."
+        "It comes back in a week, or sooner if new mail arrives or it is due in two days."
     src.rows["task-h9"]["deadline"] = (today + timedelta(days=2)).isoformat()           # two days away
     p = H.build(src)
     back = next(x for x in p["left"] if x["ref"] == "item:task-h9")
@@ -594,7 +596,7 @@ def test_the_web_threads_not_done_holds_only_a_row_it_kept_open(monkeypatch):
     assert [r[:4] for r in runs if r[0] == "ledger.py"] == [
         ("ledger.py", "reject", "--id", "task-a"), ("ledger.py", "hold", "--id", "task-a"),
         ("ledger.py", "update", "--id", "task-b"), ("ledger.py", "hold", "--id", "task-b")]
-    assert wts.CARD_DONE["reject"] == ":pushpin: Not done. Tacitus holds it until you want it."
+    assert wts.CARD_DONE["reject"] == ":pushpin: Not done. Tacitus holds it for a week, or until something changes."
 
 
 def test_the_close_cards_not_done_holds_the_row_only_when_it_stayed_open():

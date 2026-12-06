@@ -1,0 +1,4 @@
+# Follow-ups to the quick answers, the card in its conversation and the attached file.
+
++3  the quick answers switch in the Settings menu
++28  a file the bot attached reads as its name in the reply, a link that shows the attachment

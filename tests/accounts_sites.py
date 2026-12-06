@@ -21,11 +21,28 @@ SKIP_DIRS = {"tests", ".git", ".venv", "node_modules", "__pycache__", "docs"}
 SEAM = Path("preprocessor") / "accounts.py"
 
 
+def _tracked(root: Path) -> list[Path] | None:
+    """The repository's tracked .py files, or None outside a checkout. An
+    untracked tree inside the checkout (an agent's worktree under .claude,
+    a local note) is not running code."""
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.py"],
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return [root / f for f in r.stdout.decode().split("\0") if f]
+
+
 def source_files(root: Path = REPO) -> list[Path]:
+    tracked = _tracked(root)
+    candidates = sorted(tracked) if tracked is not None else sorted(root.rglob("*.py"))
     out = []
-    for p in sorted(root.rglob("*.py")):
+    for p in candidates:
         rel = p.relative_to(root)
-        if any(part in SKIP_DIRS for part in rel.parts[:-1]) or rel == SEAM:
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts[:-1]) or rel == SEAM:
             continue
         out.append(p)
     return out

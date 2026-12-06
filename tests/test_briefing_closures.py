@@ -395,7 +395,8 @@ def test_a_row_is_named_once_in_the_post():
     ref = next(iter(c2))
     drafted = rb.render_morning(b2, c2, {"get_done_today": []}, now=NOW, escalated=[],
                                 drafts=[{"ref": ref, "ok": True, "says": "Reminder sent."}])
-    assert drafted.count("Remind the class") == 1 and "DUE SOON" not in drafted
+    # the drafted reply is its Send card alone: neither the banner nor a draft line names it
+    assert drafted.count("Remind the class") == 0 and "DUE SOON" not in drafted
 
 
 # ── 11. an event on the calendar is not an item ───────────────────────

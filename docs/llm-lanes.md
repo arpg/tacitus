@@ -940,8 +940,6 @@ one-click confirm (closure.py):
 :grey_question: *Looks done?* (1) Done or Not done on each one's card in your DM: NSF annual report (submitted Friday in Research.gov).
 
 :envelope: *Drafts ready* (2): Send, Edit or No reply needed on each card in your DM
-- *Slides for Thursday's review* (Pat Rivera): Yes, the final slides go out tonight.
-- *Reviews for the robotics workshop* (Ana Diaz): Yes, both reviews will be in by October 23.
 
 :question: *Answer needed* (2)
 - *Faculty meeting agenda* (Dean's Office): Reply needs you (a dean or a program officer): Two items: the lab move and the open hires.

@@ -24,6 +24,10 @@ A new bot message pushes when
       no push to the card's own. Nor does a reply within CARD_QUIETS_S of
       a card this conversation asked for in another one (the DM): the
       store's `card_link` table names it, and the card's push covers both.
+      Where cards come in the conversation (cards_in_thread), the push of
+      an answer there waits CARD_FOLLOWS_S in the queue under the
+      conversation's tag: a card posted under it in that time takes its
+      place, so a reply and its Send card buzz once, with the card's title.
 
 A new card that waits for a press pushes (WebFrontend._push_card); a
 note of something done (a card with `undo`: a close made at once, with
@@ -71,6 +75,10 @@ DEDUPE_S = 10.0
 # Seconds after a card's push in which the answer in the conversation that
 # asked for it adds no push of its own (one buzz, not two).
 CARD_QUIETS_S = 120.0
+# Seconds the push of an answer in a conversation waits for a card the
+# turn posts under it, where cards come in the conversation; the card's
+# push then goes in its place (one buzz, not two).
+CARD_FOLLOWS_S = 8.0
 # The tags of an alert's push: it names no conversation.
 ALERT_TAGS = ("alert:", "watch:")
 # Bot messages of a conversation read for an alert's text, newest first.

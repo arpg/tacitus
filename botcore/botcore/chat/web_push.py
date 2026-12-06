@@ -466,6 +466,9 @@ class Pusher:
                 continue
             if job is None:
                 break
+            if isinstance(job, float):  # wake(): a queued push due before the next poll
+                next_due = min(next_due, job)
+                continue
             self._send_logged(*job)
 
     def _due(self, now: float) -> list[tuple[bytes, str]]:
@@ -543,6 +546,12 @@ class Pusher:
         self.start()
         self._jobs.put((data, urgency))
         return {"queued": True}
+
+    def wake(self, at: float) -> None:
+        """Have the worker read the queue at `at`, for a push queued for
+        sooner than its next poll (due_poll_s)."""
+        self.start()
+        self._jobs.put(float(at))
 
     def cancel(self, tag: str) -> bool:
         """Drop the push queued under `tag`; True when there was one."""

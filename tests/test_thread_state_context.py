@@ -38,6 +38,8 @@ def world(tmp_path, monkeypatch):
     path = W.build(tmp_path / "obligations-ledger.db")
     monkeypatch.setattr(ledger, "_is_owner", lambda: False)
     monkeypatch.setattr(ledger, "DB_PATH", path)
+    # a hold ends a week on (ledger.HOLD_WEEK_DAYS): every reader's day is the world's
+    monkeypatch.setattr(ledger, "local_today", lambda: W.TODAY)
     return path
 
 

@@ -566,6 +566,25 @@ def test_try_again_runs_the_failed_message_once_more(store, harness):
     got = h.answer("retry", key, msg["id"], "try again")
     assert (got.outcome, got.user_msg, got.why) == ("retry", "find a time with Robin next week", "error")
     assert h.posts == [("main", key, ":repeat: Trying your previous message again.")]
+    # the record is taken: the Retry button on the failure line runs nothing more
+    assert h.failures.find("main", key) is None
+
+
+def test_the_record_gives_a_failed_message_once_and_only_its_own(tmp_path):
+    f = qa.Failures(tmp_path / "priv" / "failed-turns.json")
+    f.note("main", "t1", "w1", "find a time", kind="error")
+    assert f.take("main", "t1", "w9") is None and f.find("main", "t1")   # another message: kept
+    assert f.take("main", "t1", "w1", now=time.time() + qa.RETRY_HOURS * 3600) is None
+    assert f.take("main", "t1", "w1")["user_msg"] == "find a time"
+    assert f.take("main", "t1", "w1") is None and f.find("main", "t1") is None
+
+
+def test_a_typed_retry_after_the_button_runs_nothing(store, harness):
+    h = harness()
+    key, ask, msg = _failed(store, h)
+    assert h.failures.take("main", key, ask["id"])          # the Retry button came first
+    got = h.answer("retry", key, msg["id"], "try again")
+    assert got.outcome == "" and h.posts == []
 
 
 def test_try_again_falls_through_when_the_previous_turn_did_not_fail(store, harness):
@@ -610,7 +629,7 @@ def test_the_bot_records_each_failure_the_owner_can_retry():
         assert f'turn_msg, "{kind}"' in body, kind
     # a timeout keeps its work and asks for `continue`, and a stop is his
     # own: neither leaves a retry record
-    assert body.count("_quick_failed(") == 3
+    assert body.count("_quick_failed(") + body.count("_failed_line(") == 3
     fail = _fn_src("_quick_failed")
     assert "side or asked.get(\"handoff\")" in fail
 
@@ -690,6 +709,7 @@ def _quick_answer_ns(**over):
             return qa.Answer(action, "answered", why="stub")
     import turn_cancel
     ns = {"_quick_on": lambda: True, "_TURN_WORDS": {"w9": {"kind": "typed", "words": "Done."}},
+          "_QUICK_GATE": qa.Gate(),
           "_turn_cancel": turn_cancel, "_thread_busy": lambda ch, key: False, "FRONTEND": Front(),
           "_quick_hooks": lambda: None, "log": type("L", (), {"info": staticmethod(print)})}
     ns["_quick"] = type("Q", (), {"match": staticmethod(qa.match), "QuickAnswers": Step})
@@ -717,6 +737,77 @@ def test_the_bot_runs_the_step_only_on_a_typed_phrase_in_a_quiet_conversation():
     room, calls = _quick_answer_ns()
     assert room("main", "t1", "w9", "[From the private #ea-x channel, scoped to project 'x'.]\n\nDone.",
                 is_thread_reply=True).outcome == "answered"
+
+
+def test_the_same_words_twice_in_a_second_get_one_answer():
+    """Two identical quick messages at once: the second waits for the
+    first's answer and gets a repeat, with no second answer and no model
+    turn. Other words, another conversation, or the same words once the
+    window has passed get their own answer."""
+    import threading
+    gate, ran, inside = qa.Gate(), [], threading.Event()
+    release = threading.Event()
+
+    def slow():
+        ran.append(1)
+        inside.set()
+        release.wait(5)
+        return qa.Answer("done", "answered")
+    got = []
+    first = threading.Thread(target=lambda: got.append(gate.once("done", "main", "t1", "Done", slow)))
+    first.start()
+    assert inside.wait(5)
+    second = threading.Thread(target=lambda: got.append(gate.once("done", "main", "t1", "done.", slow)))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive()          # it waits on the conversation's lock
+    release.set()
+    first.join(5), second.join(5)
+    assert ran == [1] and sorted(a.outcome for a in got) == ["answered", "repeat"]
+    answer = lambda: qa.Answer("done", "answered")  # noqa: E731
+    assert gate.once("cancel", "main", "t1", "cancel", answer).outcome == "answered"
+    assert gate.once("cancel", "main", "t2", "cancel", answer).outcome == "answered"
+    later = time.time() + qa.REPEAT_S + 1
+    assert gate.once("cancel", "main", "t1", "cancel", answer, clock=lambda: later).outcome == "answered"
+    passed = qa.Gate()
+    assert passed.once("done", "main", "t1", "done", lambda: qa.Answer("done")).outcome == ""
+    assert passed.once("done", "main", "t1", "done", answer).outcome == "answered"  # a pass sets nothing
+
+
+def test_the_bot_runs_each_quick_answer_through_the_gate_and_a_repeat_ends_the_turn():
+    assert "_QUICK_GATE = _quick.Gate()" in BOT_SRC
+    assert "_QUICK_GATE.once(action, channel, thread_ts, words," in _fn_src("_quick_answer")
+    body = BOT_SRC[BOT_SRC.index("\ndef handle_message_async("):BOT_SRC.index("\n@app.event(\"message\")")]
+    assert 'quick.outcome in ("answered", "repeat")' in body
+
+
+def test_the_settings_switch_reads_and_writes_the_web_block(tmp_path, monkeypatch):
+    """The Settings menu's "Answer done, cancel and try again at once"
+    (web_notify_settings.QuickSettings): on by default, a save writes the
+    web block's `quick_answers` and keeps every other key, and the bot then
+    reads it off. The bot serves the page only where the step runs."""
+    import owner_trust
+    import web_notify_settings as wns
+    priv = tmp_path / "priv"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    monkeypatch.setattr(owner_trust, "is_owner_process", lambda: True)
+    (priv / "chat.json").write_text(json.dumps({"frontend": "web", "web": {"port": 8470, "extra": "kept"}}))
+    (priv / "chat.json").chmod(0o600)
+    page = wns.QuickSettings()
+    assert page.get() == {"on": True}
+    assert ea_config.quick_answers_on(ea_config.get_chat())
+    assert page.save({"on": False}) == {"on": False, "saved": True}
+    saved = json.loads((priv / "chat.json").read_text())
+    assert saved["web"] == {"port": 8470, "extra": "kept", "quick_answers": False}
+    assert page.get() == {"on": False}
+    assert not ea_config.quick_answers_on(ea_config.get_chat())
+    for body in ({"on": "no"}, {}, {"on": True, "x": 1}):
+        with pytest.raises(wns.NotifyRefused, match="takes on or off"):
+            page.save(body)
+    assert ea_config.quick_answers_switch({"frontend": "slack"}) is True
+    assert '_web.settings_pages["quick"] = _web_notify_settings.QuickSettings()' in BOT_SRC
+    assert 'if _web is FRONTEND and getattr(_web, "inbound", None) is None:' in BOT_SRC
 
 
 def test_the_step_runs_after_a_running_turn_s_stop_and_before_the_model():
