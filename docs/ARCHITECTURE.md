@@ -2246,7 +2246,7 @@ outside the bot process, each routed by the same `chat` config:
   (docs/webchat.md, CLI senders). `post_as_bot()`
   is the direct bot post that `scheduled_sends` and owner plugins use
   for alerts. `chat_notify.py llm-grants` prints the chat tools the LLM
-  gets on the configured platform. `slack_notifier.post_to_slack` is a
+  gets on the configured platform. `chat_alerts.post_to_chat` is a
   shim over it, so `run-agent.sh`, `run-plugin.sh` and every plugin
   work unchanged.
 - `preprocessor/chat_read.py`: the owner-side history reader for the
@@ -2299,7 +2299,7 @@ unit name stays `ea-chat-bot.service` on every frontend.
                                     |
                        back out through the same frontend
 
-  cron agents, plugins -> slack_notifier shim -> chat_notify -> webhook | web chat store
+  cron agents, plugins -> chat_alerts shim -> chat_notify -> webhook | web chat store
   briefing             -> slack_reader shim   -> chat_read   -> frontend (read only)
   LLM (ea-bot)         -> chat_upload         -> frontend, or chat_outbox -> bot
 ```
@@ -2336,7 +2336,7 @@ Two entry points, one shared execution model.
               validate output         reply via          |             |
                        |              transcript         |             |
                        v              segment match      |             |
-              slack_notifier.py            |             |             |
+              chat_alerts.py            |             |             |
               (post to channel)            +------+------+             |
                        |                          |                    |
               may also stage                      v                    |
@@ -2369,7 +2369,7 @@ Two entry points, one shared execution model.
 - Source code is read-only for `ea-bot` (OS-enforced)
 - Claude never holds `SLACK_BOT_TOKEN`. Dispatch replies are relayed by the bot;
   out-of-dispatch runs (cron/plugin/external) post via post-only incoming
-  webhooks in `slack_notifier.py`. Webhooks reach the channel but cannot
+  webhooks in `chat_alerts.py`. Webhooks reach the channel but cannot
   thread, so file uploads AND thread-targeted text stage to `state/outbox/`
   for the bot to send (`chat_outbox.py`).
 - Button-required actions need a cryptographic token the LLM cannot generate
@@ -2481,7 +2481,7 @@ Invoked by cron (morning, afternoon, weekly) or manually.
                    - On failure: retry once with explicit instructions
                       |
                       v
-                 slack_notifier.py --> post to Slack channel
+                 chat_alerts.py --> post to Slack channel
 ```
 
 **Always-run agents** (never skipped even with empty delta):
@@ -2492,7 +2492,7 @@ product); every other agent defaults to sonnet. `--model` overrides.
 **Preprocessor-only agents** (no Claude invocation):
 scheduling-check, priority-check, intake-check -- these run the
 preprocessor and exit. scheduling-check and priority-check post
-notifications directly via `slack_notifier.py`; intake-check is silent
+notifications directly via `chat_alerts.py`; intake-check is silent
 (it captures ordinary needs-response mail into the ledger, which
 surfaces on the desk / App Home rather than in Slack).
 
@@ -4203,7 +4203,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
-| `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
+| `preprocessor/chat_alerts.py` | The zero-token alerts over `chat_notify` (`post_to_chat`); `slack_notifier.py`, the old name, is a shim |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
 | `preprocessor/quick_answers.py` | Quick answers on the web chat: "done", "cancel", "send it" and "try again" as the whole message, answered in code when the conversation gives each one target (the Done button's write-back, the card's own Cancel, a pointer to the card, the failed message once more); the failed-turn record and the note for the session's next turn |
 | `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |

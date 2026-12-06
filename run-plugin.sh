@@ -443,8 +443,8 @@ if ! sudo -u ea-bot env \
         ALERT_KEY="$CHANNEL_KEY" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
-slack.post_to_slack(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'])
+import chat_alerts as alerts
+alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'])
 " 2>&1 | tee -a "$LOG_FILE" || true
         "$OWNER_IO" touch "$ALERT_MARK" 2>/dev/null || true
     fi
@@ -781,8 +781,8 @@ if [[ "$rc" == "124" ]]; then
     POST_KEY="$CHANNEL_KEY" POST_TEXT="$FAIL_TEXT" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
-slack.post_to_slack(os.environ['POST_KEY'], os.environ['POST_TEXT'])
+import chat_alerts as alerts
+alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'])
 " 2>&1 | tee -a "$LOG_FILE" || true
     exit "$rc"
 fi
@@ -851,27 +851,27 @@ if [[ "$VALIDATION" != "ok" ]]; then
     POST_KEY="$CHANNEL_KEY" POST_TEXT="$WARN_TEXT" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
-slack.post_to_slack(os.environ['POST_KEY'], os.environ['POST_TEXT'])
+import chat_alerts as alerts
+alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'])
 " 2>&1 | tee -a "$LOG_FILE" || true
     log "Done (validation failure)."
     exit 0
 fi
 
 # -------------------------------------------------------------------
-# Step 6: Post to Slack via slack_notifier
+# Step 6: Post to Slack via chat_alerts
 # -------------------------------------------------------------------
 log "Posting to Slack channel '$CHANNEL_KEY'..."
 set +e
 POST_KEY="$CHANNEL_KEY" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
+import chat_alerts as alerts
 msg = sys.stdin.read().strip()
 if not msg:
     sys.exit(0)
-ok = slack.post_to_slack(os.environ['POST_KEY'], msg)
-# slack_notifier.post_to_slack returns truthy on success, None/False on failure.
+ok = alerts.post_to_chat(os.environ['POST_KEY'], msg)
+# chat_alerts.post_to_chat returns truthy on success, None/False on failure.
 sys.exit(0 if ok else 1)
 " <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
 POST_RC="${PIPESTATUS[0]}"

@@ -6,7 +6,7 @@ routes by the configured chat frontend (`chat.frontend` in
 ea-config.json):
 
   * slack: one incoming-webhook POST per part, the same payloads
-    slack_notifier always sent. Webhook URLs come from
+    chat_alerts always sent. Webhook URLs come from
     slack_webhooks.json in the private dir; only a process that is not
     the owner's falls back to ~/.ea/config. A webhook returns no message
     id, so beside a web chat shadow the post is not mirrored into it.
@@ -36,7 +36,7 @@ thread).
 Debug mode (the chat block's `diagnostics`, off by default;
 diagnostics_on) is the one gate for the bot's own checks and reports. A
 caller marks such a post `diagnostic=True` (post, post_digest,
-slack_notifier.post_to_slack). With debug mode off it goes to no
+chat_alerts.post_to_chat). With debug mode off it goes to no
 frontend and to no quiet-hours queue: the call prints one line and
 returns True, so the caller's cursor moves on as after a post. A post
 with no mark (an alert: a service down, a sign-in that broke, a boundary

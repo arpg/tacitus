@@ -239,7 +239,7 @@ mcp__claude_ai_Google_Drive__share_file
 
 # --- Slack MCP: posting ----------------------------------------------
 # Slack MCP is read-only by design. The orchestrator posts the agent's
-# text output; slack_notifier webhooks cover the cron/plugin lanes.
+# text output; chat_alerts webhooks cover the cron/plugin lanes.
 mcp__claude_ai_Slack__slack_send_message
 mcp__claude_ai_Slack__slack_send_message_draft
 mcp__claude_ai_Slack__slack_schedule_message

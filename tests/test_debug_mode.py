@@ -30,7 +30,7 @@ import chat_notify  # noqa: E402
 import ea_config  # noqa: E402
 import owner_trust  # noqa: E402
 import quiet_hours as real_quiet_hours  # noqa: E402
-import slack_notifier  # noqa: E402
+import chat_alerts  # noqa: E402
 from preprocessor import chat_notify as pkg_chat_notify  # noqa: E402
 
 HEALTH_HOOK = "https://hooks.example/H"
@@ -136,16 +136,16 @@ def test_on_slack_a_diagnostic_with_debug_mode_off_is_no_post(env, monkeypatch):
     posts = _Posts()
     monkeypatch.setattr(requests, "post", posts)
     env.cfg.write_text(json.dumps({"chat": {"frontend": "slack"}}))
-    key = slack_notifier.health_channel_key()
+    key = chat_alerts.health_channel_key()
     assert key == "health"
-    assert slack_notifier.post_to_slack(key, "an eval line", diagnostic=True) is True
+    assert chat_alerts.post_to_chat(key, "an eval line", diagnostic=True) is True
     assert chat_notify.post_digest("mail-digest", "the mail held back", diagnostic=True) is True
     assert posts.urls == []
     # an alert goes to the health webhook as before
-    assert slack_notifier.post_to_slack(key, "the sign-in broke", priority="urgent", _bypass_quiet=True)
+    assert chat_alerts.post_to_chat(key, "the sign-in broke", priority="urgent", _bypass_quiet=True)
     assert posts.urls == [HEALTH_HOOK]
     env.cfg.write_text(json.dumps({"chat": {"frontend": "slack", "diagnostics": True}}))
-    assert slack_notifier.post_to_slack(key, "an eval line", diagnostic=True) is True
+    assert chat_alerts.post_to_chat(key, "an eval line", diagnostic=True) is True
     assert chat_notify.post_digest("mail-digest", "the mail held back", diagnostic=True) is True
     assert posts.urls == [HEALTH_HOOK, HEALTH_HOOK, DIGEST_HOOK]
 
@@ -182,9 +182,9 @@ def test_a_flush_after_debug_mode_went_off_drops_the_held_diagnostics(env, monke
     monkeypatch.setattr(qh, "_load_queue", lambda: [dict(i) for i in queue])
     monkeypatch.setattr(qh, "_drop_from_queue", lambda items: dropped.extend(items))
     monkeypatch.setattr(qh, "active_timezone", lambda: "UTC")
-    monkeypatch.setattr(qh.slack_notifier, "post_to_slack",
+    monkeypatch.setattr(qh.chat_alerts, "post_to_chat",
                         lambda key, text, **kw: posted.append((key, text)) or True)
-    assert qh.slack_notifier.chat_notify.diagnostics_on() is False
+    assert qh.chat_alerts.chat_notify.diagnostics_on() is False
     assert qh.flush_if_clear(force=True) == 1
     assert len(posted) == 1 and "a rule you did not set" in posted[0][1]
     assert "a review line" not in posted[0][1]
@@ -261,14 +261,14 @@ POSTERS = {
     "scripts/preferences-digest.py": "alert",
     "preprocessor/remote_digests.py": "content",        # the list and admissions digests
 }
-POST_VERBS = ("post", "post_to_slack", "post_digest")
+POST_VERBS = ("post", "post_to_chat", "post_digest")
 
 
 def _post_calls(path: Path) -> list:
     """The `diagnostic` keyword of each notifier post call in a file: True,
     False, an expression (its source) or None when it has none."""
     if path.suffix == ".sh":
-        calls = re.findall(r"post_to_slack\(([^\n]*)\)", path.read_text())
+        calls = re.findall(r"post_to_chat\(([^\n]*)\)", path.read_text())
         return [True if "diagnostic=True" in c else None for c in calls]
     out = []
     src = path.read_text()
@@ -307,7 +307,7 @@ def test_every_poster_to_the_health_key_or_the_digest_place_is_classified():
     found = set()
     for f in files:
         if f.startswith("tests/test_") or f in ("preprocessor/chat_notify.py",
-                                                 "preprocessor/slack_notifier.py"):
+                                                 "preprocessor/chat_alerts.py"):
             continue
         try:
             text = (REPO / f).read_text()

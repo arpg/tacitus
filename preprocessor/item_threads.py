@@ -1,7 +1,7 @@
 """One conversation in the EA channel per mail conversation, on the web chat.
 
 Two posters open a thread in the EA channel about a mail item the owner
-never asked about: the priority-email alert (slack_notifier,
+never asked about: the priority-email alert (chat_alerts,
 notify_priority_emails, through chat_notify.post) and a hand-off from a
 briefing (ea-chat-bot.py, _remote_escalation_tick). Each records here the
 thread it opened under the mail's conversation id. The later one posts

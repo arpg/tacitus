@@ -76,8 +76,8 @@ def check(text: str, anchors: list) -> str:
 
 
 def _post(key: str, text: str) -> bool:
-    import slack_notifier as slack
-    return bool(slack.post_to_slack(key, text))
+    import chat_alerts as alerts
+    return bool(alerts.post_to_chat(key, text))
 
 
 def write_remote(name: str, skill: str, collected: str, anchors: list, chat=None) -> str:

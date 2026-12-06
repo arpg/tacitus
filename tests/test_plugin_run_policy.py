@@ -58,7 +58,7 @@ case "$1" in
   -c)
     case "$2" in
       *item_work*) exit 1 ;;
-      *slack_notifier*) printf '%s\n' "$POST_TEXT" >> "$POSTS"; exit 0 ;;
+      *chat_alerts*) printf '%s\n' "$POST_TEXT" >> "$POSTS"; exit 0 ;;
     esac
     exit 0 ;;
   *log_claude_cost.py)

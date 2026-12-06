@@ -476,7 +476,7 @@ owner-private `chat.json` alone, so the resident's copy in
   it says which).
 - **The gate.** A poster marks one of the bot's own reports
   `diagnostic=True` (`chat_notify.post`, `post_digest`,
-  `slack_notifier.post_to_slack`, `chat_notify.py post --diagnostic`).
+  `chat_alerts.post_to_chat`, `chat_notify.py post --diagnostic`).
   With debug mode off such a post goes to no front end, Slack or web, and
   to no quiet-hours queue; a diagnostic held overnight while debug mode
   was on is dropped by a flush after it went off. The call prints one line
@@ -2965,7 +2965,7 @@ Docker); it is an owner process (`owner_trust.is_owner_process`), and
 its store is `<private_dir>/webchat.sqlite`, mode 0600 in the 0700
 private dir. The cron lanes (`run-agent.sh`, `run-plugin.sh`) run as the
 owner too: Claude runs inside them as `ea-bot`, and the wrapper posts its
-output as the owner (`slack_notifier.post_to_slack`, then
+output as the owner (`chat_alerts.post_to_chat`, then
 `chat_notify.post`). Owner plugins, scheduled sends, the alert flush and
 `chat/direct.py` are owner processes as well. The resident (`ea-bot`)
 holds no chat credential and may not open the store: `chat_upload.py`

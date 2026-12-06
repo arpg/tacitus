@@ -202,8 +202,8 @@ def test_quiet_hours_gate_error_fails_open(env, monkeypatch):
 
 def test_quiet_hours_flush_calls_through_the_shim_name():
     import quiet_hours as qh
-    assert qh.slack_notifier.post_to_slack is slack_notifier.post_to_slack
-    assert qh.slack_notifier.SPLIT_MARKER == chat_notify.SPLIT_MARKER
+    assert qh.chat_alerts.post_to_chat is slack_notifier.post_to_slack
+    assert qh.chat_alerts.SPLIT_MARKER == chat_notify.SPLIT_MARKER
 
 
 def test_scheduling_channel_key(env):
@@ -313,7 +313,8 @@ def test_calendar_protection_changes_post_nothing():
     no channel key serves it any more."""
     root = Path(__file__).resolve().parent.parent
     src = (root / "preprocessor/calendar_reconciler.py").read_text()
-    assert "post_to_slack" not in src and "chat_notify" not in src
+    assert "post_to_chat" not in src and "post_to_slack" not in src
+    assert "chat_notify" not in src
     assert not hasattr(chat_notify, "calendar_channel_key")
     assert not hasattr(slack_notifier, "calendar_channel_key")
 

@@ -798,8 +798,8 @@ def _post(key: str, text: str) -> bool:
     import chat_notify
     got = chat_notify.post_digest(key, text)
     if got is None and chat_notify.frontend_name() == "slack":
-        import slack_notifier
-        return bool(slack_notifier.post_to_slack(CHANNEL, text))
+        import chat_alerts
+        return bool(chat_alerts.post_to_chat(CHANNEL, text))
     if got is None:
         print(f"remote_digests {key}: no digest channel on the {chat_notify.frontend_name()} "
               "chat; nothing posted", file=sys.stderr)

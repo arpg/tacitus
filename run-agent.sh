@@ -321,14 +321,14 @@ if [[ -n "$PREPROCESS_MODE" ]]; then
         "$SCRIPT_DIR/scripts/owner-io.sh" read "$OUTPUT_FILE" | "$PYTHON3" -c "
 import json, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
+import chat_alerts as alerts
 
 data = json.load(sys.stdin)
 mode = data.get('mode', '')
 
 if mode == 'scheduling-check':
     reqs = data.get('scheduling_requests', [])
-    slack.notify_scheduling_requests(reqs, data.get('availability_merged', []))
+    alerts.notify_scheduling_requests(reqs, data.get('availability_merged', []))
     # The proactive queue is written by preprocess.write_proactive_queue
     # (a merge by conversation id, shared with the ten-minute intake), so
     # this notifier no longer rewrites it; an overwrite here could drop an
@@ -336,7 +336,7 @@ if mode == 'scheduling-check':
     if reqs:
         print('scheduling check:', len(reqs), 'new request(s) queued by the preprocessor')
 elif mode == 'priority-check':
-    slack.notify_priority_emails(
+    alerts.notify_priority_emails(
         data.get('priority_emails', [])
     )
 " 2>&1 | tee -a "$LOG_FILE"
@@ -376,8 +376,8 @@ print(items)
         if [[ "$HAS_SLACK" == 1 ]]; then
             "$PYTHON3" -c "
 import sys; sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
-slack.post_to_slack('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.')
+import chat_alerts as alerts
+alerts.post_to_chat('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.')
 " 2>&1 | tee -a "$LOG_FILE" || true
         fi
         exit 0
@@ -837,8 +837,8 @@ WRITE_GRANTS=$("$PYTHON3" "$SCRIPT_DIR/preprocessor/resident_write_paths.py" \
 ALLOWED_TOOLS+=",Bash(cat *),Bash(ls *),Read,Agent"
 [[ -z "$WRITE_GRANTS" ]] || ALLOWED_TOOLS+=",${WRITE_GRANTS}"
 
-# Capture Claude's output, then post it to Slack via slack_notifier.
-# Claude has Slack MCP READ access. Its text output IS the briefing (posted by slack_notifier).
+# Capture Claude's output, then post it to the chat via chat_alerts.
+# Claude has Slack MCP READ access. Its text output IS the briefing (posted by chat_alerts).
 # Stream-json + log_claude_cost.py captures cost telemetry to claude-cost.log
 # without changing the rest of the pipeline; the helper passes through only
 # the final assistant text on stdout.
@@ -1294,9 +1294,9 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
         "$PYTHON3" -c "
 import sys, os
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
+import chat_alerts as alerts
 msg = sys.stdin.read().strip()
-sys.exit(0 if (msg and slack.post_to_slack('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])) else 1)
+sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])) else 1)
 " "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
         POST_RC="${PIPESTATUS[0]}"
         set -e
@@ -1381,8 +1381,8 @@ if [[ "$AGENT" == "list-digest" ]]; then
             "$PYTHON3" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-import slack_notifier as slack
-slack.post_to_slack("ea-assistant", sys.argv[2])
+import chat_alerts as alerts
+alerts.post_to_chat("ea-assistant", sys.argv[2])
 ' "$SCRIPT_DIR/preprocessor" ":warning: list-digest: a digest was judged but could not be archived; it is still in the inbox. Details: $LOG_FILE" \
                 2>&1 | tee -a "$LOG_FILE" || true
         fi

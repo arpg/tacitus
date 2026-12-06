@@ -626,7 +626,7 @@ class _PostRecorder:
         self.calls = []
         self.results = results or {}
 
-    def post_to_slack(self, channel_key, text, blocks=None,
+    def post_to_chat(self, channel_key, text, blocks=None,
                       priority="normal", _bypass_quiet=False, light=""):
         self.calls.append({"channel": channel_key, "text": text,
                            "priority": priority, "bypass": _bypass_quiet, "light": light})
@@ -635,7 +635,7 @@ class _PostRecorder:
 
 def _run_with_failing_check(tmp, recorder, force=False):
     """Run cmd_check with exactly one failing check and a fake notifier."""
-    sentinel.sys.modules["slack_notifier"] = recorder
+    sentinel.sys.modules["chat_alerts"] = recorder
     orig_checks = sentinel.CHECKS
     sentinel.CHECKS = [("fake_fail", lambda: (False, "fake failure"))]
     orig_enabled = sentinel._ea_enabled
@@ -645,7 +645,7 @@ def _run_with_failing_check(tmp, recorder, force=False):
     finally:
         sentinel.CHECKS = orig_checks
         sentinel._ea_enabled = orig_enabled
-        sentinel.sys.modules.pop("slack_notifier", None)
+        sentinel.sys.modules.pop("chat_alerts", None)
 
 
 def test_alert_posts_urgent_bypass():
@@ -713,7 +713,7 @@ def test_recovery_message_once():
         _run_with_failing_check(Path(td), rec)  # failing -> alert
         assert len(rec.calls) == 1
         # Now all checks pass
-        sentinel.sys.modules["slack_notifier"] = rec
+        sentinel.sys.modules["chat_alerts"] = rec
         orig_checks = sentinel.CHECKS
         sentinel.CHECKS = [("fake_ok", lambda: (True, "fine"))]
         orig_enabled = sentinel._ea_enabled
@@ -730,14 +730,14 @@ def test_recovery_message_once():
         finally:
             sentinel.CHECKS = orig_checks
             sentinel._ea_enabled = orig_enabled
-            sentinel.sys.modules.pop("slack_notifier", None)
+            sentinel.sys.modules.pop("chat_alerts", None)
 
 
 def test_ea_disabled_skips_everything():
     with tempfile.TemporaryDirectory() as td:
         _setup(Path(td))
         rec = _PostRecorder()
-        sentinel.sys.modules["slack_notifier"] = rec
+        sentinel.sys.modules["chat_alerts"] = rec
         orig_enabled = sentinel._ea_enabled
         sentinel._ea_enabled = lambda: False
         try:
@@ -746,7 +746,7 @@ def test_ea_disabled_skips_everything():
             assert rec.calls == []
         finally:
             sentinel._ea_enabled = orig_enabled
-            sentinel.sys.modules.pop("slack_notifier", None)
+            sentinel.sys.modules.pop("chat_alerts", None)
 
 
 # ---------------------------------------------------------------------------

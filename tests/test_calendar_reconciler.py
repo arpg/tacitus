@@ -866,11 +866,11 @@ def test_changes_go_to_the_log_and_a_failure_to_the_status_light(tmp_path, monke
 
     class _Fake:
         @staticmethod
-        def post_to_slack(key, text, **kw):
+        def post_to_chat(key, text, **kw):
             posts.append((key, text))
             return True
 
-    monkeypatch.setitem(sys.modules, "slack_notifier", _Fake())
+    monkeypatch.setitem(sys.modules, "chat_alerts", _Fake())
     monkeypatch.setitem(sys.modules, "chat_notify", _Fake())
     monkeypatch.setattr(cr, "_failed_attempt_dir", lambda: tmp_path)
     # a routine create is left to the run report

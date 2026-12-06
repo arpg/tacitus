@@ -55,7 +55,7 @@ EXCLUDE = {
 }
 EXCLUDE_PREFIXES = ("changelog.d/",)
 SKIP_LINE = re.compile(r"old name", re.I)
-SHIM_MARK = "kept so that a script, plugin or cron line outside the repository"
+SHIM_MARK = "kept so that a script, plugin or cron line"
 
 SHIM_PY = '''"""The old name of {new}, kept so that a script, plugin or cron line
 outside the repository that imports or runs it keeps working. New code
@@ -219,6 +219,20 @@ post_to_slack = post_to_chat  # old name
 
 def scheduling_channel_key() -> str:
 ''')),
+            # tests/test_chat_notify.py runs the pre-migration notifier from git
+            # and keeps calling the old names, through the shim, on purpose.
+            Exact("tests/test_chat_notify.py",
+                  "    assert qh.slack_notifier.post_to_slack is slack_notifier.post_to_slack\n"
+                  "    assert qh.slack_notifier.SPLIT_MARKER == chat_notify.SPLIT_MARKER",
+                  "    assert qh.chat_alerts.post_to_chat is slack_notifier.post_to_slack\n"
+                  "    assert qh.chat_alerts.SPLIT_MARKER == chat_notify.SPLIT_MARKER"),
+            Exact("tests/test_chat_notify.py",
+                  '    assert "post_to_slack" not in src and "chat_notify" not in src',
+                  '    assert "post_to_chat" not in src and "post_to_slack" not in src\n'
+                  '    assert "chat_notify" not in src'),
+            Exact("run-agent.sh",
+                  "# Capture Claude's output, then post it to Slack via chat_alerts.",
+                  "# Capture Claude's output, then post it to the chat via chat_alerts."),
             Exact("docs/ARCHITECTURE.md",
                   "| `preprocessor/chat_alerts.py` | Shim over `chat_notify` (`post_to_chat`) |",
                   "| `preprocessor/chat_alerts.py` | The zero-token alerts over `chat_notify` "

@@ -521,7 +521,7 @@ def test_the_sentinel_reports_a_failed_migration_once(led, tmp_path, monkeypatch
         def __init__(self):
             self.calls = []
 
-        def post_to_slack(self, channel_key, text, blocks=None, priority="normal",
+        def post_to_chat(self, channel_key, text, blocks=None, priority="normal",
                           _bypass_quiet=False, light=""):
             self.calls.append(text)
             return True
@@ -537,7 +537,7 @@ def test_the_sentinel_reports_a_failed_migration_once(led, tmp_path, monkeypatch
                         ("_ea_enabled", lambda: True)):
         monkeypatch.setattr(sentinel, name, value)
     rec = Recorder()
-    monkeypatch.setitem(sys.modules, "slack_notifier", rec)
+    monkeypatch.setitem(sys.modules, "chat_alerts", rec)
     assert ("ledger_parts", sentinel.check_ledger_parts) in sentinel.CHECKS
     assert sentinel.cmd_check(as_json=False, force_alert=False) == 1
     assert sentinel.cmd_check(as_json=False, force_alert=False) == 1

@@ -3159,17 +3159,17 @@ def report(post: bool = False) -> dict:
             # The report and the line after it are diagnostics: they post
             # only in debug mode (chat_notify, Debug mode).
             try:
-                import slack_notifier
-                slack_notifier.post_to_slack(slack_notifier.health_channel_key(), text,
+                import chat_alerts
+                chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text,
                                              diagnostic=True)
             except Exception as e:
                 print(f"mail_privacy: post failed: {e}", file=sys.stderr)
         if last_day:
             path = final_report(m, s)
             try:
-                import slack_notifier
-                slack_notifier.post_to_slack(
-                    slack_notifier.health_channel_key(),
+                import chat_alerts
+                chat_alerts.post_to_chat(
+                    chat_alerts.health_channel_key(),
                     "The shadow run ended today. The final report and the grading sheets "
                     f"are in {path.parent} (private).", diagnostic=True)
             except Exception:

@@ -977,18 +977,18 @@ def _post_alert(text: str) -> bool:
 
     Returns True if any channel accepted the message."""
     try:
-        import slack_notifier
+        import chat_alerts
     except Exception as e:
         _log_local({"ts": datetime.now(timezone.utc).isoformat(),
                     "event": "import_failure", "error": str(e), "text": text})
         return False
     try:
-        key = slack_notifier.health_channel_key()
+        key = chat_alerts.health_channel_key()
     except Exception:
         key = "ea-assistant"
     for attempt in (1, 2):
         try:
-            if slack_notifier.post_to_slack(key, text,
+            if chat_alerts.post_to_chat(key, text,
                                             priority="urgent",
                                             _bypass_quiet=True, light="sentinel"):
                 return True
@@ -997,7 +997,7 @@ def _post_alert(text: str) -> bool:
         if attempt == 1:
             time.sleep(3)
     try:
-        if slack_notifier.post_to_slack(
+        if chat_alerts.post_to_chat(
                 "personal",
                 f"[EA SENTINEL — fallback channel]\n{text}",
                 priority="urgent", _bypass_quiet=True):

@@ -29,7 +29,7 @@ preprocessor/scheduling_engine.py
 
 # Slack integration
 preprocessor/slack_reader.py
-preprocessor/slack_notifier.py
+preprocessor/chat_alerts.py
 
 # Mail mediation (arch doc §7, SECURITY.md Layer 5)
 preprocessor/mail_mediation.py

@@ -308,17 +308,17 @@ def test_a_post_deferred_while_the_digest_posts_is_kept():
     tmp = _tmpdir()
     with _quiet_paths(tmp), _as_owner():
         qh.defer("ea-assistant", "first", "normal")
-        orig = qh.slack_notifier.post_to_slack
+        orig = qh.chat_alerts.post_to_chat
 
         def post(channel, text, **kw):
             qh.defer("ea-assistant", "arrived mid-flush", "normal")
             return True
 
-        qh.slack_notifier.post_to_slack = post
+        qh.chat_alerts.post_to_chat = post
         try:
             assert qh.flush_if_clear(force=True) == 1
         finally:
-            qh.slack_notifier.post_to_slack = orig
+            qh.chat_alerts.post_to_chat = orig
         assert [i["text"] for i in qh._load_queue()] == ["arrived mid-flush"]
 
 
