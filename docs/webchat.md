@@ -1570,8 +1570,8 @@ bot (`home_items.Hooks`):
   the assistant's question or card to the owner waits on him
   (`thread_state.asks_owner`: a live card, a failed card or turn, a
   message that asks); one that ends otherwise is not listed, and one
-  whose question is older than `thread_state.WAIT_S` (two days: the
-  owner answers 96 of 97 such questions within two) is Still open until
+  whose question is older than `thread_state.WAIT_S` (five days, the
+  owner's choice; he answers 96 of 97 such questions within two) is Still open until
   a new message lands. An id in its text that is no ledger row, case or
   merge names no item (`_real_ids`); a merged id names its primary. A
   conversation that waits on someone else stays off Home, with its
