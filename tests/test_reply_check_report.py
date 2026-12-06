@@ -186,3 +186,57 @@ def test_the_weeks_and_the_line_from_the_newer_records(tmp_path):
     assert rr.sentence({"checks": 5, "catches": 0, "room_turns": None, "cost_share": None}) == (
         "Last week Tacitus double-checked 5 replies in your project rooms and kept each one as it was.")
     assert "\u2014" not in line and "\u2013" not in line
+
+
+def test_codex_turns_count_in_the_weeks_and_the_line_by_their_tokens(tmp_path):
+    """A Codex turn's record names its harness and carries token figures:
+    its cost share is taken in tokens, Claude's in dollars, and the line
+    weighs the two by their turns. No Codex pass is a $0 pass."""
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo("UTC")
+    claude = lambda ts, total, **kw: {"ts": ts, "thread_ts": ts, "bounce": False, "session": "s1",
+                                      "turn_s": 30.0, "turn_total_usd": total, "session_total_usd": total, **kw}
+    codex = lambda ts, units, **kw: {"ts": ts, "thread_ts": ts, "harness": "codex", "bounce": False,
+                                     "session": "th-" + ts[11:13], "turn_s": 50.0, "turn_total_usd": 0.0,
+                                     "turn_units": units, **kw}
+    rows = [
+        claude("2026-01-05T09:00:00+00:00", 1.0),
+        claude("2026-01-05T10:00:00+00:00", 2.0),
+        {**_bounce("2026-01-06T10:00:00+00:00", {"ledger": ["Two reviews are still open."]}, cost=0.5),
+         "bounce": True, "session": "s1", "turn_s": 40.0, "turn_total_usd": 3.0, "session_total_usd": 3.5},
+        codex("2026-01-07T09:00:00+00:00", 9000.0),
+        {**codex("2026-01-07T10:00:00+00:00", 9000.0), "bounce": True,
+         **{k: v for k, v in _bounce("x", {"mail": ["Dana hasn't replied."]}, cost=0.0, secs=20.0).items()
+            if k not in ("ts", "thread_ts", "model", "room")},
+         "second_pass_units": 1000.0, "verified_by": "codex"},
+        {**codex("2026-01-07T11:00:00+00:00", 8000.0), "bounce": True,
+         **{k: v for k, v in _bounce("x", {"negative": ["There is no notice."]}, cost=0.0, secs=300.0).items()
+            if k not in ("ts", "thread_ts", "model", "room")},
+         "second_pass_ok": False, "changed": False, "failure": "codex timed out after 300s",
+         "second_pass_units": 0.0, "verified_by": "codex"},
+    ]
+    log = tmp_path / "reply-check.jsonl"
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    loaded = rr.load(log, None, None)
+    s = rr.summarize(loaded)
+    assert set(s["by_harness"]) == {"claude", "codex"}
+    cl, cx = s["by_harness"]["claude"], s["by_harness"]["codex"]
+    assert (cl["examined"], cl["bounces"], cl["catches"]) == (3, 1, 1)
+    assert (cx["examined"], cx["bounces"], cx["catches"], cx["failed"]) == (3, 2, 1, 1)
+    # Claude's first turn of a session has no known cost: two known turns
+    assert cl["cost_share"] == round(0.5 / 2.5, 4)
+    assert cx["cost_share"] == round(1000.0 / (1000.0 + 26000.0), 4)
+    # the two shares weighed by their known turns, two and three
+    assert s["cost_share"] == round((cl["cost_share"] * 2 + cx["cost_share"] * 3) / 5, 4)
+    assert s["codex_passes"] == 2 and s["codex_pass_units"] == 1000.0
+    assert s["passes_costed"] == 1 and s["passes_uncosted"] == 0, "a Codex pass is not a dollar pass"
+    assert s["second_pass_failed"] == 1
+    text = rr.render(s, "2026-01-05", "2026-01-12")
+    assert "by harness: claude: 1 checks of 3 turns" in text and "codex: 2 checks of 3 turns" in text
+    assert "Codex passes: 2, 1,000 token units" in text
+    got = rr.week_line(today=datetime(2026, 1, 14).date(), zone=zone, log=log, assistant="Tacitus")
+    assert got["checks"] == 3 and got["catches"] == 2
+    assert got["line"].startswith("Last week Tacitus double-checked 3 of 6 replies in your project rooms "
+                                  "and changed 2 of them after a fresh look.")
+    # an older record with no harness is Claude's
+    assert rr.harness({}) == "claude" and rr._pass_cost({"harness": "codex", "cost_is_delta": True}, []) is None
