@@ -300,8 +300,9 @@ by a day only that time has (`invite_offer.taken`), or the remote
 record's `confirmation` names the one time offered (`match_offered`; a
 record that chose one of several opens a thread with that reason). A
 reply an Outlook rule filed outside the Inbox counts when the record
-store names it in a conversation the user offered times in
-(`_replies_elsewhere`). The times are read zone by zone
+store names it, calls it a confirmation, and finds it in a conversation
+the user offered times in (`_replies_elsewhere`; one read per such
+reply, none once the acceptance log has it). The times are read zone by zone
 (`sched_agent.extract_times`): an offer that writes each slot on two
 clocks ("3:30-4:00 PM MT (5:30-6:00 PM ET)") names one time, not two.
 `sched_acceptance.build_event` then writes the event in the
