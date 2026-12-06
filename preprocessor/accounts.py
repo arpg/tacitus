@@ -176,12 +176,34 @@ def calendar():
     return _client("calendar")
 
 
+NAMES = {"graph": "Microsoft 365 (Outlook)", "gmail": "Gmail",
+         "google": "Google Calendar", "macos": "this Mac's own accounts"}
+
+
 def unwired_message(kind: str, value: str) -> str:
     """The doctor's sentence for a backend that is not wired."""
-    setting = f"{kind}.backend"
-    wired = ", ".join(WIRED[kind])
-    return (f"{setting} is {value!r}, which Tacitus cannot read from yet: "
-            f"today mail and calendars come only through Microsoft 365 (Outlook), "
-            f"{setting} {wired!r}, so this install still reads Outlook. Set "
-            f"{setting} to {wired!r} in ~/.ea/config/ea-config.json, or wait for "
-            f"a release that adds {value!r}.")
+    what = "mail" if kind == "mail" else "calendars"
+    return (f'{kind}.backend is "{value}", but Tacitus cannot read {what} from '
+            f"{NAMES.get(value, value)} yet. Today it reads mail and calendars only "
+            f'through {NAMES[DEFAULT]} ("{DEFAULT}"), so this install still needs a '
+            f"Microsoft sign-in and reads nothing from {NAMES.get(value, value)}.")
+
+
+def doctor_rows(backends: dict) -> list[dict]:
+    """The doctor's rows for mail.backend and calendar.backend, from
+    `backends` as native_accounts.backends gives them: {"status", "name",
+    "detail", "fix"}."""
+    rows = []
+    for kind in ("mail", "calendar"):
+        value = backends.get(kind) or DEFAULT
+        name = f"{kind} backend"
+        if is_wired(kind, value):
+            rows.append({"status": "PASS", "name": name,
+                         "detail": f"{value}: {NAMES.get(value, value)}", "fix": ""})
+        else:
+            rows.append({"status": "FAIL", "name": name,
+                         "detail": unwired_message(kind, value),
+                         "fix": f'set {kind}.backend to "{DEFAULT}" in ~/.ea/config/ea-config.json '
+                                f"(on a Mac, also in the backend block of "
+                                f"~/.ea-private/native-accounts.json)"})
+    return rows
