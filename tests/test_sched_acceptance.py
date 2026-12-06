@@ -117,8 +117,8 @@ def test_the_event_is_the_pending_event_shape():
     assert plan["why"] == "" and plan["notes"] == [] and plan["minutes"] == 30
     assert plan["event"] == {
         "subject": "Lab visit", "start": "2026-11-30T14:15:00-07:00", "end": "2026-11-30T14:45:00-07:00",
-        "attendees": THEM, "optional_attendees": CC1, "online": True, "timezone": "America/Denver",
-        "conversation_id": "conv-1", "source": "sched-acceptance"}
+        "attendees": THEM, "online": True, "timezone": "America/Denver",
+        "conversation_id": "conv-1", "source": "sched-acceptance"}, "someone only CC'd is not invited"
     no_subject = _plan(_reply(subject="Re: "), offer=_offer(subject=""))
     assert no_subject["event"]["subject"] == "Kit / Morgan"
 
@@ -167,19 +167,23 @@ def test_the_event_is_on_the_users_clock_across_the_daylight_change():
 
 # ── who is invited, and when a thread decides ─────────────────────────
 
-def test_the_attendee_set():
-    required, optional = sa.attendee_sets(
-        sender=THEM, offer_to=[THEM], offer_cc=[CC1, ALIAS, "no-reply@example.org"],
-        reply_to=[ME, "rowan.pike58@example.org"], reply_cc=[CC1], user={ME, ALIAS})
-    assert required == [THEM]
-    assert optional == [CC1, "rowan.pike58@example.org"], "the user, an alias and a no-reply address are never on it"
-    plan = _plan(offer=_offer(cc=(CC1, ALIAS)))
-    assert plan["event"]["optional_attendees"] == CC1
+def test_the_invitees_are_who_accepted_and_who_the_offer_went_to():
+    """skills/scheduling-rules.md: whoever on the thread will attend, at
+    the thread's address; never the user; nobody only CC'd."""
+    assert sa.invitees(sender=THEM, offer_to=[THEM, ALIAS, "no-reply@example.org"], user={ME, ALIAS}) == [THEM]
+    plan = _plan(offer=_offer(cc=(CC1, ALIAS)), reply=_reply(cc=(CC1, "rowan.pike58@example.org")))
+    assert plan["event"]["attendees"] == THEM and "optional_attendees" not in plan["event"]
+    both = _plan(offer=_offer(to=(THEM, CC1)))
+    assert both["why"] == "" and both["event"]["attendees"] == f"{THEM},{CC1}", \
+        "an offer to two people, one of whom took the time, invites both"
 
 
 @pytest.mark.parametrize("offer_kw,reply_kw,why", [
-    ({"to": (THEM, CC1)}, {}, "The offer went to 2 people, and one has answered."),
+    ({"to": (THEM, CC1, "rowan.pike58@example.org", "jo.lindqvist@example.org")}, {},
+     "The offer went to 4 people, and one has answered."),
     ({"to": (CC1,), "cc": (THEM,)}, {}, "They were not among the people the offer went to."),
+    ({}, {"text": "Monday, November 30, 2026, 2:15 to 2:45 pm MT works. I will send a Zoom link."},
+     "Their reply says they send the invite."),
     ({}, {"text": "Monday, November 30, 2026, 2:15 to 2:45 pm MT probably works best."},
      'Their reply is not a plain yes ("probably").'),
 ])
@@ -232,6 +236,14 @@ def store(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def no_calendar_read(monkeypatch):
+    """The existence check reads the owner's calendar through graph_actions;
+    here it reads an empty one."""
+    import invite_offer
+    monkeypatch.setattr(invite_offer, "graph_read", lambda argv: {"events": []})
+
+
 def test_stage_checks_the_calendar_notes_the_row_and_logs(store):
     notes = []
     runner = _engine()
@@ -260,7 +272,8 @@ def test_a_time_taken_since_the_offer_is_handed_off_not_staged(store):
 
 
 def test_stage_hands_off_the_meeting_already_on_the_calendar_and_drops_kept_mail(store):
-    out = sa.stage([_item(_plan(), message_id="m-1"), _item(_plan(), message_id="m-2", kept=True)],
+    out = sa.stage([_item(_plan(), message_id="m-1"),
+                    _item(_plan(), message_id="m-2", kept=True, received="2026-11-03T17:20:00Z")],
                    runner=_engine(conflicts=("Kit / Morgan",)), set_last_action=lambda *a: None, now=NOW)
     assert len(out) == 1, "kept mail with no event never reaches a model turn"
     assert out[0]["handoff"] == "A meeting at that time is already on your calendar: Kit / Morgan."
@@ -271,8 +284,10 @@ def test_stage_hands_off_the_meeting_already_on_the_calendar_and_drops_kept_mail
 def test_stage_without_a_calendar_answer_still_stages_and_says_so(store):
     out = sa.stage([_item(_plan())], runner=_engine(fail=True), set_last_action=lambda *a: None, now=NOW)
     assert out[0]["staged_event"] and out[0]["stage_notes"] == ["The calendar check did not run."]
-    out = sa.stage([_item(_plan(), message_id="m-3")], runner=_engine(fetch_errors=True),
-                   set_last_action=lambda *a: None, now=NOW)
+    other = _plan()
+    other["event"] = dict(other["event"], conversation_id="conv-3")
+    out = sa.stage([_item(other, message_id="m-3", conversation_id="conv-3", received="2026-11-03T17:20:00Z")],
+                   runner=_engine(fetch_errors=True), set_last_action=lambda *a: None, now=NOW)
     assert out[0]["stage_notes"] == ["A calendar could not be read, so conflicts are not fully checked."]
     plain = {"message_id": "m-9", "kind": "new"}
     assert sa.stage([plain], runner=_engine(), now=NOW) == [plain], "an item with no acceptance passes as it is"

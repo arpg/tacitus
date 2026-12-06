@@ -14,9 +14,12 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pytest
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -37,6 +40,23 @@ SAM = "sam.okafor@example.org"
 LEE = "lee.marsh@example.org"
 CTX = {"addrs": {OWNER}, "first": "Robin", "tz": "America/Denver", "default_minutes": 30}
 NOW = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)      # Sat Dec 5, 11:00 AM MT
+
+
+class _Clock:
+    """The time module with its wall clock held at NOW: the store keeps
+    and drops offers by the wall clock, and these cases are dated."""
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    @staticmethod
+    def time() -> float:
+        return NOW.timestamp()
+
+
+@pytest.fixture(autouse=True)
+def _dated_clock(monkeypatch):
+    monkeypatch.setattr(io, "time", _Clock())
 
 
 def _msg(frm, text, sent, *, name="Sam Okafor", to=(OWNER,), cc=(), subject="Coffee chat"):
@@ -413,7 +433,7 @@ def _glue_ns(**over):
             return lambda fn: fn
     import dataclasses
     from preprocessor import chat as _chat
-    ns = {"time": __import__("time"), "dataclasses": dataclasses, "_chat": _chat, "app": App(),
+    ns = {"time": _Clock(), "dataclasses": dataclasses, "_chat": _chat, "app": App(),
           "threading": types.SimpleNamespace(Thread=Thread), "CHANNEL_ID": "main",
           "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
           "_load_button_payloads": lambda: {"k": {"payload": {"start": "x"}}, "j": "junk"},

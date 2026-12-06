@@ -325,9 +325,13 @@ def _record_is(rec: dict, m: dict) -> bool:
     return bool(a and a == b)
 
 
-def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict | None]:
+def _took(text: str, offered: list[dict], now: datetime, tz, *, asks: bool = True,
+          bare_yes: bool = True) -> tuple[str, dict | None]:
     """What the reply's own words do with their offered times: ("took",
-    the slot), or ("several" | "other" | "none", None)."""
+    the slot), or ("several" | "other" | "none", None). With `asks` False a
+    sentence that asks something ("Does Wednesday work?") never says yes;
+    with `bare_yes` False a yes that names no day and no time takes
+    nothing, even when one time was offered."""
     sts = _sts()
     picks: list[dict] = []
     others = 0
@@ -338,7 +342,7 @@ def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
             continue
         dated = _dated(c, now, tz)
         named = named or bool(dated)
-        if not _YES.search(c):
+        if not _YES.search(c) or (not asks and "?" in c):
             # a time it names elsewhere that they did not offer is a counter
             others += sum(1 for t in dated if sts._taken(t, offered) is None)
             continue
@@ -372,11 +376,24 @@ def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict 
         return "several", None
     if picks:
         return "took", picks[0]
-    if yes_no_time and not named and len(offered) == 1:
+    if bare_yes and yes_no_time and not named and len(offered) == 1:
         o = offered[0]
         return "took", {"start": o["start"], "end": o.get("end"), "named_end": False,
                         "window": {"start": o["start"], "end": o.get("end")}}
     return "none", None
+
+
+def taken(text: str, offered: list[dict], now: datetime, tz) -> dict | None:
+    """The one offered time a message's own words take, read the way a
+    confirming reply is read (_took): a time it names with its day, or a
+    day or a clock only one offered time has, in a sentence that says yes
+    and asks nothing. None for several, another time, a question, a time
+    that does not work, or a yes that names no day and no time ("Sounds
+    good" says yes to something, not to a time). sched_thread_state reads
+    their answer to the owner's offer with it when the answer names no
+    clock time ("Wednesday works")."""
+    what, slot = _took(text, offered, now, tz, asks=False, bare_yes=False)
+    return slot if what == "took" else None
 
 
 def _set(text: str, now: datetime, tz) -> dict | None:
@@ -566,35 +583,47 @@ def on_calendar(event: dict, names=(), read=None) -> str:
     return ""
 
 
-def check(event: dict, *, names=(), staged=(), acceptances=None, offers=None, draft_id: str = "",
-          runner=None, holds=None, read=None) -> dict:
-    """{"exists": why, "refused": why, "taken": [subjects]} for the event's
-    time. `staged` are the events of the Create cards that wait, and
-    `acceptances` the acceptance step's records (sched_acceptance LOG), read
-    when None; `offers` the store's other offers. The calendar is read for
-    the meeting itself (on_calendar, `read`), then with the thread's own
-    holds left out for what else is there (validate-draft, `runner`); a
-    calendar that cannot be read says nothing."""
+def exists(event: dict, *, names=(), staged=(), acceptances=None, offers=None, draft_id: str = "",
+           read=None) -> str:
+    """Why an invite for the event's time exists or waits already, or '':
+    a Create card that waits with one of its people (`staged`, the cards'
+    events), the acceptance step's staged record for that thread and time
+    (`acceptances`, sched_acceptance LOG, read when None), another live
+    offer on a Send card (`offers`, the store's, all but `draft_id`), or the
+    meeting on the calendar (on_calendar, `read`)."""
     start, conv = event.get("start"), str(event.get("conversation_id") or "")
     people = _event_people(event)
     for e in staged or ():
         if isinstance(e, dict) and _same(e.get("start"), start) and _event_people(e) & people:
-            return {"exists": "an invite for that time waits for your Create already.", "refused": "",
-                    "taken": []}
+            return "an invite for that time waits for your Create already."
     if acceptances is None:
         acceptances = _acc()._store_read()
     for r in acceptances or ():
         ev = r.get("event") if isinstance(r, dict) else None
         if r.get("status") == "staged" and isinstance(ev, dict) and conv \
                 and r.get("conversation_id") == conv and _same(ev.get("start"), start):
-            return {"exists": "the invite for that time was staged when they took it.", "refused": "",
-                    "taken": []}
+            return "the invite for that time was staged when they took it."
     for d, o in (offers or {}).items():
         ev = o.get("event") or {}
         if d != draft_id and o.get("state") in ("offered", "staging", "staged") \
                 and ev.get("conversation_id") == conv and _same(ev.get("start"), start):
-            return {"exists": "another card offers this invite already.", "refused": "", "taken": []}
-    there = on_calendar(event, names, read)
+            return "another card offers this invite already."
+    return on_calendar(event, names, read)
+
+
+def check(event: dict, *, names=(), staged=(), acceptances=None, offers=None, draft_id: str = "",
+          runner=None, holds=None, read=None) -> dict:
+    """{"exists": why, "refused": why, "taken": [subjects]} for the event's
+    time. `staged` are the events of the Create cards that wait, and
+    `acceptances` the acceptance step's records (sched_acceptance LOG), read
+    when None; `offers` the store's other offers. The calendar is read for
+    the meeting itself (exists: on_calendar, `read`), then with the thread's
+    own holds left out for what else is there (validate-draft, `runner`); a
+    calendar that cannot be read says nothing."""
+    start, conv = event.get("start"), str(event.get("conversation_id") or "")
+    people = _event_people(event)
+    there = exists(event, names=names, staged=staged, acceptances=acceptances, offers=offers,
+                   draft_id=draft_id, read=read)
     if there:
         return {"exists": there, "refused": "", "taken": []}
     oc = _oc()
