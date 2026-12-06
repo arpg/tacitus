@@ -23,7 +23,13 @@ in TAG's history below TAG; with none, TAG is the first release and every
 commit in its history is a change. The Markdown is the body of the GitHub
 Release the CI `release` job creates; parse_markdown reads it back for
 scripts/update.py. --json prints {"tag", "previous", "changes": [{"subject",
-"pr", "sha"}], "owner_steps": [{"step", "pr", "sha"}]}.
+"pr", "sha"}], "owner_steps": [{"step", "pr", "sha"}], "entries": [{"text",
+"file", "sha", "pr"}]}.
+
+The command line also lists, under "What changed", the changelog entries
+of the fragments the range added (changelog.d/, scripts/changelog_fragments.py):
+this is where each release's entries are written down, since CI cannot
+commit to main. collect() leaves them out; the updater reads none.
 
 Standard library and git only.
 """
@@ -47,6 +53,8 @@ FENCE_RE = re.compile(r"^\s*(```|~~~)")
 # A step that says there is none.
 NO_STEP_RE = re.compile(r"^(?:none|n/?a|-+|no)\.?$", re.I)
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# Control characters other than the newline, for a changelog entry's lines.
+CONTROL_LINE_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
 SUBJECT_MAX = 300
 # One line of the Markdown this module writes: "- <text> ([#N](url), <sha>)",
 # "- <text> ([#N](url))" or "- <text> (<sha>)".
@@ -230,11 +238,19 @@ def _ref(item: dict, base: str, with_sha: bool = True) -> str:
 
 
 def to_markdown(notes: dict, github_repo: str | None = None) -> str:
-    """The body of the GitHub Release: the changes, the owner steps when
-    there are any, and the full diff since the previous release."""
+    """The body of the GitHub Release: the changelog entries when there are
+    any, the changes, the owner steps when there are any, and the full diff
+    since the previous release."""
     base = f"https://github.com/{github_repo or DEFAULT_GITHUB_REPO}"
     prev, tag = notes.get("previous"), notes.get("tag")
-    out = [f"## Changes since {prev}" if prev else "## Changes", ""]
+    out = []
+    entries = [e for e in notes.get("entries") or [] if (e.get("text") or "").startswith("- ")]
+    if entries:
+        out += ["## What changed", ""]
+        for e in entries:
+            out.append(CONTROL_LINE_RE.sub(" ", e["text"]).rstrip() + _ref(e, base, with_sha=False))
+        out.append("")
+    out += [f"## Changes since {prev}" if prev else "## Changes", ""]
     for c in notes.get("changes") or []:
         out.append(f"- {clean(c['subject'])}{_ref(c, base)}")
     if not notes.get("changes"):
@@ -329,6 +345,27 @@ def fetch_release(slug: str, tag: str, timeout: float = 10) -> dict:
     return {"html_url": url, "body": str(doc.get("body") or "")}
 
 
+def release_entries(repo, notes: dict, warn=None) -> list[dict]:
+    """The changelog entries of the fragments `notes`' range added, each with
+    the pull request of the commit that added it: [{"text", "file", "sha",
+    "pr"}]. [] when scripts/changelog_fragments.py cannot be loaded or read
+    the history; release notes never fail on the changelog."""
+    try:
+        import importlib.util
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location(
+            "tacitus_changelog_fragments", Path(__file__).resolve().parent / "changelog_fragments.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        got = mod.release_entries(repo, notes.get("previous"), notes["tag"], warn=warn)
+    except Exception as e:  # the notes stand without the entries
+        if warn:
+            warn(f"changelog entries left out: {str(e)[:200]}")
+        return []
+    pr_of = {c["sha"]: c.get("pr") for c in notes.get("changes") or []}
+    return [dict(e, pr=pr_of.get(e["sha"])) for e in got]
+
+
 def _origin_slug(repo) -> str | None:
     try:
         return github_slug(_git(repo, "remote", "get-url", "origin").strip())
@@ -371,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     except NotesError as e:
         print(f"release_notes: {e}", file=sys.stderr)
         return 1
+    notes["entries"] = release_entries(
+        a.repo, notes, warn=lambda m: print(f"release_notes: {m}", file=sys.stderr))
     if a.json:
         print(json.dumps(notes, indent=1))
     else:
