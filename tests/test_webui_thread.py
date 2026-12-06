@@ -524,3 +524,40 @@ def test_keys_with_reserved_characters_reach_the_api(app):
     expect(page.locator("#messages h3")).to_have_text("Monday")
     assert "stream%3A9%3Atopic%3Aweekly%2520plan" in page.url
     assert not errors, errors
+
+
+def test_a_file_the_bot_attached_reads_as_its_name_in_the_reply(app):
+    """The reply names a file by its server path so the bot attaches it;
+    the attachment shows below. In the reply the path reads as the file's
+    name, a link that shows the attachment, whether the file was there when
+    the conversation opened or comes after the reply. A path the bot did
+    not attach, and the owner's own words, stay as written."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    path, other = "/srv/assistant/docs/atlas/field-plan.pdf", "/srv/assistant/docs/atlas/notes.md"
+    ask = {}
+
+    def setup(stub):
+        ask["m"] = stub.add(W.MAIN, f"Make the field plan as {path}", author="owner")
+        stub.add(W.MAIN, f"The plan is in `{path}`. The notes stay in {other}.", thread_key=ask["m"]["thread_key"])
+        stub.files["f7"] = ("field-plan.pdf", "application/pdf", b"%PDF-1.4 made up")
+        stub.add(W.MAIN, "", kind="file", thread_key=ask["m"]["thread_key"],
+                 file={"id": "f7", "name": "field-plan.pdf", "url": "", "mimetype": "application/pdf", "size": 16})
+    page, stub, errors = app(setup=setup)
+    open_thread(page, "Make the field plan")
+    reply = page.locator("#messages .msg.bot").first
+    expect(reply.locator(".text")).to_have_text(f"The plan is in field-plan.pdf. The notes stay in {other}.")
+    expect(reply.locator("a.file-ref")).to_have_text("field-plan.pdf")
+    expect(page.locator("#messages .msg.own .text")).to_have_text(f"Make the field plan as {path}")
+    reply.locator("a.file-ref").click()
+    expect(page.locator("#messages .msg.kind-file .file-link")).to_be_focused()
+    tk = ask["m"]["thread_key"]
+    stub.add(W.MAIN, f"A second copy: {path.replace('field-plan', 'field-plan-2')}", thread_key=tk, event="message")
+    second = page.locator("#messages .msg.bot", has_text="A second copy")
+    expect(second.locator(".text")).to_contain_text("/srv/assistant/docs/atlas/field-plan-2.pdf")
+    stub.files["f8"] = ("field-plan-2.pdf", "application/pdf", b"%PDF-1.4 made up")
+    stub.add(W.MAIN, "", kind="file", thread_key=tk, event="message",
+             file={"id": "f8", "name": "field-plan-2.pdf", "url": "", "mimetype": "application/pdf", "size": 16})
+    expect(second.locator(".text")).to_have_text("A second copy: field-plan-2.pdf")
+    expect(reply.locator("a.file-ref")).to_have_text("field-plan.pdf")
+    assert not errors, errors
