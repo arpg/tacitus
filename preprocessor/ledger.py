@@ -5352,8 +5352,10 @@ def _carry_owner_decisions(conn, entry_id: str) -> list[dict]:
 
 # drafted: a draft is made; decision: a question for the user, in `note`;
 # left: no reply is needed; escalated: handed to the EA channel; blocked:
-# this run could not write it, why in `note` (the next run may try again).
-REPLY_OUTCOMES = ("drafted", "decision", "left", "escalated", "blocked")
+# this run could not write it, why in `note` (the next run may try again);
+# offered: no draft until the user asks (draft_gate rule 7), the Replies
+# card and Home show it with Draft it from the ladder's first rung.
+REPLY_OUTCOMES = ("drafted", "decision", "left", "escalated", "blocked", "offered")
 REPLY_CHOICES_MAX, REPLY_CHOICE_CHARS = 3, 48
 # Why a reply's gate held it for the user (remote_briefing.rail), as a
 # decision's typed `rail`: a dean or a program officer, money, a contract

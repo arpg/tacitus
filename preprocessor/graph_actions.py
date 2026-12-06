@@ -417,7 +417,7 @@ def cmd_create_draft(args):
         if why:
             _draft_events.record("skipped", "", verb="create-draft:needs-owner")
             print(json.dumps({"status": "needs_owner", "reason": why,
-                              "hint": _draft_gate().NEEDS_OWNER_HINT}, indent=2))
+                              "hint": _draft_gate().hint_for(why)}, indent=2))
             return
     why = _time_refusal(args, to_addrs + (cc_addrs or []))
     if why:
@@ -573,7 +573,8 @@ def _scheduled_lane_refusal(args) -> str:
         run_id=run_id,
         conversation_id=getattr(args, "conversation_id", None) or message.get("conversationId") or "",
         ledger_ids=getattr(args, "ledger_id", None) or (), body=args.body or "",
-        recipient_count=_reply_all_count(message) if everyone else None)
+        recipient_count=_reply_all_count(message) if everyone else None,
+        sender=str(((message.get("from") or {}).get("emailAddress") or {}).get("address") or ""))
 
 
 # The draft gate on times (offer_check): a draft that names a time not
@@ -745,12 +746,14 @@ def _keep_before(draft_id: str) -> None:
 def cmd_create_reply(args):
     # A scheduled lane (the morning sweep, the remote briefing) drafts no
     # reply the owner must decide: a thread he said gets no reply, a choice
-    # only he makes, a yes or no to an invitation, a reply-all to many.
+    # only he makes, a yes or no to an invitation, a reply-all to many, a
+    # reply in a category whose unasked drafts he drops (rule 7: it waits
+    # for his Draft it).
     why = _scheduled_lane_refusal(args)
     if why:
         _draft_events.record("skipped", "", verb="create-reply:needs-owner")
         print(json.dumps({"status": "needs_owner", "reason": why,
-                          "hint": _draft_gate().NEEDS_OWNER_HINT}, indent=2))
+                          "hint": _draft_gate().hint_for(why)}, indent=2))
         return
     # Guard: if the user already sent the most recent message in this
     # conversation, they've handled the thread -- do NOT auto-draft a reply.

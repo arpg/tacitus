@@ -639,7 +639,13 @@ owner must decide (`draft_gate.py`): one against his earlier word on the
 thread, a choice only he makes, a yes or no to taking part in a program
 or committee, or a big reply-all becomes a decision, and `create-reply`
 refuses it for any `cron-` run. A meeting request is the scheduling
-lane's and is drafted as before. Both runs then work the reply
+lane's and is drafted as before. A reply in a category whose drafts
+nobody asked for he drops more often than he sends (`draft_gate`
+rule 7, `UNASKED_HELD`: a reply to someone inside the institution that
+is not about a meeting) is not drafted either: the row's queue
+record says `offered`, and the Replies card and Home show the thread from
+the ladder's first rung with Draft it. `draft_outcomes.py report` gives
+each category's rate. Both runs then work the reply
 queue: the briefing JSON's `reply_backlog` (`ledger.reply_backlog`) holds
 the threads that have waited a day or more for the user's reply, aged from
 the other side's last message. A second remote call answers draft, decide
@@ -760,7 +766,12 @@ ran. On Home no tap starts a turn: an item's one turn comes from the
 owner's note on it (`_home_note`), posted as his message in the item's
 one conversation and run there with the item's context; it answers,
 drafts (its Send card as any draft's), or both, and its record
-(`home-notes.json`, `_home_notes`) is what the item shows. The item's
+(`home-notes.json`, `_home_notes`) is what the item shows. A meeting
+thread's two fixed notes are the exception (`home_items.meeting_tap`,
+`_home_tap`): Reply with times and Send an invite post code's words as a
+tap's (never his typed words) and run the same note turn with a direction
+code writes: solver times in a reply draft, or an invite staged in
+`pending-event.json` for the Create card. The item's
 mail is the bot's own graph_actions read when it opens (`_home_mail`),
 as a Send card's quoted thread is, and no model reads it.
 "Draft" starts a turn there that writes the reply for that one row; for
@@ -2538,6 +2549,26 @@ the card settles. `send_record.py report [--weeks N] [--json]` gives, by
 week, the share sent by each path, the share edited before sending
 (overall and by path) and the median edit size.
 
+**Draft outcomes** (`preprocessor/draft_outcomes.py`) count how each
+draft with a Send card ends, by who asked for it, read-only and in
+counts alone. A draft nobody asked for is one a scheduled lane's run or
+the proactive scheduler made (`draft_gate.gated_run`); a briefing run's
+record splits its morning sweep's drafts from its reply queue's. The
+outcome is the send record's line, else the card's settled line in the
+web chat store (sent, cancelled, deleted in the mail program, Handled),
+else live or retired in the card registry. The row a draft answers gives
+its categories: the ledger type, the sender (inside or outside the
+institution, VIP, first contact from the sent index), the thread's age
+when drafted, whether the mail asks for a reply, the record's kind, a
+meeting or a reply. `draft_outcomes.py report [--weeks N] [--json]`
+prints the drop rate of each, the asked-for drafts beside them,
+draft_gate rule 7's categories (the ones its thresholds pick and the
+ones it holds), and the edit measure of the send record and of the
+drafting A/B's Send-button record. `backtest` replays rule 7 on the
+weeks' drafts nobody asked for: the drafts it would not have made, the
+dropped ones among them (saved work) and the sent ones (lost help).
+`line` is last week's count, the line Home shows under the closing line.
+
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
 preprocessor finds each mail named in `~/.ea/config/list-digests.json`
@@ -4091,6 +4122,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |
 | `preprocessor/send_record.py` | One line per draft that goes out (owner-only, numbers only): the path, the card and send times, and how far the sent words moved from the drafted ones; `report` by week |
+| `preprocessor/draft_outcomes.py` | How each draft with a Send card ends (sent, dropped, open), by who asked for it: the morning sweep, the reply queue, the proactive scheduler or the owner; the drop rate by ledger type, sender, contact, age, ask, record kind and meeting; the edit measure; read-only, counts only |
 | `preprocessor/voice_eval.py` | Blind test of the writer's voice: held-out real emails, back-translated briefs, one draft per arm, a judge and the user's vote |
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
@@ -4109,7 +4141,7 @@ Files that participate in prompt construction and action execution:
 | `skills/*.md` | Task-specific instructions loaded by keyword match |
 | `preprocessor/graph_actions.py` | Outlook CLI with confirmation-token gating; HTML body stripping for get-message and get-conversation (which reads a whole thread in one GET on conversationId, quoted history stripped); `--repeat*` flags on create-event, validated before the token is consumed |
 | `preprocessor/graph_client.py` | MSAL auth + Graph API library (defense-in-depth token validation); the sign-in's loopback listener takes only the redirect with the flow's state, on 127.0.0.1 and ::1; the published app's scopes, redirect and method come only from the private secrets.env; search_messages uses single-page fetch (not graph_get_all); `parse_repeat_days`/`build_recurrence` for series; `showAs: busy` on created events |
-| `preprocessor/accounts.py` | The accounts seam: `mail()` and `calendar()` return the client of `mail.backend` and `calendar.backend`. `graph` gives the graph_client module itself, so the mediator and the Graph gate stay in every path; `gmail` gives a `gmail_backend.GmailBackend` and `google` a `google_calendar_backend.GoogleCalendarBackend`. Owner processes read the choice from the owner-private `accounts.json`, resident processes from ea-config.json; `disagreements` names a difference for the doctor and `set` writes the owner's copy. Its docstring holds the contract intake and ledger_sync need from a backend, and READER_CONTRACT, what the mail tagger, the list digests, the admissions filter, the style refresh, the sent index and the reschedule brief call; `doctor_rows` fails a backend that is not wired |
+| `preprocessor/accounts.py` | The accounts seam: `mail()` and `calendar()` return the client of `mail.backend` and `calendar.backend`. `graph` gives the graph_client module itself, so the mediator and the Graph gate stay in every path; `gmail` gives a `gmail_backend.GmailBackend` and `google` a `google_calendar_backend.GoogleCalendarBackend`. Owner processes read the choice from the owner-private `accounts.json`, resident processes from ea-config.json; `disagreements` names a difference for the doctor and `set` writes the owner's copy. Its docstring holds the contract intake and ledger_sync need from a backend, and READER_CONTRACT, what the mail tagger, the list digests, the admissions filter, the style refresh, the sent index and the reschedule brief call; `doctor_rows` fails a backend that is not wired; `share_tick_reads` turns on the shared inbox listing (`mail_snapshot.py`) in a scheduled reader's process |
 | `preprocessor/gmail_backend.py` | The Gmail backend of the accounts seam: intake's and ledger_sync's mail contract and the other readers' functions over one Gmail account through gmail_client's token handling, each message in Graph's shape (the field map and the readers' mapping are in its docstring); starred for flagged, labels for folders and for the tagger's categories, list mail by List-Id, no To Do lists and no chats; Gmail's rate refusals retried and counted; a label write without the `--labels` sign-in raises `LabelsNotAllowed` |
 | `preprocessor/mail_routes.py` | The assistant's Outlook mail verbs on a Gmail install: graph_actions asks it before a call leaves, and a mail verb answers with its Gmail command (TWINS) or why it is Outlook only (OUTLOOK_ONLY); archive-message and archive-conversation run on the Gmail backend (ON_GMAIL). Nothing answers on an Outlook install |
 | `preprocessor/google_calendar_backend.py` | The Google calendar backend of the accounts seam: the primary calendar of one Google account as Graph calendarView events, through google_calendar_client's token handling; working hours stay on the EA-Managed calendar |
@@ -4118,7 +4150,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
 | `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch`. A row whose writer declared no `closes_on` gets `closes_on_derived`, the word its kind gives (`DERIVED_BY_TYPE`), which no closing decision reads; `backfill [--apply]` gives it to older rows |
-| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows (docs/ea/closure-signals.md, "The scorecard") |
+| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows, with the line for last week's drafts nobody asked for (draft_outcomes.py) (docs/ea/closure-signals.md, "The scorecard") |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
@@ -4175,6 +4207,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
 | `preprocessor/quick_answers.py` | Quick answers on the web chat: "done", "cancel", "send it" and "try again" as the whole message, answered in code when the conversation gives each one target (the Done button's write-back, the card's own Cancel, a pointer to the card, the failed message once more); the failed-turn record and the note for the session's next turn |
 | `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
+| `preprocessor/mail_snapshot.py` | One listing of the inbox per tick for the scheduled readers: after `accounts.share_tick_reads` (the entry points of the mail tagger, the admissions sweep and the preprocessor's runs), `accounts.mail()` gives `SharedReads`, whose inbox window reads (up to three days; the tagger's list since its last tick) come from the last listing when it is younger than the reader's max age (60 s for the tagger, 150 s for the others) and no move came after it (`ea_moves.record` and every write through the wrapper retire it); one reader lists under a lock while the others wait; on Gmail the tagger's small read never makes a listing. The store is `<private_dir>/mail-snapshot/`, through owner_trust's checks; `status` gives each listing's age and the listings a day |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
 | `preprocessor/graph_gate.py` | The Graph gate (optional): the one process that holds the Microsoft sign-in, as its own user from a root-owned tree; checks each request against `graph_gate_policy.py`, logs every write, limits sends (docs/SECURITY.md, Layer 6) |
@@ -4185,7 +4218,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/plugin_run.py` | `plugin_run.py <script.py> <args>`: a plugin's own script from a Codex turn, run by the mediator as the resident outside the sandbox when the plugin tool grants allow that command line and no deny rule matches (`plugin_registry.script_call_error`); everywhere else the script runs in place |
 | `preprocessor/native_accounts.py` | The macOS native-accounts backend's Python side (docs/macos-native-accounts.md): the JSON protocol to the `tacitus-native` helper over an owner-private queue served by the owner's launch agent; `NativeMailClient` and `NativeCalendarClient` in graph_client's shapes against Mail.app and EventKit; gated helper verbs need a one-call approval minted after graph_client's token check; the owner-private scope of accounts, mailboxes and calendars; `backends()`; the doctor rows; `FakeNativeHelper` for tests. Not yet wired into graph_actions |
 | `preprocessor/graph_scopes.py` | The Graph permissions a verb uses (`NEEDED`), the ones a planned feature will use (`PLANNED`), and the token cache's granted permission names (each entry's `target` and `client_id`; no token is decoded); the doctor's `auth: graph sign-in permissions` row, a WARN with counts by kind when the saved sign-in carries permissions outside those lists, owner process only |
-| `preprocessor/published_apps.py` | The OAuth clients the project registers once (docs/published-oauth-apps.md): the multitenant Entra app's and the Google desktop client's ids (empty until registered), the Graph scopes per profile, the admin-consent link; graph_client and the Google clients use them only when the user configured no client of their own |
+| `preprocessor/published_apps.py` | The OAuth clients the project registers once (docs/published-oauth-apps.md): the multitenant Entra app's and the Google desktop client's ids (empty until registered), the Graph scopes per profile, the admin-consent link, and `GMAIL_LABELS_AT_NEW_SIGN_IN` (off until Google approves gmail.modify for the published client; then a new Gmail install's setup asks to allow label changes through it too); graph_client and the Google clients use them only when the user configured no client of their own |
 | `preprocessor/availability.py` | Other people's free/busy for the solver (`scheduling_engine._schedule_detail`): `availability.provider` graph (getSchedule), owa (the outlook-web-auth token) or none (no colleague read; options are offered and the invitees pick); a Mac's own and shared calendars answer first through EventKit |
 | `deploy/macos/tacitus-native/` | The macOS helper: `main.swift` (EventKit, Contacts, the permission checks, `call` and `serve`), `mail.js` (JXA for Mail), the Info.plist linked into the binary, `build.sh`, the owner's launch agent |
 | `preprocessor/model_arms.py` | The model A/B: one arm per chat topic (`claude`, or `remote` = the same Claude Code harness on the on-prem model through the tool gateway), drawn by share inside a window and sticky; turns, draft sends and cancels (edit ratio) and calendar buttons scored per lane and arm; `which model` / `use claude` pins; a remote scheduling turn passes the Claude backstop before any button; the arm runs bare (`REMOTE_ARM_ARGS`: three tools, no CLAUDE.md or memory discovery) and Claude's redo runs on the lane prompt |
@@ -4239,7 +4272,17 @@ project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through
 `get-conversation`); only a contradiction, an unresolved claim or a
-negative claim resumes the session for the second pass. With
+negative claim resumes the session for the second pass. The triggers
+are named patterns in `preprocessor/reply_check.py`, with every
+threshold the check and its report use; a pattern whose logged passes
+caught nothing is retired there with its count. The check runs only on
+a turn Claude answered (a resume reaches no turn another harness
+answered), and every turn it examines is one line of `reply-check.jsonl`:
+a bounce with its patterns, reads, change and cost, a turn that held
+with its time and cost. `reply_check_report.py` reads that log (and the
+bot log for older weeks): catches by trigger and pattern, time, cost
+and its share, a weekly table, a backtest of the trigger set, and the
+weekly line Home shows beside last week's closing line. With
 `chat_sessions: per-topic` (ea-config.json, the default) the EA channel
 and the owner's DM take the same per-thread path: every topic is its own
 session, a topic whose session is new starts with the topic's history,

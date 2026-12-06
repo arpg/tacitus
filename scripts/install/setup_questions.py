@@ -302,6 +302,12 @@ def _auth_phase(published: bool) -> dict:
             _q("gmail-account", "Your Gmail address", required=True, check="email",
                default=[["ctx", "recorded_gmail_account"], _ex(PROFILE_FILE, "email")],
                when=gmail),
+            # A new Gmail install only: one that has signed in keeps what it
+            # has, and the published client asks once Google approves the
+            # scope (published_apps.gmail_labels_offered).
+            _q("gmail-labels", "Let {assistant} change your Gmail labels?", "yesno",
+               web_label="Let {assistant} change your Gmail labels",
+               default=[_lit(True)], when=[gmail, {"ctx": "gmail_labels_ask", "is": True}]),
             _q("gmail-sign-in-now", "Sign in to Gmail and Google Calendar now?", "yesno",
                default=[_lit(True)], when=gmail, terminal_only=True),
             _q("graph-auth-method", f"Graph auth method [{first}-4]", "choice",
@@ -877,6 +883,9 @@ WHY = {
                    "sign-in, with no IT group to ask.",
     "gmail-account": "{assistant} reads the inbox and sent mail of this one Gmail account, and the "
                      "calendar of the same account.",
+    "gmail-labels": "With it, {assistant} sorts your mail into Gmail labels and takes a posted "
+                    "list digest out of your inbox. Google asks on the same sign-in screen, and "
+                    "sending still needs your click.",
     "gmail-sign-in-now": "Without a sign-in {assistant} cannot read your mail or your calendar. "
                          "Signing in now lets the later steps check that it works.",
     "graph-sign-in-now": "Without a sign-in {assistant} cannot read your mail. Signing in now lets the "

@@ -1799,12 +1799,15 @@ def settle_drafts(drafts: list[dict], cands: dict, checked: dict, *, run_id: str
         elif res.get("owner"):
             # create-reply refused it for a scheduled lane (draft_gate's
             # rules on the message itself): the owner's decision, worded as
-            # the gate words it, never the answer the model wrote.
+            # the gate words it, never the answer the model wrote. Rule 7's
+            # refusal is no question: the thread waits for his Draft it.
             held = rb._refused(c, res["owner"])
             d.update(ok=False, draft_id="", pending=False, decision=held["line"],
-                     choices=held["choices"])
+                     choices=held["choices"], **({"offer": True, "why": held["why"]}
+                                                 if held.get("offer") else {}))
             out["refused"] = out.get("refused", 0) + 1
-            final[_key(c)] = ("decision", "", held["line"], held["choices"])
+            final[_key(c)] = (("offered", "", held["why"]) if held.get("offer")
+                              else ("decision", "", held["line"], held["choices"]))
         else:
             d.update(ok=False, failed=True,
                      decision=f"The draft could not be made ({_one(res.get('why'), 80)}). "

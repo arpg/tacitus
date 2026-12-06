@@ -29,6 +29,14 @@ sweep. Whatever a model picked, code holds these rules there:
      delivery, by its date; no scheduled lane drafts an email reply to
      it. His one decision (will you write it?) is a question with
      buttons.
+  7. The reply is in a category whose drafts nobody asked for the owner
+     drops more often than he sends (UNASKED_HELD; draft_outcomes.py
+     counts them). A category is (sender, kind): the sender inside or
+     outside his institution, the reply a meeting's or a plain one. No
+     scheduled lane drafts there: the thread waits on the Replies card
+     and on Home with Draft it, one tap from a draft, and its row's reply
+     queue record says `offered`. Every other category is drafted as
+     before.
 
 A meeting request is the scheduling lane's: rules 2 and 3 never read a
 thread whose record is a meeting request or a scheduling row, so a yes
@@ -43,7 +51,9 @@ draft is refused there whoever asks for it. A chat turn, where the owner
 asked for the reply, is not gated here.
 
 Pure but for cron_refusal's ledger read and keep check (rule 5, which
-reads the owner's mail records and fails closed).
+reads the owner's mail records and fails closed) and rule 7's read of the
+institution's domains (user-profile.json; with none, every sender counts
+as outside and nothing is held).
 """
 from __future__ import annotations
 
@@ -78,6 +88,21 @@ CASE_REFUSAL = ("this row is work to deliver: no scheduled run drafts an email r
                 "The owner decides on the work; a reply goes out only when he asks for one")
 CRON_PREFIX = "cron-"
 PROACTIVE_PREFIX = "proactive-"
+
+# Rule 7, in one place. A category's drafts nobody asked for are held when
+# more than UNASKED_DROP_OVER of them were dropped, over UNASKED_MIN_SETTLED
+# settled ones at least (draft_outcomes.py report shows each category's
+# rate and the ones these thresholds pick). UNASKED_HELD is the set they
+# picked on the measured weeks: replies to people inside the institution
+# that are not about a meeting were dropped 5 times in 8; replies outside
+# it 1 in 6; replies about a meeting 0 in 6.
+UNASKED_DROP_OVER = 0.5
+UNASKED_MIN_SETTLED = 6
+UNASKED_HELD = frozenset({("inside", "reply")})
+UNASKED_WHY = "a reply to someone at your institution starts with you"
+UNASKED_LINE = "No draft yet. A reply to someone at your institution starts with you: tap Draft it."
+UNASKED_REFUSAL = ("no one asked for this reply and it goes to someone inside the owner's institution: "
+                   "such drafts are dropped more often than sent, so it waits for the owner's Draft it")
 
 # The ask is his choice. The record writes the ask about him in the third
 # person ("Decide whether to join...", "Reply with a 'Yes' or 'No'...").
@@ -178,6 +203,48 @@ def meeting_row(row: dict) -> bool:
     return (_ledger.canonical_type(row.get("type")) in _ledger.CALENDAR_MATCH_TYPES
             or str(row.get("id") or "").startswith("sched-")
             or _meeting(str(brief.get("scheduling") or "none"), str(brief.get("state") or "")))
+
+
+def _inside(addr: str) -> bool:
+    try:
+        import institution
+    except ModuleNotFoundError:  # imported as preprocessor.<mod>
+        from preprocessor import institution
+    try:
+        return institution.is_internal(addr)
+    except Exception:
+        return False
+
+
+def unasked_category(item: dict, sender: str = "") -> tuple[str, str]:
+    """(sender, kind) of a reply for rule 7: the sender `inside` or
+    `outside` the owner's institution (`unknown` with no address), and
+    `meeting` when the thread record, the row's kind or its id says it
+    places a meeting, else `reply`. Reads a remote briefing candidate
+    (from, state, scheduling, brief, type) or a ledger row (from_email,
+    thread_brief, type, id); `sender` overrides the item's address."""
+    item = item if isinstance(item, dict) else {}
+    addr = str(sender or item.get("from") or item.get("from_email") or "").strip().lower()
+    who = ("inside" if _inside(addr) else "outside") if "@" in addr else "unknown"
+    brief = item.get("brief") if isinstance(item.get("brief"), dict) else \
+        item.get("thread_brief") if isinstance(item.get("thread_brief"), dict) else {}
+    meeting = (_meeting(str(item.get("scheduling") or "none"), str(item.get("state") or ""))
+               or meeting_row({"type": item.get("type"), "id": item.get("id") or item.get("ledger_id") or "",
+                               "thread_brief": brief}))
+    return who, "meeting" if meeting else "reply"
+
+
+def unasked_held(item: dict, sender: str = "") -> bool:
+    """Rule 7: a reply in this category waits for the owner's Draft it."""
+    return unasked_category(item, sender) in UNASKED_HELD
+
+
+def unasked_picks(rates: dict) -> set:
+    """The categories the thresholds hold, from {category: (dropped,
+    settled)}: more than UNASKED_DROP_OVER dropped over UNASKED_MIN_SETTLED
+    settled at least. draft_outcomes.py sets this beside UNASKED_HELD."""
+    return {cat for cat, (dropped, settled) in rates.items()
+            if settled >= UNASKED_MIN_SETTLED and dropped > UNASKED_DROP_OVER * settled}
 
 
 def _brief_states(brief: dict | None) -> list[str]:
@@ -289,13 +356,16 @@ def yes_no(ask: str) -> bool:
     return bool(re.search(r"\byes['\"’”]?\s*(?:or|/)\s*['\"‘“]?no\b", ask or "", re.I))
 
 
-def check(item: dict, says: str = "", *, own=()) -> dict | None:
+def check(item: dict, says: str = "", *, own=(), unasked: bool = False) -> dict | None:
     """None when a scheduled lane may draft the reply `says` for `item` (a
     remote briefing candidate: title, ask, state, scheduling, brief,
-    owner_said, kind, to/cc, keep_level). Else the decision for the owner:
-    {"rule", "why" (a few words), "line" (the question, one line),
+    owner_said, kind, to/cc, keep_level, from). Else the decision for the
+    owner: {"rule", "why" (a few words), "line" (the question, one line),
     "choices" (answers for buttons, maybe none)}. The line never carries
-    the answer a model proposed: the answer is his to give."""
+    the answer a model proposed: the answer is his to give. `unasked`: no
+    one asked for this draft (a scheduled lane's run), so rule 7 applies
+    too; its result carries "offer": the thread waits for his Draft it,
+    with no question."""
     title = _clip(item.get("title") or "this thread", 90)
     ask = str(item.get("ask") or "")
     if letters.is_letter_request(item):
@@ -332,6 +402,9 @@ def check(item: dict, says: str = "", *, own=()) -> dict | None:
     if n is not None and n >= MANY_RECIPIENTS:
         return {"rule": "many", "why": f"a reply to all {n} people on it", "line": question,
                 "choices": picks}
+    if unasked and unasked_held(item):
+        return {"rule": "unasked", "why": UNASKED_WHY, "line": UNASKED_LINE, "choices": [],
+                "offer": True}
     return None
 
 
@@ -339,7 +412,7 @@ def check(item: dict, says: str = "", *, own=()) -> dict | None:
 
 def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body: str = "",
                  recipient_count: int | None = None, decisions=None, rows=None,
-                 keep_records=None, local_writer: bool | None = None) -> str:
+                 keep_records=None, local_writer: bool | None = None, sender: str = "") -> str:
     """'' when a scheduled lane may make this reply draft, else why not, in
     plain words. `rows` (the ledger rows the draft names, as
     ledger.get_entry gives them) and `decisions` (the owner's on the
@@ -348,8 +421,10 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
     records in the keep check (keep_gate.levels). `local_writer` says the
     body is the local writer's (the remote briefing sets
     keep_gate.LOCAL_WRITER_ENV for its own create-reply; read from the
-    environment when not given). A chat turn's run is never refused here;
-    a proactive scheduler's run (proactive_run) only by rule 1."""
+    environment when not given). `sender` is the address of the message
+    answered (rule 7), else the first row's sender. A chat turn's run is
+    never refused here; a proactive scheduler's run (proactive_run) only by
+    rule 1."""
     proactive = proactive_run(run_id)
     if not autonomous_run(run_id) and not proactive:
         return ""
@@ -417,7 +492,18 @@ def cron_refusal(*, run_id: str, conversation_id: str = "", ledger_ids=(), body:
         return f"the reply {answer} an invitation"
     if recipient_count is not None and recipient_count >= MANY_RECIPIENTS:
         return f"a reply to all {recipient_count} people on the thread"
+    # Rule 7: a draft that names no row has no known kind (a meeting or a
+    # reply), and it goes on as before.
+    first = next((r for r in rows or () if isinstance(r, dict)), None)
+    if first and not meeting and unasked_held(first, sender):
+        return UNASKED_REFUSAL
     return ""
+
+
+def hint_for(why: str) -> str:
+    """What a scheduled run does with a refusal of cron_refusal: record a
+    rule 7 thread as offered, any other as the owner's decision."""
+    return OFFER_HINT if why == UNASKED_REFUSAL else NEEDS_OWNER_HINT
 
 
 def _case_thread(conversation_id: str) -> str:
@@ -448,3 +534,7 @@ NEEDS_OWNER_HINT = ("A scheduled run may not draft this reply. Record the questi
                     "instead: ledger.py note-reply --id <row> --outcome decision --note \"<the "
                     "question, one line>\" (with --choice for two or three short answers). Do not "
                     "retry; --force does not apply here.")
+OFFER_HINT = ("A scheduled run does not draft this reply: it waits for the owner's Draft it. Record "
+              "it instead: ledger.py note-reply --id <row> --outcome offered. The Replies card and "
+              "Home show it with Draft it. Do not write it as a question for him. Do not retry; "
+              "--force does not apply here.")

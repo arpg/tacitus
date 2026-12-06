@@ -860,7 +860,9 @@ def test_room_reply_check_verifies_before_it_posts():
     ns: dict = {"re": _re, "json": __import__("json"), "EA_DIR": ROOT / "tests" / "_nowhere",
                 "EA_BOT_SCRIPT_DIR": "/home/ea-bot/ea-system", "log": None,
                 "_owner_log": lambda n: ROOT / "tests" / "_nowhere" / n}
-    exec(BOT_SRC[BOT_SRC.index("_LEDGER_STATUS_RE = "):BOT_SRC.index("\ndef _model_flags(")], ns)
+    if str(ROOT) not in sys.path:
+        sys.path.append(str(ROOT))
+    exec(BOT_SRC[BOT_SRC.index("_REPLY_CHECK_LOG = "):BOT_SRC.index("\ndef _model_flags(")], ns)
     check, prompt, reads = ns["_reply_check"], ns["_reply_check_prompt"], ns["_tool_reads"]
     mail = ("Bash", 1.0, "graph_actions.py search-mail --query POSTER", "", {"command": "python3 /x/graph_actions.py search-mail --query POSTER"})
     ledger = ("Bash", 0.4, "ledger.py get --id workshop-poster", "", {"command": "python3 /x/ledger.py get --id workshop-poster-gonogo-2026"})
@@ -915,16 +917,17 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "ledger.py get --id <id>" in p and "two targeted searches" in p
     assert "due Sep 25" in p and "could not find any other address" in p
     assert "return ONLY the final reply" in p and "no new drafts" in p
-    # wiring: project rooms only, behind the config knob, one resume labelled mono-check
+    # wiring: project rooms only, a turn Claude answered, behind the config
+    # knob, one resume labelled mono-check, every examined turn logged
     hm = _fn_body("handle_message_async")
-    assert 'room_scope.get("kind") == "project"' in hm
+    assert '_rc.applies(room_scope.get("kind", ""), claude_turn=live_cr is None,' in hm
     assert "_ea_config.is_room_reply_check_enabled()" in hm
     assert "_reply_check(response, cr.tool_calls)" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm
-    assert "_reply_check_log({" in hm
-    # the record carries the pass's own cost and whether it read anything;
-    # the turn's cost is the later running total, not the sum of two totals
-    assert '"cost_is_delta": True' in hm and '"read_made": bool(sum(reads_after.values()))' in hm
+    assert "_rc.record(" in hm and "_rc.pass_fields(" in hm and "_reply_check_log(rec)" in hm
+    # the record carries the pass's own cost; the turn's cost is the later
+    # running total, not the sum of two totals
+    assert "pass_cost = max(float(cr2.cost_usd) - float(cr.cost_usd), 0.0)" in hm
     assert "cr.cost_usd = cr2.cost_usd" in hm and "cr.cost_usd += cr2.cost_usd" not in hm
     # the pack header no longer says to trust it over a read
     assert "trust it before re-searching" not in BOT_SRC

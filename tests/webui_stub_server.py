@@ -163,6 +163,9 @@ its mail through `hooks.mail` from `mails` (conversation id: messages,
 each read recorded in `mail_reads`); a note goes through `hooks.note`,
 recorded in `note_presses` as (the item's info, the words), and is a
 working note in `notes` (Sources.notes, which a test sets to its answer).
+A meeting thread's fixed note (Reply with times, Send an invite) goes
+through `hooks.tap`, recorded in `tap_presses` as (the item's info, which),
+and is a working note with its `tap`, as the bot's _home_tap makes it.
 
 A room for a new project (room_offers): the sources' `projects` are the
 new projects as Home reads them, each marked with a room once the stub's
@@ -500,6 +503,7 @@ class Stub:
         self.mail_reads: list[str] = []
         self.notes: list[dict] = []  # one list: the notes and their turns (Sources.notes)
         self.note_presses: list[tuple] = []  # Home's hooks.note: (item info, words)
+        self.tap_presses: list[tuple] = []  # Home's hooks.tap: (item info, "times" or "invite")
         self.roomed: set = set()  # the projects with a room, as the room registry holds them
         self.room_presses: list[str] = []  # Home's hooks.room: the project ids
         # The sky's part of Home's Settings page (/api/settings/sky): beside
@@ -973,6 +977,7 @@ class Stub:
             {"ok": True, "said": "Recorded. That one is marked done."}
         home.hooks.mail = lambda conv: self.mail_reads.append(conv) or list(self.mails.get(conv) or [])
         home.hooks.note = self._note
+        home.hooks.tap = self._tap
         home.hooks.room = self._room
         return home
 
@@ -1010,6 +1015,18 @@ class Stub:
         self.notes.insert(0, {"ref": info.get("ref"), "key": info.get("key"), "lid": info.get("lid"),
                               "conv": info.get("conv"), "case": info.get("case"), "state": "working",
                               "asked": words, "said": "", "at": time.time(), "route": f"#/{quote(MAIN, safe='')}/t-note"})
+        return {"ok": True, "said": "Tacitus is working on it."}
+
+    def _tap(self, info: dict, which: str) -> dict:
+        """Home's hooks.tap: recorded, and the item's note is working, with
+        the tap's fixed words as what was asked."""
+        import home_items as I
+        self.tap_presses.append((info, which))
+        self.notes = [n for n in self.notes if n.get("key") != info.get("key")]
+        self.notes.insert(0, {"ref": info.get("ref"), "key": info.get("key"), "lid": info.get("lid"),
+                              "conv": info.get("conv"), "case": info.get("case"), "state": "working",
+                              "asked": I.TAPS[which], "said": "", "at": time.time(), "tap": which,
+                              "route": f"#/{quote(MAIN, safe='')}/t-note"})
         return {"ok": True, "said": "Tacitus is working on it."}
 
     class _CaseStore:

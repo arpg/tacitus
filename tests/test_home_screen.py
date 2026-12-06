@@ -254,6 +254,15 @@ def test_the_first_visit_of_a_week_leads_with_last_weeks_closing_line():
     # a later visit the same week: the line has been seen
     src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
     assert WEEK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
+    # last week's drafts nobody asked for follow the closing line
+    src = F.sources()
+    drafts = "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
+                "drafts": {"made": 5, "sent": 3, "dropped": 2, "open": 0}, "drafts_line": drafts}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    got = H.build(src)["since"]
+    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": drafts}] and ["week_unasked", 5] in got["says"]
+    plain(drafts)
     # nothing finished last week: no line, and with nothing else new, no card
     src = F.sources()
     src.requests, src.closed, src.recent, src.reports = {}, [], [], []
@@ -302,6 +311,7 @@ def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch)
 
     monkeypatch.setattr(closure_scorecard, "_open_ledger", lambda: opened.append(1) or Kept())
     monkeypatch.setattr(closure_scorecard, "read_missed", lambda path=None: [])
+    monkeypatch.setattr(closure_scorecard, "unasked_week", lambda today, zone: {})
 
     def first_of_week(tz):
         src = F.sources()
@@ -319,6 +329,53 @@ def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch)
     later.checkin = {"prev": H.week_began(later) + 60, "last": later.now}
     home.week_line(later)
     assert later.week == {} and opened == [1]
+
+
+CHECK_LINE = ("Last week Tacitus double-checked 3 of 20 replies in your project rooms and changed 2 of "
+              "them after a fresh look. The checks were 4% of what the chat cost.")
+
+
+def test_the_reply_check_line_follows_the_closing_line_once_a_week(monkeypatch):
+    src = F.sources()
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
+                "checks": {"week": "2026-W01", "line": CHECK_LINE, "checks": 3, "catches": 2, "cost_share": 0.04}}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    got = H.build(src)["since"]
+    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": CHECK_LINE}]
+    assert ["week_checks", 3] in got["says"]
+    plain(CHECK_LINE)
+    # nothing finished but the check ran: its line alone
+    src.week = {"week": "2026-W01", "line": "", "finished": 0, "checks": {"line": CHECK_LINE, "checks": 3}}
+    assert H.build(src)["since"]["lines"][0] == {"text": CHECK_LINE}
+    # the check ran on nothing: no line
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4, "checks": {"line": "", "checks": 0}}
+    assert CHECK_LINE not in [x["text"] for x in H.build(src)["since"]["lines"]]
+    # a later visit the same week: seen
+    src.week["checks"] = {"line": CHECK_LINE, "checks": 3}
+    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
+    assert CHECK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
+
+    # Home builds it with the closing line and keeps both in its store
+    import closure_scorecard
+    import reply_check_report
+    monkeypatch.setattr(closure_scorecard, "week_line",
+                        lambda **kw: {"week": "2026-W01", "line": WEEK_LINE, "finished": 4})
+    asked = []
+    monkeypatch.setattr(reply_check_report, "week_line",
+                        lambda **kw: asked.append(kw) or {"week": "2026-W01", "line": CHECK_LINE, "checks": 3})
+    fe, home = _home()
+    fresh = F.sources()
+    fresh.checkin = {"prev": H.week_began(fresh) - 3600, "last": fresh.now}
+    home.week_line(fresh)
+    assert fresh.week["checks"]["line"] == CHECK_LINE and len(asked) == 1
+    assert fe.store.meta[H.WEEK_STATE]["checks"]["checks"] == 3
+    # a reply check log that cannot be read leaves the closing line standing
+    monkeypatch.setattr(reply_check_report, "week_line", lambda **kw: (_ for _ in ()).throw(OSError("x")))
+    fe, home = _home()
+    broken = F.sources()
+    broken.checkin = {"prev": H.week_began(broken) - 3600, "last": broken.now}
+    home.week_line(broken)
+    assert broken.week["line"] == WEEK_LINE and "checks" not in broken.week
 
 
 def test_a_failed_read_of_last_week_shows_no_line(monkeypatch):
@@ -856,6 +913,10 @@ def remote(tmp_path, monkeypatch):
     monkeypatch.setattr(rb, "rail", lambda c, says, **k: "")
     monkeypatch.setattr(rb, "write_reply", lambda c, says, write=None: {"ok": True, "body": says})
     monkeypatch.setattr(rb, "stage_reply", lambda c, body, run_id, **k: {"ok": True, "draft_id": "d-" + c["message_id"]})
+    # The senders share the owner's domain; draft_gate's rule 7, which holds
+    # such replies for his Draft it, has its own tests.
+    import draft_gate
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", frozenset())
     cfg = {"endpoint": "https://llm.example.edu/v1", "model": "m-1", "mail": "enforce",
            "drafting": "remote", "briefings": "remote", "shadow_until": "2099-01-01"}
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, json.dumps(cfg).encode(), mode=0o600)

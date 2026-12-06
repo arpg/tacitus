@@ -6818,14 +6818,16 @@ def _reply_ladder() -> dict:
 
 def _reply_carded(row: dict, ladder: dict | None = None) -> bool:
     """A thread goes on the Replies card at the ladder's naming rung, or
-    from its first rung when a run asked the owner to decide it."""
+    from its first rung when a run asked the owner to decide it or held
+    its draft for his Draft it (`offered`, draft_gate rule 7)."""
     queued = row.get("queued") if isinstance(row.get("queued"), dict) else {}
     try:
         age = int(row.get("age_days") or 0)
     except (TypeError, ValueError):
         return False
     rungs = ladder or _reply_ladder()
-    return age >= rungs["name"] or (age >= rungs["draft"] and queued.get("outcome") == "decision")
+    return age >= rungs["name"] or (age >= rungs["draft"]
+                                    and queued.get("outcome") in ("decision", "offered"))
 
 
 def _reply_left(row: dict) -> bool:
@@ -8624,7 +8626,8 @@ def _home_tell(ref: str) -> None:
         log.debug(f"home note: the apps were not told: {e}")
 
 
-def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | None = None) -> str:
+def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | None = None,
+                      tap: str = "") -> str:
     """The one turn a note starts: the item's context, the owner's words,
     and what each kind of note asks of the turn. The note is his typed
     words, so the turn is one he started (`msg_id`, the note's own message,
@@ -8634,14 +8637,19 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
     kept mail too. An item kept below what the turn reads is named in
     code's fixed words alone (its kept line and its ids, never its ledger
     row's words): the turn reads its mail through mail_actions.py, which
-    gives what the level allows."""
+    gives what the level allows. `tap` is a meeting thread's fixed note
+    (home_items.meeting_tap, never on a kept item): its words are the tap's,
+    and its direction is code's (_home_tap_direction)."""
     one = _chat.card_text.one_line
     lid, case = str(item.get("lid") or ""), str(item.get("case") or "")
     kept = str(item.get("kept") or "")
     ledger_py = "python3 /home/ea-bot/ea-system/preprocessor/ledger.py"
     brief = item.get("brief") if isinstance(item.get("brief"), dict) else {}
     shown = " ".join(one(str(brief.get(k) or ""), 200) for k in ("what", "asked", "due") if brief.get(k))
-    lines = ["[Home note: the owner opened one item on Home and wrote a note to you. One turn answers it, "
+    lines = ["[Home tap: the owner opened one item on Home and tapped one of its buttons. One turn does "
+             "what it asks, here in its conversation. He reads your answer on the item, so keep it to a few "
+             "short lines.]" if tap else
+             "[Home note: the owner opened one item on Home and wrote a note to you. One turn answers it, "
              "here in its conversation. He reads your answer on the item, so keep it to a few short lines.]",
              ""]
     from preprocessor import item_context as _ic
@@ -8688,6 +8696,9 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
     elif said:
         lines.append(f"The owner decided this thread on {str(said.get('at') or '')[:10]}: he "
                      f"{_ic.describe(said)}. Nothing you write goes against it unless his note says so.")
+    if tap:
+        lines.append(_home_tap_direction(item, tap))
+        return "\n".join(x for x in lines if x is not None)
     lines.append(f'The owner\'s note (his words, for this item alone): "{one(words, HOME_NOTE_CHARS)}"')
     how = ("The note asks a question, gives a direction, or both: decide which from his words. "
            "A question: answer it from the row, the thread and the records; write no draft for a "
@@ -8704,10 +8715,68 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
     return "\n".join(x for x in lines if x is not None)
 
 
-def _home_note(item: dict, words: str) -> dict:
+def _home_tap_direction(item: dict, tap: str) -> str:
+    """What a meeting thread's fixed note asks of its turn, in code's
+    words. Reply with times: the reply that offers two or three times, each
+    one a time the solver returned (the draft gate refuses a time that is
+    not free). Send an invite: the event for the time they took, staged
+    for the Create button (pending-event.json), never created; no email."""
+    lid, conv = str(item.get("lid") or ""), str(item.get("conv") or "")
+    ledger_py = "python3 /home/ea-bot/ea-system/preprocessor/ledger.py"
+    engine = "python3 /home/ea-bot/ea-system/preprocessor/scheduling_engine.py"
+    record = (f" Then record it: `{ledger_py} note-reply --id {lid} --outcome drafted --draft-id <the draft "
+              "id>`; with no draft, record why with note-reply as the reply queue does."
+              if lid and item.get("reply") else "")
+    if tap == "times":
+        return ("The owner tapped Reply with times on this item (a button: none of its words are his). He "
+                "wants the reply that offers times for the meeting this thread asks for. Write it in his "
+                "voice and create it as a reply-all draft on the thread now"
+                + (f", with `--ledger-id {lid}`" if lid else "")
+                + "; its Send card goes to his Action requests, and nothing goes out until he taps Send. "
+                "The times come from the solver alone: run "
+                f"`{engine} propose-meeting` for the length, the people and the window the thread asks "
+                "for, and offer two or three of the times it returns, as it returns them. When they "
+                f"offered times, check those first with `{engine} validate-draft` and take one that is "
+                "free. Never write a time that no solver call returned. When someone else on the thread "
+                "is finding the time, or the reply needs a decision only he can make, write no draft and "
+                "say why in one line. Say in one line which times the draft offers." + record
+                + " Never send mail.")
+    # the record's time, which home_items.agreed_time read as a date and clock
+    when = _chat.card_text.one_line(str(item.get("time") or ""), 40)
+    return ("The owner tapped Send an invite on this item (a button: none of its words are his). The "
+            f"thread's record says the other side took this time (data): {json.dumps(when)}. Read the "
+            "thread and check that it is the time they agreed, and how long the meeting is. Check it on "
+            f"his calendar: `{engine} validate-draft --times '[\"<start>\"]' --duration <minutes>` with "
+            "their address as --recipients. When it is agreed and free, write "
+            "/home/ea-bot/.ea/state/pending-event.json: the subject as the thread names the meeting, "
+            "start, end, the other person as the attendee, \"online\": true unless the thread asks for "
+            "a phone call or says in person"
+            + (f", \"conversation_id\": \"{conv}\" (the thread's own holds then do not count against it)"
+               if conv else "")
+            + ". His Create button is posted from it: never create the event yourself. When no time "
+            "is agreed, the time is taken, or the meeting is on his calendar already, stage nothing "
+            "and say why in one line. Write no email. Say in one line which time the invite is for.")
+
+
+def _home_tap(item: dict, which: str) -> dict:
+    """One list: Reply with times or Send an invite on a Home item
+    (home_items.meeting_tap), a fixed note: the tap's words in the item's
+    one conversation and the one turn they start (_home_note)."""
+    from preprocessor import home_items as _hi
+    if which not in _hi.TAPS:
+        return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
+    if item.get("kept"):
+        return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
+    return _home_note(item, _hi.TAPS[which], tap=which)
+
+
+def _home_note(item: dict, words: str, tap: str = "") -> dict:
     """One list: the owner's note on a Home item (home_items.note_info):
     his own message in the item's one conversation, then one turn with the
-    item's context (_home_note_prompt). {"ok", "said"}."""
+    item's context (_home_note_prompt). {"ok", "said"}. `tap` names a
+    meeting thread's fixed note (_home_tap): `words` are the tap's, marked
+    so (WebFrontend.web_message's `tap`) and never kept as his typed words,
+    and the record keeps which tap it was."""
     words = _chat.card_text.one_line(str(words or ""), HOME_NOTE_CHARS)
     key, ref = str(item.get("key") or ""), str(item.get("ref") or "")
     lid, conv = str(item.get("lid") or ""), str(item.get("conv") or "")
@@ -8733,9 +8802,10 @@ def _home_note(item: dict, words: str) -> dict:
                                  or f"*{_chat.card_text.one_line(str(item.get('title') or ''), 200)}*")
             thread = str(getattr(root, "thread_key", "") or root.id)
             _keep_item_conversation(key, channel, thread)
-        # His words as his own message; the turn below is its one turn, so
-        # its own dispatch is not run.
-        row, _dispatch = FRONTEND.web_message(channel, words, thread)
+        # His words as his own message (a tap's words marked as a tap's);
+        # the turn below is its one turn, so its own dispatch is not run.
+        row, _dispatch = (FRONTEND.web_message(channel, words, thread, tap=True) if tap
+                          else FRONTEND.web_message(channel, words, thread))
     except Exception as e:
         log.warning(f"home note: the note was not posted: {e}")
         return {"ok": False, "said": "Nothing was done. Try again in a minute."}
@@ -8747,26 +8817,29 @@ def _home_note(item: dict, words: str) -> dict:
     with _HOME_NOTES_LOCK:
         notes = _load_home_notes()
         notes[ts] = {"key": key, "ref": ref, "lid": lid, "conv": conv, "case": str(item.get("case") or ""),
-                          "channel": channel, "thread": thread, "asked": words, "started": now}
+                     "channel": channel, "thread": thread, "asked": words, "started": now,
+                     **({"tap": tap} if tap else {})}
         _save_home_notes(notes)
     with _active_lock:
         _active_threads.add(ts)
     # His note is his typed words: kept as he typed them, the turn it
     # starts is one he started (owner_staged.holds, item_context.owner_turn
-    # and the registry's owner_typed), so the chat-reads rule applies.
-    try:
-        _owner_staged.remember(ts, words)
-    except Exception as e:
-        log.warning(f"home note: his words not kept for {ts}: {e}")
+    # and the registry's owner_typed), so the chat-reads rule applies. A
+    # tap's words are code's, never his.
+    if not tap:
+        try:
+            _owner_staged.remember(ts, words)
+        except Exception as e:
+            log.warning(f"home note: his words not kept for {ts}: {e}")
     parts: list = []
-    prompt = _home_note_prompt(item, words, ts, parts=parts)
+    prompt = _home_note_prompt(item, words, ts, parts=parts, tap=tap)
 
     def run() -> None:
         with _work_about("home_note", rows=[lid], conv=conv, case=str(item.get("case") or ""),
                          keep=str(item.get("kept") or ""), parts=parts):
             handle_message_async(channel, thread, ts, prompt, OWNER_SLACK_USER_ID, True)
     threading.Thread(target=run, daemon=True).start()
-    log.info(f"home note: a turn started for {lid or ref}")
+    log.info(f"home note: a turn started for {lid or ref}" + (f" ({tap})" if tap else ""))
     _home_tell(ref)
     return {"ok": True, "said": f"{_brand.assistant()} is working on it."}
 
@@ -8839,7 +8912,8 @@ def _home_notes() -> list:
                     "at": n.get("ended") or n.get("started"),
                     "route": f"#/{quote(str(n.get('channel') or ''), safe='')}/"
                              f"{quote(str(n.get('thread') or ''), safe='')}",
-                    **({"card": n["card"]} if n.get("card") else {})})
+                    **({"card": n["card"]} if n.get("card") else {}),
+                    **({"tap": n["tap"]} if n.get("tap") else {})})
     return out
 
 
@@ -8954,6 +9028,7 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _home_of.hooks.reopen = _home_reopen
         _home_of.hooks.which = _home_which
         _home_of.hooks.note = _home_note
+        _home_of.hooks.tap = _home_tap
         _home_of.hooks.notes = _home_notes
         _home_of.hooks.mail = _home_mail
         _home_of.hooks.room = _home_room
@@ -15888,111 +15963,23 @@ def _journal_room_rotation(room: dict, old: str, new: str, size: int) -> None:
 
 
 # ---- Verify before you assert: the reply check for project rooms ----------
-# A reply that states an item's status (submitted, due, still open) is only
-# as good as the read behind it, and a reply that says something does not
-# exist is only as good as the search behind it. A room's context is a
-# long-lived transcript; the ledger and the mailbox change under it. The
-# check is in code, after the turn: the reply goes back to its own session
-# once, with the sentences to verify, when the turn's own tool calls show no
-# read behind a status claim, or whenever it carries a negative claim. The
-# second pass returns the reply to post. Every bounce is logged.
-_LEDGER_STATUS_RE = re.compile(
-    r"\b(?:already (?:submitted|done|handled|filed|registered|paid)"
-    r"|not yet (?:submitted|in|filed|done|paid|sent)|still (?:open|pending|due|outstanding)"
-    r"|(?:is|was|are|were|remains) (?:due|closed|overdue)|(?:is|was|remains) (?:still )?open(?! ?-?(?:access|source|question|problem|ended|ing| for review))|deadline (?:is|was)"
-    r"|due (?:on |by )?(?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? ?\d"
-    r"|closed (?:on|as|it)|marked (?:done|closed))",
-    re.I)
-# A sentence about money changing hands or about a class's calendar is not
-# a statement of the user's own obligation, however it conjugates "due".
-_LEDGER_EXCLUDE_RE = re.compile(
-    r"\$\s?\d|\b(?:deposit|payment|invoice|surcharge|promotion|promo|APR|credit card|0% card"
-    r"|students?|teams?|homework|assignments?|concept document|syllabus|exam)\b",
-    re.I)
-_MAIL_STATUS_RE = re.compile(
-    r"\b(?:has(?:n'?t| not) (?:replied|responded|answered|written back)|no (?:reply|answer|response) (?:yet|so far)"
-    r"|still (?:waiting|unanswered|silent)|you (?:still )?owe [^.;\n]{0,40}(?:reply|answer|response)|awaiting (?:a |his |her |their )?(?:reply|answer|response)"
-    r"|(?:already|you) (?:sent|replied|wrote|answered)|went unanswered|no (?:reply|answer|response) (?:to|from|in)\b|(?:last|latest) (?:reply|message) (?:was|came))\b",
-    re.I)
-_NEGATIVE_CLAIM_RE = re.compile(
-    r"\b(?:could ?n(?:o|')t find|did ?n(?:o|')t find|(?:there|it) (?:is|was|are|were) no\b|no such\b"
-    r"|does ?n(?:o|')t exist|do ?n(?:o|')t exist|nothing (?:else |more )?(?:exists|turned up|came up|found|to find)"
-    r"|no (?:other|new|public|published|direct|period|primary|listed|known|named|second) [a-z]+"
-    r"|(?:every|all) [^.;\n]{0,50}?(?:tried|exhausted|(?:address|inbox|channel|contact|route|avenue)[^.;\n]{0,30}?(?:used|taken))"
-    r"|not (?:listed|available|reachable|findable|published|public) anywhere|(?:is|are) not (?:public|listed|online|reachable))\b",
-    re.I)
-# A condition, someone else's words, or an idiom of quantity is not the
-# reply asserting that something does not exist.
-_NEGATIVE_EXCLUDE_RE = re.compile(
-    r"\b(?:if|unless|whether|told|said|says)\b|\bno (?:need|room|time|space|rush|hurry)\b",
-    re.I)
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
-# A read is the script's name plus a read verb with its option, anywhere in
-# the command: runs wrap the script in a shell variable or a loop as often
-# as they call it directly.
-_LEDGER_SCRIPT_RE = re.compile(r"ledger\.py")
-_LEDGER_VERB_RE = re.compile(r"\b(?:get|list|search|show|find)\s+--")
-_MAIL_SCRIPT_RE = re.compile(r"mail_actions\.py|graph_actions\.py|gmail_client\.py")
-_MAIL_VERB_RE = re.compile(
-    r"\b(?:search|search-threads|search-mail|get-conversation|get-message|get-thread"
-    r"|list-mail|list-threads|calendar-view)\s+--")
-_MAIL_MCP_RE = re.compile(r"^mcp__claude_ai_Gmail__(?:search|get|list)")
-_WEB_TOOLS = ("WebSearch", "WebFetch")
+# A room reply that states a status the turn never read, or says something
+# does not exist, goes back to its own session once with the sentences to
+# verify. The triggers, the read test and the log record live in
+# preprocessor/reply_check.py; every turn the check examines is logged.
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")
 
 
 def _tool_reads(tool_calls) -> dict:
-    """How many live reads the turn made, by kind: ledger, mail, web.
-    tool_calls rows are (name, elapsed, args_summary, result, args_dict)."""
-    n = {"ledger": 0, "mail": 0, "web": 0}
-    for tc in tool_calls or []:
-        name = tc[0] if tc else ""
-        full = tc[4] if len(tc) > 4 and isinstance(tc[4], dict) else {}
-        text = str(full.get("command", "")) if full else str(tc[2] if len(tc) > 2 else "")
-        if name in _WEB_TOOLS or (name == "Bash" and "fetch_url.py" in text):
-            n["web"] += 1
-        elif _MAIL_MCP_RE.match(name) or (
-                name == "Bash" and _MAIL_SCRIPT_RE.search(text) and _MAIL_VERB_RE.search(text)):
-            n["mail"] += 1
-        elif name == "Bash" and _LEDGER_SCRIPT_RE.search(text) and _LEDGER_VERB_RE.search(text):
-            n["ledger"] += 1
-    return n
-
-
-def _claim_sentences(reply: str, pattern, limit: int = 5, exclude=None) -> list[str]:
-    """Sentences of the reply that match `pattern` and not `exclude`."""
-    out: list[str] = []
-    for s in _SENTENCE_SPLIT_RE.split(reply or ""):
-        s = s.strip(" -•*>`_")
-        if not s or not pattern.search(s) or s in out:
-            continue
-        if exclude is not None and exclude.search(s):
-            continue
-        out.append(s[:220])
-        if len(out) >= limit:
-            break
-    return out
+    """How many live reads the turn made, by kind (reply_check.tool_reads)."""
+    from preprocessor import reply_check as _rc
+    return _rc.tool_reads(tool_calls)
 
 
 def _reply_check(reply: str, tool_calls) -> dict:
-    """What the reply asserts against what the turn read. `bounce` is True
-    when a ledger-status claim has no ledger read behind it, a mail-status
-    claim has no mail read behind it, or the reply carries a negative
-    claim (those always get one targeted second pass)."""
-    reads = _tool_reads(tool_calls)
-    ledger_claims = (_claim_sentences(reply, _LEDGER_STATUS_RE, exclude=_LEDGER_EXCLUDE_RE)
-                     if reads["ledger"] == 0 else [])
-    mail_claims = _claim_sentences(reply, _MAIL_STATUS_RE) if reads["mail"] == 0 else []
-    negative = _claim_sentences(reply, _NEGATIVE_CLAIM_RE, exclude=_NEGATIVE_EXCLUDE_RE)
-    reasons = []
-    if ledger_claims:
-        reasons.append("ledger-status-without-read")
-    if mail_claims:
-        reasons.append("mail-status-without-read")
-    if negative:
-        reasons.append("negative-claim")
-    return {"reads": reads, "ledger": ledger_claims, "mail": mail_claims,
-            "negative": negative, "reasons": reasons, "bounce": bool(reasons)}
+    """What the reply asserts against what the turn read (reply_check.check)."""
+    from preprocessor import reply_check as _rc
+    return _rc.check(reply, tool_calls)
 
 
 def _reply_check_prompt(check: dict, code: dict | None = None) -> str:
@@ -16069,10 +16056,9 @@ def _reply_check_code(check: dict, reply: str, tool_calls) -> dict:
 
 
 def _reply_check_log(record: dict) -> None:
-    """One JSONL line per bounce: the tuning signal for the patterns above.
-    `second_pass_cost_usd` is the pass's own cost (the CLI reports a
-    resumed session's running total, so it is the difference between the
-    two totals); `read_made` says whether the pass ran any read at all."""
+    """One JSONL line per turn the check examined (reply_check.record): a
+    bounce carries its reasons, patterns and second pass, a turn that held
+    its time and cost only. reply_check_report.py reads them."""
     try:
         _REPLY_CHECK_LOG.parent.mkdir(parents=True, exist_ok=True)
         with open(_REPLY_CHECK_LOG, "a") as f:
@@ -17925,35 +17911,34 @@ Reminders:
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
-        # goes back to its own session once with the sentences to verify.
+        # goes back to its own session once with the sentences to verify
+        # (preprocessor/reply_check.py). A turn another harness answered
+        # is left alone: the resume would reach a session without it.
         try:
             from preprocessor import ea_config as _ea_config
+            from preprocessor import reply_check as _rc
             room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
             if (cr.returncode == 0 and cr.output and room_scope
-                    and room_scope.get("kind") == "project"
-                    and _ea_config.is_room_reply_check_enabled()):
+                    and _rc.applies(room_scope.get("kind", ""), claude_turn=live_cr is None,
+                                    enabled=_ea_config.is_room_reply_check_enabled())):
                 check = _reply_check(response, cr.tool_calls)
+                rec = _rc.record(ts="", room=room_scope.get("name", ""), thread_ts=thread_ts,
+                                 model=run_model, effort=run_effort, session=session_id,
+                                 check_result=check, turn_s=elapsed, turn_total_usd=cr.cost_usd)
                 t0_code = time.monotonic()
                 code = _reply_check_code(check, response, cr.tool_calls) if check["bounce"] else None
                 if code and code["settled"]:
                     log.info(f"reply check {check['reasons']}: held on code reads {code['reads']}")
-                    _reply_check_log({
-                        "ts": datetime.now(timezone.utc).isoformat(),
-                        "room": room_scope.get("name", ""), "thread_ts": thread_ts,
-                        "model": run_model, "effort": run_effort,
-                        "reasons": check["reasons"], "reads_before": check["reads"],
-                        "reads_after": code["reads"], "read_made": True,
-                        "claims": {"ledger": check["ledger"], "mail": check["mail"],
-                                   "negative": check["negative"]},
-                        "second_pass_ok": True, "changed": False,
-                        "second_pass_s": round(time.monotonic() - t0_code, 1),
-                        "second_pass_cost_usd": 0.0, "cost_is_delta": True,
-                        "verified_by": "code", "code_results": code["results"]})
+                    rec.update(_rc.pass_fields(
+                        check_result=check, first=response, final=response, ok=True, changed=False,
+                        reads_after=code["reads"], second_s=time.monotonic() - t0_code, pass_cost=0.0,
+                        session_total_usd=cr.cost_usd, verified_by="code", code_results=code["results"]))
                 elif check["bounce"]:
                     log.info(f"reply check {check['reasons']} reads={check['reads']}: "
                              f"second pass on {session_id[:8]}…")
                     t1 = time.monotonic()
                     bounced = True
+                    first = response
                     cr2 = _run_claude_streaming(
                         _claude_args_for(_reply_check_prompt(check, code),
                                          ["--resume", session_id]),
@@ -17979,21 +17964,13 @@ Reminders:
                     else:
                         log.warning(f"reply check second pass failed (rc={cr2.returncode}); "
                                     "posting the first reply")
-                    _reply_check_log({
-                        "ts": datetime.now(timezone.utc).isoformat(),
-                        "room": room_scope.get("name", ""), "thread_ts": thread_ts,
-                        "model": run_model, "effort": run_effort,
-                        "reasons": check["reasons"], "reads_before": check["reads"],
-                        "reads_after": reads_after,
-                        "read_made": bool(sum(reads_after.values())),
-                        "claims": {"ledger": check["ledger"], "mail": check["mail"],
-                                   "negative": check["negative"]},
-                        "second_pass_ok": ok, "changed": changed,
-                        "second_pass_s": round(second, 1),
-                        "second_pass_cost_usd": round(pass_cost, 3),
-                        "cost_is_delta": True,
-                        "verified_by": "claude",
-                        "code_results": (code or {}).get("results", [])})
+                    rec.update(_rc.pass_fields(
+                        check_result=check, first=first, final=response, ok=ok, changed=changed,
+                        reads_after=reads_after, second_s=second, pass_cost=pass_cost,
+                        session_total_usd=cr.cost_usd, verified_by="claude",
+                        code_results=(code or {}).get("results", [])))
+                rec["ts"] = datetime.now(timezone.utc).isoformat()
+                _reply_check_log(rec)
         except Exception as e:
             log.warning(f"reply check skipped: {e}")
 

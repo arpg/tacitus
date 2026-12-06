@@ -330,7 +330,10 @@ against it, and never quote a row's notes as his words. When `no_reply`
 is true, the one line is "They asked again. On <day> you said no reply.
 Still no reply?". `create-reply` holds these rules in code for a scheduled run:
 when it answers `needs_owner`, record its `reason` as the decision; never
-retry it. A row with `kept_level` "Kept on your machine" or "Facts only"
+retry it. When its `hint` says `--outcome offered`, the reply waits for the
+user's Draft it: record `ledger.py note-reply --id <id> --outcome offered`,
+write no question and no line for it (the Replies card and Home show it).
+A row with `kept_level` "Kept on your machine" or "Facts only"
 stays on the user's own model: never read or draft it, and never put its
 notes, ask or gist in the post. List it under Answer needed in these words
 only: "A kept message from <day> needs you. Open it in Outlook." (with

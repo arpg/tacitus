@@ -923,6 +923,9 @@ def test_a_thread_goes_on_the_card_on_its_third_day_or_its_first_as_a_decision()
     assert [carded(_q("a", age)) for age in (0, 1, 2, 3, 4)] == [False, False, False, True, True]
     decision = {"outcome": "decision", "note": "Which day?"}
     assert [carded(_q("b", age, queued=decision)) for age in (0, 1, 2)] == [False, True, True]
+    # a draft the gate held for the owner's Draft it (draft_gate rule 7)
+    offered = {"outcome": "offered", "note": "a reply to someone at your institution starts with you"}
+    assert [carded(_q("c", age, queued=offered)) for age in (0, 1, 2)] == [False, True, True]
 
 
 def test_the_cards_age_is_the_ladders_third_day_and_the_tick_is_wired():

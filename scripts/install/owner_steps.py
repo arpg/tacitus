@@ -155,7 +155,7 @@ STEPS: list[dict] = [
           "After docs/SETUP.md 'Google OAuth app'. Each sign-in prints a link and asks you to "
           "paste the address your browser lands on: first Gmail, then the same account's "
           "calendar.",
-          ["python3 preprocessor/gmail_client.py --setup --email {gmail}",
+          ["python3 preprocessor/gmail_client.py --setup --email {gmail}{gmail_labels}",
            "python3 preprocessor/google_calendar_client.py --setup"],
           check=["python3 preprocessor/google_calendar_client.py --test"],
           owner=True, where=SECOND, when={"mail": "gmail"}, browser=True),
@@ -242,14 +242,16 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
            google: bool = True, codex: bool = False, drive: bool = False,
            drafting: bool = True, outlook: str = "confidential", accounts=(),
            harness: str = "claude", mail: str = "outlook", gmail: str = "",
-           repo: Path | str = REPO) -> list[dict]:
+           gmail_labels: bool = False, repo: Path | str = REPO) -> list[dict]:
     """Every step of this install, in order, with its text and commands for
     this platform. Any mode but reviewer has the chat; the mode is written
     into the commands as given. With harness codex, setup runs without
     Claude Code: Codex does the work (its sign-in is a step), and a step
     typed in Claude Code is typed in a terminal. With mail "gmail" (no
     Microsoft account) the Outlook sign-in drops out and the Google app and
-    the Gmail sign-in are steps; `gmail` is the address."""
+    the Gmail sign-in are steps; `gmail` is the address, and with
+    `gmail_labels` (the person allowed label changes at setup) the Gmail
+    sign-in asks for them too."""
     plat = platform_name(platform)
     codex = codex or harness == "codex"
     mail = mail if mail in MAIL_SOURCES else "outlook"
@@ -259,7 +261,8 @@ def select(mode: str = "assistant", platform: str = "linux", *, chat_platform: s
              "mail": mail}
     accounts = [a for a in accounts if a] or ["<account>"]
     fill = {"profile": mode, "repo": str(repo), "account": accounts[0],
-            "assistant": Q.assistant_name(), "gmail": gmail or "<your Gmail address>"}
+            "assistant": Q.assistant_name(), "gmail": gmail or "<your Gmail address>",
+            "gmail_labels": " --labels" if gmail_labels else ""}
     out = []
     for step in STEPS:
         if any(facts.get(k) != v for k, v in step["when"].items()):
@@ -320,7 +323,9 @@ def page_steps(ctx: dict, platform: str = sys.platform, env: dict | None = None,
                    drafting=ctx.get("recorded_drafting", True) is not False,
                    outlook=outlook_method(env, published), harness=harness,
                    mail=ctx.get("recorded_mail_source") or "outlook",
-                   gmail=ctx.get("recorded_gmail_account") or "", repo=repo)
+                   gmail=ctx.get("recorded_gmail_account") or "",
+                   gmail_labels=bool(ctx.get("gmail_labels_ask"))
+                   and ctx.get("recorded_gmail_labels") is True, repo=repo)
     return [{"id": s["id"], "title": s["title"], "why": s["why"], "text": s["text"],
              "commands": s["commands"] + s["check"], "owner": s["owner"],
              **{f: s[f] for f in FLAGS}}

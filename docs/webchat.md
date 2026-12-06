@@ -746,7 +746,7 @@ it. The briefing's own post is gone from the web chat: Home shows it.
 | So far today | the ledger rows closed today, one per mail conversation, each by "You" (the owner's word, a confirm, a send, an archive) or "Tacitus" (a lapse, a sibling, a rule); the requests answered today. A draft that waits for Send is not here: it is left for the owner (its Send card is a request under Left for you) until he sends it, so the ring counts it once |
 | The ring | `done` against `left`: the two numbers above |
 | The next gap | today's timed events (the briefing's events, each placed by its own start, a declined or free one left out): the minutes before the next one, or, while the owner is in a meeting, after the busy stretch (meetings less than 10 minutes apart are one: "You are busy until 1:30. Then you have 50 minutes before your 2:20."), and how many of the list's first items fit (a tap 2 minutes, a reply 10, a task 20): "You have 50 minutes before your 2:00. That is enough for the 2 replies." With one button that opens the first item. Its heading says what it is: "Your next gap", "The rest of today" once nothing more is on today's calendar, "Your calendar" late at night |
-| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM"). On the first visit of a week (the visit before it came before Monday) it leads with last week's closing line, built in code by `closure_scorecard.week_line` and kept in Home's store for the week: "Last week 31 of 40 finished items closed without you having to tell Tacitus, 9 of them with a yes on a card, and 2 came back." (docs/ea/closure-signals.md, "The scorecard"). No line when nothing finished |
+| Since you last checked in | what changed since the visit before this one: new requests (a new draft's Send card among them), rows closed by Tacitus, what the owner finished, conversations with a new answer, the briefing's arrival. A visit is a check-in (`checkin=1`, the app opening Home after 30 minutes away) more than 30 minutes after the last (`VISIT_GAP_S`), on any device. The heading names the day of a check-in before today ("yesterday at 9:40 PM", "on Friday at 3:00 PM"). On the first visit of a week (the visit before it came before Monday) it leads with last week's closing line, built in code by `closure_scorecard.week_line` and kept in Home's store for the week: "Last week 31 of 40 finished items closed without you having to tell Tacitus, 9 of them with a yes on a card, and 2 came back." (docs/ea/closure-signals.md, "The scorecard"). No line when nothing finished. A second line counts last week's drafts nobody asked for: "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2." |
 | Travel and vacation | an all-day vacation or out-of-office block on today's calendar (a vacation); a trip or conference block, travel mode (`quiet_hours`) or a device whose clock is in another zone than home (travel) |
 | The work day | the owner's working hours: the wh windows on the EA-Managed calendar the briefing carries (`work_hours`, from the solver's own read in `scheduling_engine.compute_free_slots`), else Outlook's working hours (`working_hours`); the `home.day_starts` and `home.day_ends` settings in their place where set; a day a vacation or holiday block covers is a day off (After work, below) |
 | The question of the day | the first-week question the morning briefing's data carried today (`onboarding_question`) |
@@ -1649,8 +1649,9 @@ four lines: how long it waited, the owner's last message, his earlier
 word, what Tacitus did, a close it proposed, a meeting asked) and `next`,
 what Tacitus would do, picked from the row's type and state ("Draft a
 reply with two or three times from your calendar." only when the thread
-asks to meet). No line says yes for the owner. A request that needs work,
-not only an email (`mail_completion.response_mode`: a submission, a form,
+asks to meet; "Stage the invite for the time they picked." only when its
+record carries the one time they took). No line says yes for the owner.
+A request that needs work, not only an email (`mail_completion.response_mode`: a submission, a form,
 a document; or a row of a deliverable type on the reply list) says what
 the work is ("This needs a form filled in, not just a reply.") instead of
 offering a short reply. The EA's notes name the owner; on the card a note
@@ -1663,8 +1664,9 @@ and its choices are Open in Outlook, Done and Later (a kept request: Open
 it in Action requests), which read nothing of it.
 
 **The choices**, and what each runs (one list off; with it on, the
-choices that need no model are on the row and the note takes the place of
-Draft, Draft with my words, an answer and Ask: The item unfolded, below):
+choices that need no model are on the row, the note takes the place of
+Draft, Draft with my words, an answer and Ask, and a meeting thread adds
+Reply with times or Send an invite: The item unfolded, below):
 
 | Kind | Choices | Runs |
 |---|---|---|
@@ -1905,6 +1907,34 @@ pane or route: the item opens where it is, as before.
   it, and so are the deeper briefing's Ask (`continue`) and its steps
   that would start one. A press works as before (its Undo, its line under
   the row).
+- **A meeting thread's fixed note.** Two sentences the owner typed again
+  and again are buttons in the opened item, on a row of their own under
+  what Tacitus has and above the note box, never on the folded row
+  (`home_items.meeting_tap`, the choices `times` and `invite`). Reply
+  with times shows where the thread's record asks to meet (its latest
+  message from them is a `request`, `proposes-times` or `reschedule`);
+  Send an invite where it carries the one time they took (a
+  `confirmation` with one dated time still ahead,
+  `home_items.agreed_time`). Only on an open reply, a question with a
+  reply behind it, or a to-do with a mail thread; never on a kept item,
+  a thread the owner answered since, a draft that waits for his Send, a
+  row that waits on them, while a note's turn runs on the item, or for a
+  day after that tap's own turn answered (a failed one shows it again).
+  A tap is a note with code's words (`Hooks.tap`, the bot's `_home_tap`):
+  "Reply with two or three times." or "Send an invite for the time they
+  picked." goes to the item's one conversation marked as a tap's
+  (`web_message(tap=True)`, never his typed words), and one turn runs
+  there with a direction code writes. Reply with times: the reply-all
+  draft offers two or three times that `scheduling_engine.py
+  propose-meeting` returned, or one of theirs that `validate-draft` finds
+  free, never a time no solver call returned (the draft gate refuses a
+  time that is not free); its Send card comes as any draft's. Send an
+  invite: the turn checks the time in the thread and on the calendar and
+  writes `pending-event.json`, so the Create card comes; it never creates
+  the event and writes no email. The item shows the turn as a note's
+  ("You tapped: ...", Tacitus working, its answer or its Send card). At
+  most one of the two shows, so with the row's at most three buttons no
+  row of an item holds more than three.
 - **The mail.** The message that started the item (`mail`: `label`,
   `text`, `cut`), folded as a Send card folds its quoted thread. It is
   the row's source message where its thread holds it, else the newest
@@ -2684,7 +2714,8 @@ them hold where one list is off.
 
 Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
-Tacitus for the note on a Home item, and the
+Tacitus for the note on a Home item, or one of a meeting thread's two
+fixed notes (Reply with times, Send an invite), and the
 line after the press says what happened in the same verb, then the one
 fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
 until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
@@ -2696,6 +2727,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
+| Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

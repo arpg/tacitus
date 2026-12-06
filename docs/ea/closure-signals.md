@@ -286,4 +286,7 @@ to Home leads "Since you last checked in" with one sentence for the week
 before: "Last week 31 of 40 finished items closed without you having to
 tell Tacitus, 9 of them with a yes on a card, and 2 came back." ("came
 back": closed by Tacitus itself, then opened again). Home builds it once
-a week (`closure_scorecard.week_line`) and keeps it in its own store.
+a week (`closure_scorecard.week_line`) and keeps it in its own store. A
+second line follows when Tacitus made drafts nobody asked for that week:
+"Last week Tacitus made 5 drafts you did not ask for. You sent 3 and
+dropped 2." (`draft_outcomes.py`), the measure of draft_gate's rule 7.

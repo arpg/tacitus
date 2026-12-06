@@ -182,6 +182,18 @@ def test_note_reply_records_the_message_it_was_about(db):
     assert e["queued"] == rec
 
 
+def test_note_reply_records_a_reply_offered_for_the_owners_draft_it(db):
+    """draft_gate rule 7: a run left the reply for the owner to start."""
+    _insert(db, "row-1", metadata={"thread_brief": _row("pat", 2)["thread_brief"]})
+    rec = ledger.note_reply("row-1", "offered", note="a reply to someone at your institution starts with you")
+    assert rec["outcome"] == "offered" and "choices" not in rec and "draft_id" not in rec
+    (e,) = ledger.reply_backlog([ledger.get_entry("row-1")], TODAY, zone=ZONE)
+    assert e["queued"]["outcome"] == "offered"
+    import reply_scan
+    assert reply_scan.outcome(e) == "offered"
+    assert "no draft yet" in reply_scan.block([e])[0]
+
+
 def test_note_reply_refuses_an_unknown_row_and_an_unknown_outcome(db):
     assert ledger.note_reply("row-none", "left") is None
     _insert(db, "row-1")

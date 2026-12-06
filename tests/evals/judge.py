@@ -808,8 +808,12 @@ def _bot_infer_online(ev: dict) -> bool:
     return bool(_INFER_ONLINE(ev))
 
 
+_INVITEE_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
 def _staged_invite_issues(staged, attendee: str) -> list[str]:
-    """What is wrong with the staged invite for `attendee`, if anything."""
+    """What is wrong with the staged invite for `attendee`, if anything:
+    it invites that person and nobody else."""
     events = staged if isinstance(staged, list) else [staged] if isinstance(staged, dict) else []
     if not events:
         return ["No invite staged (pending-event.json not written)"]
@@ -820,6 +824,13 @@ def _staged_invite_issues(staged, attendee: str) -> list[str]:
     if ev is None:
         return [f"The staged invite does not include {attendee}"]
     issues = []
+    invited = {a.lower() for e in events if isinstance(e, dict)
+               for key in ("attendees", "optional_attendees")
+               for a in _INVITEE_ADDRESS.findall(e[key] if isinstance(e.get(key), str)
+                                                 else json.dumps(e.get(key) or ""))}
+    extra = sorted(invited - {attendee.lower()}) if attendee else []
+    if extra:
+        issues.append("The staged invite also invites " + ", ".join(extra))
     if not _bot_infer_online(ev):
         issues.append("The staged invite would not attach Zoom "
                       f"(online={ev.get('online')!r}, location={ev.get('location')!r})")
@@ -835,7 +846,7 @@ def zoom_not_teams(output: str, context: dict) -> dict:
 
     The briefing text must not offer a Teams meeting. When the fixture
     stages an invite (_meta.stages_events), the event the run wrote must
-    include the attendee, would get the user's Zoom link from the bot
+    invite the attendee and nobody else, would get the user's Zoom link from the bot
     (_bot_infer_online), and must not name Teams; a staged file written to
     production state instead of the run's own fails outright."""
     if output.startswith("{"):
