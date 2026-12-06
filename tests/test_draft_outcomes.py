@@ -233,3 +233,15 @@ def test_cards_come_from_the_registry_with_the_web_chats_settled_line(tmp_path):
                     "line": ":no_entry_sign: Send cancelled."}]
     # no web chat store: the registry alone
     assert do.load_cards(reg, priv / "absent.sqlite")[0]["line"] == ""
+
+
+def test_the_weekly_line_counts_last_weeks_drafts_nobody_asked_for():
+    recs = do.collect(**_world())
+    w = do.week_count(recs, "2026-W10")
+    assert w == {"week": "2026-W10", "made": 2, "sent": 1, "dropped": 1, "open": 0, "unknown": 0,
+                 "drop_rate": 0.5}
+    assert do.sentence(w) == "Last week Tacitus made 2 drafts you did not ask for. You sent 1 and dropped 1."
+    assert do.sentence(dict(w, made=1, sent=0, dropped=0, open=1)) == \
+        "Last week Tacitus made 1 draft you did not ask for. 1 still waits."
+    assert do.sentence(do.week_count(recs, "2026-W11")) == ""
+    assert "—" not in do.sentence(w)

@@ -1630,9 +1630,10 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     """What changed since the visit before this one: {"at", "lines": [{"text",
     "href"?}], "says"}, None on a first visit or with nothing new. `says` is
     what the lines state, as typed facts ([kind, value]: new_requests,
-    closed, finished, answers, report, week_finished): the greeting says
-    none of it. The first visit of a week (the one before it came before
-    Monday) leads with last week's closing line (src.week), once a week."""
+    closed, finished, answers, report, week_finished, week_unasked): the
+    greeting says none of it. The first visit of a week (the one before it
+    came before Monday) leads with last week's closing line (src.week),
+    then the line for last week's drafts nobody asked for, once a week."""
     prev = _ts((src.checkin or {}).get("prev"))
     if not prev or src.now - prev < 60:
         return None
@@ -1640,6 +1641,9 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     week = src.week or {}
     if week.get("line") and prev < week_began(src):
         lines.append(({"text": str(week["line"])}, ["week_finished", int(week.get("finished") or 0)]))
+    if week.get("drafts_line") and prev < week_began(src):
+        lines.append(({"text": str(week["drafts_line"])},
+                      ["week_unasked", int((week.get("drafts") or {}).get("made") or 0)]))
     new_reqs = [x for x in got if x["kind"] == "request"]
     reqs = (src.requests or {}).get("waiting") or []
     fresh = [r for r in reqs if isinstance(r, dict) and (_ts(r.get("posted_at")) or 0) > prev

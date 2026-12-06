@@ -55,8 +55,12 @@ CLI (as the owner):
     draft_outcomes.py report [--weeks 6] [--json]
         The drafts made in the last N ISO weeks by source and outcome; the
         ones nobody asked for by ledger type, sender, contact, age, ask,
-        record kind and meeting, the asked-for ones beside them; then how
-        often and how much the owner edits a draft before sending.
+        record kind and meeting, the asked-for ones beside them; draft_gate
+        rule 7's categories; then how often and how much the owner edits a
+        draft before sending.
+    draft_outcomes.py line [--json]
+        Last week's drafts nobody asked for, as the line Home's first
+        visit of a week shows under the closing line (closure_scorecard).
 """
 from __future__ import annotations
 
@@ -479,6 +483,54 @@ def rule(unasked) -> dict:
             "drop_over": _gate.UNASKED_DROP_OVER, "min_settled": _gate.UNASKED_MIN_SETTLED}
 
 
+# ── the weekly line ──────────────────────────────────────────────────
+
+def week_count(recs, label: str) -> dict:
+    """The drafts nobody asked for made in ISO week `label`: {"week",
+    "made", "sent", "dropped", "open", "unknown", "drop_rate"}."""
+    t = _tally([r for r in recs if r["unasked"] is True and r["week"] == label])
+    return {"week": label, "made": t["drafts"], "sent": t["sent"], "dropped": t["dropped"],
+            "open": t["open"], "unknown": t["unknown"], "drop_rate": t["drop_rate"]}
+
+
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def sentence(w: dict) -> str:
+    """One plain line for a week's count, or "" when no draft nobody asked
+    for was made: "Last week Tacitus made 5 drafts you did not ask for. You
+    sent 3 and dropped 2." The assistant's name is the brand's."""
+    n = int(w.get("made") or 0)
+    if not n:
+        return ""
+    try:
+        import brand
+    except ModuleNotFoundError:
+        from preprocessor import brand
+    text = f"Last week {brand.assistant()} made {_n(n, 'draft')} you did not ask for."
+    did = [f"{verb} {int(w.get(key) or 0)}" for verb, key in (("sent", "sent"), ("dropped", "dropped"))
+           if w.get(key)]
+    if did:
+        text += " You " + " and ".join(did) + "."
+    if w.get("open"):
+        text += f" {int(w['open'])} still {'waits' if int(w['open']) == 1 else 'wait'}."
+    return text
+
+
+def week_line(*, today: date | None = None, zone=None) -> dict:
+    """The line for the ISO week before today's (week_count, with "line"),
+    read live from the cards, the send record, the draft journal and the
+    briefing runs; no ledger read."""
+    zone = zone or _zone()
+    today = today or datetime.now(zone).date()
+    label = week_of(today - timedelta(days=7))
+    recs = collect(cards=load_cards(), sends=_send_record.load(), journal=load_journal(),
+                   runs=load_runs(), zone=zone)
+    w = week_count(recs, label)
+    return dict(w, line=sentence(w))
+
+
 # ── edits before sending ─────────────────────────────────────────────
 
 def edits(lines, ab=None) -> dict:
@@ -640,8 +692,15 @@ def main(argv=None) -> int:
                          allow_abbrev=False)
     rep.add_argument("--weeks", type=int, default=DEFAULT_WEEKS)
     rep.add_argument("--json", action="store_true")
+    ln = sub.add_parser("line", help="last week's line for the drafts nobody asked for",
+                        allow_abbrev=False)
+    ln.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     zone = _zone()
+    if args.cmd == "line":
+        got = week_line(zone=zone)
+        print(json.dumps(got, indent=2) if args.json else (got["line"] or "No draft nobody asked for last week."))
+        return 0
     labels = last_weeks(datetime.now(zone).date(), args.weeks)
     recs = in_weeks(gather(zone=zone), labels)
     got = report(recs)

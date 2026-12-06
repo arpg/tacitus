@@ -82,6 +82,12 @@ Under the table, `open_now` counts the open rows by how they close
 kind gives. A `manual` row closes only on the owner's word or a draft,
 event or send that names it.
 
+One more line counts the drafts nobody asked for (draft_outcomes.py: a
+scheduled lane's or the proactive scheduler's) by the week they were
+made: how many, and how many of them the owner dropped. It is the measure
+of draft_gate's rule 7, and Home's first visit of a week shows last week's
+under the closing line.
+
 Usage:
     python3 preprocessor/closure_scorecard.py weeks [--weeks 6] [--json]
     python3 preprocessor/closure_scorecard.py line [--json]
@@ -426,8 +432,12 @@ def week_line(*, today: date | None = None, zone: ZoneInfo | None = None,
               conn: sqlite3.Connection | None = None,
               missed: list[tuple[str, str]] | None = None) -> dict:
     """The line for the ISO week before today's: {"week", "line",
-    "finished", "caught", "came_back"}, the line "" when nothing finished.
-    Opens the ledger read-only and reads the log unless given them."""
+    "finished", "caught", "came_back", "drafts", "drafts_line"}, the line
+    "" when nothing finished. `drafts` and `drafts_line` are the drafts
+    nobody asked for that week (unasked_week): how many were made, sent
+    and dropped, and their own line ("" when none was made, or when they
+    cannot be read). Opens the ledger read-only and reads the log unless
+    given them."""
     zone = zone or _zone()
     today = today or datetime.now(zone).date()
     own = conn is None
@@ -439,8 +449,27 @@ def week_line(*, today: date | None = None, zone: ZoneInfo | None = None,
         if own:
             conn.close()
     w = rows[0]
+    try:
+        d = unasked_week(today=today, zone=zone)
+    except Exception as e:
+        print(f"closure_scorecard: last week's unasked drafts were not counted: {str(e)[:160]}",
+              file=sys.stderr)
+        d = {}
     return {"week": w["week"], "line": sentence(w), "finished": w["finished"],
-            "caught": sum(w["paths"][p] for p in CAUGHT), "came_back": w["came_back"]}
+            "caught": sum(w["paths"][p] for p in CAUGHT), "came_back": w["came_back"],
+            "drafts": {k: int(d.get(k) or 0) for k in ("made", "sent", "dropped", "open")},
+            "drafts_line": str(d.get("line") or "")}
+
+
+def unasked_week(*, today: date, zone: ZoneInfo) -> dict:
+    """The drafts nobody asked for in the week before today's, with their
+    line (draft_outcomes.week_line): the drop rate the gate's rule 7 is
+    measured by, week after week."""
+    try:
+        import draft_outcomes
+    except ModuleNotFoundError:
+        from preprocessor import draft_outcomes
+    return draft_outcomes.week_line(today=today, zone=zone)
 
 
 def _zone() -> ZoneInfo:
@@ -520,17 +549,42 @@ def main(argv=None) -> int:
         missed = read_missed(Path(args.log) if args.log else None)
         if args.cmd == "line":
             got = week_line(today=today, zone=zone, conn=conn, missed=missed)
-            print(json.dumps(got, indent=2) if args.json else (got["line"] or "Nothing finished last week."))
+            print(json.dumps(got, indent=2) if args.json else "\n".join(
+                x for x in (got["line"] or "Nothing finished last week.", got["drafts_line"]) if x))
             return 0
         rows = scorecard(conn, missed, zone=zone, today=today, weeks=max(1, args.weeks))
         now = open_now(conn)
     finally:
         conn.close()
+    drafts = unasked_weeks([w["week"] for w in rows], zone=zone)
     if args.json:
-        print(json.dumps({"weeks": rows, "open_now": now}, indent=2))
+        print(json.dumps({"weeks": rows, "open_now": now, "unasked_drafts": drafts}, indent=2))
     else:
-        print(table(rows) + "\n\n" + open_line(now))
+        made = any(w["made"] for w in drafts)
+        print(table(rows) + "\n\n" + open_line(now) + ("\n" + unasked_line(drafts) if made else ""))
     return 0
+
+
+def unasked_weeks(labels: list[str], *, zone: ZoneInfo) -> list[dict]:
+    """draft_outcomes.week_count for each week label, oldest first; []
+    when the drafts cannot be read."""
+    try:
+        try:
+            import draft_outcomes as _do
+        except ModuleNotFoundError:
+            from preprocessor import draft_outcomes as _do
+        recs = _do.collect(cards=_do.load_cards(), sends=_do._send_record.load(),
+                           journal=_do.load_journal(), runs=_do.load_runs(), zone=zone)
+    except Exception as e:
+        print(f"closure_scorecard: the unasked drafts were not counted: {str(e)[:160]}", file=sys.stderr)
+        return []
+    return [_do.week_count(recs, label) for label in labels]
+
+
+def unasked_line(weeks: list[dict]) -> str:
+    """The weeks' drafts nobody asked for as one line under the table."""
+    return "Drafts nobody asked for, dropped of made: " + "; ".join(
+        f"{w['week']} {w['dropped']} of {w['made']}" for w in weeks) + "."
 
 
 if __name__ == "__main__":
