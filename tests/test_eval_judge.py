@@ -155,11 +155,14 @@ def test_a_staged_invite_without_zoom_or_naming_teams_fails():
         "names teams": dict(ZOOM_EVENT, location="Microsoft Teams"),
         "does not include": dict(ZOOM_EVENT, attendees="someone@example.edu"),
         "not valid json": {"_raw": "{broken"},
+        "also invites someone": dict(ZOOM_EVENT, attendees="avery.calloway88@example.org,someone@example.edu"),
+        "also invites someone optional": dict(ZOOM_EVENT, optional_attendees=["someone@example.edu"]),
     }
     for label, staged in cases.items():
         r = _zoom(staged)
         assert not r["pass"], label
     assert "production state" in _zoom(ZOOM_EVENT, leaks=["pending-event.json"])["reason"]
+    assert "also invites someone@example.edu" in _zoom(cases["also invites someone"])["reason"]
 
 
 def test_the_judge_uses_the_bots_own_online_rule():
