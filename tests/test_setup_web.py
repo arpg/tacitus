@@ -716,6 +716,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     first = [q["key"] for p in Q.PHASES for q in p["questions"] if Q.first_run(q)]
     assert first == ["profile", "drafting", "reports", "acknowledged", "full-name", "work-email",
                      "timezone", "chat-platform", "web-chat-host", "web-chat-login",
+                     "mail-source", "gmail-account", "gmail-sign-in-now",
                      "graph-auth-method", "graph-client-id", "graph-tenant-id",
                      "graph-redirect-uri", "graph-client-secret", "graph-sign-in-now",
                      "google-calendar-now", "slack-bot-token", "slack-app-token",
@@ -741,7 +742,7 @@ def test_the_first_run_asks_about_eight_questions_and_names_where_the_rest_go(tm
     asked = [q["key"] for ph in Q.describe(ctx) if ph["first_run"] for q in ph["questions"]
              if not q.get("later") and not q.get("when")]
     assert asked == ["profile", "acknowledged", "full-name", "work-email", "timezone",
-                     "chat-platform", "graph-auth-method"], asked
+                     "chat-platform", "mail-source"], asked
 
 
 def test_the_first_run_finishes_with_a_complete_config(start, tmp_path):

@@ -832,9 +832,8 @@ WHY = {
                           "match the address in the app registration.",
     "graph-client-secret": "A confidential client proves it is your app with this secret. Setup "
                            "keeps it in a file only you can read.",
-    "mail-source": "{assistant} reads your mail where it is. Outlook needs a Microsoft sign-in, "
-                   "and often your IT group's consent; Gmail needs only your Google sign-in, and "
-                   "your Google calendar comes with it.",
+    "mail-source": "{assistant} reads your mail where it is. Gmail needs only your Google "
+                   "sign-in, with no IT group to ask.",
     "gmail-account": "{assistant} reads the inbox and sent mail of this one Gmail account, and the "
                      "calendar of the same account.",
     "gmail-sign-in-now": "Without a sign-in {assistant} cannot read your mail or your calendar. "
