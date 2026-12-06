@@ -276,14 +276,37 @@ def test_the_sentence_names_the_assistant_by_the_brand(tmp_path, monkeypatch):
     assert text == "Last week 1 of 2 finished items closed without you having to tell Wren."
 
 
-def test_week_line_reads_the_week_before_todays():
+def test_week_line_reads_the_week_before_todays(monkeypatch):
     b = Book().row("a").ev("a", "close", MON, signal="user_archived", tier="decisive")
     b.row("b").ev("b", "close", TUE, signal="user_stated", tier="decisive")
     b.row("c").ev("c", "close", "2026-12-01T16:00:00Z", signal="user_archived", tier="decisive")
     b.conn.commit()
+    seen = []
+    monkeypatch.setattr(sc, "unasked_week", lambda today, zone: seen.append(today) or {
+        "made": 5, "sent": 3, "dropped": 2, "open": 0,
+        "line": "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."})
     got = sc.week_line(today=TODAY, zone=ZONE, conn=b.conn, missed=[])
     assert got == {"week": LAST, "finished": 2, "caught": 1, "came_back": 0,
-                   "line": "Last week 1 of 2 finished items closed without you having to tell Tacitus."}
+                   "line": "Last week 1 of 2 finished items closed without you having to tell Tacitus.",
+                   "drafts": {"made": 5, "sent": 3, "dropped": 2, "open": 0},
+                   "drafts_line": "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."}
+    assert seen == [TODAY]
+
+
+def test_week_line_without_the_draft_count_still_gives_the_closing_line(monkeypatch):
+    def broken(today, zone):
+        raise OSError("no card registry here")
+    monkeypatch.setattr(sc, "unasked_week", broken)
+    b = Book().row("a").ev("a", "close", MON, signal="user_archived", tier="decisive")
+    b.conn.commit()
+    got = sc.week_line(today=TODAY, zone=ZONE, conn=b.conn, missed=[])
+    assert got["line"].startswith("Last week 1 of 1 finished item closed")
+    assert got["drafts_line"] == "" and got["drafts"] == {"made": 0, "sent": 0, "dropped": 0, "open": 0}
+
+
+def test_the_weeks_table_carries_the_unasked_drafts_line():
+    weeks = [{"week": "2026-W47", "made": 4, "dropped": 1}, {"week": "2026-W48", "made": 3, "dropped": 2}]
+    assert sc.unasked_line(weeks) == "Drafts nobody asked for, dropped of made: 2026-W47 1 of 4; 2026-W48 2 of 3."
 
 
 # ── 7. the CLI ───────────────────────────────────────────────────────
@@ -303,6 +326,13 @@ def test_the_cli_prints_the_table_and_the_json(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert out.splitlines()[0].split()[:3] == ["week", "done", "evid"]
     assert "caught / finished" in out and out.rstrip().splitlines()[-1].startswith("Open now: 1.")
+    # with drafts nobody asked for in the weeks, their line follows
+    monkeypatch.setattr(sc, "unasked_weeks", lambda labels, zone: [
+        {"week": w, "made": 2, "dropped": 1} for w in labels])
+    monkeypatch.setattr(sc, "unasked_week", lambda today, zone: {"made": 2, "dropped": 1, "line": "x"})
+    assert sc.main(["weeks", "--weeks", "3", "--db", str(path), "--log", str(log)]) == 0
+    last = capsys.readouterr().out.rstrip().splitlines()[-1]
+    assert last.startswith("Drafts nobody asked for, dropped of made: ") and last.endswith(" 1 of 2.")
     assert sc.main(["weeks", "--weeks", "3", "--json", "--db", str(path), "--log", str(log)]) == 0
     got = json.loads(capsys.readouterr().out)
     rows = got["weeks"]
@@ -310,7 +340,8 @@ def test_the_cli_prints_the_table_and_the_json(tmp_path, monkeypatch, capsys):
     # the made-up row is still open in the table (only its event closes it)
     assert got["open_now"] == {"open": 1, "declared": {}, "derived": {"manual": 1}, "unstored": 1}
     assert sc.main(["line", "--json", "--db", str(path), "--log", str(log)]) == 0
-    assert set(json.loads(capsys.readouterr().out)) == {"week", "line", "finished", "caught", "came_back"}
+    assert set(json.loads(capsys.readouterr().out)) == {"week", "line", "finished", "caught", "came_back",
+                                                        "drafts", "drafts_line"}
 
 
 def test_read_missed_skips_what_it_cannot_read(tmp_path):

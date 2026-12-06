@@ -168,6 +168,9 @@ def priv(tmp_path, monkeypatch):
     monkeypatch.setattr(rb, "_rules", lambda: "")
     monkeypatch.setattr(rb, "_profile", lambda: "The user: a professor.")
     monkeypatch.setattr(rb._institution, "safety_rail_domain", lambda: "example.edu")
+    # The senders here share the owner's domain. Rule 7 (draft_gate), which
+    # holds such replies for his Draft it, has its own tests.
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", frozenset())
     cfg = {"endpoint": "https://llm.example.edu/v1", "model": "m-1", "mail": "enforce",
            "drafting": "remote", "briefings": "remote", "shadow_until": "2099-01-01"}
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, json.dumps(cfg).encode(), mode=0o600)
@@ -556,3 +559,85 @@ def test_the_scan_block_names_his_word_and_says_no_draft():
     text, shown, _hidden = reply_scan.block([row])
     assert 'The user decided this thread on 2026-11-14: "Not joining. No response."' in text
     assert "write no draft" in text
+
+
+# ── rule 7: a category whose unasked drafts he drops ──────────────────
+
+@pytest.fixture
+def institution(monkeypatch):
+    """The owner's institution is example.edu."""
+    monkeypatch.setattr(draft_gate, "_inside", lambda addr: addr.endswith("@example.edu"))
+
+
+def test_rule_7_sorts_a_reply_by_its_sender_and_whether_it_places_a_meeting(institution):
+    cat = draft_gate.unasked_category
+    assert cat(_item()) == ("inside", "reply")
+    assert cat(_item(**{"from": "kim@vendor.example.org"})) == ("outside", "reply")
+    assert cat(_item(**{"from": ""})) == ("unknown", "reply")
+    assert cat(_item(scheduling="request")) == ("inside", "meeting")
+    assert cat(_item(state="scheduling")) == ("inside", "meeting")
+    # a ledger row: its sender, its kind and its thread record
+    assert cat({"id": "r1", "type": "response_needed", "from_email": "lee@example.edu",
+                "thread_brief": {"state": "needs-reply", "scheduling": "none"}}) == ("inside", "reply")
+    assert cat({"id": "r2", "type": "scheduling", "from_email": "lee@example.edu"}) == ("inside", "meeting")
+    assert cat({"id": "r3", "type": "response_needed", "from_email": "lee@example.edu",
+                "thread_brief": {"scheduling": "proposes-times"}}) == ("inside", "meeting")
+    assert cat({"id": "sched-abc", "type": "task", "from_email": "lee@example.edu"}) == ("inside", "meeting")
+    # the address of the message answered overrides the row's
+    assert cat({"id": "r1", "from_email": "lee@example.edu"}, "kim@vendor.example.org") == ("outside", "reply")
+
+
+def test_rule_7_holds_an_unasked_reply_inside_the_institution_for_his_draft_it(institution):
+    held = draft_gate.check(_item(), "Yes, the slides go out tonight.", own={OWNER}, unasked=True)
+    assert held == {"rule": "unasked", "why": draft_gate.UNASKED_WHY, "line": draft_gate.UNASKED_LINE,
+                    "choices": [], "offer": True}
+    assert "—" not in draft_gate.UNASKED_LINE + draft_gate.UNASKED_REFUSAL + draft_gate.OFFER_HINT
+    # what the owner keeps is drafted as before: a reply outside, a meeting
+    assert draft_gate.check(_item(**{"from": "kim@vendor.example.org"}), "Yes.", own={OWNER},
+                            unasked=True) is None
+    assert draft_gate.check(_item(scheduling="request"), "Tuesday at 2 works.", own={OWNER},
+                            unasked=True) is None
+    # a turn someone asked for is not held, and a sharper rule comes first
+    assert draft_gate.check(_item(), "Yes, the slides go out tonight.", own={OWNER}) is None
+    assert draft_gate.check(_item(ask=ASK_2), "Yes.", own={OWNER}, unasked=True)["rule"] == "owner_choice"
+
+
+def test_rule_7_held_set_is_the_measures_and_the_thresholds_are_one_place():
+    assert draft_gate.UNASKED_HELD == frozenset({("inside", "reply")})
+    assert draft_gate.unasked_picks({("inside", "reply"): (5, 8), ("outside", "reply"): (1, 6),
+                                     ("inside", "meeting"): (0, 4), ("outside", "meeting"): (0, 2)}) \
+        == set(draft_gate.UNASKED_HELD)
+
+
+def test_rule_7_at_create_reply_for_a_scheduled_lane(institution):
+    row = {"id": "response-lee1", "type": "response_needed", "from_email": "lee@example.edu",
+           "thread_brief": {"state": "needs-reply", "scheduling": "none", "ask": "Send the slides."}}
+    meeting = dict(row, id="response-lee2", thread_brief={"state": "needs-reply", "scheduling": "request"})
+    refuse = draft_gate.cron_refusal
+    assert refuse(run_id="cron-morning-briefing-1", rows=[row], decisions=[]) == draft_gate.UNASKED_REFUSAL
+    assert draft_gate.hint_for(draft_gate.UNASKED_REFUSAL) == draft_gate.OFFER_HINT
+    assert "--outcome offered" in draft_gate.OFFER_HINT
+    assert draft_gate.hint_for("a reply to all 24 people on the thread") == draft_gate.NEEDS_OWNER_HINT
+    # the message's own sender decides, a meeting is drafted, a draft that
+    # names no row has no known kind
+    assert refuse(run_id="cron-morning-briefing-1", rows=[row], decisions=[],
+                  sender="kim@vendor.example.org") == ""
+    assert refuse(run_id="cron-morning-briefing-1", rows=[meeting], decisions=[]) == ""
+    assert refuse(run_id="cron-morning-briefing-1", rows=[], decisions=[], sender="lee@example.edu") == ""
+    # a chat turn and the proactive scheduler are not held by it
+    assert refuse(run_id="1a1f37ea1f2-b258d4", rows=[row], decisions=[]) == ""
+    assert refuse(run_id="proactive-1a1f37ea1f2", rows=[row], decisions=[]) == ""
+
+
+def test_create_reply_hands_a_scheduled_lane_the_offer_hint(monkeypatch, institution):
+    import ledger
+    row = {"id": "response-pat1", "type": "response_needed", "from_email": SENDER, "status": "open",
+           "conversation_id": CONV, "thread_brief": {"state": "needs-reply", "scheduling": "none"}}
+    monkeypatch.setattr(ledger, "get_entry", lambda lid, *a, **k: row if lid == row["id"] else None)
+    args = _reply_args(ledger_id=[row["id"]])
+    out, made = _create_reply(monkeypatch, "cron-morning-briefing-1", people=[], args=args)
+    assert out == {"status": "needs_owner", "reason": draft_gate.UNASKED_REFUSAL,
+                   "hint": draft_gate.OFFER_HINT} and made == []
+    out, made = _create_reply(monkeypatch, "chat-1700000000.0001", people=[], args=_reply_args(
+        ledger_id=[row["id"]]))
+    assert out["status"] == "reply_draft_created" and len(made) == 1

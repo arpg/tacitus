@@ -6816,14 +6816,16 @@ def _reply_ladder() -> dict:
 
 def _reply_carded(row: dict, ladder: dict | None = None) -> bool:
     """A thread goes on the Replies card at the ladder's naming rung, or
-    from its first rung when a run asked the owner to decide it."""
+    from its first rung when a run asked the owner to decide it or held
+    its draft for his Draft it (`offered`, draft_gate rule 7)."""
     queued = row.get("queued") if isinstance(row.get("queued"), dict) else {}
     try:
         age = int(row.get("age_days") or 0)
     except (TypeError, ValueError):
         return False
     rungs = ladder or _reply_ladder()
-    return age >= rungs["name"] or (age >= rungs["draft"] and queued.get("outcome") == "decision")
+    return age >= rungs["name"] or (age >= rungs["draft"]
+                                    and queued.get("outcome") in ("decision", "offered"))
 
 
 def _reply_left(row: dict) -> bool:

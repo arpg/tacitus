@@ -254,6 +254,15 @@ def test_the_first_visit_of_a_week_leads_with_last_weeks_closing_line():
     # a later visit the same week: the line has been seen
     src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
     assert WEEK_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
+    # last week's drafts nobody asked for follow the closing line
+    src = F.sources()
+    drafts = "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
+                "drafts": {"made": 5, "sent": 3, "dropped": 2, "open": 0}, "drafts_line": drafts}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    got = H.build(src)["since"]
+    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": drafts}] and ["week_unasked", 5] in got["says"]
+    plain(drafts)
     # nothing finished last week: no line, and with nothing else new, no card
     src = F.sources()
     src.requests, src.closed, src.recent, src.reports = {}, [], [], []
@@ -302,6 +311,7 @@ def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch)
 
     monkeypatch.setattr(closure_scorecard, "_open_ledger", lambda: opened.append(1) or Kept())
     monkeypatch.setattr(closure_scorecard, "read_missed", lambda path=None: [])
+    monkeypatch.setattr(closure_scorecard, "unasked_week", lambda today, zone: {})
 
     def first_of_week(tz):
         src = F.sources()
@@ -903,6 +913,10 @@ def remote(tmp_path, monkeypatch):
     monkeypatch.setattr(rb, "rail", lambda c, says, **k: "")
     monkeypatch.setattr(rb, "write_reply", lambda c, says, write=None: {"ok": True, "body": says})
     monkeypatch.setattr(rb, "stage_reply", lambda c, body, run_id, **k: {"ok": True, "draft_id": "d-" + c["message_id"]})
+    # The senders share the owner's domain; draft_gate's rule 7, which holds
+    # such replies for his Draft it, has its own tests.
+    import draft_gate
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", frozenset())
     cfg = {"endpoint": "https://llm.example.edu/v1", "model": "m-1", "mail": "enforce",
            "drafting": "remote", "briefings": "remote", "shadow_until": "2099-01-01"}
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, json.dumps(cfg).encode(), mode=0o600)

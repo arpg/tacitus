@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+import draft_gate  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import remote_briefing as rb  # noqa: E402
@@ -66,6 +67,9 @@ def priv(tmp_path, monkeypatch):
     cfg = {"endpoint": "https://llm.example.edu/v1", "model": "m-1", "mail": "enforce",
            "drafting": "remote", "briefings": "remote", "shadow_until": "2099-01-01"}
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, json.dumps(cfg).encode(), mode=0o600)
+    # The senders here share the owner's domain. Rule 7 (draft_gate), which
+    # holds such replies for his Draft it, has its own tests below.
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", frozenset())
     return d
 
 
@@ -996,7 +1000,7 @@ def test_a_morning_run_works_the_reply_queue(mountain, priv):
         "Send. No draft yet: Reply to Bo (7d); Reply to Lee (4d); Reply to Di (4d, a meeting to place); "
         "About cy (3d, kept mail); and 1 more.")
     assert rec["backlog"] == {"asked": 3, "drafted": 1, "decisions": 1, "left": 1, "failed": 0,
-                              "deferred": 0}
+                              "deferred": 0, "offered": 0}
     assert rec["drafts"] == 1 and rec["decisions_from_rails"] == 0
 
 
@@ -1073,7 +1077,78 @@ def test_a_queue_reply_passes_the_rails_or_becomes_a_decision(priv):
         ("row-dean", "decision"), ("row-old", "decision"), ("row-room", "decision"),
         ("row-young", "drafted")]                # the fourth decision and the failed draft wait
     assert mark.choices == {}                    # a decision that code made offers no answers
-    assert stats == {"asked": 7, "drafted": 1, "decisions": 3, "left": 0, "failed": 1, "deferred": 1}
+    assert stats == {"asked": 7, "drafted": 1, "decisions": 3, "left": 0, "failed": 1, "deferred": 1,
+                     "offered": 0}
+
+
+REAL_HELD = draft_gate.UNASKED_HELD
+
+
+def test_rule_7_the_queue_offers_a_reply_inside_the_institution_and_drafts_one_outside(priv, monkeypatch):
+    """The owner's domain is example.edu (his profile). The queue's pick
+    to draft a reply to a colleague there becomes `offered`: no draft, no
+    question, no line in the post; a reply outside it is drafted, and a
+    question or a leave is as before."""
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", REAL_HELD)
+    import draft_ab
+    monkeypatch.setattr(draft_ab, "_style_profile", lambda addr: '{"found": true}')   # he wrote to them
+    cands = rb.backlog_candidates({"reply_backlog": _queue(
+        _owed("kim", 3), _owed("ray", 2, **{"from": "ray@vendor.example.org"}),
+        _owed("jo", 2), _owed("lou", 1))})
+    refs = rb.backlog_refs(cands, set())
+    chat = _models({}, {"Q1": ("draft", "Yes, the date works."), "Q2": ("draft", "Yes, the date works."),
+                        "Q3": ("decide", "Renew for one year or for three?"),
+                        "Q4": ("leave", "They closed it.")})
+    made, mark = [], _marks()
+    drafter = lambda c, says, run_id: made.append(c["message_id"]) or {"ok": True, "draft_id": "draft-9"}
+    out, stats = rb.clear_backlog(cands, refs, rules="", now=NOW, run_id="r", chat=chat,
+                                  drafter=drafter, mark=mark)
+    assert made == ["m-ray"]
+    assert mark.seen == [("row-kim", "offered", draft_gate.UNASKED_WHY), ("row-ray", "drafted", "draft-9"),
+                         ("row-jo", "decision", "Renew for one year or for three?"),
+                         ("row-lou", "left", "They closed it.")]
+    assert [d["ref"] for d in out] == ["Q2", "Q3"]           # the offered one is no post line
+    assert stats["offered"] == 1 and stats["drafted"] == 1 and stats["decisions"] == 1
+    # create-reply's own refusal of rule 7 is an offer too, never a question
+    refused = lambda c, says, run_id: {"ok": False, "owner": draft_gate.UNASKED_REFUSAL}
+    mark = _marks()
+    out, stats = rb.clear_backlog({"Q2": cands["Q2"]}, ["Q2"], rules="", now=NOW, run_id="r",
+                                  chat=_models({}, {"Q2": ("draft", "Yes.")}), drafter=refused, mark=mark)
+    assert mark.seen == [("row-ray", "offered", draft_gate.UNASKED_WHY)] and out == []
+    assert stats["offered"] == 1 and stats["decisions"] == 0
+
+
+def test_rule_7_the_plans_easy_reply_inside_the_institution_waits_for_draft_it(mountain, priv, monkeypatch):
+    """The plan picks a reply to Pat, a colleague at the owner's
+    institution: no draft is made, the row's queue record says `offered`,
+    the post names it with the line for Draft it, and the run record
+    counts it beside the ids of the drafts it made."""
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", REAL_HELD)
+    plan = dict(PLAN, get_done_today=PLAN["get_done_today"][1:], drafts=[PLAN["drafts"][0]], escalate=[])
+    b = dict(_briefing(), reply_backlog=_queue(_owed("slides", 2, id="row-slides",
+                                                     conversation_id="c-slides", message_id="m-slides")))
+    made, mark = [], _marks()
+    drafter = lambda c, says, run_id: made.append(c["message_id"]) or {"ok": True, "draft_id": "draft-1"}
+    text, rec = rb.run("morning-briefing", b, run_id="cron-morning-briefing-1", now=NOW,
+                       chat=_models(plan, {}), drafter=drafter, mark=mark, audit=lambda *a, **k: {})
+    assert made == []
+    assert ("row-slides", "offered", draft_gate.UNASKED_WHY) in mark.seen
+    assert draft_gate.UNASKED_LINE in text and "*Drafts ready*" not in text
+    assert rec["offered"] == 1 and rec["drafts"] == 0 and rec["decisions_from_rails"] == 0
+    assert rec["draft_ids"] == {"plan": [], "queue": []}
+    assert "—" not in text
+
+
+def test_the_run_record_names_the_drafts_of_the_plan_and_of_the_queue(mountain, priv):
+    b = dict(_briefing(), reply_backlog=_queue(_owed("kim", 2)))
+    plan = dict(PLAN, drafts=[PLAN["drafts"][0]], escalate=[])
+    ids = iter(["draft-plan", "draft-queue"])
+    text, rec = rb.run("morning-briefing", b, run_id="r", now=NOW,
+                       chat=_models(plan, {"Q1": ("draft", "Yes, the date works.")}),
+                       drafter=lambda c, says, run_id: {"ok": True, "draft_id": next(ids)},
+                       mark=_marks(), audit=lambda *a, **k: {})
+    assert rec["draft_ids"] == {"plan": ["draft-plan"], "queue": ["draft-queue"]}
+    assert rec["offered"] == 0
 
 
 def test_the_answers_a_decision_offers_are_cleaned_and_fit_a_button():

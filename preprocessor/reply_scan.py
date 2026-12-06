@@ -41,10 +41,11 @@ FOOTER = "=== END REPLIES THAT WAIT ==="
 # Where a reply stands, from the queue's record (`queued.outcome`) and the
 # thread record: the order the block shows them in, and the words for the
 # prompt and for the owner. The owner's words match the Replies card.
-_GROUP = {"decision": 0, "none": 1, "meeting": 1, "escalated": 1, "drafted": 2, "left": 3}
+_GROUP = {"decision": 0, "none": 1, "offered": 1, "meeting": 1, "escalated": 1, "drafted": 2, "left": 3}
 _PROMPT_WORDS = {
     "decision": "a question for the user",
     "none": "no draft yet",
+    "offered": "no draft yet: a briefing run left this reply for the user to start (draft_gate rule 7)",
     "meeting": "it asks for a meeting; no draft yet",
     "escalated": "handed to the EA channel as a topic of its own",
     "drafted": "a draft is made; its Send card is in the user's DM",
@@ -53,6 +54,7 @@ _PROMPT_WORDS = {
 _OWNER_WORDS = {
     "decision": "needs your answer",
     "none": "no draft yet",
+    "offered": "no draft yet",
     "meeting": "a meeting to place",
     "escalated": "no draft yet",
     "drafted": "a draft is ready for Send in {place}",
@@ -69,11 +71,11 @@ RULE = (
 
 
 def outcome(row: dict) -> str:
-    """Where the row's reply stands: decision, drafted, left, escalated
-    (a briefing run's record of this message), meeting, or none."""
+    """Where the row's reply stands: decision, drafted, left, escalated,
+    offered (a briefing run's record of this message), meeting, or none."""
     queued = row.get("queued") if isinstance(row.get("queued"), dict) else {}
     found = str(queued.get("outcome") or "")
-    if found in ("decision", "drafted", "left", "escalated"):
+    if found in ("decision", "drafted", "left", "escalated", "offered"):
         return found
     if (row.get("scheduling") or "none") not in ("", "none") or row.get("state") == "scheduling":
         return "meeting"

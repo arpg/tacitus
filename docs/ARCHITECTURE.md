@@ -639,7 +639,13 @@ owner must decide (`draft_gate.py`): one against his earlier word on the
 thread, a choice only he makes, a yes or no to taking part in a program
 or committee, or a big reply-all becomes a decision, and `create-reply`
 refuses it for any `cron-` run. A meeting request is the scheduling
-lane's and is drafted as before. Both runs then work the reply
+lane's and is drafted as before. A reply in a category whose drafts
+nobody asked for he drops more often than he sends (`draft_gate`
+rule 7, `UNASKED_HELD`: a reply to someone inside the institution that
+is not about a meeting) is not drafted either: the row's queue
+record says `offered`, and the Replies card and Home show the thread from
+the ladder's first rung with Draft it. `draft_outcomes.py report` gives
+each category's rate. Both runs then work the reply
 queue: the briefing JSON's `reply_backlog` (`ledger.reply_backlog`) holds
 the threads that have waited a day or more for the user's reply, aged from
 the other side's last message. A second remote call answers draft, decide
@@ -2535,6 +2541,26 @@ the card settles. `send_record.py report [--weeks N] [--json]` gives, by
 week, the share sent by each path, the share edited before sending
 (overall and by path) and the median edit size.
 
+**Draft outcomes** (`preprocessor/draft_outcomes.py`) count how each
+draft with a Send card ends, by who asked for it, read-only and in
+counts alone. A draft nobody asked for is one a scheduled lane's run or
+the proactive scheduler made (`draft_gate.gated_run`); a briefing run's
+record splits its morning sweep's drafts from its reply queue's. The
+outcome is the send record's line, else the card's settled line in the
+web chat store (sent, cancelled, deleted in the mail program, Handled),
+else live or retired in the card registry. The row a draft answers gives
+its categories: the ledger type, the sender (inside or outside the
+institution, VIP, first contact from the sent index), the thread's age
+when drafted, whether the mail asks for a reply, the record's kind, a
+meeting or a reply. `draft_outcomes.py report [--weeks N] [--json]`
+prints the drop rate of each, the asked-for drafts beside them,
+draft_gate rule 7's categories (the ones its thresholds pick and the
+ones it holds), and the edit measure of the send record and of the
+drafting A/B's Send-button record. `backtest` replays rule 7 on the
+weeks' drafts nobody asked for: the drafts it would not have made, the
+dropped ones among them (saved work) and the sent ones (lost help).
+`line` is last week's count, the line Home shows under the closing line.
+
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
 preprocessor finds each mail named in `~/.ea/config/list-digests.json`
@@ -4087,6 +4113,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |
 | `preprocessor/send_record.py` | One line per draft that goes out (owner-only, numbers only): the path, the card and send times, and how far the sent words moved from the drafted ones; `report` by week |
+| `preprocessor/draft_outcomes.py` | How each draft with a Send card ends (sent, dropped, open), by who asked for it: the morning sweep, the reply queue, the proactive scheduler or the owner; the drop rate by ledger type, sender, contact, age, ask, record kind and meeting; the edit measure; read-only, counts only |
 | `preprocessor/voice_eval.py` | Blind test of the writer's voice: held-out real emails, back-translated briefs, one draft per arm, a judge and the user's vote |
 | `preprocessor/ea_written.py` | Which sent messages came from an EA body, so profiles and examples use only the user's own mail |
 | `preprocessor/style_analysis.py` | Monthly corpus-wide voice measurement; audience segmentation, month-over-month drift, dispatches the interpretation to the resident pane |
@@ -4114,7 +4141,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/poll_filler.py` | Scheduling poll automation (Playwright + Timeful API) |
 | `preprocessor/letters.py` | Letter cases: one per person the owner was asked to write for, each destination tracked to its submission; detection (`detect`), intake (`ingest`), the owner's questions (`questions`, `answer`), the hooks every reader asks (`is_letter_row`, `letter_signal_allowed`, `summary_line`), and `migrate` (a read-only dry run; `--apply` is the owner's) |
 | `preprocessor/ledger.py` | SQLite obligations ledger CLI. One word per meaning: a main-EA row's `type` is one of `TYPES` (response_needed, follow_up, scheduling, task, deadline, waiting, reimbursement, dispute, draft_pending; `ledger.py types`), other spellings fold in through `TYPE_ALIASES` and any other word is refused; plugin rows keep their own types. The type `item` (a request that holds parts) is code's alone (`CODE_TYPES`). `status` is open, follow_up, snoozed or completed (readers still accept the old `closed`). `--set` keys fold hyphens and old names onto their columns, so a misspelt column never lands in metadata; `date_identified` is stored as `YYYY-MM-DDTHH:MM:SSZ`. `normalize [--apply]` folds existing rows the same way. Every new row, from any path, comes in through `lodge`; every change to a row, through `patch`. A row whose writer declared no `closes_on` gets `closes_on_derived`, the word its kind gives (`DERIVED_BY_TYPE`), which no closing decision reads; `backfill [--apply]` gives it to older rows |
-| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows (docs/ea/closure-signals.md, "The scorecard") |
+| `preprocessor/closure_scorecard.py` | How closing went, per ISO week, in code: items finished by path (evidence, promoted, quiet, rule, a confirmed proposal, the owner's word), proposals and their answers, reopens and renews, recall and precision, from `ledger_events` and the missed-closure log, read-only; the open rows by how they close; `week_line`, the sentence Home's first visit of a week shows, with the line for last week's drafts nobody asked for (draft_outcomes.py) (docs/ea/closure-signals.md, "The scorecard") |
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
