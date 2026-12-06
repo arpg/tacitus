@@ -11699,11 +11699,11 @@ def _post_send_confirmation(channel: str, thread_ts: str, draft_id: str,
                             what: str = "The Send button for this draft",
                             keep_drafted: bool = False,
                             edited_in_card: bool = False):
-    """Post the :lock: confirmation block as a DM to the owner.
-
-    Sending confirmations as DMs keeps them visible and out of the way
-    of ongoing EA channel threads. The button value includes the original
-    channel so results (sent/cancelled) are posted back to the right thread.
+    """Post the :lock: confirmation block where it goes (_card_home): as a
+    DM to the owner, or in the conversation that asked for it on the web
+    chat with Where you answer set to in the conversation. The button value
+    includes the original channel, so a result posts back to the right
+    thread where the card is not.
 
     email_system: "outlook" or "gmail"
     gmail_email: required for Gmail (e.g., "you@gmail.com")
@@ -11980,10 +11980,12 @@ def _post_dm_breadcrumb(ea_channel: str, thread_ts: str | None, dm_channel: str,
 
 
 def _owner_card_channel(channel: str, thread_ts: str | None, what: str) -> str | None:
-    """The owner's DM, the only place a :lock: card goes. A card carries the
-    full draft or event and its buttons, and the thread it was asked from
-    can hold other people. With no owner DM (no owner id set) it posts one
-    line in the thread naming the setting, and returns None."""
+    """The owner's DM, where a :lock: card goes unless the web chat keeps
+    it in the conversation that asked for it (_card_home: every place there
+    holds the owner and the bot alone). A card carries the full draft or
+    event and its buttons, and a Slack thread it was asked from can hold
+    other people. With no owner DM (no owner id set) it posts one line in
+    the thread naming the setting, and returns None."""
     dm_channel = _resolve_dm_channel()
     if dm_channel:
         return dm_channel
