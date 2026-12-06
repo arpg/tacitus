@@ -30,6 +30,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import briefing_review as br  # noqa: E402
 import closure  # noqa: E402
+import draft_gate  # noqa: E402
 import ledger as ledger_mod  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_briefing as rb  # noqa: E402
@@ -72,6 +73,9 @@ def priv(tmp_path, monkeypatch):
     monkeypatch.setattr(rb, "_rules", lambda: "")
     monkeypatch.setattr(rb, "_profile", lambda: "The user: a professor.")
     monkeypatch.setattr(br, "_rules", lambda: "- Never answer an invitation for me.")
+    # The senders here share the owner's domain. Rule 7 (draft_gate), which
+    # holds such replies for his Draft it, has its own tests.
+    monkeypatch.setattr(draft_gate, "UNASKED_HELD", frozenset())
     cfg = {"endpoint": "https://llm.example.edu/v1", "model": "m-1", "mail": "enforce",
            "drafting": "remote", "briefings": "remote", "shadow_until": "2099-01-01"}
     owner_trust.write_owner_file(d / rl.CONFIG_FILE, json.dumps(cfg).encode(), mode=0o600)

@@ -922,9 +922,12 @@ def gate(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> d
     gets no reply is one quiet question), and a thread kept below Summary
     (keep_gate) is his with no draft written, then the rails, then
     draft_gate's rules: a choice only he makes, a yes or no to taking
-    part in a program or committee, a reply-all to many. A line never carries an answer the
-    model wrote for him, but for the rails' own lines."""
-    found = draft_gate.check(cand, reply_must_say, own=_own_addresses())
+    part in a program or committee, a reply-all to many, and last a
+    category whose unasked drafts he drops more than he sends (rule 7: its
+    result carries `offer`, a thread that waits for his Draft it with no
+    question). A line never carries an answer the model wrote for him, but
+    for the rails' own lines."""
+    found = draft_gate.check(cand, reply_must_say, own=_own_addresses(), unasked=True)
     if found and found["rule"] in ("no_reply", "kept", "non_email", "letter"):
         return found
     kind = rail_kind(cand, reply_must_say, wrote_before=wrote_before)
@@ -932,6 +935,8 @@ def gate(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> d
         why = _institution.safety_rail_phrase() if kind == "outside" else RAIL_WORDS[kind]
         return {"rule": "rail", "rail": kind, "why": why, "choices": [],
                 "line": f"Reply needs you ({why}): {_clean(reply_must_say, 120)}"}
+    if found and found.get("offer"):
+        return found
     if found:
         return dict(found, line=f"Reply needs you ({found['why']}): {found['line']}")
     return None
@@ -939,7 +944,11 @@ def gate(cand: dict, reply_must_say: str, *, wrote_before=_wrote_to_before) -> d
 
 def _refused(cand: dict, why: str) -> dict:
     """The decision for a reply create-reply refused for a scheduled lane
-    (draft_gate.cron_refusal), in the shape gate() gives."""
+    (draft_gate.cron_refusal), in the shape gate() gives. Rule 7's refusal
+    is no question: the thread waits for the owner's Draft it (`offer`)."""
+    if why == draft_gate.UNASKED_REFUSAL:
+        return {"rule": "unasked", "why": draft_gate.UNASKED_WHY, "line": draft_gate.UNASKED_LINE,
+                "choices": [], "offer": True}
     found = draft_gate.check(dict(cand, kind=""), "", own=_own_addresses()) or {}
     question = found.get("line") or (f"They ask: {_clean(cand.get('ask'), 140)}" if cand.get("ask")
                                      else f"Your answer on {_clean(cand.get('title'), 90)}")
@@ -1265,11 +1274,13 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
     wait for the next run, unrecorded. The answers the model offers for
     its own question are recorded with it (the Replies card shows them as
     buttons); a decision that code makes (a rail, the writer's question)
-    carries none. A writer failure is not recorded
+    carries none. A draft the gate's rule 7 holds is recorded `offered`
+    and not shown in the post: the Replies card and Home carry it with
+    Draft it. A writer failure is not recorded
     either, so the next run tries again. A dry run makes and records
     nothing. When the remote model cannot answer, nothing is worked."""
     stats = {"asked": len(refs), "drafted": 0, "decisions": 0, "left": 0, "failed": 0,
-             "deferred": 0}
+             "deferred": 0, "offered": 0}
     if not refs:
         return [], stats
     # A thread the owner said gets no reply is not the model's to sort: it
@@ -1302,6 +1313,11 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
         picks = backlog_choices(choices)
         record(c, "decision", note=text, **({"choices": picks} if picks else {}), **({"rail": rail} if rail else {}))
 
+    def offer(c: dict, held: dict) -> None:
+        """No draft until the owner asks (draft_gate rule 7)."""
+        stats["offered"] += 1
+        record(c, "offered", note=held.get("why") or "")
+
     for ref in refs:
         p, c = picks.get(ref), cands[ref]
         if not p:
@@ -1315,6 +1331,9 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
             decide(ref, text, p.get("choices"))
             continue
         held = gate(c, text)
+        if held and held.get("offer"):
+            offer(c, held)
+            continue
         if held:
             decide(ref, held["line"], held["choices"], line=True, rail=held.get("rail") or "")
             continue
@@ -1339,7 +1358,10 @@ def clear_backlog(cands: dict[str, dict], refs: list[str], *, rules: str, now: d
             record(c, "drafted", draft_id=res.get("draft_id") or "", note=says)
         elif res.get("owner"):
             held = _refused(c, res["owner"])
-            decide(ref, held["line"], held["choices"], line=True)
+            if held.get("offer"):
+                offer(c, held)
+            else:
+                decide(ref, held["line"], held["choices"], line=True)
         elif res.get("need"):
             decide(ref, f"The writer asks: {_clean(res['need'], 140)}")
         else:
@@ -1356,8 +1378,9 @@ def note_plan(cands: dict[str, dict], plan: dict, drafts: list[dict], escalated:
     not recorded: the queue's next run tries it."""
     mark = mark or mark_queued
     queue = [c for c in cands.values() if c.get("kind") == "backlog"]
-    done = [(d["ref"], "" if d.get("failed") else "drafted" if d.get("ok") else "decision",
-             d.get("says") or d.get("decision") or "", d.get("draft_id") or "",
+    done = [(d["ref"], "" if d.get("failed") else "drafted" if d.get("ok")
+             else "offered" if d.get("offer") else "decision",
+             d.get("says") or d.get("why") or d.get("decision") or "", d.get("draft_id") or "",
              d.get("choices") or (), d.get("rail") or "") for d in drafts]
     done += [(p["ref"], "decision", p.get("decision") or "", "", (), "") for p in plan.get("needs_you") or []]
     done += [(e["ref"], "escalated", e.get("why") or "", "", (), "") for e in escalated]
@@ -2190,13 +2213,15 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
             if held:
                 item_work.decision(f"draft_rail:{held.get('rule') or 'rail'}", task="plan",
                                    inputs={"ref": p["ref"], "kind": c.get("kind") or ""},
-                                   choice="decision for the owner",
+                                   choice="offered to the owner" if held.get("offer")
+                                   else "decision for the owner",
                                    items=[item_work.item_of(c, ref=p["ref"])])
                 # Asked once: a follow-up the owner said gets no reply is
                 # not asked again for the same message.
                 if not (held["rule"] == "no_reply" and c.get("asked")):
                     drafts.append({"ref": p["ref"], "ok": False, "decision": held["line"],
-                                   "choices": held["choices"], **({"rail": held["rail"]} if held.get("rail") else {})})
+                                   "choices": held["choices"], **({"rail": held["rail"]} if held.get("rail") else {}),
+                                   **({"offer": True, "why": held["why"]} if held.get("offer") else {})})
                 continue
             says, ack = p.get("reply_must_say") or "", False
             if asks_for_facts(c):
@@ -2214,7 +2239,8 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
             elif res.get("owner"):
                 held = _refused(c, res["owner"])
                 drafts.append({"ref": p["ref"], "ok": False, "decision": held["line"],
-                               "choices": held["choices"]})
+                               "choices": held["choices"],
+                               **({"offer": True, "why": held["why"]} if held.get("offer") else {})})
             else:
                 decision = (f"The draft could not be made ({_clean(res.get('why'), 80)}). "
                             + (f"Question: {_clean(res.get('need'), 120)}" if res.get("need")
@@ -2313,10 +2339,16 @@ def run(agent: str, briefing: dict, *, run_id: str, stale: bool = False, dry_run
     except Exception as e:
         print(f"remote_briefing: no list for Home: {str(e)[:160]}", file=sys.stderr)
     rec["shown"] = shown_items(rec.get("home"), drafts, cands)
+    # Which drafts the plan made and which the reply queue made, by id:
+    # draft_outcomes.py counts each source's outcomes from this.
+    made = [d for d in drafts if d.get("ok") and d.get("draft_id")]
     rec.update(plan={k: len(v) for k, v in plan.items()},
                drafts=sum(1 for d in drafts if d.get("ok")),
+               draft_ids={"plan": [d["draft_id"] for d in made if not d.get("backlog")],
+                          "queue": [d["draft_id"] for d in made if d.get("backlog")]},
+               offered=sum(1 for d in drafts if d.get("offer")) + int((backlog or {}).get("offered") or 0),
                decisions_from_rails=sum(1 for d in drafts
-                                        if not d.get("ok") and not d.get("backlog")),
+                                        if not d.get("ok") and not d.get("backlog") and not d.get("offer")),
                escalated=len(escalated), backlog=backlog,
                audit={k: (len(v) if isinstance(v, list) else v)
                       for k, v in (checked or {}).items() if k not in ("review", "review_record")},

@@ -189,7 +189,8 @@ def _gmail_scheduled_refusal(args, acct: str, body: str) -> str:
                              body=body,
                              recipient_count=(len(people - {acct.lower()})
                                               if orig and not getattr(args, "sender_only", False)
-                                              else None))
+                                              else None),
+                             sender=next(iter(_addrs(orig.get("from"))), ""))
 
 
 OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allowing this "
@@ -458,7 +459,7 @@ def cmd_delegated(args) -> int:
         why = _gmail_scheduled_refusal(args, acct, body)
         if why:
             print(json.dumps({"status": "needs_owner", "reason": why,
-                              "hint": _draft_gate().NEEDS_OWNER_HINT,
+                              "hint": _draft_gate().hint_for(why),
                               "provider": "gmail", "account": acct}, indent=2))
             return 0
         sender = _gmail_user_replied(acct, args._answered)

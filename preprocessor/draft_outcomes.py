@@ -343,26 +343,15 @@ def _pick_row(ids: list[str], conv: str, by_id: dict, by_conv: dict) -> dict | N
     return rows[0] if rows else None
 
 
-def _meeting(row: dict) -> bool:
-    try:
-        return _gate.meeting_row(row)
-    except Exception:
-        return False
-
-
 def collect(*, cards, sends=(), journal=(), runs=(), rows=(), sent_to=None, vips=frozenset(),
-            inside=None, zone=None, ladder=None) -> list[dict]:
+            zone=None, ladder=None) -> list[dict]:
     """One record per draft that had a Send card: when it was made, its
-    week, source, outcome and the categories the report counts by. Pure:
-    every source comes in as data."""
+    week, source, outcome and the categories the report counts by (the
+    sender and the kind are draft_gate rule 7's, unasked_category). Pure
+    but for that rule's read of the institution's domains: every source
+    comes in as data."""
     zone = zone or timezone.utc
     ladder = ladder or {"draft": 1, "name": 3, "ask": 5}
-    if inside is None:
-        try:
-            import institution
-            inside = institution.is_internal
-        except Exception:
-            inside = lambda _a: False  # noqa: E731
     sent_paths = {}
     starts = []
     for s in sends or ():
@@ -421,19 +410,21 @@ def collect(*, cards, sends=(), journal=(), runs=(), rows=(), sent_to=None, vips
             kind_of = _ledger.canonical_type(row["type"]) if row else "no row"
         except Exception:
             kind_of = (row or {}).get("type") or "no row"
+        sender, kind = _gate.unasked_category(row) if row else ("unknown", "unknown")
         out.append({
             "week": week_of(at.astimezone(zone).date()), "made_at": at.isoformat(),
             "source": src, "unasked": src in UNASKED if src != "unattributed" else None,
             "outcome": outcome, "how": how, "cards": len(cs),
             "type": kind_of or "no row",
-            "sender": ("inside" if inside(addr) else "outside") if addr else "unknown",
+            "sender": sender,
             "vip": ("VIP" if addr in vips or addr.split("@")[-1] in vips else "not VIP") if addr else "unknown",
             "contact": contact,
             "age": _age_band(age, ladder),
             "ask": ("asks for a reply" if brief.get("needs_reply") and brief.get("ask") else "no ask")
             if brief else "unknown",
             "record": str(brief.get("state") or "none") if brief else "unknown",
-            "kind": "meeting" if row and _meeting(row) else "reply" if row else "unknown",
+            "kind": kind,
+            "category": f"{sender} {kind}",
         })
     return out
 
@@ -467,8 +458,25 @@ def report(recs) -> dict:
         dims[key] = {v: {"unasked": _tally([r for r in unasked if r[key] == v]),
                          "asked": _tally([r for r in asked if r[key] == v])} for v in values}
     return {"drafts": len(recs), "unasked": _tally(unasked), "asked": _tally(asked),
-            "by_source": by_source, "by": dims,
+            "by_source": by_source, "by": dims, "rule": rule(unasked),
             "weeks": sorted({r["week"] for r in recs})}
+
+
+def _cat(words: str) -> tuple:
+    return tuple(words.split(" ", 1))
+
+
+def rule(unasked) -> dict:
+    """draft_gate rule 7 against the drafts nobody asked for: each
+    category's counts, the categories its thresholds pick on these drafts
+    (`picked`) and the ones it holds now (`held`, UNASKED_HELD)."""
+    cats = {c: _tally([r for r in unasked if r["category"] == c])
+            for c in sorted({r["category"] for r in unasked})}
+    picked = _gate.unasked_picks({_cat(c): (t["dropped"], t["sent"] + t["dropped"])
+                                  for c, t in cats.items()})
+    return {"categories": cats, "picked": sorted(" ".join(p) for p in picked),
+            "held": sorted(" ".join(h) for h in _gate.UNASKED_HELD),
+            "drop_over": _gate.UNASKED_DROP_OVER, "min_settled": _gate.UNASKED_MIN_SETTLED}
 
 
 # ── edits before sending ─────────────────────────────────────────────
@@ -552,6 +560,21 @@ def render(rep: dict, ed: dict | None = None) -> str:
             u, a = cell["unasked"], cell["asked"]
             out.append(f"  {str(v):<{w}} {u['drafts']:>6} {u['sent']:>5} {u['dropped']:>8} "
                        f"{_pct(u['drop_rate']):>5}   {a['drafts']:>6} {_pct(a['drop_rate']):>5}")
+    r = rep.get("rule")
+    if r and r["categories"]:
+        w = max(len(c) for c in r["categories"])
+        out += ["", f"Rule 7 (draft_gate): a category is held when more than "
+                    f"{round(r['drop_over'] * 100)}% of its drafts nobody asked for were dropped, "
+                    f"over {r['min_settled']} settled at least.",
+                f"  {'category':<{w}} {'drafts':>6} {'sent':>5} {'dropped':>8} {'drop':>5}  held now"]
+        for c, t in r["categories"].items():
+            out.append(f"  {c:<{w}} {t['drafts']:>6} {t['sent']:>5} {t['dropped']:>8} "
+                       f"{_pct(t['drop_rate']):>5}  {'yes' if c in r['held'] else 'no'}")
+        same = r["picked"] == r["held"]
+        out.append(f"  The thresholds pick: {', '.join(r['picked']) or 'none'}. Held now: "
+                   f"{', '.join(r['held']) or 'none'}." + ("" if same else " They differ: move "
+                                                           "UNASKED_HELD in draft_gate.py when the "
+                                                           "counts hold."))
     if ed is not None:
         out += ["", render_edits(ed)]
     return "\n".join(out)

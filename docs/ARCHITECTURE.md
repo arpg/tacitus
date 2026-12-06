@@ -639,7 +639,13 @@ owner must decide (`draft_gate.py`): one against his earlier word on the
 thread, a choice only he makes, a yes or no to taking part in a program
 or committee, or a big reply-all becomes a decision, and `create-reply`
 refuses it for any `cron-` run. A meeting request is the scheduling
-lane's and is drafted as before. Both runs then work the reply
+lane's and is drafted as before. A reply in a category whose drafts
+nobody asked for he drops more often than he sends (`draft_gate`
+rule 7, `UNASKED_HELD`: a reply to someone inside the institution that
+is not about a meeting) is not drafted either: the row's queue
+record says `offered`, and the Replies card and Home show the thread from
+the ladder's first rung with Draft it. `draft_outcomes.py report` gives
+each category's rate. Both runs then work the reply
 queue: the briefing JSON's `reply_backlog` (`ledger.reply_backlog`) holds
 the threads that have waited a day or more for the user's reply, aged from
 the other side's last message. A second remote call answers draft, decide

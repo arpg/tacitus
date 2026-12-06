@@ -24,7 +24,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-draft-outcomes-"))
 
+import draft_gate  # noqa: E402
 import draft_outcomes as do  # noqa: E402
+import pytest  # noqa: E402
 import send_record as sr  # noqa: E402
 
 INSIDE = "example.edu"
@@ -41,6 +43,12 @@ def _iso(day: int, hour: int = 9) -> str:
 
 def _inside(addr: str) -> bool:
     return addr.endswith("@" + INSIDE)
+
+
+@pytest.fixture(autouse=True)
+def _institution(monkeypatch):
+    """The owner's institution is example.edu (draft_gate rule 7's sender)."""
+    monkeypatch.setattr(draft_gate, "_inside", _inside)
 
 
 def test_a_settled_line_says_how_the_card_ended():
@@ -125,7 +133,7 @@ def _world():
     ]
     sent_to = {SECRETS[0]: [_iso(1, 7)]}
     return dict(cards=cards, journal=journal, runs=runs, rows=rows, sent_to=sent_to,
-                vips={"vendor.test"}, inside=_inside)
+                vips={"vendor.test"})
 
 
 def test_collect_joins_each_draft_to_its_run_its_outcome_and_its_row():
@@ -136,6 +144,7 @@ def test_collect_joins_each_draft_to_its_run_its_outcome_and_its_row():
     assert sweep["contact"] == "known" and sweep["vip"] == "not VIP"
     assert sweep["age"] == "under 1 day" and sweep["ask"] == "asks for a reply"
     assert sweep["record"] == "needs-reply" and sweep["kind"] == "reply"
+    assert sweep["category"] == "inside reply" and queue["category"] == "outside meeting"
     assert (queue["unasked"], queue["outcome"]) == (True, "sent")
     assert queue["sender"] == "outside" and queue["vip"] == "VIP" and queue["contact"] == "first contact"
     assert queue["age"] == "1 to 2 days" and queue["kind"] == "meeting"
@@ -164,6 +173,19 @@ def test_the_report_counts_and_its_text_names_nothing():
     for secret in SECRETS:
         assert secret not in text and secret.split("@")[0] not in text
     assert "morning sweep" in text and "reply queue" in text
+    # rule 7's table: one inside reply dropped of one settled is under the
+    # thresholds' minimum, so they pick nothing; the held set is shown
+    assert rep["rule"]["categories"]["inside reply"]["dropped"] == 1
+    assert rep["rule"]["picked"] == [] and rep["rule"]["held"] == ["inside reply"]
+    assert "They differ" in text
+
+
+def test_the_thresholds_pick_a_category_dropped_more_than_half_over_enough_drafts():
+    pick = draft_gate.unasked_picks
+    assert pick({("inside", "reply"): (5, 8), ("outside", "reply"): (1, 6),
+                 ("inside", "meeting"): (0, 6)}) == {("inside", "reply")}
+    assert pick({("inside", "reply"): (3, 6)}) == set()          # half is not more than half
+    assert pick({("inside", "reply"): (5, 5)}) == set()          # too few settled
 
 
 def test_edits_read_the_send_record_and_the_button_record():
