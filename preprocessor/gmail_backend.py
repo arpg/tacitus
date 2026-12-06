@@ -73,6 +73,52 @@ What Gmail does not give, and what intake does without it:
   change, so a 404 means the message was deleted. ledger_sync then asks the
   thread, as it does on Outlook.
 
+The readers
+-----------
+
+The other readers' functions (accounts.READER_CONTRACT), on Gmail:
+
+    list_folder_messages      the folder's label (or the archive query)
+                              with after:<since>, one page of `top`
+    get_folder_conversation   the thread (threads.get), less the messages
+                              outside the folder
+    set_categories            the message's own labels become exactly the
+                              categories: each one is a label of the same
+                              name, made the first time it is used and
+                              shown in the label list; system labels
+                              (INBOX, UNREAD, STARRED, ...) stay as they are
+    get_message_fields        a full read when a field needs one (`body`,
+                              `internetMessageId` from Message-ID,
+                              `internetMessageHeaders` as name and value)
+    get_list_mail             INBOX with after:<window> and one OR group of
+                              from:<sender> and list:<address> for each
+                              list; each message carries `listAddress`
+                              (List-Post's address, else List-Id written
+                              as an address, local part before the first
+                              dot)
+    ensure_folder             a label of that name, made when missing
+    move_message              the destination's label goes on (none for
+                              "archive") and INBOX comes off, in one
+                              messages.modify; the id stays, and the move
+                              is recorded for ledger_sync (ea_moves)
+    get_folder                inbox INBOX, sentitems SENT, drafts DRAFT,
+                              deleteditems TRASH, archive ARCHIVE
+    list_conversation_messages  the thread, each message with its
+                              labelIds as well
+    list_messages_from        the query from:<address>
+    get_messages              also by a label id (ensure_folder's)
+    get_sent_full             SENT with after:<since>, with bodies
+    get_sent_page             SENT with after:<since>, oldest first, `top`
+                              at a time; the cursor is an offset into the
+                              ids the first call listed
+
+A write (set_categories, ensure_folder, move_message) needs a Gmail
+sign-in that allows label changes: the gmail.modify scope, which the
+sign-in asks for only with `gmail_client.py setup --email <a> --labels`.
+Without it Gmail answers 403 insufficientPermissions and the backend
+raises LabelsNotAllowed, a PermissionError whose sentence names that
+sign-in. Reads need only the scopes every Gmail sign-in has.
+
 Throttling: a call Gmail refuses for rate (HTTP 429, or 403 with reason
 rateLimitExceeded, userRateLimitExceeded or quotaExceeded) or answers with
 a 5xx is tried again after RETRY_WAITS; a call that still ends on a rate
@@ -91,6 +137,14 @@ import requests
 
 INBOX, SENT, DRAFT, TRASH, SPAM, ARCHIVE = "INBOX", "SENT", "DRAFT", "TRASH", "SPAM", "ARCHIVE"
 FOLDER_LABELS = {"inbox": INBOX, "sentitems": SENT, "drafts": DRAFT}
+# get_folder's well-known names: the label a message's parentFolderId holds
+# when it is in that folder.
+WELL_KNOWN = {**FOLDER_LABELS, "deleteditems": TRASH, "archive": ARCHIVE}
+# The fields a minimal or metadata read gives (_fields); any other field
+# asks for a full read.
+MINIMAL_FIELDS = {"id", "conversationId", "parentFolderId", "isDraft", "isRead",
+                  "receivedDateTime", "sentDateTime"}
+SCOPE_REASONS = {"insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}
 ARCHIVE_QUERY = "-in:inbox -in:sent -in:drafts -in:spam -in:trash -in:chats"
 PREVIEW_CHARS = 255
 PAGE_SIZE = 500
@@ -117,6 +171,15 @@ class NotFound(requests.exceptions.HTTPError):
 
     def __init__(self, what: str):
         super().__init__(f"404 Not Found: {what}", response=self._Response())
+
+
+class LabelsNotAllowed(PermissionError):
+    """The Gmail sign-in does not allow label changes (no gmail.modify)."""
+
+    def __init__(self, account: str):
+        super().__init__(
+            f"the Gmail sign-in for {account} does not allow label changes; sign in again "
+            f"with: python3 preprocessor/gmail_client.py setup --email {account} --labels")
 
 
 def _http_error_class():
@@ -249,6 +312,8 @@ def to_message(msg: dict, user_labels: dict | None = None, full_body: bool = Fal
         "flag": {"flagStatus": "flagged" if "STARRED" in labels else "notFlagged"},
         "categories": [user_labels[x] for x in labels if user_labels and x in user_labels],
     }
+    if h.get("list-post") or h.get("list-id"):
+        out["listAddress"] = list_address(h)
     if full_body:
         gc = _gmail_client()
         rich = gc._extract_html(payload)
@@ -273,6 +338,44 @@ def _fields(msg: dict, fields) -> dict:
     if "sentDateTime" in fields:
         have["sentDateTime"] = _iso_header(_headers(msg.get("payload") or {}).get("date", "")) or received
     return {f: have[f] for f in fields if f in have}
+
+
+def _epoch(iso: str) -> int:
+    """Seconds since the epoch of an ISO 8601 time ("Z" or an offset; a
+    bare date is midnight UTC)."""
+    text = (iso or "").strip().replace("Z", "+00:00")
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp())
+
+
+def _field_list(fields) -> list:
+    if isinstance(fields, str):
+        return [f.strip() for f in fields.split(",") if f.strip()]
+    return list(fields)
+
+
+def _pick(m: dict, fields) -> dict:
+    return {f: m[f] for f in _field_list(fields) if f in m}
+
+
+def list_address(h: dict) -> str:
+    """The list's address from a message's headers: List-Post's mailto,
+    else List-Id written as an address (a Mailman List-Id "<name.host>"
+    is the list name@host). "" when there is neither."""
+    post = h.get("list-post", "")
+    if "mailto:" in post.lower():
+        addr = post[post.lower().index("mailto:") + 7:].split(">", 1)[0].split("?", 1)[0]
+        return addr.strip().lower()
+    lid = h.get("list-id", "")
+    if "<" in lid:
+        lid = lid.split("<", 1)[1].split(">", 1)[0]
+    lid = lid.strip().lower()
+    if "." in lid and "@" not in lid and " " not in lid:
+        local, host = lid.split(".", 1)
+        return f"{local}@{host}"
+    return ""
 
 
 def _sort_key(m: dict) -> str:
@@ -373,6 +476,10 @@ class GmailBackend:
         return out
 
     def _label_id(self, name: str) -> str:
+        """The id of one of the account's own labels, by name (any case) or
+        by its id."""
+        if name in self._labels():
+            return name
         key = name.strip().lower()
         for lid, lname in self._labels().items():
             if lname.lower() == key:
@@ -381,16 +488,18 @@ class GmailBackend:
 
     # ── the mail contract ─────────────────────────────────────────────
 
+    def _folder_query(self, folder: str) -> tuple:
+        """(label ids, query terms) that select one folder."""
+        key = (folder or "inbox").strip().lower()
+        if key in FOLDER_LABELS:
+            return [FOLDER_LABELS[key]], []
+        if key == "archive":
+            return [], [ARCHIVE_QUERY]
+        return [self._label_id(folder)], []
+
     def get_messages(self, folder: str = "inbox", days_back=None, unread_only: bool = False,
                      full_body: bool = False) -> list:
-        key = (folder or "inbox").strip().lower()
-        label_ids, query = [], []
-        if key in FOLDER_LABELS:
-            label_ids = [FOLDER_LABELS[key]]
-        elif key == "archive":
-            query.append(ARCHIVE_QUERY)
-        else:
-            label_ids = [self._label_id(folder)]
+        label_ids, query = self._folder_query(folder)
         if days_back is not None:
             since = datetime.now(timezone.utc) - timedelta(days=days_back)
             query.append(f"after:{int(since.timestamp())}")
@@ -454,12 +563,21 @@ class GmailBackend:
 
     def get_folder(self, name: str) -> dict:
         key = (name or "").strip().lower()
-        if key not in ("inbox", "sentitems"):
-            raise LookupError(f"ledger_sync reads only inbox and sentitems, not {name!r}")
-        return {"id": FOLDER_LABELS[key]}
+        if key not in WELL_KNOWN:
+            raise LookupError(f"no well-known Gmail folder named {name!r}")
+        return {"id": WELL_KNOWN[key]}
 
     def get_message_fields(self, message_id: str, fields) -> dict:
-        fields = list(fields)
+        fields = _field_list(fields)
+        if set(fields) - MINIMAL_FIELDS:
+            raw = self._get(message_id)
+            m = to_message(raw, self._labels(), full_body="body" in fields)
+            payload = raw.get("payload") or {}
+            m["internetMessageId"] = _headers(payload).get("message-id", "")
+            m["internetMessageHeaders"] = [{"name": str(x.get("name") or ""),
+                                            "value": str(x.get("value") or "")}
+                                           for x in payload.get("headers") or []]
+            return _pick(m, fields)
         if "sentDateTime" in fields:
             msg = self._get(message_id, "metadata", headers=["Date"])
         else:
@@ -482,6 +600,158 @@ class GmailBackend:
 
     def throttled_calls(self) -> int:
         return throttled_calls()
+
+    # ── the other readers (accounts.READER_CONTRACT) ──────────────────
+
+    def _write(self, request):
+        """Run one label write; a sign-in without gmail.modify raises
+        LabelsNotAllowed."""
+        try:
+            return self._execute(request)
+        except _http_error_class() as e:
+            if _status(e) == 403 and _reason(e) in SCOPE_REASONS:
+                raise LabelsNotAllowed(self.account) from None
+            raise
+
+    def _thread(self, conversation_id: str) -> list:
+        """The raw messages (format=full) of one thread; [] when unknown."""
+        try:
+            thread = self._execute(self._svc().users().threads().get(
+                userId="me", id=conversation_id, format="full"))
+        except _http_error_class() as e:
+            if _status(e) == 404:
+                return []
+            raise
+        return thread.get("messages") or []
+
+    def list_folder_messages(self, folder: str = "inbox", top: int = 25,
+                             order_by: str = "receivedDateTime", since=None) -> tuple:
+        label_ids, query = self._folder_query(folder)
+        if since:
+            query.append(f"after:{_epoch(since)}")
+        kw = {"userId": "me", "maxResults": max(1, min(int(top), PAGE_SIZE))}
+        if label_ids:
+            kw["labelIds"] = list(label_ids)
+        if query:
+            kw["q"] = " ".join(query)
+        resp = self._execute(self._svc().users().messages().list(**kw))
+        ids = [m["id"] for m in resp.get("messages") or [] if m.get("id")]
+        msgs = self._messages(ids, False)
+        msgs.sort(key=lambda m: m.get(order_by) or _sort_key(m), reverse=True)
+        return msgs[:top], bool(resp.get("nextPageToken"))
+
+    def get_folder_conversation(self, folder: str, conversation_id: str, fields,
+                                top: int = 50) -> list:
+        key = (folder or "").strip().lower()
+        well_known = key in WELL_KNOWN
+        want = WELL_KNOWN[key] if well_known else self._label_id(folder)
+        labels = self._labels()
+        msgs = []
+        for raw in self._thread(conversation_id):
+            m = to_message(raw, labels)
+            if (m["parentFolderId"] == want if well_known
+                    else want in (raw.get("labelIds") or [])):
+                msgs.append(m)
+        return [_pick(m, fields) for m in msgs[-max(1, int(top)):]]
+
+    def _label_for(self, name: str, create: bool = False) -> str:
+        """The id of the account's own label `name` (any case), made when
+        missing and `create`."""
+        try:
+            return self._label_id(name)
+        except LookupError:
+            if not create:
+                raise
+        body = {"name": name, "labelListVisibility": "labelShow",
+                "messageListVisibility": "show"}
+        try:
+            made = self._write(self._svc().users().labels().create(userId="me", body=body))
+        except _http_error_class() as e:
+            if _status(e) != 409:
+                raise
+            self._user_labels = None   # made meanwhile: read the list again
+            return self._label_id(name)
+        self._labels()[made["id"]] = made.get("name", name)
+        return made["id"]
+
+    def set_categories(self, message_id: str, categories) -> dict:
+        want = [c for c in dict.fromkeys(str(c).strip() for c in categories or []) if c]
+        ids = [self._label_for(c, create=True) for c in want]
+        own = self._labels()
+        have = [x for x in self._get(message_id, "minimal").get("labelIds") or [] if x in own]
+        add = [x for x in ids if x not in have]
+        remove = [x for x in have if x not in ids]
+        if add or remove:
+            self._write(self._svc().users().messages().modify(
+                userId="me", id=message_id,
+                body={"addLabelIds": add, "removeLabelIds": remove}))
+        return {"id": message_id, "categories": want}
+
+    def get_list_mail(self, lists, days_back: int) -> list:
+        terms = []
+        for lst in lists or []:
+            terms += [f"from:{str(x).strip().lower()}" for x in lst.get("senders") or [] if x]
+            if lst.get("list_address"):
+                terms.append(f"list:{str(lst['list_address']).strip().lower()}")
+        if not terms:
+            return []
+        since = datetime.now(timezone.utc) - timedelta(days=days_back)
+        query = f"after:{int(since.timestamp())} ({' OR '.join(terms)})"
+        return self._messages(self._list_ids([INBOX], query), False)
+
+    def ensure_folder(self, name: str) -> str:
+        return self._label_for(name, create=True)
+
+    def move_message(self, message_id: str, destination: str) -> dict:
+        dest = (destination or "").strip()
+        key = dest.lower()
+        if key == "archive":
+            add = []
+        elif key in FOLDER_LABELS:
+            add = [FOLDER_LABELS[key]]
+        else:
+            add = [self._label_id(dest)]
+        resp = self._write(self._svc().users().messages().modify(
+            userId="me", id=message_id, body={"addLabelIds": add, "removeLabelIds": [INBOX]}))
+        try:
+            try:
+                import ea_moves
+            except ModuleNotFoundError:
+                from preprocessor import ea_moves
+            ea_moves.record(message_id, message_id, dest, (resp or {}).get("threadId", ""))
+        except Exception:
+            pass
+        return {"id": message_id, "conversationId": (resp or {}).get("threadId", "")}
+
+    def list_conversation_messages(self, conversation_id: str, fields, top: int = 50) -> list:
+        """The thread's messages, each with `labelIds` too: a message moved
+        into a label is out of the inbox with that label on it, which its
+        parentFolderId (ARCHIVE) does not say."""
+        labels = self._labels()
+        return [dict(_pick(to_message(m, labels), fields), labelIds=list(m.get("labelIds") or []))
+                for m in self._thread(conversation_id)]
+
+    def list_messages_from(self, address: str, fields, top: int = 50) -> list:
+        addr = (address or "").strip().lower()
+        return [_pick(m, fields) for m in self._messages(self._list_ids(query=f"from:{addr}"),
+                                                          False)]
+
+    def get_sent_full(self, since: str) -> list:
+        msgs = self._messages(self._list_ids([SENT], f"after:{_epoch(since)}"), True)
+        msgs.sort(key=lambda m: m.get("sentDateTime") or "", reverse=True)
+        return msgs
+
+    def get_sent_page(self, since: str, fields, top: int, cursor=None) -> tuple:
+        if not cursor or getattr(self, "_sent_ids", None) is None:
+            ids = self._list_ids([SENT], f"after:{_epoch(since)}")
+            self._sent_ids = list(reversed(ids))   # oldest first
+        offset = int(str(cursor).rsplit(":", 1)[-1]) if cursor else 0
+        top = max(1, int(top))
+        chunk = self._sent_ids[offset:offset + top]
+        msgs = self._messages(chunk, "body" in _field_list(fields))
+        msgs.sort(key=lambda m: m.get("sentDateTime") or "")
+        nxt = f"gmail-sent:{offset + top}" if offset + top < len(self._sent_ids) else None
+        return [_pick(m, fields) for m in msgs], nxt
 
     def failure_line(self, exc) -> None:
         """No plain line for a Gmail error: the caller raises it as it is

@@ -1136,6 +1136,53 @@ def check_google_backends(ea_dir: Path, auth: Path, b: dict) -> None:
             continue
         good, why = _json_ok(tok)
         (ok if good else fail)(label, f"{acct}: {why or 'signed in'}", fix.format(a=acct))
+        if kind == "mail" and good:
+            check_gmail_labels(ea_dir, tok, acct)
+
+
+GMAIL_LABEL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+
+
+def _label_readers(ea_dir: Path) -> list[str]:
+    """The readers this install turns on that change Gmail labels: the mail
+    tagger, the admissions filter, and the list digests (each digest is
+    archived after its post)."""
+    try:
+        cfg = json.loads((ea_dir / "config" / "ea-config.json").read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    cfg = cfg if isinstance(cfg, dict) else {}
+    out = [name for key, name in (("mail_tagger", "the mail tagger"),
+                                  ("admissions_filter", "the admissions filter"))
+           if isinstance(cfg.get(key), dict) and cfg[key].get("enabled") is True]
+    try:
+        lists = json.loads((ea_dir / "config" / "list-digests.json").read_text()).get("lists")
+    except (OSError, ValueError, AttributeError):
+        lists = None
+    if lists:
+        out.append("the list digests")
+    return out
+
+
+def check_gmail_labels(ea_dir: Path, tok: Path, acct: str) -> None:
+    """On a Gmail install, a reader that changes labels needs the sign-in
+    that allows it (gmail.modify, gmail_client.py setup --labels). Without
+    one, such a reader's writes fail and say so; reads still work."""
+    readers = _label_readers(ea_dir)
+    if not readers:
+        return
+    try:
+        scopes = json.loads(tok.read_text()).get("scopes") or []
+    except (OSError, ValueError, AttributeError):
+        scopes = []
+    scopes = scopes.split() if isinstance(scopes, str) else scopes
+    label = "auth: gmail label changes"
+    if GMAIL_LABEL_SCOPE in scopes:
+        ok(label, f"{acct}: allowed, for {', '.join(readers)}")
+        return
+    warn(label, f"{acct}: the Gmail sign-in does not allow label changes, which "
+         f"{', '.join(readers)} make; until you sign in again they read mail and change nothing",
+         f"python3 preprocessor/gmail_client.py setup --email {acct} --labels")
 
 
 def _drive_token(auth: Path, account: str) -> Path:

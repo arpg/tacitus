@@ -174,6 +174,16 @@ class FakeGraph:
         self.moves.append((msg, body["destinationId"]))
         return {"id": f"new-{mid}"}
 
+    # graph_client's named functions, over the calls above
+    def ensure_folder(self, name):
+        hits = self.graph_get("/me/mailFolders", {"$filter": f"displayName eq '{name}'",
+                                                  "$top": 5}).get("value") or []
+        return hits[0]["id"] if hits else self.graph_post("/me/mailFolders",
+                                                          {"displayName": name})["id"]
+
+    def move_message(self, mid, dest):
+        return self.graph_post(f"/me/messages/{mid}/move", {"destinationId": dest})
+
 
 def _paths(tag):
     d = EA_DIR / tag
@@ -365,6 +375,27 @@ class ConvGraph:
 
     def get_message_full(self, mid):
         return {"body": {"contentType": "text", "content": self.bodies.get(mid, "")}}
+
+    # graph_client's named functions, over the calls above
+    def ensure_folder(self, name):
+        hits = self.graph_get("/me/mailFolders", {"$filter": f"displayName eq '{name}'",
+                                                  "$top": 5}).get("value") or []
+        return hits[0]["id"] if hits else self.graph_post("/me/mailFolders",
+                                                          {"displayName": name})["id"]
+
+    def move_message(self, mid, dest):
+        return self.graph_post(f"/me/messages/{mid}/move", {"destinationId": dest})
+
+    def get_folder(self, name):
+        return self.graph_get(f"/me/mailFolders/{name}", {"$select": "id"})
+
+    def list_conversation_messages(self, cid, fields, top=50):
+        return self.graph_get_all("/me/messages", {"$filter": f"conversationId eq '{cid}'",
+                                                   "$select": fields, "$top": top})
+
+    def list_messages_from(self, addr, fields, top=50):
+        return self.graph_get_all("/me/messages", {
+            "$filter": f"from/emailAddress/address eq '{addr}'", "$select": fields, "$top": top})
 
 
 def _cm(mid, frm, folder, received, subject="Prospective PhD Student (Fall 2027)", conv="cv1"):

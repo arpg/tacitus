@@ -727,12 +727,17 @@ def is_list_mail(msg: dict, lists: list[dict] | None = None) -> bool:
 def match_list(msg: dict, lists: list[dict]) -> dict | None:
     """The configured list a Graph message belongs to, or None. A message
     matches when its sender is one of the list's `senders` OR the list
-    address is among its recipients (covers both digest mode, sent by the
-    -request robot, and individual-post mode, sent by the poster). An
-    optional `subject_contains` narrows either path."""
+    address is among its recipients or in its list headers (covers both
+    digest mode, sent by the -request robot, and individual-post mode, sent
+    by the poster). An optional `subject_contains` narrows either path."""
     sender = _addr(msg.get("from"))
     recips = {_addr(r) for r in (msg.get("toRecipients") or [])}
     recips |= {_addr(r) for r in (msg.get("ccRecipients") or [])}
+    # The list's own headers, where the mail client gives them (the Gmail
+    # backend's listAddress: List-Post, else List-Id): a post that reached
+    # the user by Bcc or an alias still names its list there.
+    if msg.get("listAddress"):
+        recips.add(str(msg["listAddress"]).lower())
     subject = (msg.get("subject") or "").lower()
     for lst in lists:
         senders = {s.lower() for s in lst.get("senders", [])}
@@ -926,7 +931,9 @@ def collect(cfg: dict | None = None, inbox: list | None = None,
         import accounts
         graph = accounts.mail()
         if inbox is None:
-            inbox = graph.get_messages("inbox", days_back=cfg["lookback_days"])
+            # Outlook: the inbox window. Gmail: the window's mail from the
+            # lists' senders or with a list's address in its List-Id.
+            inbox = graph.get_list_mail(lists, cfg["lookback_days"])
         if fetch_full is None:
             fetch_full = graph.get_message_full
 
@@ -963,8 +970,8 @@ def archive(data: dict, disposition: str, mover=None) -> dict:
         graph = accounts.mail()
 
         def mover(mid: str) -> dict:
-            return graph.graph_post(f"/me/messages/{mid}/move",
-                                    {"destinationId": "archive"})
+            # Outlook: a move to Archive. Gmail: the INBOX label comes off.
+            return graph.move_message(mid, "archive")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, failed = [], 0
     for d in data.get("digests", []):

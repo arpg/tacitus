@@ -106,16 +106,26 @@ DELEGATE = {
 
 
 def _gmail_account(account: str | None) -> str:
-    """`account`, else the first of the profile's gmail_accounts, else ""."""
+    """`account`, else the first of the profile's gmail_accounts, else the
+    Gmail account the install's mail comes from (mail.backend "gmail",
+    accounts.account), else ""."""
     if account:
         return account
     path = Path(os.environ.get("EA_DIR", Path.home() / ".ea")) / "config" / "user-profile.json"
     try:
-        accounts = json.loads(path.read_text()).get("gmail_accounts") or []
-    except (OSError, ValueError):
-        return ""
-    first = accounts[0] if accounts else ""
-    return first if isinstance(first, str) else ""
+        listed = json.loads(path.read_text()).get("gmail_accounts") or []
+    except (OSError, ValueError, AttributeError):
+        listed = []
+    first = listed[0] if listed else ""
+    if isinstance(first, str) and first:
+        return first
+    try:
+        import accounts
+        if accounts.configured("mail") == "gmail":
+            return accounts.account("mail")
+    except Exception:
+        pass
+    return ""
 
 
 def _fail(msg: str, code: int = 2) -> int:

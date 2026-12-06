@@ -207,9 +207,13 @@ def _default_triggers() -> list[tuple]:
         return []
 
 
+FETCH_FIELDS = ("id", "body", "internetMessageId", "internetMessageHeaders")
+
+
 def _fetch(graph, mid: str) -> dict:
-    return graph.graph_get(f"/me/messages/{mid}", {
-        "$select": "id,body,internetMessageId,internetMessageHeaders"})
+    """The body and headers of one message, through the mail client's
+    get_message_fields (graph_client, or the Gmail backend)."""
+    return graph.get_message_fields(mid, FETCH_FIELDS)
 
 
 def entry(msg: dict, full: dict, plugin: str, trigger_id: str, now: datetime,

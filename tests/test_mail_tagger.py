@@ -64,6 +64,15 @@ class FakeGraph:
                 return {"value": rows}
         return {"value": []}
 
+    # graph_client's named functions, over the two calls above
+    def set_categories(self, mid, cats):
+        return self.graph_patch(f"/me/messages/{mid}", {"categories": list(cats)})
+
+    def get_folder_conversation(self, folder, cid, fields, top=50):
+        return self.graph_get(f"/me/mailFolders/{folder}/messages", {
+            "$filter": f"conversationId eq '{cid}'", "$select": ",".join(fields),
+            "$top": top}).get("value", [])
+
 
 def test_tag_messages_tags_untagged_rows_and_retries_failures(tmp_path):
     g = FakeGraph()

@@ -157,3 +157,35 @@ size) and that it could not be read here.
 python3 /home/ea-bot/ea-system/preprocessor/email_to_pdf.py \
   --gmail <acct> --message-id <id> --output ~/.ea/receipts/<trip>/<name>.pdf
 ```
+
+**A Gmail install** (the install facts say "Mail comes from Gmail"):
+there is no Outlook mailbox. Every mail verb takes `--provider gmail`,
+and `--account` defaults to that address. The thread, folder and
+attachment reads you make with `graph_actions.py` on Outlook have these
+Gmail forms:
+
+| On Outlook | On Gmail |
+|---|---|
+| `search-mail`, `get-message` | `mail_actions.py search` / `get-message --provider gmail` |
+| `list-mail --folder inbox` | `mail_actions.py search --provider gmail --query 'in:inbox newer_than:2d'` (`in:sent`, `label:<name>`) |
+| `get-conversation --conversation-id <id>` | `gmail_client.py get-thread --email <account> --thread-id <id>` (the thread id is `thread_id` on every search row) |
+| `get-attachments`, `download-attachment`, `scan-attachments` | `gmail_client.py list-attachments`, `download-attachment`, then `doc_text.py` on the file |
+| `attach-file`, `remove-attachment` on a draft | `gmail_client.py attach-file`, `remove-attachment --draft-id <id>` |
+| drafts, `mark-read`, `mark-unread` | `mail_actions.py <verb> --provider gmail` |
+| `archive-message`, `archive-conversation` | the same `graph_actions.py` verbs: on Gmail they take the INBOX label off (`ledger.py close` runs them) |
+
+A `graph_actions.py` mail verb on a Gmail install does not reach
+Outlook: it answers with the Gmail command above, or with
+`outlook_only: true` and what to do instead. Outlook only by nature:
+`set-categories` (the mail tagger writes Gmail labels of the same names),
+`snooze-message` and `wake-snoozed` (a snooze is a move to an Outlook
+folder, and the Gmail API has none: give the ledger row a `--deadline`),
+`create-todo` (add a ledger row), `get-teams-chats` and
+`resolve-contact` (search the mail for the name). The calendar verbs
+follow the calendar setting, not the mail one.
+
+A verb that changes labels (an archive, `mark-read`, the tagger's labels,
+the admissions label) needs the Gmail sign-in that allows label changes.
+Without it the answer says so and names the owner's command
+(`gmail_client.py setup --email <account> --labels`); tell the owner in
+one line and go on with the reads.

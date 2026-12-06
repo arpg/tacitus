@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
-"""Mail tagger: every new inbox message gets Outlook categories within
-minutes of arriving, from one small tool-less model call per batch.
+"""Mail tagger: every new inbox message gets categories within minutes of
+arriving, from one small tool-less model call per batch. On Outlook they
+are the message's categories; on Gmail (mail.backend "gmail") each one is
+a label of the same name, made the first time it is used, and changing
+labels needs the Gmail sign-in that allows it (gmail_client.py setup
+--labels).
 
 The scheme (docs/ea/outlook-categories.md): `auto-tagged`, one project
 tag (a project-store id) or domain tag, one state tag, an optional topic
@@ -10,10 +14,10 @@ name it invents is dropped before anything reaches the mailbox.
 Division of labour:
   * `tick` (owner cron, every two minutes): lists the inbox since the
     last tick, sends the untagged rows to the model in one batch, writes
-    the categories with a PATCH per message. Then it lists Sent Items
+    the categories with one write per message. Then it lists Sent Items
     since the last tick and flips `needs-reply` to `awaiting-reply` on
     every inbox message of a conversation the user has written in. A
-    tick with nothing new costs two Graph GETs and no model call. Last,
+    tick with nothing new costs two mailbox reads and no model call. Last,
     it hands the tick's tagged mail to plugin_mail.route(), which copies
     each message a plugin's mail trigger matches to that plugin.
     A tick that meets HTTP 429 from Graph makes the next three ticks skip
@@ -567,7 +571,7 @@ def parse_verdicts(result) -> dict:
     return {str(k): v for k, v in tags.items()}
 
 
-# ── Graph ────────────────────────────────────────────────────────────
+# ── the mailbox (accounts.mail(): graph_client, or a Gmail account) ──
 
 def _default_graph():
     import accounts
@@ -588,14 +592,12 @@ def _sent_since(graph, since: str, top: int = 50) -> list[dict]:
 
 
 def _inbox_conversation(graph, cid: str) -> list[dict]:
-    data = graph.graph_get("/me/mailFolders/inbox/messages", {
-        "$filter": f"conversationId eq '{str(cid).replace(chr(39), chr(39) * 2)}'",
-        "$select": "id,subject,categories,receivedDateTime", "$top": 50})
-    return data.get("value", [])
+    return graph.get_folder_conversation(
+        "inbox", str(cid), ("id", "subject", "categories", "receivedDateTime"), top=50)
 
 
 def _set(graph, mid: str, cats: list[str]) -> None:
-    graph.graph_patch(f"/me/messages/{mid}", {"categories": cats})
+    graph.set_categories(mid, cats)
 
 
 # ── the passes ───────────────────────────────────────────────────────

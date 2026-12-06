@@ -207,12 +207,17 @@ def test_attachments_and_their_bytes():
 
 # ── 3. ledger_sync's reads ────────────────────────────────────────────
 
-def test_the_folders_ledger_sync_reads(world):
+def test_the_folders_ledger_sync_and_the_admissions_filter_read(world):
+    """Each well-known folder is the value parentFolderId holds for a
+    message in it; any other name is refused."""
     b = world["backend"]
     assert b.get_folder("inbox") == {"id": "INBOX"}
     assert b.get_folder("sentitems") == {"id": "SENT"}
+    assert b.get_folder("drafts") == {"id": "DRAFT"}
+    assert b.get_folder("deleteditems") == {"id": "TRASH"}
+    assert b.get_folder("archive") == {"id": "ARCHIVE"}
     with pytest.raises(LookupError):
-        b.get_folder("archive")
+        b.get_folder("junkemail")
 
 
 def test_message_fields_and_a_gone_message(world):
