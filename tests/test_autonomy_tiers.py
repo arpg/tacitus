@@ -343,7 +343,7 @@ def test_the_verb_is_granted_where_preferences_is_and_the_core_names_it():
                          (ROOT / "ea-chat-bot.py", "preprocessor/autonomy_tiers.py *),"),
                          (ROOT / "CLAUDE.md", "autonomy_tiers.py promote")):
         assert needle in path.read_text(), path.name
-    assert "autonomy_tiers.py promote" in (ROOT / "preprocessor" / "codex_ghost.py").read_text()
+    assert "autonomy_tiers.py promote" in (ROOT / "preprocessor" / "codex_harness.py").read_text()
     assert "preprocessor/autonomy_tiers.py" in (ROOT / "docs" / "ARCHITECTURE.md").read_text()
 
 

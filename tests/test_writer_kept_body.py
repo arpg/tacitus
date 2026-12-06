@@ -380,10 +380,10 @@ def test_a_draft_verb_that_refuses_is_passed_on_without_the_body(box):
 
 
 def test_a_codex_ghost_records_the_draft_with_no_body(box):
-    import codex_ghost
+    import codex_harness
     got = []
     box.mp.setenv("EA_RUN_ID", "cron-ghost-codex-chat-1")
-    box.mp.setattr(codex_ghost, "ghost_answer",
+    box.mp.setattr(codex_harness, "ghost_answer",
                    lambda tool, verb, argv, run_id, body="": got.append((tool, verb, argv, body))
                    or {"status": "draft_created", "id": "ghostdraft-1", "ghost": True})
     ans, code = ew.write(PEER, BRIEF, str(box.tmp / "o.txt"), conversation_id=CONV, graph=box.g,

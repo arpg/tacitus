@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 
 os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-resident-net-"))
 
-import codex_ghost as cg  # noqa: E402
+import codex_harness as cg  # noqa: E402
 import codex_turn as ct  # noqa: E402
 import mail_mediation as M  # noqa: E402
 import mail_mediator as mm  # noqa: E402

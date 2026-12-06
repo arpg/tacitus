@@ -512,7 +512,7 @@ def test_the_horizon_is_a_setting(world, monkeypatch):
 # ── the verb ─────────────────────────────────────────────────────────
 
 def test_events_with_is_a_mediated_read_by_person(world, monkeypatch, capsys):
-    import codex_ghost
+    import codex_harness
     import graph_actions
     import mail_mediation
     import turn_progress
@@ -521,7 +521,7 @@ def test_events_with_is_a_mediated_read_by_person(world, monkeypatch, capsys):
     assert not {"events-with", "check-tie"} & mail_mediation.GATED["graph_actions"]
     assert set(mail_mediation.parser_options("graph_actions", "events-with")) >= {"--person", "--days"}
     assert "--person" in mail_mediation.repeatable_options("graph_actions", "events-with")
-    assert "events-with" in codex_ghost.GHOST_READ_VERBS["graph_actions"]
+    assert "events-with" in codex_harness.GHOST_READ_VERBS["graph_actions"]
     assert turn_progress.SCRIPTS["graph_actions"]["events-with"] == "reading the calendar"
     monkeypatch.setattr(CP, "datetime", _Pinned)
     graph_actions.cmd_events_with(argparse.Namespace(person=[KIT], days=None))

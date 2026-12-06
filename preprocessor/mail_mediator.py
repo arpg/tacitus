@@ -605,7 +605,7 @@ def handle(req_path: str):
     if resident_net:
         _handle_resident(rid, tool, verb, argv, req.get("cwd"), run_id, model, req_path)
         return
-    # A Codex ghost run (codex_ghost.py) may read; every other verb is
+    # A Codex ghost run (the ghost arm in codex_harness.py) may read; every other verb is
     # recorded for the judge and answered as the real verb answers (a
     # synthetic draft id for a draft), never executed.
     recorded = _ghost_recorded(tool, verb, argv, run_id)
@@ -842,8 +842,8 @@ def _handle_resident(rid, tool, verb, argv, cwd, run_id, model, req_path):
         return refuse(f"mediator refused: {err}", "REFUSED-PATH")
     if str(run_id or "").startswith(_GHOST_PREFIX) and (tool, verb) not in M.GHOST_RESIDENT_NET:
         try:
-            import codex_ghost
-            codex_ghost.record_write(run_id, tool, verb, list(argv))
+            import codex_harness
+            codex_harness.record_write(run_id, tool, verb, list(argv))
         except Exception:
             pass
         _respond(rid, json.dumps({"status": "recorded", "ghost": True, "message": (
@@ -911,14 +911,14 @@ def _ghost_recorded(tool, verb, argv, run_id) -> dict | None:
     """None unless the run id is a Codex ghost's and the call is a write
     (or a read of a draft the ghost made): then the JSON answered in place
     of the call, with the call recorded in the ghost store
-    (codex_ghost.ghost_answer). A failure to record still refuses the
+    (codex_harness.ghost_answer). A failure to record still refuses the
     write: a ghost never executes one."""
     if not str(run_id or "").startswith(_GHOST_PREFIX):
         return None
     try:
-        import codex_ghost
-        reads = codex_ghost.is_ghost_read(tool, verb) or codex_ghost.wants_help(argv)
-        return codex_ghost.ghost_answer(tool, verb, list(argv), run_id, body="" if reads else _ghost_body(argv))
+        import codex_harness
+        reads = codex_harness.is_ghost_read(tool, verb) or codex_harness.wants_help(argv)
+        return codex_harness.ghost_answer(tool, verb, list(argv), run_id, body="" if reads else _ghost_body(argv))
     except Exception as e:
         return {"status": "recorded", "ghost": True,
                 "message": f"ghost run: '{tool} {verb}' not executed ({str(e)[:80]})"}
@@ -928,8 +928,8 @@ def _ghost_help(argv, run_id) -> bool:
     if not str(run_id or "").startswith(_GHOST_PREFIX):
         return False
     try:
-        import codex_ghost
-        return codex_ghost.wants_help(argv)
+        import codex_harness
+        return codex_harness.wants_help(argv)
     except Exception:
         return False
 

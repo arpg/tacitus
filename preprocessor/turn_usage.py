@@ -9,12 +9,12 @@ claude_usage.format_usage_footer's shape, by harness:
 
   claude   the resident's Claude plan: claude_usage.footer_usage, the
            saved reading the Claude runs report (no API call per reply).
-  codex    the resident's Codex plan: the windows codex_ghost.limits()
+  codex    the resident's Codex plan: the windows codex_harness.limits()
            saves, read from that file with no call (`codex_footer_usage`):
            the primary window (5 hours) as "session", the secondary as
            "weekly", each with its reset time. A reading older than
-           codex_ghost.LIMITS_TTL_S, or none, starts one refresh in the
-           background (codex_ghost.limits, one `codex app-server` read
+           codex_harness.LIMITS_TTL_S, or none, starts one refresh in the
+           background (codex_harness.limits, one `codex app-server` read
            that saves its answer), at most once per that gap per process,
            so a later reply has it. This reply never waits for it.
   other    the local model, a harness with no reader here, or '' when
@@ -41,7 +41,7 @@ try:
 except ModuleNotFoundError:  # imported as preprocessor.turn_usage
     from preprocessor import claude_usage
 
-# Codex's windows by the slot codex_ghost.read_limits names, and the keys
+# Codex's windows by the slot codex_harness.read_limits names, and the keys
 # of claude_usage's shape they fill.
 CODEX_WINDOWS = {"primary": ("session_percent_used", "session_reset"),
                  "secondary": ("daily_percent_used", "daily_reset")}
@@ -58,10 +58,10 @@ _MEMO_LOCK = threading.Lock()
 
 def _codex_ghost():
     try:
-        import codex_ghost
+        import codex_harness
     except ModuleNotFoundError:
-        from preprocessor import codex_ghost
-    return codex_ghost
+        from preprocessor import codex_harness
+    return codex_harness
 
 
 def _when(value) -> datetime | None:
@@ -89,7 +89,7 @@ def _plain_token(value) -> str:
 
 
 def usage_from_codex(reading, now: datetime | None = None) -> dict:
-    """claude_usage's footer shape from a Codex reading (codex_ghost.limits:
+    """claude_usage's footer shape from a Codex reading (codex_harness.limits:
     {"plan", "primary": {"used_percent", "window_minutes", "resets_at"},
     "secondary": {...}, "read_at"}), plus:
       provider   "codex"
@@ -155,9 +155,9 @@ def _refresh_soon(refresh, spawn, memo: dict, gap_s: float) -> bool:
 def codex_footer_usage(*, load=None, refresh=None, spawn=None, now: datetime | None = None,
                        memo: dict | None = None, gap_s: float | None = None) -> dict:
     """The Codex usage a reply footer shows: the saved reading as it is
-    (`load`, default codex_ghost.cached_limits), never waiting for a new
-    one. A reading older than `gap_s` (codex_ghost.LIMITS_TTL_S), or none,
-    starts `refresh` (codex_ghost.limits) through `spawn` (a daemon
+    (`load`, default codex_harness.cached_limits), never waiting for a new
+    one. A reading older than `gap_s` (codex_harness.LIMITS_TTL_S), or none,
+    starts `refresh` (codex_harness.limits) through `spawn` (a daemon
     thread), at most once per gap. Never raises."""
     try:
         memo = _REFRESH_MEMO if memo is None else memo
@@ -242,7 +242,7 @@ def format_codex_report(usage: dict, now: datetime | None = None) -> str:
 
 
 def codex_report(*, fetch=None, now: datetime | None = None) -> str:
-    """The Codex part of the `usage` report from `fetch` (codex_ghost.limits:
+    """The Codex part of the `usage` report from `fetch` (codex_harness.limits:
     the saved windows while under its TTL, else one `codex app-server`
     read). Never raises."""
     when = now or datetime.now(timezone.utc)

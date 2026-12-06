@@ -3128,11 +3128,11 @@ def report(post: bool = False) -> dict:
     except Exception as e:
         text += f"\nModel A/B: report failed ({str(e)[:120]})."
     try:
-        # The Codex ghost arm (codex_ghost.py): its lines while a window is
+        # The Codex ghost arm (codex_harness.py): its lines while a window is
         # set, so the day's verdict per kind reaches the same report.
-        import codex_ghost
-        if codex_ghost.window():
-            text += "\n" + codex_ghost.report()
+        import codex_harness
+        if codex_harness.window():
+            text += "\n" + codex_harness.report()
     except Exception as e:
         text += f"\nCodex ghost: report failed ({str(e)[:120]})."
     try:

@@ -849,7 +849,7 @@ def rows(*, cfg: dict | None = None, routing: dict | None = None,
 # else on the page sits under Advanced.
 
 # Where the resident finds each harness's program (its PATH, as
-# codex_ghost._bot_env gives it, without the venv) and the login file a
+# codex_harness._bot_env gives it, without the venv) and the login file a
 # harness keeps where the owner can look ('' for one it keeps out of the
 # owner's sight: Claude's is in a 0700 folder, or in its settings on a
 # Mac). A harness this map does not name counts as set up.

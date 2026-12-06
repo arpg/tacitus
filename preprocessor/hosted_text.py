@@ -126,8 +126,8 @@ def _work_record(task: str, prompt: str, result: dict, *, model: str, seconds: f
 
 
 def _resident():
-    import codex_ghost
-    return codex_ghost
+    import codex_harness
+    return codex_harness
 
 
 def text_cwd() -> Path:

@@ -1,4 +1,4 @@
-"""The Codex ghost arm (preprocessor/codex_ghost.py): a window the owner
+"""The Codex ghost arm (preprocessor/codex_harness.py): a window the owner
 opens, replays queued per turn and run as the resident with writes
 confined, the mediator's read-only rule for a ghost run id, grades
 against Claude's output, a verdict per kind, and the quota stop. Nothing
@@ -15,7 +15,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 import codex_cli  # noqa: E402
-import codex_ghost as cg  # noqa: E402
+import codex_harness as cg  # noqa: E402
 import remote_llm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
@@ -592,11 +592,11 @@ def test_the_live_lanes_ask_the_host_whether_it_runs_the_mediator(monkeypatch):
     for state in (True, False):
         monkeypatch.setattr(mail_mediation, "mediation_active_for_resident", lambda state=state: state)
         assert _REAL_MEDIATED() is state
-    src = (REPO / "preprocessor" / "codex_ghost.py").read_text()
+    src = (REPO / "preprocessor" / "codex_harness.py").read_text()
     assert 'codex_suffix(real, "briefing", live=True, mediated=_mediated())' in src
     turn = (REPO / "preprocessor" / "codex_turn.py").read_text()
-    assert 'codex_suffix(REAL_EA_DIR, "chat", live=True, mediated=codex_ghost._mediated())' in turn
-    assert "pages_note(pages, codex_ghost._mediated())" in turn
+    assert 'codex_suffix(REAL_EA_DIR, "chat", live=True, mediated=codex_harness._mediated())' in turn
+    assert "pages_note(pages, codex_harness._mediated())" in turn
 
 
 # ── the wiring ───────────────────────────────────────────────────────
@@ -607,16 +607,16 @@ def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
     assert 'if live_cr is None and _routing.is_base(arm) and remote_turn is None:\n            _codex_ghost_turn(' in bot
     assert '_cg.active("chat")' in bot and "threading.Thread(target=_cg.enqueue" in bot
     lane = (REPO / "run-agent.sh").read_text()
-    assert 'codex_ghost.py" gate briefing' in lane and "run-lane" in lane and "EA_HARNESS:-claude" in lane
+    assert 'codex_harness.py" gate briefing' in lane and "run-lane" in lane and "EA_HARNESS:-claude" in lane
     assert lane.index("CODEX_LANE=1") < lane.index('if [[ "$REMOTE_BRIEFING" == 0 ]]; then\nset +e')
     # the ghost enqueue follows the report file, never a run Codex produced
-    assert 'codex_ghost.py" enqueue-lane' in lane
+    assert 'codex_harness.py" enqueue-lane' in lane
     hook = lane.index('enqueue-lane')
     assert lane.index('log "Report written to') < hook < lane.index('if [[ "$HAS_CHAT" == 1 ]]; then', hook)
     assert 'if [[ "${CODEX_LANE:-0}" == 0 ]]; then' in lane
     doc = (REPO / "docs" / "codex-harness.md").read_text()
     assert "## The ghost arm" in doc and "## Production" in doc
-    assert (REPO / "deploy" / "enable-codex-ghost.sh").exists()
+    assert (REPO / "deploy" / "enable-codex.sh").exists()
 
 
 def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
@@ -635,7 +635,7 @@ def test_the_enable_script_finds_the_binary_behind_npms_launcher(tmp_path):
     binp = tmp_path / "bin"
     binp.mkdir()
     (binp / "codex").symlink_to(pkg / "bin" / "codex.js")
-    script = ["/bin/bash", str(REPO / "deploy" / "enable-codex-ghost.sh"), "--print-source"]
+    script = ["/bin/bash", str(REPO / "deploy" / "enable-codex.sh"), "--print-source"]
     env = dict(os.environ, PATH=host_tools.no_resident_path(tmp_path, binp, base_path="/usr/bin:/bin"))
     r = subprocess.run(script, capture_output=True, text=True, env=env, timeout=30)
     assert r.returncode == 0, r.stderr

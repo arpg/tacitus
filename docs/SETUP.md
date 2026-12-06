@@ -914,7 +914,7 @@ the question starts from it. With Codex and no Claude Code (or
 `./install.sh --harness codex`), the installer installs no Claude Code
 and starts the setup page, which lists the Codex sign-in among the
 steps for the terminal. On Codex, you type
-`! bash deploy/enable-codex-ghost.sh` in Claude Code (in a terminal
+`! bash deploy/enable-codex.sh` in Claude Code (in a terminal
 when setup runs on the page): it copies your
 Codex into ea-bot's space, signs ea-bot in with a link and a code for
 any browser, and ends with a probe. Setup then runs

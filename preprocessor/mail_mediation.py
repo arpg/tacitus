@@ -294,7 +294,7 @@ RESIDENT_DIRECT_ENV = "EA_RESIDENT_DIRECT"
 RESIDENT_NET_TIMEOUT_S = 300
 PLUGIN_RUN_TIMEOUT_S = 600
 RESIDENT_WAIT_MARGIN_S = 45
-# The run id prefix of a Codex ghost (codex_ghost.RUN_PREFIX), and the only
+# The run id prefix of a Codex ghost (codex_harness.RUN_PREFIX), and the only
 # resident-net verbs a ghost forwards: a ghost reads, and its git steps
 # stay in its sandbox, where they stage or answer from the cache.
 GHOST_RUN_PREFIX = "cron-ghost-codex-"

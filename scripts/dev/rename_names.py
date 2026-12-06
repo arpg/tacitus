@@ -399,7 +399,10 @@ def test_feature_slack_aliases_chat(monkeypatch, name):
 """The Codex ghost arm: OpenAI's Codex CLI answers the work the production
 Claude lanes do, beside them, with nothing posted and nothing written.
 
-Claude stays the workhorse.'''), _h('''
+Claude stays the workhorse. For a window of days the owner opens
+(`codex_harness.py start --days 7`), every finished turn of the covered
+kinds is replayed on `codex exec`:
+'''), _h('''
 """The Codex harness: what runs the EA's work on OpenAI's Codex CLI, as
 the resident.
 
@@ -410,7 +413,10 @@ the resident.
   ghost   the ghost arm: Codex answers the work the production Claude
           lanes do, beside them, with nothing posted and nothing written.
 
-The rest of this note is the ghost arm. Claude stays the workhorse.''')),
+The rest of this note is the ghost arm. Claude stays the workhorse. For
+a window of days the owner opens (`codex_harness.py start --days 7`),
+every finished turn of the covered kinds is replayed on `codex exec`:
+''')),
             Exact("preprocessor/mail_mediator.py",
                   "# A Codex ghost run (codex_harness.py) may read;",
                   "# A Codex ghost run (the ghost arm in codex_harness.py) may read;"),

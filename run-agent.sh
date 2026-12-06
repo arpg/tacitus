@@ -515,10 +515,10 @@ case "$AGENT" in
 esac
 
 # The lane on Codex (docs/codex-harness.md, "Production"): EA_HARNESS=codex
-# runs a briefing lane through codex_ghost.py run-lane --live as ea-bot,
+# runs a briefing lane through codex_harness.py run-lane --live as ea-bot,
 # the same prompt less the literal-command rule (Codex has no allowlist),
 # writes confined to the EA state. It runs only when the ghost arm's final
-# verdict for briefings is GO (codex_ghost.py gate), or with
+# verdict for briefings is GO (codex_harness.py gate), or with
 # EA_HARNESS_FORCE=1; otherwise the Claude run below goes ahead and the
 # log says why. The owner's Settings choice (the routing table's hosted
 # model for the agent's task: briefing, audit or digests) runs the lane on
@@ -536,7 +536,7 @@ if [[ "$ROUTED_HARNESS" == "codex" ]]; then
 elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]; then
     case "$AGENT" in
         morning-briefing|afternoon-catchup)
-            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" gate briefing 2>>"$LOG_FILE")
+            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" gate briefing 2>>"$LOG_FILE")
             GATE_RC=$?
             if [[ "$GATE_RC" == 0 || "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
                 CODEX_LANE=1
@@ -865,7 +865,7 @@ work_prompt_file() {
 
 if [[ "$CODEX_LANE" == 1 ]]; then
     set +e
-    CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" run-lane \
+    CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" run-lane \
         --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --live 2>>"$LOG_FILE")
     CLAUDE_RC=$?
     set -e
@@ -1274,7 +1274,7 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
     # judged against this report. The enqueue returns at once; a closed
     # window is a one-line skip. Never for a run Codex itself produced.
     if [[ "${CODEX_LANE:-0}" == 0 ]]; then
-        GHOST_NOTE=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" enqueue-lane \
+        GHOST_NOTE=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" enqueue-lane \
             --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --report "$REPORT_DIR/${AGENT}-latest.md" 2>>"$LOG_FILE" || true)
         [[ -n "$GHOST_NOTE" ]] && log "Codex ghost: $GHOST_NOTE"
     fi

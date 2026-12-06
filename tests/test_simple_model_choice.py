@@ -213,13 +213,13 @@ def test_setup_asks_only_claude_or_codex_and_only_when_codex_is_there():
     words = " ".join(s.split())
     assert "recommend Claude" in words and "command -v codex" in words and "not on macOS" in words
     assert "otherwise ask nothing" in words and "Ask nothing else about models" in words
-    assert "set-hosted claude" in words and "set-hosted codex" in words and "deploy/enable-codex-ghost.sh" in words
+    assert "set-hosted claude" in words and "set-hosted codex" in words and "deploy/enable-codex.sh" in words
     for _name, line in offered:
         assert not JARGON.search(line) and len(line.split()) <= 25 and chr(0x2014) not in line
     assert SKILL.index("## 5. Service account") < SKILL.index("## 5b. Claude or Codex") < SKILL.index("## 6. Chat")
     # a second run skips the question once it is answered or moot
     assert "section 5b is done" in _section("0. Resume")
-    assert (REPO / "deploy" / "enable-codex-ghost.sh").is_file()
+    assert (REPO / "deploy" / "enable-codex.sh").is_file()
 
 
 def test_setup_skips_the_owners_own_model_unless_asked():

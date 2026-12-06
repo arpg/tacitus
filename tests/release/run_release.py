@@ -237,12 +237,12 @@ def codex_text(prompt: str, model: str = "", timeout: float = JUDGE_TIMEOUT_S) -
     """One `codex exec` turn as the resident, read-only, in the resident's
     home: the drafting case on the Codex harness. The same shape as
     claude_text. Codex runs as the resident because its sandbox confines
-    writes, not reads (preprocessor/codex_ghost.py)."""
+    writes, not reads (preprocessor/codex_harness.py)."""
     import codex_cli
-    import codex_ghost
-    res = codex_cli.run(prompt, cwd=codex_ghost.BOT_HOME, model=model, sandbox="read-only",
-                        timeout=int(timeout), prefix=codex_ghost._bot_env(),
-                        last_message_dir=codex_ghost.BOT_HOME / ".local" / "state" / "ea-lanes")
+    import codex_harness
+    res = codex_cli.run(prompt, cwd=codex_harness.BOT_HOME, model=model, sandbox="read-only",
+                        timeout=int(timeout), prefix=codex_harness._bot_env(),
+                        last_message_dir=codex_harness.BOT_HOME / ".local" / "state" / "ea-lanes")
     if res.get("harness_error"):
         return {"text": "", "error": res["harness_error"], "cost_usd": None}
     return {"text": res.get("output") or "", "error": "", "cost_usd": None}

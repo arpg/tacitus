@@ -16162,13 +16162,13 @@ _HARNESS_TURNS = {"codex": _codex_turn_live}
 def _codex_ghost_turn(*, run_id, channel, thread_ts, user_id, user_msg, task_block, cr,
                       elapsed, response, model, prompt="", fresh_prompt="", claude_cwd="") -> None:
     """Hand one finished Claude turn to the Codex ghost arm
-    (codex_ghost.enqueue): the same prompt runs on Codex as the resident
+    (codex_harness.enqueue): the same prompt runs on Codex as the resident
     through the production turn path with posting off (codex_turn,
     live=False), is recorded and judged against Claude's reply. Returns
     at once; with no window open the enqueue is a one-line skip. Never
     raises."""
     try:
-        from preprocessor import codex_ghost as _cg
+        from preprocessor import codex_harness as _cg
         if not _cg.active("chat"):
             return
         tools = []
