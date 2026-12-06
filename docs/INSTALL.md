@@ -7,7 +7,7 @@ the first week, the EA asks you one question a day to learn your
 preferences.
 
 Setup runs every command it can. A fresh `assistant` install with the
-web chat, on Linux, needs seven steps from you once IT has registered
+web chat, on Linux or macOS, needs seven steps from you once IT has registered
 the app: one command that needs your password, the sign-ins in a
 browser, and your phone. [Your steps](#your-steps) lists them. A
 `reviewer` install without Google needs three.
@@ -133,8 +133,8 @@ ask. The page's "More questions" link, or
    setup resumes where it stopped.
 4. **Google** (optional). The accounts to read, a sign-in, the
    `EA-Managed` calendar, and your working hours.
-5. **The service account.** On Linux it is part of the one root step
-   (step 6 below). Then, only when Codex is on this machine,
+5. **The service account.** It is part of the one root step (step 6
+   below). Then, only when Codex is on this machine,
    one question: Claude or Codex. You can change it later in the chat's
    Settings, then Models.
 6. **Chat** (`assistant` and `collaborator`). Setup asks which: the web chat
@@ -203,15 +203,15 @@ as `assistant`. With Slack in place of the web chat, the Slack app
 (SETUP.md "Slack") comes before step 6 and there is no step 7.
 
 Each part of step 6 is its own script, which also runs alone: the one
-command only orders them and asks once. On macOS no such script orders
-them yet, so step 6 is five steps of its own, with the overlay and the
-cron lines setup runs between them (SETUP.md "macOS notes" and
-"launchd"): `sudo ./scripts/install/setup-ea-user-macos.sh`,
-`cd / && sudo -u ea-bot env HOME=/Users/ea-bot /Users/ea-bot/.local/bin/claude setup-token`,
-`sudo tailscale serve --bg --https=8444 --set-path /chat http://127.0.0.1:8470/chat`,
-`sudo bash deploy/macos/install-services.sh` and
-`sudo bash deploy/enable-mail-mediation.sh`: eleven steps for
-`assistant`.
+command only orders them and asks once. On macOS step 6 is the same command,
+with the same one screen; it takes the macOS order in
+`deploy/apply-host-macos.sh` (SETUP.md "macOS notes" and "launchd"): the
+account with `dscl` (`scripts/install/setup-ea-user-macos.sh`), the
+overlay, ea-bot's token login (ea-bot has no keychain), the web chat's
+`tailscale serve` line, the LaunchDaemons
+(`deploy/macos/install-services.sh`), mail mediation
+(`deploy/enable-mail-mediation.sh`) and the cron lines: seven steps for
+`assistant`, as on Linux.
 
 ### Use Tacitus on your other devices
 
@@ -269,8 +269,9 @@ python3 scripts/ea-doctor.py --profile <name>   # check each part the mode needs
 The doctor prints PASS, WARN or FAIL for each part. Each FAIL carries
 its fix and the SETUP.md section that explains it. Warnings about
 features your mode does not use are expected. Run it again at any
-time. On Linux, the root step is step 6 above; run it again at any time,
-from the copy in `/opt/ea-system`, and it runs only what is missing:
+time. The root step is step 6 above; run it again at any time, from the
+copy in `/opt/ea-system` (on macOS from your checkout), and it runs only
+what is missing:
 
 ```bash
 sudo bash /opt/ea-system/deploy/apply-host.sh   # run each root step the boundary audit finds missing
@@ -349,12 +350,13 @@ sudo bash /opt/ea-system/deploy/apply-host.sh  # run any root step the new code 
 python3 scripts/ea-doctor.py                   # check the result
 ```
 
-On macOS the root step after an update is
+On macOS run `apply-host.sh` from your checkout. Its services step runs
+only when a LaunchDaemon is missing or not loaded, so after an update
+that changes the LaunchDaemons or the launcher, also run
 `sudo bash deploy/macos/install-services.sh` from your checkout, which
-rewrites the LaunchDaemons and the launcher; `apply-host.sh` there runs
-only mail mediation and prints the Linux-only steps as not available.
+rewrites them. The audit's Linux-only scripts print as not available.
 
-`apply-host.sh` is the one root step on Linux, at the install and after every update.
+`apply-host.sh` is the one root step on Linux and macOS, at the install and after every update.
 On an install that has them it says in one line that the install's own
 steps are done (the service account, the overlay, the Claude login, the
 web chat's address, the hardening, the cron lines). Then it runs the

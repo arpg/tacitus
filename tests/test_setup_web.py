@@ -246,13 +246,11 @@ def test_the_chat_screen_writes_what_the_terminal_writes(start, monkeypatch, tmp
     keys = {q["key"] for p in doc["phases"] for q in p["questions"]}
     assert "slack-bot-token" not in keys and "web-chat-host" in keys
     commands = [cmd for step in doc["finish"] for cmd in step["commands"]]
-    if sys.platform == "darwin":
-        assert user_init.WEB_SERVE_LINE in commands
-        (step,) = [s for s in doc["finish"] if s["title"] == "Publish the web chat on your tailnet"]
-    else:  # the one root step publishes it
-        assert "sudo bash deploy/apply-host.sh" in commands
-        (step,) = [s for s in doc["finish"] if s["title"] == "Run the one root step"]
-        assert "web chat" in step["why"]
+    # the one root step publishes it, on Linux and macOS alike
+    assert "sudo bash deploy/apply-host.sh" in commands
+    assert user_init.WEB_SERVE_LINE not in commands
+    (step,) = [s for s in doc["finish"] if s["title"] == "Run the one root step"]
+    assert "web chat" in step["why"]
     assert "'Slack'" not in step["text"]
     # a bad host comes back under its key
     status, doc = c.post("chat", {"chat-platform": "web", "web-chat-host": "https://x"})
@@ -491,12 +489,10 @@ def test_every_step_names_a_script_that_exists(platform, profile):
                                  env={"GRAPH_AUTH_METHOD": "device_code"})
     commands = [cmd for s in steps for cmd in s["commands"]]
     assert "python3 preprocessor/graph_client.py" in commands
-    if platform == "darwin":
-        assert f"./scripts/install/setup.sh --profile {profile} --install-cron" in commands
-        assert "sudo ./scripts/install/setup-ea-user-macos.sh" in commands
-    else:  # the one root step creates the account and installs the cron lines
-        assert "sudo bash deploy/apply-host.sh" in commands
-        assert not any("setup-ea-user" in c or "--install-cron" in c for c in commands)
+    # the one root step creates the account and installs the cron lines
+    assert "sudo bash deploy/apply-host.sh" in commands
+    assert not any("setup-ea-user" in c or "--install-cron" in c or "install-services" in c
+                   or "enable-mail-mediation" in c for c in commands), (platform, commands)
     for cmd in commands:
         for path in re.findall(r"(?:\./|/home/ea-bot/ea-system/|/Users/ea-bot/ea-system/)?"
                                r"((?:scripts|preprocessor|deploy)/[\w./-]+\.(?:py|sh))", cmd):

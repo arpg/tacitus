@@ -114,13 +114,13 @@ docs/INSTALL.md "Your steps" and `/setup` read):
   config templates the page did not write, the saved cron lines;
 - the Graph and Google sign-ins (a browser redirect on this machine or a
   pasted address), and the writing-style scan, which reads sent mail;
-- on Linux, the one root step (`sudo bash deploy/apply-host.sh`): the
-  service account, the install overlay, ea-bot's Claude login, the web
-  chat's `tailscale serve` line, the hardening and services, the cron
-  install and the remaining root steps, with one screen of values first;
-  on macOS, those as separate steps (then mail mediation); the Slack app
-  on a Slack install; the doctor, the first briefing, the first-week
-  questions.
+- the one root step (`sudo bash deploy/apply-host.sh`), on Linux and
+  macOS: the service account, the install overlay, ea-bot's Claude login,
+  the web chat's `tailscale serve` line, the hardening and services
+  (on macOS the LaunchDaemons, then mail mediation), the cron install
+  and the remaining root steps, with one screen of values first; the
+  Slack app on a Slack install; the doctor, the first briefing, the
+  first-week questions.
 
 Also terminal only: more than one group list or deadline domain per
 run, `--style-only`, and the one model question, Claude or Codex, which

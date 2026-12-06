@@ -789,9 +789,9 @@ Both scripts are idempotent and do the same things, in this order:
    send or see a token. If the tokens are not signed in yet it arms
    mediation and says how to finish; re-run it with `sudo` after the
    sign-ins. On macOS the mediator is a LaunchDaemon, so the script does
-   not run here: in every mode, run
-   `sudo bash deploy/macos/install-services.sh` and then
-   `sudo bash deploy/enable-mail-mediation.sh` ([launchd](#launchd)).
+   not run here: the one root step runs
+   `deploy/macos/install-services.sh` and then
+   `deploy/enable-mail-mediation.sh` after it ([launchd](#launchd)).
 8. Verify: the user and group exist, sudo works, the deployed source is
    readable and not writable by ea-bot, state is writable, and your home
    is private.
@@ -946,7 +946,10 @@ loaded by a root-owned launcher from `~/.ea-private/bot.env` and
 `secrets.env`: the mail mediator always, and the chat bot only when the
 mode has a chat platform. `--status` reports and `--remove` undoes.
 Then `sudo bash deploy/enable-mail-mediation.sh` turns mediation on (on
-Linux `scripts/install/setup-ea-user.sh` runs it). On a chat mode, run the services
+Linux `scripts/install/setup-ea-user.sh` runs it). The one root step,
+`sudo bash deploy/apply-host.sh`, runs both in that order, with the
+values its one screen confirmed (`--confirmed`), so the seed asks
+nothing. On a chat mode, run the services
 script after the chat platform is configured: its third step seeds
 `~/.ea-private/chat.json` from the `chat` block only when that file is
 missing. The design, the
@@ -1158,8 +1161,8 @@ Europe/Lisbon --until 2026-05-20`; it reverts to the home timezone after
 
 ## Hardening
 
-`sudo bash deploy/apply-host.sh` is the one root step on Linux. On a new
-install, from your checkout, it first takes the install's own root steps,
+`sudo bash deploy/apply-host.sh` is the one root step, on Linux and
+macOS. On a new install, from your checkout, it first takes the install's own root steps,
 in order and each only when its check finds it missing: the service
 account (`scripts/install/setup-ea-user.sh`), the install overlay,
 ea-bot's year-long Claude login (`scripts/install/ea-bot-token.sh`), the
@@ -1179,10 +1182,14 @@ Then, and on every run after setup and after every update
 (`sudo bash /opt/ea-system/deploy/apply-host.sh`), it runs every step
 below that the boundary audit finds missing, in order, and checks again.
 On an install where the install's own steps are done it says so in one
-line and asks nothing. On macOS it runs mail mediation only and prints
-the other steps as not available (they are Linux-only; the macOS root
-step is `deploy/macos/install-services.sh`). The sections below say what
-each step does.
+line and asks nothing. On macOS the install's own steps take the macOS
+order (`deploy/apply-host-macos.sh`, behind the same one screen): the
+service account (`scripts/install/setup-ea-user-macos.sh`), the overlay,
+ea-bot's token login, the `tailscale serve` line, the LaunchDaemons
+(`deploy/macos/install-services.sh --confirmed`, [launchd](#launchd)),
+mail mediation and the cron lines. Of the audit's scripts it runs mail
+mediation only and prints the others as not available (they are
+Linux-only). The sections below say what each step does.
 
 The bot and the mail mediator run as you, but by default they load their
 environment and run their code from ea-bot's home, which ea-bot can
@@ -1573,8 +1580,9 @@ The install is the same on a Mac; these are the differences.
 - **Services**: launchd, through `deploy/macos/install-services.sh`,
   which is also the hardening step ([launchd](#launchd)), in every
   mode. Order: the service account, the chat platform and its secret
-  (in a chat mode), then the services, then
-  `sudo bash deploy/enable-mail-mediation.sh`.
+  (in a chat mode), then the services, then mail mediation; after the
+  chat answers, `sudo bash deploy/apply-host.sh` runs them in that
+  order ([Hardening](#hardening)).
 - **Google OAuth**: copy the config templates before
   `google_calendar_client.py --setup`, which reads
   `scheduling-preferences.json`; with the OAuth app still in "Testing",

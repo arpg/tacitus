@@ -57,6 +57,12 @@ evaluates them as shell.
 
 ## Order
 
+The one root step, `sudo bash deploy/apply-host.sh` from the checkout,
+runs these in this order, each only when its check finds it missing, with
+the values its one screen confirmed (`deploy/apply-host-macos.sh`; the
+overlay, ea-bot's token login and the `tailscale serve` line sit between
+steps 1 and 3, and the cron lines come last). Each also runs alone:
+
 1. `sudo bash scripts/install/setup-ea-user-macos.sh` (the service account and its own
    Claude Code).
 2. On `assistant` and `collaborator`, the chat platform (SETUP.md "Web
@@ -72,7 +78,8 @@ evaluates them as shell.
    `~/.ea-private/chat.json` and re-run the installer.
    Step 3 never asks a question (it runs two sudo hops down, where a typed
    answer does not arrive): a value the seed must confirm comes as a flag
-   it passes through (`--calendar-account <addr>`, `--profile-name "<name>"`,
+   it passes through (`--confirmed FILE` from the one root step's screen,
+   `--calendar-account <addr>`, `--profile-name "<name>"`,
    `--calendar-id`, the `--chat-*` flags of `owner_trust.py seed`), or you
    run `python3 preprocessor/owner_trust.py seed` at a terminal first. A
    missing value stops the installer before step 4 and prints both forms.
