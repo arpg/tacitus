@@ -187,5 +187,7 @@ follow the calendar setting, not the mail one.
 A verb that changes labels (an archive, `mark-read`, the tagger's labels,
 the admissions label) needs the Gmail sign-in that allows label changes.
 Without it the answer says so and names the owner's command
-(`gmail_client.py setup --email <account> --labels`); tell the owner in
-one line and go on with the reads.
+(`gmail_client.py setup --email <account> --labels`). A sign-in without
+it is the owner's choice: go on with the reads and do not raise it. Only
+when the owner asked for the change that failed, say in one line that
+the sign-in does not allow it and give the command.

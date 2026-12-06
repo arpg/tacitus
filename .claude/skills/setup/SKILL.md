@@ -231,14 +231,14 @@ create one themselves. Choose by the answer:
 Check before moving on:
 `python3 preprocessor/graph_actions.py calendar-view --days 1`.
 
-**No Microsoft account at all** (mail is in Gmail): skip everything
-above. Write `answers-auth.json` with `"mail-source": "gmail"`,
-`"gmail-account": "<their address>"` and `"gmail-sign-in-now": false`,
-run the `auth` phase, then delete the file. Section 4's Google OAuth app
-is then required (with the Gmail API turned on), and its sign-ins are
-the two lines in docs/SETUP.md "Gmail, with no Microsoft account". Check:
-`python3 preprocessor/google_calendar_client.py --test` and the doctor's
-`auth: gmail sign-in` row.
+**No Microsoft account at all** (mail is in Gmail): skip everything above.
+Write `answers-auth.json` with `"mail-source": "gmail"`,
+`"gmail-account": "<their address>"`, `"gmail-sign-in-now": false` and,
+when `python3 preprocessor/published_apps.py gmail-labels` prints `asked`
+and the account has no sign-in, `"gmail-labels"` (ask its question). Run
+the `auth` phase, delete the file, and do section 4's Google OAuth app
+(Gmail API on); the sign-ins are the two lines the phase printed. Check:
+the doctor's `auth: gmail sign-in` and `auth: google calendar sign-in` rows.
 
 ## 4. Google Calendar and Drive (all modes, recommended)
 

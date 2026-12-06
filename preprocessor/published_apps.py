@@ -174,6 +174,43 @@ def google_client_source(secret_file: Path) -> str:
     return "published" if PUBLISHED_GOOGLE_CLIENT_ID else ""
 
 
+# Whether a new Gmail install asks for label changes (gmail.modify) at its
+# first sign-in through the published client. gmail.modify is a restricted
+# scope: until Google's review approves it for the published client, a
+# sign-in that asks for it meets the unverified-app screen and counts
+# toward the 100-user cap. So it stays False until the maintainer flips it
+# here, after the approval (docs/published-oauth-apps.md, "Maintainer
+# steps"). It lives in the code, not in a config file: the resident can
+# write ~/.ea, and an owner process takes no scope request from there.
+# A sign-in through the person's own client asks whatever this says, and
+# an install that has signed in already is never asked again.
+GMAIL_LABELS_AT_NEW_SIGN_IN = False
+
+
+def gmail_labels_offered(secret_file: Path) -> bool:
+    """Whether a new Gmail install's setup asks for label changes at its
+    first sign-in: always through the person's own Google client (or with
+    no client yet and none published, when the person makes their own),
+    through the published client only once GMAIL_LABELS_AT_NEW_SIGN_IN is
+    on."""
+    return google_client_source(secret_file) != "published" or GMAIL_LABELS_AT_NEW_SIGN_IN
+
+
+def gmail_labels_line(secret_file: Path) -> str:
+    """One line for the setup skill and the maintainer: "asked: <why>"
+    when a new Gmail install's first sign-in asks for label changes, else
+    "not asked: <why>"."""
+    source = google_client_source(secret_file)
+    if source == "file":
+        return "asked: a new Gmail sign-in goes through your own Google client"
+    if source == "":
+        return "asked: a new Gmail sign-in goes through the Google client you make"
+    if GMAIL_LABELS_AT_NEW_SIGN_IN:
+        return "asked: the Tacitus client is approved for label changes"
+    return ("not asked: the Tacitus client is not approved for label changes yet "
+            "(GMAIL_LABELS_AT_NEW_SIGN_IN in preprocessor/published_apps.py)")
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -189,7 +226,14 @@ if __name__ == "__main__":
                           "nothing; all: every scope the registration lists)")
     url.add_argument("--tenant", default="organizations",
                      help="the tenant id or domain (default: organizations)")
+    sub.add_parser("gmail-labels",
+                   help="say whether a new Gmail install's first sign-in asks for label changes")
     args = ap.parse_args()
+    if args.cmd == "gmail-labels":
+        import os
+        ea = Path(os.environ.get("EA_DIR") or Path.home() / ".ea")
+        print(gmail_labels_line(ea / "auth" / "google_client_secret.json"))
+        raise SystemExit(0)
     link = admin_consent_url(args.profile, args.tenant)
     if not link:
         raise SystemExit("The Tacitus app is not registered yet: PUBLISHED_GRAPH_CLIENT_ID "
