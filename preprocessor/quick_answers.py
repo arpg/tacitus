@@ -50,9 +50,7 @@ Each answer returns a line for the conversation's model session
 """
 from __future__ import annotations
 
-import contextlib
 import json
-import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -62,11 +60,13 @@ from typing import Any, Callable
 try:
     import brand as _brand
     import card_text as _ct
+    import owner_trust as _ot
     from chat import thread_state as _ts
     from chat.types import ActionEvent, MessageRef
 except ModuleNotFoundError:  # imported as preprocessor.quick_answers
     from preprocessor import brand as _brand
     from preprocessor import card_text as _ct
+    from preprocessor import owner_trust as _ot
     from preprocessor.chat import thread_state as _ts
     from preprocessor.chat.types import ActionEvent, MessageRef
 
@@ -225,8 +225,10 @@ class Failures:
     """The turns that ended in a failure the bot posted, one per
     conversation: {"<channel>|<thread>": {"msg_id", "user_msg", "kind",
     "at"}}. Kept in an owner-private JSON file (mode 0600), so a restart
-    keeps it. A newer failure in the conversation takes the place of an
-    older one; KEEP rows at most, none older than RETRY_HOURS."""
+    keeps it. A retry runs its text as the owner's message, so it is read
+    and written only through owner_trust's checks; a file that fails them
+    counts as none. A newer failure in the conversation takes the place of
+    an older one; KEEP rows at most, none older than RETRY_HOURS."""
 
     KEEP = 200
 
@@ -236,8 +238,8 @@ class Failures:
 
     def _load(self) -> dict:
         try:
-            doc = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+            doc = json.loads(_ot.read_owner_file(self.path))
+        except (OSError, ValueError, _ot.OwnerTrustError):
             return {}
         return doc if isinstance(doc, dict) else {}
 
@@ -255,18 +257,8 @@ class Failures:
             while len(rows) > self.KEEP:
                 rows.pop(min(rows, key=lambda k: float(rows[k].get("at") or 0)))
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd, tmp = None, self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-            try:
-                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-                with os.fdopen(fd, "w") as fh:
-                    fd = None
-                    json.dump(rows, fh, indent=1, sort_keys=True)
-                os.replace(tmp, self.path)
-            finally:
-                if fd is not None:
-                    os.close(fd)
-                with contextlib.suppress(OSError):
-                    tmp.unlink()
+            _ot.write_owner_file(self.path, json.dumps(rows, indent=1, sort_keys=True) + "\n",
+                                 mode=0o600)
 
     def find(self, channel: str, thread: str, *, now: float | None = None) -> dict | None:
         """The conversation's failed turn from the last RETRY_HOURS, or None."""

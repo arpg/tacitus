@@ -632,8 +632,11 @@ _LIVE_RUNS = _turn_cancel.LiveRuns()
 # withdrawn and never starts.
 _WITHDRAWN = _turn_cancel.Withdrawn()
 # The turns that ended in a failure the bot posted, one per conversation,
-# for a typed "try again" (quick_answers.Failures).
-_QUICK_FAILURES = _quick.Failures(_private_state("failed-turns.json"))
+# for a typed "try again" (quick_answers.Failures). The file holds the text
+# a retry runs as the owner's message, so it lives in the owner-private dir
+# alone: no copy is ever taken from the resident's space (_private_state
+# would take one).
+_QUICK_FAILURES = _quick.Failures(_chat.private_dir() / "failed-turns.json")
 
 
 class _TurnCancelled(Exception):

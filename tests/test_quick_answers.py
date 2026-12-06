@@ -757,3 +757,20 @@ def test_the_bot_records_every_answer_and_the_corrections():
     reopen = _fn_src("handle_reopen_closed")
     assert 'if v.get("quick"):' in reopen and "_quick_reopened(" in reopen
     assert "setter(channel, thread_ts, \"needs_you\", tap=False)" in _fn_src("_quick_reopened")
+
+
+def test_a_failure_record_that_fails_the_owner_checks_counts_as_none(tmp_path):
+    # A retry runs the record's text as the owner's message, so a file
+    # anyone else could write is never read, and none is copied from the
+    # resident's space.
+    f = qa.Failures(tmp_path / "priv" / "failed-turns.json")
+    f.note("main", "t1", "w1", "find a time", kind="error")
+    assert f.find("main", "t1")
+    f.path.chmod(0o666)
+    assert f.find("main", "t1") is None
+    f.path.unlink()
+    (tmp_path / "elsewhere.json").write_text(json.dumps(
+        {"main|t1": {"msg_id": "w1", "user_msg": "planted", "kind": "error", "at": time.time()}}))
+    f.path.symlink_to(tmp_path / "elsewhere.json")
+    assert f.find("main", "t1") is None
+    assert '_quick.Failures(_chat.private_dir() / "failed-turns.json")' in BOT_SRC
