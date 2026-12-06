@@ -332,6 +332,7 @@ def test_the_archive_check_week_comes_from_its_record(tmp_path, monkeypatch):
     private = tmp_path / "private"
     private.mkdir(mode=0o700)
     monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(ledger_sync._owner_trust, "hosts_ea_tree", lambda: False)
     monkeypatch.setattr(ledger_sync, "_zone", lambda: ZONE)
     for day, k in (("2026-11-29", 0), ("2026-11-30", 2), ("2026-12-06", 1), ("2026-12-07", 5)):
         ledger_sync._record_run({"at": f"{day}T18:00:00Z", "day": day, "runs": 96, "compared": 96,
