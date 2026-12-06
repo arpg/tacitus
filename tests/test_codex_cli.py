@@ -413,3 +413,18 @@ def test_build_turns_on_live_web_search_only_when_asked(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_a_hosted_web_search_is_kept_in_the_trace_as_a_read():
+    events = "\n".join([
+        json.dumps({"type": "item.completed", "item": {"id": "i1", "type": "web_search",
+                                                        "query": "example energy contact"}}),
+        json.dumps({"type": "item.completed", "item": {"id": "i2", "type": "command_execution",
+                                                        "command": "python3 x/ledger.py get --id a",
+                                                        "aggregated_output": "row", "exit_code": 0}}),
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 2}}),
+    ])
+    p = X.parse_events(events)
+    assert [c["tool"] for c in p["tool_calls"]] == ["web_search", "Bash"]
+    assert p["tool_calls"][0]["input"] == {"query": "example energy contact"}
+    assert p["tool_calls"][0]["output"] == "" and p["tool_calls"][0]["exit_code"] is None

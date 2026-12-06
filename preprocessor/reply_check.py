@@ -6,9 +6,9 @@ open) is only as good as the read behind it, and a reply that says
 something does not exist is only as good as the search behind it. After a
 room turn the bot (ea-chat-bot.py, handle_message_async) runs check() over
 the reply and the turn's own tool calls. A status claim with no read of
-its kind in the turn, or any negative claim, sends the reply back to its
-own session once with the sentences to verify (CLAUDE.md rule 14); the
-second pass returns the reply to post.
+its kind in the turn, or any negative claim, sends the reply back once
+with the sentences to verify (CLAUDE.md rule 14); the second pass
+(reply_check_pass.py) returns the reply to post.
 
 Every trigger is a named pattern below, so the log and the report
 (reply_check_report.py) can say which pattern fired and whether its passes
@@ -24,9 +24,13 @@ Kinds of trigger:
             always (it needs two targeted searches, and the logged passes
             changed such replies even after the turn had searched)
 
-The check applies only to a project room's turn that Claude answered
-(applies()): the second pass resumes that Claude session, which holds no
-turn another harness answered.
+The check applies to a project room's turn that Claude or Codex answered
+(applies(), HARNESSES); reply_check_pass runs the second pass on the
+harness that answered. A turn the local model answered gets none.
+
+The read test is the same for both harnesses: a Codex turn's commands
+arrive as Bash rows with the command line (codex_turn._shape), and its
+hosted web search as a WebSearch row.
 
 Pure: no ledger, no mail, no chat. The bot passes the reply and the tool
 calls in and writes the record this module builds.
@@ -48,6 +52,18 @@ REWRITTEN_BELOW = 0.8
 # for retirement over that window.
 WINDOW_WEEKS = 6
 RETIRE_BELOW_CATCHES = 1
+# The second pass's time limit, on either harness, well past the longest
+# logged pass; a pass that runs past it posts the first reply.
+SECOND_PASS_TIMEOUT_S = 300
+# A pass on a new thread (Codex) gets the turn's commands for their ids:
+# the last this many, each cut to this many characters.
+CONTEXT_COMMANDS = 25
+CONTEXT_COMMAND_CHARS = 300
+# A Codex run reports tokens, not dollars. For the check's share of what
+# the chat cost, its tokens weigh at the API's price ratios: a cached
+# input token at a tenth of a fresh one, an output token at eight.
+CODEX_CACHED_WEIGHT = 0.1
+CODEX_OUTPUT_WEIGHT = 8.0
 
 # ── the triggers ──────────────────────────────────────────────────────
 
@@ -128,25 +144,35 @@ _LEDGER_VERB_RE = re.compile(r"\b(?:get|list|search|show|find)\s+--")
 _MAIL_SCRIPT_RE = re.compile(r"mail_actions\.py|graph_actions\.py|gmail_client\.py")
 _MAIL_VERB_RE = re.compile(
     r"\b(?:search|search-threads|search-mail|get-conversation|get-message|get-thread"
-    r"|list-mail|list-threads|calendar-view)\s+--")
+    r"|list-mail|list-threads|calendar-view|ask)\s+--")
 _MAIL_MCP_RE = re.compile(r"^mcp__claude_ai_Gmail__(?:search|get|list)")
+# A ledger read straight from its database (sqlite3 and a select).
+_LEDGER_DB_RE = re.compile(r"obligations-ledger\.db")
+_SELECT_RE = re.compile(r"\bselect\b", re.I)
+# Claude's web tools and Codex's hosted search (codex_turn._shape names it
+# WebSearch); a page read through a script: fetch_url.py, or web_browser.py
+# read, which a Codex turn's sandbox hands to the mediator.
 _WEB_TOOLS = ("WebSearch", "WebFetch")
+_WEB_SCRIPT_RE = re.compile(r"fetch_url\.py|web_browser\.py\s+read\b")
 
 
 def tool_reads(tool_calls) -> dict:
     """How many live reads the turn made, by kind: ledger, mail, web.
-    tool_calls rows are (name, elapsed, args_summary, result, args_dict)."""
+    tool_calls rows are (name, elapsed, args_summary, result, args_dict),
+    from a Claude run or a Codex one (codex_turn._shape)."""
     n = {"ledger": 0, "mail": 0, "web": 0}
     for tc in tool_calls or []:
         name = tc[0] if tc else ""
         full = tc[4] if len(tc) > 4 and isinstance(tc[4], dict) else {}
         text = str(full.get("command", "")) if full else str(tc[2] if len(tc) > 2 else "")
-        if name in _WEB_TOOLS or (name == "Bash" and "fetch_url.py" in text):
+        if name in _WEB_TOOLS or (name == "Bash" and _WEB_SCRIPT_RE.search(text)):
             n["web"] += 1
         elif _MAIL_MCP_RE.match(name) or (
                 name == "Bash" and _MAIL_SCRIPT_RE.search(text) and _MAIL_VERB_RE.search(text)):
             n["mail"] += 1
-        elif name == "Bash" and _LEDGER_SCRIPT_RE.search(text) and _LEDGER_VERB_RE.search(text):
+        elif name == "Bash" and (
+                (_LEDGER_SCRIPT_RE.search(text) and _LEDGER_VERB_RE.search(text))
+                or (_LEDGER_DB_RE.search(text) and _SELECT_RE.search(text))):
             n["ledger"] += 1
     return n
 
@@ -200,10 +226,37 @@ def check(reply: str, tool_calls) -> dict:
             "reasons": reasons, "patterns": pats, "bounce": bool(reasons)}
 
 
-def applies(scope_kind: str, *, claude_turn: bool, enabled: bool) -> bool:
-    """Whether a turn gets the check: a project room's turn that Claude
-    answered, with the check switched on (ea_config room_reply_check)."""
-    return bool(enabled and claude_turn and scope_kind == "project")
+# The harnesses whose turns get the second pass (reply_check_pass): Claude
+# resumes its session; Codex starts a new thread on the verify prompt.
+HARNESSES = ("claude", "codex")
+
+
+def harness_of(*, claude: bool, codex: bool) -> str:
+    """The harness that answered a turn: "claude" for a Claude run,
+    "codex" for a turn the Codex arm answered, "local" for a turn the
+    on-prem model answered (the live scheduling agent, the pipeline)."""
+    return "claude" if claude else "codex" if codex else "local"
+
+
+def applies(scope_kind: str, *, harness: str, enabled: bool) -> bool:
+    """Whether a turn gets the check: a project room's turn that a harness
+    in HARNESSES answered, with the check switched on (ea_config
+    room_reply_check)."""
+    return bool(enabled and harness in HARNESSES and scope_kind == "project")
+
+
+def codex_units(usage: dict | None) -> float:
+    """A Codex run's tokens as one cost figure: fresh input at 1, cached
+    input at CODEX_CACHED_WEIGHT, output at CODEX_OUTPUT_WEIGHT. The
+    run's `input_tokens` counts its cached ones too."""
+    u = usage if isinstance(usage, dict) else {}
+    try:
+        inp = max(int(u.get("input_tokens") or 0), 0)
+        cached = min(max(int(u.get("cached_input_tokens") or 0), 0), inp)
+        out = max(int(u.get("output_tokens") or 0), 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return round((inp - cached) + cached * CODEX_CACHED_WEIGHT + out * CODEX_OUTPUT_WEIGHT, 1)
 
 
 # ── what the second pass changed, as numbers ──────────────────────────
@@ -234,16 +287,22 @@ def claim_change(flagged: list[str], final: str) -> dict:
 
 
 def record(*, ts: str, room: str, thread_ts: str, model: str, effort: str, session: str,
-           check_result: dict | None, turn_s: float, turn_total_usd: float) -> dict:
+           check_result: dict | None, turn_s: float, turn_total_usd: float,
+           harness: str = "claude", turn_units: float | None = None) -> dict:
     """The log record of one examined turn, before any second pass. The
     bot adds the pass's fields (pass_fields) to a bounce. Sizes, counts,
     names of patterns and the flagged sentences (in `claims`, as before);
-    never the reply itself."""
+    never the reply itself. `harness` names what answered the turn; a
+    Codex turn's cost is `turn_units` (codex_units), its `session` the
+    Codex thread."""
     c = check_result or {"reads": {}, "reasons": [], "patterns": [], "bounce": False}
-    r = {"ts": ts, "room": room, "thread_ts": thread_ts, "model": model, "effort": effort,
+    r = {"ts": ts, "room": room, "thread_ts": thread_ts, "harness": harness or "claude",
+         "model": model, "effort": effort,
          "session": (session or "")[:8], "bounce": bool(c.get("bounce")),
          "reads_before": c.get("reads") or {}, "turn_s": round(float(turn_s or 0), 1),
          "turn_total_usd": round(float(turn_total_usd or 0), 4)}
+    if turn_units is not None:
+        r["turn_units"] = round(float(turn_units), 1)
     if r["bounce"]:
         r.update({"reasons": c.get("reasons") or [], "patterns": c.get("patterns") or [],
                   "claims": {k: c.get(k) or [] for k in KINDS}})
@@ -254,16 +313,29 @@ def record(*, ts: str, room: str, thread_ts: str, model: str, effort: str, sessi
 
 def pass_fields(*, check_result: dict, first: str, final: str, ok: bool, changed: bool,
                 reads_after: dict, second_s: float, pass_cost: float, session_total_usd: float,
-                verified_by: str, code_results: list | None = None) -> dict:
+                verified_by: str, code_results: list | None = None, pass_units: float | None = None,
+                failure: str = "", held: int = 0, writes: int = 0, drafts_lost: int = 0) -> dict:
     """The second pass's fields of a bounce record: what it read, whether
     it changed the reply and how much of the flagged sentences survived,
     its time and its own cost (the session's running total after it is
-    `session_total_usd`)."""
+    `session_total_usd`; a Codex pass's cost is `pass_units`). `failure`
+    says why a pass gave no reply (the first one posted); `held` counts
+    the first pass's staged cards kept out of the pass's reach, `writes`
+    the write commands the pass ran, `drafts_lost` the first pass's drafts
+    it deleted."""
     flagged = [s for k in KINDS for s in check_result.get(k) or []]
-    return {"reads_after": reads_after, "read_made": bool(sum((reads_after or {}).values())),
-            "second_pass_ok": ok, "changed": changed, "second_pass_s": round(float(second_s), 1),
-            "second_pass_cost_usd": round(float(pass_cost), 3), "cost_is_delta": True,
-            "session_total_usd": round(float(session_total_usd or 0), 4),
-            "first_chars": len(first or ""), "final_chars": len(final or ""),
-            **claim_change(flagged, final if ok else first),
-            "verified_by": verified_by, "code_results": code_results or []}
+    out = {"reads_after": reads_after, "read_made": bool(sum((reads_after or {}).values())),
+           "second_pass_ok": ok, "changed": changed, "second_pass_s": round(float(second_s), 1),
+           "second_pass_cost_usd": round(float(pass_cost), 3), "cost_is_delta": True,
+           "session_total_usd": round(float(session_total_usd or 0), 4),
+           "first_chars": len(first or ""), "final_chars": len(final or ""),
+           **claim_change(flagged, final if ok else first),
+           "verified_by": verified_by, "code_results": code_results or []}
+    if pass_units is not None:
+        out["second_pass_units"] = round(float(pass_units), 1)
+    if failure:
+        out["failure"] = str(failure)[:200]
+    for k, v in (("held", held), ("writes", writes), ("drafts_lost", drafts_lost)):
+        if v:
+            out[k] = int(v)
+    return out

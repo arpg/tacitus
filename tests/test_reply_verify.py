@@ -197,8 +197,10 @@ def test_a_slash_date_is_a_month_and_day_not_a_fraction():
 
 def test_bot_tries_code_before_the_second_pass():
     src = (REPO / "ea-chat-bot.py").read_text()
-    i = src.index("code = _reply_check_code(check, response, cr.tool_calls)")
-    j = src.index('elif check["bounce"]:', i)
-    k = src.index("_reply_check_prompt(check, code)", j)
+    assert "code_read=lambda c: _reply_check_code(c, response, cr.tool_calls)" in src
+    mod = (REPO / "preprocessor" / "reply_check_pass.py").read_text()
+    i = mod.index("code = code_read(check)")
+    j = mod.index('if code and code.get("settled"):', i)
+    k = mod.index("p = second_pass(", j)
     assert i < j < k
-    assert 'verified_by="code"' in src and 'verified_by="claude"' in src
+    assert 'verified_by="code"' in mod and "verified_by=harness" in mod
