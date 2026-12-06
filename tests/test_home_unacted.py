@@ -265,3 +265,31 @@ def test_request_follows_the_change_rule():
                               zone=src.zone, same_day=True)
     assert H.seen_as(src, dict(req, _at=src.now - 60)) == "changed:card"   # a new card is a change
     assert H.seen_as(src, dict(req, _lid="")) == "new"                      # no row: always shown
+
+
+# ── the repeat report's dry run applies the same rules ────────────────
+
+def test_replay_applies_home_rules():
+    import repeat_report as rr
+    from datetime import datetime, timezone
+    at = datetime.fromtimestamp(NOW, timezone.utc)
+
+    def show(ref, key, rows=()):
+        return {"id": "s", "at": at, "day": at.date(), "surface": "home", "section": "left", "ref": ref,
+                "key": key, "rows": list(rows), "conv": "", "case": "", "change": "new", "open": True, "d": {}}
+    threads = {
+        ("r1", ZK): [m(1, "owner", "Plan?", at=NOW - 30 * DAY, history=True, key=ZK)],
+        ("r1", "t5"): [m(1, "owner", "Plan?", at=NOW - 7200), m(2, text="Which one?", at=NOW - 3600)],
+        ("r1", "t6"): [m(1, "owner", "Plan?", at=NOW - 5 * DAY), m(2, text="Which one?", at=NOW - 4 * DAY)],
+        ("r1", "t7"): [m(1, "owner", "Plan?", at=NOW - 7200), m(2, text="Done, filed it.", at=NOW - 3600)],
+    }
+    shows = [show(f"thread:r1:{ZK}", f"ref:thread:r1:{ZK}"),
+             show("thread:r1:t5", "row:sign-ups", rows=["sign-ups"]),
+             show("thread:r1:t6", "ref:thread:r1:t6"),
+             show("thread:r1:t7", "ref:thread:r1:t7"),
+             show("item:gone-row", "row:gone-row", rows=["gone-row"])]
+    got = rr.replay(shows, {}, {}, {}, timezone.utc, threads=lambda ch, k: threads[(ch, k)], merges={})
+    assert [got[i] for i in range(5)] == ["gone", "show", "quiet", "gone", "gone"]
+    assert rr.kind_of(shows[0], None) == "conversation (imported)"
+    assert rr.kind_of(shows[1], None) == "conversation"
+    assert rr.kind_of(show("request:w9", "ref:request:w9"), None) == "request"
