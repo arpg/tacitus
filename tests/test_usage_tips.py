@@ -560,7 +560,7 @@ def test_the_briefing_tick_posts_the_tip_before_the_4am_gate():
     call = src.index("preprocessor/usage_tips.py\" post")
     assert call < src.index("local-due --hour 4 --agent morning-briefing")
     block = src[src.rindex("if [[", 0, call):call]
-    assert '"$AGENT" == "morning-briefing"' in block and '"$HAS_SLACK" == 1' in block
+    assert '"$AGENT" == "morning-briefing"' in block and '"$HAS_CHAT" == 1' in block
     assert "|| true" in src[call:call + 200]
 
 

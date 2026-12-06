@@ -72,8 +72,8 @@ PYTHON3="$(command -v python3)"
 # nothing is posted.
 PROFILE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" profile 2>/dev/null || echo assistant)"
 # `chat` is the platform-neutral name of the feature (the web chat or Slack).
-HAS_SLACK=1
-EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature chat >/dev/null 2>&1 || HAS_SLACK=0
+HAS_CHAT=1
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature chat >/dev/null 2>&1 || HAS_CHAT=0
 # "drafting": false in ea-config.json, in any mode; a failed read counts as off.
 HAS_DRAFTING=1
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature drafting >/dev/null 2>&1 || HAS_DRAFTING=0
@@ -130,7 +130,7 @@ done
 # usage_tips.py posts only on a weekday morning after that day's briefing
 # posted, once a week at most, and is silent on every other tick. A failure
 # never stops the briefing.
-if [[ "$AGENT" == "morning-briefing" && "$NOW" != true && "$HAS_SLACK" == 1 ]]; then
+if [[ "$AGENT" == "morning-briefing" && "$NOW" != true && "$HAS_CHAT" == 1 ]]; then
     EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/usage_tips.py" post \
         >> "$LOG_DIR/usage-tips.log" 2>&1 || true
 fi
@@ -373,7 +373,7 @@ print(items)
             log "Done (no admissions inquiries this week)."
             exit 0
         fi
-        if [[ "$HAS_SLACK" == 1 ]]; then
+        if [[ "$HAS_CHAT" == 1 ]]; then
             "$PYTHON3" -c "
 import sys; sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
 import chat_alerts as alerts
@@ -583,7 +583,7 @@ fi
 # event or a draft card: the bot is the only reader of pending-event.json
 # and the only poster of Send buttons. The skills are written for the chat
 # case, so the agent is told what changes.
-if [[ "$HAS_SLACK" != 1 ]]; then
+if [[ "$HAS_CHAT" != 1 ]]; then
     NO_DRAFTING_LINE=""
     if [[ "${HAS_DRAFTING:-1}" != 1 ]]; then
         NO_DRAFTING_LINE="- Drafting is off on this install (\"drafting\": false): write no draft. Put what a reply should say in the report instead."$'\n'
@@ -1278,7 +1278,7 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
             --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --report "$REPORT_DIR/${AGENT}-latest.md" 2>>"$LOG_FILE" || true)
         [[ -n "$GHOST_NOTE" ]] && log "Codex ghost: $GHOST_NOTE"
     fi
-    if [[ "$HAS_SLACK" == 1 ]]; then
+    if [[ "$HAS_CHAT" == 1 ]]; then
         # `set +e`: without it, errexit + pipefail kill the script the moment
         # the post fails, so POST_RC could only ever be 0 by the time it is
         # tested below and the "Slack post FAILED" branch is unreachable.
@@ -1317,7 +1317,7 @@ sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1]
         echo "=== END POSTED BRIEFING TEXT ==="
     } >> "$LOG_FILE"
     if [[ "$POST_RC" == "0" ]]; then
-        [[ "$HAS_SLACK" == 1 ]] && log "Posted to Slack." || log "Report delivered as a file."
+        [[ "$HAS_CHAT" == 1 ]] && log "Posted to Slack." || log "Report delivered as a file."
         # Record post success so sentinel.py can verify briefings actually
         # landed (a deferral during quiet hours counts as a successful
         # handoff — the flush path delivers it, and the sentinel watches

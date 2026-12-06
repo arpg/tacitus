@@ -76,8 +76,7 @@ a mode turns on.
 | `collaborator` | `assistant` plus project rooms (`#ea-<project>`, one specialist session each), session rooms (`#tmp-<id8>`), the room picker, and a room opened by itself for each project the EA registers. |
 
 The flags behind each mode (`PROFILE_FEATURES` in
-`preprocessor/ea_config.py`; `chat` is the CLI name of the `slack` flag,
-which means any chat front end):
+`preprocessor/ea_config.py`; the `chat` flag means any chat front end):
 
 | mode | chat | buttons | drafting | resident | rooms | plugins |
 |---|---|---|---|---|---|---|

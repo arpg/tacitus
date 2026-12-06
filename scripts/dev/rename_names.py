@@ -607,8 +607,19 @@ def do_moves(fam: Family, log: list[str]) -> None:
             log.append(f"  shim {m.old}")
 
 
+# A name right after an escape in a string literal ("\nHAS_SLACK=0") has
+# no word boundary before it; a rule that starts at one also starts there.
+ESCAPE_EDGE = r"(?:\b|(?<=\\[nt]))"
+
+
+def _compile(pattern: str) -> re.Pattern:
+    if pattern.startswith(r"\b"):
+        pattern = ESCAPE_EDGE + pattern[2:]
+    return re.compile(pattern)
+
+
 def rewrite(text: str, words: list[Word], path: str) -> tuple[str, int]:
-    rules = [(re.compile(w.pattern), w.repl) for w in words if w.applies(path)]
+    rules = [(_compile(w.pattern), w.repl) for w in words if w.applies(path)]
     if not rules:
         return text, 0
     n = 0
@@ -687,7 +698,7 @@ def count(families: list[Family]) -> None:
     print(f"{'family':18} {'old name':44} {'in scope':>8} {'tree':>6}")
     for fam in families:
         for name in fam.old_names:
-            rx = re.compile(name)
+            rx = _compile(name)
             scope = tree = 0
             for p, t in texts.items():
                 if t is None:

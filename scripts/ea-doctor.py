@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
 RESULTS: list[dict] = []
 # Chat-dependent checks are required only when the mode has a chat.
-NEEDS_SLACK = True
+NEEDS_CHAT = True
 # The EA-Managed calendar is required when the mode can create real
 # calendar events (the Create button); in the reviewer mode Google
 # Calendar is optional (docs/SETUP.md "Google OAuth app"), so its checks WARN.
@@ -571,7 +571,7 @@ def _env_fix() -> str:
     """Where ~/.ea/.env comes from on this profile and frontend."""
     graph = ("python3 scripts/install/user_init.py --phase auth (an answers file in the setup skill) writes "
              "the GRAPH_* keys (docs/SETUP.md 'Microsoft Graph app registration')")
-    if not NEEDS_SLACK:
+    if not NEEDS_CHAT:
         return graph
     if CHAT_FRONTEND == "slack":
         return f"{graph}; the Slack ids go there too (docs/SETUP.md 'The Slack environment files')"
@@ -581,7 +581,7 @@ def _env_fix() -> str:
 def check_env(ea_dir: Path) -> dict:
     env = _read_env(ea_dir / ".env")
     if not (ea_dir / ".env").exists():
-        (fail if NEEDS_SLACK else warn)("~/.ea/.env", "missing", _env_fix())
+        (fail if NEEDS_CHAT else warn)("~/.ea/.env", "missing", _env_fix())
     for k in REQUIRED_ENV:
         (ok if env.get(k) else fail)(f"env: {k}", "" if env.get(k) else "unset",
                                      "add it to ~/.ea/.env (docs/SETUP.md 'The Slack environment files'); EA_SLACK_OWNER_ID is your Slack member id")
@@ -722,7 +722,7 @@ def check_owner_trust(ea_dir: Path):
     elif why:
         fail("owner trust: secrets", "; ".join(why), fix_root)
 
-    if NEEDS_SLACK:
+    if NEEDS_CHAT:
         chat = _private_dir() / ot.CHAT_FILE
         try:
             block = json.loads(ot.read_owner_file(chat))
@@ -1339,11 +1339,11 @@ def check_chat(env: dict):
     if CHAT_FRONTEND == "slack":
         check_slack(env)
     elif CHAT_FRONTEND == "memory":
-        if not NEEDS_SLACK:
+        if not NEEDS_CHAT:
             return
         warn("chat: memory frontend", "checks skipped; the memory frontend is for tests",
              "set chat.frontend to web or slack in ~/.ea/config/ea-config.json")
-    if NEEDS_SLACK and "web" in (CHAT_FRONTEND, CHAT_CFG.get("shadow")):
+    if NEEDS_CHAT and "web" in (CHAT_FRONTEND, CHAT_CFG.get("shadow")):
         check_web(CHAT_CFG.get("web") if isinstance(CHAT_CFG.get("web"), dict) else {})
 
 
@@ -1761,7 +1761,7 @@ def check_launchd_services():
         pid = re.search(r"^\s*pid = (\d+)", r.stdout, re.M)
         if r.returncode == 0 and pid:
             ok(f"service: {label}", f"pid {pid.group(1)}")
-        elif required and NEEDS_SLACK:
+        elif required and NEEDS_CHAT:
             fail(f"service: {label}", "not running" if r.returncode == 0 else "not loaded",
                  "sudo bash deploy/macos/install-services.sh; logs: ~/.ea-private/logs/*.launchd.log")
         else:
@@ -1829,7 +1829,7 @@ def check_services():
                 continue
         if state == "active":
             ok(f"service: {unit}")
-        elif required and NEEDS_SLACK:
+        elif required and NEEDS_CHAT:
             fail(f"service: {unit}", state or "unknown",
                  "sudo bash deploy/harden-permissions.sh writes and starts the system unit "
                  "(docs/SETUP.md 'Services')")
@@ -2268,7 +2268,7 @@ def configure(ea_dir: Path, profile: str | None = None, ci: bool = False) -> str
     owner-private chat.json when it passes the checks, else the ea-config.json
     block, which `ci` always uses) and the lists that follow from them.
     Starts from the module defaults each time. Returns the profile."""
-    global NEEDS_SLACK, NEEDS_CALENDAR, DRAFTING, REQUIRED_CONFIG, OPTIONAL_CONFIG, REQUIRED_ENV, OPTIONAL_ENV, REQUIRED_SECRETS
+    global NEEDS_CHAT, NEEDS_CALENDAR, DRAFTING, REQUIRED_CONFIG, OPTIONAL_CONFIG, REQUIRED_ENV, OPTIONAL_ENV, REQUIRED_SECRETS
     global CHAT_FRONTEND, CHAT_CFG
     REQUIRED_CONFIG, OPTIONAL_CONFIG, REQUIRED_ENV, OPTIONAL_ENV, REQUIRED_SECRETS = _LISTS
     try:
@@ -2281,8 +2281,8 @@ def configure(ea_dir: Path, profile: str | None = None, ci: bool = False) -> str
         features = ea_config.profile_features(asked, path)
     except Exception:
         profile = profile if profile in ("reviewer", "assistant", "collaborator") else "assistant"
-        features = {"slack": profile != "reviewer", "buttons": profile != "reviewer"}
-    NEEDS_SLACK = bool(features["slack"])
+        features = {"chat": profile != "reviewer", "buttons": profile != "reviewer"}
+    NEEDS_CHAT = bool(features["chat"])
     # ea_config.py has no calendar feature of its own: the Create button
     # is what makes a real event, so `buttons` decides.
     NEEDS_CALENDAR = bool(features["buttons"])
@@ -2297,7 +2297,7 @@ def configure(ea_dir: Path, profile: str | None = None, ci: bool = False) -> str
         CHAT_FRONTEND = str(CHAT_CFG.get("frontend") or "slack")
     except Exception:
         CHAT_CFG, CHAT_FRONTEND = {}, "slack"
-    if NEEDS_SLACK and CHAT_FRONTEND != "slack":
+    if NEEDS_CHAT and CHAT_FRONTEND != "slack":
         # Another frontend carries the chat: the Slack env, the Slack
         # scheduling channel and the webhooks are not checked at all, and
         # the secrets follow the frontend.
@@ -2305,7 +2305,7 @@ def configure(ea_dir: Path, profile: str | None = None, ci: bool = False) -> str
         OPTIONAL_ENV = tuple(e for e in OPTIONAL_ENV if e != "EA_SCHED_CHANNEL_ID")
         REQUIRED_ENV = ()
         REQUIRED_SECRETS = FRONTEND_SECRETS.get(CHAT_FRONTEND, ())
-    if not NEEDS_SLACK:
+    if not NEEDS_CHAT:
         # No chat platform: no chat key is asked for, required or optional.
         REQUIRED_CONFIG = tuple(c for c in REQUIRED_CONFIG if c not in SLACK_CONFIG)
         OPTIONAL_CONFIG = OPTIONAL_CONFIG + SLACK_CONFIG
@@ -2344,9 +2344,9 @@ def main() -> int:
     check_profile_name(ea_dir, a.profile, a.ci)
     if not DRAFTING:
         ok("drafting", 'off ("drafting": false): no reply drafts are written')
-    if not NEEDS_SLACK:
+    if not NEEDS_CHAT:
         check_reports(ea_dir)
-    if NEEDS_SLACK:
+    if NEEDS_CHAT:
         check_frontend(a.ci)
     check_repo()
     check_templates()
@@ -2354,7 +2354,7 @@ def main() -> int:
         check_users_and_dirs(ea_dir)
         check_config(ea_dir)
         check_install_overlay(ea_dir)
-        if NEEDS_SLACK:
+        if NEEDS_CHAT:
             check_private(ea_dir)
         env = check_env(ea_dir)
         check_backends(ea_dir)
@@ -2373,7 +2373,7 @@ def main() -> int:
         check_privacy_rules()
         check_chat_reads()
         check_model_routing()
-        if not NEEDS_SLACK:
+        if not NEEDS_CHAT:
             check_push()
         check_cron()
         check_persistence_digest()

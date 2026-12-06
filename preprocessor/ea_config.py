@@ -24,14 +24,14 @@ CONFIG_FILE = EA_DIR / "config" / "ea-config.json"
 # on the schedule the user picks (with no bot to read a staged event there
 # are no holds). "assistant" is one chat: the EA channel, the DM for cards
 # and buttons, scheduling and digests in the same app, the resident and
-# plugins. "collaborator" is "assistant" plus project rooms. The `slack`
-# feature means a chat front end of any kind (`chat` is its CLI name).
+# plugins. "collaborator" is "assistant" plus project rooms. The `chat`
+# feature means a chat front end of any kind.
 PROFILES = ("reviewer", "assistant", "collaborator")
 DEFAULT_PROFILE = "assistant"
 PROFILE_FEATURES = {
-    "reviewer":     {"slack": False, "buttons": False, "drafting": True, "resident": False, "rooms": False, "plugins": False},
-    "assistant":    {"slack": True,  "buttons": True,  "drafting": True, "resident": True,  "rooms": False, "plugins": True},
-    "collaborator": {"slack": True,  "buttons": True,  "drafting": True, "resident": True,  "rooms": True,  "plugins": True},
+    "reviewer":     {"chat": False,  "buttons": False, "drafting": True, "resident": False, "rooms": False, "plugins": False},
+    "assistant":    {"chat": True,   "buttons": True,  "drafting": True, "resident": True,  "rooms": False, "plugins": True},
+    "collaborator": {"chat": True,   "buttons": True,  "drafting": True, "resident": True,  "rooms": True,  "plugins": True},
 }
 # A config that names a mode writes "profile_version" beside it. A stored
 # profile without it is an old name: it reads as the mode it was, with the
@@ -986,7 +986,7 @@ def set_profile(name: str, config_path: Path | None = None) -> int:
     if out != stored:
         _write_config(path, out)
     print(f"profile: {mode}. {PROFILE_SUMMARY[mode]}")
-    if PROFILE_FEATURES[before]["slack"] != PROFILE_FEATURES[mode]["slack"]:
+    if PROFILE_FEATURES[before]["chat"] != PROFILE_FEATURES[mode]["chat"]:
         print(f"The chat comes or goes with this change: run "
               f"./scripts/install/setup.sh --profile {mode} --install-cron, then "
               f"python3 scripts/ea-doctor.py --profile {mode}.")
@@ -1004,8 +1004,8 @@ def _main() -> int:
                        help="print the mode's feature flags as JSON")
     p.add_argument("--profile", default=None, choices=[*PROFILES, *LEGACY_PROFILES])
     p = sub.add_parser("feature", allow_abbrev=False, help="exit 0 when the named feature is on")
-    # "chat" is the platform-neutral name for the "slack" feature.
-    p.add_argument("name", choices=sorted([*PROFILE_FEATURES["collaborator"], "chat"]))
+    # "slack" is the old name of the "chat" feature, still accepted.
+    p.add_argument("name", choices=sorted([*PROFILE_FEATURES["collaborator"], "slack"]))
     sub.add_parser("reports", allow_abbrev=False,
                    help="print reports.schedule (weekdays, daily or none)")
     p = sub.add_parser("normalize-profile", allow_abbrev=False,
@@ -1028,7 +1028,7 @@ def _main() -> int:
         return normalize_profile(yes=a.yes)
     if a.cmd == "set-profile":
         return set_profile(a.name)
-    name = "slack" if a.name == "chat" else a.name
+    name = "chat" if a.name == "slack" else a.name  # the old name
     return 0 if profile_features()[name] else 1
 
 

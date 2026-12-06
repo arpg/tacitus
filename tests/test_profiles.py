@@ -154,7 +154,7 @@ def test_config_cli_answers_for_shell_callers():
     assert run("feature", "chat").returncode == 1
     assert run("feature", "drafting").returncode == 1
     assert json.loads(run("features", "--profile", "collaborator").stdout)["rooms"] is True
-    assert json.loads(run("features", "--profile", "email").stdout)["slack"] is False
+    assert json.loads(run("features", "--profile", "email").stdout)["chat"] is False
     env["EA_DIR"] = str(_cfg(None).parent.parent)
     assert run("feature", "slack").returncode == 0
     assert run("feature", "rooms").returncode == 1, "a fresh install is the assistant: no rooms"
@@ -214,7 +214,7 @@ def test_cron_lane_writes_the_report_and_posts_only_with_a_chat():
     assert 'ea_config.py" profile' in src and 'ea_config.py" feature chat' in src
     assert 'REPORT_DIR="$STATE_DIR/reports"' in src
     assert '"$REPORT_DIR/${AGENT}-latest.md"' in src
-    assert 'if [[ "$HAS_SLACK" == 1 ]]; then' in src
+    assert 'if [[ "$HAS_CHAT" == 1 ]]; then' in src
     # the report file is written before the chat decision
     assert src.index('${AGENT}-latest.md') < src.index("alerts.post_to_chat('ea-assistant', msg")
     # with drafting off the no-chat block says so instead of promising drafts
@@ -223,7 +223,7 @@ def test_cron_lane_writes_the_report_and_posts_only_with_a_chat():
 
 def test_setup_and_doctor_take_the_mode():
     setup = (ROOT / "scripts/install/setup.sh").read_text()
-    assert "--profile)" in setup and "HAS_SLACK=1" in setup and "--reports)" in setup
+    assert "--profile)" in setup and "HAS_CHAT=1" in setup and "--reports)" in setup
     assert 'd["profile"] = profile' in setup and 'd["profile_version"] = 2' in setup
     assert 'for path in "$SCRIPT_DIR"/config/*' in setup, "every template is copied"
     assert "review-only|assistant" not in setup

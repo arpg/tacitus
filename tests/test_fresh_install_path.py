@@ -35,7 +35,7 @@ def _run_config_block(ea_dir: Path, profile: str) -> subprocess.CompletedProcess
     script = ("set -euo pipefail\n"
               f"SCRIPT_DIR={shlex.quote(str(REPO))}\nEA_DIR={shlex.quote(str(ea_dir))}\n"
               f"PROFILE={profile}\nPROFILE_ACTION=record\nPROFILE_DRAFTING=\nREPORTS=\n"
-              "HAS_SLACK=0\n" + block)
+              "HAS_CHAT=0\n" + block)
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120,
                           env={**os.environ, "EA_DIR": str(ea_dir)})
 
@@ -95,7 +95,7 @@ def test_setup_no_longer_links_the_code_into_ea_dir():
 
 # ── run-agent.sh: the install overlay and the no-chat block ──────────
 
-def _skill_content(tmp_path: Path, has_slack: str, facts: str | None) -> str:
+def _skill_content(tmp_path: Path, has_chat: str, facts: str | None) -> str:
     code = tmp_path / "code"
     (code / "scripts").mkdir(parents=True)
     (code / "preprocessor").mkdir()
@@ -114,7 +114,7 @@ def _skill_content(tmp_path: Path, has_slack: str, facts: str | None) -> str:
     script = ("set -euo pipefail\n"
               f"PYTHON3={shlex.quote(sys.executable)}\nSCRIPT_DIR={shlex.quote(str(code))}\n"
               f"EA_DIR={shlex.quote(str(ea_dir))}\nSKILL_FILE={shlex.quote(str(skill))}\n"
-              f"LOG_FILE={shlex.quote(str(tmp_path / 'run.log'))}\nHAS_SLACK={has_slack}\n"
+              f"LOG_FILE={shlex.quote(str(tmp_path / 'run.log'))}\nHAS_CHAT={has_chat}\n"
               "PROFILE=email\nAGENT=morning-briefing\nEA_BOT_SCRIPT_DIR=/srv/ea\n"
               'log() { echo "[t] $*" >> "$LOG_FILE"; }\n'
               + block + '\nprintf "%s" "$SKILL_CONTENT"\n')

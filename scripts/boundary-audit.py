@@ -406,7 +406,7 @@ def check_doctor(ctx: Ctx) -> list[dict]:
     doctor.configure(ctx.ea_dir)
     doctor.check_owner_trust(ctx.ea_dir)
     doctor.check_hardening()
-    if doctor.NEEDS_SLACK:
+    if doctor.NEEDS_CHAT:
         doctor.check_private(ctx.ea_dir)
     return [dict(r) for r in doctor.RESULTS]
 

@@ -483,8 +483,8 @@ chat platform; with nothing to read `pending-event.json`, proposed holds
 and events stay text in the report), `assistant` (one chat: the EA
 channel, the DM with the cards, scheduling and digests, the resident,
 plugins; no rooms) and `collaborator` (`assistant` plus project and
-session rooms). `PROFILE_FEATURES` holds the flags; `slack` means any
-chat front end (`chat` on the CLI). A stored name without
+session rooms). `PROFILE_FEATURES` holds the flags; `chat` means any
+chat front end (`feature slack` on the CLI still answers). A stored name without
 `"profile_version": 2` is an older name and reads through
 `LEGACY_PROFILES` (the older `assistant` had rooms, so it reads as
 `collaborator`), with one log line per process, until
@@ -2276,7 +2276,7 @@ The web chat needs no secret, and owner processes take the chat block
 from `~/.ea-private/chat.json` (docs/SECURITY.md, "Owner trust
 rules"). Slack keeps its
 `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and the `EA_SLACK_*` lines in
-`.env`. `ea_config feature chat` is an alias of `feature slack`. The
+`.env`. `ea_config feature slack` is an alias of `feature chat`. The
 unit name stays `ea-chat-bot.service` on every frontend.
 
 ```

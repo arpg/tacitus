@@ -195,13 +195,14 @@ def test_private_dir_env(monkeypatch, tmp_path):
     assert private_dir() == Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".ea-private"
 
 
-def test_feature_chat_aliases_slack(monkeypatch):
-    monkeypatch.setattr(sys, "argv", ["ea_config.py", "feature", "chat"])
+@pytest.mark.parametrize("name", ["chat", "slack"])
+def test_feature_slack_aliases_chat(monkeypatch, name):
+    monkeypatch.setattr(sys, "argv", ["ea_config.py", "feature", name])
     monkeypatch.setattr(ea_config, "profile_features",
-                        lambda *a, **k: {"slack": False, "buttons": True})
+                        lambda *a, **k: {"chat": False, "buttons": True})
     assert ea_config._main() == 1
     monkeypatch.setattr(ea_config, "profile_features",
-                        lambda *a, **k: {"slack": True, "buttons": False})
+                        lambda *a, **k: {"chat": True, "buttons": False})
     assert ea_config._main() == 0
 
 

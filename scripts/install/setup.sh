@@ -106,9 +106,9 @@ case "$PROFILE" in
     reviewer|assistant|collaborator) ;;
     *) echo "scripts/install/setup.sh: could not work out the mode from ea-config.json" >&2; exit 1 ;;
 esac
-HAS_SLACK=0
+HAS_CHAT=0
 case "$PROFILE" in
-    assistant|collaborator) HAS_SLACK=1 ;;
+    assistant|collaborator) HAS_CHAT=1 ;;
 esac
 
 # Load config and secrets as data, never as shell (scripts/owner-io.sh env):
@@ -252,7 +252,7 @@ chmod +x "$SCRIPT_DIR/run-agent.sh"
 if [[ ! -f "$EA_DIR/.env" ]]; then
     echo ""
     echo "=== Environment file ==="
-    if [[ "$HAS_SLACK" == 1 ]]; then
+    if [[ "$HAS_CHAT" == 1 ]]; then
         echo "No $EA_DIR/.env yet. The web chat needs none; a Slack install puts its"
         echo "channel ids there (.env.example in this repo, docs/SETUP.md 'Slack')."
     else
@@ -430,10 +430,10 @@ REPORT_ENTRIES="# Reports on demand (reports.schedule none): no briefing runs fr
 "
 fi
 
-SLACK_CHECK_ENTRIES=""
-SLACK_MAINTENANCE_ENTRIES=""
-if [[ "$HAS_SLACK" == 1 ]]; then
-SLACK_CHECK_ENTRIES="# Scheduling check: hourly during business hours (posts to chat)
+CHAT_CHECK_ENTRIES=""
+CHAT_MAINTENANCE_ENTRIES=""
+if [[ "$HAS_CHAT" == 1 ]]; then
+CHAT_CHECK_ENTRIES="# Scheduling check: hourly during business hours (posts to chat)
 2 8-20 * * 1-5     $CODE_DIR/run-agent.sh scheduling-check >> $OWNER_LOG_DIR/scheduling-check.log 2>&1
 
 # Priority check: every 30 min during business hours (posts to chat)
@@ -443,7 +443,7 @@ SLACK_CHECK_ENTRIES="# Scheduling check: hourly during business hours (posts to 
 # surface on the desk and in the rooms, not as posts)
 3-59/10 7-19 * * 1-5 $CODE_DIR/run-agent.sh intake-check >> $OWNER_LOG_DIR/intake-check.log 2>&1
 "
-SLACK_MAINTENANCE_ENTRIES="# Deferred sends (the Schedule button). Needs the signing key from docs/SETUP.md
+CHAT_MAINTENANCE_ENTRIES="# Deferred sends (the Schedule button). Needs the signing key from docs/SETUP.md
 # 'Cron schedule'; without it the pass refuses and sends nothing.
 */5 * * * *        python3 $CODE_DIR/preprocessor/scheduled_sends.py check >> $OWNER_LOG_DIR/scheduled-sends.log 2>&1
 
@@ -505,7 +505,7 @@ CRONTAB_ENTRIES="
 # ======================================================
 # EA System -- Preprocessor (zero Claude tokens), profile: $PROFILE
 # ======================================================
-${SLACK_CHECK_ENTRIES}
+${CHAT_CHECK_ENTRIES}
 # The preprocessor runs inside each run-agent.sh job below, so it has no
 # line of its own.
 
@@ -536,7 +536,7 @@ ${REPORT_ENTRIES}
 
 # Outbound review: web requests and model web-tool calls that could carry mail out
 45 6 * * *         python3 $CODE_DIR/scripts/outbound-review.py >> $OWNER_LOG_DIR/outbound-review.log 2>&1
-${SLACK_MAINTENANCE_ENTRIES}${WEBCHAT_ENTRIES}${STYLE_ENTRIES}"
+${CHAT_MAINTENANCE_ENTRIES}${WEBCHAT_ENTRIES}${STYLE_ENTRIES}"
 
 # ======================================================
 # Personal plugins (scan ~/.ea/plugins/*/plugin.json for enabled entries)
@@ -732,7 +732,7 @@ fi
 # The bot runs as a system unit (Linux) or a LaunchDaemon (macOS), both
 # written by a root step once the chat platform is configured; this script
 # runs as the owner and writes neither. docs/SETUP.md 'Services'.
-if [[ "$HAS_SLACK" == 1 ]]; then
+if [[ "$HAS_CHAT" == 1 ]]; then
 echo ""
 echo "=== Chat bot service ==="
 echo "Why: the bot connects the chat to Tacitus, and as a service it comes back after a restart."

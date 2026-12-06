@@ -784,7 +784,7 @@ def render_admissions_post(data: dict, senders: list[dict], verdicts: dict,
 def _has_chat() -> bool:
     try:
         import ea_config
-        return bool(ea_config.profile_features()["slack"])
+        return bool(ea_config.profile_features()["chat"])
     except Exception:
         return True
 

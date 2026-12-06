@@ -1105,7 +1105,7 @@ def _no_chat(profile: str) -> bool:
     ea_config = _ea_config()
     if ea_config is None:
         return profile == "reviewer"
-    return not ea_config.PROFILE_FEATURES.get(profile, {}).get("slack", True)
+    return not ea_config.PROFILE_FEATURES.get(profile, {}).get("chat", True)
 
 
 def _chat_plan(tree: Path, given: dict) -> tuple[dict, list[tuple[str, str, str]], str | None]:
