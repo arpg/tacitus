@@ -19338,10 +19338,32 @@ _LAST_INVITE_SWEEP = [0.0]
 INVITE_SWEEP_S = 300
 
 
-def _waiting_invites() -> list:
-    """The events of the Create cards that wait (their stored payloads)."""
-    return [e["payload"] for e in _load_button_payloads().values()
-            if isinstance(e, dict) and isinstance(e.get("payload"), dict)]
+def _invite_hooks():
+    """What the invite offer borrows from the bot (invite_offer.Hooks)."""
+    from preprocessor import invite_offer as _io
+
+    def draw(channel: str, card_id: str, card) -> bool:
+        old = _CARDS.by_ref(channel, card_id) or {}
+        ref = _chat.MessageRef(channel, card_id, str(old.get("card_thread") or card_id), time.time())
+        if not FRONTEND.update_card(ref, card):
+            return False
+        if not FRONTEND.supports("registers_cards"):
+            _CARDS.add(ref, card, code=None)
+        return True
+
+    def create(channel: str, thread_ts: str, e: dict):
+        return _post_event_confirmation(
+            channel or CHANNEL_ID, thread_ts or None, subject=e["subject"], start=e["start"], end=e["end"],
+            attendees=e["attendees"], online=bool(e.get("online")),
+            conversation_id=str(e.get("conversation_id") or ""))
+    return _io.Hooks(
+        read=lambda c: _graph_json("get-conversation", "--conversation-id", c,
+                                   "--max-chars", str(_io.THREAD_CHARS)),
+        staged=lambda: [e["payload"] for e in _load_button_payloads().values()
+                        if isinstance(e, dict) and isinstance(e.get("payload"), dict)],
+        draw=draw, status=_replace_buttons_with_status, create=create,
+        link=lambda ch, ts: FRONTEND.permalink(ch, ts) if _reply_taps_only() else "",
+        warn=log.warning)
 
 
 def _offer_invite(card_channel: str, card_ts: str | None, said: str, draft_id: str,
@@ -19350,92 +19372,37 @@ def _offer_invite(card_channel: str, card_ts: str | None, said: str, draft_id: s
     """After a send left `said` on its card: when the reply confirms a
     meeting time and no invite for it is on the calendar or waits, the card
     keeps that line and gains one button, Send an invite (invite_offer).
-    Outlook only. Runs in the background; a failure costs a log line."""
+    Outlook only; in the background."""
     if not card_ts or not draft_id or email_system != "outlook":
         return
-
-    def run() -> None:
-        try:
-            from preprocessor import invite_offer as _io
-            card = _io.offer(draft_id, conversation_id, draft, said=said,
-                             where={"channel": card_channel, "id": card_ts},
-                             route={"ea_channel": ea_channel, "thread_ts": thread_ts},
-                             read=lambda c: _graph_json("get-conversation", "--conversation-id", c,
-                                                        "--max-chars", str(_io.THREAD_CHARS)),
-                             staged=_waiting_invites())
-            if card is None:
-                return
-            old = _CARDS.by_ref(card_channel, card_ts) or {}
-            ref = _chat.MessageRef(card_channel, card_ts, str(old.get("card_thread") or card_ts),
-                                   time.time())
-            if FRONTEND.update_card(ref, card) and not FRONTEND.supports("registers_cards"):
-                _CARDS.add(ref, card, code=None)
-            log.info(f"Invite offered on the card of ...{draft_id[-12:]}")
-        except Exception as e:
-            log.warning(f"invite offer for ...{draft_id[-12:]} not made: {e}")
-    threading.Thread(target=run, daemon=True).start()
+    from preprocessor import invite_offer as _io
+    threading.Thread(target=_io.after_send, args=(draft_id, conversation_id, draft),
+                     kwargs={"said": said, "where": {"channel": card_channel, "id": card_ts},
+                             "route": {"ea_channel": ea_channel, "thread_ts": thread_ts},
+                             "hooks": _invite_hooks()}, daemon=True).start()
 
 
 @app.action("send_invite")
 def handle_send_invite(ev: "_chat.ActionEvent"):
     """Send an invite on a sent reply's card: the one tap stages the event
-    for its Create card, which alone creates it (invite_offer.tap)."""
+    for its Create card, which alone creates it (invite_offer.on_tap)."""
     if not _verify_button_user(ev) or _reject_if_stale_confirmation(ev, "invite"):
         return
     from preprocessor import invite_offer as _io
-    draft_id = str(_card_value(ev).get("draft_id") or "")
-    channel, card_ts = ev.card.channel, ev.card.id
-    rec = _io.claim(draft_id)
-    _replace_buttons_with_status(channel, card_ts, _io.BUSY_LINE if rec else _io.GONE_LINE)
-    if rec is None:
-        return
-
-    def run() -> None:
-        route = rec.get("route") or {}
-        try:
-            got = _io.tap(draft_id, rec, staged=_waiting_invites())
-            if not got.get("event"):
-                _replace_buttons_with_status(channel, card_ts, _io.result(rec, got["said"]))
-                return
-            e = got["event"]
-            where = _post_event_confirmation(
-                route.get("ea_channel") or CHANNEL_ID, route.get("thread_ts") or None,
-                subject=e["subject"], start=e["start"], end=e["end"], attendees=e["attendees"],
-                online=bool(e.get("online")), conversation_id=str(e.get("conversation_id") or ""))
-            if not where or not where[1]:
-                _io.settle(draft_id, "retired", "not-posted")
-                _replace_buttons_with_status(channel, card_ts, _io.result(
-                    rec, ":warning: The Create card was not posted. Ask me to stage the invite."))
-                return
-            _io.settle(draft_id, "staged")
-            try:
-                link = FRONTEND.permalink(where[0], where[1]) if _reply_taps_only() else ""
-            except Exception:
-                link = ""
-            _replace_buttons_with_status(channel, card_ts, _io.result(rec, _io.staged_line(rec, link)))
-        except Exception as ex:
-            log.warning(f"invite for ...{draft_id[-12:]} not staged: {ex}")
-            _io.again(draft_id)
-            card = dataclasses.replace(_io.card(draft_id, rec),
-                                       failed="The invite was not staged. Try again in a minute.")
-            ref = _chat.MessageRef(channel, card_ts, card_ts, time.time())
-            if FRONTEND.update_card(ref, card) and not FRONTEND.supports("registers_cards"):
-                _CARDS.add(ref, card, code=None)
-    threading.Thread(target=run, daemon=True).start()
+    threading.Thread(target=_io.on_tap, args=(str(_card_value(ev).get("draft_id") or ""), ev.card.channel,
+                                              ev.card.id, _invite_hooks()), daemon=True).start()
 
 
 def _sweep_invite_offers() -> None:
     """Router tick, every INVITE_SWEEP_S: an offer whose time passed, whose
     click window ended, or whose meeting is on the calendar now loses its
-    button (invite_offer.sweep)."""
+    button (invite_offer.sweep_cards)."""
     now = time.time()
     if now - _LAST_INVITE_SWEEP[0] < INVITE_SWEEP_S:
         return
     _LAST_INVITE_SWEEP[0] = now
     from preprocessor import invite_offer as _io
-    for draft_id, rec, line in _io.sweep(staged=_waiting_invites()):
-        log.info(f"Invite offer of ...{draft_id[-12:]} retired")
-        _replace_buttons_with_status(rec.get("channel") or "", rec.get("message_ts") or "", line)
+    _io.sweep_cards(_invite_hooks())
 
 
 def _scheduling_proactive_tick():

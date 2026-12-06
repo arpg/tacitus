@@ -81,6 +81,8 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -850,6 +852,95 @@ def sweep(*, staged=(), now: float | None = None, runner=None, acceptances=None,
             settle(d, "retired", why)
             out.append((d, rec, result(rec, line)))
     return out
+
+
+# ── the bot's three runs ──────────────────────────────────────────────
+
+NOT_POSTED_LINE = ":warning: The Create card was not posted. Ask me to stage the invite."
+FAILED_LINE = "The invite was not staged. Try again in a minute."
+
+
+@dataclass
+class Hooks:
+    """What the bot lends the offer.
+
+    read(conversation id) -> dict       get-conversation, as the owner
+    staged() -> [event]                 the events of the Create cards that wait
+    draw(channel, card id, card) -> bool  the card drawn again in place, its
+                                        button known to the card registry
+    status(channel, card id, line)      the card's buttons give way to a line
+    create(channel, thread, event) -> (channel, card id) | None
+                                        the Create card posted for the event,
+                                        in the conversation the draft came from
+    link(channel, card id) -> str       a link to a card, '' where the chat has none
+    warn(text)                          a log line
+    """
+    read: Callable[[str], dict]
+    staged: Callable[[], list]
+    draw: Callable[[str, str, object], bool]
+    status: Callable[[str, str, str], None]
+    create: Callable[[str, str, dict], object]
+    link: Callable[[str, str], str] = lambda channel, card_id: ""
+    warn: Callable[[str], None] = lambda text: None
+
+
+def after_send(draft_id: str, conversation_id: str, draft: dict, *, said: str, where: dict,
+               route: dict, hooks: Hooks, **kw) -> bool:
+    """After a send left `said` on its card: the offer drawn on that card
+    when the reply confirms a time (offer). True when it was drawn."""
+    try:
+        got = offer(draft_id, conversation_id, draft, said=said, where=where, route=route,
+                    read=hooks.read, staged=hooks.staged(), **kw)
+        return bool(got is not None and hooks.draw(str(where.get("channel") or ""), str(where.get("id") or ""), got))
+    except Exception as e:
+        hooks.warn(f"invite offer for ...{draft_id[-12:]} not made: {e}")
+        return False
+
+
+def on_tap(draft_id: str, channel: str, card_id: str, hooks: Hooks, **kw) -> str:
+    """The whole tap on Send an invite, once the bot checked who pressed it
+    and the click window: claim it, read the time and the calendar again,
+    post the Create card and say so on the card, linked to it. A second tap
+    finds it answered; a Create card that could not be posted gives the
+    offer back with a line on it. Returns what happened."""
+    rec = claim(draft_id)
+    hooks.status(channel, card_id, BUSY_LINE if rec else GONE_LINE)
+    if rec is None:
+        return "gone"
+    route = rec.get("route") or {}
+    try:
+        got = tap(draft_id, rec, staged=hooks.staged(), **kw)
+        if not got.get("event"):
+            hooks.status(channel, card_id, result(rec, got["said"]))
+            return "refused"
+        where = hooks.create(str(route.get("ea_channel") or ""), str(route.get("thread_ts") or ""), got["event"])
+        if not where or not where[1]:
+            settle(draft_id, "retired", "not-posted")
+            hooks.status(channel, card_id, result(rec, NOT_POSTED_LINE))
+            return "not-posted"
+        settle(draft_id, "staged")
+        try:
+            link = hooks.link(where[0], where[1]) or ""
+        except Exception:
+            link = ""
+        hooks.status(channel, card_id, result(rec, staged_line(rec, link)))
+        return "staged"
+    except Exception as e:
+        hooks.warn(f"invite for ...{draft_id[-12:]} not staged: {e}")
+        again(draft_id)
+        drawn = card(draft_id, rec)
+        drawn.failed = FAILED_LINE
+        hooks.draw(channel, card_id, drawn)
+        return "failed"
+
+
+def sweep_cards(hooks: Hooks, **kw) -> int:
+    """The router's sweep: each offer whose button goes now gets its line
+    (sweep). Returns how many."""
+    gone = sweep(staged=hooks.staged(), **kw)
+    for _d, rec, line in gone:
+        hooks.status(str(rec.get("channel") or ""), str(rec.get("message_ts") or ""), line)
+    return len(gone)
 
 
 def report() -> dict:

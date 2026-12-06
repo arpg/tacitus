@@ -400,11 +400,13 @@ def _glue_ns(**over):
     rec = {"updated": [], "added": [], "lines": [], "events": [], "threads": []}
 
     class Thread:
-        def __init__(self, target, daemon=True):
-            self.target = target
+        """The bot's threads, run at once."""
+
+        def __init__(self, target, args=(), kwargs=None, daemon=True):
+            self.run = lambda: target(*args, **(kwargs or {}))
 
         def start(self):
-            self.target()
+            self.run()
 
     class App:
         def action(self, _id):
@@ -496,6 +498,32 @@ def test_a_create_card_that_fails_puts_the_offer_back():
         assert io.load()["draft-1"]["state"] == "offered"
     finally:
         real.tap = orig_tap
+
+
+def test_a_drawing_that_fails_or_an_offer_that_raises_costs_a_line():
+    _private()
+    import invite_offer as real
+    warned, drawn = [], []
+    hooks = real.Hooks(read=lambda c: (_ for _ in ()).throw(RuntimeError("Graph 504")), staged=lambda: [],
+                       draw=lambda ch, i, c: drawn.append(c) or False, status=lambda *a: None,
+                       create=lambda *a: None, warn=warned.append)
+    got = real.after_send("draft-1", "conv-1", {"to": SAM, "subject": "RE: x", "text": "Tuesday at 2 works."},
+                          said="Sent.", where={"channel": "DM", "id": "m-1"}, route={}, hooks=hooks,
+                          ctx=CTX, record={}, now=NOW)
+    assert got is False and warned and "not made" in warned[0] and drawn == []
+
+
+def test_a_create_card_that_was_not_posted_says_so():
+    _private()
+    _offer()
+    import invite_offer as real
+    lines = []
+    hooks = real.Hooks(read=lambda c: {}, staged=lambda: [], draw=lambda *a: True,
+                       status=lambda ch, i, line: lines.append(line), create=lambda ch, th, e: (None, None))
+    assert real.on_tap("draft-1", "DM", "m-1", hooks, now=NOW.timestamp(), runner=_runner([]), acceptances=[],
+                       holds=types.SimpleNamespace(hold_ids=lambda c: [])) == "not-posted"
+    assert lines[0] == real.BUSY_LINE and lines[-1].endswith(real.NOT_POSTED_LINE)
+    assert real.load()["draft-1"]["state"] == "retired"
 
 
 def test_the_sweep_retires_cards_through_the_status_line():
