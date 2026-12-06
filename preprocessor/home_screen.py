@@ -130,7 +130,8 @@ DEFAULT_COMMUTE = "off"
 # Home's store record of what the work record last kept of Home's lists
 # (Home._record_shown).
 SHOWN_STATE = "work-shown"
-# Home's store record of last week's closing line (Home.week_line).
+# Home's store record of last week's closing line and, beside it under
+# "checks", the reply check's line (Home.week_line).
 WEEK_STATE = "closure-week"
 # The agents whose report Home carries, and how Home names each.
 REPORTS = {"morning-briefing": "This morning's briefing", "afternoon-catchup": "This afternoon's update"}
@@ -1630,9 +1631,10 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     """What changed since the visit before this one: {"at", "lines": [{"text",
     "href"?}], "says"}, None on a first visit or with nothing new. `says` is
     what the lines state, as typed facts ([kind, value]: new_requests,
-    closed, finished, answers, report, week_finished): the greeting says
-    none of it. The first visit of a week (the one before it came before
-    Monday) leads with last week's closing line (src.week), once a week."""
+    closed, finished, answers, report, week_finished, week_checks): the
+    greeting says none of it. The first visit of a week (the one before it
+    came before Monday) leads with last week's closing line (src.week) and
+    the reply check's line under it (src.week["checks"]), once a week."""
     prev = _ts((src.checkin or {}).get("prev"))
     if not prev or src.now - prev < 60:
         return None
@@ -1640,6 +1642,9 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
     week = src.week or {}
     if week.get("line") and prev < week_began(src):
         lines.append(({"text": str(week["line"])}, ["week_finished", int(week.get("finished") or 0)]))
+    checks = week.get("checks") if isinstance(week.get("checks"), dict) else {}
+    if checks.get("line") and prev < week_began(src):
+        lines.append(({"text": str(checks["line"])}, ["week_checks", int(checks.get("checks") or 0)]))
     new_reqs = [x for x in got if x["kind"] == "request"]
     reqs = (src.requests or {}).get("waiting") or []
     fresh = [r for r in reqs if isinstance(r, dict) and (_ts(r.get("posted_at")) or 0) > prev
@@ -3116,8 +3121,10 @@ class Home:
         """Last week's closing line into `src` (src.week) on a visit that
         follows one from before this week began, where since() shows it:
         built in code from the ledger's history (closure_scorecard.week_line,
-        no model) once a week and kept in Home's store (WEEK_STATE). A read
-        that fails shows no line."""
+        no model) once a week and kept in Home's store (WEEK_STATE), with
+        the reply check's line for the same week under "checks"
+        (reply_check_report.week_line, from its log). A read that fails
+        shows no line."""
         prev = _ts((src.checkin or {}).get("prev"))
         if not prev or prev >= week_began(src):
             return
@@ -3131,6 +3138,10 @@ class Home:
             except Exception as e:
                 log.warning("home: last week's closing line could not be built: %s", e)
                 return
+            try:
+                got["checks"] = _reply_checks().week_line(today=today, zone=src.zone)
+            except Exception as e:
+                log.warning("home: last week's reply check line could not be built: %s", e)
             self._meta_set(WEEK_STATE, got)
         src.week = dict(got)
 
@@ -3668,6 +3679,15 @@ def _scorecard():
     else:  # preprocessor/ on sys.path
         import closure_scorecard
     return closure_scorecard
+
+
+def _reply_checks():
+    """reply_check_report, beside this module (the reply check's weekly line)."""
+    if __package__:
+        from . import reply_check_report
+    else:  # preprocessor/ on sys.path
+        import reply_check_report
+    return reply_check_report
 
 
 def _work():

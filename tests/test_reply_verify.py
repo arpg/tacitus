@@ -201,4 +201,4 @@ def test_bot_tries_code_before_the_second_pass():
     j = src.index('elif check["bounce"]:', i)
     k = src.index("_reply_check_prompt(check, code)", j)
     assert i < j < k
-    assert '"verified_by": "code"' in src and '"verified_by": "claude"' in src
+    assert 'verified_by="code"' in src and 'verified_by="claude"' in src

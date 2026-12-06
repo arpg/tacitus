@@ -4236,7 +4236,17 @@ project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through
 `get-conversation`); only a contradiction, an unresolved claim or a
-negative claim resumes the session for the second pass. With
+negative claim resumes the session for the second pass. The triggers
+are named patterns in `preprocessor/reply_check.py`, with every
+threshold the check and its report use; a pattern whose logged passes
+caught nothing is retired there with its count. The check runs only on
+a turn Claude answered (a resume reaches no turn another harness
+answered), and every turn it examines is one line of `reply-check.jsonl`:
+a bounce with its patterns, reads, change and cost, a turn that held
+with its time and cost. `reply_check_report.py` reads that log (and the
+bot log for older weeks): catches by trigger and pattern, time, cost
+and its share, a weekly table, a backtest of the trigger set, and the
+weekly line Home shows beside last week's closing line. With
 `chat_sessions: per-topic` (ea-config.json, the default) the EA channel
 and the owner's DM take the same per-thread path: every topic is its own
 session, a topic whose session is new starts with the topic's history,
