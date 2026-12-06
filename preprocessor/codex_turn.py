@@ -590,7 +590,7 @@ def check_prompt(prompt: str, mediated: bool | None = None) -> str:
     needs beside it: where the code is, that the run only reads, and how
     it reaches the web."""
     if mediated is None:
-        mediated = codex_ghost._mediated()
+        mediated = codex_harness._mediated()
     net = CHECK_NET_MEDIATED if mediated else CHECK_NET_SANDBOXED
     return prompt + CHECK_SUFFIX.format(tree=BOT_TREE, ea=REAL_EA_DIR, net=net)
 
@@ -614,8 +614,8 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
     from reply_check import SECOND_PASS_TIMEOUT_S
     timeout = timeout or SECOND_PASS_TIMEOUT_S
     _ensure_live_cwd(runner=scratch_runner)
-    tmp_dir = codex_ghost.ensure_codex_tmp(runner=scratch_runner)
-    prefix = codex_ghost._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
+    tmp_dir = codex_harness.ensure_codex_tmp(runner=scratch_runner)
+    prefix = codex_harness._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
                                    "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
     sent = check_prompt(prompt, mediated)
     started = time.time()
