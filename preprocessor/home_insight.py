@@ -15,11 +15,13 @@ What counts as important (important()): a ledger row is important when
             or p0; the ranking's "high priority", preprocess.build_today_top)
   vip       its sender is on the VIP list (config/vip_senders.txt; the
             ranking's "VIP sender")
-  work      it is a piece of work: a part of an item (`parent_id`), a work
-            case's row (a letter, a review, a form, a report: case_parts,
-            the cases' own rows, a `letter`, `work` or `work_case` record in
-            its metadata) or a review request
-  dated     it carries a date of its own (`deadline`, or type `deadline`)
+  work      it is a piece of work: a part of an item (`parent_id`) or a
+            work case's row (a letter, a review, a form, a report:
+            case_parts, the cases' own rows, a `letter`, `work` or
+            `work_case` record in its metadata)
+  dated     it carries a date of its own (`deadline`), and its type is not
+            a meeting's or one others owe (ledger.types_with: calendar_match,
+            waiting)
   + project and it belongs to a project or a goal in the project store (not
             an area): the two together, never one alone
 
@@ -111,14 +113,15 @@ REST_DAYS = {"split_today": 2, "important_done": 2, "passed_over": 7, "streak": 
 SAID_MAX = 30
 
 IMPORTANT_PRIORITIES = frozenset({"high", "urgent", "p0"})
-WORK_TYPES = frozenset({"ae_review_request"})
 WORK_META = ("letter", "work", "work_case")
-NOT_DATED_TYPES = frozenset({"scheduling", "waiting"})
+# The ledger's traits whose date is not the owner's own commitment: a
+# meeting's (calendar_match) and one others owe (waiting).
+NOT_DATED_TRAITS = ("calendar_match", "waiting")
 OPEN_STATUSES = ("open", "follow_up", "snoozed")
 # An important row in the line's words: its kind, never its title.
 WHAT = {"deadline": "a task", "task": "a task", "response_needed": "a reply", "follow_up": "a follow-up",
         "scheduling": "a meeting to schedule", "reimbursement": "a reimbursement", "draft_pending": "a draft",
-        "dispute": "a dispute", "waiting": "a task", "ae_review_request": "a review"}
+        "dispute": "a dispute", "waiting": "a task"}
 CASE_WHAT = {"letter": "a letter", "review": "a review", "form": "a form", "report": "a report"}
 DAY_S = 86400
 
@@ -184,10 +187,11 @@ def important(row: dict, *, vips=frozenset(), projects=frozenset(), work=frozens
         got.append("priority")
     if str(row.get("from_email") or "").strip().lower() in vips and row.get("from_email"):
         got.append("vip")
-    if (row.get("parent_id") or rid in work or row.get("type") in WORK_TYPES
-            or any(meta.get(k) or row.get(k) for k in WORK_META)):
+    if row.get("parent_id") or rid in work or any(meta.get(k) or row.get(k) for k in WORK_META):
         got.append("work")
-    dated = (bool(row.get("deadline")) or row.get("type") == "deadline") and row.get("type") not in NOT_DATED_TYPES
+    led = _ledger()
+    undated = frozenset().union(*(led.types_with(t) for t in NOT_DATED_TRAITS))
+    dated = bool(row.get("deadline")) and led.canonical_type(row.get("type")) not in undated
     if dated and rid in projects:
         got.append("dated_project")
     return tuple(got)

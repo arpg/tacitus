@@ -895,9 +895,10 @@ close history in `ledger_events`, the project store's links, the work
 cases and the VIP list), never by a model reading mail. An item is
 important when the lane that wrote it marked it high priority, its sender
 is on the VIP list (`config/vip_senders.txt`), it is a piece of work (a
-work case's row or part: a letter, a review, a form, a report; a review
-request), or it has a date of its own and belongs to a project or a goal
-in the project store (a date alone or a project alone is not enough).
+work case's row or part: a letter, a review, a form, a report), or it has
+a date of its own (not a meeting's, not one others owe) and belongs to a
+project or a goal in the project store (a date alone or a project alone
+is not enough).
 Everything else is small. Age and the ranking's score are not signals:
 the ranking lifts an item as it waits, and the insights compare how long
 each kind waits. What is open is what Home lists for the owner (the list

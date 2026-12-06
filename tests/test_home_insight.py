@@ -121,14 +121,15 @@ def test_important_is_priority_vip_work_or_a_dated_project_item_and_never_age():
     assert imp({"id": "a", "type": "task", "parent_id": "item-1"}) == ("work",)
     assert imp({"id": "a", "type": "task", "metadata": json.dumps({"letter": {"case": "lc-1"}})}) == ("work",)
     assert imp({"id": "a", "type": "task"}, work={"a"}) == ("work",)
-    assert imp({"id": "a", "type": "ae_review_request"}) == ("work",)
     # a date alone, or a project alone, is small; both together are important
     assert imp({"id": "a", "type": "deadline", "deadline": "2026-12-04"}) == ()
+    assert imp({"id": "a", "type": "deadline"}, projects={"a"}) == ()          # no date of its own
     assert imp({"id": "a", "type": "task"}, projects={"a"}) == ()
     assert imp({"id": "a", "type": "deadline", "deadline": "2026-12-04"}, projects={"a"}) == ("dated_project",)
     # a meeting's date and a date others owe are not his commitments
     assert imp({"id": "a", "type": "scheduling", "deadline": "2026-12-04"}, projects={"a"}) == ()
     assert imp({"id": "a", "type": "waiting", "deadline": "2026-12-04"}, projects={"a"}) == ()
+    assert imp({"id": "a", "type": "meeting", "deadline": "2026-12-04"}, projects={"a"}) == ()  # an alias
     # an old reply is still small: age is never a signal
     assert imp({"id": "a", "type": "response_needed", "created_at": "2026-01-01T00:00:00Z"}) == ()
 
@@ -204,12 +205,12 @@ def test_important_done_when_the_important_ones_closed_today_and_only_small_ones
 
 def test_passed_over_names_the_oldest_important_item_while_newer_small_ones_close():
     b = Book()
-    old = b.row("rev-1", NOW - 12 * 86400, "ae_review_request")
+    old = b.row("let-1", NOW - 12 * 86400, "task", metadata={"letter": {"case": "lc-9"}})
     for i in range(I.PASSED_MIN):
         b.small(NOW - (10 - i * 0.5) * 86400, NOW - (9 - i * 0.5) * 86400)
     b.small(NOW - 20 * 86400, NOW - 86400)                     # older than it: not newer
     h = b.history()
-    assert kinds(h, {old})["passed_over"] == {"what": "a review", "days": 12, "closed_since": I.PASSED_MIN}
+    assert kinds(h, {old})["passed_over"] == {"what": "a letter", "days": 12, "closed_since": I.PASSED_MIN}
     # not open long enough, or too few closed since: no pattern
     young = Book()
     y = young.big(NOW - 5 * 86400)
