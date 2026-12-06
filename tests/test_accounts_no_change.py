@@ -214,6 +214,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger_sync, "EA_DIR", tmp_path)
     monkeypatch.setattr(ledger_sync, "_load_env", lambda: None)
     monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE", tmp_path / "tick-backoff.json")
+    # The sync as it read before the inbox listing: its per-row way, which
+    # the shadow and listing ways compare against
+    # (tests/test_ledger_sync_reads.py).
+    monkeypatch.setattr(ledger_sync, "reads_mode", lambda: ledger_sync.READS_PER_ROW)
     fake = FakeGraph()
     for verb in ("GET", "POST", "PATCH", "DELETE", "PUT"):
         monkeypatch.setattr(requests, verb.lower(), fake.handler(verb))

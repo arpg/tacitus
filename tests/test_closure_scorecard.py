@@ -285,12 +285,14 @@ def test_week_line_reads_the_week_before_todays(monkeypatch):
     monkeypatch.setattr(sc, "unasked_week", lambda today, zone: seen.append(today) or {
         "made": 5, "sent": 3, "dropped": 2, "open": 0,
         "line": "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."})
+    monkeypatch.setattr(sc, "sync_counts", lambda label: seen.append(label) or {})
     got = sc.week_line(today=TODAY, zone=ZONE, conn=b.conn, missed=[])
     assert got == {"week": LAST, "finished": 2, "caught": 1, "came_back": 0,
                    "line": "Last week 1 of 2 finished items closed without you having to tell Tacitus.",
                    "drafts": {"made": 5, "sent": 3, "dropped": 2, "open": 0},
-                   "drafts_line": "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2."}
-    assert seen == [TODAY]
+                   "drafts_line": "Last week Tacitus made 5 drafts you did not ask for. You sent 3 and dropped 2.",
+                   "sync": {"line": "", "runs": 0, "compared": 0, "disagreed": 0, "rows": 0}}
+    assert seen == [TODAY, LAST]
 
 
 def test_week_line_without_the_draft_count_still_gives_the_closing_line(monkeypatch):
@@ -307,6 +309,39 @@ def test_week_line_without_the_draft_count_still_gives_the_closing_line(monkeypa
 def test_the_weeks_table_carries_the_unasked_drafts_line():
     weeks = [{"week": "2026-W47", "made": 4, "dropped": 1}, {"week": "2026-W48", "made": 3, "dropped": 2}]
     assert sc.unasked_line(weeks) == "Drafts nobody asked for, dropped of made: 2026-W47 1 of 4; 2026-W48 2 of 3."
+
+
+def test_the_archive_check_line_says_how_the_lighter_way_did():
+    assert sc.sync_line({}) == ""
+    assert sc.sync_line({"runs": 96}) == (
+        "Last week the check that closes items you archive could not try its lighter way to read "
+        "your inbox on any of its 96 runs.")
+    assert sc.sync_line({"runs": 672, "compared": 670, "cmp_per_row": 20832, "cmp_listing": 1344}) == (
+        "Last week the check that closes items you archive tried a lighter way to read your inbox "
+        "on 670 runs. It agreed with the full way on every item. It used 1,344 mailbox requests "
+        "where the full way used 20,832.")
+    assert sc.sync_line({"runs": 7, "compared": 1, "disagreed": 1, "rows_disagreed": 1}) == (
+        "Last week the check that closes items you archive tried a lighter way to read your inbox "
+        "on 1 run. It disagreed with the full way 1 time, on 1 item.")
+
+
+def test_the_archive_check_week_comes_from_its_record(tmp_path, monkeypatch):
+    """ledger_sync's own record, in the owner directory, summed over the
+    week's days on the owner's clock; a broken record gives no line."""
+    import ledger_sync
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(private))
+    monkeypatch.setattr(ledger_sync, "_zone", lambda: ZONE)
+    for day, k in (("2026-11-29", 0), ("2026-11-30", 2), ("2026-12-06", 1), ("2026-12-07", 5)):
+        ledger_sync._record_run({"at": f"{day}T18:00:00Z", "day": day, "runs": 96, "compared": 96,
+                                 "disagreed": k, "cmp_per_row": 3000, "cmp_listing": 200,
+                                 "disagreements": [{"row": f"response-{day}", "kind": "x"}] * k})
+    got = sc.sync_week("2026-W49")          # Monday 2026-11-30 to Sunday 2026-12-06
+    assert got["runs"] == 192 and got["compared"] == 192 and got["disagreed"] == 3 and got["rows"] == 2
+    assert "on 192 runs. It disagreed with the full way 3 times, on 2 items." in got["line"]
+    monkeypatch.setattr(sc, "sync_counts", lambda label: 1 / 0)
+    assert sc.sync_week("2026-W49") == {"line": "", "runs": 0, "compared": 0, "disagreed": 0, "rows": 0}
 
 
 # ── 7. the CLI ───────────────────────────────────────────────────────
@@ -341,7 +376,13 @@ def test_the_cli_prints_the_table_and_the_json(tmp_path, monkeypatch, capsys):
     assert got["open_now"] == {"open": 1, "declared": {}, "derived": {"manual": 1}, "unstored": 1}
     assert sc.main(["line", "--json", "--db", str(path), "--log", str(log)]) == 0
     assert set(json.loads(capsys.readouterr().out)) == {"week", "line", "finished", "caught", "came_back",
-                                                        "drafts", "drafts_line"}
+                                                        "drafts", "drafts_line", "sync"}
+    # with the archive check comparing in the weeks, its line comes last
+    monkeypatch.setattr(sc, "sync_counts", lambda label: {"runs": 96, "compared": 96, "disagreed": 0})
+    assert sc.main(["weeks", "--weeks", "2", "--db", str(path), "--log", str(log)]) == 0
+    last = capsys.readouterr().out.rstrip().splitlines()[-1]
+    assert last.startswith("Archive check, lighter way, disagreements of compared runs: ")
+    assert last.endswith(" 0 of 96.")
 
 
 def test_read_missed_skips_what_it_cannot_read(tmp_path):

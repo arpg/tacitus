@@ -559,7 +559,7 @@ class GmailBackend:
         data = att.get("data") or ""
         return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
-    # ledger_sync's three reads
+    # ledger_sync's reads
 
     def get_folder(self, name: str) -> dict:
         key = (name or "").strip().lower()
@@ -597,6 +597,28 @@ class GmailBackend:
             raise
         msgs = thread.get("messages") or []
         return [_fields(m, fields) for m in msgs[-max(1, int(top)):]]
+
+    def get_inbox_index(self) -> dict:
+        """Every message whose parentFolderId reads INBOX (folder_of: the
+        INBOX label, whatever else it carries, so spam and trash are
+        listed too) by id and thread, and the label's own count. A failed
+        page raises."""
+        label = self._execute(self._svc().users().labels().get(userId="me", id=INBOX))
+        made, found, token = 1, [], None
+        while True:
+            kw = {"userId": "me", "labelIds": [INBOX], "maxResults": PAGE_SIZE,
+                  "includeSpamTrash": True}
+            if token:
+                kw["pageToken"] = token
+            resp = self._execute(self._svc().users().messages().list(**kw))
+            made += 1
+            found += [{"id": m["id"], "conversationId": m.get("threadId") or ""}
+                      for m in resp.get("messages") or [] if m.get("id")]
+            token = resp.get("nextPageToken")
+            if not token:
+                break
+        return {"id": INBOX, "total": (label or {}).get("messagesTotal"), "messages": found,
+                "requests": made}
 
     def throttled_calls(self) -> int:
         return throttled_calls()
