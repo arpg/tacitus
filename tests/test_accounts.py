@@ -101,7 +101,6 @@ def _fresh_config():
 @pytest.mark.parametrize("doc", [
     None,
     {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}},
-    {"mail": {"backend": "gmail"}, "calendar": {"backend": "google"}},
     {"mail": {"backend": "macos"}, "calendar": {"backend": "macos"}},
     {"mail": {"backend": "bogus"}, "calendar": "not a block"},
 ])
@@ -113,17 +112,41 @@ def test_both_calls_return_the_graph_client_module(doc):
     assert accounts.mail() is sys.modules["graph_client"]
 
 
+def test_gmail_and_google_give_their_backends_in_a_process_that_holds_tokens():
+    import gmail_backend
+    import google_calendar_backend
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                   "calendar": {"backend": "google"}})
+    mail, cal = accounts.mail(), accounts.calendar()
+    assert isinstance(mail, gmail_backend.GmailBackend) and mail.account == "rook.talbot@example.com"
+    assert isinstance(cal, google_calendar_backend.GoogleCalendarBackend)
+    assert cal.account == "rook.talbot@example.com"  # the Gmail account, when none is named
+    assert mail._service is None and cal._service is None  # no token read until a call
+
+
+def test_a_mediated_resident_gets_permission_error_for_gmail_and_google(monkeypatch):
+    """As the refused graph_client import does: the caller's own fallback
+    to the mediator runs, and the resident never holds a Google token."""
+    import mail_mediation
+    monkeypatch.setattr(mail_mediation, "should_mediate", lambda: True)
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                   "calendar": {"backend": "google"}})
+    for call in (accounts.mail, accounts.calendar):
+        with pytest.raises(PermissionError):
+            call()
+
+
 def test_a_torn_config_file_still_gives_graph():
     ea_config.CONFIG_FILE.write_text("{not json")
     assert accounts.configured("mail") == "graph"
     assert accounts.mail() is graph_client
 
 
-def test_configured_reports_the_value_and_wired_only_graph():
+def test_configured_reports_the_value_and_what_is_wired():
     _write_config({"mail": {"backend": "gmail"}, "calendar": {"backend": "macos"}})
     assert accounts.configured("mail") == "gmail"
     assert accounts.configured("calendar") == "macos"
-    assert accounts.WIRED == {"mail": ("graph",), "calendar": ("graph",)}
+    assert accounts.WIRED == {"mail": ("graph", "gmail"), "calendar": ("graph", "google")}
     assert set(accounts.KNOWN["mail"]) == set(ea_config.BACKEND_CHOICES["mail"][1])
     assert set(accounts.KNOWN["calendar"]) == set(ea_config.BACKEND_CHOICES["calendar"][1])
 
@@ -361,13 +384,18 @@ def test_the_doctor_passes_graph_and_fails_what_is_not_wired():
     assert rows["mail backend"]["status"] == "PASS"
     assert rows["calendar backend"]["status"] == "PASS"
     rows = {r["name"]: r for r in accounts.doctor_rows(
-        {"mail": "gmail", "calendar": "macos", "availability": "owa"})}
+        {"mail": "gmail", "calendar": "google", "availability": "none"})}
+    assert rows["mail backend"]["status"] == rows["calendar backend"]["status"] == "PASS"
+    assert rows["mail backend"]["detail"] == "gmail: Gmail"
+    rows = {r["name"]: r for r in accounts.doctor_rows(
+        {"mail": "macos", "calendar": "macos", "availability": "owa"})}
     mail, cal = rows["mail backend"], rows["calendar backend"]
     assert mail["status"] == cal["status"] == "FAIL"
-    assert mail["detail"] == ('mail.backend is "gmail", but Tacitus cannot read mail from Gmail yet. '
-                              'Today it reads mail and calendars only through Microsoft 365 (Outlook) '
+    assert mail["detail"] == ('mail.backend is "macos", but Tacitus cannot read mail from this Mac\'s '
+                              'own accounts yet. It reads mail through Microsoft 365 (Outlook) ("graph") '
+                              'or Gmail ("gmail"); with this value it reads Microsoft 365 (Outlook) '
                               '("graph"), so this install still needs a Microsoft sign-in and reads '
-                              'nothing from Gmail.')
+                              'nothing from this Mac\'s own accounts.')
     assert "this Mac's own accounts" in cal["detail"]
     assert 'set calendar.backend to "graph"' in cal["fix"]
     assert "\u2014" not in mail["detail"] + cal["detail"] + mail["fix"]

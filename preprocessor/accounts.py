@@ -5,18 +5,28 @@ calendar client.
     graph = accounts.mail()          # the mail client
     cal = accounts.calendar()        # the calendar client
 
-Each call returns the client of the backend ea-config.json names
-(`mail.backend`, `calendar.backend`; docs/macos-native-accounts.md, "The
-three settings"). Today one backend is wired, `graph`, and for it both calls
-return the `graph_client` module itself: the very object `import
-graph_client` gives, imported at the moment of the call. So a caller that
-used `import graph_client as graph` and now uses `graph = accounts.mail()`
-holds the same object, reaches Microsoft through the same function
-(graph_client._http, which sends through the Graph gate when it is
-installed), and sees the same exception when the import fails: a
-PermissionError for a resident process under mail mediation, whose token
-read at import is refused, so the caller's own fallback to the mediator runs
-as before.
+Each call returns the client of the backend the choice names (`mail.backend`,
+`calendar.backend`; docs/macos-native-accounts.md, "The three settings";
+"Where the choice is read" below). For `graph` both calls return the
+`graph_client` module itself: the very object `import graph_client` gives,
+imported at the moment of the call. So a caller that used `import
+graph_client as graph` and now uses `graph = accounts.mail()` holds the same
+object, reaches Microsoft through the same function (graph_client._http,
+which sends through the Graph gate when it is installed), and sees the same
+exception when the import fails: a PermissionError for a resident process
+under mail mediation, whose token read at import is refused, so the caller's
+own fallback to the mediator runs as before.
+
+For mail `gmail`, accounts.mail() returns a gmail_backend.GmailBackend over
+the named account; for calendar `google`, accounts.calendar() returns a
+google_calendar_backend.GoogleCalendarBackend. Each holds no token until
+its first call, which goes through the client the Gmail draft verbs and the
+Google free-time read already use (gmail_client, google_calendar_client).
+A resident process under mail mediation gets the same PermissionError the
+graph import gives it, so it never holds a Google token either. These
+backends carry the contract below and nothing else: a reader outside
+intake and ledger_sync that calls a Graph-only function (search_messages,
+graph_get_all, ...) gets an AttributeError on a Gmail install.
 
 A value that is not wired (`macos`) gives the `graph` client, which is what
 every reader did before the seam with any value, and the doctor fails it
@@ -81,9 +91,11 @@ Mail (`accounts.mail()`):
 - get_flagged() -> list[message]. Flagged messages in any folder; [] where
   the account has no flags.
 - get_todo_lists() -> list[dict]. Task lists (`id`, `displayName`); []
-  where the account has none. Weekly.
+  where the account has none (Gmail has none, so the Gmail backend always
+  returns []). Weekly.
 - get_graph_teams_chats(days_back=1) -> list[chat] | None. Recent chats in
-  the teams-dms plugin's shape; None when the account has no chat.
+  the teams-dms plugin's shape; None when the account has no chat (Gmail:
+  always None, and intake reads no chats).
 - get_message_full(message_id) -> message, with `body`. The mail gate.
 - get_conversation_messages(conversation_id, top=50) -> (list[message],
   truncated: bool). The thread, oldest first. The mail gate.
@@ -140,7 +152,7 @@ CALENDAR_CONTRACT = {
 # The backends each setting can name (ea_config.BACKEND_CHOICES) and the
 # ones wired to a client.
 KNOWN = {"mail": ("graph", "gmail", "macos"), "calendar": ("graph", "google", "macos")}
-WIRED = {"mail": ("graph",), "calendar": ("graph",)}
+WIRED = {"mail": ("graph", "gmail"), "calendar": ("graph", "google")}
 DEFAULT = "graph"
 
 
@@ -156,7 +168,30 @@ def _graph():
     return graph_client
 
 
-_CLIENTS = {"mail": {"graph": _graph}, "calendar": {"graph": _graph}}
+def _refuse_resident(what: str) -> None:
+    """A resident process under mail mediation holds no Google token: the
+    same PermissionError a refused graph_client import gives it, so its
+    caller's own fallback to the mediator runs."""
+    if _mod("mail_mediation").should_mediate():
+        raise PermissionError(13, f"Permission denied: a resident process reads no {what} "
+                                  f"token under mail mediation; the mediator reads it")
+
+
+def _gmail():
+    """A GmailBackend over the account this process's choice names."""
+    _refuse_resident("Gmail")
+    return _mod("gmail_backend").GmailBackend(account("mail"))
+
+
+def _google_calendar():
+    """A GoogleCalendarBackend over the account this process's choice
+    names."""
+    _refuse_resident("Google Calendar")
+    return _mod("google_calendar_backend").GoogleCalendarBackend(account("calendar"))
+
+
+_CLIENTS = {"mail": {"graph": _graph, "gmail": _gmail},
+            "calendar": {"graph": _graph, "google": _google_calendar}}
 
 
 # The owner's copy of the choice, in the owner-private directory.
@@ -266,10 +301,14 @@ def configured(kind: str, *, owner: bool | None = None, config_path=None) -> str
 
 def account(kind: str, *, owner: bool | None = None, config_path=None) -> str:
     """The Google account a gmail or google backend reads, as this process
-    reads the choice; for a resident process with none named, the address
+    reads the choice (for the calendar, the Gmail account when none is named
+    for it); for a resident process with none named, the address
     in user-profile.json. "" when none is known."""
     owner = is_owner() if owner is None else owner
     acct = choice(kind, owner=owner, config_path=config_path)["account"]
+    if not acct and kind == "calendar":
+        mail = choice("mail", owner=owner, config_path=config_path)
+        acct = mail["account"] if mail["backend"] == "gmail" else ""
     if acct or owner:
         return acct
     try:
@@ -332,9 +371,10 @@ NAMES = {"graph": "Microsoft 365 (Outlook)", "gmail": "Gmail",
 def unwired_message(kind: str, value: str) -> str:
     """The doctor's sentence for a backend that is not wired."""
     what = "mail" if kind == "mail" else "calendars"
+    wired = " or ".join(f'{NAMES[w]} ("{w}")' for w in WIRED[kind])
     return (f'{kind}.backend is "{value}", but Tacitus cannot read {what} from '
-            f"{NAMES.get(value, value)} yet. Today it reads mail and calendars only "
-            f'through {NAMES[DEFAULT]} ("{DEFAULT}"), so this install still needs a '
+            f"{NAMES.get(value, value)} yet. It reads {what} through {wired}; with this "
+            f'value it reads {NAMES[DEFAULT]} ("{DEFAULT}"), so this install still needs a '
             f"Microsoft sign-in and reads nothing from {NAMES.get(value, value)}.")
 
 
