@@ -135,6 +135,13 @@ def _open_switch(m, p: Path) -> None:
         ec.CONFIG_FILE = keep
 
 
+def _adopt_vocabulary(m, p: Path) -> None:
+    """role_vocabulary's one-time write of the academic file, for an
+    install whose made-up profile is academic (the case is its EA tree)."""
+    (p.parent / "user-profile.json").write_text('{"email": "kit.marlow@hollowmere.edu"}')
+    m.adopt(p.parents[1])
+
+
 def _plugin_ctx(m, plugins_dir: Path):
     """An ea-plugin context whose resident tree is the case directory."""
     return m.Context(private=PRIV, agent_dir=plugins_dir, ea_dir=plugins_dir.parent,
@@ -192,6 +199,7 @@ WRITERS = [
     W("remote_digests", lambda m, p: m._write_report("list-digest", "x"), attr="REPORT_DIR",
       name="reports/list-digest-latest.md"),
     W("install_overlay", lambda m, p: m.render(str(p)), name="config/CLAUDE.install.md"),
+    W("role_vocabulary", _adopt_vocabulary, name="config/role-vocabulary.json"),
     W("ea_config", lambda m, p: m._write_config(p, {"profile": "collaborator", "profile_version": 2}),
       name="config/ea-config.json"),
     W("remote_briefing", lambda m, p: m.queue_escalations(

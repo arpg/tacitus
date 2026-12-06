@@ -25,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 sys.path.insert(0, str(HERE))
 
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # the corpus is an academic install's
 import closure_scrubber as cs  # noqa: E402
 import retry_policy  # noqa: E402
 

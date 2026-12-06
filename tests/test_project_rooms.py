@@ -33,7 +33,7 @@ def _fn_src(name: str) -> str:
 
 def _add(pid: str, status: str = "active", horizon: str = "project") -> None:
     rc = ps.cmd_add_project(argparse.Namespace(
-        id=pid, name=pid.replace("-", " ").title(), domain="research", kind=None,
+        id=pid, name=pid.replace("-", " ").title(), domain="work", kind=None,
         status=status, parent=None, summary="", next_actions="", aliases="",
         horizon=horizon))
     assert rc == 0

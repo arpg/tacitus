@@ -98,7 +98,7 @@ def _add(store, pid: str, name: str) -> None:
     import io
     with contextlib.redirect_stdout(io.StringIO()):
         rc = store.cmd_add_project(argparse.Namespace(
-            id=pid, name=name, domain="research", kind=None, status="active", parent=None,
+            id=pid, name=name, domain="work", kind=None, status="active", parent=None,
             summary="", next_actions="", aliases="", horizon="project"))
     assert rc == 0
 
@@ -493,7 +493,7 @@ def test_the_repair_runs_at_start_and_on_every_hygiene_tick():
 
 def test_the_rooms_header_post_shows_the_name_not_the_id(bot):
     first = bot.ns["_project_opening_post"]("hbr-07").split("\n")[0]
-    assert first == ":file_folder: *Harbor survey*  (research)"
+    assert first == ":file_folder: *Harbor survey*  (work)"
     assert "{_brand.assistant()} project channel: {pname}\"[:250]" in _fn_body("_open_project_channel")
     assert "({pid})" not in _fn_body("_open_project_channel")
 
@@ -534,7 +534,7 @@ def test_update_project_renames_a_project_with_no_room_and_refuses_one_with_a_ro
     (tmp_path / "state").mkdir()
     for pid, name in (("hbr-07", "Harbor survey"), ("cst-02", "Coastal mapping")):
         assert _cli(tmp_path, "add-project", "--id", pid, "--name", name,
-                    "--domain", "research")[0] == 0
+                    "--domain", "work")[0] == 0
     (tmp_path / "config" / "ea-channels.json").write_text(json.dumps(
         {"r1": {"kind": "project", "project": "hbr-07", "name": "ea-hbr-07"}}))
     rc, out = _cli(tmp_path, "update-project", "--id", "hbr-07", "--name", "Harbor Survey 2027",

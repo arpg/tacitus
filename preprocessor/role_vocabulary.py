@@ -147,8 +147,8 @@ def _check_domains(v) -> str | None:
                    and s not in RESERVED else "is not a lowercase word the tagger may use")
     if why:
         return why
-    if not v:
-        return "is empty"
+    if len(v) < 2:
+        return "needs at least two words"
     if len(set(v)) != len(v):
         return "names a word twice"
     return None
