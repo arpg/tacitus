@@ -112,6 +112,16 @@ CANCEL_SAID = {
     "cancel_event_update": ":no_entry_sign: Reschedule cancelled. The event stays as it is.",
     "cancel_event_delete": ":no_entry_sign: Deletion cancelled. The event stays on your calendar.",
 }
+# What the session's note says each Cancel did, in fixed words: a card's
+# title can carry a subject from mail, which a kept item keeps from hosted
+# models.
+CANCEL_DID = {
+    "cancel_send": "pressed Cancel on the draft's Send card; the draft stays in Drafts, unsent",
+    "cancel_schedule_send": "pressed Cancel on the draft's Schedule card; nothing is queued",
+    "cancel_event": "pressed Cancel on the event's Create card; no event was made",
+    "cancel_event_update": "pressed Cancel on the Reschedule card; the event stays as it is",
+    "cancel_event_delete": "pressed Cancel on the Delete card; the event stays on the calendar",
+}
 # The writes a typed done makes: the Done button's ops.
 DONE_OPS = ("close", "confirm")
 # The Not done on a quick close: the close note's own action
@@ -157,14 +167,20 @@ def live_cards(messages: list[dict], linked: list[dict], now: float) -> list[dic
     return out
 
 
-def previous_owner(messages: list[dict], msg_id: str) -> dict | None:
-    """The owner's last message in the conversation before `msg_id`."""
-    before = []
+def before(messages: list[dict], msg_id: str) -> list[dict] | None:
+    """The conversation's messages before `msg_id`, oldest first; None when
+    `msg_id` is not among them (the read did not reach it)."""
+    out = []
     for m in messages or []:
         if str(m.get("id")) == str(msg_id):
-            break
-        before.append(m)
-    return next((m for m in reversed(before) if m.get("author") == "owner"), None)
+            return out
+        out.append(m)
+    return None
+
+
+def previous_owner(earlier: list[dict]) -> dict | None:
+    """The owner's last message among `earlier` (before())."""
+    return next((m for m in reversed(earlier or []) if m.get("author") == "owner"), None)
 
 
 def _actions(card_msg: dict) -> list[dict]:
@@ -360,7 +376,7 @@ class QuickAnswers:
         self.h = hooks
 
     def _thread(self, channel: str, key: str) -> tuple[list[dict], list[dict]]:
-        return (list(self.h.store.thread(channel, key, 200) or []),
+        return (list(self.h.store.thread(channel, key) or []),
                 list(self.h.store.linked_cards(channel, key) or []))
 
     def answer(self, action: str, channel: str, key: str, msg_id: str, words: str, *,
@@ -397,7 +413,8 @@ class QuickAnswers:
                           extra={"op": op, "ok": False})
         self.h.post_card(channel, key, f":white_check_mark: Done: {_ct.inert(name, ITEM_CHARS)}. "
                                        "It is off your list.",
-                         [(REOPEN_ACTION, ":leftwards_arrow_with_hook: Not done", {"ledger_id": lid})])
+                         [(REOPEN_ACTION, ":leftwards_arrow_with_hook: Not done",
+                           {"ledger_id": lid, "quick": 1})])
         note = (f'The owner wrote "{words}" and the bot closed ledger row {lid} ({name}) on his '
                 f'word, as his Done button does. He can reopen it with Not done.')
         return Answer("done", "answered", why=op, ledger_id=lid, note=note, extra={"op": op, "ok": True})
@@ -421,7 +438,10 @@ class QuickAnswers:
                                         "has no Cancel a typed word may press")
         if not for_here(card, channel, key):
             return Answer("cancel", why="the card reports to another conversation")
-        mine = previous_owner(messages, msg_id)
+        earlier = before(messages, msg_id)
+        if earlier is None:
+            return Answer("cancel", why="the message is not in the conversation as read")
+        mine = previous_owner(earlier)
         if mine is not None and _changed_at(card) <= float(mine.get("posted_at") or 0):
             return Answer("cancel", why="the owner wrote after the card")
         ev = ActionEvent(action_id=str(act["id"]), user_id=self.h.owner_id,
@@ -433,9 +453,7 @@ class QuickAnswers:
         said = CANCEL_SAID.get(ev.action_id)
         if said:
             self.h.post(channel, key, said)
-        title = _ts.plain((card.get("card") or {}).get("title") or card.get("text"), 80)
-        note = (f'The owner wrote "{words}" and the bot pressed Cancel on the card '
-                f'"{title or "the card"}". Nothing was sent or changed.')
+        note = f'The owner wrote "{words}" and the bot {CANCEL_DID[ev.action_id]}.'
         return Answer("cancel", "answered", why=ev.action_id, note=note)
 
     def _approve(self, channel: str, key: str, msg_id: str, words: str, now: float) -> Answer:
@@ -457,7 +475,7 @@ class QuickAnswers:
         if rec is None:
             return Answer("retry", why="no failed turn in the conversation")
         messages, _linked = self._thread(channel, key)
-        mine = previous_owner(messages, msg_id)
+        mine = previous_owner(before(messages, msg_id) or [])
         if mine is None or str(mine.get("id")) != str(rec.get("msg_id")):
             return Answer("retry", why="the previous message did not fail")
         self.h.post(channel, key, ":repeat: Trying your previous message again.")

@@ -623,6 +623,7 @@ def _feed_stdin(proc: subprocess.Popen, text: str) -> None:
 from preprocessor import turn_cancel as _turn_cancel
 from preprocessor import turn_progress as _turn_progress
 from preprocessor import turn_watch as _turn_watch
+from preprocessor import quick_answers as _quick
 
 # The Claude processes running now, by run id, so a `stop` in a thread
 # can end that thread's turn (_cancel_thread_runs).
@@ -630,6 +631,9 @@ _LIVE_RUNS = _turn_cancel.LiveRuns()
 # Messages the user deleted. One that waits behind a running turn is
 # withdrawn and never starts.
 _WITHDRAWN = _turn_cancel.Withdrawn()
+# The turns that ended in a failure the bot posted, one per conversation,
+# for a typed "try again" (quick_answers.Failures).
+_QUICK_FAILURES = _quick.Failures(_private_state("failed-turns.json"))
 
 
 class _TurnCancelled(Exception):
@@ -6027,6 +6031,24 @@ def handle_reopen_closed(ev: "_chat.ActionEvent"):
     _replace_buttons_with_status(ev.card.channel, ev.card.id,
                                  f":leftwards_arrow_with_hook: {HOLD_SAID}" if ok
                                  else ":information_source: It changed since the card. Nothing was done.")
+    if v.get("quick"):
+        _quick_reopened(ev.card.channel, ev.card.thread_key, ok)
+
+
+def _quick_reopened(channel: str, thread_ts: str, ok: bool) -> None:
+    """Not done on a quick close's line, in the conversation the owner
+    typed "done" in: the quick answer was wrong (the dispatch log says so),
+    and the conversation takes his Not done as its header button sets it,
+    so it waits with the held item instead of reading as done. The row is
+    already open and held; the state's own write-back is not run again."""
+    _quick_corrected(channel, thread_ts)
+    setter = getattr(FRONTEND, "web_set_state", None)
+    if not (ok and channel and thread_ts and callable(setter)):
+        return
+    try:
+        setter(channel, thread_ts, "needs_you", tap=False)
+    except Exception as e:
+        log.warning(f"quick close reopened in {thread_ts}, its state not set: {e}")
 
 
 # The web chat's Mark done or Needs me on a proposal card's thread answers
@@ -16436,6 +16458,151 @@ def _backstop_remote_turn(cr: "ClaudeResult", *, run_id: str, journal_offset: in
     return review, staged
 
 
+# ---------------------------------------------------------------------------
+# Quick answers (preprocessor/quick_answers.py)
+# ---------------------------------------------------------------------------
+# A message that is one of a few fixed phrases, in a conversation that gives
+# it one meaning, is answered in code before any model turn starts: "done"
+# closes the conversation's one open item as its Done button does, "cancel"
+# presses its one card's Cancel, "send it" points at the card that waits for
+# the owner's tap and presses nothing, "try again" runs the message whose
+# turn failed once more. Anything else runs the model turn as before.
+
+def _quick_on() -> bool:
+    """The quick answers run: the web chat alone, and the web block's
+    `quick_answers` not off (ea_config.quick_answers_on)."""
+    try:
+        from preprocessor import ea_config as _ea_config
+        return _ea_config.quick_answers_on(_ea_config.get_chat())
+    except Exception:
+        return False
+
+
+def _quick_item_name(lid: str) -> str:
+    """An item's name in a conversation that hosted turns read: its ledger
+    description, or keep_gate's fixed words for an item kept from hosted
+    models."""
+    try:
+        from preprocessor import keep_gate as _kg
+        from preprocessor import web_thread_state as _wts
+        rows = _wts._entries([lid])
+        if not rows:
+            return "the item"
+        level = _kg.levels(rows[:1]).get(str(rows[0].get("id") or ""), "local")
+        if _kg.kept(level):
+            return _kg.KEPT_NAME
+        return " ".join(str(rows[0].get("description") or "the item").split())[:_quick.ITEM_CHARS]
+    except Exception as e:
+        log.warning(f"quick answer: the item {lid} has no name: {e}")
+        return "the item"
+
+
+def _quick_hooks() -> "_quick.Hooks":
+    """The quick answers' reads and writes, as the bot's own functions."""
+    from preprocessor import web_thread_state as _wts
+    states = getattr(FRONTEND, "thread_states", None)
+
+    def context(channel: str, key: str):
+        got = states.contexts([(channel, key)]) if states is not None else []
+        return got[0] if got else None
+
+    def post_card(channel: str, key: str, title: str, actions: list):
+        card = _chat.ConfirmationCard(
+            kind="closed", title=title,
+            actions=[_chat.CardAction(aid, label, value, "", "reopen") for aid, label, value in actions],
+            block_id=f"quick_{uuid.uuid4().hex[:12]}", fallback_text=title,
+            no_default=True, undo=True)
+        return _post_card(channel, card, thread_ts=key)
+
+    def press(ev) -> bool:
+        # Only a Cancel: a quick answer never presses Send, Create or any
+        # other button, whatever reaches here.
+        if ev.action_id not in _quick.CANCEL_ACTIONS:
+            return False
+        return bool(app.dispatch_action(ev))
+
+    def link(channel: str, msg_id: str) -> str:
+        try:
+            return FRONTEND.permalink(channel, msg_id) or ""
+        except Exception:
+            return ""
+
+    return _quick.Hooks(
+        store=FRONTEND.store, context=context,
+        plan=lambda ctx, now: _wts.writeback_plan(ctx, "done", now=now),
+        write_back=_wts.run_writeback, item_name=_quick_item_name,
+        post=lambda channel, key, text: FRONTEND.post(channel=channel, thread_ts=key, text=text,
+                                                      unfurl=False),
+        post_card=post_card, press=press, link=link, failures=_QUICK_FAILURES,
+        owner_id=str(OWNER_SLACK_USER_ID or ""), card_place=_PS["card_place"])
+
+
+def _quick_answer(channel: str, thread_ts: str, msg_ts: str, user_msg: str, *,
+                  is_thread_reply: bool, session_key: str = ""):
+    """The quick answer to the owner's message, or None when the step does
+    not look at it: the step is off, the message is no reply in a
+    conversation, not words he typed (a tap's text, a pasted block, a file
+    with it, a hand-off ask), not one of the phrases, or a turn runs in the
+    conversation. An answer with no outcome did nothing either; the model
+    turn runs on the message as it is."""
+    if not is_thread_reply or session_key or not _quick_on():
+        return None
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    words = " ".join(str(asked.get("words") or "").split())
+    if asked.get("kind") != "typed" or asked.get("handoff") or not words:
+        return None
+    if " ".join(_turn_cancel.own_words(user_msg).split()) != words:
+        return None
+    action = _quick.match(words)
+    if not action or _thread_busy(channel, thread_ts):
+        return None
+    store = getattr(FRONTEND, "store", None)
+    if store is None or store.thread_of(channel, thread_ts) != thread_ts:
+        return None
+    got = _quick.QuickAnswers(_quick_hooks()).answer(action, channel, thread_ts, msg_ts, words)
+    log.info(f"quick answer {action} in {thread_ts}: {got.outcome or 'passed'} ({got.why})")
+    return got
+
+
+def _quick_record(got, words: str, channel: str, thread_ts: str, started: float) -> None:
+    """The quick answer in the dispatch log, where each turn's time is
+    recorded: its action, what it did and the time to the answer."""
+    try:
+        from preprocessor import dispatch_log as _dl
+        ok = (got.extra or {}).get("ok", True)
+        outcome = ("passed" if not got.outcome else "retry" if got.outcome == "retry"
+                   else "answered" if ok else "failed")
+        _dl.log_quick(words, got.action, outcome, duration_ms=int((time.monotonic() - started) * 1000),
+                      ledger_id=got.ledger_id, channel=channel, thread=thread_ts)
+    except Exception as e:
+        log.debug(f"Dispatch log (quick) failed: {e}")
+
+
+def _quick_corrected(channel: str, thread_ts: str) -> None:
+    """The owner corrected the conversation's last quick answer: its row in
+    the dispatch log says so."""
+    try:
+        from preprocessor import dispatch_log as _dl
+        if _dl.mark_quick_corrected(channel, thread_ts):
+            log.info(f"quick answer in {thread_ts} was followed by a correction")
+    except Exception as e:
+        log.debug(f"Dispatch log (quick correction) failed: {e}")
+
+
+def _quick_failed(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind: str, *,
+                  session_key: str = "") -> None:
+    """Record that this turn ended in a failure the bot posted, so his
+    "try again" runs the message once more (quick_answers.Failures). A side
+    session's or a hand-off's turn is left out: those start elsewhere."""
+    asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
+    if session_key or asked.get("handoff") or not _quick_on():
+        return
+    try:
+        _QUICK_FAILURES.note(channel, thread_ts, msg_ts, user_msg, kind=kind)
+    except Exception as e:
+        log.warning(f"the failed turn {msg_ts} was not recorded for a retry: {e}")
+
+
 def handle_message_async(
     channel: str,
     thread_ts: str,
@@ -16470,6 +16637,9 @@ def handle_message_async(
     # and the drafts it made or revised: a Replies row's card reads its
     # outcome from them (_reply_turn_ended).
     turn_end, run_drafts = "", []
+    # When the message reached this turn, and the message the turn runs: a
+    # typed "try again" puts the failed message in its place (quick answers).
+    t_started, turn_msg = time.monotonic(), user_msg
     if _DRAINING:
         # A restart is seconds away. Park the message for the next instance
         # instead of starting a run the restart would kill.
@@ -16559,6 +16729,31 @@ def handle_message_async(
     except Exception:
         pass  # config read failure = fail open, continue normally
 
+    # Quick answers (preprocessor/quick_answers.py): "done", "cancel", "send
+    # it" or "try again" as the whole message, in a conversation that gives
+    # it one meaning, is answered in code with no model. Read on the
+    # message as he typed it (turn_msg); a tier tag makes it no phrase.
+    quick = None
+    try:
+        quick = _quick_answer(channel, thread_ts, msg_ts, turn_msg,
+                              is_thread_reply=is_thread_reply, session_key=session_key)
+    except Exception as e:
+        log.warning(f"quick answer failed, the model turn runs: {e}")
+    if quick is not None:
+        _quick_record(quick, " ".join(_turn_cancel.own_words(turn_msg).split()), channel,
+                      thread_ts, t_started)
+    if quick is not None and quick.outcome == "answered":
+        if quick.note:
+            from preprocessor import slack_sessions as _qs
+            _quick.remember_note(_qs, thread_ts, quick.note)
+        _swap_reaction(channel, msg_ts, ack, "white_check_mark")
+        with _active_lock:
+            _active_threads.discard(msg_ts)
+        return
+    if quick is not None and quick.outcome == "retry" and quick.user_msg:
+        turn_msg = quick.user_msg
+        turn_tag, user_msg = _tiers.split_tag(turn_msg)
+
     try:
         # Detect user corrections to handler responses (dispatch instrumentation)
         if is_thread_reply:
@@ -16567,6 +16762,10 @@ def handle_message_async(
                 r"that wasn't|incorrect|oops)\b", re.IGNORECASE)
             if _CORRECTION_RE.search(user_msg):
                 log.info(f"Correction signal detected in thread reply: {user_msg[:60]!r}")
+                # A quick answer just before it in the conversation was wrong
+                # (not when the text is a failed message run once more).
+                if quick is None or quick.outcome != "retry":
+                    _quick_corrected(channel, thread_ts)
 
         # Build thread context for follow-up messages
         thread_context = history = ""
@@ -16686,6 +16885,8 @@ actually want.
                     text=":x: The previous message in this thread is still running after "
                          "20 minutes, so I did not start this one. Send it again in a bit.")
                 _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "x")
+                _quick_failed(channel, thread_ts, msg_ts, turn_msg, "not_started",
+                              session_key=session_key)
                 return
             # the turn before may have minted or replaced the session
             session_id, resuming, session_meta = _sessions.lookup(skey)
@@ -16703,6 +16904,12 @@ actually want.
         if stopped_note:
             log.info(f"thread {thread_ts}: the turn withdraws the request the user stopped")
             task_block = task_block + "\n\n" + stopped_note
+        # What the bot answered in code since this session's last turn
+        # (quick answers): an item it closed, a card it cancelled. The
+        # session never saw those messages.
+        quick_note = _quick.take_note(_sessions, skey, session_meta)
+        if quick_note:
+            task_block = task_block + "\n\n" + quick_note
         # One token for the whole turn: the prompt names it and the claims
         # below take it, even if a failed resume mints a new session.
         stage_tok = _sessions.stage_token(session_id)
@@ -17154,6 +17361,8 @@ blocked tools in your output — the user does not need to know.
             # The note sits before the reply, so the reply is what the turn
             # reads last.
             stopped_block = f"{stopped_note}\n\n" if stopped_note else ""
+            if quick_note:
+                stopped_block = f"{quick_note}\n\n" + stopped_block
             prompt = f"""{_PS['continuation_header']}
 
 {stopped_block}The user replied:
@@ -17502,6 +17711,8 @@ Reminders:
                 "message rather than a thread reply if you were replying in "
                 "a thread. (See slack-bot.log for stderr.)"
             )
+            _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
+                          session_key=session_key)
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
@@ -17921,6 +18132,7 @@ Reminders:
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
         FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)
+        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", session_key=session_key)
     finally:
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
