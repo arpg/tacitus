@@ -4281,7 +4281,10 @@ against the names in the text, and one closed an unrelated row; this one
 reads no target from the words. Each use is a dispatch-log row on path
 `quick` (section 8), and the answer leaves one line on the session's row
 (`quick_answer_notes`) that the thread's next turn reads, as the stop
-note is read. One answer runs at a time per conversation, and the same
+note is read. The line a failed turn posts carries a Retry button
+(`_failed_line`, `handle_retry_turn`) that runs the message again once; it
+and a typed "try again" take the same record (`Failures.take`). One answer
+runs at a time per conversation, and the same
 words again within two seconds of an answer get none (`quick_answers.Gate`).
 The web block's `quick_answers: false` in the owner-private `chat.json`
 turns it off (`ea_config.quick_answers_on`); the Settings switch "Answer

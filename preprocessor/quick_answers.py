@@ -43,7 +43,9 @@ The actions (QuickAnswers.answer):
   retry    the bot's own record says his previous message in this
            conversation ended in a failure the bot posted (Failures),
            within RETRY_HOURS. One line says so, and the bot runs that
-           message again through the model path.
+           message again through the model path. The record is taken
+           (Failures.take), so the Retry button on the failure line, which
+           reads the same record, does not run it a second time.
 
 Each answer returns a line for the conversation's model session
 (remember_note, take_note), so its next turn knows what changed.
@@ -280,6 +282,28 @@ class Failures:
             return None
         return dict(row)
 
+    def take(self, channel: str, thread: str, msg_id: str, *,
+             now: float | None = None) -> dict | None:
+        """The conversation's failed turn when it is the one of `msg_id`,
+        from the last RETRY_HOURS, taken off the record so it runs again
+        once (a typed "try again" or the Retry button, whichever comes
+        first); else None, and the record is unchanged."""
+        now = time.time() if now is None else now
+        key = f"{channel}|{thread}"
+        with self._lock:
+            rows = self._load()
+            row = rows.get(key)
+            if not isinstance(row, dict) or str(row.get("msg_id")) != str(msg_id) \
+                    or now - float(row.get("at") or 0) >= RETRY_HOURS * 3600:
+                return None
+            rows.pop(key)
+            try:
+                _ot.write_owner_file(self.path, json.dumps(rows, indent=1, sort_keys=True) + "\n",
+                                     mode=0o600)
+            except (OSError, _ot.OwnerTrustError):
+                return None
+            return dict(row)
+
 
 # ── the line for the conversation's model session ────────────────────
 
@@ -482,6 +506,8 @@ class QuickAnswers:
         mine = previous_owner(before(messages, msg_id) or [])
         if mine is None or str(mine.get("id")) != str(rec.get("msg_id")):
             return Answer("retry", why="the previous message did not fail")
+        if self.h.failures.take(channel, key, str(rec.get("msg_id")), now=now) is None:
+            return Answer("retry", why="the failed message already ran again")
         self.h.post(channel, key, ":repeat: Trying your previous message again.")
         return Answer("retry", "retry", why=str(rec.get("kind") or ""),
                       user_msg=str(rec.get("user_msg") or ""))

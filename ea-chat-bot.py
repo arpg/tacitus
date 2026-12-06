@@ -16715,12 +16715,97 @@ def _quick_failed(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind
     session's (`side`) or a hand-off's turn is left out: those start
     elsewhere."""
     asked = _TURN_WORDS.get(str(msg_ts or "")) or {}
-    if side or asked.get("handoff") or not _quick_on():
+    if side or asked.get("handoff") or not _retry_on():
         return
     try:
         _quick_failures().note(channel, thread_ts, msg_ts, user_msg, kind=kind)
     except Exception as e:
         log.warning(f"the failed turn {msg_ts} was not recorded for a retry: {e}")
+
+
+def _retry_on() -> bool:
+    """Failed turns are recorded for a retry (a typed "try again" or the
+    Retry button): the web chat runs alone (ea_config.web_alone), whether
+    or not the quick answers are on."""
+    try:
+        from preprocessor import ea_config as _ea_config
+        return _ea_config.web_alone(_ea_config.get_chat())
+    except Exception:
+        return False
+
+
+# The Retry button on a failure line (_retry_button, handle_retry_turn).
+RETRY_ACTION = "retry_turn"
+RETRY_SAID = ":repeat: Trying your message again."
+
+
+def _failed_line(channel: str, thread_ts: str, msg_ts: str, user_msg: str, kind: str,
+                 text: str, *, side: str = "") -> None:
+    """Post the line that says this turn failed, record the failure for a
+    retry (_quick_failed), and put the Retry button on the line."""
+    ref = FRONTEND.post(channel=channel, thread_ts=thread_ts, text=text)
+    _quick_failed(channel, thread_ts, msg_ts, user_msg, kind, side=side)
+    _retry_button(channel, thread_ts, msg_ts, ref, text)
+
+
+def _retry_button(channel: str, thread_ts: str, msg_ts: str, ref, text: str) -> bool:
+    """Draw the failure line `ref` again as a note with a Retry button,
+    when the record holds this message's failure (a turn the owner can run
+    again: the web chat alone, no side session, no hand-off) and the line
+    is not in Action requests. The note waits on nobody (`undo`): it is no
+    request, and the line's own push stands. True when it was drawn."""
+    try:
+        rec = _quick_failures().find(channel, thread_ts)
+        if (not ref or not rec or str(rec.get("msg_id")) != str(msg_ts)
+                or FRONTEND.is_dm(channel)):
+            return False
+        card = _chat.ConfirmationCard(
+            kind="retry", title=text, fallback_text=text,
+            actions=[_chat.CardAction(RETRY_ACTION, ":repeat: Retry", {"msg_id": str(msg_ts)},
+                                      "primary", "retry")],
+            block_id=f"retry_{uuid.uuid4().hex[:12]}", no_default=True, undo=True)
+        if not FRONTEND.update_card(ref, card):
+            return False
+        if not FRONTEND.supports("registers_cards"):
+            _CARDS.add(ref, card, code=None)
+        return True
+    except Exception as e:
+        log.warning(f"the failure line in {thread_ts} has no Retry button: {e}")
+        return False
+
+
+@app.action(RETRY_ACTION)
+def handle_retry_turn(ev: "_chat.ActionEvent"):
+    """Retry on a failure line: the owner's message whose turn failed runs
+    again through the normal path, once. The record is taken
+    (Failures.take), so a second tap, or a typed "try again" after the tap,
+    runs nothing; the button gives way to a line that says so."""
+    if not _verify_button_user(ev):
+        return
+    v = ev.value if isinstance(ev.value, dict) else {}
+    channel, thread_ts, msg_ts = ev.card.channel, ev.card.thread_key, str(v.get("msg_id") or "")
+    row = (getattr(FRONTEND, "store", None) and FRONTEND.store.message(channel, ev.card.id)) or {}
+    said = str(row.get("text") or "").strip()
+    rec = _quick_failures().take(channel, thread_ts, msg_ts) if msg_ts else None
+    with _active_lock:
+        running = rec is not None and msg_ts in _active_threads
+        if rec is not None and not running:
+            _active_threads.add(msg_ts)
+    line = RETRY_SAID if rec is not None and not running else \
+        ":information_source: That message already ran again."
+    _replace_buttons_with_status(channel, ev.card.id, f"{said}\n{line}" if said else line)
+    if rec is None or running:
+        return
+    try:
+        FRONTEND.unreact(channel, msg_ts, "x")
+    except Exception:
+        pass
+    log.info(f"retry tapped in {thread_ts}: message {msg_ts} runs again ({rec.get('kind')})")
+    # A reply in the conversation, which holds the failure line now, as a
+    # typed "try again" runs it.
+    threading.Thread(target=handle_message_async,
+                     args=(channel, thread_ts, msg_ts, str(rec.get("user_msg") or ""),
+                           ev.user_id, True), daemon=True).start()
 
 
 def handle_message_async(
@@ -16757,6 +16842,8 @@ def handle_message_async(
     # and the drafts it made or revised: a Replies row's card reads its
     # outcome from them (_reply_turn_ended).
     turn_end, run_drafts = "", []
+    # A turn that wrote nothing: its line gets the Retry button once posted.
+    failed_ref = False
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
     t_started, turn_msg = time.monotonic(), user_msg
@@ -17000,13 +17087,11 @@ actually want.
                 ack = "hourglass_flowing_sand"
             log.info(f"session {session_id[:8]}… is mid-turn; message {msg_ts} waits")
             if not session_lock.acquire(timeout=SESSION_WAIT_MAX_S):
-                FRONTEND.post(
-                    channel=channel, thread_ts=thread_ts,
-                    text=":x: The previous message in this thread is still running after "
-                         "20 minutes, so I did not start this one. Send it again in a bit.")
                 _swap_reaction(channel, msg_ts, "hourglass_flowing_sand", "x")
-                _quick_failed(channel, thread_ts, msg_ts, turn_msg, "not_started",
-                              side=session_key)
+                _failed_line(channel, thread_ts, msg_ts, turn_msg, "not_started",
+                             ":x: The previous message in this thread is still running after "
+                             "20 minutes, so I did not start this one. Send it again in a bit.",
+                             side=session_key)
                 return
             # the turn before may have minted or replaced the session
             session_id, resuming, session_meta = _sessions.lookup(skey)
@@ -17833,6 +17918,7 @@ Reminders:
             )
             _quick_failed(channel, thread_ts, msg_ts, turn_msg, "no_output",
                           side=session_key)
+            failed_ref = True
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
@@ -18077,12 +18163,15 @@ Reminders:
             else:
                 chunks.append(scheduler_trace)
         for i, chunk in enumerate(chunks):
-            FRONTEND.post(
+            posted_ref = FRONTEND.post(
                 channel=channel,
                 thread_ts=thread_ts,
                 text=chunk,
             )
             log.info(f"Posted chunk {i+1}/{len(chunks)} to Slack thread {thread_ts}")
+        if failed_ref and chunks:
+            # The turn wrote nothing: its line carries the Retry button.
+            _retry_button(channel, thread_ts, msg_ts, posted_ref, chunks[-1])
 
         # Swap eyes → checkmark on success
         _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
@@ -18251,8 +18340,8 @@ Reminders:
         turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        FRONTEND.post(channel=channel, thread_ts=thread_ts, text=TURN_FAILED_LINE)
-        _quick_failed(channel, thread_ts, msg_ts, turn_msg, "error", side=session_key)
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", TURN_FAILED_LINE,
+                     side=session_key)
     finally:
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.

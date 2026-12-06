@@ -384,10 +384,13 @@ def quick_answers_on(chat: dict | None) -> bool:
     "web"`, no shadow) and the web block's `quick_answers` is not turned
     off (false, or "false", "0", "no" or "off"). An owner process reads the
     block from the owner-private chat.json (get_chat)."""
+    return web_alone(chat) and quick_answers_switch(chat)
+
+
+def web_alone(chat: dict | None) -> bool:
+    """True when the web chat runs alone (`"frontend": "web"`, no shadow)."""
     chat = chat if isinstance(chat, dict) else {}
-    if chat.get("frontend") != "web" or chat.get("shadow"):
-        return False
-    return quick_answers_switch(chat)
+    return chat.get("frontend") == "web" and not chat.get("shadow")
 
 
 def quick_answers_switch(chat: dict | None) -> bool:

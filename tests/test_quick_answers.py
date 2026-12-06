@@ -566,6 +566,25 @@ def test_try_again_runs_the_failed_message_once_more(store, harness):
     got = h.answer("retry", key, msg["id"], "try again")
     assert (got.outcome, got.user_msg, got.why) == ("retry", "find a time with Robin next week", "error")
     assert h.posts == [("main", key, ":repeat: Trying your previous message again.")]
+    # the record is taken: the Retry button on the failure line runs nothing more
+    assert h.failures.find("main", key) is None
+
+
+def test_the_record_gives_a_failed_message_once_and_only_its_own(tmp_path):
+    f = qa.Failures(tmp_path / "priv" / "failed-turns.json")
+    f.note("main", "t1", "w1", "find a time", kind="error")
+    assert f.take("main", "t1", "w9") is None and f.find("main", "t1")   # another message: kept
+    assert f.take("main", "t1", "w1", now=time.time() + qa.RETRY_HOURS * 3600) is None
+    assert f.take("main", "t1", "w1")["user_msg"] == "find a time"
+    assert f.take("main", "t1", "w1") is None and f.find("main", "t1") is None
+
+
+def test_a_typed_retry_after_the_button_runs_nothing(store, harness):
+    h = harness()
+    key, ask, msg = _failed(store, h)
+    assert h.failures.take("main", key, ask["id"])          # the Retry button came first
+    got = h.answer("retry", key, msg["id"], "try again")
+    assert got.outcome == "" and h.posts == []
 
 
 def test_try_again_falls_through_when_the_previous_turn_did_not_fail(store, harness):
@@ -610,7 +629,7 @@ def test_the_bot_records_each_failure_the_owner_can_retry():
         assert f'turn_msg, "{kind}"' in body, kind
     # a timeout keeps its work and asks for `continue`, and a stop is his
     # own: neither leaves a retry record
-    assert body.count("_quick_failed(") == 3
+    assert body.count("_quick_failed(") + body.count("_failed_line(") == 3
     fail = _fn_src("_quick_failed")
     assert "side or asked.get(\"handoff\")" in fail
 

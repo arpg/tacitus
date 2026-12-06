@@ -412,6 +412,18 @@ use is a dispatch-log row on path `quick` (docs/ARCHITECTURE.md, section
 a quick close opens the row again, holds it, and sets the conversation to
 Not done as its header button does.
 
+The line the bot posts when a turn fails (an error, no output, or a turn
+that never started) carries a Retry button where the failure is recorded
+(the web chat alone, whether or not the quick answers are on; not a side
+session's or a hand-off's turn, and not in Action requests). One tap runs
+the failed message again through the normal path, as a reply in the
+conversation, and the button gives way to the line and "Trying your
+message again." (`_failed_line`, `_retry_button`, `handle_retry_turn` in
+`ea-chat-bot.py`). The line is a note with `undo` set: it waits on
+nobody, its own push stands, and no quick answer counts it as a card. The
+tap and a typed "try again" read one record and take it
+(`Failures.take`), so the message runs again once between them.
+
 One quick answer runs at a time in a conversation: a second message waits
 for the first's answer, and the same words again within two seconds of an
 answer (a message sent twice) get no second answer and no model turn
