@@ -148,7 +148,8 @@ _GRAPH = None
 
 
 def _graph():
-    """Import graph_client lazily.
+    """The mail client (accounts.mail(): graph_client on the graph
+    backend), imported lazily.
 
     At module scope the import makes ledger_sync unimportable for tests
     and for any ea-bot-side caller under mail mediation (the MSAL cache is
@@ -157,8 +158,8 @@ def _graph():
     """
     global _GRAPH
     if _GRAPH is None:
-        import graph_client as _g
-        _GRAPH = _g
+        import accounts
+        _GRAPH = accounts.mail()
     return _GRAPH
 
 
