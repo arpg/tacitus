@@ -27,6 +27,9 @@ module is that rule for the Python writers:
   list_dir(path)                     [(kind, name)] of a directory's entries
                                      (kind d, f, l or o; no link followed),
                                      or None
+  looks_empty(path)                  True for a missing or near-empty file,
+                                     from one lstat here, never a child: a
+                                     cron's cue to skip an empty pass
 
 An owner process reads a file in resident space with these whenever what it
 reads flows back to a place the resident can read (a read-modify-write of a
@@ -1167,3 +1170,22 @@ def list_dir(path) -> list[tuple[str, str]] | None:
     except Exception as e:
         _fail("list", p, e)
         return None
+
+
+def looks_empty(path, at_most: int = 3) -> bool:
+    """True when `path` is missing, or is a regular file of at most
+    `at_most` bytes: room for "[]" or "{}" but not for one entry. Decided
+    from one lstat in this process, with no child and no read, so a cron
+    whose queue is empty skips its pass without starting a process as the
+    resident. False when the name cannot be looked at or holds anything
+    else (a link, a directory, a longer file): then the caller makes its
+    full pass. A caller skips on True only work the full pass would find
+    nothing to do in, so whatever the resident puts at the name, at worst
+    the full pass runs."""
+    try:
+        st = os.lstat(_abs(path))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size <= at_most

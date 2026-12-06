@@ -361,9 +361,21 @@ def cmd_check(args):
     this is deciding what to send would otherwise be undone by the
     _save_sends at the end, and a send the user just cancelled would go out
     on the next tick.
+
+    An empty queue (no file, or "[]") ends the pass before anything else:
+    no settings, no lock, no process as the resident, no rewrite of the
+    file. An entry queued just after that look goes out on the next pass,
+    as one queued just after a full pass read the queue would.
     """
+    if _rio.looks_empty(SENDS_FILE):
+        print(json.dumps(EMPTY_PASS))
+        return
     _load_env()
     print(json.dumps(_with_sends_lock(lambda: _check_pass())))
+
+
+# What a pass over an empty queue prints.
+EMPTY_PASS = {"checked": 0, "sent": 0, "refused": 0, "remaining": 0}
 
 
 def _check_pass() -> dict:
