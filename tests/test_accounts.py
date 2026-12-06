@@ -401,3 +401,126 @@ def test_the_doctor_records_a_fail_for_a_mac_config_and_still_checks_the_graph_s
     assert rows["calendar backend"]["status"] == "FAIL"
     assert "auth: graph and google tokens" not in rows
     assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"
+
+
+# ── 6. where the choice is read ───────────────────────────────────────
+
+@pytest.fixture()
+def private(tmp_path, monkeypatch):
+    """An owner-private directory of this test's own."""
+    priv = tmp_path / "private"
+    priv.mkdir(mode=0o700)
+    monkeypatch.setenv("EA_PRIVATE_DIR", str(priv))
+    return priv
+
+
+def _owner_copy(priv: Path, doc) -> None:
+    p = priv / accounts.OWNER_FILE
+    p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+    os.chmod(p, 0o600)
+
+
+def test_a_resident_process_reads_ea_config(private):
+    _write_config({"mail": {"backend": "gmail", "account": "Rook.Talbot@Example.com"}})
+    _owner_copy(private, {"mail": {"backend": "graph"}})
+    assert accounts.configured("mail", owner=False) == "gmail"
+    assert accounts.account("mail", owner=False) == "rook.talbot@example.com"
+    assert accounts.configured("calendar", owner=False) == "graph"
+
+
+def test_an_owner_process_reads_its_private_copy(private, monkeypatch):
+    _write_config({"mail": {"backend": "graph"}})
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+                          "calendar": {"backend": "google", "account": "rook.talbot@example.com"}})
+    assert accounts.configured("mail", owner=True) == "gmail"
+    assert accounts.account("mail", owner=True) == "rook.talbot@example.com"
+    assert accounts.configured("calendar", owner=True) == "google"
+
+
+def test_gmail_in_ea_config_changes_nothing_for_an_owner_whose_copy_says_graph(private, monkeypatch):
+    """The resident writes ea-config.json; an owner process whose private
+    copy says graph still reads graph and still gets graph_client."""
+    _owner_copy(private, {"mail": {"backend": "graph"}, "calendar": {"backend": "graph"}})
+    _write_config({"mail": {"backend": "gmail", "account": "someone.else@example.com"},
+                   "calendar": {"backend": "google", "account": "someone.else@example.com"}})
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.configured("mail") == "graph"
+    assert accounts.configured("calendar") == "graph"
+    assert accounts.account("mail") == ""
+    assert accounts.mail() is graph_client
+    assert accounts.calendar() is graph_client
+
+
+def test_an_owner_with_no_copy_reads_graph_whatever_ea_config_says(private, monkeypatch):
+    _write_config({"mail": {"backend": "gmail", "account": "someone.else@example.com"}})
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.configured("mail") == "graph"
+    assert accounts.account("mail") == ""
+    assert accounts.mail() is graph_client
+
+
+@pytest.mark.parametrize("raw", ["{torn", "[1, 2]"])
+def test_a_bad_owner_copy_reads_graph_and_is_named(private, raw):
+    _owner_copy(private, raw)
+    _write_config({"mail": {"backend": "gmail"}})
+    assert accounts.configured("mail", owner=True) == "graph"
+    diffs = accounts.disagreements()
+    assert any("accounts.json" in d for d in diffs), diffs
+
+
+def test_a_group_writable_owner_copy_is_refused(private):
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    os.chmod(private / accounts.OWNER_FILE, 0o666)
+    assert accounts.configured("mail", owner=True) == "graph"
+    assert accounts.owner_choice()[1]
+
+
+def test_the_macs_native_accounts_block_is_the_owner_copy_when_there_is_no_accounts_json(private):
+    p = private / "native-accounts.json"
+    p.write_text(json.dumps({"backend": {"mail": "macos", "calendar": "macos"}}))
+    os.chmod(p, 0o600)
+    assert accounts.configured("mail", owner=True) == "macos"
+    assert accounts.mail() is graph_client  # macos is not wired
+
+
+def test_disagreements_name_each_difference(private):
+    _owner_copy(private, {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    _write_config({"mail": {"backend": "graph"}})
+    diffs = accounts.disagreements()
+    assert len(diffs) == 1 and 'mail.backend is "graph" in ea-config.json but "gmail"' in diffs[0]
+    _write_config({"mail": {"backend": "gmail", "account": "other.box@example.com"}})
+    assert ["account differs" in d for d in accounts.disagreements()] == [True]
+    _write_config({"mail": {"backend": "gmail", "account": "rook.talbot@example.com"}})
+    assert accounts.disagreements() == []
+    assert all("—" not in d for d in diffs)
+
+
+def test_the_doctor_names_a_disagreement_in_an_owner_process(private, tmp_path, monkeypatch):
+    doc = _doctor()
+    _owner_copy(private, {"mail": {"backend": "graph"}})
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True)
+    (ea / "config" / "ea-config.json").write_text(json.dumps({"mail": {"backend": "gmail"}}))
+    monkeypatch.setattr(doc, "RESULTS", [])
+    doc.check_backends(ea, owner=True)
+    rows = {r["name"]: r for r in doc.RESULTS}
+    assert rows["mail backend"]["status"] == "PASS"
+    assert rows["mail backend"]["detail"].startswith("graph")
+    assert rows["backend choice"]["status"] == "WARN"
+    assert "owner processes" in rows["backend choice"]["detail"]
+    monkeypatch.setattr(doc, "RESULTS", [])
+    (ea / "config" / "ea-config.json").write_text(json.dumps({"mail": {"backend": "graph"}}))
+    doc.check_backends(ea, owner=True)
+    assert {r["name"]: r["status"] for r in doc.RESULTS}["backend choice"] == "PASS"
+
+
+def test_set_writes_the_owner_copy_only_in_an_owner_process(private, monkeypatch, capsys):
+    assert accounts.main(["set", "--mail", "gmail", "--mail-account", "rook.talbot@example.com"]) == 2
+    assert not (private / accounts.OWNER_FILE).exists()
+    monkeypatch.setattr(accounts, "is_owner", lambda: True)
+    assert accounts.main(["set", "--mail", "gmail", "--mail-account", "rook.talbot@example.com"]) == 0
+    st = (private / accounts.OWNER_FILE).stat()
+    assert st.st_mode & 0o777 == 0o600
+    assert accounts.owner_choice()[0]["mail"] == {"backend": "gmail",
+                                                 "account": "rook.talbot@example.com"}
+    assert accounts.owner_choice()[0]["calendar"] == {"backend": "graph", "account": ""}

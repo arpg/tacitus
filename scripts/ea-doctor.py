@@ -883,18 +883,35 @@ def _backends(ea_dir: Path) -> dict:
         return {"mail": "graph", "calendar": "graph", "availability": "graph"}
 
 
-def check_backends(ea_dir: Path) -> None:
+def check_backends(ea_dir: Path, owner: bool | None = None) -> None:
     """mail.backend and calendar.backend against the backends the accounts
     seam has wired (preprocessor/accounts.py): a PASS row for a wired one,
-    a FAIL row that says what is and is not supported for any other."""
+    a FAIL row that says what is and is not supported for any other. The
+    values are the ones this process reads: the owner's copy
+    (<private dir>/accounts.json) in an owner process, ea-config.json in
+    any other. In an owner process a WARN row names each way ea-config.json
+    and the owner's copy disagree; the owner's copy is what intake reads."""
     try:
         import accounts
-        rows = accounts.doctor_rows(_backends(ea_dir))
+        cfg = ea_dir / "config" / "ea-config.json"
+        owner = accounts.is_owner() if owner is None else owner
+        b = dict(_backends(ea_dir))
+        for kind in ("mail", "calendar"):
+            b[kind] = accounts.configured(kind, owner=owner, config_path=cfg)
+        rows = accounts.doctor_rows(b)
+        diffs = accounts.disagreements(cfg) if owner else []
     except Exception as e:
         warn("mail and calendar backend", f"check failed: {e}")
         return
     for r in rows:
         rec(r["status"], r["name"], r["detail"], r["fix"])
+    if diffs:
+        warn("backend choice", "; ".join(diffs),
+             "write the same choice to both copies: python3 preprocessor/accounts.py set "
+             "--mail <graph|gmail> [--mail-account <address>] (the owner's copy), then the "
+             "same values in ~/.ea/config/ea-config.json")
+    elif owner:
+        ok("backend choice", "ea-config.json and the owner's copy agree")
 
 
 def check_native_accounts(ea_dir: Path) -> None:

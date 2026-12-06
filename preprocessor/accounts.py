@@ -18,17 +18,32 @@ PermissionError for a resident process under mail mediation, whose token
 read at import is refused, so the caller's own fallback to the mediator runs
 as before.
 
-A value that is not wired (`gmail`, `google`, `macos`) gives the `graph`
-client, which is what every reader did before the seam with any value, and
-the doctor fails it with a sentence that says what is wired
-(`unwired_message`). A value outside the known choices reads as the default,
-as ea_config.get_backends reads it.
+A value that is not wired (`macos`) gives the `graph` client, which is what
+every reader did before the seam with any value, and the doctor fails it
+with a sentence that says what is wired (`unwired_message`). A value outside
+the known choices reads as the default, as ea_config.get_backends reads it.
 
-The value comes from ea-config.json, which the resident can write. While
-`graph` is the only wired backend no value changes what a process reads. A
-second wired backend has to take an owner process's choice from the
-owner-private file instead (native_accounts.backends lays it over), so that
-the resident cannot move the owner's intake to another account.
+Where the choice is read
+------------------------
+
+Two copies hold the choice, each a `mail` and a `calendar` block with a
+`backend` and, for a Google backend, the `account` it reads:
+
+- ea-config.json, the resident's copy. The resident can write it, so only
+  resident processes (the chat turns, the resident's own readers, which
+  hold no token under mail mediation) and the doctor's report read it.
+- `<private dir>/accounts.json` (OWNER_FILE), the owner's copy, which the
+  resident cannot reach. An owner process (intake under run-agent.sh, the
+  ledger_sync cron, the bot, the mediator's child) reads only this copy, so
+  a resident that writes "gmail" into ea-config.json does not move the
+  owner's intake to another account. With no accounts.json, the backend
+  block of the owner-private native-accounts.json counts (the Mac's
+  copy, native_accounts.backends); with neither, an owner process reads
+  `graph`, which is what every install read before a second backend
+  existed. An unreadable or malformed owner copy also reads as `graph`.
+
+When the two copies disagree, the owner's copy wins for owner processes and
+the doctor names the difference (`disagreements`). Setup writes both.
 
 The contract
 ------------
@@ -96,6 +111,9 @@ Calendar (`accounts.calendar()`):
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 # Each contract entry: name -> (parameters a caller passes, what it returns).
 # A parameter written "name=" is passed by keyword with a default; "*kw"
 # means the caller passes keywords the backend must accept.
@@ -141,19 +159,150 @@ def _graph():
 _CLIENTS = {"mail": {"graph": _graph}, "calendar": {"graph": _graph}}
 
 
-def configured(kind: str) -> str:
-    """The backend ea-config.json names for `kind` ("mail" or "calendar"),
-    or the default when the file, the block or the value is missing or not
-    one of KNOWN. Never raises."""
+# The owner's copy of the choice, in the owner-private directory.
+OWNER_FILE = "accounts.json"
+
+
+def _mod(name: str):
     try:
-        try:
-            import ea_config
-        except ModuleNotFoundError:
-            from preprocessor import ea_config
-        value = ea_config.get_backends().get(kind)
+        return __import__(name)
+    except ModuleNotFoundError as e:
+        if e.name != name:
+            raise
+        import importlib
+        return importlib.import_module(f"preprocessor.{name}")
+
+
+def _block(kind: str, raw) -> dict:
+    """{"backend", "account"} for one kind from a raw block: an unknown or
+    missing backend reads as the default, the account as a trimmed lower-case
+    address or ""."""
+    raw = raw if isinstance(raw, dict) else {}
+    value = raw.get("backend")
+    acct = raw.get("account")
+    return {"backend": value if value in KNOWN.get(kind, ()) else DEFAULT,
+            "account": acct.strip().lower() if isinstance(acct, str) else ""}
+
+
+def _default_choice() -> dict:
+    return {kind: {"backend": DEFAULT, "account": ""} for kind in KNOWN}
+
+
+def is_owner() -> bool:
+    """True in an owner process (owner_trust.is_owner_process); False when
+    that cannot be answered."""
+    try:
+        return bool(_mod("owner_trust").is_owner_process())
     except Exception:
-        return DEFAULT
-    return value if value in KNOWN.get(kind, ()) else DEFAULT
+        return False
+
+
+def resident_choice(config_path=None) -> dict:
+    """The choice as ea-config.json holds it: {kind: {"backend",
+    "account"}}. A missing or torn file gives the defaults. Never raises."""
+    try:
+        ea_config = _mod("ea_config")
+        path = config_path or ea_config.CONFIG_FILE
+        doc = json.loads(Path(path).read_text())
+        doc = doc if isinstance(doc, dict) else {}
+    except Exception:
+        doc = {}
+    return {kind: _block(kind, doc.get(kind)) for kind in KNOWN}
+
+
+def owner_file() -> Path:
+    return _mod("owner_trust").private_dir() / OWNER_FILE
+
+
+def owner_choice() -> tuple[dict | None, str]:
+    """(the owner's copy as {kind: {"backend", "account"}}, or None when the
+    owner keeps none; a sentence when it could not be read, else ""). Read
+    through the owner checks. With no accounts.json, the backend block of
+    native-accounts.json is the owner's copy when it has one."""
+    ot = _mod("owner_trust")
+    path = owner_file()
+    try:
+        doc = json.loads(ot.read_owner_file(path))
+    except FileNotFoundError:
+        doc = None
+    except (OSError, ValueError, ot.OwnerTrustError) as e:
+        return None, f"{path} is unreadable ({str(e)[:160]})"
+    if doc is not None:
+        if not isinstance(doc, dict):
+            return None, f"{path} does not hold a JSON object"
+        return {kind: _block(kind, doc.get(kind)) for kind in KNOWN}, ""
+    try:
+        na = _mod("native_accounts")
+        if na.scope_path().exists():
+            backend = na.load_scope().backend
+            if backend:
+                return {kind: _block(kind, {"backend": backend.get(kind)}) for kind in KNOWN}, ""
+    except Exception as e:
+        return None, f"native-accounts.json is unreadable ({str(e)[:160]})"
+    return None, ""
+
+
+def choice(kind: str, *, owner: bool | None = None, config_path=None) -> dict:
+    """{"backend", "account"} this process reads for `kind`: the owner's
+    copy in an owner process (`graph` and no account when it keeps none or
+    it cannot be read), ea-config.json in any other. Never raises."""
+    owner = is_owner() if owner is None else owner
+    try:
+        if owner:
+            doc, _err = owner_choice()
+            return dict((doc or _default_choice())[kind])
+        return resident_choice(config_path)[kind]
+    except Exception:
+        return {"backend": DEFAULT, "account": ""}
+
+
+def configured(kind: str, *, owner: bool | None = None, config_path=None) -> str:
+    """The backend this process reads for `kind` ("mail" or "calendar"):
+    the owner's copy in an owner process, ea-config.json in any other, or
+    the default when the copy, the block or the value is missing or not one
+    of KNOWN. Never raises."""
+    return choice(kind, owner=owner, config_path=config_path)["backend"]
+
+
+def account(kind: str, *, owner: bool | None = None, config_path=None) -> str:
+    """The Google account a gmail or google backend reads, as this process
+    reads the choice; for a resident process with none named, the address
+    in user-profile.json. "" when none is known."""
+    owner = is_owner() if owner is None else owner
+    acct = choice(kind, owner=owner, config_path=config_path)["account"]
+    if acct or owner:
+        return acct
+    try:
+        ea_config = _mod("ea_config")
+        cfg = Path(config_path or ea_config.CONFIG_FILE)
+        prof = json.loads((cfg.parent / "user-profile.json").read_text())
+        email = prof.get("email") if isinstance(prof, dict) else ""
+        return email.strip().lower() if isinstance(email, str) else ""
+    except Exception:
+        return ""
+
+
+def disagreements(config_path=None) -> list[str]:
+    """Sentences for each way ea-config.json and the owner's copy differ,
+    for the doctor (an owner process). [] when they agree, or when the
+    owner keeps no copy and ea-config.json names only the defaults."""
+    resident = resident_choice(config_path)
+    doc, err = owner_choice()
+    out = []
+    if err:
+        out.append(f"{err}; owner processes read {DEFAULT} until it is fixed")
+    owner = doc or _default_choice()
+    for kind in KNOWN:
+        r, o = resident[kind], owner[kind]
+        if r["backend"] != o["backend"]:
+            where = "the owner's accounts.json" if doc else "no owner copy, so the default"
+            out.append(f'{kind}.backend is "{r["backend"]}" in ea-config.json but '
+                       f'"{o["backend"]}" for owner processes ({where}); intake and '
+                       f"ledger_sync read {NAMES.get(o['backend'], o['backend'])}")
+        elif r["account"] and o["account"] and r["account"] != o["account"]:
+            out.append(f"{kind}.account differs between ea-config.json and the owner's "
+                       f"accounts.json; owner processes read the account in accounts.json")
+    return out
 
 
 def is_wired(kind: str, value: str) -> bool:
@@ -207,3 +356,55 @@ def doctor_rows(backends: dict) -> list[dict]:
                                 f"(on a Mac, also in the backend block of "
                                 f"~/.ea-private/native-accounts.json)"})
     return rows
+
+
+def write_owner_choice(doc: dict) -> Path:
+    """Write the owner's copy of the choice ({kind: {"backend", "account"}},
+    unknown values as the default) to <private dir>/accounts.json, 0600,
+    through the owner checks. Returns the path."""
+    path = owner_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    clean = {kind: _block(kind, (doc or {}).get(kind)) for kind in KNOWN}
+    _mod("owner_trust").write_owner_file(path, json.dumps(clean, indent=2) + "\n")
+    return path
+
+
+def main(argv=None) -> int:
+    """show: both copies and what this process reads. set: write the
+    owner's copy (an owner process only); ea-config.json is the resident's
+    copy, which setup writes beside it."""
+    import argparse
+    import sys
+    ap = argparse.ArgumentParser(description="Where mail and calendars come from.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("show")
+    s = sub.add_parser("set", allow_abbrev=False)
+    s.add_argument("--mail", choices=KNOWN["mail"], required=True)
+    s.add_argument("--mail-account", default="")
+    s.add_argument("--calendar", choices=KNOWN["calendar"], default=None)
+    s.add_argument("--calendar-account", default="")
+    a = ap.parse_args(argv)
+    if a.cmd == "show":
+        doc, err = owner_choice()
+        print(json.dumps({"resident_copy": resident_choice(), "owner_copy": doc,
+                          "owner_copy_error": err, "owner_process": is_owner(),
+                          "this_process_reads": {k: choice(k) for k in KNOWN},
+                          "disagreements": disagreements() if is_owner() else []}, indent=1))
+        return 0
+    if not is_owner():
+        print("accounts.py set writes the owner's copy: run it as the owner, not as the "
+              "assistant's user.", file=sys.stderr)
+        return 2
+    current, _err = owner_choice()
+    current = current or _default_choice()
+    cal = {"backend": a.calendar or current["calendar"]["backend"],
+           "account": a.calendar_account or current["calendar"]["account"]}
+    path = write_owner_choice({"mail": {"backend": a.mail, "account": a.mail_account},
+                               "calendar": cal})
+    print(f"Wrote {path}. Set the same values in ea-config.json (mail.backend, mail.account, "
+          f"calendar.backend, calendar.account) so the assistant's own view matches.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
