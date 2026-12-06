@@ -1834,7 +1834,7 @@ def check_services():
                  "sudo bash deploy/harden-permissions.sh writes and starts the system unit "
                  "(docs/SETUP.md 'Services')")
         elif required:
-            warn(f"service: {unit}", state or "not installed", "the Slack bot; not used by this profile")
+            warn(f"service: {unit}", state or "not installed", "the chat bot; not used by this profile")
         else:
             warn(f"service: {unit}", state or "not installed",
                  {"ea-dashboard": "optional web board; bash deploy/enable-dashboard.sh installs it as your user unit (docs/SETUP.md 'Project dashboard'); not needed for reports",

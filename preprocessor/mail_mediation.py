@@ -8,7 +8,7 @@ docs/mail-mediation-spec.md):
   * SAFE verbs (read / draft / reversible inbox state) are forwarded to a
     owner-side service (mail_mediator.py) that holds the tokens and executes them.
   * GATED verbs (send / calendar mutate) are refused for ea-bot outright; they
-    run only owner-side after a Slack button.
+    run only owner-side after a button in the chat.
 
   * resident-net verbs (RESIDENT_NET: a page fetch, the site, Overleaf and
     doc-review git steps, a plugin's own script) hold no owner credential.
@@ -1218,7 +1218,7 @@ def forward_or_none(tool: str, argv: list[str], transform=None):
     autohold = is_ea_managed_autohold(tool, verb, argv)
     if is_gated(tool, verb) and not autohold:
         _refuse(f"BLOCKED: '{verb}' sends or mutates externally and runs only "
-                f"owner-side after a Slack button. Create the draft/event and the "
+                f"owner-side after a button in the chat. Create the draft/event and the "
                 f"bot will post the confirmation.")
     if not (is_safe(tool, verb) or autohold):
         _refuse(f"unknown or unmediated verb '{tool} {verb}'")

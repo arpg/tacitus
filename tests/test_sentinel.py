@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for preprocessor/sentinel.py (dead-man's switch).
 
-The sentinel is the independent cron observer that notices a Slack bot
+The sentinel is the independent cron observer that notices a chat bot
 left dead or disabled with nothing watching. These tests pin each
 check's pass/fail logic, the fingerprint anti-spam, the fallback-channel
 path, and the recovery message.

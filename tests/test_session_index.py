@@ -116,7 +116,7 @@ def test_scan_finds_every_recent_session_with_where_and_words():
     assert o["kind"] == "shell" and o["where"] == "shell session" and o["prompts"] == 2
     assert o["last_prompt"] == "Try again." and o["model"] == "claude-opus-5"
     t = by[THREAD]
-    assert t["kind"] == "thread" and t["where"] == "Slack thread 'Draft a reply to Sol'"
+    assert t["kind"] == "thread" and t["where"] == "chat thread 'Draft a reply to Sol'"
     # the routing prefix is stripped from the transcript's last user text
     assert t["last_prompt"] == "Draft a reply to Sol"
 
@@ -130,7 +130,7 @@ def test_brief_is_bounded_and_names_rooms_first():
     assert re.search(r"#tmp-fable-field \(session room\), claude-fable-5-1 \| 1[0-9]m ago \| 1 prompts \| `d488ed1f`", text), text
     assert "asked: then send me your response above" in text
     assert "last:  Posted to the thread." in text
-    assert "Slack thread 'Draft a reply to Sol'" in text
+    assert "chat thread 'Draft a reply to Sol'" in text
     assert len(text) <= 2200
     short = si.brief(rows, max_chars=300)
     assert "(cut)" in short and len(short) <= 320

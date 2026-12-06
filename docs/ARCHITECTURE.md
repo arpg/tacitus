@@ -2603,12 +2603,12 @@ The `reply`, `triage`, `thread-digest`, `rsvp-handler`,
 `dispute-tracker`, `family-sync` and `calendar-bridge` arms were removed
 from this script on 2026-08-22 (audit B7-17): no cron entry, no in-repo
 caller and no log family ever invoked them here. Those skills are still
-live -- the Slack bot's keyword router (`prompt_logic.SKILL_SIGNALS`)
+live -- the chat bot's keyword router (`prompt_logic.SKILL_SIGNALS`)
 loads them.
 
 ---
 
-## 3. Slack Bot Message Flow (`ea-chat-bot.py`)
+## 3. Chat Bot Message Flow (`ea-chat-bot.py`)
 
 > **Re-architected 2026-06-10.** The former pre-brain pipeline
 > (regex complexity classifier → Haiku decomposer → parallel step
@@ -2917,7 +2917,7 @@ the lanes with no token: the resident, crons and plugins' own jobs.
 
 What Claude actually sees. Two different compositions depending on path.
 
-### 4a. Slack Bot Prompt (conditional, token-optimized)
+### 4a. Chat Bot Prompt (conditional, token-optimized)
 
 ```
   PROMPT
@@ -3046,7 +3046,7 @@ What Claude actually sees. Two different compositions depending on path.
 > per-step composition explains how the surviving building blocks
 > (`prompt_logic.py`, briefing extract, scheduling context) were layered.
 
-When the Slack bot decomposes a message into multiple steps, each step
+When the chat bot decomposes a message into multiple steps, each step
 gets a focused prompt:
 
 ```
@@ -3548,7 +3548,7 @@ account holds `owner` on the calendar).
   Google Calendar (4, READ-ONLY -- run-agent.sh only):
     list_calendars, list_events, get_event, search_events
     (suggest_time is deliberately omitted: scheduling_engine.py is the
-     only sanctioned source of proposed times. The Slack bot and the
+     only sanctioned source of proposed times. The chat bot and the
      resident grant NO gcal MCP at all -- they use
      google_calendar_client.py via Bash, because the MCP gcal tools are
      unreliable in subprocess environments.)

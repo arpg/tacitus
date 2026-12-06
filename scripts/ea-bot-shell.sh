@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Open an interactive Claude Code session as the ea-bot user, with the
-# same MCP servers, credentials, allowedTools, and cwd as the Slack bot
+# same MCP servers, credentials, allowedTools, and cwd as the chat bot
 # uses — BUT with the externally-visible "send" actions blacklisted via
 # --disallowedTools. Drafts can still be created and reviewed; the user
 # sends them through the normal Slack-button or Outlook-UI path.
@@ -108,7 +108,7 @@ case "${1:-}" in
     --resume)
         RESUME_ID="${2:?--resume needs a session uuid}"; shift 2 ;;
     --thread)
-        THREAD_TS="${2:?--thread needs a Slack thread_ts}"; shift 2
+        THREAD_TS="${2:?--thread needs a thread key (thread_ts)}"; shift 2
         RESUME_ID=$(EA_DIR="$EA_BOT_HOME/.ea" python3 \
             "$CODE_DIR/preprocessor/session_registry.py" show \
             --thread "$THREAD_TS" 2>/dev/null \
@@ -135,8 +135,8 @@ else
 fi
 if [[ -z "$PROMPT_ARG" ]]; then
     echo "ea-bot-shell: session $SESSION_ID"
-    echo "  in Slack, in any thread:  adopt session $SESSION_ID"
-    echo "  as its own Slack room:    open a channel for session $SESSION_ID   (#tmp-${SESSION_ID:0:8})"
+    echo "  in the chat, any thread:  adopt session $SESSION_ID"
+    echo "  as its own room:          open a channel for session $SESSION_ID   (#tmp-${SESSION_ID:0:8})"
     echo "  back here later:          bash scripts/ea-bot-shell.sh --resume $SESSION_ID"
 fi
 cd /

@@ -265,7 +265,7 @@ Rollback at any step: `chmod g+r` the tokens → direct path restored.
 
 ## Decisions (settled 2026-07-12)
 1. **Standalone owner-side service** (`ea-mail-mediator.service`), not a bot thread, so the five
-   scheduled Claude agents keep working even if the Slack bot is down.
+   scheduled Claude agents keep working even if the chat bot is down.
 2. **Google + Outlook in the same pass** (logs: `gmail_client` is 157+ calls with a live `gmail.send`).
 3. **Calendar `create/update/delete-event` stay gated**, like send.
 

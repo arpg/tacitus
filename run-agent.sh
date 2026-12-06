@@ -317,7 +317,7 @@ if [[ -n "$PREPROCESS_MODE" ]]; then
     # sits in ea-bot space and its content goes to chat, so it is read as
     # ea-bot.
     if [[ -z "$SKILL_FILE" ]]; then
-        log "Preprocessor-only mode: posting notifications to Slack"
+        log "Preprocessor-only mode: posting notifications to the chat"
         "$SCRIPT_DIR/scripts/owner-io.sh" read "$OUTPUT_FILE" | "$PYTHON3" -c "
 import json, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
@@ -723,7 +723,7 @@ Begin now."
 # list in sync with ea-chat-bot.py `_MCP_TOOLS` and
 # scripts/ea-resident-inner.sh.
 
-# Gmail: the same four read verbs the Slack bot grants. Drafts go through
+# Gmail: the same four read verbs the chat bot grants. Drafts go through
 # mail_actions.py; the connector's create_draft rewrote every link as a
 # google.com/url?q= redirect, so it and update_draft are denied
 # (scripts/disallowed-tools.txt).
@@ -1281,7 +1281,7 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
     if [[ "$HAS_CHAT" == 1 ]]; then
         # `set +e`: without it, errexit + pipefail kill the script the moment
         # the post fails, so POST_RC could only ever be 0 by the time it is
-        # tested below and the "Slack post FAILED" branch is unreachable.
+        # tested below and the "chat post FAILED" branch is unreachable.
         # On the web chat the morning briefing and the afternoon update go to
         # Home instead of a post (chat_notify.home_carries, docs/webchat.md,
         # Home), after the pre-send review and the audit, with their text;
@@ -1317,7 +1317,7 @@ sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1]
         echo "=== END POSTED BRIEFING TEXT ==="
     } >> "$LOG_FILE"
     if [[ "$POST_RC" == "0" ]]; then
-        [[ "$HAS_CHAT" == 1 ]] && log "Posted to Slack." || log "Report delivered as a file."
+        [[ "$HAS_CHAT" == 1 ]] && log "Posted to the chat." || log "Report delivered as a file."
         # Record post success so sentinel.py can verify briefings actually
         # landed (a deferral during quiet hours counts as a successful
         # handoff — the flush path delivers it, and the sentinel watches
@@ -1356,7 +1356,7 @@ sys.stdout.write(json.dumps(data, indent=2))
                 ;;
         esac
     else
-        log "ERROR: Slack post FAILED — sentinel will alert."
+        log "ERROR: chat post FAILED; sentinel will alert."
     fi
 elif [[ "$LIST_DIGEST_DISPOSITION" == "silent" ]]; then
     : # judged, nothing relevant, nothing to post

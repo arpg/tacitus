@@ -1,7 +1,7 @@
 """Dead-man's switch for the EA system.
 
 Runs as the owner from cron every 10 minutes, independent of the
-Slack bot process and the run-agent.sh pipeline it monitors. Zero Claude
+chat bot process and the run-agent.sh pipeline it monitors. Zero Claude
 tokens. Posts to Slack ONLY when something is wrong (plus one "recovered"
 message when a problem clears).
 
@@ -395,7 +395,7 @@ def check_briefing_posted() -> tuple[bool, str]:
     # Distinguish "ran but post failed" from "never ran" via the 4AM gate
     # marker that quiet_hours.due_local writes when the run starts.
     if _load_shared_json(LAST_RUN_FILE).get("morning-briefing") == today:
-        return (False, "morning briefing RAN today but the Slack post never "
+        return (False, "morning briefing RAN today but the chat post never "
                        "succeeded (check run-agent logs)")
     return (False, "morning briefing NEVER RAN today (cron or 4AM-local "
                    "gate problem)")

@@ -1,5 +1,5 @@
 # Comma-separated --disallowedTools list shared by every Claude invocation
-# in the EA (Slack bot, run-agent.sh, run-plugin.sh, ea-bot-shell.sh,
+# in the EA (chat bot, run-agent.sh, run-plugin.sh, ea-bot-shell.sh,
 # ea-resident-inner.sh).
 #
 # Everything listed here has EXTERNAL effect on a human — it sends mail,

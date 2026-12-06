@@ -515,7 +515,7 @@ invited that calendar to is not the EA's to change. On Outlook,
 the user's.
 
 The deny list lives in `scripts/disallowed-tools.txt` and is loaded by
-every Claude invocation path: the Slack bot, `run-agent.sh` (cron-driven
+every Claude invocation path: the chat bot, `run-agent.sh` (cron-driven
 agents), `run-plugin.sh` (plugin runs), `scripts/ea-bot-shell.sh`
 (interactive shells for the operator), and
 `scripts/ea-resident-inner.sh`. Both `python3 *graph_actions.py <cmd>`

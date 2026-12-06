@@ -22,7 +22,7 @@ Sources, all local:
   ~/.ea/config/ea-channels.json      channel <-> project / session
 
 It runs as the ea-bot user (the transcripts are its own, mode 600). The
-Slack bot, which runs as the owner, calls it through `sudo -n -u ea-bot`
+chat bot, which runs as the owner, calls it through `sudo -n -u ea-bot`
 the way it runs claude itself, and injects the text into dispatches from
 any room; a shell session runs it directly:
 
@@ -246,16 +246,16 @@ def scan(days: int = 7, sessions_dir: Path | None = None,
             kind = "room"
         elif thread:
             title = thread.get("title") or ""
-            where = f"Slack thread {title!r}" if title else f"Slack thread {thread['thread_ts']}"
+            where = f"chat thread {title!r}" if title else f"chat thread {thread['thread_ts']}"
             kind = "thread"
         elif sid == resident:
-            where = "the EA resident (Slack, main channel)"
+            where = "the EA resident (main channel)"
             kind = "resident"
         elif h.get("last_prompt"):
             where = "shell session"
             kind = "shell"
         else:
-            where = "bot dispatch (a Slack turn or a cron agent)"
+            where = "bot dispatch (a chat turn or a cron agent)"
             kind = "dispatch"
         rows.append({
             "session_id": sid, "kind": kind, "where": where,

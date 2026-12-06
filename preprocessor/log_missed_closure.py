@@ -6,7 +6,7 @@ closure pipeline. Every such event is logged with the candidate signals
 that ARE present in the data, so the closure_scrubber can grow to catch
 them next time.
 
-This script is called by the EA Slack bot's skill flow immediately
+This script is called by the EA chat bot's skill flow immediately
 after closing a ledger item in response to a user-stated completion.
 
 Usage:

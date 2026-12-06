@@ -8,7 +8,7 @@
   "reports_note": "When the report agents (morning briefing, afternoon catch-up, weekly audit) run from cron: weekdays, daily, or none (on demand: ./run-agent.sh morning-briefing --now). scripts/install/setup.sh --reports records it and writes the cron lines from it; run setup.sh --install-cron again after a change.",
   "_doc": "Operational configuration for the EA system. Controls master pause, eval toggles, log level, quiet hours and travel mode. Missing file = every key below at its default. Keys starting with '_' are stripped by preprocessor/ea_config.py load(); the *_note keys are ignored by the reader and kept as inline documentation.",
   "ea_enabled": true,
-  "ea_enabled_note": "Master switch. When false, all cron agents (morning-briefing, afternoon-catchup, weekly-audit, scheduling-check, priority-check) exit immediately. The Slack bot stays running but responds with a paused status instead of invoking Claude. Background maintenance (token refresh, ledger sync, scheduled sends) continues regardless.",
+  "ea_enabled_note": "Master switch. When false, all cron agents (morning-briefing, afternoon-catchup, weekly-audit, scheduling-check, priority-check) exit immediately. The chat bot stays running but responds with a paused status instead of invoking Claude. Background maintenance (token refresh, ledger sync, scheduled sends) continues regardless.",
   "eval_postcommit_enabled": true,
   "eval_postcommit_enabled_note": "Not read by the post-commit hook: this file is the resident's to write, so the hook takes its switch for the unit tests and prompt-only evals from EA_POSTCOMMIT_TESTS in the committer's environment or eval_postcommit_enabled in the owner's private evals.json (tests/evals/eval_gates.py). The nightly full-mode evals and the weekly release tests are not set here: they run a model as the owner, so their switches are eval_full_enabled and release_tests_enabled in the owner's private evals.json (tests/evals/eval_gates.py).",
   "log_level": "INFO",
@@ -32,7 +32,7 @@
     "room_specialist": "claude-opus-5-5[1m]",
     "scheduler": "claude-opus-5-5[1m]"
   },
-  "models_note": "Per-lane model overrides read by the Slack bot (ea_config.get_models()). room_specialist: the persistent session each #ea-<project> room runs on, pinned when the room's session is minted. The resident's model is EA_RESIDENT_MODEL, the per-thread default is EA_MODEL, the cron agents choose per agent in run-agent.sh. Email and letter bodies are written by the email-author subagent (.claude/agents/email-author.md), which carries its own model.",
+  "models_note": "Per-lane model overrides read by the chat bot (ea_config.get_models()). room_specialist: the persistent session each #ea-<project> room runs on, pinned when the room's session is minted. The resident's model is EA_RESIDENT_MODEL, the per-thread default is EA_MODEL, the cron agents choose per agent in run-agent.sh. Email and letter bodies are written by the email-author subagent (.claude/agents/email-author.md), which carries its own model.",
   "efforts": {
     "room_specialist": "high",
     "scheduler": ""

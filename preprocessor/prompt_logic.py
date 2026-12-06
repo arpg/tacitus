@@ -1,7 +1,7 @@
 """
-Prompt routing logic for the EA Slack bot.
+Prompt routing logic for the EA chat bot.
 
-Pure-logic functions with no filesystem or Slack dependencies.
+Pure-logic functions with no filesystem or chat front end dependencies.
 Extracted from ea-chat-bot.py so they can be tested independently.
 
 Used by:

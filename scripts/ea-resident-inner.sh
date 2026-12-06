@@ -2,7 +2,7 @@
 #
 # Inner launcher for the resident EA Claude pane. Runs INSIDE the tmux
 # pane (as the owner) and execs an interactive Claude Code session as ea-bot,
-# with the same trust envelope as the Slack bot's subprocesses:
+# with the same trust envelope as the chat bot's subprocesses:
 #   - scripts/disallowed-tools.txt denies the send/create-event verbs
 #     (the :lock: button flow stays the only path to external effects)
 #   - the same --allowedTools list the bot passes, so tools run without

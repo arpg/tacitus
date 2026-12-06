@@ -1,4 +1,4 @@
-"""Bridge between the Slack bot and the resident tmux Claude pane.
+"""Bridge between the chat bot and the resident tmux Claude pane.
 
 The resident pane (scripts/ea-resident-pane.sh) hosts ONE long-lived
 interactive Claude Code session as ea-bot — the ORCHESTRATOR. It is the
@@ -754,7 +754,7 @@ def recover_pending() -> list[dict]:
 def rotation_due(max_bytes: int = ROTATE_MAX_BYTES) -> bool:
     """True if maybe_rotate() would rotate right now: the transcript has
     outgrown the cap and no dispatch is pending. Split out so a caller can
-    apply its own policy on top (the Slack bot defers rotation on a thread
+    apply its own policy on top (the chat bot defers rotation on a thread
     follow-up) and log that decision without triggering the reset."""
     tp = transcript_path()
     if tp is None:

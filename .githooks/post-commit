@@ -4,7 +4,7 @@
 # On every commit in the owner's source checkout, this fetches the new commit
 # into /home/ea-bot/ea-system/ (the copy the ea-bot user reads), mirrors
 # the committed tree into /opt/ea-system (the code the owner's services
-# run) and restarts the Slack bot service.
+# run) and restarts the chat bot service.
 
 DEPLOY_DIR="/home/ea-bot/ea-system"
 LIVE_DIR="/opt/ea-system"

@@ -1456,7 +1456,7 @@ def cmd_update_event(args):
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: update-event requires --confirm-token. "
-                     "Post the reschedule details to Slack and wait for user approval.",
+                     "Post the reschedule details to the chat and wait for user approval.",
             "event_id": args.event_id,
         }))
         return
@@ -1505,7 +1505,7 @@ def cmd_delete_event(args):
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: delete-event requires --confirm-token. "
-                     "Post the event details to Slack and wait for user approval.",
+                     "Post the event details to the chat and wait for user approval.",
             "event_id": args.event_id,
         }))
         return
@@ -2477,7 +2477,7 @@ def cmd_send_draft(args):
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: send-draft requires --confirm-token. "
-                     "Post the draft preview to Slack and wait for user approval. "
+                     "Post the draft preview to the chat and wait for user approval. "
                      "The bot will provide the token when the user says 'send'.",
             "message_id": args.message_id,
         }))
@@ -2539,7 +2539,7 @@ def cmd_send_gmail_draft(args):
     if not args.confirm_token:
         print(json.dumps({
             "error": "BLOCKED: send-gmail-draft requires --confirm-token. "
-                     "Post the draft preview to Slack and wait for user approval.",
+                     "Post the draft preview to the chat and wait for user approval.",
             "draft_id": args.draft_id,
         }))
         return
@@ -2922,7 +2922,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "create_google_event", "update_google_event",
                             "delete_google_event"])
     p.add_argument("--message-id", required=True, help="Draft or event ID")
-    p.add_argument("--description", default="", help="Human label for Slack")
+    p.add_argument("--description", default="", help="Human label for the chat")
     p.add_argument("--fingerprint", default="",
                    help="send: the content fingerprint of the reviewed draft")
     p.set_defaults(func=cmd_request_confirm)

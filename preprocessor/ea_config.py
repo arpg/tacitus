@@ -137,7 +137,7 @@ DEFAULTS = {
         "timezone": None,
         "until": None,
     },
-    # Per-lane model overrides for the Slack bot. room_specialist is the
+    # Per-lane model overrides for the chat bot. room_specialist is the
     # persistent session each #ea-<project> room runs on; scheduler is the
     # scheduling channel's per-thread session (empty: the per-thread
     # default). The resident and the per-thread default come from the
@@ -282,7 +282,7 @@ def load(config_path: Path | None = None) -> dict:
 
 
 def is_ea_enabled(config_path: Path | None = None) -> bool:
-    """Master switch. When False, cron agents and Slack Claude calls pause."""
+    """Master switch. When False, cron agents and chat Claude calls pause."""
     return bool(load(config_path).get("ea_enabled", True))
 
 

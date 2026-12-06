@@ -478,7 +478,7 @@ except Exception:
     print('(unparseable)')
 " "$EA_BOT_COLLECT_OUT" 2>/dev/null)
     log "Plugin signaled no-op via should_post=false: $SKIP_REASON"
-    log "Skipping Claude invocation and Slack post."
+    log "Skipping Claude invocation and chat post."
     # No-op runs still commit pending state: there's nothing to confirm
     # via Slack, so any pending state is equivalent to committed state.
     # Leaving the pending file would just accumulate stale data.
@@ -814,7 +814,7 @@ sys.stdout.write(text)
 # -------------------------------------------------------------------
 # Empty output = no-op run (e.g. quiet day per the skill). Skip Slack.
 if [[ -z "$(echo "$CLAUDE_OUTPUT" | tr -d '[:space:]')" ]]; then
-    log "Empty output; skipping Slack post (no-op run)."
+    log "Empty output; skipping chat post (no-op run)."
     exit 0
 fi
 
@@ -846,7 +846,7 @@ if [[ "$VALIDATION" != "ok" ]]; then
     printf '%s' "$CLAUDE_OUTPUT" > "$DEBUG_DUMP"
     log "Failed-attempt output written to: $DEBUG_DUMP"
     log "First 300 chars: $(printf '%s' "$CLAUDE_OUTPUT" | head -c 300 | tr '\n' ' ')"
-    log "Skipping Slack post of malformed output; posting :warning: instead."
+    log "Skipping chat post of malformed output; posting :warning: instead."
     WARN_TEXT=":warning: \`plugin:$PLUGIN_NAME\` produced output that failed validation: \`$VALIDATION\`. See \`~/.ea/logs/plugins/$PLUGIN_NAME/\` for details. No content posted."
     POST_KEY="$CHANNEL_KEY" POST_TEXT="$WARN_TEXT" "$PYTHON3" -c "
 import os, sys
@@ -859,9 +859,9 @@ alerts.post_to_chat(os.environ['POST_KEY'], os.environ['POST_TEXT'])
 fi
 
 # -------------------------------------------------------------------
-# Step 6: Post to Slack via chat_alerts
+# Step 6: Post to the chat via chat_alerts
 # -------------------------------------------------------------------
-log "Posting to Slack channel '$CHANNEL_KEY'..."
+log "Posting to chat channel '$CHANNEL_KEY'..."
 set +e
 POST_KEY="$CHANNEL_KEY" "$PYTHON3" -c "
 import os, sys
@@ -895,7 +895,7 @@ if [[ -f "$PENDING_STATE" ]]; then
             log "WARNING: mv $PENDING_STATE -> $COMMITTED_STATE failed; state NOT committed."
         fi
     else
-        log "Slack post failed (rc=$POST_RC); leaving $PENDING_STATE in place for retry."
+        log "Chat post failed (rc=$POST_RC); leaving $PENDING_STATE in place for retry."
     fi
 fi
 
