@@ -82,7 +82,7 @@ def test_open_not_now_is_folded_at_the_foot_of_home_and_a_line_unfolds_in_place(
     slides.locator("> button").click()
     expect(slides.locator("> button")).to_have_attribute("aria-expanded", "true")
     expect(slides.locator("[data-part='brief']")).to_contain_text("You set it aside yesterday.")
-    expect(slides.locator("[data-part='brief']")).to_contain_text("It stays here until you work on it.")
+    expect(slides.locator("[data-part='brief']")).to_contain_text("It comes back in a week.")
     expect(slides.locator("[data-part='row'] .btn")).to_have_text(["Done", "Later", "Later: waiting on them"])
     expect(slides.locator("[data-part='tell'] textarea")).to_be_visible()
     expect(slides.locator(".h-top .h-label")).to_have_text("To do")            # unfolded, it is a whole item
@@ -98,6 +98,6 @@ def test_not_done_on_what_looks_done_says_its_line_alone(app):
     expect(block.locator("[data-part='row'] .btn")).to_have_text(["Done", "Not done"])
     block.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.home_presses == [("close", "deadline-w1", True)])
-    expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it until you want it.")
+    expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")
     expect(block.get_by_role("button", name="Done", exact=True)).to_have_count(0)  # no buttons under its line
     assert not errors, errors

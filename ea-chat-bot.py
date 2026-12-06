@@ -5949,7 +5949,7 @@ def _confirm_proposed(rid: str) -> bool:
 # What Not done says: the row is open, and held until the owner wants it
 # (ledger.is_held: new mail on its thread or its date two days away brings
 # it back on its own).
-HOLD_SAID = f"Not done. {_brand.assistant()} holds it until you want it."
+HOLD_SAID = f"Not done. {_brand.assistant()} holds it for a week, or until something changes."
 
 
 def _hold_row(rid: str) -> None:

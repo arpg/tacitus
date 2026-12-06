@@ -2529,6 +2529,10 @@ def _patch_row(db, entry_id: str, fields: dict, meta, *, actor: str, surface: st
     if "hold" not in skip and HOLD in prior and \
             (status or new.get("snooze_until") or new.get("follow_up_after")):
         m.pop(HOLD, None)
+    if "hold" not in skip and (new.get("snooze_until") or new.get("follow_up_after")):
+        # The owner's Later (a snooze, a follow-up date): the other side's
+        # latest message then, so a newer one wakes the row (parked_until).
+        m[PARKED] = {"at": now, "inbound": latest_inbound({**cur, **prior})}
     if reopening and renew:
         # A new message on a closed thread: a new ask, and the close stood.
         renewed = closure.note_renew(db, row, received=renew, meta=prior,
@@ -4203,7 +4207,27 @@ def parked_until(entry: dict, today=None) -> str:
         raw = str(entry.get(field) or "").strip()[:10]
         if len(raw) == 10 and raw > today.isoformat() and raw > best:
             best = raw
+    if best and woken_by_mail(entry):
+        return ""
     return best
+
+
+# The owner's Later on a row (a snooze or a follow-up date, from Home, the
+# Replies card or a chat turn) records the other side's latest message then
+# (`parked` in its metadata: {"at", "inbound"}); a newer message ends it
+# before its date, as it ends a hold. Later, Not done and the date share
+# the one rule: the row stays away until new mail on its thread or its date.
+PARKED = "parked"
+
+
+def woken_by_mail(entry: dict) -> bool:
+    """The other side wrote on the row's thread after the owner put it off
+    with a date (PARKED)."""
+    rec = (entry or {}).get(PARKED)
+    if not isinstance(rec, dict) or not rec.get("at"):
+        return False
+    now_in, mark = _utc(latest_inbound(entry)), _utc(rec.get("inbound")) or _utc(rec.get("at"))
+    return now_in is not None and mark is not None and now_in > mark
 
 
 # How long a row whose thread ends on the user's own question stays off
@@ -4557,6 +4581,9 @@ HOLD = "hold"
 # passes) after the hold began; a date already that near when the owner held
 # it never brings it back.
 HOLD_DUE_DAYS = 2
+# A held row comes back this many days after the hold began, whatever else
+# happened: the next week's look.
+HOLD_WEEK_DAYS = 7
 
 
 def _utc(value) -> datetime | None:
@@ -4627,7 +4654,8 @@ def hold_released(entry: dict, today=None) -> str:
     row has none): `worked` (the owner worked on it), `closed`,
     `looks_done` (a new close proposal), `mail` (the other side wrote
     after the hold began), `due` (its date came HOLD_DUE_DAYS days away,
-    or passed, after the hold began: hold_date_counts)."""
+    or passed, after the hold began: hold_date_counts), `week` (HOLD_WEEK_DAYS
+    days passed since the day the hold began)."""
     rec = hold_of(entry)
     if not rec:
         return ""
@@ -4645,6 +4673,9 @@ def hold_released(entry: dict, today=None) -> str:
         today = local_today()
     if hold_date_counts(entry) and due <= today + timedelta(days=HOLD_DUE_DAYS):
         return "due"
+    began = hold_day(rec)
+    if began is not None and today >= began + timedelta(days=HOLD_WEEK_DAYS):
+        return "week"
     return ""
 
 
@@ -4653,11 +4684,34 @@ def is_held(entry: dict, today=None) -> bool:
     is held until a new message from the other side comes in on its thread
     after the hold began, its date comes HOLD_DUE_DAYS days away (or passes)
     after the hold began (a date already that near when he held it does not
-    count: hold_date_counts), it looks done again (a new close proposal), or
-    the owner works on it.
+    count: hold_date_counts), a week passes (HOLD_WEEK_DAYS), it looks done
+    again (a new close proposal), or the owner works on it.
     Pure: Home and the briefing both ask it, so the two never disagree.
     `today` is the user's local date (local_today by default)."""
     return bool(hold_of(entry)) and not hold_released(entry, today)
+
+
+def put_off(entry: dict, today=None) -> str:
+    """How the owner put this open row off, or '': `not_done` (held:
+    is_held), `later` (a snooze or follow-up date ahead: parked_until).
+    Each ends on new mail on its thread or its date, a hold also after a
+    week (hold_released)."""
+    if is_held(entry, today):
+        return "not_done"
+    if parked_until(entry, today):
+        return "later"
+    return ""
+
+
+def group_put_off(entry: dict, rows_by_id: dict | None, today=None) -> str:
+    """put_off of the row, else of the item it is a part of (`parent_id`):
+    a part stays away while its item does and comes back with it, so a
+    group shares one date."""
+    own = put_off(entry, today)
+    if own:
+        return own
+    lead = (rows_by_id or {}).get(str(entry.get("parent_id") or "")) if entry.get("parent_id") else None
+    return put_off(lead, today) if isinstance(lead, dict) else ""
 
 
 def without_held(rows: list[dict], today=None) -> list[dict]:
@@ -4901,7 +4955,8 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
 
     Pure. A row is out while it is parked, snoozed, in follow-up, waiting
     on the other side or proposed for closing, while the owner holds it
-    (is_held), and while the Scheduling channel holds its thread
+    (is_held) or the item it is a part of (group_put_off), and while the
+    Scheduling channel holds its thread
     (sched_held). `draft_convs` are the conversations with a draft in
     the Drafts folder: `has_draft` says a
     reply is already staged (None when the folder could not be read and
@@ -4919,13 +4974,14 @@ def reply_backlog(rows: list[dict], today=None, *, draft_convs=(), zone=None,
         min_days = ladder["draft"]
     drafts = None if draft_convs is None else {c for c in draft_convs if c}
     held = sched_held(rows)
+    by_id = {str(o.get("id")): o for o in rows or [] if isinstance(o, dict) and o.get("id")}
     out, threads = [], set()
     # The row a reply closes stands for its thread when two rows share one.
     for o in sorted(rows or [], key=lambda o: not closes_on_reply(o)):
         if o.get("status", "open") != "open" or o.get("source") or not reply_owed(o):
             continue
-        if parked_until(o, today) or isinstance(o.get("close_proposal"), dict) \
-                or waiting_on_reply(o, today) or is_held(o, today):
+        if group_put_off(o, by_id, today) or isinstance(o.get("close_proposal"), dict) \
+                or waiting_on_reply(o, today):
             continue
         age = reply_age(o, today, zone)
         if age is None or age < max(min_days, 0):
@@ -5366,7 +5422,8 @@ def resurrect_due_snoozed(db_path: Path | None = None,
                           include_plugins: bool = False) -> list[dict]:
     """Reopen snoozed rows whose date has arrived: `snooze_until`, or
     `follow_up_after` on a row snoozed with that field (the later of the
-    two when both are set).
+    two when both are set), and the ones the other side wrote on since the
+    owner put them off (woken_by_mail).
 
     The mail comes back to the inbox on that day (graph_actions
     wake_snoozed_emails); this puts its row back on the open list, which
@@ -5380,16 +5437,21 @@ def resurrect_due_snoozed(db_path: Path | None = None,
     src_sql, src_params = _source_filter_sql(source, include_plugins)
     today = datetime.now().astimezone().date().isoformat()
     due = []
+    why: dict = {}
     for r in conn.execute(f"SELECT * FROM ledger WHERE status = 'snoozed'{src_sql}",
                           src_params).fetchall():
         dates = [d for d in (str(r[f] or "").strip()[:10] for f in ("snooze_until", "follow_up_after"))
                  if len(d) == 10]
         if dates and max(dates) <= today:
             due.append(r)
+        elif dates and woken_by_mail(_row_to_dict(r)):
+            due.append(r)
+            why[r["id"]] = "new mail came"
     for r in due:
+        said = why.get(r["id"]) or "snooze ended"
         patch(r["id"], {"status": "open",
-                        "last_action": lambda old: f"{today}: snooze ended, open again. "
-                                                   f"{str(old or '').strip()}".strip()},
+                        "last_action": lambda old, said=said: f"{today}: {said}, open again. "
+                                                              f"{str(old or '').strip()}".strip()},
               actor="code:resurrect", verb="resurrect", skip=SWEEP_SKIPS, conn=conn)
     if due:
         conn.commit()

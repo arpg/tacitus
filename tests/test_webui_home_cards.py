@@ -581,7 +581,7 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     row.get_by_role("button", name="Not done").click()
     wait_for(lambda: stub.acts == [act(stub, ref, "reopen")])
     # its line alone, as a Done's: the row is open again and held ("Open, not now")
-    expect(row.locator(".h-said")).to_have_text("Not done. Tacitus holds it until you want it.")
+    expect(row.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")
     expect(row.get_by_role("button", name="Not done")).to_have_count(0)
     # the web chat's reopen, then the hold, recorded and never run
     wait_for(lambda: [r[:2] for r in stub.ledger_runs[:2]], equals=[("ledger.py", "update"), ("ledger.py", "hold")])

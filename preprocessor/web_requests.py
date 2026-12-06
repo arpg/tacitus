@@ -62,6 +62,41 @@ def _values(card: Any) -> list[dict]:
     return out
 
 
+# A live card older than this names no item for the post: Action requests
+# sweeps older ones, and a card left that long is no reason to hide an item.
+CARD_AGE_S = 7 * 86400
+CARDS_FILE = "chat-cards.json"
+
+
+def live_card_keys(path: Path | None = None, *, now: float | None = None,
+                   max_age_s: float = CARD_AGE_S) -> tuple[set, set]:
+    """(ledger ids, mail conversation ids) the live cards in Action requests
+    name (the card registry, chat-cards.json in the owner-private dir),
+    for the briefing's one-place rule; empty sets when it cannot be read."""
+    import time
+    try:
+        import owner_trust
+    except ModuleNotFoundError:  # imported as preprocessor.web_requests
+        from preprocessor import owner_trust
+    try:
+        data = json.loads(owner_trust.read_owner_file(path or owner_trust.private_dir() / CARDS_FILE))
+    except Exception:
+        return set(), set()
+    now = time.time() if now is None else now
+    ids: set = set()
+    convs: set = set()
+    for row in (data.values() if isinstance(data, dict) else ()):
+        if not isinstance(row, dict) or row.get("status") != "live":
+            continue
+        if now - float(row.get("created") or 0) > max_age_s:
+            continue
+        acts = row.get("actions") if isinstance(row.get("actions"), dict) else {}
+        got_ids, got_convs = _keys({"actions": list(acts.values())})
+        ids.update(got_ids)
+        convs.update(got_convs)
+    return ids, convs
+
+
 def _keys(card: Any) -> tuple[list[str], list[str]]:
     """(ledger ids, mail conversation ids) the card's buttons name."""
     ids: list[str] = []

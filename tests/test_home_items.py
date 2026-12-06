@@ -490,7 +490,7 @@ def test_not_done_yet_reopens_a_row_closed_today(monkeypatch):
     monkeypatch.setattr(I._wts(), "RUN", led)
     _fe, h, _bot, _c = home()
     out, _after = h.act("closed:row-c1", "reopen")
-    assert out == {"ok": True, "said": "Not done. Tacitus holds it until you want it.", "held": True}
+    assert out == {"ok": True, "said": "Not done. Tacitus holds it for a week, or until something changes.", "held": True}
     assert led.verbs()[:2] == [("ledger.py", "update"), ("ledger.py", "hold")]   # opened, then held
     assert ("item_feedback.py", "--id") in led.verbs()
 

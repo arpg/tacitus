@@ -367,6 +367,12 @@ class Sources:
     # "line", "finished", ...}), read only on a visit that follows one from
     # before this week began (Home.week_line); empty: no line.
     week: dict = field(default_factory=dict)
+    # Still open (item_change): the record of what Home and the briefing
+    # showed ({"items": {key: {"first", ...}}}) and the times of the ledger
+    # events that are work on each open row. None: not read (a test that
+    # builds Sources by hand), and nothing is Still open.
+    showings: dict | None = None
+    events: dict | None = None
 
 
 def _today(src: Sources) -> date:
@@ -926,7 +932,44 @@ def _urgency(due: float | None, now: float) -> str:
     return _u.level(due or None, now, "home")
 
 
+# The kinds of item Still open applies to: a row's reply, question or
+# to-do. A request is its card, a proposal its close question, a case keeps
+# its own dates (quiet_cases), a conversation its own state.
+QUIET_KINDS = frozenset({"reply", "question", "item"})
+
+
+def seen_as(src: Sources, x: dict) -> str:
+    """item_change.classify for one Home item: `new`, `changed:<why>`,
+    `today` or `quiet`; `new` for a kind Still open does not apply to, or
+    where the record was not read."""
+    if src.showings is None or x.get("kind") not in QUIET_KINDS:
+        return "new"
+    lid, conv = str(x.get("_lid") or ""), str(x.get("_conv") or "")
+    row = (src.rows or {}).get(lid) if lid else None
+    if row is None:
+        return "new"
+    ic = _change()
+    return ic.classify(ic.entry(src.showings, lid, conv), row, now=src.now, events=src.events,
+                       zone=src.zone, same_day=True)
+
+
 def left(src: Sources) -> list[dict]:
+    """What waits for the owner (_left_all), less what is Still open
+    (still_open): an item shown on an earlier day, with no act and no change
+    since. Each item keeps its verdict as `_seen` (seen_as)."""
+    return [x for x in _left_all(src) if x.get("_seen") != "quiet"]
+
+
+def still_open(src: Sources) -> list[dict]:
+    """Still open (docs/webchat.md, Home, Still open): the items Home and the
+    briefing showed before, with no act and no change since
+    (item_change.changed): folded at the bottom of Home, each with its
+    usual choices, back on the list once it changes (new mail on its
+    thread, a ledger event, its date) or once a week."""
+    return [x for x in _left_all(src) if x.get("_seen") == "quiet"]
+
+
+def _left_all(src: Sources) -> list[dict]:
     """What waits for the owner, most urgent first, as the post has it.
 
     - The Action requests that wait for a tap (a decision the draft gate
@@ -961,9 +1004,13 @@ def left(src: Sources) -> list[dict]:
     named_convs: set = set()
     held = held_rows(src)
     held_convs = {str(r.get("conversation_id")) for r in held.values() if r.get("conversation_id")}
+    # a part of an item the owner put off (Later, Not done) stays away with it
+    led = _ledger()
+    parted = {lid for lid, r in rows.items() if isinstance(r, dict) and r.get("parent_id")
+              and led.group_put_off(r, rows, today)}
 
     def holds(lid: str, conv: str) -> bool:
-        return bool(lid and lid in held) or bool(conv and conv in held_convs)
+        return bool(lid and (lid in held or lid in parted)) or bool(conv and conv in held_convs)
 
     def taken(lid: str, conv: str) -> bool:
         return bool(lid and lid in named_ids) or bool(conv and conv in named_convs)
@@ -1132,6 +1179,8 @@ def left(src: Sources) -> list[dict]:
              "letter": 3, "case": 3, "conversation": 4}
     out.sort(key=lambda x: (bool(x.get("_stale")), rank.get(x["urgency"], 2), kinds[x["kind"]],
                             x["due"] or float("inf")))
+    for x in out:
+        x["_seen"] = seen_as(src, x)
     return out[:_setting("home.left_max", LEFT_MAX)]
 
 
@@ -1300,7 +1349,7 @@ def findables(src: Sources, closed: list[dict] | None = None) -> list[dict]:
     led, rows = _ledger(), src.rows or {}
     out: list[dict] = []
     seen: set = set()
-    for it in left(src) + on_hold(src):
+    for it in _left_all(src) + on_hold(src):
         lid = str(it.get("_lid") or "")
         row = rows.get(lid)
         waits = isinstance(row, dict) and led.is_waiting(row)
@@ -1338,7 +1387,7 @@ def findables(src: Sources, closed: list[dict] | None = None) -> list[dict]:
 
 def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_convs: set) -> None:
     """A row whose hold has ended (new mail on its thread, a date coming two
-    days away, the owner's own work on it) is back on the list at once,
+    days away, a week gone by, the owner's own work on it) is back on the list at once,
     made from its row (_row_item), whether or not today's briefing listed
     it; unless another part names it already, the post set it aside, or
     it is parked, waits on others, or the owner said no reply goes out. A
@@ -1347,7 +1396,7 @@ def _returned(out: list[dict], src: Sources, taken, take, gone_ids: set, gone_co
     led, today = _ledger(), _today(src)
     for lid, row in (src.rows or {}).items():
         if not isinstance(row, dict) or row.get("source") or not led.hold_of(row) \
-                or led.hold_released(row, today) not in ("worked", "mail", "due"):
+                or led.hold_released(row, today) not in ("worked", "mail", "due", "week"):
             continue
         conv = str(row.get("conversation_id") or "")
         if taken(lid, conv) or lid in gone_ids or (conv and conv in gone_convs) \
@@ -2518,7 +2567,8 @@ def build(src: Sources) -> dict:
     on a trip in another zone his evening is the evening there."""
     evs = events(src)
     md = mode(src, evs)
-    every = left(src)
+    listed = _left_all(src)
+    every = [x for x in listed if x.get("_seen") != "quiet"]
     todo = [x for x in every if x["id"] not in src.hidden]
     got = done(src)
     today, local = _today(src), _day(src)
@@ -2543,12 +2593,15 @@ def build(src: Sources) -> dict:
         keep = [x for x in shown if for_now(x, eve["next"], ceiling)]
         morning = [x for x in shown if x not in keep]
         shown = sorted(keep, key=lambda x: int(x.get("mins") or 0))  # smallest first; the day's order within
-    # what the owner holds (his Not done) folds in after what the evening and travel hold
+    # what the owner holds (his Not done) folds in after what the evening and travel hold,
+    # then what is still open with nothing new (still_open)
     holding = on_hold(src)
     mine = [x for x in holding if x["id"] not in src.hidden]
-    held = morning + away + mine
-    src.listed = {"left": todo, "held": mine, "done": got,
-                  "hidden": [x for x in every + holding if x["id"] in src.hidden],
+    quiet_all = [x for x in listed if x.get("_seen") == "quiet"]
+    quiet_ = [x for x in quiet_all if x["id"] not in src.hidden]
+    held = morning + away + mine + quiet_
+    src.listed = {"left": todo, "held": mine, "done": got, "quiet": quiet_,
+                  "hidden": [x for x in every + holding + quiet_all if x["id"] in src.hidden],
                   "shown": shown, "away": away, "morning": morning, "mode": md["kind"],
                   "shape": "evening" if after else "day"}
     gap = None if after else next_gap(src, evs, shown)
@@ -2564,7 +2617,7 @@ def build(src: Sources) -> dict:
     # After work, in place of the gap: what the next work day starts with.
     tmr = tomorrow(src, evs, wd, (morning + away)[0] if morning + away else None) if after else None
     tmr_says = tmr.pop("says", []) if tmr else []
-    fold_ = fold(md, back, after, len(morning), len(away), len(mine))
+    fold_ = fold(md, back, after, len(morning), len(away), len(mine), len(quiet_))
     words = (f"for {when}" if after else "left for you")
     # A close made without asking stays listed a day longer; today's count leaves it out.
     did = sum(1 for g in got if not g.get("earlier"))
@@ -2673,15 +2726,24 @@ def commute_card(src: Sources, md: dict, wd: dict | None) -> dict | None:
     return c
 
 
-def fold(md: dict, back: str, after: bool, morning: int, away: int, mine: int) -> dict | None:
+STILL_OPEN = "Still open"
+STILL_OPEN_LINE = "Nothing new on these since you saw them. Each comes back when something changes, or in a week."
+
+
+def fold(md: dict, back: str, after: bool, morning: int, away: int, mine: int,
+         quiet: int = 0) -> dict | None:
     """The words of the one fold at the foot of Home: {"summary" (its
     count in it), "label" (the list's name), "line" (when it comes back,
     or "")}; None with nothing in it. After work it is what waits for the
     morning; on a trip, the rest; on a vacation, Peek anyway; else what the
-    owner holds, "Open, not now"."""
-    n = morning + away + mine
+    owner holds, "Open, not now", and what is still open with nothing new
+    since he saw it (`quiet`, still_open), "Still open"."""
+    n = morning + away + mine + quiet
     if not n:
         return None
+    if quiet and not (morning or away) and md["kind"] == "normal":
+        line = STILL_OPEN_LINE + (f" Above them, {_n(mine, 'thing')} you set aside." if mine else "")
+        return {"summary": f"{STILL_OPEN} ({n})", "label": STILL_OPEN, "line": line}
     if md["kind"] == "vacation":
         return {"summary": "Peek anyway", "label": "Held for later", "line": ""}
     if after and morning and md["kind"] == "travel":
@@ -2958,6 +3020,7 @@ class Home:
             src.open_ids = set(src.rows)
         except Exception as e:
             log.warning("home: the ledger could not be read: %s", e)
+        self.seen_items(src)
         try:
             src.travel = _travel()
         except Exception as e:
@@ -2980,6 +3043,37 @@ class Home:
         src.sky = _sky.read(src, self.changed)
         self.new_projects(src)
         return src
+
+    def seen_items(self, src: Sources) -> None:
+        """What Home and the briefing showed (item_change's record) and the
+        work events on the open rows since a little over a week ago, into
+        `src`, for Still open. A read that fails leaves both None: then
+        nothing is Still open."""
+        if src.rows is None:
+            return
+        try:
+            ic = _change()
+            since = datetime.fromtimestamp(src.now, timezone.utc) - ic.WEEK - timedelta(days=1)
+            src.showings = ic.load()
+            src.events = ic.event_times(list(src.rows), since=ic.stamp(since))
+            if src.events is None:
+                src.showings = None
+        except Exception as e:
+            log.warning("home: what Home showed before could not be read: %s", e)
+            src.showings = src.events = None
+
+    def note_shown(self, src: Sources) -> None:
+        """A device read Home: the items Left for you showed are recorded as
+        shown (item_change.note), each fresh when it is new or changed
+        since its last showing. Never raises."""
+        lines = (src.listed or {}).get("shown") or []
+        got = [(str(x.get("_lid") or ""), str(x.get("_conv") or ""), _change().fresh(str(x.get("_seen") or "new")))
+               for x in lines if isinstance(x, dict) and x.get("kind") in QUIET_KINDS]
+        if got:
+            try:
+                _change().note(got, now=src.now, by="home")
+            except Exception as e:
+                log.warning("home: what Home showed was not recorded: %s", e)
 
     def new_projects(self, src: Sources) -> None:
         """The new projects Home may ask about a room for (room_offers.recent)
@@ -3102,11 +3196,12 @@ class Home:
             self._registry_src = src
         if not key and not full:
             self._listed_src = src
-        if key or checkin:  # a device reads it: the owner sees this lead
+        if key or checkin:  # a device reads it: the owner sees this lead and these items
             try:
                 self._saw(p)
             except Exception as e:
                 log.warning("home: the greeting's lead was not kept: %s", e)
+            self.note_shown(src)
         self._greet(p)
         self._cache[ckey] = (now, p)
         return p
@@ -3528,6 +3623,15 @@ def _items():
     else:  # preprocessor/ on sys.path
         import home_items
     return home_items
+
+
+def _change():
+    """item_change, beside this module (what counts as changed)."""
+    if __package__:
+        from . import item_change
+    else:  # preprocessor/ on sys.path
+        import item_change
+    return item_change
 
 
 def _scorecard():
