@@ -1237,15 +1237,20 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
 
     A third pass needs no model: where the user's own last message in a
     thread names clock times (sched_thread_state), an inbound after it
-    that names one of them is an acceptance (kind "confirmation", the one
-    time) and one that names other times is a counter ("proposes-times").
-    `sent_full` is the Sent mail with bodies; with a gate and none given
-    it is fetched once.
+    that names one of them, or the day of only one of them, is an
+    acceptance (kind "confirmation", the one time) and one that names
+    other times is a counter ("proposes-times"). `sent_full` is the Sent
+    mail with bodies; with a gate and none given it is fetched once. The
+    record and third passes also read a reply an Outlook rule filed
+    outside the Inbox, in a conversation the user offered times in
+    (_replies_elsewhere).
 
     An acceptance needs the user's offer: a record's "confirmation" stays
     only when this pass agrees, or when a time the record names is one
     the user offered in that thread. Otherwise it is dropped here, and the
-    message stays an ordinary mail item.
+    message stays an ordinary mail item. When the record alone chose one
+    of several offered times, the item keeps its kind with a `handoff`
+    reason and no `acceptance`: a thread reads it, code stages nothing.
 
     A grounded acceptance leaves with `acceptance`: the event code stages
     for it, or the reason a thread must decide (sched_acceptance); a reply
@@ -1279,6 +1284,14 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             "body_preview": m.get("bodyPreview", "")[:500],
             "kind": classify_scheduling_kind(preview),
         })
+
+    if gate is not None and sent_full is None:
+        sent_full = _sent_with_bodies()
+    import sched_thread_state as _sts
+    offers = _sts.offers_from_sent(sent_full) if sent_full else {}
+    # A reply an Outlook rule filed outside the Inbox, in a conversation the
+    # user offered times in, counts for the two passes that read replies.
+    inbox = list(inbox) + _replies_elsewhere(inbox, offers, gate)
 
     if gate is not None and getattr(gate, "on", False):
         sent_times: dict = {}
@@ -1320,10 +1333,6 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
                 "from_record": True,
             })
 
-    if gate is not None and sent_full is None:
-        sent_full = _sent_with_bodies()
-    import sched_thread_state as _sts
-    offers = _sts.offers_from_sent(sent_full) if sent_full else {}
     slots: dict = {}
     if offers:
         have = {r["message_id"]: r for r in requests_found}
@@ -1338,7 +1347,7 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if any(skip in from_addr.lower() for skip in ["noreply", "no-reply", "notifications"]):
                 continue
             state, picks, others = _sts.classify_reply(m.get("bodyPreview", "") or "", offer["times"],
-                                                       today=_sts.day_of(m))
+                                                       today=_sts.day_of(m), at=_sts._dt(m.get("receivedDateTime")))
             handoff = ""
             if state == "accepted":
                 kind, times, note = "confirmation", [picks[0]["start"]], f"Accepted {picks[0]['start']}, one of the times the user offered."
@@ -1376,10 +1385,70 @@ def detect_scheduling_requests(inbox: list, sent: list, gate=None, sent_full: li
             if pick is None:
                 continue  # no time the user offered: not an acceptance
             r.update(offered_times=[pick["start"]], offered_match=True)
-            slots[r["message_id"]] = pick
+            if len(offer["times"]) > 1:
+                # Their words name none of the times; the record alone chose
+                # one of several. A thread reads it; code stages nothing.
+                r["handoff"] = "Their reply names no day or time, and you offered several."
+            else:
+                slots[r["message_id"]] = pick
         grounded.append(r)
     _plan_acceptances(grounded, slots, offers, {m.get("id"): m for m in inbox if m.get("id")})
     return grounded
+
+
+ELSEWHERE_DAYS = 2
+_ELSEWHERE_FIELDS = ("id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime", "sentDateTime",
+                     "bodyPreview", "conversationId", "isDraft", "parentFolderId")
+
+
+def _fetch_message(message_id: str) -> dict:
+    """One message's fields by id from the mail client, {} when the client
+    cannot or the id is gone. Tests replace this."""
+    get = getattr(graph, "get_message_fields", None)
+    if get is None:
+        return {}
+    try:
+        return get(message_id, _ELSEWHERE_FIELDS) or {}
+    except Exception:
+        return {}
+
+
+def _replies_elsewhere(inbox: list, offers: dict, gate, now: datetime | None = None) -> list:
+    """The replies of the last ELSEWHERE_DAYS days that came after the
+    user's offer in its conversation but are not in the Inbox fetch: an
+    Outlook rule filed them in a folder. The record store knows every
+    inbound message, wherever it sits (mail_privacy's tick reads them all),
+    so the gate's index names them and only those are read. [] without a
+    gate or an offer."""
+    index = getattr(gate, "index", None) if gate is not None and getattr(gate, "on", False) else None
+    if not offers or not isinstance(index, dict):
+        return []
+    have = {m.get("id") for m in inbox or []}
+    now = now or getattr(gate, "now", None) or datetime.now(timezone.utc)
+    since = (now - timedelta(days=ELSEWHERE_DAYS)).isoformat()
+    user = getattr(gate, "user", set()) or set()
+    out = []
+    for conv, offer in offers.items():
+        for rec in (index.get("by_conv") or {}).get(conv) or []:
+            mid, received = rec.get("id") or "", str(rec.get("received") or "")
+            if not mid or mid in have or rec.get("own") or str(rec.get("from") or "").lower() in user:
+                continue
+            if _iso_key(received) < _iso_key(since) or _iso_key(received) <= _iso_key(offer.get("at") or ""):
+                continue
+            m = _fetch_message(mid)
+            if m.get("id") and not m.get("isDraft") and m.get("conversationId") == conv:
+                have.add(m["id"])
+                out.append(m)
+    return out
+
+
+def _iso_key(s: str) -> str:
+    """An ISO time as a sortable UTC string ('' stays '')."""
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
 
 
 def _plan_acceptances(items: list, slots: dict, offers: dict, inbox_by_id: dict, ctx: dict | None = None,
@@ -1483,11 +1552,20 @@ def queue_scheduling(found: list, gate) -> tuple[list, int]:
     """Register the new scheduling requests, stage the invite for each
     grounded acceptance (sched_acceptance.stage, no model), and merge
     the rest into the bot's proactive queue. (new requests, queue length).
+    An acceptance whose invite is on the calendar or waits for Create
+    already leaves first, with no row and no thread
+    (sched_acceptance.quiet_existing).
     With no scheduling channel no thread opens and no card is posted, so
     nothing is staged and the requests register as before."""
     items = lane_scheduling(found, gate)
     if not sched_channel_configured():
         items = [{k: v for k, v in s.items() if k != "acceptance"} for s in items if not s.get("kept")]
+    else:
+        try:
+            import sched_acceptance as _acc
+            items = _acc.quiet_existing(items)
+        except Exception as e:
+            print(f"  existing invites not checked: {e}", file=sys.stderr)
     new = register_new_scheduling_requests(items)
     try:
         import sched_acceptance as _acc
