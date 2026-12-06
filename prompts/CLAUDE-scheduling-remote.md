@@ -86,7 +86,7 @@ where an id is asked for. Never retype a long id.
    plain, no em-dash), then
    python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py create-reply --provider outlook --message-id <id or m-ref> --conversation-id <id or c-ref> --body-file /home/ea-bot/.ea/state/reply-body.txt
    (add --sender-only for a poll reply). Then one short line in the
-   thread; the Send button appears in the user's DM. Do not paste the
+   thread; the bot posts the Send card itself. Do not paste the
    body in the thread.
    When the user asks you to finish a draft they wrote, the draft is the
    search row with `"own": true` and `"is_draft": true`. Read it with

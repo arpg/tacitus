@@ -1257,8 +1257,10 @@ function reqBlock(r) {
   const asked = open && r.kind === 'card' && ((r.card || {}).question || {}).text;
   const what = asked ? '' : r.what || (done ? '' : r.text && oneLine(r.text, 120)), why = !done && !asked && reqWhy(r);
   const time = h('time', { class: 'req-time' }, when(r.posted_at, true));
-  const button = (...kids) => h('button', { type: 'button', class: 'req-head', 'aria-expanded': String(open), 'aria-controls': id,
-    onclick: () => toggleRequest(r) }, ...kids);
+  // A card that lives in its conversation (Where you answer: in the conversation) is a link to it there, never a copy.
+  const where = r.elsewhere ? h('span', { class: 'req-where' }, `In ${channelName(chan(r.channel)) || (r.place || {}).name || 'its conversation'}`) : null;
+  const button = (...kids) => r.elsewhere ? h('a', { class: 'req-head', href: `${hashFor(r.channel, r.thread_key)}/${enc(r.id)}` }, ...kids)
+    : h('button', { type: 'button', class: 'req-head', 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleRequest(r) }, ...kids);
   // Answered: one quiet line, what it was and what happened, then when.
   const head = done ? button(h('span', { class: 'req-sum' }, h('b', {}, r.action || 'Request'), what ? `: ${what}` : '', ' · ',
     r.kind === 'status' ? cardText(r.text, 'req-out') : 'A note'), time)
@@ -1267,11 +1269,11 @@ function reqBlock(r) {
     what ? h('span', { class: 'req-what' }, what) : null,
     busy ? h('span', { class: 'req-busy', role: 'status' }, cardText(String(r.text || '').replace(/^\s*:[a-z0-9_]+:\s*/, ''), 'req-out')) // at work
       : !asked && (r.who || r.when) ? h('span', { class: 'req-who' }, [r.who, r.when].filter(Boolean).join(' · ')) : null,
-    !busy && (why || r.project) ? h('span', { class: 'req-meta' }, why ? h('span', {}, why) : null,
-      r.project ? h('span', { class: 'req-proj' }, r.project) : null) : null);
+    !busy && (why || r.project || where) ? h('span', { class: 'req-meta' }, why ? h('span', {}, why) : null,
+      r.project ? h('span', { class: 'req-proj' }, r.project) : null, where) : null);
   return h('li', { class: `req u-${busy ? 'working' : done ? 'done' : r.urgency || 'calm'}${open ? ' open' : ''}`, 'data-id': r.id,
     'data-sig': JSON.stringify([r.updated_at, r.waiting, busy, (r.lines || []).length, r.next]) }, head,
-    h('div', { class: 'req-body', id, hidden: !open }, open ? reqBody(r) : null));
+    r.elsewhere ? null : h('div', { class: 'req-body', id, hidden: !open }, open ? reqBody(r) : null));
 }
 
 // Opened: the card as the bot posted it, with its buttons while they act; its status line once answered; then the
@@ -2253,6 +2255,8 @@ async function route() {
   const needs = ch === NEEDS && !oneList(), home = ch === HOME && homeOn();
   // A link to a card in Action requests (the bot's pointer) opens its block in place, in the list.
   if (id && (chan(ch) || {}).kind === 'dm') { S.reqFocus = id; location.replace(hashFor(ch)); return; }
+  // A link to one message elsewhere (a card in its conversation, from Action requests, Home or a notification) shows it.
+  if (id && tk && chan(ch)) S.hit = { ch, tk, id, words: [] };
   // The app opens on Home (a bot from before it: Ask Tacitus); a link or the address names any other place.
   if (!needs && !home && !chan(ch)) {
     if (homeOn() || defaultChannel()) location.replace(homeHash());
@@ -2386,7 +2390,8 @@ function onEvent(type, id, raw) {
 
 function apply(type, data, seq = 0) {
   if (RECENT_CUES.has(type)) recentSoon();
-  if (TAP_CUES.has(type) && (chan(data.channel) || {}).kind === 'dm') { tapSoon(); homeSoon(); }
+  // A card's arrival or answer anywhere: one that lives in its conversation counts in Action requests too.
+  if (TAP_CUES.has(type) && ((chan(data.channel) || {}).kind === 'dm' || type !== 'update')) { tapSoon(); homeSoon(); }
   if (type === 'home') { homeSoon(); return; }
   if (type === 'home-item') { if (data.ref && data.ref === S.homeOpen) loadItem(data.ref); return; }
   if (type === 'thread_state') {

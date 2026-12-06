@@ -286,8 +286,8 @@ def test_prompts_no_longer_say_the_button_is_in_the_thread():
     primer = (REPO / "preprocessor" / "resident_context.py").read_text()
     assert "goes to the user's DM" in primer and "never write where the block or its Send button is" in primer
     claude_md = (REPO / "CLAUDE.md").read_text()
-    assert "buttons to the user's DM" in claude_md
-    # the bot's pointer says where a card is; the model never says it too
+    assert "buttons under your reply, or in\nthe user's DM with a pointer here" in claude_md
+    # the card or the bot's pointer shows where a card is; the model never says it too
     assert "Never write where the card or\nits Send button is" in claude_md
     assert "say the\nSend button is in the user's DM" not in claude_md
 

@@ -271,7 +271,8 @@ button, select, textarea, input { font: inherit; color: inherit; }
 .answer-more { margin-top: 8px; }
 .answer-more .btn { min-height: 44px; }
 .req-head { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 10px 12px; border: 0; background: none;
-  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: none; box-sizing: border-box; }
+.req-where { color: var(--accent); }
 .req-top { display: flex; align-items: baseline; gap: 8px; }
 .req-act { font-weight: 700; }
 .req-flag { padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; }

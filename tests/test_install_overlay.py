@@ -182,7 +182,8 @@ def test_a_web_chat_install_names_the_web_chat_and_where_the_send_button_is(ea):
     # the model says the web chat's name where its guides say the user's DM
     assert "The DM is named Action requests here and takes button presses only" in chat
     assert "Where CLAUDE.md, a skill or a guide says the user's DM, say Action requests." in chat
-    assert "Each confirmation card goes to Action requests" in chat
+    assert "Each confirmation card goes where the user's Where you answer setting puts it: under "\
+        "your reply in the thread, or in Action requests" in chat
     assert "`Scheduling` (the scheduling channel" in chat
     assert "no scheduling channel" not in chat and "Install profile: `collaborator`" in chat
     assert "project rooms are rooms in the web chat" in chat
