@@ -1865,7 +1865,7 @@ function actsRow(it, x, acts) {
 function tellPart(it, x) {
   const ref = refOf(it), n = x.note, last = n.last || {}, busy = last.state === 'working', id = `hn-${ref}`, out = [];
   if (last.state) {
-    out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, 'You asked: '), last.asked),
+    out.push(h('p', { class: 'h-asked' }, h('span', { class: 'h-label' }, last.tap ? 'You tapped: ' : 'You asked: '), last.asked),
       busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
         : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
       last.state === 'drafted' ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
@@ -1969,6 +1969,9 @@ function choose(it, c, arg) {
   }
   return c.confirm && !confirm(c.confirm) ? Promise.resolve() : homeAct(it, c.id, arg);
 }
+// The choices whose turn the item shows as a note's: the note box, and a meeting thread's fixed notes (Reply with times,
+// Send an invite), so the bot's line is the note's and not a second line under the row.
+const NOTED = ['note', 'times', 'invite'];
 async function homeAct(it, choice, arg) {
   const ref = refOf(it), ctl = [...itemLi(ref).querySelectorAll('.h-acts button, .h-body button, .h-body input, .h-body textarea')];
   const note = () => itemLi(ref).querySelector('.h-note');
@@ -1991,7 +1994,8 @@ async function homeAct(it, choice, arg) {
   const ms = out.undo ? undoLeft(out.undo_until) : S.undoMs;
   const req = /^#\//.test(out.goto || '') && (chan(decodeURIComponent(out.goto.split('/')[1] || '')) || {}).kind === 'dm';
   if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
-  else S.homeSaid.set(ref, { text: choice === 'note' ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
+  else S.homeSaid.set(ref, { text: NOTED.includes(choice) ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
+  if (NOTED.includes(choice) && choice !== 'note') loadItem(ref); // a fixed note shows as a note's turn, as the box's does
   setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); if (S.homeView) renderThreads(); } }, ms);
   homeSoon();
   if (out.goto && /^https:/.test(out.goto)) window.open(out.goto, '_blank', 'noopener');

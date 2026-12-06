@@ -116,7 +116,13 @@ briefings, and one note box (`note`, note_block): the owner's words go to
 the item's one conversation and start one turn there (Hooks.note), which
 answers, drafts, or both; quick answers fill the box and never act. Draft,
 Draft with my words, an answer and Ask are the note's, so no tap starts a
-turn on its own. A kept item has its mail, its row and a note; what goes
+turn on its own, with two exceptions on a meeting thread: Reply with
+times (the thread's record asks to meet) and Send an invite (its record
+carries the one time they took) are fixed notes, in the opened item
+alone (meeting_tap): a tap posts the words the owner typed again and
+again into the item's conversation and starts the turn they start
+(Hooks.tap). The times come from the solver; the Send and Create cards
+stay the gate. A kept item has its mail, its row and a note; what goes
 with its note is code's fixed words alone.
 """
 from __future__ import annotations
@@ -241,6 +247,21 @@ CHIP_MAX = 160
 # A reply's quick answers; a question's are its own picks.
 QUICK = ("Yes", "No")
 NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for its answer."
+# One list: the two fixed notes of a meeting thread, in the opened item
+# alone (meeting_tap): a tap sends its words to the item's one conversation
+# as a note sends his (Hooks.tap), and the item shows that turn as a note's.
+# Reply with times where the thread's record asks to meet; Send an invite
+# where it carries the one time they took. At most one shows, on its own
+# row of the opened item, so no row holds more than three buttons.
+TIMES = {"id": "times", "label": "Reply with times", "style": "primary"}
+INVITE = {"id": "invite", "label": "Send an invite", "style": "primary"}
+TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they took."}
+# The thread record's kinds of a meeting the other side asks for: a
+# request, times they offer, a move. "confirmation" with one dated time is
+# the time agreed (agreed_time).
+ASKS_TO_MEET = ("request", "proposes-times", "reschedule")
+# What Tacitus would do next on a thread whose record carries the time they took.
+INVITE_NEXT = "Stage the invite for the time they took. Your calendar does not change until you tap Create."
 NOTE_EMPTY = "Write your note first."
 NOTE_STARTED = f"{_brand.assistant()} is working on it."
 # The longest answer an item shows; the rest is in its conversation.
@@ -325,8 +346,15 @@ class Hooks:
         one list: the owner's note on an item (note_info), posted as his
         own message in the item's one conversation, and the one turn that
         answers it, drafts to it, or both.
+    tap(item, which) -> {"ok", "said"}
+        one list: Reply with times (`which` "times") or Send an invite
+        ("invite") on a meeting thread (meeting_tap): the fixed words of
+        TAPS posted in the item's one conversation as a tap's (none of them
+        his typed words), and the one turn they start, recorded as a note's
+        with `tap`. `item` is note_info's, with `time` (agreed_time) for an
+        invite.
     notes() -> [{"ref", "key", "lid", "conv", "case", "state", "asked",
-                 "said", "at", "route", "card"?}]
+                 "said", "at", "route", "card"?, "tap"?}]
         one list: the notes and their turns, newest first (Sources.notes).
     mail(conversation id) -> [{"id", "from", "sent", "subject", "text"}]
         one list: the thread's messages, read now as the Send card reads
@@ -346,6 +374,7 @@ class Hooks:
     reopen: Callable[[str], dict] | None = None
     which: Callable[[str, str], dict] | None = None
     note: Callable[[dict, str], dict] | None = None
+    tap: Callable[[dict, str], dict] | None = None
     notes: Callable[[], list] | None = None
     mail: Callable[[str], list] | None = None
     room: Callable[[str], dict] | None = None
@@ -829,7 +858,7 @@ def second_person(text: str, names: tuple[str, ...] = ()) -> str:
     return result
 
 
-def _next(f: Found) -> str:
+def _next(f: Found, src=None) -> str:
     """What Tacitus would do next, chosen by code from the row's type and
     state; '' when nothing fits."""
     kind = f.item.get("kind")
@@ -856,6 +885,10 @@ def _next(f: Found) -> str:
         sched = str(thread.get("scheduling") or reply.get("scheduling") or "none")
         if sched == "proposes-times" and thread.get("offered_times"):
             return "Draft a reply that takes one of the times they offered, if your calendar is free."
+        if sched == "confirmation":
+            # what they confirmed is a time (the invite is next) or something else
+            return INVITE_NEXT if src is not None and agreed_time(thread, src) else \
+                "Draft a short reply for you to check. Nothing goes out without your Send."
         if sched not in ("", "none"):
             return "Draft a reply with two or three times from your calendar."
         return "Draft a short reply for you to check. Nothing goes out without your Send."
@@ -866,7 +899,9 @@ def _next(f: Found) -> str:
             return "Close it once you say it is done."
         if _ledger().is_waiting(row):
             return "Wait for their answer. It stays off your list until then."
-        if str(thread.get("scheduling") or "none") not in ("", "none"):
+        if src is not None and agreed_time(thread, src):
+            return INVITE_NEXT
+        if str(thread.get("scheduling") or "none") not in ("", "none", "confirmation"):
             return "Find times on your calendar once you start it."
         if work in ITEM_WORK_NEXT:
             return ITEM_WORK_NEXT[work]
@@ -1032,7 +1067,7 @@ def brief(f: Found, src) -> dict:
         out["standing"] = [x for x in (_since_words(posted, src),
                                        f"Project: {_plain(req.get('project'), 60)}." if req.get("project")
                                        else "") if x]
-        out["next"] = _next(f)
+        out["next"] = _next(f, src)
         return out
     if kind in ("closed", "answered"):
         at = f.item.get("at")
@@ -1068,7 +1103,7 @@ def brief(f: Found, src) -> dict:
         due = datetime.fromtimestamp(float(f.item["due"]), src.zone).date()
     out["due"] = _due_words(due, today)
     out["standing"] = _standing(f, src)
-    out["next"] = _next(f)
+    out["next"] = _next(f, src)
     turn = f.turn or {}
     if turn.get("state") == "writing":
         out["next"] = _hs().WRITING_LINE
@@ -1104,6 +1139,51 @@ def noting(f: Found, src) -> bool:
     kept item takes one too: what goes with it is code's fixed words
     (note_info), and its turn reads the mail as the keep level lets it."""
     return bool(getattr(src, "one_list", False)) and f.item.get("kind") in NOTE_KINDS and not _writing(f)
+
+
+def agreed_time(thread: dict, src) -> str:
+    """The one time the thread's record says the other side took (its
+    latest message from them is a "confirmation" with one dated time,
+    still ahead), as the record gives it; '' otherwise. A confirmation of
+    something else (a talk slot, a room, attendance) names no time."""
+    if str(thread.get("scheduling") or "") != "confirmation":
+        return ""
+    times = [str(t).strip() for t in thread.get("offered_times") or [] if str(t or "").strip()]
+    if len(times) != 1 or "T" not in times[0]:
+        return ""
+    try:
+        at = datetime.fromisoformat(times[0].replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=src.zone)
+    return times[0] if at.timestamp() > float(src.now) else ""
+
+
+def meeting_tap(f: Found, src) -> str:
+    """One list: the fixed note the opened item offers for its meeting:
+    "times" (Reply with times) where the thread's record asks to meet, the
+    other side offers times or asks to move one; "invite" (Send an invite)
+    where it carries the one time they took (agreed_time); '' otherwise.
+    Only on an open reply, question with a reply behind it, or to-do with
+    a mail thread that the owner has not answered since, never on a kept
+    one, with no draft waiting for his Send, and not while a note's turn
+    runs on it or after that tap's turn answered today."""
+    kind = f.item.get("kind")
+    if f.keep or not f.conv or kind not in ("reply", "question", "item") or not _open_row(f):
+        return ""
+    if kind == "question" and f.reply is None:
+        return ""
+    thread = _thread(f)
+    if thread.get("user_replied_after_latest") or _queued(f).get("outcome") == "drafted" \
+            or _ledger().is_waiting(f.row or {}):
+        return ""
+    sched = str(thread.get("scheduling") or (f.reply or {}).get("scheduling") or "none")
+    which = "times" if sched in ASKS_TO_MEET else "invite" if agreed_time(thread, src) else ""
+    note = f.note or {}
+    if note.get("state") == "working" or (note.get("tap") == which and note.get("state") != "failed"):
+        return ""
+    return which
 
 
 def acts_of(got: list[dict]) -> list[dict]:
@@ -1170,11 +1250,14 @@ def choices(f: Found, src) -> list[dict]:
         # its reply is being written: its Send card comes next
         return [] if getattr(src, "one_list", False) else [dict(ASK)]
     if note:
-        # one list: what acts with no model; the note box does the rest
+        # one list: what acts with no model, and a meeting thread's one fixed
+        # note (meeting_tap); the note box does the rest
+        tap = meeting_tap(f, src)
+        taps = [dict(TIMES if tap == "times" else INVITE)] if tap else []
         if kind == "item":
             waits = _ledger().is_waiting(f.row or {})
-            return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)])) if acts else []
-        return ([later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else [])) \
+            return ([dict(DONE), later_choice(today)] + ([] if waits else [dict(WAITING)]) + taps) if acts else []
+        return ([later_choice(today)] + ([dict(NOT_NEEDED)] if kind == "reply" or _decision(f) else []) + taps) \
             if acts else []
     if kind == "reply":
         return [dict(DRAFT), dict(SAY)] + ([later_choice(today), dict(NOT_NEEDED)] if acts else []) + [dict(ASK)]
@@ -1310,6 +1393,8 @@ def _last(f: Found, fe) -> dict:
         return {}
     out = {"state": str(n["state"]), "asked": _plain(n.get("asked"), NOTE_MAX),
            "said": str(n.get("said") or "")[:NOTE_SAID_MAX]}
+    if n.get("tap") in TAPS:
+        out["tap"] = str(n["tap"])  # a fixed note: the app says "You tapped"
     if n.get("route"):
         out["goto"] = str(n["route"])
     card = n.get("card") if isinstance(n.get("card"), (list, tuple)) else []
@@ -1869,6 +1954,8 @@ class Acts:
             return ({**out, "held": True} if out["ok"] else out), None
         if choice == NOTE["id"]:
             return self._note(f, it, arg), None
+        if choice in TAPS:
+            return self._tap(f, src, it, choice), None
         if choice == OPEN_ROOM["id"]:
             pid = str(f.item.get("_project") or "")
             if hooks.room is None or not pid:
@@ -1995,6 +2082,29 @@ class Acts:
             self._worked(f, "note")
         self.home.changed()
         log.info("home: a note on %s: %s", f.lid or f.item.get("id"), "started" if ok else "refused")
+        return {"ok": ok, "said": _plain(got.get("said"), 200) or
+                (NOTE_STARTED if ok else "Nothing was done. Try again in a minute.")}
+
+    def _tap(self, f: Found, src, it: dict, which: str) -> dict:
+        """One list: Reply with times or Send an invite, a meeting thread's
+        fixed note (meeting_tap): its words go to the item's one
+        conversation and start the turn they start (Hooks.tap), and the item
+        shows that turn as a note's. Nothing starts while a note's turn
+        runs on the item."""
+        if ((it.get("note") or {}).get("last") or {}).get("state") == "working":
+            return {"ok": False, "said": NOTE_BUSY}
+        hooks = getattr(self.home, "hooks", None) or Hooks()
+        if hooks.tap is None:
+            return {"ok": False, "said": f"{_brand.assistant()} cannot do that from here."}
+        info = note_info(f, it)
+        if which == "invite":
+            info["time"] = agreed_time(_thread(f), src)
+        got = hooks.tap(info, which) or {}
+        ok = bool(got.get("ok"))
+        if ok:
+            self._worked(f, which)
+        self.home.changed()
+        log.info("home: %s on %s: %s", which, f.lid or f.item.get("id"), "started" if ok else "refused")
         return {"ok": ok, "said": _plain(got.get("said"), 200) or
                 (NOTE_STARTED if ok else "Nothing was done. Try again in a minute.")}
 
