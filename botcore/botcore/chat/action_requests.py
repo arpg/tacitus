@@ -40,6 +40,7 @@ ACTIONS = {
     "event": "Create meeting", "event_update": "Move meeting", "event_delete": "Delete meeting",
     "publish": "Publish", "close": "Looks done", "closed": "Done for you",
     "replies": "Reply owed", "room": "Pick a room", "invite": "Answer an invite",
+    "invite_offer": "Send an invite",
     "letter_ask": "Letter request", "letter": "Letter",
     "case_ask": "Work request", "case": "Work",
 }

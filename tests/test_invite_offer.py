@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""The invite a confirming reply leaves, offered on its Send card
+(preprocessor/invite_offer.py) and the bot's glue around it.
+
+What must hold: only a reply that takes one of their offered times, or
+confirms the time they took from the owner's offer, gets the offer; the
+event invites the reply's To line and nobody else; an invite that exists
+or waits, or one they said they send, means no offer; the card has one
+button whose value names the draft alone; a tap stages the event for the
+Create card and never creates it; the sweep takes the button away."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import types
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(REPO / "preprocessor"))
+sys.path.insert(1, str(REPO))
+_TMP = tempfile.mkdtemp(prefix="ea-test-invite-offer-")
+os.environ.setdefault("EA_DIR", str(Path(_TMP) / "ea"))
+(Path(os.environ["EA_DIR"]) / "config").mkdir(parents=True, exist_ok=True)
+
+import invite_offer as io  # noqa: E402
+
+BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+OWNER = "robin.vale@example.edu"
+SAM = "sam.okafor@example.org"
+LEE = "lee.marsh@example.org"
+CTX = {"addrs": {OWNER}, "first": "Robin", "tz": "America/Denver", "default_minutes": 30}
+NOW = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)      # Sat Dec 5, 11:00 AM MT
+
+
+def _msg(frm, text, sent, *, name="Sam Okafor", to=(OWNER,), cc=(), subject="Coffee chat"):
+    return {"from": {"name": name if frm != OWNER else "Robin Vale", "address": frm},
+            "to": list(to), "cc": list(cc), "sent": sent, "subject": subject, "text": text}
+
+
+OFFER = _msg(SAM, "Hi Robin, could we meet Tue Dec 8 at 2pm or Wed Dec 9 at 3:30pm? Either works.",
+             "2026-12-04T17:00:00Z")
+
+
+def _thread(*msgs):
+    return {"conversation_id": "conv-1", "messages": list(msgs)}
+
+
+def _plan(text, *msgs, to=f"Sam Okafor <{SAM}>", **kw):
+    return io.plan({"to": to, "subject": "RE: Coffee chat", "text": text},
+                   _thread(*(msgs or (OFFER,))), CTX, now=NOW, **kw)
+
+
+# ── what counts as a confirming reply ─────────────────────────────────
+
+def test_a_reply_that_takes_one_of_their_times_is_one():
+    for text, start in [("Tuesday at 2 works for me. See you then!", "2026-12-08T14:00:00-07:00"),
+                        ("Tue Dec 8 at 2pm works great.", "2026-12-08T14:00:00-07:00"),
+                        ("Wednesday works.", "2026-12-09T15:30:00-07:00"),
+                        ("I can't do Tuesday, but Wednesday at 3:30 is great.", "2026-12-09T15:30:00-07:00")]:
+        got = _plan(text)
+        assert got.get("case") == "took", (text, got)
+        ev = got["event"]
+        assert ev["start"] == start and ev["attendees"] == SAM, (text, ev)
+        assert ev["subject"] == "Coffee chat" and ev["online"] is True
+        assert ev["conversation_id"] == "conv-1" and ev["source"] == io.SOURCE
+        assert (datetime.fromisoformat(ev["end"]) - datetime.fromisoformat(ev["start"])) == timedelta(minutes=30)
+
+
+def test_a_reply_that_takes_no_one_time_is_not():
+    cases = {
+        "Either works.": "none of their times",
+        "Tuesday at 2 or Wednesday at 3:30 both work.": "several",
+        "Thursday Dec 10 at 10am works better for me.": "did not offer",
+        "Tuesday at 2 probably works.": "plain yes",
+        "Thanks, I will look out for your invite. Tuesday at 2 works.": "asks them",
+        "Please send me an invite for Tuesday at 2.": "asks them",
+        "I'm traveling Tuesday.": "none of their times",
+    }
+    for text, why in cases.items():
+        got = _plan(text)
+        assert "event" not in got and why in got["why"], (text, got)
+
+
+def test_one_offered_time_is_taken_by_a_plain_yes():
+    one = _msg(SAM, "Would Thu Dec 10 at 9am work for a quick call?", "2026-12-04T17:00:00Z")
+    got = _plan("That works for me.", one)
+    assert got["event"]["start"] == "2026-12-10T09:00:00-07:00"
+    assert "event" not in _plan("Thanks for the note.", one)
+
+
+def test_the_confirmation_of_the_time_they_took_from_his_offer_is_one():
+    mine = _msg(OWNER, "I could do Mon Dec 7 at 10am or Tue Dec 8 at 1pm.", "2026-12-03T16:00:00Z",
+                to=(SAM,))
+    took = _msg(SAM, "Monday at 10 is perfect.", "2026-12-04T17:00:00Z")
+    took["text"] = "Mon Dec 7 at 10am is perfect."
+    got = _plan("Great, talk then!", mine, took)
+    assert got["case"] == "agreed" and got["event"]["start"] == "2026-12-07T10:00:00-07:00"
+    assert "event" not in _plan("Sorry, that no longer works.", mine, took)
+    assert "another time" in _plan("Could we do Wed Dec 9 at 2pm instead?", mine, took).get("why", "") \
+        or "plain yes" in _plan("Could we do Wed Dec 9 at 2pm instead?", mine, took).get("why", "")
+    # A record's "confirmation" with no offer of his is no acceptance.
+    alone = _msg(SAM, "Confirmed, thanks!", "2026-12-04T17:00:00Z")
+    rec = {"scheduling": "confirmation", "offered_times": ["2026-12-07T10:00:00"],
+           "last_inbound": "2026-12-04T17:00:00Z"}
+    assert "event" not in _plan("Great, talk then!", alone, record=rec)
+
+
+def test_the_record_adds_their_times_or_their_acceptance():
+    vague = _msg(SAM, "Any of the times in the attached grid work.", "2026-12-04T17:00:00Z")
+    rec = {"scheduling": "proposes-times", "offered_times": ["2026-12-08T14:00:00"],
+           "last_inbound": "2026-12-04T17:00:00Z"}
+    assert _plan("Tuesday at 2 works.", vague, record=rec)["event"]["start"] == "2026-12-08T14:00:00-07:00"
+    assert "event" not in _plan("Tuesday at 2 works.", vague, record=dict(rec, last_inbound="2026-12-01T00:00"))
+    mine = _msg(OWNER, "I could do Mon Dec 7 at 10am or Tue Dec 8 at 1pm.", "2026-12-03T16:00:00Z", to=(SAM,))
+    ok = _msg(SAM, "The first one, thanks.", "2026-12-04T17:00:00Z")
+    rec = {"scheduling": "confirmation", "offered_times": ["2026-12-07T10:00:00"],
+           "last_inbound": "2026-12-04T17:00:00Z"}
+    got = _plan("Great, see you then.", mine, ok, record=rec)
+    assert got["case"] == "agreed" and got["event"]["start"] == "2026-12-07T10:00:00-07:00"
+
+
+def test_they_send_the_invite_or_it_exists_already():
+    says = _msg(SAM, "Could we meet Tue Dec 8 at 2pm or Wed Dec 9 at 3:30pm? I'll send a calendar invite.",
+                "2026-12-04T17:00:00Z")
+    assert "they send" in _plan("Tuesday at 2 works.", says)["why"]
+    # his own word takes it over
+    assert _plan("Tuesday at 2 works. I'll send an invite.", says)["event"]
+    accepted = _msg(SAM, "", "2026-12-04T18:00:00Z", subject="Accepted: Coffee chat")
+    assert "invite exists" in _plan("Tuesday at 2 works.", OFFER, accepted)["why"]
+
+
+def test_who_is_invited_and_how_long():
+    got = _plan("Tuesday at 2 works.", to=f"Sam Okafor <{SAM}>, {OWNER}, Lee <{LEE}>, noreply@example.org")
+    assert got["event"]["attendees"] == f"{SAM},{LEE}", "the To line, never the owner or a no-reply"
+    assert "optional_attendees" not in got["event"], "nobody only CC'd"
+    assert "No one" in _plan("Tuesday at 2 works.", to=OWNER)["why"]
+    window = _msg(SAM, "I am free Tue Dec 8 2-4pm for a 45-minute chat.", "2026-12-04T17:00:00Z")
+    ev = _plan("Tuesday at 2 works.", window)["event"]
+    assert ev["end"] == "2026-12-08T14:45:00-07:00"
+    phone = _plan("Tuesday at 2 works, call me on my cell.")["event"]
+    assert phone["online"] is False
+    late = datetime(2026, 12, 8, 21, 0, tzinfo=timezone.utc)
+    got = io.plan({"to": SAM, "subject": "RE: x", "text": "Tuesday at 2 works."}, _thread(OFFER), CTX, now=late)
+    assert "event" not in got
+
+
+def test_worth_reading_needs_a_time_or_a_meeting_record():
+    assert io.worth_reading("Tuesday at 2 works.", None)
+    assert io.worth_reading("See you at 3pm.", None)
+    assert not io.worth_reading("Thanks, that works.", None)
+    assert io.worth_reading("Thanks, that works.", {"scheduling": "proposes-times"})
+    assert not io.worth_reading("Thanks, that works.", {"scheduling": "none"})
+
+
+# ── what exists or waits ─────────────────────────────────────────────
+
+EVENT = {"subject": "Coffee chat", "start": "2026-12-08T14:00:00-07:00", "end": "2026-12-08T14:30:00-07:00",
+         "attendees": SAM, "conversation_id": "conv-1"}
+
+
+def _runner(issues):
+    def run(argv):
+        assert argv[0] == "validate-draft"
+        return 0, json.dumps({"issues": issues}), ""
+    return run
+
+
+def _check(issues=(), **kw):
+    kw.setdefault("acceptances", [])
+    kw.setdefault("holds", types.SimpleNamespace(hold_ids=lambda c: ["hold-1"]))
+    return io.check(EVENT, names=["Sam", "Okafor"], runner=_runner(list(issues)), **kw)
+
+
+def test_an_invite_that_exists_or_waits_stops_the_offer():
+    c = lambda **k: dict({"type": "conflict", "proposed_time": EVENT["start"], "level": "p1"}, **k)  # noqa: E731
+    assert _check()["exists"] == ""
+    assert "calendar already" in _check([c(conflict_with="Weekly sync", theirs=True)])["exists"]
+    assert "calendar already" in _check([c(conflict_with="Coffee with Sam")])["exists"]
+    assert _check([c(conflict_with="Hold: offered to sam", level="hold")])["exists"] == "", "an EA hold"
+    got = _check([c(conflict_with="Faculty meeting")])
+    assert got["exists"] == "" and got["taken"] == ["Faculty meeting"]
+    assert "outside" in _check([c(conflict_with="Board", protected="a p0 meeting")])["refused"]
+    staged = [{"start": "2026-12-08T21:00:00+00:00", "attendees": f"{SAM}"}]
+    assert "waits for your Create" in _check(staged=staged)["exists"]
+    assert _check(staged=[{"start": EVENT["start"], "attendees": LEE}])["exists"] == ""
+    acc = [{"status": "staged", "conversation_id": "conv-1", "event": {"start": EVENT["start"]}}]
+    assert "when they took it" in _check(acceptances=acc)["exists"]
+    other = {"d-other": {"state": "offered", "event": dict(EVENT)}}
+    assert "another card" in _check(offers=other, draft_id="d-this")["exists"]
+    assert _check(offers=other, draft_id="d-other")["exists"] == ""
+
+
+def test_the_calendar_check_leaves_out_the_threads_holds():
+    seen = {}
+
+    def run(argv):
+        seen["argv"] = argv
+        return 0, json.dumps({"issues": []}), ""
+    io.check(EVENT, runner=run, acceptances=[], holds=types.SimpleNamespace(hold_ids=lambda c: ["hold-1"]))
+    assert "--ignore-event" in seen["argv"] and "hold-1" in seen["argv"]
+    assert seen["argv"][seen["argv"].index("--recipients") + 1] == SAM
+
+
+# ── the offer, the tap, the sweep ────────────────────────────────────
+
+def _private():
+    d = tempfile.mkdtemp(prefix="ea-test-invite-priv-")
+    os.chmod(d, 0o700)
+    os.environ["EA_PRIVATE_DIR"] = d
+    return d
+
+
+def _offer(text="Tuesday at 2 works.", issues=(), staged=(), read=None, record=None):
+    reads = []
+
+    def reader(conv):
+        reads.append(conv)
+        return read if read is not None else _thread(OFFER)
+    card = io.offer("draft-1", "conv-1", {"to": SAM, "subject": "RE: Coffee chat", "text": text},
+                    said=":white_check_mark: Sent.\n:white_check_mark: Off your list: Coffee chat",
+                    where={"channel": "DM", "id": "m-1"}, route={"ea_channel": "main", "thread_ts": "t-1"},
+                    read=reader, staged=staged, ctx=CTX, record=record or {}, now=NOW,
+                    runner=_runner(list(issues)), acceptances=[],
+                    holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    return card, reads
+
+
+def test_the_offer_is_the_same_card_with_one_button_naming_the_draft():
+    _private()
+    card, reads = _offer()
+    assert reads == ["conv-1"]
+    assert card.kind == io.KIND and card.title == ":white_check_mark: Sent."
+    assert card.lines[0] == ":white_check_mark: Off your list: Coffee chat"
+    assert "Tue Dec 8, 2:00-2:30 PM MT" in card.lines[-1] and "tap Create" in card.lines[-1]
+    assert [(a.id, a.label, a.style) for a in card.actions] == [(io.ACTION, io.LABEL, "primary")]
+    for a in card.actions:
+        assert set(a.value) == {"draft_id"}, "never a ledger row or a conversation"
+    assert {f.label: f.value for f in card.fields} == {"To": SAM, "When": "Tue Dec 8, 2:00-2:30 PM MT",
+                                                        "Subject": "Coffee chat"}
+    assert len(card.block_id) < 255 and "draft-1" not in card.block_id
+    rec = io.load()["draft-1"]
+    assert rec["state"] == "offered" and rec["route"] == {"ea_channel": "main", "thread_ts": "t-1"}
+    assert rec["channel"] == "DM" and rec["message_ts"] == "m-1"
+    # a second offer for the same thread and time is not made
+    card2 = io.offer("draft-2", "conv-1", {"to": SAM, "subject": "RE: Coffee chat", "text": "Tuesday at 2 works."},
+                     said="Sent.", where={"channel": "DM", "id": "m-2"}, route={}, read=lambda c: _thread(OFFER),
+                     ctx=CTX, record={}, now=NOW, runner=_runner([]), acceptances=[],
+                     holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    assert card2 is None
+
+
+def test_no_offer_reads_no_thread_when_the_reply_names_no_time():
+    _private()
+    card, reads = _offer(text="Thanks, Sam.")
+    assert card is None and reads == []
+    card, reads = _offer(issues=[{"type": "conflict", "conflict_with": "Coffee chat", "level": "p1",
+                                  "proposed_time": EVENT["start"]}])
+    assert card is None and reads == ["conv-1"] and "draft-1" not in io.load()
+
+
+def test_one_tap_stages_once_and_says_why_when_it_cannot():
+    _private()
+    _offer()
+    rec = io.claim("draft-1")
+    assert rec and io.claim("draft-1") is None, "a second tap gets nothing"
+    now = NOW.timestamp()
+    got = io.tap("draft-1", rec, now=now, runner=_runner([]), acceptances=[],
+                 holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    assert got == {"event": rec["event"]}
+    io.settle("draft-1", "staged")
+    assert io.load()["draft-1"]["state"] == "staged"
+    line = io.result(rec, io.staged_line(rec, "https://chat.example/#/dm/m-9"))
+    assert line.startswith(":white_check_mark: Sent.\n") and "<https://chat.example/#/dm/m-9|open it>" in line
+    # the meeting is on the calendar by the tap: nothing staged
+    _private()
+    _offer()
+    rec = io.claim("draft-1")
+    got = io.tap("draft-1", rec, now=now, acceptances=[], holds=types.SimpleNamespace(hold_ids=lambda c: []),
+                 runner=_runner([{"type": "conflict", "conflict_with": "Coffee chat", "level": "p1",
+                                  "proposed_time": EVENT["start"], "theirs": True}]))
+    assert "event" not in got and got["said"].startswith(":calendar: Not staged")
+    assert io.load()["draft-1"]["state"] == "retired"
+    # the time passed
+    _private()
+    _offer()
+    rec = io.claim("draft-1")
+    got = io.tap("draft-1", rec, now=datetime(2026, 12, 9, tzinfo=timezone.utc).timestamp())
+    assert got["said"].startswith(":zzz:")
+
+
+def test_the_sweep_takes_the_button_away():
+    _private()
+    _offer()
+    t0 = io.load()["draft-1"]["at"]
+    calm = io.sweep(now=t0 + 60, runner=_runner([]), acceptances=[], holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    assert calm == []
+    # the calendar is read again only after RECHECK_S; the meeting is there now
+    there = _runner([{"type": "conflict", "conflict_with": "Coffee chat", "level": "p1",
+                      "proposed_time": EVENT["start"], "theirs": True}])
+    got = io.sweep(now=t0 + io.RECHECK_S + 1, runner=there, acceptances=[],
+                   holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    assert [d for d, _r, _line in got] == ["draft-1"]
+    assert got[0][2].split("\n")[-1].startswith(":calendar: No invite needed: it is on your calendar")
+    assert io.load()["draft-1"]["state"] == "retired" and io.report() == {"retired:exists": 1}
+    _private()
+    _offer()
+    t0 = io.load()["draft-1"]["at"]
+    got = io.sweep(now=t0 + io.CLICK_WINDOW_S + 1, runner=_runner([]), acceptances=[],
+                   holds=types.SimpleNamespace(hold_ids=lambda c: []))
+    assert got and got[0][2].endswith(":zzz: No invite was sent.")
+
+
+# ── the bot ──────────────────────────────────────────────────────────
+
+def _fn_src(name: str) -> str:
+    start = BOT_SRC.index(f"\ndef {name}(")
+    ends = [i for i in (BOT_SRC.find("\ndef ", start + 1), BOT_SRC.find("\n@", start + 1)) if i > 0]
+    return BOT_SRC[start:min(ends)]
+
+
+def test_both_send_paths_hand_the_settled_card_to_the_offer():
+    ex = _fn_src("_execute_send")
+    assert ex.index("_hold_offered_times(") < ex.index("_offer_invite(confirm_channel, confirm_msg_ts, msg")
+    assert "_offer_invite(card_channel, entry[\"message_ts\"]" in _fn_src("_reconcile_vanished_drafts")
+    assert "_sweep_invite_offers()" in BOT_SRC
+    assert '@app.action("send_invite")' in BOT_SRC
+    assert "return _deliver_confirmation(channel, thread_ts, card," in _fn_src("_post_event_confirmation")
+
+
+def _glue_ns(**over):
+    """The bot's invite glue exec'd with its effects stubbed."""
+    start = BOT_SRC.index("# ── The invite a confirming reply leaves (invite_offer)")
+    src = BOT_SRC[start:BOT_SRC.index("def _scheduling_proactive_tick")]
+    rec = {"updated": [], "added": [], "lines": [], "events": [], "threads": []}
+
+    class Thread:
+        def __init__(self, target, daemon=True):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    class App:
+        def action(self, _id):
+            return lambda fn: fn
+    import dataclasses
+    from preprocessor import chat as _chat
+    ns = {"time": __import__("time"), "dataclasses": dataclasses, "_chat": _chat, "app": App(),
+          "threading": types.SimpleNamespace(Thread=Thread), "CHANNEL_ID": "main",
+          "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None),
+          "_load_button_payloads": lambda: {"k": {"payload": {"start": "x"}}, "j": "junk"},
+          "_graph_json": lambda *a: _thread(OFFER),
+          "_CARDS": types.SimpleNamespace(by_ref=lambda ch, ts: {}, add=lambda ref, card, code=None:
+                                          rec["added"].append((ref, card))),
+          "FRONTEND": types.SimpleNamespace(update_card=lambda ref, card: rec["updated"].append((ref, card)) or True,
+                                            supports=lambda cap: False,
+                                            permalink=lambda ch, ts: f"https://chat.example/#/{ch}/{ts}"),
+          "_verify_button_user": lambda ev: True, "_reject_if_stale_confirmation": lambda ev, what: False,
+          "_card_value": lambda ev: ev.value,
+          "_replace_buttons_with_status": lambda ch, ts, text: rec["lines"].append((ch, ts, text)),
+          "_post_event_confirmation": lambda ch, th, **kw: rec["events"].append((ch, th, kw)) or ("DM", "m-9"),
+          "_reply_taps_only": lambda: True}
+    ns.update(over)
+    exec(compile(src, "bot[invite]", "exec"), ns)
+    return ns, rec
+
+
+def test_the_bot_draws_the_offer_and_a_tap_posts_the_create_card():
+    _private()
+    import invite_offer as real
+    orig = real.offer
+
+    def fake_offer(*a, **kw):
+        assert kw["staged"] == [{"start": "x"}], "the Create cards that wait"
+        assert kw["read"]("conv-1") == _thread(OFFER)
+        return orig(*a, **dict(kw, ctx=CTX, record={}, now=NOW, runner=_runner([]), acceptances=[],
+                                 holds=types.SimpleNamespace(hold_ids=lambda c: [])))
+    real.offer = fake_offer
+    try:
+        ns, rec = _glue_ns()
+        ns["_offer_invite"]("DM", "m-1", ":white_check_mark: Sent.", "draft-1", "conv-1",
+                            {"to": SAM, "subject": "RE: Coffee chat", "text": "Tuesday at 2 works."},
+                            ea_channel="main", thread_ts="t-1")
+        (ref, card), = rec["updated"]
+        assert (ref.channel, ref.id) == ("DM", "m-1") and card.kind == io.KIND
+        assert rec["added"] and rec["added"][0][1] is card, "the registry knows its button"
+        # a Gmail draft, or no card, offers nothing
+        ns["_offer_invite"]("DM", "m-1", "Sent.", "draft-1", "conv-1", {}, email_system="gmail")
+        ns["_offer_invite"]("DM", None, "Sent.", "draft-1", "conv-1", {})
+        assert len(rec["updated"]) == 1
+    finally:
+        real.offer = orig
+    orig_tap = real.tap
+    real.tap = lambda d, r, **kw: orig_tap(d, r, **dict(
+        kw, now=NOW.timestamp(), runner=_runner([]), acceptances=[],
+        holds=types.SimpleNamespace(hold_ids=lambda c: [])))
+    try:
+        ev = types.SimpleNamespace(value={"draft_id": "draft-1"}, card=types.SimpleNamespace(channel="DM", id="m-1"))
+        ns["handle_send_invite"](ev)
+        assert rec["lines"][0] == ("DM", "m-1", io.BUSY_LINE)
+        (ch, th, kw), = rec["events"]
+        assert (ch, th) == ("main", "t-1")
+        assert kw["attendees"] == SAM and kw["start"] == "2026-12-08T14:00:00-07:00"
+        assert kw["conversation_id"] == "conv-1" and kw["online"] is True
+        assert rec["lines"][-1][2].startswith(":white_check_mark: Sent.\n:calendar: The invite for")
+        assert "<https://chat.example/#/DM/m-9|open it>" in rec["lines"][-1][2]
+        assert io.load()["draft-1"]["state"] == "staged"
+        # a second tap on a card drawn again stages nothing
+        ns["handle_send_invite"](ev)
+        assert rec["lines"][-1] == ("DM", "m-1", io.GONE_LINE) and len(rec["events"]) == 1
+    finally:
+        real.tap = orig_tap
+
+
+def test_a_create_card_that_fails_puts_the_offer_back():
+    _private()
+    _offer()
+    import invite_offer as real
+
+    def boom(ch, th, **kw):
+        raise RuntimeError("no chat")
+    orig_tap = real.tap
+    real.tap = lambda d, r, **kw: {"event": r["event"]}
+    try:
+        ns, rec = _glue_ns(_post_event_confirmation=boom)
+        ev = types.SimpleNamespace(value={"draft_id": "draft-1"}, card=types.SimpleNamespace(channel="DM", id="m-1"))
+        ns["handle_send_invite"](ev)
+        (ref, card), = rec["updated"]
+        assert card.failed and card.actions[0].id == io.ACTION
+        assert io.load()["draft-1"]["state"] == "offered"
+    finally:
+        real.tap = orig_tap
+
+
+def test_the_sweep_retires_cards_through_the_status_line():
+    _private()
+    _offer()
+    import invite_offer as real
+    orig = real.sweep
+    real.sweep = lambda **kw: [("draft-1", {"channel": "DM", "message_ts": "m-1"}, "Sent.\n:zzz: No invite was sent.")]
+    try:
+        ns, rec = _glue_ns()
+        ns["_sweep_invite_offers"]()
+        ns["_sweep_invite_offers"]()   # inside INVITE_SWEEP_S: nothing more
+        assert rec["lines"] == [("DM", "m-1", "Sent.\n:zzz: No invite was sent.")]
+    finally:
+        real.sweep = orig

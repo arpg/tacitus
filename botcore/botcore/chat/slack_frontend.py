@@ -473,6 +473,7 @@ RENDERERS = {
     "bulk": _render_plain,
     "close": _render_plain,
     "replies": _render_plain,
+    "invite_offer": _render_plain,
     "letter_ask": _render_plain,
     "letter": _render_letter,
     "case_ask": _render_plain,

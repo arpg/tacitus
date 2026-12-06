@@ -57,6 +57,8 @@ CARD = {
     "room_open_project": "pick", "room_pick_project": "pick", "room_create_project": "pick",
     "review_proposed": "split", "review_replies": "split",
     "retry_turn": "retry",
+    # a sent reply's card that confirms a meeting time (invite_offer)
+    "send_invite": "meeting",
 }
 # One id, more than one act, told apart by the label: Draft's id also
 # carries a question's typed answer, a draft's lost Send card and the retry
@@ -196,7 +198,7 @@ def _case_meaning(aid: str) -> str | None:
 
 def test_every_bot_card_label_is_in_its_verbs_words():
     bad, unknown = [], []
-    for aid, label in _scan(ROOT / "ea-chat-bot.py"):
+    for aid, label in _scan(ROOT / "ea-chat-bot.py") + _scan(ROOT / "preprocessor" / "invite_offer.py"):
         if aid == "{}":
             continue  # a case's own button, from its spec (below)
         meaning = CARD_BY_LABEL.get((aid, _words(label))) or CARD.get(aid)

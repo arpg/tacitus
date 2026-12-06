@@ -1,0 +1,766 @@
+#!/usr/bin/env python3
+"""The calendar invite a confirming reply leaves to send, offered on the
+reply's Send card once the reply goes out.
+
+A reply that agrees a meeting time leaves one step: the invite. The owner
+used to type it ("send an invite") right after the confirming reply went.
+Now, when the reply goes out (the Send button, or a send from Outlook that
+settles its card), the settled card offers it: one button, Send an invite.
+A tap stages the event for the Create card, which the bot posts as it
+posts any staged invite; nothing is created before the owner taps Create.
+
+Code alone decides, with no model, from the thread as the owner's own read
+gives it (get-conversation, run by the bot) and the reply's own words:
+
+  took    their latest message offers times, and the reply takes exactly
+          one of them: a time it names with its day, or a day or a clock
+          that only one of their times has, in a sentence that says yes
+          ("works", "see you"); with one time offered, a yes that names
+          no time takes it. A sentence that says its time does not work is
+          not read as taking it.
+  agreed  their latest message takes a time the owner offered
+          (sched_thread_state.analyze: an acceptance needs his own offer),
+          and the reply names that time or no time, and no sentence of it
+          says a time does not work.
+
+The remote record of the thread (mail_privacy.thread_brief), when there is
+one, adds their offered times or their acceptance where the code reading
+of the text found none; an acceptance still needs the owner's offer.
+
+Not offered (`why`): a reply that names several of their times, a time
+they did not offer, or hedges ("probably", "instead"); a reply that asks
+them for the invite ("send me an invite"); a thread whose latest message
+from them says they send it ("I'll send a calendar invite"); a time that
+has passed; nobody left to invite; an event at that time that is this
+meeting (one of the invitees is on it, or its title is the subject or
+names one of them; never an EA hold, which is the slot kept for the
+meeting and gives way to the invite on Create, offer_holds); an invite for
+that thread and time already staged (the acceptance step, sched_acceptance,
+a Create card that waits, or another offer).
+
+The event (plan):
+  subject     the reply's subject without Re:/Fwd: (sched_acceptance.subject_line)
+  start, end  the time taken; the end the reply or their offer names, cut
+              to the length either states when the offer is a longer window;
+              else that length; else preferred_duration_minutes; else 30
+  attendees   the reply's To line: never the owner, nobody only CC'd, no
+              no-reply address (skills/scheduling-rules.md, who is invited)
+  online      true unless the reply asks for a phone call or either says in
+              person (sched_acceptance.meeting_mode)
+  conversation_id, timezone, source "invite-offer"
+
+The card (card()): the send's own status line first, then one line naming
+the invite, and one button. Its value names the draft alone, never a ledger
+row or a conversation (the web chat's Mark done closes what a thread's card
+values name). The card waits for the tap; sweep() takes the button away
+when the time passes, when the click window ends, or when the meeting shows
+up on the calendar.
+
+Store: invite-offers.json in the owner-private directory, by draft id: the
+event, where the card is, the send's status line and the state (offered,
+staging, staged, retired, with why). Owner processes only (the bot).
+
+CLI (as the owner):
+    invite_offer.py report     the offers by state, counts only
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# One module under either name, so the bot's import and a plain one share
+# the same functions and store.
+sys.modules.setdefault("invite_offer", sys.modules[__name__])
+sys.modules.setdefault("preprocessor.invite_offer", sys.modules[__name__])
+
+SOURCE = "invite-offer"
+STORE_NAME = "invite-offers.json"
+KIND = "invite_offer"
+ACTION = "send_invite"
+LABEL = ":calendar: Send an invite"
+# The card's buttons act this long after the offer (the bot's click window,
+# MAX_CONFIRM_AGE_HOURS); the sweep takes the button away then.
+CLICK_WINDOW_S = 48 * 3600
+# How often the sweep reads the calendar again for one live offer.
+RECHECK_S = 1800
+KEEP_S = 8 * 86400
+DEFAULT_MINUTES = 30
+MAX_MINUTES = 240
+GRACE = timedelta(minutes=15)
+THREAD_CHARS = 4000
+
+BUSY_LINE = ":hourglass_flowing_sand: Staging the invite..."
+GONE_LINE = ":information_source: This invite has its answer. Nothing was done."
+
+_ADDR = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+# A sentence of the reply that says yes to a time.
+_YES = re.compile(
+    r"\b(?:works?|working|good|great|perfect|fine|ok(?:ay)?|sounds|see you|talk (?:to you )?then|"
+    r"confirm(?:s|ed|ing)?|book(?:ed)?|let'?s (?:do|go|plan|meet|say|aim|lock)|let us|"
+    r"(?:is|are|be) best|suits|happy to|glad to|look(?:ing)? forward|i'?ll be there|"
+    r"would be (?:great|good|perfect|ideal|best)|i can (?:do|make|meet|join)|"
+    r"count me in|lock(?:ed)? (?:it )?in|take (?:it|that|the)|grab)\b", re.I)
+# A sentence that says the owner is away: its time is not taken.
+_AWAY = re.compile(r"\b(?:i'?m|i am|i will be|i'?ll be)\s+(?:away|out|traveling|travelling|on leave)\b",
+                   re.I)
+# The reply asks them for the invite, or says theirs is coming.
+_ASKS_THEM = re.compile(
+    r"\b(?:please|could you|can you|would you|feel free to|go ahead and|if you)\s+(?:\w+\s+){0,2}?"
+    r"(?:send|forward|share)\b[^.?!\n]{0,30}\b(?:invite|invitation|calendar hold|meeting link|zoom link)"
+    r"|\b(?:look(?:ing)?\s+(?:out\s+)?for|watch for|wait for|accept)\s+(?:your|the|their)\s+"
+    r"(?:calendar\s+)?(?:invite|invitation)", re.I)
+# Their message says they send the invite. "You will send" asks him.
+_THEY_SEND = re.compile(
+    r"\b(?:i|we|she|he|they)\s*(?:'ll|will|am going to|are going to|is going to|'m going to|'re going to|"
+    r"can|shall)\s+(?:\w+\s+)?(?:send|forward|set up|put|schedule|share)\b[^.?!\n]{0,40}?"
+    r"\b(?:invite|invitation|calendar|zoom|teams|webex|meet link|meeting link)"
+    r"|\b(?:invite|invitation)s?\s+(?:will\s+)?(?:to\s+follow|is\s+on\s+(?:its|the)\s+way|coming)"
+    r"|\byou(?:'ll| will| should)\s+(?:get|receive|see)\s+(?:an?|the)\s+(?:calendar\s+)?(?:invite|invitation)"
+    r"|\b(?:i|we)(?:'ve| have)?\s+(?:just\s+)?sent\s+(?:you\s+)?(?:an?|the)\s+(?:calendar\s+)?"
+    r"(?:invite|invitation)", re.I)
+# Outlook's own meeting responses ("Accepted: <subject>"): an invite exists.
+_CALENDAR_RESPONSE = re.compile(
+    r"^\s*(?:accepted|tentative|tentatively accepted|new time proposed)\s*:", re.I)
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_DAY_WORD = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)(?:day|s|sday|nesday|rsday|urday|r|rs)?\b\.?",
+                       re.I)
+_MONTH_DAY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b", re.I)
+_NUM_DATE = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])")
+_REL_DAY = re.compile(r"\b(today|tomorrow)\b", re.I)
+_ANY_CLOCK = re.compile(r"(?<![\d:])\d{1,2}(?::\d{2})?\s*[ap]\.?\s*m\b|(?<![\d:])\d{1,2}:\d{2}\b"
+                        r"|\bat\s+\d{1,2}\b|\bnoon\b", re.I)
+_CLAUSE = re.compile(r"\n+|(?<=[.!?;])\s+(?=[A-Z])|,?\s+but\s+", re.I)
+
+
+# ── small helpers ─────────────────────────────────────────────────────
+
+def _sts():
+    import sched_thread_state
+    return sched_thread_state
+
+
+def _oc():
+    import offer_check
+    return offer_check
+
+
+def _acc():
+    import sched_acceptance
+    return sched_acceptance
+
+
+def _dt(s) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d
+
+
+def _aware(d: datetime, tz) -> datetime:
+    return d if d.tzinfo else d.replace(tzinfo=tz)
+
+
+def _same(a, b) -> bool:
+    da, db = _dt(a), _dt(b)
+    return bool(da and db and da.tzinfo and db.tzinfo and da == db)
+
+
+def addresses(text) -> list[str]:
+    """The addresses in a header line (a list or a string), lower case, in order."""
+    blob = ",".join(str(x) for x in text) if isinstance(text, (list, tuple)) else str(text or "")
+    out: list[str] = []
+    for a in _ADDR.findall(blob):
+        a = a.lower().strip(".'")
+        if a not in out:
+            out.append(a)
+    return out
+
+
+def invitees(to, user) -> list[str]:
+    """Who the invite goes to: the reply's To line, never the owner, never
+    a no-reply address (skills/scheduling-rules.md: nobody only CC'd)."""
+    skip = {str(a).lower() for a in user or ()}
+    bad = _acc().NOT_AN_ATTENDEE
+    return [a for a in addresses(to) if a not in skip and not bad.search(a)]
+
+
+def _clauses(text: str) -> list[str]:
+    return [c.strip() for c in _CLAUSE.split(text or "") if c and c.strip()]
+
+
+def _not_free(clause: str) -> bool:
+    return bool(_oc().NOT_OFFERED_RE.search(clause) or _AWAY.search(clause))
+
+
+def _says_day(clause: str, dt: datetime) -> bool | None:
+    """True or False when the clause names days and `dt`'s day is or is not
+    among them; None when it names none."""
+    days = {m.group(1).lower() for m in _DAY_WORD.finditer(clause)}
+    dates = {(m.group(1).lower()[:3], int(m.group(2))) for m in _MONTH_DAY.finditer(clause)}
+    nums = {(int(a), int(b)) for a, b in _NUM_DATE.findall(clause)}
+    rel = {m.group(1).lower() for m in _REL_DAY.finditer(clause)}
+    if not (days or dates or nums or rel):
+        return None
+    return (dt.strftime("%a").lower() in days or (dt.strftime("%b").lower(), dt.day) in dates
+            or (dt.month, dt.day) in nums)
+
+
+def _says_clock(clause: str, dt: datetime) -> bool | None:
+    """True or False when the clause names clock times and `dt`'s is or is
+    not among them; None when it names none."""
+    if not _ANY_CLOCK.search(clause):
+        return None
+    h12, mm, h24 = str(dt.hour % 12 or 12), f"{dt.minute:02d}", str(dt.hour)
+    ap, other = ("a", "p") if dt.hour < 12 else ("p", "a")
+    lead = r"(?<![\d:])"
+    if mm == "00":
+        alts = [rf"{lead}{h12}(?::00)?\s*{ap}\.?\s*m\b", rf"\bat\s+{h12}(?::00)?\b(?!\s*{other}\.?\s*m|:\d)",
+                rf"{lead}{h12}\s*o'?clock\b", rf"{lead}{h24}:00\b(?!\s*{other}\.?\s*m)"]
+        if dt.hour == 12:
+            alts.append(r"\bnoon\b")
+    else:
+        alts = [rf"{lead}{h12}:{mm}\b(?!\s*{other}\.?\s*m)", rf"{lead}{h24}:{mm}\b"]
+    return bool(re.search("|".join(alts), clause, re.I))
+
+
+def _slot_dict(start: datetime, end: datetime | None) -> dict:
+    return {"start": start.isoformat(), "end": end.isoformat() if end else None}
+
+
+def _dedupe(slots: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    for s in slots:
+        hit = next((o for o in out if _same(o["start"], s["start"])), None)
+        if hit is None:
+            out.append(dict(s))
+        elif not hit.get("end") and s.get("end"):
+            hit["end"] = s["end"]
+    return out
+
+
+def _dated(text: str, now: datetime, tz) -> list[dict]:
+    """Every dated time a text names (sched_agent's reading and
+    offer_check's, which also reads a weekday alone), deduplicated."""
+    out = [dict(t) for t in _sts().times_in(text, today=now.astimezone(tz).date(), tz=tz)]
+    try:
+        out += [_slot_dict(s, e) for s, e in _oc().dated_slots(text, now)]
+    except Exception:
+        pass
+    return _dedupe([s for s in out if (_dt(s["start"]) or now) >= now - timedelta(hours=1)])
+
+
+# ── the thread ────────────────────────────────────────────────────────
+
+def _theirs(msgs: list[dict], user: set) -> int | None:
+    """The index (in thread order) of their latest message: not the owner's,
+    not a draft, not a meeting response."""
+    sts = _sts()
+    for i in range(len(msgs) - 1, -1, -1):
+        m = msgs[i]
+        if m.get("is_draft") or m.get("isDraft") or sts._own(m, user):
+            continue
+        if _CALENDAR_RESPONSE.match(str(m.get("subject") or "")):
+            continue
+        return i
+    return None
+
+
+def their_slots(m: dict, tz, record: dict | None = None) -> list[dict]:
+    """The times their message offers: the code readings of its own words,
+    else the remote record's (proposes-times) for that message."""
+    sts = _sts()
+    sent = _dt(sts._when(m))
+    sent = _aware(sent, timezone.utc) if sent else datetime.now(timezone.utc)
+    out = _dated(sts._text(m), sent, tz)
+    rec = record or {}
+    if not out and str(rec.get("scheduling") or "") == "proposes-times" and _record_is(rec, m):
+        for t in rec.get("offered_times") or []:
+            d = _dt(t)
+            if d is not None and "T" in str(t):
+                out.append(_slot_dict(_aware(d, tz), None))
+    return _dedupe(out)
+
+
+def _record_is(rec: dict, m: dict) -> bool:
+    """The record's latest message from them is this one (same minute)."""
+    a, b = str(rec.get("last_inbound") or "")[:16], str(_sts()._when(m) or "")[:16]
+    return bool(a and a == b)
+
+
+def _took(text: str, offered: list[dict], now: datetime, tz) -> tuple[str, dict | None]:
+    """What the reply's own words do with their offered times: ("took",
+    the slot), or ("several" | "other" | "none", None)."""
+    sts = _sts()
+    picks: list[dict] = []
+    others = 0
+    yes_no_time = False
+    for c in _clauses(text):
+        if not _YES.search(c) or _not_free(c):
+            continue
+        dated = _dated(c, now, tz)
+        if dated:
+            for t in dated:
+                slot = sts._taken(t, offered)
+                if slot is None:
+                    others += 1
+                elif not any(_same(slot["start"], p["start"]) for p in picks):
+                    picks.append(slot)
+            continue
+        hits = []
+        for o in offered:
+            dt = _dt(o["start"])
+            if dt is None:
+                continue
+            dt = dt.astimezone(tz)
+            day, clock = _says_day(c, dt), _says_clock(c, dt)
+            if (day is None and clock is None) or day is False or clock is False:
+                continue
+            hits.append({"start": o["start"], "end": o.get("end"), "named_end": False,
+                         "window": {"start": o["start"], "end": o.get("end")}})
+        if not hits and _says_day(c, now) is None and not _ANY_CLOCK.search(c):
+            yes_no_time = True
+        for h in hits:
+            if not any(_same(h["start"], p["start"]) for p in picks):
+                picks.append(h)
+    if others:
+        return "other", None
+    if len(picks) > 1:
+        return "several", None
+    if picks:
+        return "took", picks[0]
+    if yes_no_time and len(offered) == 1:
+        o = offered[0]
+        return "took", {"start": o["start"], "end": o.get("end"), "named_end": False,
+                        "window": {"start": o["start"], "end": o.get("end")}}
+    return "none", None
+
+
+def _length(slot: dict, start: datetime, texts: list[str], default: int, tz) -> int:
+    """The meeting's minutes: the end named with the time taken; else the
+    offered window, cut to a length the texts state; else that length;
+    else the default."""
+    stated = None
+    for t in texts:
+        stated = stated or _acc().stated_minutes(t or "")
+    end = _dt(slot.get("end") or "")
+    window = slot.get("window") or {}
+    if slot.get("named_end") and end is not None:
+        return int((_aware(end, tz) - start).total_seconds() // 60)
+    w_end = _dt(window.get("end") or "") if window.get("end") else None
+    if w_end is not None:
+        length = int((_aware(w_end, tz) - start).total_seconds() // 60)
+        return stated if stated and length > stated else length
+    return stated or default
+
+
+def plan(draft: dict, thread: dict, ctx: dict, *, record: dict | None = None,
+         now: datetime | None = None) -> dict:
+    """{"event", "when", "case", "names", "their_text"} for a reply that
+    confirms a meeting time, else {"why"}. `draft` is the reply as it went
+    ({"to", "subject", "text"}: its own words), `thread` the owner's read of
+    the conversation (get-conversation), `ctx` sched_acceptance.context(),
+    `record` the thread's remote record (mail_privacy.thread_brief)."""
+    sts, acc = _sts(), _acc()
+    tz = ZoneInfo(ctx.get("tz") or "UTC")
+    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    user = {str(a).lower() for a in ctx.get("addrs") or ()}
+    own = sts.new_text(str(draft.get("text") or ""))
+    if acc._HEDGE.search(own):
+        return {"why": "The reply is not a plain yes."}
+    if _ASKS_THEM.search(own):
+        return {"why": "The reply asks them for the invite."}
+    msgs = [m for m in sts.thread_order(thread.get("messages") or []) if isinstance(m, dict)]
+    i = _theirs(msgs, user)
+    if i is None:
+        return {"why": "No message from them in the thread."}
+    m = msgs[i]
+    their_text = sts._text(m)
+    if any(_CALENDAR_RESPONSE.match(str(x.get("subject") or "")) for x in msgs[i + 1:]):
+        return {"why": "A meeting response came after their message: an invite exists."}
+    rec = record or {}
+    a = sts.analyze(msgs[:i + 1], user, tz=tz)
+    slot, case = None, ""
+    if a.get("state") == "accepted" and a.get("inbound_index") == i:
+        slot, case = a["accepted"], "agreed"
+    elif (str(rec.get("scheduling") or "") == "confirmation" and _record_is(rec, m)
+          and a.get("offered")):
+        slot = sts.match_offered([t for t in rec.get("offered_times") or [] if "T" in str(t)],
+                                 a["offered"], tz=tz)
+        case = "agreed" if slot else ""
+    if case == "agreed":
+        if any(_not_free(c) for c in _clauses(own)):
+            return {"why": "The reply says a time does not work."}
+        named = _dated(own, now, tz)
+        if any(not _same(t["start"], slot["start"]) and sts._taken(t, [slot]) is None for t in named):
+            return {"why": "The reply names another time."}
+    else:
+        offered = their_slots(m, tz, rec)
+        if not offered:
+            return {"why": "Their latest message offers no time."}
+        what, slot = _took(own, offered, now, tz)
+        if what != "took":
+            return {"why": {"several": "The reply names several of their times.",
+                            "other": "The reply names a time they did not offer."}.get(
+                                what, "The reply takes none of their times.")}
+        case = "took"
+    if _THEY_SEND.search(their_text) and not re.search(
+            r"\bi(?:'ll| will)\s+send\b[^.?!\n]{0,30}\binvit", own, re.I):
+        return {"why": "Their message says they send the invite."}
+    start = _dt(slot["start"])
+    if start is None:
+        return {"why": "The time could not be read."}
+    start = _aware(start, tz).astimezone(tz)
+    if start < now + GRACE:
+        return {"why": "The time has passed."}
+    offer_text = sts._text(msgs[a["offer_index"]]) if case == "agreed" and "offer_index" in a else ""
+    minutes = _length(slot, start, [own, their_text, offer_text],
+                      int(ctx.get("default_minutes") or DEFAULT_MINUTES), tz)
+    if minutes <= 0 or minutes > MAX_MINUTES:
+        return {"why": f"The meeting would be {minutes} minutes long."}
+    end = start + timedelta(minutes=minutes)
+    people = invitees(draft.get("to"), user)
+    if not people:
+        return {"why": "No one is left to invite."}
+    online, _note = acc.meeting_mode(their_text, own)
+    their_name = str(sts._name(m) or "")
+    event = {"subject": acc.subject_line(str(draft.get("subject") or m.get("subject") or ""),
+                                         first=ctx.get("first") or "", their_name=their_name),
+             "start": start.isoformat(), "end": end.isoformat(), "attendees": ",".join(people),
+             "online": online, "timezone": ctx.get("tz") or "UTC",
+             "conversation_id": str(thread.get("conversation_id") or ""), "source": SOURCE}
+    return {"event": event, "when": acc._label(start, end, ctx.get("tz") or "UTC"), "case": case,
+            "names": [w for w in their_name.replace(",", " ").split() if len(w) >= 3]}
+
+
+def worth_reading(text: str, record: dict | None) -> bool:
+    """Whether a sent reply may confirm a time, before the thread is read:
+    its own words name a day or a clock, or the thread's record says it is
+    about a meeting time."""
+    own = _sts().new_text(str(text or ""))
+    if _ANY_CLOCK.search(own) or _says_day(own, datetime.now()) is not None:
+        return True
+    return str((record or {}).get("scheduling") or "") in ("proposes-times", "confirmation")
+
+
+# ── an invite that exists or waits ────────────────────────────────────
+
+def _event_people(e: dict) -> set[str]:
+    return set(addresses([e.get("attendees") or "", e.get("optional_attendees") or ""]))
+
+
+def check(event: dict, *, names=(), staged=(), acceptances=None, offers=None, draft_id: str = "",
+          runner=None, holds=None) -> dict:
+    """{"exists": why, "refused": why, "taken": [subjects]} for the event's
+    time. `staged` are the events of the Create cards that wait, and
+    `acceptances` the acceptance step's records (sched_acceptance LOG), read
+    when None; `offers` the store's other offers. The calendar is read with
+    the thread's own holds left out (validate-draft); a calendar that cannot
+    be read says nothing."""
+    start, conv = event.get("start"), str(event.get("conversation_id") or "")
+    people = _event_people(event)
+    for e in staged or ():
+        if isinstance(e, dict) and _same(e.get("start"), start) and _event_people(e) & people:
+            return {"exists": "an invite for that time waits for your Create already.", "refused": "",
+                    "taken": []}
+    if acceptances is None:
+        acceptances = _acc()._store_read()
+    for r in acceptances or ():
+        ev = r.get("event") if isinstance(r, dict) else None
+        if r.get("status") == "staged" and isinstance(ev, dict) and conv \
+                and r.get("conversation_id") == conv and _same(ev.get("start"), start):
+            return {"exists": "the invite for that time was staged when they took it.", "refused": "",
+                    "taken": []}
+    for d, o in (offers or {}).items():
+        ev = o.get("event") or {}
+        if d != draft_id and o.get("state") in ("offered", "staging", "staged") \
+                and ev.get("conversation_id") == conv and _same(ev.get("start"), start):
+            return {"exists": "another card offers this invite already.", "refused": "", "taken": []}
+    oc = _oc()
+    if holds is None:
+        try:
+            import offer_holds as holds
+        except Exception:
+            holds = None
+    ignore = []
+    if holds is not None and conv:
+        try:
+            ignore = list(holds.hold_ids(conv))
+        except Exception:
+            ignore = []
+    s, e = _dt(start), _dt(event.get("end"))
+    minutes = int((e - s).total_seconds() // 60) if s and e else DEFAULT_MINUTES
+    parsed = oc.check([start], sorted(people), duration=minutes, ignore=ignore, runner=runner)
+    taken, refused = [], ""
+    for i in (parsed or {}).get("issues") or []:
+        if not isinstance(i, dict) or i.get("type") != "conflict" or i.get("level") == "hold":
+            continue
+        subj = str(i.get("conflict_with") or "a meeting")[:160]
+        if i.get("theirs") or _acc().same_meeting(subj, event, list(names or ())):
+            return {"exists": f"it is on your calendar already ({_inert(subj)}).", "refused": "",
+                    "taken": []}
+        if i.get("protected") and not refused:
+            refused = (f"that time is taken by {_inert(subj)} ({i['protected']}), and someone outside "
+                       "the institution does not get it unless you say so.")
+        taken.append(subj)
+    return {"exists": "", "refused": refused, "taken": taken}
+
+
+# ── the store ─────────────────────────────────────────────────────────
+
+def _path() -> Path:
+    import owner_trust
+    d = owner_trust.private_dir()
+    if not d.exists():
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    return d / STORE_NAME
+
+
+def _parse(text: str) -> dict:
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("offers"), dict):
+        data["offers"] = {}
+    return data
+
+
+def load() -> dict:
+    import owner_trust
+    try:
+        return _parse(owner_trust.read_owner_file(_path()).decode("utf-8", errors="replace"))["offers"]
+    except FileNotFoundError:
+        return {}
+
+
+def _update(fn) -> object:
+    """Run fn(offers) under the store's lock and write the result; fn's
+    return value is returned."""
+    import owner_trust
+    out = {}
+
+    def change(old: str):
+        data = _parse(old)
+        now = time.time()
+        data["offers"] = {k: v for k, v in data["offers"].items()
+                          if isinstance(v, dict) and now - float(v.get("at") or 0) < KEEP_S}
+        out["v"] = fn(data["offers"])
+        return json.dumps(data, indent=1)
+    owner_trust.update_owner_file(_path(), change)
+    return out.get("v")
+
+
+def remember(draft_id: str, rec: dict) -> None:
+    _update(lambda offers: offers.__setitem__(draft_id, dict(rec)))
+
+
+def claim(draft_id: str) -> dict | None:
+    """Move a live offer to staging: the one tap that stages it. None for
+    every other caller (a second tap, a retired offer)."""
+    def fn(offers):
+        rec = offers.get(draft_id)
+        if not isinstance(rec, dict) or rec.get("state") != "offered":
+            return None
+        rec.update(state="staging", state_at=time.time())
+        return dict(rec)
+    return _update(fn) if draft_id else None
+
+
+def settle(draft_id: str, state: str, why: str = "", **extra) -> None:
+    def fn(offers):
+        rec = offers.get(draft_id)
+        if isinstance(rec, dict):
+            rec.update(state=state, state_at=time.time(), **({"why": why} if why else {}), **extra)
+    _update(fn)
+
+
+# ── the card ──────────────────────────────────────────────────────────
+
+def _cards():
+    import card_text  # noqa: F401  (puts botcore on the path)
+    from botcore.chat import cards
+    return cards
+
+
+def _inert(text: str, limit: int = 160) -> str:
+    """Calendar or mail text in a line of code's words, shown as text."""
+    import card_text
+    return card_text.inert(text, limit)
+
+
+def offer_line(when: str) -> str:
+    """The card's line under the send's: what the button stages. `when` is
+    code's label of the time (sched_render.option_label)."""
+    return (f":calendar: Next step: the calendar invite for {when}. "
+            "Nothing goes out until you tap Create.")
+
+
+def card(draft_id: str, rec: dict):
+    """The settled Send card with the offer: the send's status line, the
+    invite's line, its fields and one button whose value names the draft."""
+    c = _cards()
+    said = str(rec.get("said") or ":white_check_mark: Sent.").split("\n")
+    ev = rec.get("event") or {}
+    lines = said[1:] + [offer_line(str(rec.get("when") or ev.get("start") or ""))]
+    fields = [c.CardField("To", ", ".join(addresses(ev.get("attendees")))),
+              c.CardField("When", str(rec.get("when") or "")),
+              c.CardField("Subject", str(ev.get("subject") or ""))]
+    route = rec.get("route") or {}
+    return c.ConfirmationCard(
+        kind=KIND, title=said[0], fields=fields, lines=lines,
+        actions=[c.CardAction(ACTION, LABEL, {"draft_id": draft_id}, "primary", "invite")],
+        block_id="invite_offer_" + hashlib.sha256(draft_id.encode()).hexdigest()[:16],
+        fallback_text="\n".join(said + [lines[-1]]),
+        thread_ts=str(route.get("thread_ts") or ""), ea_channel=str(route.get("ea_channel") or ""))
+
+
+# ── the steps the bot runs ────────────────────────────────────────────
+
+def _record(conversation_id: str) -> dict:
+    try:
+        import mail_privacy
+        return mail_privacy.thread_brief(conversation_id) or {}
+    except Exception:
+        return {}
+
+
+def offer(draft_id: str, conversation_id: str, draft: dict, *, said: str, where: dict, route: dict,
+          read, staged=(), ctx: dict | None = None, record: dict | None = None,
+          now: datetime | None = None, runner=None, acceptances=None, holds=None):
+    """After a send: the card that offers the invite, or None. `draft` is
+    the reply ({"to", "subject", "text"}), `said` the status line the send
+    left on its card, `where` that card ({"channel", "id"}), `route` the
+    conversation the draft came from ({"ea_channel", "thread_ts"}), `read`
+    get-conversation for a conversation id, `staged` the events of the
+    Create cards that wait. The offer is kept in the store."""
+    if not draft_id or not conversation_id:
+        return None
+    rec_ = _record(conversation_id) if record is None else record
+    if not worth_reading(draft.get("text") or "", rec_):
+        return None
+    ctx = ctx or _acc().context()
+    thread = read(conversation_id) or {}
+    if not thread.get("messages"):
+        return None
+    thread.setdefault("conversation_id", conversation_id)
+    got = plan(draft, thread, ctx, record=rec_, now=now)
+    if not got.get("event"):
+        return None
+    seen = check(got["event"], names=got.get("names") or (), staged=staged, acceptances=acceptances,
+                 offers=load(), draft_id=draft_id, runner=runner, holds=holds)
+    if seen["exists"] or seen["refused"]:
+        return None
+    t = time.time() if now is None else now.timestamp()
+    rec = {"event": got["event"], "when": got["when"], "case": got["case"], "names": got.get("names") or [],
+           "said": said, "channel": str(where.get("channel") or ""), "message_ts": str(where.get("id") or ""),
+           "route": dict(route or {}), "at": t, "checked_at": t, "state": "offered"}
+    remember(draft_id, rec)
+    return card(draft_id, rec)
+
+
+def tap(draft_id: str, rec: dict, *, staged=(), now: float | None = None, runner=None,
+        acceptances=None, holds=None) -> dict:
+    """The tap on Send an invite, after claim(): {"event"} to stage for the
+    Create card, or {"said"} with why nothing is staged (the store says so
+    too). The time and the calendar are read again first."""
+    now = time.time() if now is None else now
+    ev = rec.get("event") or {}
+    start = _dt(ev.get("start"))
+    if start is None or start.timestamp() < now + GRACE.total_seconds():
+        settle(draft_id, "retired", "passed")
+        return {"said": ":zzz: Not staged: the meeting time has passed."}
+    seen = check(ev, names=rec.get("names") or (), staged=staged, acceptances=acceptances,
+                 offers=load(), draft_id=draft_id, runner=runner, holds=holds)
+    if seen["exists"]:
+        settle(draft_id, "retired", "exists")
+        return {"said": f":calendar: Not staged: {seen['exists']}"}
+    if seen["refused"]:
+        settle(draft_id, "retired", "refused")
+        return {"said": f":no_entry_sign: Not staged: {seen['refused']}"}
+    return {"event": ev}
+
+
+def again(draft_id: str) -> None:
+    """A tap whose Create card could not be posted: the offer is live again."""
+    settle(draft_id, "offered")
+
+
+def staged_line(rec: dict, link: str = "") -> str:
+    """The status line after a tap staged the invite, with a link to its
+    Create card when the chat gives one."""
+    there = f" Its Create card: <{link}|open it>." if link else ""
+    return (f":calendar: The invite for {rec.get('when') or 'that time'} is ready. "
+            f"Tap Create on its card to send it.{there}")
+
+
+def result(rec: dict, line: str) -> str:
+    """The card's status line after the offer: the send's line, then `line`."""
+    return f"{rec.get('said') or ':white_check_mark: Sent.'}\n{line}"
+
+
+def sweep(*, staged=(), now: float | None = None, runner=None, acceptances=None, holds=None) -> list:
+    """[(draft id, record, status line)] for each live offer whose button
+    goes now: its time passed, its click window ended, or the meeting is on
+    the calendar or staged (read again at most every RECHECK_S). Each one
+    leaves the store's live set."""
+    now = time.time() if now is None else now
+    out = []
+    offers = load()
+    for d, rec in offers.items():
+        if rec.get("state") != "offered":
+            continue
+        ev = rec.get("event") or {}
+        start = _dt(ev.get("start"))
+        line, why = "", ""
+        if start is None or start.timestamp() < now:
+            line, why = ":zzz: No invite was sent: the meeting time has passed.", "passed"
+        elif now - float(rec.get("at") or 0) > CLICK_WINDOW_S:
+            line, why = ":zzz: No invite was sent.", "expired"
+        elif now - float(rec.get("checked_at") or 0) >= RECHECK_S:
+            seen = check(ev, names=rec.get("names") or (), staged=staged, acceptances=acceptances,
+                         offers=offers, draft_id=d, runner=runner, holds=holds)
+            if seen["exists"]:
+                line, why = f":calendar: No invite needed: {seen['exists']}", "exists"
+            else:
+                settle(d, "offered", checked_at=now)
+        if line:
+            settle(d, "retired", why)
+            out.append((d, rec, result(rec, line)))
+    return out
+
+
+def report() -> dict:
+    """The offers by state and the retired ones by why: counts only."""
+    by: dict = {}
+    for rec in load().values():
+        key = rec.get("state") or "?"
+        if key == "retired":
+            key = f"retired:{rec.get('why') or '?'}"
+        by[key] = by.get(key, 0) + 1
+    return by
+
+
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="verb", required=True)
+    sub.add_parser("report", help="the offers by state, counts only")
+    ap.parse_args(argv)
+    print(json.dumps(report(), indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

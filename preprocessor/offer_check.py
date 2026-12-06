@@ -185,15 +185,16 @@ def _line_slots(line: str, now: datetime, tz) -> list[tuple]:
     return out
 
 
-def _read_slots(body: str, now: "datetime | None", skip=None) -> list[tuple]:
+def _read_slots(body: str, now: "datetime | None", skip=None, cue: bool = True) -> list[tuple]:
     """[(start, end or None)] for each dated time in the draft's own words:
-    a range or a "between" window gives its end, a lone time none."""
+    a range or a "between" window gives its end, a lone time none. With
+    `cue`, only a draft that talks like a proposal names any."""
     try:
         tz = _zone()
     except Exception:
         tz = datetime.now().astimezone().tzinfo
     own = QUOTE_SPLIT_RE.split(body or "", maxsplit=1)[0]
-    if not PROPOSAL_CUE_RE.search(own):
+    if cue and not PROPOSAL_CUE_RE.search(own):
         return []
     now = now.astimezone(tz) if now else _now(tz)
     out: list[tuple] = []
@@ -236,6 +237,14 @@ def offered_times(body: str, now: "datetime | None" = None) -> list[str]:
     """proposed_times without the lines that say their time does not work:
     the times the draft offers or confirms, which the gate checks."""
     return _read_times(body, now, skip=NOT_OFFERED_RE)
+
+
+def dated_slots(text: str, now: "datetime | None" = None) -> list[tuple]:
+    """[(start, end or None)] for each dated time in the text's own words
+    on a line that does not say its time does not work, whether or not the
+    text talks like a proposal: the times a reply names when it takes one
+    (invite_offer). A weekday alone is its next occurrence after `now`."""
+    return _read_slots(text, now, skip=NOT_OFFERED_RE, cue=False)
 
 
 def offered_slots(body: str, now: "datetime | None" = None) -> list[tuple[str, str]]:
