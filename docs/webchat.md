@@ -2319,6 +2319,47 @@ bot's counts (`WebStore.mark_thread_read`, `_counts`).
 - A thread read on any device drops the push queued for a message it
   shows (Notifications, Quiet hours). A read sends no clear: that stays
   with the page that shows the thread (`/api/push/seen`).
+- A notice the system posted for itself moves its own thread's mark once
+  nothing is left to do about it (System notices).
+
+## System notices
+
+The owner's unread count in Ask Tacitus means that someone or something
+wants him. A notice the system posts for itself stops counting once
+nothing is left to do about it: the bot moves its thread's read mark up
+to the notice (`WebStore.mark_thread_read` with `upto`), so a later
+message in that thread stays unread. Nothing is deleted or hidden, and
+the move sends the `read` event every open app takes.
+
+A poster names its notice (`notice=` on `chat_notify.post` and
+`chat_alerts.post_to_chat`); on the web chat the thread it lands in is
+kept in the owner-private `system-notices.json`
+(`preprocessor/system_notices.py`), two weeks at most. The status light's
+tick settles them, at most once in five minutes:
+
+| Notice | Poster | Now |
+|---|---|---|
+| A priority alert | the priority check (`chat_alerts.notify_priority_emails`) | stays in Ask Tacitus, saying why it fired; stops counting once its mail is answered (the next check sees the reply in its conversation) or no ledger row on its message is open (archived, closed), or after three days |
+| A run that could not do its work (Claude unavailable, a remote briefing that failed, a digest left in the inbox, a plugin that could not collect) | `run-agent.sh`, `run-plugin.sh` | the run is recorded as failed (`scheduled_runs.py`), so three in a row show on the status light as before; the post (Home carries a briefing's) stops counting once a later run of the same job ends cleanly, or after three days |
+| An alert for the status light that posted because the light was not running: the sentinel, the boundary audit, a plugin's integrity | `chat_notify.post(..., light=)` | stops counting once the light runs again, since it shows the same state |
+| The same for a check the owner must read: the sealed-mail tripwire, the persistence watch, an outbound review | `chat_notify.post(..., light=)` | counts until he reads it |
+| The posts quiet hours held, delivered as one | `quiet_hours.py flush` | stops counting after three days |
+| "Nothing new since last run" | `run-agent.sh` | a diagnostic: posted only in debug mode |
+
+A standing rule added or retired, a weekly tip and the replies to the
+owner's own messages are not system notices: they keep the unread rules
+above. On Slack nothing changes.
+
+**From before the record.** Notices posted before it have no entry. The
+owner marks the old ones read once, by hand:
+
+    python3 preprocessor/system_notices.py cleanup            # a dry run: what it would mark
+    python3 preprocessor/system_notices.py cleanup --apply    # mark them read
+
+It takes the unread threads of Ask Tacitus that the bot opened with a
+notice's words (a priority alert, a run that could not run, the
+sentinel), that the owner never wrote in, and whose newest message is at
+least three days old (`--days`).
 
 ## Recent
 

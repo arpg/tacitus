@@ -484,11 +484,28 @@ def _web_route(fe, channel_key: str, direct: bool = False) -> str:
     return fe.main_channel
 
 
+def _note_notice(channel: str, thread: str, notice: str, conversation_id: str = "",
+                 message_id: str = "") -> None:
+    """Record a system notice the web chat now shows (system_notices), so it
+    stops counting as unread once it is settled. Never raises."""
+    try:
+        try:
+            import system_notices
+        except ImportError:
+            from preprocessor import system_notices
+        system_notices.record(channel, thread, notice, conversation_id=conversation_id,
+                              message_id=message_id)
+    except Exception as e:
+        print(f"[notices] the {notice} notice was not recorded ({type(e).__name__})")
+
+
 def _send_web(channel_key: str, parts: list[str], *, channel: str = "",
-              direct: bool = False, thread: str = "") -> bool | str:
+              direct: bool = False, thread: str = "", notice: str = "",
+              about: tuple[str, str] = ("", "")) -> bool | str:
     """Post the parts in one new thread, or into `thread` when given: in
     `channel` when given, else where _web_route sends the key. The
-    thread's key, False on a failure."""
+    thread's key, False on a failure. `notice` names a system notice, kept
+    with the mail it is `about` (conversation and message ids)."""
     try:
         fe = _web_sender()
         if fe is None:
@@ -505,6 +522,8 @@ def _send_web(channel_key: str, parts: list[str], *, channel: str = "",
         key = thread or first.thread_key
         for part in parts[1:]:
             fe.post(cid, part, thread_ts=key)
+        if notice and key:
+            _note_notice(cid, key, notice, *about)
         return key or True
     except Exception as e:
         print(f"Web chat post failed: {e}")
@@ -512,7 +531,7 @@ def _send_web(channel_key: str, parts: list[str], *, channel: str = "",
 
 
 def _send_item(channel_key: str, parts: list[str], conversation_id: str,
-               message_id: str) -> bool | str:
+               message_id: str, notice: str = "") -> bool | str:
     """A post about one mail conversation on the web chat (item_threads):
     into the thread that conversation already has where the key posts,
     nothing when that thread carries this message already, else a new
@@ -530,7 +549,8 @@ def _send_item(channel_key: str, parts: list[str], conversation_id: str,
         return False
     cid = _web_route(fe, channel_key)
     thread = known["thread"] if known and known["channel"] == cid else ""
-    key = _send_web(channel_key, parts, channel=cid, thread=thread)
+    key = _send_web(channel_key, parts, channel=cid, thread=thread, notice=notice,
+                    about=(conversation_id, message_id))
     if isinstance(key, str) and key:
         try:
             item_threads.record(conversation_id, cid, key, [message_id])
@@ -740,7 +760,7 @@ def _home_push(fe, kind: str) -> None:
 def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
          priority: str = "normal", _bypass_quiet: bool = False,
          diagnostic: bool = False, light: str = "", home: str = "", home_run: str = "",
-         conversation_id: str = "", message_id: str = "") -> bool | str:
+         conversation_id: str = "", message_id: str = "", notice: str = "") -> bool | str:
     """Post a message to the configured chat platform.
 
     If `text` contains `SPLIT_MARKER`, splits into multiple top-level
@@ -766,6 +786,12 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
     the thread that conversation already has in the channel, or nowhere when
     that thread carries the message (item_threads, _send_item).
 
+    `notice` names one of the system's own notices (system_notices.KINDS:
+    `priority`, `run:<job>`, `held`): on the web chat the thread it lands
+    in is recorded, and once the notice is settled (its mail handled, a
+    later clean run of its job, its age) it stops counting as unread. An
+    alert for the light that posts instead is recorded as `light:<kind>`.
+
     `priority`: "normal" or "urgent". When the user is in local quiet hours
     (see quiet_hours.py / travel mode), a deferrable post is HELD in a queue
     and delivered as one digest after quiet hours end, rather than buzzing
@@ -783,6 +809,8 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
         return _withheld(channel_key, text)
     if light and light_carries(light) and _light(light, text):
         return True
+    if light and light in LIGHT_KINDS and not notice:
+        notice = f"light:{light}"
     if home and home_carries(home) and _home(home, text, home_run):
         return True
     if not _bypass_quiet and channel_key not in DIGEST_KEYS:
@@ -817,8 +845,8 @@ def post(channel_key: str, text: str, *, blocks: Optional[list] = None,
         return _send_slack(channel_key, parts, blocks)
     if name == "web":
         if conversation_id:
-            return _send_item(channel_key, parts, conversation_id, message_id)
-        return _send_web(channel_key, parts)
+            return _send_item(channel_key, parts, conversation_id, message_id, notice)
+        return _send_web(channel_key, parts, notice=notice)
     if name == "memory":
         for i, part in enumerate(parts):
             MEMORY_POSTS.append((channel_key, part,
