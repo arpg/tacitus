@@ -89,8 +89,8 @@ DM (Action requests) and alerts push whatever the block says. The app's Settings
 (Notifications) changes the block: the bot writes it into the
 owner-private `chat.json` and pushes by it at once (`/api/settings/notify`,
 HTTP API). An optional `home` block,
-`{"tone": "breezy" | "dry" | "facts", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
-Home's (Home, below): how its greeting sounds, whether the briefing
+`{"tone": "breezy" | "dry" | "facts", "push": "gentle" | "plain" | "push", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
+Home's (Home, below): how its greeting sounds and how hard it pushes, whether the briefing
 goes to Home (the default) or posts in Ask Tacitus, where the owner
 answers (`one_list`, true by default: Home, "One list"; false keeps the
 cards in Action requests), and whether Home shows the short list after
@@ -200,6 +200,8 @@ under a ShadowFrontend the composite switches the shadow off
   records are `meta` rows too: `home:checkin` (the last two visits),
   `home:greeting` (the model's line and the facts it was written for),
   `home:seen` (today's greeting leads a device was shown, and when),
+  `home:insight-said` (the insights a device was shown, by day, for the
+  one-a-day rule),
   `home:sig` (what the last `home` event said), `home:report:<agent>`
   (the briefing text handed to Home) and `home_tick` (when Home last
   looked) (Home).
@@ -299,8 +301,8 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/relay/approve` | `{"device", "cards"?}` → `{"ok": true}`: let a waiting device in, and set whether a relay-origin or hosted device may press card buttons (`cards`, default false; approving again changes it); 400 for a `cards` that is not true or false, 404 for an unknown device. Through the relay, only for a device whose handoff this same phone started (403 otherwise), with a DM notice to the owner |
 | POST | `/api/relay/revoke` | `{"device"}` → `{"ok": true}`: its sessions and streams end, its push subscriptions go; 404 for an unknown device. Through the relay, only a computer the asking phone added with a code (403 otherwise: other devices are removed in the owner's own web chat) |
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
-| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "briefing"}`; 404 for a page the host did not register |
-| POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
+| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "push", "briefing", "answers", "evening"}`; 404 for a page the host did not register |
+| POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
 | GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
@@ -770,9 +772,9 @@ it. The briefing's own post is gone from the web chat: Home shows it.
   of their own. The parts beside the list are plain: a muted name and
   their lines, no box.
 - Done (nothing left): "You are clear for today. Nothing waits for you.
-  Close the app and go do something else." The greeting leads with what
-  Tacitus did since the last look where it did something, else "All
-  clear.", and there is no gap to fill.
+  Close the app and go do something else." The greeting says the next
+  thing that holds (an insight, the calendar), else nothing, and there is
+  no gap to fill.
 - Red light or anything overdue: the greeting is the plain line ("A
   reply is overdue. Start there.", "Tacitus needs a look. This page may
   be out of date."), no thumbs; a red light also puts "Something needs a
@@ -864,26 +866,75 @@ by a fixed order; the first that holds and that it can say leads:
    comes back ("Only quick things are on the list for tonight. The rest
    waits for the morning.", "Just one quick thing for tonight: a draft to
    send.").
-6. What Tacitus did since the visit before this one: the items it closed
-   and the drafts it wrote ("Since this morning, Tacitus closed 3 items
-   and wrote a draft. It waits for your Send."; "Overnight" on a morning
-   after an evening look).
-7. On a normal day, nothing left ("All clear.") or one thing left ("Just
-   one thing left: a reply.").
-8. Something is due tomorrow.
-9. The calendar, in the first shape it can say: "You are in meetings
-   until 3:00.", "Nothing is on your calendar until 2:00." (a free run of
-   three hours or more), "Your next meeting is at 2:00. It is the last one
-   today.", "Your 2:00 is the last meeting today.", "Your last meeting
-   today ends at 4:45.", "Your calendar is clear for the rest of the
-   day.", late at night when it starts tomorrow.
-10. Rain or snow now or on the way, where the sky is on (its line starts
-    with what falls): "Bring a coat if you head out after 3 pm." (the sky
-    shows "Snow from 3 pm" itself).
+6. On a normal day, an insight into the owner's own work, counted in code
+   (Insights, below): "Everything closed today was small. The 2 important
+   ones are still open."
+7. The drafts Tacitus wrote since the visit before this one, with the
+   items it closed ("Since this morning, Tacitus closed 3 items and wrote
+   a draft. It waits for your Send."; "Overnight" on a morning after an
+   evening look).
+8. On a normal day, one thing left ("Just one thing left: a reply.").
+9. Something is due tomorrow.
+10. The calendar, in the first shape it can say: "You are in meetings
+    until 3:00.", "Nothing is on your calendar until 2:00." (a free run of
+    three hours or more), "Your next meeting is at 2:00. It is the last one
+    today.", "Your 2:00 is the last meeting today.", "Your last meeting
+    today ends at 4:45.", "Your calendar is clear for the rest of the
+    day.", late at night when it starts tomorrow.
 11. What is first on the list, by its kind.
+12. What Tacitus closed since the last look, with no draft: a bare count,
+    so it leads only when nothing above holds.
 
-When none of these holds, a line with no fact of its own: "Have a good
-day.", "Enjoy your evening.", "Nothing else to report." (Facts only).
+When none of these holds, the line says nothing: no greeting word, no
+filler, no thumbs. The weather is the sky tile's to say and nothing left
+is the clear card's, so neither leads the line.
+
+**Insights** (`preprocessor/home_insight.py`). A pattern in the owner's
+own work, counted in code from the ledger read-only (its rows, their
+close history in `ledger_events`, the project store's links, the work
+cases and the VIP list), never by a model reading mail. An item is
+important when the lane that wrote it marked it high priority, its sender
+is on the VIP list (`config/vip_senders.txt`), it is a piece of work (a
+work case's row or part: a letter, a review, a form, a report), or it has
+a date of its own (not a meeting's, not one others owe) and belongs to a
+project or a goal in the project store (a date alone or a project alone
+is not enough).
+Everything else is small. Age and the ranking's score are not signals:
+the ranking lifts an item as it waits, and the insights compare how long
+each kind waits. What is open is what Home lists for the owner (the list
+and Still open, not what he set aside); a close counts once it stands
+(not a repeat folded into another row, not a row that lapsed, not one
+reopened since). The insights, each with the minimum it needs:
+
+| Kind | When | Plain line |
+|---|---|---|
+| `split_today` | 5 or more items closed today, none important, and an important item still on Home | "Everything closed today was small. The 2 important ones are still open." |
+| `important_done` | an important item closed today, none left on Home, small ones left | "The important ones are done. What is left is small." |
+| `passed_over` | the oldest important item on Home, open 7 days or more while 10 or more newer small items closed | "A review has waited 12 days while 31 newer items closed." |
+| `streak` | 3 or more days running (days with a close of the owner's; a day without one breaks nothing), he closed an important item | "3 days running, you closed an important item." |
+| `faster_week` | important items closed in the last 7 days took half or less of their time in the five weeks before, and 2 days less | "Important items closed in about 2 days this week. Usually they take about 5." |
+| `admin_fast` | over two weeks, small items close in a day or two while important ones (closed, or open so far) wait twice as long and 3 days more | "You close small items in about a day. Important ones wait about 9 days." |
+
+Home shows one insight a day at most: once a device was shown one (Home's
+store, `home:insight-said`), a later visit that day shows none, and the
+same visit keeps it. The same kind never shows two days running, and a
+slow pattern (`streak`, `faster_week`, `admin_fast`) or a passed-over
+item once a week (`home_insight.fresh`, `REST_DAYS`). No insight on a
+trip or a vacation. The facts the model gets are the kind, the counts and
+days, and for a passed-over item its kind word ("a review"); never which
+item it is.
+
+**The push level** (Settings, Home, `home.push`: gentle, plain or push;
+plain by default). It changes the words, never the fact. Plain says the
+point and stops, the Facts only voice; gentle is kind ("Today went to
+small things, and that is all right. The 2 important ones wait for
+you."); push names the work that matters and lets the rest wait ("A
+review has waited 12 days while 31 newer items closed. It is the one that
+matters today; the rest can wait."), never with guilt and never about
+people. After work a push reads as plain. Each insight has its words at
+each level (`home_insight.lines`); the model's prompt carries the level
+(`home_insight.LEVEL_WORDS`). The Settings page reads and saves it
+(`push` on `/api/settings/home`); its row on the page is a follow-up.
 
 **Never a card again** (`home_screen.near_repeat`, `repeats`, `say`,
 `usable`). Each card on the page carries its words and the facts it
@@ -898,8 +949,7 @@ that card, word for word (difflib's ratio on the words, number words as
 digits); at 0.6 or more (`NEAR_REPEAT`) it is a near repeat. The lead then
 says it the next way it knows ("Since 9:40, Tacitus cleared 3 items from
 your list." under "Tacitus closed 3 items."; "All clear for tonight."
-under "Nothing needs you tonight."; "Bring a coat if you head out after 3
-pm." under the sky's "Snow from 3 pm"), says the part the card does not (the calendar under
+under "Nothing needs you tonight."), says the part the card does not (the calendar under
 the next gap: "Your 2:00 is the last meeting today." in place of "Nothing
 is on your calendar until 2:00."), or gives way to the next lead (in a
 meeting, under "You are busy until 3:00. After that your day is open.").
@@ -911,7 +961,7 @@ morning." The model's line is weighed against every card, whatever
 facts it shares, and dropped when it repeats one.
 
 A count shows only where it is the news: how many are overdue or due,
-what Tacitus did, nothing or one thing left. An item is named by its kind
+what Tacitus did, one thing left, an insight's own counts. An item is named by its kind
 alone, from the fields items carry (the item's kind, a request's card, a
 ledger row's type, a work case's own label: "a reply", "a draft to send",
 "a meeting to set up", "a letter"), never by its title, sender or subject.
@@ -929,10 +979,10 @@ and something overdue never give way. Within one visit the lead holds
 still. A lead whose facts changed (new news, the next meeting) is a new
 lead.
 
-The tone (Settings, Home: Breezy, Dry, Facts only) sets the voice.
-Facts only, a red light or anything overdue gives the plain line: the
-lead in plain words, with no greeting word and no nudge, and asks no
-model.
+The tone (Settings, Home: Breezy, Dry, Facts only) sets the voice, and
+the push level how hard it nudges (above). Facts only, a red light or
+anything overdue gives the plain line: the lead in plain words, with no
+greeting word and no nudge, and asks no model.
 
 **The model's line.** The owner's own model writes it where one is set
 up (`model_routing.local_ready`; `remote_llm.chat`, purpose `chat-home`,
@@ -950,16 +1000,20 @@ is dropped, and so is a line that misstates a count
 Tacitus closed; after a verb of drafting, the drafts it wrote; in a
 clause about what is overdue, due or held, that count; any count of what
 is left must match a count the model was given (none but nothing or one
-left), so "6 things left" never shows; a vague count ("a few replies")
-is refused. The lead's own kind word ("a reply") is a name, not a count.
+left), so "6 things left" never shows; in a clause about important items,
+the insight's count of them, and about small or newer ones, its count of
+those ("while 31 newer items closed" checks against 31); a vague count
+("a few replies") is refused. The lead's own kind word ("a reply") is a
+name, not a count.
 Until it answers, and with no model, the template's line shows. The
 model is asked at most once in five minutes, and again only when what it
-was given changes (`Home._greeting_key`: the day, the tone and
-`writer_facts`, so a change in the count alone keeps the line). The
-thumbs record a calibration line in the preferences store under the
-scope `home` ("Liked the Home greeting (breezy): ..."), which the next
-prompt reads; a thumbs down drops the model's line at once. No streaks,
-no scores.
+was given changes (`Home._greeting_key`: the day, the tone, the push
+level and `writer_facts`, so a change in the count alone keeps the
+line). The thumbs record a calibration line in the preferences store
+under the scope `home`, with the tone and the push level ("Liked the
+Home greeting (breezy, push plain): ..."), which the next prompt reads;
+a thumbs down drops the model's line at once. No scores; a streak only
+as an insight, once.
 
 **The deeper briefing** (`preprocessor/home_deeper.py`). Each open
 ledger row has a briefing written ahead of the tap and stored, so an
@@ -1220,7 +1274,8 @@ or status in Action requests, on a `light` event, when its stream opens
 again and every five minutes while Home shows; a part the owner opened
 stays open through a redraw. Home in view clears the Home push on every
 device, as a thread in view does (`/api/push/seen`, tag `home`).
-Settings has a Home page with the tone, where the briefing goes,
+Settings has a Home page with the tone (and, through its API, the push
+level: The greeting, below), where the briefing goes,
 where the owner answers (On Home, the default, or In Action requests:
 One list, below) and what Home shows after work (A short list, the
 default, or Everything: Home, After work), each saved on change.
