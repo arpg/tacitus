@@ -295,7 +295,7 @@ def test_each_kind_has_its_words_at_each_level_true_to_its_facts(ld):
         f = {**FACTS, "lead": ld, "level": level}
         line = H.template(f, "facts", "k")
         said[level] = line
-        assert line and not JARGON.search(line) and "—" not in line and "–" not in line, line
+        assert line and not JARGON.search(line) and "\u2014" not in line and "\u2013" not in line, line
         assert len(line) <= H.GREETING_MAX, line
         assert H.checked_line(line, f) == line, line
         assert not any(w in line.lower() for w in GUILT), line
