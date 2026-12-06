@@ -24,13 +24,13 @@ from pathlib import Path
 
 
 def _load_helpers():
-    """Exec the trace+dump helper block out of ea-chat-bot.py into an
-    isolated namespace. Returns the namespace dict."""
-    src_path = Path(__file__).resolve().parent.parent / "ea-chat-bot.py"
+    """Exec the trace+dump helper block out of the bot's scheduler trace
+    (preprocessor/chatbot/sched_trace.py) into an isolated namespace.
+    Returns the namespace dict."""
+    src_path = Path(__file__).resolve().parent.parent / "preprocessor" / "chatbot" / "sched_trace.py"
     src = src_path.read_text()
     start = src.index("_SCHEDULER_TOOL_PATTERNS = [")
-    end = src.index("\n\n\n# Track in-flight requests", start)
-    helper_src = src[start:end]
+    helper_src = src[start:]
     ns = {
         "re": re, "json": json, "Path": Path,
         "log": types.SimpleNamespace(

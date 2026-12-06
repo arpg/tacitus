@@ -1,0 +1,164 @@
+"""The chat bot's parts (preprocessor/chatbot/, docs/dev/bot-split.md): code
+moved out of ea-chat-bot.py stays reachable and wired as it was.
+
+- ea-chat-bot.py imports back every name a part defines, so `bot.<name>`
+  and every call in the bot resolve as before the move, and each name it
+  imports exists in the part;
+- a part never imports ea-chat-bot.py, and the parts import each other in
+  one direction only;
+- each part's BOUND names are bound by one chatbot.bind call in the bot,
+  with the same names, each to the bot's object of that name;
+- every part imports, and the release smoke compiles it.
+"""
+import ast
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BOT = ROOT / "ea-chat-bot.py"
+PKG = ROOT / "preprocessor" / "chatbot"
+PARTS = sorted(p for p in PKG.glob("*.py") if p.name != "__init__.py")
+BOT_TREE = ast.parse(BOT.read_text(encoding="utf-8"))
+
+
+def _tree(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
+def _bound(part: Path) -> set:
+    for n in _tree(part).body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BOUND" for t in n.targets):
+            return set(ast.literal_eval(n.value))
+    return set()
+
+
+def _defined(part: Path) -> set:
+    """What the part's own code defines at top level: its functions,
+    classes and assignments, without BOUND and the names it is bound."""
+    out = set()
+    for n in _tree(part).body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            for t in targets:
+                for x in ast.walk(t):
+                    if isinstance(x, ast.Name):
+                        out.add(x.id)
+    return out - {"BOUND", "log"} - _bound(part)
+
+
+def _bound_by_imports(part: Path) -> set:
+    out = set()
+    for n in _tree(part).body:
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            out |= {(a.asname or a.name).split(".")[0] for a in n.names}
+    return out
+
+
+def _bot_imports_of(module: str) -> list:
+    return [n for n in BOT_TREE.body if isinstance(n, ast.ImportFrom) and n.module == module]
+
+
+def test_there_are_parts_and_the_bot_imports_each_one():
+    assert PARTS, "no part modules under preprocessor/chatbot/"
+    for part in PARTS:
+        assert len(_bot_imports_of(f"preprocessor.chatbot.{part.stem}")) == 1, part.stem
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_the_bot_imports_back_every_name_the_part_defines(part):
+    (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
+    got = {a.asname or a.name for a in imp.names}
+    assert all(a.asname is None for a in imp.names), "a part's names keep their own names in the bot"
+    assert _defined(part) <= got, sorted(_defined(part) - got)
+    assert got <= _defined(part) | _bound_by_imports(part), sorted(got - _defined(part) - _bound_by_imports(part))
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_a_part_never_imports_the_bot(part):
+    text = part.read_text(encoding="utf-8")
+    assert "ea-chat-bot" not in "".join(
+        ast.unparse(n) for n in _tree(part).body if isinstance(n, (ast.Import, ast.ImportFrom)))
+    assert "ea_chat_bot" not in text and "spec_from_file_location" not in text
+
+
+def test_the_parts_import_each_other_in_one_direction():
+    edges = {}
+    for part in PARTS:
+        edges[part.stem] = {n.module.rsplit(".", 1)[1] for n in ast.walk(_tree(part))
+                            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot.")}
+    seen, stack = set(), []
+
+    def visit(m):
+        assert m not in stack, f"the parts import in a cycle: {' -> '.join(stack + [m])}"
+        if m in seen:
+            return
+        stack.append(m)
+        for dep in edges.get(m, ()):
+            visit(dep)
+        stack.pop()
+        seen.add(m)
+    for m in edges:
+        visit(m)
+
+
+def test_each_bound_name_is_bound_once_with_the_bots_object_of_that_name():
+    calls = {}
+    for n in BOT_TREE.body:
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == "_chatbot.bind":
+            part = ast.unparse(n.value.args[0])
+            assert part not in calls, f"{part} is bound twice"
+            calls[part] = n.value
+    for part in PARTS:
+        bound = _bound(part)
+        call = calls.pop(f"_{part.stem}_part", None)
+        if not bound:
+            assert call is None, part.stem
+            continue
+        assert call is not None, f"{part.stem} lists BOUND names and the bot never binds them"
+        assert {k.arg for k in call.keywords} == bound, part.stem
+        for k in call.keywords:
+            assert isinstance(k.value, ast.Name) and k.value.id == k.arg, (part.stem, k.arg)
+    assert not calls, f"bind calls for no part: {sorted(calls)}"
+
+
+def test_bind_takes_exactly_the_bound_names():
+    from preprocessor import chatbot
+
+    class Part:
+        __name__ = "part"
+        BOUND = ("A", "B")
+        A = B = None
+    chatbot.bind(Part, A=1, B=2)
+    assert (Part.A, Part.B) == (1, 2)
+    with pytest.raises(TypeError):
+        chatbot.bind(Part, A=1)
+    with pytest.raises(TypeError):
+        chatbot.bind(Part, A=1, B=2, C=3)
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_every_part_imports_and_has_every_name_the_bot_imports(part):
+    """The imports a part makes resolve, as they do inside the bot
+    (preprocessor/ on sys.path, as ea-chat-bot.py puts it)."""
+    sys.path.insert(0, str(ROOT / "preprocessor"))
+    sys.path.insert(0, str(ROOT))
+    mod = importlib.import_module(f"preprocessor.chatbot.{part.stem}")
+    (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
+    missing = [a.name for a in imp.names if not hasattr(mod, a.name)]
+    assert not missing, missing
+
+
+def test_the_release_smoke_and_ci_compile_every_part():
+    """scripts/update.py's smoke compiles each entry point before a release
+    is switched in, and CI's syntax check compiles the bot; the parts run
+    in the bot, so both compile them too."""
+    update = (ROOT / "scripts" / "update.py").read_text(encoding="utf-8")
+    smoke = update[update.index("def smoke("):update.index("\ndef ", update.index("def smoke(") + 1)]
+    assert '(tree / "preprocessor" / "chatbot").glob("*.py")' in smoke
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "python3 -m py_compile ea-chat-bot.py preprocessor/chatbot/*.py" in ci
