@@ -26,7 +26,9 @@
 set -euo pipefail
 
 EA_BOT_USER="${EA_BOT_USER:-ea-bot}"
-EA_BOT_HOME="$(getent passwd "$EA_BOT_USER" 2>/dev/null | cut -d: -f6)"
+# macOS has no getent: under pipefail its missing command would end the
+# script here, so a miss falls through to dscl.
+EA_BOT_HOME="$(getent passwd "$EA_BOT_USER" 2>/dev/null | cut -d: -f6)" || EA_BOT_HOME=""
 if [[ -z "$EA_BOT_HOME" ]] && command -v dscl >/dev/null 2>&1; then
     EA_BOT_HOME="$(dscl . -read "/Users/$EA_BOT_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
 fi
