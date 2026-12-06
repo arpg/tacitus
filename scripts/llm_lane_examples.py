@@ -117,11 +117,13 @@ def _setup(tmp: Path):
     (tmp / "private").mkdir(mode=0o700)
     # The made-up mailbox is an academic install's: its EA tree carries the
     # academic role vocabulary (preprocessor/role_vocabulary.py), whose
-    # domain words the records use.
+    # domain words the records use, and the academic pack as its choice
+    # (preprocessor/packs.py), whose prompts and admissions digest it shows.
     os.environ["EA_DIR"] = str(tmp / "ea")
     (tmp / "ea" / "config").mkdir(parents=True)
     (tmp / "ea" / "config" / "role-vocabulary.json").write_bytes(
-        (REPO / "config" / "examples" / "academic" / "role-vocabulary.json").read_bytes())
+        (REPO / "packs" / "academic" / "role-vocabulary.json").read_bytes())
+    (tmp / "ea" / "config" / "pack-choice.json").write_text('{"pack": "academic"}\n')
     import owner_trust
     import remote_llm
     import mail_privacy

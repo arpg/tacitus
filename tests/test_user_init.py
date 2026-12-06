@@ -274,7 +274,9 @@ def test_answers_file_drives_the_whole_wizard_without_input(monkeypatch, tmp_pat
 
 def test_answers_with_phase_runs_that_phase_only(monkeypatch, tmp_path):
     _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "identity")
-    assert sorted(p.name for p in (tmp_path / "config").iterdir()) == ["user-profile.json"]
+    # the profile, and the pack the work-kind answer (or its default) picks
+    assert sorted(p.name for p in (tmp_path / "config").iterdir()) == ["pack-choice.json",
+                                                                       "user-profile.json"]
     assert not (tmp_path / "private").exists()
     _run_answers(monkeypatch, tmp_path, ANSWERS_FILE, "--phase", "push")
     assert (tmp_path / "private" / "push.json").exists()

@@ -68,9 +68,9 @@ def test_every_shipped_file_passes_its_checks():
 
 def test_no_installer_copies_the_default_into_an_install():
     # setup.sh and the Docker image copy the regular files at the top of
-    # config/; the default is read in place from config/defaults/.
+    # config/; the default is read in place from the general pack.
     assert not (REPO / "config" / rv.FILE_NAME).exists()
-    assert rv.DEFAULT_FILE.parent.name == "defaults"
+    assert rv.DEFAULT_FILE.parent == REPO / "packs" / "general"
 
 
 # ── source order and fallback ────────────────────────────────────────

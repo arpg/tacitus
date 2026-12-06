@@ -42,6 +42,7 @@ from preprocessor import model_tiers as _tiers
 from preprocessor import model_routing as _routing
 # The names a person meets (docs/brand.md): the assistant's and the product's.
 from preprocessor import brand as _brand
+from preprocessor import packs as _packs
 from log_paths import owner_log_dir as _owner_log_dir, owner_log as _owner_log
 
 # ---------------------------------------------------------------------------
@@ -1904,14 +1905,15 @@ def _detect_skill(msg: str, is_thread_reply: bool, named: list | None = None) ->
         return ""
 
     # Interactive plugins provide their skill file from the plugin dir;
-    # built-in skills come from core skills/. Plugin paths win when a name
-    # belongs to an installed interactive plugin.
+    # built-in skills come from core skills/, or from the install's pack
+    # when it carries the skill (packs.skill_path). Plugin paths win when a
+    # name belongs to an installed interactive plugin.
     plugin_paths = _plugin_registry.skill_path_map()
     parts = []
     loaded = []
     for name in skill_names:
         plugin_sf = plugin_paths.get(name)
-        sf = plugin_sf or (SCRIPT_DIR / "skills" / f"{name}.md")
+        sf = plugin_sf or _packs.skill_path(name)
         # A plugin's skill file is in the resident's space (~/.ea/plugins):
         # read it as the resident, since its text goes into the prompt.
         if plugin_sf:

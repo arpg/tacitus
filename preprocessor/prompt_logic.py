@@ -96,12 +96,33 @@ TOPIC_FILES = {
 }
 
 
+def _packs():
+    """preprocessor/packs.py. With preprocessor/ off sys.path and the
+    repository root on it, `import packs` finds the root's packs/ directory
+    (a namespace package, the pack data); the module is then
+    preprocessor.packs."""
+    import sys
+    try:
+        import packs as mod
+    except ImportError:
+        mod = None
+    if mod is None or not hasattr(mod, "chosen"):
+        if mod is not None:
+            sys.modules.pop("packs", None)
+        from preprocessor import packs as mod  # type: ignore
+    return mod
+
+
 def topic_text(needed_modules, topic_dir: Path | None = None, named: list | None = None) -> str:
     """The topic guides for the needed modules, in TOPIC_FILES order,
-    each marked with its file name. Missing files are skipped. `named`, a
-    list, gets ("guide:<file>", text) for each guide included (the prompt's
-    size record, prompt_size.py)."""
-    topic_dir = topic_dir or TOPIC_DIR
+    each marked with its file name. Missing files are skipped, and so is an
+    optional guide the install's pack does not name (packs.loads_guide); a
+    guide the pack carries itself is read from the pack. The mark names the
+    guide as docs/ea/<file> wherever it is read from: the prompts and
+    CLAUDE.md name guides that way. `named`, a list, gets ("guide:<file>",
+    text) for each guide included (the prompt's size record,
+    prompt_size.py)."""
+    packs = _packs()
     parts, seen = [], set()
     for module, files in TOPIC_FILES.items():
         if module not in needed_modules:
@@ -110,8 +131,10 @@ def topic_text(needed_modules, topic_dir: Path | None = None, named: list | None
             if name in seen:
                 continue
             seen.add(name)
+            if not packs.loads_guide(name):
+                continue
             try:
-                text = (topic_dir / name).read_text().strip()
+                text = packs.guide_path(name, topic_dir=topic_dir).read_text().strip()
             except OSError:
                 continue
             if text:

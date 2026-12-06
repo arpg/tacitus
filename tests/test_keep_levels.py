@@ -336,6 +336,8 @@ def test_seeding_listing_retiring_and_a_user_rule_outranking_a_default(env, caps
 
 def test_the_onboarding_answer_records_a_keep_rule(env):
     import onboarding
+    # the applicant-mail question is the academic pack's (packs.py)
+    (env.parent / "ea" / "config" / "pack-choice.json").write_text('{"pack": "academic"}')
     q = onboarding.bank_by_id()["applicant-mail"]
     assert q["scope"] == "privacy" and q["question"].endswith("?")
     assert onboarding.privacy_answer(q, "3")[0] == "summary"

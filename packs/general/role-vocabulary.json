@@ -1,5 +1,5 @@
 {
-  "_doc": "The shipped role vocabulary: the words the engine uses for a person with mail, meetings and paperwork. An install's own ~/.ea/config/role-vocabulary.json replaces any key it sets; every key it leaves out comes from here (preprocessor/role_vocabulary.py, docs/SETUP.md 'Role vocabulary'). config/examples/academic/ holds an academic set. This file is read in place and never copied into an install.",
+  "_doc": "The general pack's role vocabulary, and the engine's default: the words the engine uses for a person with mail, meetings and paperwork. An install's own role-vocabulary.json replaces any key it sets; every key it leaves out comes from its pack's file, then from here (preprocessor/role_vocabulary.py, docs/SETUP.md 'Role vocabulary'). packs/academic/ holds the academic set. This file is read in place and never copied into an install.",
   "mail_owner": "the user's",
   "profile_fallback": "The user handles their own mail, meetings and paperwork.",
   "domains": ["work", "admin", "professional", "personal"],

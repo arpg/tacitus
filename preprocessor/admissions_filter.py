@@ -16,8 +16,8 @@ Division of labour:
     five-minute cron around the clock and at the start of every
     preprocess mode, so no other detector sees an inquiry first.
   * `collect` (preprocess --mode admissions-digest): the last week of the
-    folder, grouped by sender, bodies trimmed, for skills/admissions-digest.md,
-    which ranks them for the weekly post. Nothing in the weekly run moves,
+    folder, grouped by sender, bodies trimmed, for the academic pack's
+    admissions-digest skill, which ranks them for the weekly post. Nothing in the weekly run moves,
     archives or answers mail.
 
 What is never moved, whatever the text says: the user's own mail; any
@@ -780,8 +780,8 @@ def _profile() -> dict:
 
 def collect(*, days: int = 7, graph=None, state_path: Path | None = None,
             now: datetime | None = None) -> dict:
-    """The input of skills/admissions-digest.md: the folder's last `days`
-    of mail grouped by sender, each message with its trimmed new text and
+    """The input of the admissions-digest skill (packs/academic/skills/):
+    the folder's last `days` of mail grouped by sender, each message with its trimmed new text and
     the reasons the sweep moved it."""
     now = now or _now()
     graph = graph or _default_graph()

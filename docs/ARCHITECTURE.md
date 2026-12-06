@@ -2402,11 +2402,13 @@ Invoked by cron (morning, afternoon, weekly) or manually.
   | afternoon-catchup             | afternoon-catchup.md      |
   | weekly-audit                  | weekly-audit.md           |
   | list-digest                   | list-digest.md            |
-  | admissions-digest             | admissions-digest.md      |
+  | admissions-digest             | admissions-digest.md (*)  |
   | scheduling-check              | (none -- preprocessor     |
   | priority-check                |  only, no Claude)         |
   | intake-check                  |                           |
   +-------------------------------+---------------------------+
+  (*) a skill of the academic pack (packs/academic/skills/);
+      run-agent.sh asks packs.py skill-path for it
        |
        v
   PREPROCESSOR (Python, zero Claude tokens)
@@ -2495,7 +2497,8 @@ notifications directly via `slack_notifier.py`; intake-check is silent
 surfaces on the desk / App Home rather than in Slack).
 
 **admissions filter and admissions-digest** (prospective-student mail,
-`preprocessor/admissions_filter.py` + `skills/admissions-digest.md`;
+`preprocessor/admissions_filter.py` + the academic pack's
+`packs/academic/skills/admissions-digest.md`;
 optional per install, off unless ea-config.json sets
 `admissions_filter.enabled` and the owner's copy of the switch allows it,
 `policy_switches.py set admissions_filter on`): `admissions_filter.py sweep` runs from a five-minute owner cron and at
@@ -4112,8 +4115,9 @@ Files that participate in prompt construction and action execution:
 |------|---------------------|
 | `run-agent.sh` | Scheduled agent orchestrator; prompt assembly, output validation |
 | `ea-chat-bot.py` | Slack daemon; message routing, prompt assembly, confirmation gates; daemon pollers for staging files written outside a dispatch (`_pending_events_poller`, `_plugin_cards_poller`) |
-| `preprocessor/prompt_logic.py` | Module detection (the message, plus the thread as context for two cases: a drafting request in a thread about meeting someone also loads the scheduling guide, since a yes to a meeting carries times; any message in a thread about a letter loads the letters guide), complexity classification, CLAUDE.md stripping, briefing extraction (each obligation row with its conversation id and a one-line thread brief, and the rule to read the thread by that id rather than search for the person) |
+| `preprocessor/prompt_logic.py` | Module detection (the message, plus the thread as context for two cases: a drafting request in a thread about meeting someone also loads the scheduling guide, since a yes to a meeting carries times; any message in a thread about a letter loads the letters guide), the topic guides (an optional guide only when the install's pack names it, `packs.loads_guide`), complexity classification, CLAUDE.md stripping, briefing extraction (each obligation row with its conversation id and a one-line thread brief, and the rule to read the thread by that id rather than search for the person) |
 | `preprocessor/role_vocabulary.py` | The role vocabulary: the tagger's owner, domain and topic words, the grant keywords, the confirmation senders, the automated publishers and the install's own house-style lines (`STYLE_RULES`), owner processes from `~/.ea-private/role-vocabulary.json` and the resident's lanes from the copy in `~/.ea/config/` (`sync_view`), over `config/defaults/role-vocabulary.json`; an academic install with no file reads `config/examples/academic/` and `adopt` writes it once |
+| `preprocessor/packs.py` | Packs: the kind of work an install does as data (`packs/<id>/`): the prompt fragments each lane's role sentence comes from, word lists (the reply rail's roles, the record's confidential kinds), the first-week questions, the optional guides and skills; the install's choice from `pack-choice.json`, owner processes from the owner-private file; no choice and an academic profile run the academic pack (docs/SETUP.md, "Packs") |
 | `preprocessor/draft_capture.py` | EA draft bodies retained one month; paired against sent mail so the monthly harvest can learn from the user's edits |
 | `preprocessor/style_profiles.py` | Per-contact writing style; per-message rows reduced on read (sign-off, median/p90 length, question/exclamation/hedge rates) + real examples to mimic |
 | `preprocessor/sent_index.py` | The user's own sent mail with local embeddings (owner-only); the writer's examples of their voice when `voice_examples` is on |

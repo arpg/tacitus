@@ -1,0 +1,23 @@
+{
+  "_doc": "The academic pack: everything the engine carried for a professor before packs existed (preprocessor/packs.py, docs/SETUP.md 'Packs'). An install whose profile shows an academic address and that chose no pack runs it.",
+  "id": "academic",
+  "title": "Teaching and research",
+  "for": "A professor, a lecturer or a researcher at a university, a college or a lab",
+  "description": "Mail from students, colleagues, funders and journals. Letters someone asked you to write, reviews you owe, grant reports and deadlines, prospective-student inquiries, and the agencies and review systems whose mail confirms a submission.",
+  "aliases": ["professor", "faculty", "research", "researcher", "university"],
+  "mode": "collaborator",
+  "vocabulary": {"people": "students and colleagues", "work": "obligations"},
+  "examples": [
+    "Reply to Sam and say Tuesday works.",
+    "Draft a letter for Leo from this dictation.",
+    "What do I owe on the workshop?"
+  ],
+  "first_questions": [
+    "vip-senders", "skip-lists", "urgent-means", "never-alone", "protected-days",
+    "quiet-times", "sign-off", "never-draft-to", "standing-facts", "briefing-length",
+    "funding-skip", "reviewing-asks", "applicant-mail"
+  ],
+  "guides": ["letters", "reviews", "reports", "overleaf", "admissions-inquiries"],
+  "skills": ["admissions-digest"],
+  "add_ons": []
+}

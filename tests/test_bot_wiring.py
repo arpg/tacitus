@@ -969,7 +969,21 @@ def test_the_lanes_may_work_on_overleaf_and_are_told_how():
     assert "(`overleaf.md`)" in claude_md and (ROOT / "docs" / "ea" / "overleaf.md").is_file()
     from prompt_logic import detect_needed_modules, topic_text
     assert "overleaf" in detect_needed_modules("You now can push - please try again?")
-    assert "overleaf_tools.py" in topic_text({"overleaf"})
+    # the Overleaf guide is one the academic pack names (packs.py)
+    import os
+    import tempfile
+    tree = Path(tempfile.mkdtemp(prefix="ea-test-overleaf-"))
+    (tree / "config").mkdir()
+    (tree / "config" / "pack-choice.json").write_text('{"pack": "academic"}')
+    old = os.environ.get("EA_DIR")
+    os.environ["EA_DIR"] = str(tree)
+    try:
+        assert "overleaf_tools.py" in topic_text({"overleaf"})
+    finally:
+        if old is None:
+            os.environ.pop("EA_DIR", None)
+        else:
+            os.environ["EA_DIR"] = old
 
 
 def test_doc_reviews_are_watched_and_handed_to_the_ea():

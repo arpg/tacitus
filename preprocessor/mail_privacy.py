@@ -80,6 +80,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
+import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
 import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
@@ -103,8 +104,10 @@ SEEN_TTL = timedelta(days=40)
 REPLY_WINDOW = timedelta(days=3)
 COLD_MS = 60_000
 
-SENSITIVE_KINDS = ("none", "student-record", "personnel", "health", "letter",
-                   "manuscript-review", "legal-financial", "admissions", "other")
+# The kinds a confidential message may be: the install's pack's list
+# (packs.py `sensitive_kinds`), "none" first and "other" last.
+SENSITIVE_KINDS = tuple(dict.fromkeys(
+    ["none", *(k for k in _packs.words("sensitive_kinds") if k not in ("none", "other")), "other"]))
 SCHED_KINDS = ("none", "request", "proposes-times", "reschedule", "booking-link",
                "poll", "confirmation", "cancellation")
 # Outlook's own meeting responses ("Accepted: <subject>"): the model reads
@@ -178,26 +181,29 @@ SCHEMA = {
                  "state", "domain", "summary", "letter", "work"],
 }
 
-PROMPT = """You read one email for a professor's assistant and fill a JSON record. Answer with JSON only, in the given schema.
+# The words for the kind of work come from the install's pack (packs.fill)
+# and the domain words from its role vocabulary, the same the schema allows.
+_DOMAIN_WORDS = ", ".join(DOMAINS[:-1]) + " or " + DOMAINS[-1] if len(DOMAINS) > 1 else DOMAINS[0]
+PROMPT = _packs.fill("""<<record.role>> Answer with JSON only, in the given schema.
 
 {profile}
 Today is {today}.
 
 Fields:
-- sensitivity: "confidential" when the message carries a student's records or grades, a personnel or hiring matter about a named person, health or family-medical information, a letter of recommendation or what it says, a confidential manuscript or proposal review, a legal or money matter about a person, or a prospective student's application details. Otherwise "normal". confidential_kind names which one ("none" when normal).
+- sensitivity: "confidential" when the message carries <<record.sensitive>>. Otherwise "normal". confidential_kind names which one ("none" when normal).
 - needs_reply: true only when the sender explicitly asks the user himself for an EMAIL answer. Writing a letter, submitting a recommendation or report, uploading a file, completing a form, and doing work requested by email are not email replies. Do not invent an acknowledgement, thanks, or confirmation as the ask. A genuine question about whether he is willing to write a letter can require an email answer; a request to write and submit it does not. False for sympathy, thanks, acknowledgements, status reports, answers to his question, and asks addressed to someone else.
 - response_mode: what completes the actual ask: email (an email answer), submission (submit/upload the deliverable, e.g. a recommendation through a portal), document (write/revise a deliverable), form (complete a form/survey), other (non-email action), none (nothing owed), unknown (unclear). Submission confirmations are none unless they contain a new ask. Keep the actual work and deadline in ask/deadline even when needs_reply is false. An email saying he will do the work does not complete the work.
 - ask: what the sender wants from the user, one sentence; "" when nothing, and "" when the request is addressed to someone else.
 - deadline: the date the ask is due, YYYY-MM-DD; "" when none. deadline_text: the words that state it; "" when none.
 - scheduling: the meeting-time content of the message. request: asks to meet, with no times. proposes-times: names times to choose from. reschedule: asks to move a meeting already set. booking-link: a cal.com or Calendly link. poll: a When2Meet or Doodle. confirmation: takes one of the times the user offered for a meeting with him. cancellation: calls off a meeting. "none" when it is not about a meeting time; a message that confirms a talk, a room, attendance or logistics for a time already set is "none".
 - offered_times: each meeting time the sender states with its day, ISO 8601 local time; for a confirmation, the time it takes; [] when none. Never infer a date from words like "most days", "next week" or "mornings": those go in the summary. A day with no clock time is not an offered time.
-- people: each person who matters to the ask, with their role relative to the user (student, colleague, staff, dean, program officer, external, family). At most 8.
+- people: each person who matters to the ask, with their role relative to the user (<<record.people>>). At most 8.
 - tone: the flags that apply; [] when none.
 - state: needs-reply, todo (the user must do something other than reply), decide, scheduling, awaiting-reply (the user is waiting on the sender), or fyi (nothing is owed by the user: a notification, a confirmation, a thank-you, a group discussion with no ask to him). A reminder that the user owes something by a date (a recommendation, a report, a form) is todo with that deadline, even when it asks for no reply.
-- domain: research, service, teaching, professional or personal.
+- domain: {domain_words}.
 - summary: what the message says, at most two sentences of plain fact.
-- letter: a letter the user is asked to write about a person (a recommendation, a reference, a nomination, a letter of support or a character letter, for a student, an employee, a colleague, a tenant or a client). role: request (the person, or a program, an employer, a portal or a committee on the person's behalf, asks him to write or submit one), reminder (a letter he was asked for is still due), confirmation (a letter he wrote was received or submitted), none (anything else, including a call for nominations that names no person and a message about someone else's letter). person: the full name of the person the letter is about, "" when none. kind: what letter. destination: where it goes (the program, employer, award or portal), "" when not stated. due: YYYY-MM-DD, "" when none. method: portal (a link or an online form), email (sent to an address), upload, unknown. destinations: each place and date the message lists, at most 12. For role none, fill "" and [] and kind other.
-- work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (an office, a journal, an agency), "" when unclear. part: what to return when there is more than one thing, else "". item: the item's own id (a manuscript, proposal or form number), "" when none. due: YYYY-MM-DD, "" when none. For anything else fill kind none, role none and "". A letter goes in letter, never here."""
+- letter: a letter the user is asked to write about a person (a recommendation, a reference, a nomination, a letter of support or a character letter, for <<record.letter_for>>). role: request (the person, or a program, an employer, a portal or a committee on the person's behalf, asks him to write or submit one), reminder (a letter he was asked for is still due), confirmation (a letter he wrote was received or submitted), none (anything else, including a call for nominations that names no person and a message about someone else's letter). person: the full name of the person the letter is about, "" when none. kind: what letter. destination: where it goes (the program, employer, award or portal), "" when not stated. due: YYYY-MM-DD, "" when none. method: portal (a link or an online form), email (sent to an address), upload, unknown. destinations: each place and date the message lists, at most 12. For role none, fill "" and [] and kind other.
+- work: other work the user is asked to deliver by a date, that is not a letter. kind: review (he is asked to review or referee a paper, a proposal, a contract or a draft and return a report or a score; not when he is the editor who picks the reviewers, not when the notice is addressed to another reviewer, not reviews of his own paper), form (a form, a survey, a signature or a registration he must complete and submit), report (a document he owes: a progress or annual report, a section, slides, a budget). role: request, reminder (still due), confirmation (a service says it was received, submitted or completed), none. counterpart: who asks (<<record.counterpart>>), "" when unclear. part: what to return when there is more than one thing, else "". item: the item's own id (<<record.item>>), "" when none. due: YYYY-MM-DD, "" when none. For anything else fill kind none, role none and "". A letter goes in letter, never here.""").replace("{domain_words}", _DOMAIN_WORDS)
 
 _ADDR = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
@@ -261,7 +267,7 @@ def _profile_line() -> str:
     bits = [prof.get("name"), prof.get("title") or prof.get("role"),
             prof.get("department"), prof.get("institution") or prof.get("university")]
     bits = [str(b) for b in bits if b]
-    return "The user: " + ", ".join(bits) + "." if bits else "The user is a university professor."
+    return "The user: " + ", ".join(bits) + "." if bits else _packs.fragment("profile.none", who="The user")
 
 
 # ── state ─────────────────────────────────────────────────────────────
