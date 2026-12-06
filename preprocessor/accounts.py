@@ -184,6 +184,21 @@ that sign-in.
 - get_conversation_messages, get_message_full as above. The reschedule
   brief, which reads its thread through accounts.mail(), not through the
   solver's calendar client.
+
+One listing per tick
+--------------------
+
+The scheduled readers of the inbox (the mail tagger, the admissions sweep,
+the preprocessor's runs) call share_tick_reads(max_age) in their entry
+point. From then on mail() in that process returns its client wrapped in
+mail_snapshot.SharedReads, whose inbox window reads (get_messages("inbox",
+days_back=d) for d up to three days, and the tagger's list_folder_messages
+since its last tick) come from the last listing any of them made, when it
+is younger than max_age and no move came after it; everything else is the
+client's own call. with_shared_reads(client) wraps a client taken before
+(the preprocessor takes its own at import). A process that never calls
+share_tick_reads (the bot, the mediator, a chat turn, a test) gets the
+client itself, as above.
 """
 from __future__ import annotations
 
@@ -432,9 +447,43 @@ def _client(kind: str):
     return _CLIENTS[kind][value if is_wired(kind, value) else DEFAULT]()
 
 
+# The shared inbox listing (mail_snapshot), set by share_tick_reads in the
+# entry point of a scheduled reader; empty in every other process.
+_SHARED: dict = {}
+
+
+def share_tick_reads(max_age: float) -> bool:
+    """Share this process's inbox window reads with the other scheduled
+    readers (mail_snapshot): from now on mail() wraps its client in
+    mail_snapshot.SharedReads, which takes a listing up to `max_age` seconds
+    old. False, and mail() stays as it was, where no listing can be kept: a
+    resident process, or no owner-private directory that passes the owner
+    checks."""
+    snap = _mod("mail_snapshot")
+    store = snap.Store.default()
+    if store is None:
+        return False
+    _SHARED.update(max_age=float(max_age), store=store)
+    return True
+
+
+def with_shared_reads(client):
+    """`client`, a mail client this process took from mail(), wrapped in
+    mail_snapshot.SharedReads once share_tick_reads has run; else `client`
+    itself. For a module that took its client at import, before its entry
+    point turned sharing on."""
+    if not _SHARED or isinstance(client, _mod("mail_snapshot").SharedReads):
+        return client
+    picked = choice("mail")
+    if not is_wired("mail", picked["backend"]):
+        picked = {"backend": DEFAULT, "account": picked["account"]}
+    return _mod("mail_snapshot").wrap(client, picked, **_SHARED)
+
+
 def mail():
-    """The mail client of the configured backend (graph_client for graph)."""
-    return _client("mail")
+    """The mail client of the configured backend (graph_client for graph),
+    wrapped in mail_snapshot.SharedReads after share_tick_reads."""
+    return with_shared_reads(_client("mail"))
 
 
 def calendar():

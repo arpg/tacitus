@@ -962,4 +962,10 @@ if __name__ == "__main__":
     # set one (retry_policy.graph_lane).
     import retry_policy
     retry_policy.set_graph_lane(retry_policy.BACKGROUND, only_if_unset=True)
+    # The tick's inbox listing serves every scheduled reader of the minute
+    # (mail_snapshot); the tagger takes another job's listing only when it
+    # is under a minute old, so each tick sees its own two minutes of mail.
+    import accounts
+    import mail_snapshot
+    accounts.share_tick_reads(mail_snapshot.MAX_AGE_TICK)
     sys.exit(main())
