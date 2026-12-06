@@ -427,7 +427,8 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
                                        warning=lambda *a, **k: None)}
     src = BOT_SRC[BOT_SRC.index("VANISHED_DRAFT_CHECK_S = "):BOT_SRC.index("def _sweep_late_resident_drafts")]
     exec(compile(src, "bot[vanished]", "exec"), ns)
-    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": []}
+    rec = {"reads": [], "lines": [], "closed": [], "filed": [], "held": [], "moved": [], "sent": [],
+           "offered": []}
 
     def graph_json(*argv):
         rec["reads"].append(argv)
@@ -467,6 +468,7 @@ def _vanished_ns(confirms: dict, *, states: dict, convs: dict | None = None,
         "_note_draft_sent": lambda d, path, text, at: rec["sent"].append((d, path, text, at)),
         "_file_admissions_after_send": lambda conv: rec["filed"].append(conv),
         "_hold_offered_times": lambda conv, **k: rec["held"].append((conv, k)),
+        "_offer_invite": lambda *a, **k: rec["offered"].append((a, k)),
         "_with_closed": lambda s, a: s + "".join(f"\n:white_check_mark: Off your list: {d}" for d in a),
         "_card_ref": lambda ch, ts: (ch, ts),
         "FRONTEND": types.SimpleNamespace(file_card=lambda ref: rec["moved"].append(ref) or True),
@@ -504,6 +506,12 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert rec["moved"] == [("DM", "1")]
     # The send record gets the words that went, against the drafted body.
     assert rec["sent"] == [("dSent", "mail_program", "Thanks, Nico.", LATER)]
+    # The settled card goes to the invite offer with its line, the card's
+    # To and Subject, and the words that went (invite_offer decides).
+    (args, kw), = rec["offered"]
+    assert args[:5] == ("DM", "1", rec["lines"][0][1], "dSent", "cSent")
+    assert args[5] == {"to": "", "subject": "", "text": "Thanks, Nico."}
+    assert kw["email_system"] == "outlook"
     assert confirms["dSent"]["status"] == "consumed" and confirms["dGone"]["status"] == "live"
     # The deleted one settles once it has been gone for the grace.
     rec["lines"].clear()
@@ -512,6 +520,7 @@ def test_an_outlook_draft_sent_or_deleted_there_settles_its_card():
     assert rec["lines"] == [("2", ":wastebasket: Deleted in Outlook; not sent.")]
     assert rec["closed"] == [("cSent", "outlook_send", LATER)], "a deleted draft closes nothing"
     assert [d for d, *_ in rec["sent"]] == ["dSent"], "a deleted draft is no send"
+    assert len(rec["offered"]) == 1, "a deleted draft offers no invite"
     assert confirms["dLive"]["status"] == confirms["dDown"]["status"] == "live"
     asked = [a for a in rec["reads"] if a[0] == "draft-states"]
     assert all("dDone" not in a for a in asked)

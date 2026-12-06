@@ -4795,6 +4795,12 @@ def _execute_send(channel: str, thread_ts: str, confirm_msg_ts: str | None,
                                 recipients=",".join(x for x in (current.get("to", ""),
                                                                 current.get("cc", "")) if x),
                                 draft_id=draft_id)
+            # A reply that confirms a meeting time: its card offers the invite.
+            _offer_invite(confirm_channel, confirm_msg_ts, msg, draft_id,
+                          conversation_id or current.get("conversation_id", ""),
+                          {"to": current.get("to", ""), "subject": current.get("subject", ""),
+                           "text": current.get("body", "")},
+                          ea_channel=channel, thread_ts=thread_ts, email_system=email_system)
             return True
         else:
             error_msg = send_data.get("errors", send_data.get("error", "Unknown error"))
@@ -12631,8 +12637,8 @@ def _post_event_confirmation(channel: str, thread_ts: str,
                                start, end, attendees, optional_attendees)) if w),
                        calendar=google,
                        body=_invite_body_as_sent(body, online and not google))
-    _deliver_confirmation(channel, thread_ts, card,
-                          "The Create button for this event", "event")
+    return _deliver_confirmation(channel, thread_ts, card,
+                                 "The Create button for this event", "event")
 
 
 def _event_calendar_check(start: str, end: str, attendees, optional_attendees="", *,
@@ -14561,6 +14567,14 @@ def _reconcile_vanished_drafts(force: bool = False, now: float | None = None) ->
             FRONTEND.file_card(_card_ref(card_channel, entry["message_ts"]))
         except Exception as e:
             log.warning(f"filing the settled card ...{draft_id[-12:]} failed: {e}")
+        if outcome == "sent":
+            # A reply that confirms a meeting time: its card offers the invite.
+            summary = entry.get("summary") or {}
+            _offer_invite(card_channel, entry["message_ts"], _with_closed(text, closed), draft_id,
+                          conv, {"to": summary.get("To", ""), "subject": summary.get("Subject", ""),
+                                 "text": sent.get("text", "")},
+                          ea_channel=ea_channel, thread_ts=entry.get("thread_ts") or "",
+                          email_system=system)
         retired += 1
     return retired
 
@@ -18660,6 +18674,10 @@ def resident_router_loop():
             except Exception as e:
                 log.warning(f"offer hold sweep failed: {e}")
             try:
+                _sweep_invite_offers()
+            except Exception as e:
+                log.warning(f"invite offer sweep failed: {e}")
+            try:
                 _settle_for_home()
             except Exception as e:
                 log.warning(f"one list: the cards did not give way to Home: {e}")
@@ -19312,6 +19330,79 @@ def _sweep_offer_holds() -> None:
     gone = _oh.sweep()
     if gone:
         log.info(f"Released {len(gone)} stale offer hold(s)")
+
+
+# ── The invite a confirming reply leaves (invite_offer) ─────────────────
+
+_LAST_INVITE_SWEEP = [0.0]
+INVITE_SWEEP_S = 300
+
+
+def _invite_hooks():
+    """What the invite offer borrows from the bot (invite_offer.Hooks)."""
+    from preprocessor import invite_offer as _io
+
+    def draw(channel: str, card_id: str, card) -> bool:
+        old = _CARDS.by_ref(channel, card_id) or {}
+        ref = _chat.MessageRef(channel, card_id, str(old.get("card_thread") or card_id), time.time())
+        if not FRONTEND.update_card(ref, card):
+            return False
+        if not FRONTEND.supports("registers_cards"):
+            _CARDS.add(ref, card, code=None)
+        return True
+
+    def create(channel: str, thread_ts: str, e: dict):
+        return _post_event_confirmation(
+            channel or CHANNEL_ID, thread_ts or None, subject=e["subject"], start=e["start"], end=e["end"],
+            attendees=e["attendees"], online=bool(e.get("online")),
+            conversation_id=str(e.get("conversation_id") or ""))
+    return _io.Hooks(
+        read=lambda c: _graph_json("get-conversation", "--conversation-id", c,
+                                   "--max-chars", str(_io.THREAD_CHARS)),
+        staged=lambda: [e["payload"] for e in _load_button_payloads().values()
+                        if isinstance(e, dict) and isinstance(e.get("payload"), dict)],
+        draw=draw, status=_replace_buttons_with_status, create=create,
+        link=lambda ch, ts: FRONTEND.permalink(ch, ts) if _reply_taps_only() else "",
+        warn=log.warning)
+
+
+def _offer_invite(card_channel: str, card_ts: str | None, said: str, draft_id: str,
+                  conversation_id: str, draft: dict, *, ea_channel: str = "",
+                  thread_ts: str = "", email_system: str = "outlook") -> None:
+    """After a send left `said` on its card: when the reply confirms a
+    meeting time and no invite for it is on the calendar or waits, the card
+    keeps that line and gains one button, Send an invite (invite_offer).
+    Outlook only; in the background."""
+    if not card_ts or not draft_id or email_system != "outlook":
+        return
+    from preprocessor import invite_offer as _io
+    threading.Thread(target=_io.after_send, args=(draft_id, conversation_id, draft),
+                     kwargs={"said": said, "where": {"channel": card_channel, "id": card_ts},
+                             "route": {"ea_channel": ea_channel, "thread_ts": thread_ts},
+                             "hooks": _invite_hooks()}, daemon=True).start()
+
+
+@app.action("send_invite")
+def handle_send_invite(ev: "_chat.ActionEvent"):
+    """Send an invite on a sent reply's card: the one tap stages the event
+    for its Create card, which alone creates it (invite_offer.on_tap)."""
+    if not _verify_button_user(ev) or _reject_if_stale_confirmation(ev, "invite"):
+        return
+    from preprocessor import invite_offer as _io
+    threading.Thread(target=_io.on_tap, args=(str(_card_value(ev).get("draft_id") or ""), ev.card.channel,
+                                              ev.card.id, _invite_hooks()), daemon=True).start()
+
+
+def _sweep_invite_offers() -> None:
+    """Router tick, every INVITE_SWEEP_S: an offer whose time passed, whose
+    click window ended, or whose meeting is on the calendar now loses its
+    button (invite_offer.sweep_cards)."""
+    now = time.time()
+    if now - _LAST_INVITE_SWEEP[0] < INVITE_SWEEP_S:
+        return
+    _LAST_INVITE_SWEEP[0] = now
+    from preprocessor import invite_offer as _io
+    _io.sweep_cards(_invite_hooks())
 
 
 def _scheduling_proactive_tick():
