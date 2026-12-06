@@ -2,3 +2,7 @@
   gets one answer.** "Answer done, cancel and try again at once" in the
   Settings menu turns the quick answers off and on. Two identical quick
   messages in the same conversation within two seconds get one answer.
+- **A reply and the Send card under it buzz once.** Where cards come in
+  the conversation, the phone gets one notification, with the card's
+  title, instead of one for the reply and one for the card. A reply with
+  no card notifies a few seconds later than before.

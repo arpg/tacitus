@@ -3545,7 +3545,12 @@ locked screen. A card that lives in its conversation (Home, One list,
 "Where you answer: in the conversation") pushes the same way, once, under
 that conversation's tag, and its link opens the conversation on the card;
 on the device its notification takes the place of the reply's, which has
-the same tag, so one notification shows the card's title. A revision drawn
+the same tag, so one notification shows the card's title. There the reply's
+own push waits `CARD_FOLLOWS_S` (8 seconds) in the push queue under the
+conversation's tag (the worker wakes for it, `web_push.Pusher.wake`), and
+the card's push drops it (`_card_notify`), so the phone buzzes once; a reply
+with no card pushes when the wait ends, or not at all when the owner read
+it meanwhile. A revision drawn
 in place and its status line push nothing. The text loses its emoji shortcodes and Markdown marks
 (`web_push.plain_line`); the title is at most 120 characters and the body
 240.

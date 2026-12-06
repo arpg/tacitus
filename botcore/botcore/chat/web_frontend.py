@@ -4573,8 +4573,11 @@ class WebFrontend(ChatFrontend):
         """A new bot message pushes as web_push_policy says. A briefing's or
         a reply's push waits in the queue for the end of the owner's quiet
         hours (`notify_push.quiet` "queue"), as the push of that message,
-        which is dropped if the owner reads it first. A writer-only copy
-        (a command-line sender, which exits next) sends before returning."""
+        which is dropped if the owner reads it first. Where cards come in
+        the conversation, a reply's push waits CARD_FOLLOWS_S the same way,
+        for a card the turn posts under it (_card_notify takes its place).
+        A writer-only copy (a command-line sender, which exits next) sends
+        before returning."""
         if not row or row.get("author") != BOT or not web_push.AVAILABLE \
                 or getattr(_PUSH_HOLD, "quiet", False):
             return
@@ -4586,10 +4589,16 @@ class WebFrontend(ChatFrontend):
             tag = self._push_tag(row)
             at = (self._quiet_end() if push.may_wait and self.push_settings.quiet == "queue"
                   else None)
+            soon = (at is None and push.clause == "reply" and not self.writer_only
+                    and self.cards_in_thread)
+            if soon:
+                at = time.time() + web_push_policy.CARD_FOLLOWS_S
             if at is not None:
                 payload = self.push.payload(push.title, push.body, url, tag).decode("utf-8")
                 self.store.push_defer(tag, at, payload, push.urgency, channel=row["channel"],
                                       seq=row.get("seq"))
+                if soon:
+                    self.push.wake(at)
                 return
         except Exception:
             log.exception("web chat: the push policy failed for a message")
@@ -4615,9 +4624,14 @@ class WebFrontend(ChatFrontend):
         self._card_notify(row, card)
 
     def _card_notify(self, row: dict, card: ConfirmationCard) -> None:
+        """The card's push; a push still queued under its conversation's
+        tag (the reply the card came under) is dropped, so the two buzz
+        once."""
+        tag = self._push_tag(row)
+        self.cancel_notify(tag)
         self.notify(CARD_PUSH_TITLE, card.title or "A card to confirm",
                     self._permalink(row["channel"], row["thread_key"], row["id"]),
-                    self._push_tag(row), urgency="high", wait=self.writer_only)
+                    tag, urgency="high", wait=self.writer_only)
 
     # messages
 
