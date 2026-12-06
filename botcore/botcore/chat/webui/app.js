@@ -1043,14 +1043,16 @@ function takeCounts(ch, row) {
   for (const [tk, n] of Object.entries(row.unread_threads)) S.unread.set(tkey(ch, tk), Number(n) || 0);
   S.counted.set(ch, row.as_of || 0);
 }
-// Mark all as read: each channel with unread messages is read up to its newest message; Action requests that wait
-// for a tap stay. A failure leaves that channel's count for the next try.
+// Mark all as read heads the places, under Recent, while one shows its count in bold: each such place is read up to its
+// newest message. A muted place keeps its grey count, a tally of what waits to be read at leisure (digests are muted by
+// default); Action requests keep their requests and the unread marks inside; a failure keeps that place's count.
+const loudUnread = (c) => !c.muted && !c.archived && !c.hidden && c.kind !== 'dm' && unreadFor(c.id) > 0;
 async function markAllRead() {
-  $('read-all').disabled = true;
-  for (const c of S.channels.filter((c) => unreadFor(c.id) > 0)) {
+  S.readAll.disabled = true;
+  for (const c of S.channels.filter(loudUnread)) {
     await call('POST', `/channels/${enc(c.id)}/read`, {}).then((out) => takeCounts(c.id, out)).catch(() => {});
   }
-  $('read-all').disabled = false;
+  S.readAll.disabled = false;
   redraw();
 }
 // The stream brings events in order: the page's counts of a channel take in this event and each one before it.
@@ -1106,12 +1108,12 @@ function renderChannels() {
   const open = rows.filter((c) => !c.archived), top = (c) => c.kind === 'main' || c.kind === 'dm';
   const more = open.filter((c) => !top(c) && c.kind !== 'room').map(item);
   const rooms = open.filter((c) => c.kind === 'room').map(item);
-  box.replaceChildren(...recentPart(), ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
+  const readAll = S.readAll ||= h('button', { type: 'button', id: 'read-all', class: 'btn plain small', onclick: markAllRead }, 'Mark all as read');
+  if (!S.channels.some(loudUnread)) readAll.disabled = false;
+  box.replaceChildren(...recentPart(), ...(S.channels.some(loudUnread) ? [readAll] : []),
+    ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
     ...(more.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
     ...(rooms.length ? [h('h2', { class: 'nav-head' }, 'Rooms'), ...rooms] : []));
-  const readAll = $('read-all');
-  readAll.hidden = !S.channels.some((c) => unreadFor(c.id) > 0);
-  if (readAll.hidden) readAll.disabled = false;
   const old = rows.filter((c) => c.archived);
   if (old.length) { // the owner's open or shut stays through every redraw (a message's count, Recent)
     const fold = h('details', { class: 'archived', open: S.archivedOpen ?? old.some((c) => c.id === S.channel) },
@@ -1180,7 +1182,7 @@ function recentPart() {
   return [h('section', { class: 'recent', 'aria-labelledby': 'recent-head' }, h('h2', { id: 'recent-head', class: 'nav-head' }, 'Recent'),
     rows.slice(0, S.recentAll ? rows.length : RECENT_SHOWN).map((r) => {
       const tk = threadOf(r), c = chan(r.channel), n = countOf(tkey(r.channel, tk));
-      return h('a', { class: 'chan recent-item' + (r.channel === S.channel && tk === S.thread ? ' active' : '') + (n ? ' unread' : ''),
+      return h('a', { class: 'chan recent-item' + (r.channel === S.channel && tk === S.thread ? ' active' : '') + (n && !c.muted ? ' unread' : ''),
         href: hashFor(r.channel, tk) }, h('span', { class: 'r-text' }, h('span', { class: 'r-title' }, threadTitle(r)),
         h('span', { class: 'r-where' }, `${channelName(c)} · ${when(r.last_at || r.posted_at, true)}`)),
       n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': `${n} unread` }, String(n)) : null);
@@ -3145,7 +3147,6 @@ function ownerActions() {
   box.addEventListener('click', (e) => { const b = e.target.closest('.msg-act'); if (b) openStrip(b.closest('.msg'), true); });
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
-  $('read-all').addEventListener('click', markAllRead);
   $('search-open').addEventListener('click', openFind);
   $('tab-find').addEventListener('click', openFind);
   $('tab-new').addEventListener('click', () => newMessage());

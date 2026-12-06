@@ -16,11 +16,13 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
     DM_NOTE, PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WELCOMED, _request, app, browser, open_thread,
-    stub_factory, wait_for,
+    settled, stub_factory, wait_for,
 )
 from plain_words import JARGON  # noqa: E402
 
@@ -30,8 +32,8 @@ from plain_words import JARGON  # noqa: E402
 RECENT = "#channel-list .recent .recent-item"
 
 
-# The drawer's list from the top: Recent, each place by its name, More, Archived.
-PARTS = """[...$('channel-list').children].map((el) => el.matches('section.recent') ? 'Recent'
+# The drawer's list from the top: Recent, Mark all as read, each place by its name, More, Archived.
+PARTS = """[...$('channel-list').children].map((el) => el.matches('section.recent') ? 'Recent' : el.id === 'read-all' ? 'Read all'
   : el.matches('h2') ? el.textContent : el.matches('hr') ? '---' : el.matches('details') ? 'Archived'
   : el.querySelector('.c-name').textContent)"""
 
@@ -63,7 +65,7 @@ def test_recent_heads_the_drawer_and_opens_a_conversation_in_place(app, size):
     sched = _talk(stub)[0]
     page.reload()
     page.wait_for_selector(RECENT, state="attached")  # in the drawer, shut on a phone
-    wait_for(lambda: page.evaluate(PARTS), equals=["Recent", "Ask Tacitus", "Action requests", "More", "Scheduling",
+    wait_for(lambda: page.evaluate(PARTS), equals=["Recent", "Read all", "Ask Tacitus", "Action requests", "More", "Scheduling",
                                     "Mail digests", "Rooms", "example-project", "Archived"])
     rows = page.locator(RECENT)
     expect(rows).to_have_count(5)
@@ -295,24 +297,61 @@ def test_the_app_opens_on_ask_tacitus(app):
     assert not errors, errors
 
 
-def test_mark_all_as_read_clears_every_count_and_leaves_requests(app):
-    """Mark all as read shows while any place has unread messages; a tap
-    marks every place read, the counts go and the button hides. Requests
-    that wait for a tap still count."""
+def _all_read(stub):
+    """Every place read up to its newest message: the counts are the test's."""
+    for cid in list(stub.channels):
+        stub.mark_channel_read(cid)
+
+
+# Each place's row in the drawer, the Archived fold left out, that shows a count: its name, and "grey" for a muted count.
+COUNTS = """[...document.querySelectorAll('#channel-list > a.chan, #channel-list > .chan-row > a.chan')].filter((a) => a.querySelector('.badge'))
+  .map((a) => a.querySelector('.c-name').textContent + (a.querySelector('.badge.muted') ? ' (grey)' : ''))"""
+
+
+# Mark all as read's neighbours in the drawer, and whether it sits inside the menu at its right.
+READ_ALL_AT = """(() => { const b = $('read-all'), r = b.getBoundingClientRect(), nav = $('channels').getBoundingClientRect();
+  return [b.previousElementSibling ? b.previousElementSibling.className : null, b.nextElementSibling.querySelector('.c-name').textContent,
+    r.left >= nav.left && r.right <= nav.right && nav.right - r.right < 24]; })()"""
+
+
+@pytest.mark.parametrize("width", [382, 594, 669, 951, 1280])
+def test_mark_all_as_read_heads_the_places_and_reads_only_the_bold_counts(app, width):
+    """Mark all as read shows only while a place's count shows in bold, and
+    sits at the head of the places it reads, under Recent, on the right,
+    at each width of a folded phone and on a computer. The muted digests'
+    grey count, an archived or hidden place and a request that waits in
+    Action requests show nothing. A tap reads each place with a bold
+    count; the digests keep their grey count, a tally of what waits to be
+    read at leisure that nobody looked at, and the request still counts."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = app()
+    phone = width < 1000
+    page, stub, errors = app(viewport={"width": width, "height": 800}, setup=_all_read, debug=False,
+                             context={"has_touch": True, "is_mobile": True} if phone else None)
     page.wait_for_selector(".thread-item")
+    if phone:
+        page.click("#menu")
+        expect(page.locator("#channels")).to_be_in_viewport()
+    for cid in (W.DIGEST, W.OLD, W.HEALTH):
+        stub.emit_bot(cid, "Nothing to mark read here.")
+    _request(stub)
+    wait_for(lambda: page.evaluate(COUNTS), equals=["Action requests", "Mail digests (grey)"])
+    settled(page)
+    btn = page.locator("#read-all")
+    expect(btn).to_have_count(0)
     stub.emit_bot(W.SCHED, "Thursday at ten works for the panel.")
     stub.emit_bot(W.ROOM, "The budget table is ready.")
-    btn = page.locator("#read-all")
+    wait_for(lambda: page.evaluate(COUNTS), equals=["Action requests", "Scheduling", "Mail digests (grey)", "example-project"])
     expect(btn).to_be_visible()
-    expect(page.locator('a.chan[href="#/stream%3A11"] .badge')).to_have_text("1")
-    expect(page.locator('a.chan[href="#/r1"] .badge')).to_have_text("1")  # both messages came before the tap
+    expect(btn).to_have_text("Mark all as read")
+    wait_for(lambda: page.evaluate(READ_ALL_AT), equals=["recent", "Ask Tacitus", True])
+    if phone:
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+        wait_for(lambda: page.evaluate(SIDEWAYS)[0], equals=0)
     btn.click()
-    expect(page.locator('#channel-list a.chan:not([href="#/stream%3A7"]) .badge')).to_have_count(0)
-    expect(btn).to_be_hidden()
-    wait_for(lambda: {W.SCHED, W.ROOM} <= {p["channel"] for p in stub.read_posts if p["thread_key"] == ""})
+    wait_for(lambda: page.evaluate(COUNTS), equals=["Action requests", "Mail digests (grey)"])
+    expect(btn).to_have_count(0)
+    wait_for(lambda: sorted(p["channel"] for p in stub.read_posts), equals=sorted([W.SCHED, W.ROOM]))
     stub.emit_bot(W.SCHED, "One more thing.")
     expect(btn).to_be_visible()
     assert not errors, errors
