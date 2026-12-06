@@ -1,7 +1,9 @@
 """The app's six verbs, Send, Draft, Done, Later, Not done and Ask, and
-two exceptions, Edit (change a draft that exists) and Tell Tacitus (the
+three exceptions, Edit (change a draft that exists), Tell Tacitus (the
 one note on a Home item, a question, a direction or both, which the owner
-named himself: Ask read wrong for a direction): every button label
+named himself: Ask read wrong for a direction) and a meeting thread's two
+fixed notes, Reply with times and Send an invite (the two sentences he
+typed again and again, as buttons in his own words): every button label
 the code can draw for a done, not-done, later, ask, draft or edit act is
 one of their words, so the words do not drift again. Try again is only
 the retry of something that failed.
@@ -70,6 +72,8 @@ HOME = {
     "not_done": "not_done", "which:{}": "answer", "note": "tell",
     # a new project's "Open a room for it?": its own two answers
     "room": "answer", "not_now": "answer",
+    # a meeting thread's two fixed notes, in the owner's own words
+    "times": "meeting", "invite": "meeting",
 }
 # A work case's choices and buttons, by the answer after the kind's prefix.
 CASE = {
@@ -96,6 +100,9 @@ ALLOWED = {
     # a work case's one draft button: Draft before a draft exists, Edit after
     "draft_or_edit": r"Draft|Draft (the|a) .+|Edit|Edit the .+",
     "retry": r"Try again",
+    # the owner's own two sentences on a meeting thread; the invite waits
+    # for Create, behind the lock
+    "meeting": r"Reply with times|Send an invite",
     "cancel": r"Cancel|\{\}",
     "send": r"Send|Schedule|Create|Reschedule|Delete|Publish|Push|\{\}",
 }

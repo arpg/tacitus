@@ -1649,8 +1649,9 @@ four lines: how long it waited, the owner's last message, his earlier
 word, what Tacitus did, a close it proposed, a meeting asked) and `next`,
 what Tacitus would do, picked from the row's type and state ("Draft a
 reply with two or three times from your calendar." only when the thread
-asks to meet). No line says yes for the owner. A request that needs work,
-not only an email (`mail_completion.response_mode`: a submission, a form,
+asks to meet; "Stage the invite for the time they picked." only when its
+record carries the one time they took). No line says yes for the owner.
+A request that needs work, not only an email (`mail_completion.response_mode`: a submission, a form,
 a document; or a row of a deliverable type on the reply list) says what
 the work is ("This needs a form filled in, not just a reply.") instead of
 offering a short reply. The EA's notes name the owner; on the card a note
@@ -1663,8 +1664,9 @@ and its choices are Open in Outlook, Done and Later (a kept request: Open
 it in Action requests), which read nothing of it.
 
 **The choices**, and what each runs (one list off; with it on, the
-choices that need no model are on the row and the note takes the place of
-Draft, Draft with my words, an answer and Ask: The item unfolded, below):
+choices that need no model are on the row, the note takes the place of
+Draft, Draft with my words, an answer and Ask, and a meeting thread adds
+Reply with times or Send an invite: The item unfolded, below):
 
 | Kind | Choices | Runs |
 |---|---|---|
@@ -1905,6 +1907,34 @@ pane or route: the item opens where it is, as before.
   it, and so are the deeper briefing's Ask (`continue`) and its steps
   that would start one. A press works as before (its Undo, its line under
   the row).
+- **A meeting thread's fixed note.** Two sentences the owner typed again
+  and again are buttons in the opened item, on a row of their own under
+  what Tacitus has and above the note box, never on the folded row
+  (`home_items.meeting_tap`, the choices `times` and `invite`). Reply
+  with times shows where the thread's record asks to meet (its latest
+  message from them is a `request`, `proposes-times` or `reschedule`);
+  Send an invite where it carries the one time they took (a
+  `confirmation` with one dated time still ahead,
+  `home_items.agreed_time`). Only on an open reply, a question with a
+  reply behind it, or a to-do with a mail thread; never on a kept item,
+  a thread the owner answered since, a draft that waits for his Send, a
+  row that waits on them, while a note's turn runs on the item, or for a
+  day after that tap's own turn answered (a failed one shows it again).
+  A tap is a note with code's words (`Hooks.tap`, the bot's `_home_tap`):
+  "Reply with two or three times." or "Send an invite for the time they
+  picked." goes to the item's one conversation marked as a tap's
+  (`web_message(tap=True)`, never his typed words), and one turn runs
+  there with a direction code writes. Reply with times: the reply-all
+  draft offers two or three times that `scheduling_engine.py
+  propose-meeting` returned, or one of theirs that `validate-draft` finds
+  free, never a time no solver call returned (the draft gate refuses a
+  time that is not free); its Send card comes as any draft's. Send an
+  invite: the turn checks the time in the thread and on the calendar and
+  writes `pending-event.json`, so the Create card comes; it never creates
+  the event and writes no email. The item shows the turn as a note's
+  ("You tapped: ...", Tacitus working, its answer or its Send card). At
+  most one of the two shows, so with the row's at most three buttons no
+  row of an item holds more than three.
 - **The mail.** The message that started the item (`mail`: `label`,
   `text`, `cut`), folded as a Send card folds its quoted thread. It is
   the row's source message where its thread holds it, else the newest
@@ -2684,7 +2714,8 @@ them hold where one list is off.
 
 Every button the owner presses, on a card, on Home or in a thread's
 header, is one of six verbs, or Edit for a draft that exists, or Tell
-Tacitus for the note on a Home item, and the
+Tacitus for the note on a Home item, or one of a meeting thread's two
+fixed notes (Reply with times, Send an invite), and the
 line after the press says what happened in the same verb, then the one
 fact he needs ("Done. It is off your list.", "Not done. Tacitus holds it
 until you want it.", "Later. It comes back on Friday."). A line after a failure says what did not happen and the one
@@ -2696,6 +2727,7 @@ thing to do next ("Nothing was done. Try again in a minute.").
 | Draft | Draft, Draft with my words, Draft: X, Draft the letter (the report, the answers), Draft a question: X | Draft it, Draft a reply, Draft the reply, Tell Tacitus what to say, Fill it in |
 | Edit (an exception: change a draft that exists) | Edit, Edit the letter (the report, the answers, the draft) | Change the letter (the report, the answers, the draft) |
 | Tell Tacitus (an exception: the one note on a Home item, a question, a direction or both) | Tell Tacitus | Ask, on the note box, which read wrong for a direction |
+| Reply with times, Send an invite (an exception: a meeting thread's two fixed notes, the owner's own sentences; the invite waits for Create, behind the lock) | Reply with times, Send an invite | Typing "get back to them with times" or "send an invite" |
 | Done | Done, Done (N), Done: I sent it; a reply's No reply needed; a work part's Submitted (Returned, Delivered): X | Close, Close all, Mark done, Mark it done, Mark all done, Handled, Sent myself, Not needed, All submitted |
 | Later | Later (Tomorrow, Monday, Pick a date), Later: waiting on them, Later: a day | Skip 3 days, Waiting on someone, Wait until a day |
 | Not done | Not done | Still open, Reopen, Not done yet, Needs me |

@@ -1,0 +1,1 @@
++4  A meeting thread's fixed notes (Reply with times, Send an invite) shown as a note's turn: "You tapped", its one line, the item read again
