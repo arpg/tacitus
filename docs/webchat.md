@@ -1712,6 +1712,55 @@ tell `home_briefing_queue` of each open row they write (`ledger._row_written`, t
 `row_written`, since the resident's process cannot cache bytecode in the
 install tree); a hook that is missing or fails never fails the write.
 
+### Still open
+
+An item Home or a briefing post showed before, with no act and no change
+since, is not shown again as new (`item_change.py`). Home folds it under
+"Still open (N)" at its foot, with what the owner holds, and the post
+counts such items in one line ("Still open: N you saw before, with nothing
+new since") instead of naming them.
+
+- **A change** is one test (`item_change.changed`), the one the nightly
+  reconcile asks before it reads a row again: a ledger event that is work
+  on the row (an add, a close, a proposal, a reopen or renewal, a hold or
+  its end, an update by the owner, a chat turn, a lane or a detector; never
+  bookkeeping: an actor `code:<name>`, the reconcile's own notes, the
+  briefing's own reply-queue record), a message on its thread from either
+  side, its date coming (the day before its deadline, the deadline, the
+  day a snooze or a follow-up ends), or a week gone by. A row whose events
+  cannot be read counts as changed.
+- **Shown** is a record both owner processes write
+  (`<private_dir>/item-showings.json`, under its lock): Home records the
+  items of Left for you each time a device reads Home (`checkin` or a
+  zone), and a post records its lines and the drafts it staged. An item's
+  `first` is its first showing since its last change.
+- **Home** keeps an item first shown today on the list all day (it is a
+  list, not a post); from the next day an unchanged one is Still open.
+  A post never repeats what an earlier post or Home showed: the afternoon
+  update lists only what is new or changed since the morning.
+- **What it applies to**: a reply owed, its question and a to-do, each with
+  a ledger row. A request is its card, a "Looks done" item its close
+  question, a case keeps its own dates (`quiet_cases`), a conversation its
+  own state; none of them is Still open.
+- A tap on a Still open line unfolds it in place with its usual choices.
+  It is back in Left for you, as new, as soon as it changes.
+
+One item, one place: an item a live card in Action requests carries (a
+Send card, a close card, the Replies card, where the card's buttons name
+its row or thread) is the card's. Home lists the card, which opens it in
+Action requests, and never the item beside it; the briefing names no such
+item (`remote_briefing.select_new`, from the card registry,
+`web_requests.live_card_keys`), and its drafts section counts the drafts it
+staged and points to their Send cards instead of a line for each.
+
+Put off means put off: Later and Later: waiting on them keep the row away
+until their day, or sooner when the other side writes on its thread
+(`ledger.PARKED`, `ledger.woken_by_mail`; the preprocessor reopens such a
+row, `resurrect_due_snoozed`); Not done holds it until new mail, its date
+or a week (below). A part of an item stays away while its item does and
+comes back with it (`ledger.group_put_off`). A room's Not now is the
+owner's word on a project, not on an item, and stands as before.
+
 ### Open, not now
 
 Not done means "still open, not now". On a "Looks done" item (Home's row,
@@ -1722,7 +1771,7 @@ conversation whose row a signal closed) it opens the row again as
 before. Then the row is held (`ledger.py hold`, the owner's processes
 alone: `hold` in its metadata with the time and the other side's latest
 message then), and the line after the tap is "Not done. Tacitus holds it
-until you want it."
+for a week, or until something changes."
 
 - **Where it is.** A held row leaves Left for you at once (the item
   shows its line alone for a moment, as a Done does) and is one line of
@@ -1741,7 +1790,9 @@ until you want it."
   queue (`ledger.reply_backlog`); `ledger.py list`, `get` and `search`
   mark a held row `held: true` for the hosted lane, which never briefs one
   (docs/ea/briefing-data.md). No line counts what is held.
-- **It comes back on its own** when the other side writes on its thread
+- **It comes back on its own** a week after the owner's local day of the
+  hold (`ledger.HOLD_WEEK_DAYS`, the next week's look), or sooner when the
+  other side writes on its thread
   after the hold began (the thread record's latest inbound, as the reply
   queue reads it, newer than the one recorded at the hold), or its date
   (its deadline, the date its description names, else its thread's) comes

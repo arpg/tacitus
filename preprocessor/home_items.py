@@ -53,7 +53,8 @@ What each choice runs is the machinery that already does it:
       log_missed_closure.py, since a closure the owner had to state is a
       closure the pipeline missed
   Later      ledger.py update --status snoozed --snooze-until <day>, as
-             the Replies card's Later
+             the Replies card's Later: the row comes back on that day, or
+             sooner when new mail comes on its thread (ledger.PARKED)
   Later: waiting on them
              ledger.py update --status waiting --follow-up-after <day>
   Ask
@@ -77,7 +78,8 @@ What each choice runs is the machinery that already does it:
   Not done
       the web chat's thread Not done on a closed row (run_writeback's reopen),
       or the close card's Not done on a "Looks done" item (Hooks.close):
-      the row is open and held, "still open, not now" (ledger.py hold). It
+      the row is open and held, "still open, not now" (ledger.py hold), for
+      a week or until new mail or its date (ledger.is_held). It
       leaves the list for "Open, not now" at the bottom of Home (on_hold),
       where a tap unfolds it with its usual choices. A note, a draft, an
       answer or Ask on it ends the hold (ledger.py unhold); Later, Waiting,
@@ -200,15 +202,20 @@ REOPEN = {"id": "reopen", "label": "Not done"}
 # the row ("Open, not now", ledger.is_held).
 NOT_DONE = {"id": "not_done", "label": "Not done"}
 # What Not done says, on a proposal and on a row Tacitus closed.
-HOLD_SAID = f"Not done. {_brand.assistant()} holds it until you want it."
+HOLD_SAID = f"Not done. {_brand.assistant()} holds it for a week, or until something changes."
 # A held item's own lines in its quick briefing: when the owner set it
-# aside, and what brings it back (ledger.hold_released): new mail where
-# the row has a mail thread, its date where that can (hold_date_counts: a
-# date already near or past when he held it never does).
-HOLD_BACK = {(True, True): "It comes back when new mail arrives or it is due in two days.",
-             (True, False): "It comes back when new mail arrives.",
-             (False, True): "It comes back when it is due in two days.",
-             (False, False): "It stays here until you work on it."}
+# aside, and what brings it back (ledger.hold_released): the next week,
+# and sooner new mail where the row has a mail thread, its date where that
+# can (hold_date_counts: a date already near or past when he held it never
+# does).
+HOLD_BACK = {(True, True): "It comes back in a week, or sooner if new mail arrives or it is due in two days.",
+             (True, False): "It comes back in a week, or sooner if new mail arrives.",
+             (False, True): "It comes back in a week, or sooner if it is due in two days.",
+             (False, False): "It comes back in a week."}
+# What Later says: the day it comes back, and sooner on new mail where the
+# row has a thread (ledger.woken_by_mail).
+LATER_SAID = "Later. It comes back {when}."
+LATER_MAIL_SAID = "Later. It comes back {when}, or sooner if new mail arrives."
 # One list: the note box's one filled button. The owner's words (a
 # question, a direction, or both) go to the item's one conversation and
 # start one turn (Hooks.note).
@@ -366,12 +373,13 @@ class Found:
 
 
 def find(src, ref: str) -> Found | None:
-    """The item `ref` names on Home now (what is left, held or not, what
-    the owner holds, and what got done today), or None."""
+    """The item `ref` names on Home now (what is left, held or not, still
+    open or not, what the owner holds, and what got done today), or None."""
     hs = _hs()
     if not ref:
         return None
-    hit = next((x for x in hs.left(src) if x.get("id") == ref), None)
+    every = hs._left_all(src)
+    hit = next((x for x in every if x.get("id") == ref), None)
     if hit is None:
         hit = next((x for x in hs.on_hold(src) if x.get("id") == ref), None)
     if hit is None:
@@ -2035,19 +2043,20 @@ class Acts:
                "at": self.home.clock(), "due": self.home.clock() + UNDO_S, "kind": it.get("kind") or ""}
         if f.item.get("_thread"):
             rec["thread"] = list(f.item["_thread"])
+        mail = bool(f.conv or (f.row or {}).get("kept_received"))
         if choice == "later":
             day = later_day(arg, today)
             if day is None:
                 return {"ok": False, "said": "Pick a day: tomorrow, Monday or a date within a year."}
             rec["day"] = day.isoformat()
-            rec["said"] = f"Later. It comes back {_when(day, today)}."
+            rec["said"] = (LATER_MAIL_SAID if mail else LATER_SAID).format(when=_when(day, today))
         elif choice == "waiting":
             # a day a deeper step named, else the ledger's own wait
             day = later_day(arg, today) if arg else today + timedelta(days=_ledger().WAITING_DAYS)
             if day is None:
                 return {"ok": False, "said": "Pick a day within a year."}
             rec["day"] = day.isoformat()
-            rec["said"] = f"Later. It comes back {_when(day, today)}."
+            rec["said"] = (LATER_MAIL_SAID if mail else LATER_SAID).format(when=_when(day, today))
         elif choice == "not_needed":
             rec["said"] = "No reply needed. It is off your list."
         elif choice == "not_now":

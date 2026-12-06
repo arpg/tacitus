@@ -860,7 +860,7 @@ def test_a_promoted_close_gets_a_note_with_reopen_and_its_mail_archived_after():
         value={"ledger_id": "t1"}, card=types.SimpleNamespace(channel="dm", id="m1")))
     assert cli[-2][:5] == ("update", "--id", "t1", "--status", "open")
     assert cli[-1] == ("hold", "--id", "t1")                  # opened again, and held: not now
-    assert calls["status"][-1] == ":leftwards_arrow_with_hook: Not done. Tacitus holds it until you want it."
+    assert calls["status"][-1] == ":leftwards_arrow_with_hook: Not done. Tacitus holds it for a week, or until something changes."
     import chat.thread_state as ts
     note = {"kind": "card", "card": {"actions": [{"id": "reopen_closed"}], "undo": True},
             "posted_at": __import__("time").time()}

@@ -1325,7 +1325,7 @@
     "next": "Nothing on its own. Start it when you are ready.",
     "standing": [
      "You set it aside yesterday.",
-     "It stays here until you work on it."
+     "It comes back in a week."
     ],
     "what": "A task."
    },
@@ -1386,7 +1386,7 @@
     "next": "Nothing on its own. Start it when you are ready.",
     "standing": [
      "You set it aside yesterday.",
-     "It comes back when new mail arrives.",
+     "It comes back in a week, or sooner if new mail arrives.",
      "On Nov 20 you said yes to this work.",
      "Last step today: you said yes."
     ],

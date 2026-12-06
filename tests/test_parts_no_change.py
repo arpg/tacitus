@@ -89,6 +89,9 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "reply_backlog", lambda rows, today=None, **kw: backlog(rows, today or TODAY, **kw))
     import case_surface
     monkeypatch.setattr(case_surface, "today_local", lambda: TODAY)
+    # item_context.for_item reads the holds on the real day; a hold here
+    # stands for as long as the world is read, as the golden file has it.
+    monkeypatch.setattr(ledger, "HOLD_WEEK_DAYS", 100_000)
     import home_deeper
     jobs_for = home_deeper.jobs_for
 
@@ -241,7 +244,7 @@ def readings(c) -> dict:
     replies, by_id, closed = H._ledger_reads(ZONE, NOW_TS)
     src = H.Sources(now=NOW_TS, zone=ZONE, replies=replies, rows=by_id, open_ids=set(by_id), closed=closed)
     left, held, gone = H.left(src), H.on_hold(src), H.done(src, since=0)
-    out["home"] = {"replies": _drop(replies, *NEW_KEYS), "left": left, "on_hold": held, "done": gone,
+    out["home"] = {"replies": _drop(replies, *NEW_KEYS), "left": _drop(left, "_seen"), "on_hold": held, "done": gone,
                    "closed": [r["id"] for r in closed]}
     out["home_items"] = {x["id"]: home_items.item(src, x["id"]) for x in left + held}
     buf = io.StringIO()
