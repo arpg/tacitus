@@ -14,16 +14,16 @@
    "sha256": "d5c3ed44413c187d58ad6fd73e4ae777c96415ece98b8571188dd513ab3e76ce"
   },
   "afternoon-catchup": {
-   "chars": 9028,
-   "sha256": "2e33f38438ae8ce2f7eb399b0bd333aca21714836f6f6f1dc9ec03400a5d543d"
+   "chars": 9190,
+   "sha256": "392a869df5fa031eb2bef47aa086b83607dc7b6ba3433401adf65e63b181d414"
   },
   "list-digest": {
    "chars": 8518,
    "sha256": "133607199db6d88e51d32aa3ad5d8512629981c5ddd771f96a1f3cd85c6a0991"
   },
   "morning-briefing": {
-   "chars": 31553,
-   "sha256": "549cbca7fb5eb635ac12139eb6a62039dd148840ef5029a6e342551cc6c0dcd3"
+   "chars": 31769,
+   "sha256": "faf7a1f3209e920c0e955877afb3a2d5e2469bf0ceeea8714b7646855c90b7aa"
   },
   "weekly-audit": {
    "chars": 12327,
@@ -92,12 +92,12 @@
   },
   "gmail": {
    "guides_only": {
-    "chars": 20259,
-    "sha256": "1fc889204fc6d16b94b6fa6346110333cfea8c6ba152ea6682f46a10c21e16c5"
+    "chars": 20419,
+    "sha256": "85fd6c86f382c114fe71c740dba96e826009d3058e5eae718432f713f02d1c4b"
    },
    "instructions": {
-    "chars": 45239,
-    "sha256": "a0e14372280237ad307def5f567708669ecbd897d50aeab595fb4d44576f281b"
+    "chars": 45399,
+    "sha256": "6a987bda054311c8c48ac4ce8892874775ee5c5912496421c51882e995a942e8"
    },
    "modules": [
     "drafting",
@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20057,
-    "sha256": "5ca8e081d4d6d33a8b48623a74c6b4d608a148e0a66d2c05b7ac0536b5341263"
+    "chars": 20114,
+    "sha256": "58e241b06fa3ccbe476239b2884997f65fa8c390d046c2ef3e967e62908c2064"
    },
    "instructions": {
-    "chars": 45037,
-    "sha256": "f964a894aa52a37cf56c478fcb891fc3a34d5aaf6cd3dce178565ea9e9929d94"
+    "chars": 45094,
+    "sha256": "8860a9cca36357dcd0e03dd1d3568d990d6229cf49fefb334994f3da68566e5f"
    },
    "modules": [
     "triage"
@@ -594,16 +594,16 @@
  },
  "scheduling": {
   "prompts/CLAUDE-scheduling-remote.md": {
-   "chars": 12532,
-   "sha256": "da66d90b9639047bc736ccd1da558c88c3ad0980fb1569b94ba2630c7713a30e"
+   "chars": 12688,
+   "sha256": "58ddede20746f64ee9f2ce6750d6dc62b0f34bd4d54799445af0656d9fdd9f16"
   },
   "prompts/CLAUDE-scheduling.md": {
-   "chars": 9084,
-   "sha256": "8653daba8802d9bd51737259660e01c2d4eae932fb9472a6679e0168c9312ef5"
+   "chars": 9188,
+   "sha256": "853ef987b7ba1e27cdd45455b5cd510edc59784a9c4b91af15f2e7be27097437"
   },
   "skills/scheduling-rules.md": {
-   "chars": 39105,
-   "sha256": "29a23acb40204b81cc6b1d9a472b9cb96c4ad5ee77f3cc01cab2bd32ec41ac38"
+   "chars": 39573,
+   "sha256": "8726e4cb175578edba06280bf2479c5afccb001252eb3a0c4233df666a5f0c4b"
   }
  },
  "tagger": {
