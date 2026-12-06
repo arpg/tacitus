@@ -7,6 +7,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # the cases use the academic topics and domains
 import mail_tagger as mt  # noqa: E402
 
 NOW = datetime(2026, 10, 5, 16, 0, tzinfo=timezone.utc)

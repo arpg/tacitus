@@ -268,6 +268,15 @@ case "$PREPROCESS_MODE" in
     *)                OUTPUT_FILE="$BRIEFING_FILE" ;;
 esac
 
+# The role vocabulary (preprocessor/role_vocabulary.py): an install set up
+# before it, whose profile shows an academic address, gets the academic
+# words it has always had as its own file, once, in the owner-private
+# directory, and a copy in the EA tree for the resident's lanes. It writes
+# nothing when the install has a file or is not academic, and a failure
+# never stops the run.
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/role_vocabulary.py" adopt --quiet \
+    >>"$LOG_FILE" 2>&1 || true
+
 # -------------------------------------------------------------------
 # Step 1: Run preprocessor (no Claude tokens)
 # -------------------------------------------------------------------

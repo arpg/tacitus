@@ -27,8 +27,13 @@ from pathlib import Path
 
 # Ensure the preprocessor package is importable
 sys.path.insert(0, str(Path(__file__).parent))
-import graph_client as graph
+# The mail and calendar clients of the configured backend (accounts.py):
+# graph_client itself for the graph backend, imported here as before.
+import accounts
+graph = accounts.mail()
+calendar_client = accounts.calendar()
 import institution as _institution
+import role_vocabulary as _vocab
 import google_calendar_client as gcal
 # The one availability model (token preferences + merged busy time). The
 # briefing's `availability_merged` comes from here so it cannot disagree
@@ -875,15 +880,14 @@ RECEIPT_KEYWORDS = [
 ]
 RECEIPT_PATTERN = re.compile("|".join(RECEIPT_KEYWORDS), re.IGNORECASE)
 
-# Grant / project report keywords
-GRANT_KEYWORDS = [
-    "no.cost extension", "nce", "progress report", "annual report",
-    "final report", "project report", "continuation", "renewal",
-    "closeout", "award", "subaward", "sponsored research",
-    "program officer", "nsf", "darpa", "aro", "afosr", "onr", "doe",
-    "nih", "nasa",
-]
-GRANT_PATTERN = re.compile("|".join(GRANT_KEYWORDS), re.IGNORECASE)
+# The words of the install's kind of work (role_vocabulary.py): grant and
+# agency keywords, and the publishers and subject phrases of automated mail
+# beyond the built-in ones below. A vocabulary with no grant keywords never
+# marks a thread as grant work.
+_VOCAB = _vocab.load()
+GRANT_KEYWORDS = list(_VOCAB["grant_keywords"])
+GRANT_PATTERN = (re.compile("|".join(GRANT_KEYWORDS), re.IGNORECASE)
+                 if GRANT_KEYWORDS else None)
 
 
 def load_vip_senders() -> set:
@@ -1024,7 +1028,7 @@ def detect_dropped_threads(
         category = "response_needed"
         if RECEIPT_PATTERN.search(preview):
             category = "reimbursement"
-        elif GRANT_PATTERN.search(preview):
+        elif GRANT_PATTERN and GRANT_PATTERN.search(preview):
             category = "grant_action"
         elif SCHEDULING_PATTERN.search(preview):
             category = "scheduling"
@@ -1741,23 +1745,21 @@ def detect_needs_response(inbox: list, sent: list) -> list:
     ]
     # Automated sender domains (full domain match, exclude)
     AUTO_SENDER_DOMAINS = [
-        "mdpi.com", "mail.wandb.ai", "papercept.net",
-        "aimgroup.eu", "wiley.com", "elsevier.com",
-        "springer.com", "ieee.org", "acm.org",
         "mail.google.com", "facebookmail.com",
         "linkedin.com", "indeed.com",
+        *_VOCAB["automated_sender_domains"],
     ]
     # Automated subject patterns (exclude)
     AUTO_SUBJECT_PATTERNS = [
         "unsubscribe", "newsletter", "weekly digest", "daily digest",
         "out of office", "automatic reply", "auto-reply", "autoreply",
-        "invitation to review", "manuscript id:",
         "your trial", "your subscription",
         # Receipt-shaped confirmations: the system acknowledging YOUR
         # action owes no reply.
         "we received your", "has been received", "request received",
         "approved! your", "has been approved",
         "thank you for submitting", "confirmation of your",
+        *_VOCAB["automated_subjects"],
     ]
     # Calendar notification prefixes (exclude)
     CALENDAR_PREFIXES = [
@@ -2663,8 +2665,8 @@ def run_full_daily(force_full: bool = False) -> dict:
         print(f"  Archive: unavailable ({e})", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = graph.get_calendar_view(days_ahead=14)
-    working_hours = graph.get_working_hours()
+    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    working_hours = calendar_client.get_working_hours()
 
     # Pre-briefing closure scrubber: walks open ledger items and closes
     # any where the user has already replied (Outlook or Gmail) or the
@@ -3170,8 +3172,8 @@ def run_scheduling_check() -> dict:
 
     inbox = graph.get_messages("inbox", days_back=2)
     sent = graph.get_sent(days_back=7)
-    calendar = graph.get_calendar_view(days_ahead=14)
-    working_hours = graph.get_working_hours()
+    calendar = calendar_client.get_calendar_view(days_ahead=14)
+    working_hours = calendar_client.get_working_hours()
 
     gate = _mail_gate(inbox, "scheduling-check")
     new_scheduling, _queued = queue_scheduling(detect_scheduling_requests(inbox, sent, gate=gate), gate)
@@ -3359,12 +3361,12 @@ def run_full_weekly() -> dict:
     print(f"  Sent: {len(sent)} messages ({sent_days_back}d window)", file=sys.stderr)
 
     flagged = graph.get_flagged()
-    calendar = graph.get_calendar_view(days_ahead=21)
-    past_calendar = graph.get_calendar_view(
+    calendar = calendar_client.get_calendar_view(days_ahead=21)
+    past_calendar = calendar_client.get_calendar_view(
         start=datetime.now(timezone.utc) - timedelta(days=60),
         end=datetime.now(timezone.utc),
     )
-    working_hours = graph.get_working_hours()
+    working_hours = calendar_client.get_working_hours()
     todo_lists = graph.get_todo_lists()
 
     gate = _mail_gate(inbox, "full-weekly", budget_s=120.0)

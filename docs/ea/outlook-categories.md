@@ -16,8 +16,9 @@ Every message the EA labels carries at most three or four categories:
    verbatim (`csci-4900`, `nsf-field-robotics`, `ms-curriculum`,
    `regional-consortium`), so the label joins with
    `project_store.py pack --project <id>` and nothing else maps names.
-   When no project matches, the store's domain is the tag: `research`,
-   `service`, `teaching`, `professional`, `personal`.
+   When no project matches, the store's domain is the tag: one of the
+   install's domain words (`role_vocabulary.py show`; the default is
+   `work`, `admin`, `professional`, `personal`).
 3. One state tag, which says what the thread wants from the user:
    - `needs-reply`: someone is waiting on an email from the user.
    - `todo`: an action other than a reply (a form, a registration, a
@@ -29,8 +30,9 @@ Every message the EA labels carries at most three or four categories:
    - `deadline`: a fixed date is in the thread. Combines with another
      state tag.
 4. Optionally one topic tag for a recurring workflow that cuts across
-   projects: `lor`, `recruiting`, `hiring`, `purchasing`, `funding`,
-   `manuscripts`.
+   projects, from the install's role vocabulary (the default: `purchasing`,
+   `hiring`, `paperwork`, `travel`; an academic install: `lor`,
+   `recruiting`, `hiring`, `purchasing`, `funding`, `manuscripts`).
 
 Colours. The Graph token holds `MailboxSettings.Read`, not
 `ReadWrite`, so the EA cannot add names to the mailbox's master

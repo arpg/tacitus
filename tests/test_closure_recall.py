@@ -46,7 +46,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 sys.path.insert(0, str(HERE / "fixtures"))
+sys.path.insert(0, str(HERE))
 
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # the corpus is an academic install's mail
 import closure_harness as ch  # noqa: E402
 import closure_scrubber as cs  # noqa: E402
 import closure_corpus_synthetic as syn  # noqa: E402

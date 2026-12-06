@@ -81,6 +81,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
 import remote_llm  # noqa: E402
+import role_vocabulary as _vocab  # noqa: E402
 import claude_cli  # noqa: E402
 import privacy_rules  # noqa: E402
 
@@ -112,7 +113,10 @@ CALENDAR_RESPONSE_SUBJECT = re.compile(
     r"^\s*(?:accepted|tentative|tentatively accepted|declined|canceled|cancelled|new time proposed)\s*:", re.I)
 TONES = ("distress", "escalation", "withdrawal", "urgent", "complaint")
 STATES = ("needs-reply", "todo", "decide", "scheduling", "awaiting-reply", "fyi")
-DOMAINS = ("research", "service", "teaching", "professional", "personal")
+# The domain words of the install's role vocabulary (role_vocabulary.py),
+# the same the tagger gives; a record with none gets DEFAULT_DOMAIN.
+DOMAINS = _vocab.domains()
+DEFAULT_DOMAIN = "professional" if "professional" in DOMAINS else DOMAINS[-1]
 ACTION_STATES = {"needs-reply", "todo", "decide", "scheduling"}
 # A letter the user is asked to write about a person (letters.py).
 LETTER_ROLES = ("none", "request", "reminder", "confirmation")
@@ -436,7 +440,7 @@ def validate(obj: dict) -> dict:
         "people": people[:8],
         "tone": [t for t in obj.get("tone") or [] if t in TONES],
         "state": pick("state", STATES, "fyi"),
-        "domain": pick("domain", DOMAINS, "professional"),
+        "domain": pick("domain", DOMAINS, DEFAULT_DOMAIN),
         "summary": s("summary", 500),
     }
     for key, cap in (("links", LINKS_CAP), ("quotes", QUOTES_CAP)):
@@ -933,7 +937,8 @@ def _frozen_setup() -> dict | None:
 
 
 def _default_graph():
-    import graph_client
+    import accounts
+    graph_client = accounts.mail()
     return graph_client
 
 

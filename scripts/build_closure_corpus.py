@@ -292,7 +292,8 @@ def fetch_snapshot(snap: Path) -> None:
     snap.mkdir(parents=True, exist_ok=True)
     if (snap / "sent.json").exists():
         return
-    import graph_client as g
+    import accounts
+    g = accounts.mail()
     (snap / "sent.json").write_text(json.dumps(g.get_sent(days_back=100)))
     (snap / "inbox.json").write_text(json.dumps(g.get_entire_inbox()))
     start = datetime.now(timezone.utc) - timedelta(days=100)

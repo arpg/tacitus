@@ -27,7 +27,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
+sys.path.insert(0, str(HERE))
 
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # these cases are an academic install's mail
 import acknowledgment_patterns as ack  # noqa: E402
 import closure_scrubber as cs  # noqa: E402
 import ledger as ledger_mod  # noqa: E402

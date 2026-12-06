@@ -1,7 +1,7 @@
 {
   "name": "Your Name",
   "email": "you@example.edu",
-  "role_description": "Your title, department, and research focus. Example: A tenured professor of computer science specializing in autonomous systems, with active NSF and DARPA grants and graduate students.",
+  "role_description": "Your role and what your work is about, in a sentence or two. Example: A fitness coach with a small studio, who books sessions with clients and runs two classes a week.",
   "department": "Computer Science",
   "university": "Example University",
   "institution": {

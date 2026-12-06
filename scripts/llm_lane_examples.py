@@ -115,6 +115,13 @@ def _detector_item(m: dict) -> dict:
 def _setup(tmp: Path):
     os.environ["EA_PRIVATE_DIR"] = str(tmp / "private")
     (tmp / "private").mkdir(mode=0o700)
+    # The made-up mailbox is an academic install's: its EA tree carries the
+    # academic role vocabulary (preprocessor/role_vocabulary.py), whose
+    # domain words the records use.
+    os.environ["EA_DIR"] = str(tmp / "ea")
+    (tmp / "ea" / "config").mkdir(parents=True)
+    (tmp / "ea" / "config" / "role-vocabulary.json").write_bytes(
+        (REPO / "config" / "examples" / "academic" / "role-vocabulary.json").read_bytes())
     import owner_trust
     import remote_llm
     import mail_privacy
