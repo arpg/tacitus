@@ -1,6 +1,6 @@
 """A made-up Gmail API for the tests: the subset of the googleapiclient
 service gmail_backend calls (users().messages().list/get/modify,
-attachments().get, threads().get, labels().list/create), answered from a
+attachments().get, threads().get, labels().list/get/create), answered from a
 dict of raw messages, with every call recorded. `from_graph` turns a Graph
 message dict of the tests into the raw Gmail message the same mail would
 be. A modify or a create checks the sign-in's scopes (`scopes`): without
@@ -251,6 +251,13 @@ class _Labels:
 
     def list(self, **kw):
         return self.svc._call("labels.list", kw, lambda: {"labels": list(self.svc.label_list)})
+
+    def get(self, **kw):
+        """One label with messagesTotal: how many messages carry it."""
+        def fn():
+            n = sum(1 for m in self.svc.messages_by_id.values() if kw["id"] in (m.get("labelIds") or []))
+            return {"id": kw["id"], "messagesTotal": n}
+        return self.svc._call("labels.get", kw, fn)
 
     def create(self, **kw):
         def fn():

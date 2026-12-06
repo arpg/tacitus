@@ -67,16 +67,55 @@ a label change (a 404 means the mail is gone, and the thread is asked), and
 no message carries a change time, so the archive-predates-row test finds no
 time and lets the archive count.
 
+How the sync reads the mailbox (the owner's setting `reads`)
+------------------------------------------------------------
+
+per-row   Each candidate row's own read, every run: its message, and its
+          thread when the stored id is gone. About one and a quarter
+          requests a row; nearly every answer is the one of 15 minutes
+          before.
+listing   One listing of the whole inbox (get_inbox_index: every message
+          by id and thread, and the count the folder reports) answers the
+          rows first, and each row's own read is made only where an answer
+          can change something (plan_row):
+            LISTED  the row's stored id is in the inbox: IN_INBOX with that
+                    id, what its own read would say.
+            SKIP    neither the id nor any mail of the row's thread is in
+                    the inbox, and no answer about mail out of the inbox can
+                    change the row (answer_can_matter_out_of_inbox): work
+                    the EA tracks, a row reopened after an archive closed
+                    it, a row whose mail left before it existed and has
+                    not been back. Every answer the read could give leaves
+                    such a row as it is, so the read is not made.
+            READ    every other row: its own read, as per-row makes it.
+          The listing is used only when it is whole: its length is the
+          folder's own count and every id is plain and listed once; any
+          other listing, or one that fails, makes the run a per-row run.
+          Once a day (FULL_PASS_HOURS) a run reads every row as per-row
+          does and compares.
+shadow    per-row decides; after it the listing is read and the plan it
+          gives each row is compared with what the row's own read found.
+          The default, so an install runs both side by side before the
+          listing decides anything.
+
+A comparison counts a row where the two disagree: a LISTED row whose own
+read did not find its id in the inbox, or a SKIP row whose own read found
+its mail in the inbox or changed the row. The record (RECORD_FILE in the
+owner-private directory, counts and row ids only) keeps each day's runs,
+rows, plans, disagreements and requests; the weekly closing line on Home
+carries the week's count (closure_scorecard.sync_line).
+
 Usage:
   python ledger_sync.py check   # cron calls this every 15 min
   python ledger_sync.py status  # show what would be closed
+  python ledger_sync.py reads [--set per-row|shadow|listing]   # the setting and the last days
 """
 
 import argparse
 import json
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -155,10 +194,43 @@ def candidate_rows(db) -> list:
 
 _GRAPH = None
 
+# The mail reads the sync makes, counted per call (_Counted): each call
+# counts as one request (Gmail's get_folder makes none), but
+# get_inbox_index, which says how many it made.
+COUNTED = frozenset({"get_folder", "get_message_fields", "get_conversation_fields",
+                     "get_inbox_index"})
+_REQUESTS = [0]
+
+
+class _Counted:
+    """The mail client, with each call of a read in COUNTED added to
+    _REQUESTS; everything else is the client's own."""
+
+    __slots__ = ("_client",)
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        attr = getattr(self._client, name)
+        if name not in COUNTED or not callable(attr):
+            return attr
+
+        def call(*args, **kwargs):
+            _REQUESTS[0] += 1
+            out = attr(*args, **kwargs)
+            if name == "get_inbox_index" and isinstance(out, dict):
+                try:
+                    _REQUESTS[0] += max(0, int(out.get("requests") or 1) - 1)
+                except (TypeError, ValueError):
+                    pass
+            return out
+        return call
+
 
 def _graph():
     """The mail client (accounts.mail(): graph_client on the graph
-    backend), imported lazily.
+    backend), imported lazily, its reads counted (_Counted).
 
     At module scope the import makes ledger_sync unimportable for tests
     and for any ea-bot-side caller under mail mediation (the MSAL cache is
@@ -169,7 +241,7 @@ def _graph():
     if _GRAPH is None:
         import accounts
         _GRAPH = accounts.mail()
-    return _GRAPH
+    return _Counted(_GRAPH)
 
 
 def _load_env():
@@ -335,16 +407,18 @@ def _moved_by_ea(msg_id: str, live_id: str, created_at, raw_metadata=None) -> bo
         return False
 
 
-def _clear_ea_move(entry_id: str, msg_id: str, live_id: str, created_at, raw_metadata) -> None:
+def _clear_ea_move(entry_id: str, msg_id: str, live_id: str, created_at, raw_metadata) -> bool:
     """The mail is in the inbox again after an EA move took it out: a later
-    absence is the user's own doing, so that move stops counting."""
+    absence is the user's own doing, so that move stops counting. True when
+    it wrote."""
     try:
         hit = ea_moves.moved_out_by_ea([msg_id, live_id], since=str(created_at or ""),
                                        after=str(_metadata(raw_metadata).get("ea_move_cleared") or ""))
     except Exception:
         hit = None
     if hit:
-        _set_metadata(entry_id, raw_metadata, ea_move_cleared=hit.get("ts", ""))
+        return _set_metadata(entry_id, raw_metadata, ea_move_cleared=hit.get("ts", ""))
+    return False
 
 
 def archive_closes(entry_id: str) -> bool:
@@ -414,24 +488,26 @@ def _metadata(raw) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _set_metadata(entry_id: str, raw_metadata, **fields) -> None:
+def _set_metadata(entry_id: str, raw_metadata, **fields) -> bool:
     """Merge fields into the row's metadata as it stands now (ledger.patch,
     so a key another writer set since the row was read is kept). The row
-    as read first skips a write that would change nothing. Best effort."""
+    as read first skips a write that would change nothing. Best effort.
+    True when a write was made (or tried)."""
     meta = _metadata(raw_metadata)
     if all(meta.get(k) == v for k, v in fields.items()):
-        return
+        return False
     try:
         ledger_mod.patch(entry_id, meta=fields, actor="code:ledger_sync", verb="mail-sync",
                          touch=False)
     except Exception:
         pass
+    return True
 
 
-def _mark_inbox_seen(entry_id: str, raw_metadata) -> None:
+def _mark_inbox_seen(entry_id: str, raw_metadata) -> bool:
     """Record that the row's mail has been in the inbox during its life, so
-    a later archive is the user's answer."""
-    _set_metadata(entry_id, raw_metadata, inbox_seen=True)
+    a later archive is the user's answer. True when it wrote."""
+    return _set_metadata(entry_id, raw_metadata, inbox_seen=True)
 
 
 def _parse_ts(value) -> datetime | None:
@@ -464,12 +540,13 @@ def _thread_last_modified(message_id: str, conversation_id: str) -> datetime | N
 
 
 def _archive_predates_row(entry_id: str, message_id: str, conversation_id: str,
-                          created_at, raw_metadata) -> bool:
+                          created_at, raw_metadata, writes: list | None = None) -> bool:
     """True only on evidence that the mail left the inbox before the row
     existed: the sync never saw it in the inbox for this row, and nothing in
     the thread changed after the row was created. The finding is kept, since
     a later unrelated touch of the thread (a mailbox-wide change) would make
-    the old archive look new; the thread's return to the inbox ends it."""
+    the old archive look new; the thread's return to the inbox ends it.
+    A write it makes is named in `writes`, when given."""
     meta = _metadata(raw_metadata)
     if meta.get("archive_not_evidence"):
         return True  # reopened after an archive closed it: the archive was not the answer
@@ -483,9 +560,114 @@ def _archive_predates_row(entry_id: str, message_id: str, conversation_id: str,
     last = _thread_last_modified(message_id, conversation_id)
     if last is None or (created - last).total_seconds() <= PREDATE_MARGIN_S:
         return False
-    _set_metadata(entry_id, raw_metadata,
-                  archived_before_row=last.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if (_set_metadata(entry_id, raw_metadata,
+                      archived_before_row=last.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            and writes is not None):
+        writes.append("archived_before_row")
     return True
+
+
+# ── The inbox listing and each row's plan ─────────────────────────────
+
+LISTED, READ, SKIP = "listed", "read", "skip"
+
+
+def answer_can_matter_out_of_inbox(entry_id: str, raw_metadata) -> bool:
+    """Whether any answer about this row's mail, once it is out of the
+    inbox, can change the row. False for the rows cmd_check leaves alone
+    whatever that answer is (ARCHIVED or UNKNOWN; IN_INBOX cannot be the
+    answer for mail out of the inbox):
+
+    - work the EA tracks (not archive_heard): an archive is held, unknown
+      is reported, and neither writes;
+    - a row reopened after an archive closed it (archive_not_evidence):
+      _archive_predates_row says True at once, and it never goes away;
+    - a row whose mail left the inbox before it existed and has not been
+      seen there since (archived_before_row without inbox_seen): the same,
+      until the mail is back in the inbox, which the listing shows.
+
+    The metadata is the row as the run read it, as cmd_check reads it."""
+    if not archive_heard(entry_id):
+        return False
+    meta = _metadata(raw_metadata)
+    if meta.get("archive_not_evidence"):
+        return False
+    if meta.get("archived_before_row") and not meta.get("inbox_seen"):
+        return False
+    return True
+
+
+class InboxIndex:
+    """get_inbox_index's answer, checked: usable only when whole (`note`
+    says why not)."""
+
+    def __init__(self, raw):
+        self.ids: set = set()
+        self.conversations: set = set()
+        self.folder_id = ""
+        self.total = None
+        self.requests = 0
+        self.note = ""
+        if not isinstance(raw, dict):
+            self.note = "the listing is not a record"
+            return
+        self.folder_id = str(raw.get("id") or "")
+        self.total = raw.get("total")
+        try:
+            self.requests = int(raw.get("requests") or 0)
+        except (TypeError, ValueError):
+            self.requests = 0
+        msgs = raw.get("messages")
+        if not self.folder_id:
+            self.note = "the listing names no inbox folder"
+        elif not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs):
+            self.note = "the listing has no message list"
+        elif isinstance(self.total, bool) or not isinstance(self.total, int):
+            self.note = "the folder gave no count"
+        elif len(msgs) != self.total:
+            self.note = f"the listing has {len(msgs)} messages and the folder counts {self.total}"
+        else:
+            ids = [m.get("id") for m in msgs]
+            if not all(_plain(i) for i in ids):
+                self.note = "the listing holds an id that is not a plain mail id"
+            elif len(set(ids)) != len(ids):
+                self.note = "the listing names a message twice"
+            else:
+                self.ids = set(ids)
+                self.conversations = {str(m.get("conversationId") or "").strip() for m in msgs} - {""}
+
+    @property
+    def usable(self) -> bool:
+        return not self.note
+
+
+def plan_row(row, index: InboxIndex) -> str:
+    """LISTED, READ or SKIP for one candidate row (the module docstring).
+    A row the listing cannot speak for is READ."""
+    if index is None or not index.usable:
+        return READ
+    msg_id = row[2]
+    conv = (row[4] or "").strip() if len(row) > 4 else ""
+    if not _plain(msg_id):
+        return READ  # its own "read" is UNKNOWN with no request
+    if msg_id in index.ids:
+        return LISTED
+    if conv and conv in index.conversations:
+        return READ  # only its own read tells a moved id in the inbox from an archive
+    if not answer_can_matter_out_of_inbox(row[0], row[6] if len(row) > 6 else None):
+        return SKIP
+    return READ
+
+
+def _inbox_index() -> tuple[InboxIndex | None, str, BaseException | None]:
+    """(the index, "" or why it cannot be used, the exception a failed read
+    raised). Never raises."""
+    try:
+        raw = _graph().get_inbox_index()
+    except Exception as e:
+        return None, f"the listing failed ({type(e).__name__})", e
+    index = InboxIndex(raw)
+    return index, index.note, None
 
 
 # The check's throttle backoff (retry_policy.TickBackoff): a check that met
@@ -523,6 +705,385 @@ def _note_throttle(backoff, before: int, exc: BaseException | None = None) -> bo
     return True
 
 
+# ── The owner's setting and the comparison record ─────────────────────
+
+READS_PER_ROW, READS_SHADOW, READS_LISTING = "per-row", "shadow", "listing"
+READS_MODES = (READS_PER_ROW, READS_SHADOW, READS_LISTING)
+DEFAULT_READS = READS_SHADOW
+# The owner's setting ({"reads": one of READS_MODES}) and the record, both
+# in the owner-private directory: the resident can neither choose how the
+# sync reads nor write what a comparison found.
+SETTING_FILE = "ledger-sync.json"
+RECORD_FILE = "ledger-sync-reads.json"
+RECORD_VERSION = 1
+# How often a listing run reads every row instead, and compares.
+FULL_PASS_HOURS = 24
+# The days of counts the record keeps, and the disagreements it names.
+RECORD_DAYS = 70
+RECENT_KEEP = 200
+# A day's counts: runs; runs compared; candidate rows; the plan's LISTED,
+# SKIP and READ rows (runs with a whole listing); disagreements; runs
+# whose listing could not be used; requests made; and, on compared runs,
+# the requests of each way.
+DAY_KEYS = ("runs", "compared", "rows", "listed", "skipped", "read", "disagreed", "unusable",
+            "requests", "cmp_per_row", "cmp_listing")
+
+
+def _private_path(name: str) -> Path | None:
+    """`name` in the owner-private directory, or None in the resident's own
+    process or when the directory fails the owner checks."""
+    try:
+        if _owner_trust.hosts_ea_tree():
+            return None
+        d = _owner_trust.private_dir()
+        _owner_trust.check_owner_dir(d)
+    except Exception:
+        return None
+    return d / name
+
+
+def reads_mode() -> str:
+    """How this run reads the mailbox: the owner's setting (SETTING_FILE),
+    DEFAULT_READS when there is none or it holds no known value, and
+    READS_PER_ROW where no owner directory can be used, since there is
+    nowhere to record a comparison."""
+    path = _private_path(SETTING_FILE)
+    if path is None:
+        return READS_PER_ROW
+    try:
+        doc = json.loads(_owner_trust.read_owner_file(path))
+    except FileNotFoundError:
+        return DEFAULT_READS
+    except Exception as e:
+        print(f"ledger_sync: {path.name} is unreadable ({str(e)[:120]}); reading {DEFAULT_READS}",
+              file=sys.stderr)
+        return DEFAULT_READS
+    value = doc.get("reads") if isinstance(doc, dict) else None
+    if value in READS_MODES:
+        return value
+    print(f"ledger_sync: {path.name} names no known way to read; reading {DEFAULT_READS}",
+          file=sys.stderr)
+    return DEFAULT_READS
+
+
+def set_reads_mode(value: str) -> Path:
+    """Write the owner's setting. ValueError for an unknown value;
+    PermissionError where there is no owner directory (the resident's own
+    process)."""
+    if value not in READS_MODES:
+        raise ValueError(f"reads is one of {', '.join(READS_MODES)}")
+    path = _private_path(SETTING_FILE)
+    if path is None:
+        raise PermissionError("the setting lives in the owner-private directory: "
+                              "run this as the owner, not as the assistant's user")
+
+    def fn(old: str) -> str:
+        try:
+            doc = json.loads(old) if old.strip() else {}
+        except ValueError:
+            doc = {}
+        doc = doc if isinstance(doc, dict) else {}
+        doc["reads"] = value
+        doc["changed"] = _stamp()
+        return json.dumps(doc, indent=2) + "\n"
+    _owner_trust.update_owner_file(path, fn)
+    return path
+
+
+def _stamp(when: datetime | None = None) -> str:
+    return (when or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _zone():
+    try:
+        import user_tz
+    except ModuleNotFoundError:
+        from preprocessor import user_tz
+    try:
+        return user_tz.zone()
+    except Exception:
+        return timezone.utc
+
+
+def _day(when: datetime | None = None) -> str:
+    """The owner's date (user_tz) of `when` (default now): the record's day,
+    so its weeks are the closing line's."""
+    return (when or datetime.now(timezone.utc)).astimezone(_zone()).date().isoformat()
+
+
+def _blank_record() -> dict:
+    return {"v": RECORD_VERSION, "last_full": "", "days": {}, "recent": []}
+
+
+def _valid_record(doc) -> bool:
+    return (isinstance(doc, dict) and doc.get("v") == RECORD_VERSION
+            and isinstance(doc.get("last_full"), str) and isinstance(doc.get("days"), dict)
+            and all(isinstance(v, dict) for v in doc["days"].values())
+            and isinstance(doc.get("recent"), list))
+
+
+def load_record() -> dict:
+    """The record, or a blank one when there is none or it cannot be read
+    (a blank record makes the next listing run a full pass)."""
+    path = _private_path(RECORD_FILE)
+    if path is None:
+        return _blank_record()
+    try:
+        doc = json.loads(_owner_trust.read_owner_file(path))
+    except FileNotFoundError:
+        return _blank_record()
+    except Exception as e:
+        print(f"ledger_sync: {path.name} is unreadable ({str(e)[:120]})", file=sys.stderr)
+        return _blank_record()
+    return doc if _valid_record(doc) else _blank_record()
+
+
+def _record_run(run: dict) -> None:
+    """Add one run's counts to the record, under its lock. Best effort: a
+    record that cannot be written leaves the next listing run due a full
+    pass."""
+    path = _private_path(RECORD_FILE)
+    if path is None:
+        return
+
+    def fn(old: str) -> str:
+        try:
+            doc = json.loads(old) if old.strip() else None
+        except ValueError:
+            doc = None
+        if not _valid_record(doc):
+            doc = _blank_record()
+        day = doc["days"].setdefault(run["day"], {})
+        for key in DAY_KEYS:
+            try:
+                day[key] = int(day.get(key) or 0) + int(run.get(key) or 0)
+            except (TypeError, ValueError):
+                day[key] = int(run.get(key) or 0)
+        if run.get("full"):
+            doc["last_full"] = run["at"]
+        doc["recent"] = (doc["recent"] + [dict(d, at=run["at"]) for d in run.get("disagreements") or []]
+                         )[-RECENT_KEEP:]
+        keep = sorted(doc["days"])[-RECORD_DAYS:]
+        doc["days"] = {k: doc["days"][k] for k in keep}
+        return json.dumps(doc, separators=(",", ":")) + "\n"
+    try:
+        _owner_trust.update_owner_file(path, fn)
+    except Exception as e:
+        print(f"ledger_sync: the reads record was not written ({str(e)[:120]})", file=sys.stderr)
+
+
+def _full_pass_due(now: datetime | None = None) -> bool:
+    """True when no run read every row in the last FULL_PASS_HOURS, or the
+    record cannot tell."""
+    last = _parse_ts(load_record().get("last_full"))
+    if last is None:
+        return True
+    now = now or datetime.now(timezone.utc)
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    return (now - last) >= timedelta(hours=FULL_PASS_HOURS) or last > now + timedelta(minutes=5)
+
+
+def week_counts(start: date, end: date) -> dict:
+    """The record's counts summed over the days from `start` up to `end`
+    (not included), with the distinct rows named in its disagreements of
+    those days ("rows_disagreed")."""
+    doc = load_record()
+    out = {key: 0 for key in DAY_KEYS}
+    for day, counts in doc["days"].items():
+        try:
+            d = date.fromisoformat(day)
+        except ValueError:
+            continue
+        if start <= d < end:
+            for key in DAY_KEYS:
+                try:
+                    out[key] += int(counts.get(key) or 0)
+                except (TypeError, ValueError):
+                    pass
+    rows = set()
+    for item in doc["recent"]:
+        at = _parse_ts(item.get("at")) if isinstance(item, dict) else None
+        if at is None:
+            continue
+        day = _day(at if at.tzinfo else at.replace(tzinfo=timezone.utc))
+        if start.isoformat() <= day < end.isoformat():
+            rows.add(str(item.get("row") or ""))
+    out["rows_disagreed"] = len(rows)
+    return out
+
+
+# ── One row, judged ───────────────────────────────────────────────────
+
+class _Tally:
+    """What one run did, for its output line."""
+
+    def __init__(self):
+        self.closed: list[str] = []
+        self.checked = 0
+        self.unresolved: list[dict] = []
+        self.predated: list[str] = []
+        self.held: list[str] = []
+        self.ea_moved: list[str] = []
+        self.proposed: list[str] = []
+        self.healed = 0
+        self.listed = 0
+        self.skipped: list[str] = []
+
+    def report(self) -> dict:
+        out = {"checked": self.checked, "closed": len(self.closed), "descriptions": self.closed}
+        if self.healed:
+            out["healed_message_ids"] = self.healed
+        if self.predated:
+            out["archived_before_row"] = self.predated
+        if self.held:
+            out["held_ea_rows"] = len(self.held)
+            out["held_ea_ids"] = self.held[:20]
+        if self.ea_moved:
+            out["moved_by_ea"] = self.ea_moved[:20]
+        if self.proposed:
+            out["proposed"] = self.proposed[:20]
+        if self.unresolved:
+            # Deliberately reported, not swallowed: these are rows the sync
+            # could not adjudicate, and a growing count means stale ids are
+            # accumulating rather than that nothing happened.
+            out["unresolved"] = len(self.unresolved)
+            out["unresolved_items"] = self.unresolved[:20]
+        return out
+
+
+def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
+    """The arbitration of the module docstring for one row, given where its
+    mail is: (the outcome, the writes it made). The outcome is unresolved,
+    in_inbox, held, predated, ea_moved or settled:<closure.settle's
+    action>."""
+    writes: list[str] = []
+    msg_id = row[2]  # source_message_id
+    conv_id_stored = (row[4] or "").strip() if len(row) > 4 else ""
+    raw = row[6] if len(row) > 6 else None
+    t.checked += 1
+
+    if state == UNKNOWN:
+        # "I cannot tell" is not "the user archived it". Defer, and
+        # surface the row so a stuck id is visible instead of silently
+        # closing an obligation.
+        t.unresolved.append({"id": row[0], "reason": note})
+        return "unresolved", writes
+
+    if state == IN_INBOX:
+        if live_id and live_id != msg_id:
+            _heal_source_message_id(row[0], live_id)
+            t.healed += 1
+            writes.append("heal")
+        if _mark_inbox_seen(row[0], raw):
+            writes.append("inbox_seen")
+        if _clear_ea_move(row[0], msg_id, live_id, row[5], raw):
+            writes.append("ea_move_cleared")
+        return "in_inbox", writes
+
+    if state == ARCHIVED and not archive_heard(row[0]):
+        # Work the EA tracks: the archive is not the answer to it.
+        t.held.append(row[0])
+        return "held", writes
+
+    if state == ARCHIVED and len(row) > 6 and _archive_predates_row(
+            row[0], live_id or msg_id, conv_id_stored, row[5], row[6], writes):
+        # The mail was archived before this row existed, so archiving
+        # it says nothing about the row. Defer, and report it.
+        t.predated.append(row[0])
+        return "predated", writes
+
+    if state == ARCHIVED and _moved_by_ea(msg_id, live_id, row[5], raw):
+        # The EA moved this mail itself (a snooze, a close's thread
+        # archive, the admissions filter, the list digest): its absence
+        # from the inbox says nothing about the user. Defer.
+        t.ea_moved.append(row[0])
+        return "ea_moved", writes
+
+    # The user moved this row's own mail out of the inbox. The policy
+    # closes a detector row on it; each row is judged by its own mail,
+    # so a sibling whose mail is still in the inbox stays open.
+    entry_id = row[0]
+    description = row[1]
+    prev_action = row[3] or ""
+    signal, what, why, wrote = "user_archived", "email archived from inbox by user", \
+        "you archived its mail", ""
+    if not archive_closes(entry_id):
+        # Mail that owes work: the archive counts with the user's
+        # own message in the thread, and is a question without one.
+        wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5])
+        if wrote:
+            signal = "replied_and_archived"
+            what = "user wrote in the thread and archived its mail"
+            why = f"you wrote in its thread on {wrote[:10]} and archived its mail"
+    close_note = (
+        f"{datetime.now().strftime('%Y-%m-%d')}: "
+        f"Auto-closed: {what}. "
+        f"Previous: {prev_action}"
+    )
+    db = ledger_mod._get_db()
+    res = closure.settle(db, entry_id, signal=signal, actor="ledger_sync",
+                         note=close_note, why=why,
+                         evidence={"message_id": live_id or msg_id,
+                                   **({"sent": wrote} if wrote else {})},
+                         evidence_ts=wrote, sweep=False)
+    if res["action"] == "closed":
+        ledger_mod._mark_archived(db, entry_id)
+        t.closed.append(description)
+        writes.append("close")
+    elif res["action"] == "proposed":
+        t.proposed.append(entry_id)
+        writes.append("propose")
+    db.commit()
+    db.close()
+    return f"settled:{res['action']}", writes
+
+
+# An outcome that leaves a row as it is: a SKIP row agrees with its own
+# read only when the read ended in one of these and wrote nothing.
+UNCHANGED = ("held", "predated", "unresolved")
+
+
+def compare(rows, index: InboxIndex | None, inbox_id: str, seen: dict) -> dict:
+    """The plan the listing gives each row (plan_row), against what the
+    row's own read found this run (`seen`: {row id: (state, live_id,
+    outcome, writes, requests)}). A READ row is the same read and the same
+    code either way, so it agrees; its requests are what the listing way
+    would spend on it. Returns the counts for the record and the
+    disagreements as {"row", "kind"}."""
+    res = {"compared": 0, "listed": 0, "skipped": 0, "read": 0, "unusable": 0,
+           "cmp_listing": 0, "disagreements": []}
+    if index is None or not index.usable:
+        res["unusable"] = 1
+        return res
+    res["compared"] = 1
+    spent = index.requests
+    if index.folder_id != inbox_id:
+        res["disagreements"].append({"row": "", "kind": "the listing names another inbox folder"})
+    for row in rows:
+        got = seen.get(row[0])
+        if got is None:
+            continue
+        state, live_id, outcome, writes, requests = got
+        step = plan_row(row, index)
+        res[{LISTED: "listed", SKIP: "skipped", READ: "read"}[step]] += 1
+        if step == READ:
+            spent += requests
+            continue
+        if step == LISTED:
+            if state == IN_INBOX and live_id == row[2]:
+                continue
+            kind = f"listed in the inbox; its read found {outcome}"
+        else:
+            if outcome in UNCHANGED and not writes:
+                continue
+            kind = f"not read; its read found {outcome}" + (
+                f" and wrote {', '.join(writes)}" if writes else "")
+        res["disagreements"].append({"row": row[0], "kind": kind})
+    res["cmp_listing"] = spent
+    return res
+
+
 def cmd_check(args):
     """Check inbox state for all active ledger items with message IDs."""
     _load_env()
@@ -548,123 +1109,108 @@ def cmd_check(args):
         print(json.dumps({"checked": 0, "closed": 0}))
         return
 
-    # Get inbox folder ID once
-    try:
-        inbox_id = _get_inbox_folder_id()
-    except Exception as e:
-        out = {"error": f"Could not get inbox folder: {e}"}
-        if _note_throttle(backoff, before, e):
-            out["backoff"] = f"skipping the next {backoff.skips} checks"
-        print(json.dumps(out))
-        return
+    # How this run reads: every row (per-row, shadow, a listing run's full
+    # pass, a listing that cannot be used) or by the listing's plan.
+    mode = reads_mode()
+    _REQUESTS[0] = 0
+    index: InboxIndex | None = None
+    index_note = ""
+    full = True
+    tried = False
+    first = 0  # the requests of a listing read before the rows
+    if mode == READS_LISTING and not _full_pass_due():
+        index, index_note, exc = _inbox_index()
+        tried, first = True, _REQUESTS[0]
+        if index is not None and index.usable:
+            full = False
+        elif exc is not None and _note_throttle(backoff, before, exc):
+            print(json.dumps({"error": f"Could not list the inbox: {index_note}",
+                              "backoff": f"skipping the next {backoff.skips} checks"}))
+            return
+    plan = {} if full else {row[0]: plan_row(row, index) for row in rows}
 
-    closed = []
-    checked = 0
-    unresolved: list[dict] = []
-    predated: list[str] = []
-    held: list[str] = []
-    ea_moved: list[str] = []
-    proposed: list[str] = []
-    healed = 0
+    if full:
+        # Get inbox folder ID once
+        try:
+            inbox_id = _get_inbox_folder_id()
+        except Exception as e:
+            out = {"error": f"Could not get inbox folder: {e}"}
+            if _note_throttle(backoff, before, e):
+                out["backoff"] = f"skipping the next {backoff.skips} checks"
+            print(json.dumps(out))
+            return
+    else:
+        inbox_id = index.folder_id
+
+    t = _Tally()
+    seen: dict = {}
     for row in rows:
-        msg_id = row[2]  # source_message_id
-        conv_id_stored = (row[4] or "").strip() if len(row) > 4 else ""
-        state, live_id, note = _message_inbox_state(
-            msg_id, inbox_id, conv_id_stored)
-        checked += 1
-
-        if state == UNKNOWN:
-            # "I cannot tell" is not "the user archived it". Defer, and
-            # surface the row so a stuck id is visible instead of silently
-            # closing an obligation.
-            unresolved.append({"id": row[0], "reason": note})
+        step = plan.get(row[0], READ)
+        if step == SKIP:
+            t.skipped.append(row[0])
             continue
+        mark = _REQUESTS[0]
+        if step == LISTED:
+            # Its stored id is in the inbox: what its own read would say.
+            t.listed += 1
+            state, live_id, note = IN_INBOX, row[2], ""
+        else:
+            state, live_id, note = _message_inbox_state(
+                row[2], inbox_id, (row[4] or "").strip() if len(row) > 4 else "")
+        outcome, writes = _judge(row, state, live_id, note, t)
+        seen[row[0]] = (state, live_id, outcome, writes, _REQUESTS[0] - mark)
 
-        if state == IN_INBOX:
-            if live_id and live_id != msg_id:
-                _heal_source_message_id(row[0], live_id)
-                healed += 1
-            _mark_inbox_seen(row[0], row[6] if len(row) > 6 else None)
-            _clear_ea_move(row[0], msg_id, live_id, row[5], row[6] if len(row) > 6 else None)
-            continue
-
-        if state == ARCHIVED and not archive_heard(row[0]):
-            # Work the EA tracks: the archive is not the answer to it.
-            held.append(row[0])
-            continue
-
-        if state == ARCHIVED and len(row) > 6 and _archive_predates_row(
-                row[0], live_id or msg_id, conv_id_stored, row[5], row[6]):
-            # The mail was archived before this row existed, so archiving
-            # it says nothing about the row. Defer, and report it.
-            predated.append(row[0])
-            continue
-
-        if state == ARCHIVED and _moved_by_ea(msg_id, live_id, row[5],
-                                              row[6] if len(row) > 6 else None):
-            # The EA moved this mail itself (a snooze, a close's thread
-            # archive, the admissions filter, the list digest): its absence
-            # from the inbox says nothing about the user. Defer.
-            ea_moved.append(row[0])
-            continue
-
-        if state == ARCHIVED:
-            # The user moved this row's own mail out of the inbox. The policy
-            # closes a detector row on it; each row is judged by its own mail,
-            # so a sibling whose mail is still in the inbox stays open.
-            entry_id = row[0]
-            description = row[1]
-            prev_action = row[3] or ""
-            signal, what, why, wrote = "user_archived", "email archived from inbox by user", \
-                "you archived its mail", ""
-            if not archive_closes(entry_id):
-                # Mail that owes work: the archive counts with the user's
-                # own message in the thread, and is a question without one.
-                wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5])
-                if wrote:
-                    signal = "replied_and_archived"
-                    what = "user wrote in the thread and archived its mail"
-                    why = f"you wrote in its thread on {wrote[:10]} and archived its mail"
-            close_note = (
-                f"{datetime.now().strftime('%Y-%m-%d')}: "
-                f"Auto-closed: {what}. "
-                f"Previous: {prev_action}"
-            )
-            db = ledger_mod._get_db()
-            res = closure.settle(db, entry_id, signal=signal, actor="ledger_sync",
-                                 note=close_note, why=why,
-                                 evidence={"message_id": live_id or msg_id,
-                                           **({"sent": wrote} if wrote else {})},
-                                 evidence_ts=wrote, sweep=False)
-            if res["action"] == "closed":
-                ledger_mod._mark_archived(db, entry_id)
-                closed.append(description)
-            elif res["action"] == "proposed":
-                proposed.append(entry_id)
-            db.commit()
-            db.close()
-
-    out = {"checked": checked, "closed": len(closed), "descriptions": closed}
-    if healed:
-        out["healed_message_ids"] = healed
-    if predated:
-        out["archived_before_row"] = predated
-    if held:
-        out["held_ea_rows"] = len(held)
-        out["held_ea_ids"] = held[:20]
-    if ea_moved:
-        out["moved_by_ea"] = ea_moved[:20]
-    if proposed:
-        out["proposed"] = proposed[:20]
-    if unresolved:
-        # Deliberately reported, not swallowed: these are rows the sync
-        # could not adjudicate, and a growing count means stale ids are
-        # accumulating rather than that nothing happened.
-        out["unresolved"] = len(unresolved)
-        out["unresolved_items"] = unresolved[:20]
+    out = t.report()
     if _note_throttle(backoff, before):
         out["backoff"] = f"Graph answered HTTP 429; skipping the next {backoff.skips} checks"
+
+    if mode != READS_PER_ROW:
+        made = _REQUESTS[0]
+        run = {"at": _stamp(), "day": _day(), "runs": 1, "rows": len(rows), "requests": made,
+               "full": full}
+        reads = {"mode": mode, "requests": made}
+        if full:
+            # Read every row; now compare the listing's plan with what the
+            # reads found. Read after the backoff decision, so a throttled
+            # comparison never makes the next checks skip.
+            if not tried:
+                index, index_note, _exc = _inbox_index()
+            got = compare(rows, index, inbox_id, seen)
+            run.update({k: v for k, v in got.items() if k != "disagreements"},
+                       disagreed=len(got["disagreements"]),
+                       cmp_per_row=(made - first) if got["compared"] else 0,
+                       disagreements=got["disagreements"])
+            reads["compared"] = {"listing_requests": got["cmp_listing"],
+                                 "disagreed": len(got["disagreements"]),
+                                 "disagreements": got["disagreements"][:20]}
+            if not got["compared"]:
+                reads["compared"] = {"listing": index_note or "unusable"}
+            run["requests"] = reads["requests"] = _REQUESTS[0]
+        else:
+            run.update(listed=t.listed, skipped=len(t.skipped),
+                       read=len(rows) - t.listed - len(t.skipped))
+            reads.update(listed=t.listed, not_read=len(t.skipped))
+        out["reads"] = reads
+        _record_run(run)
     print(json.dumps(out))
+
+
+def cmd_reads(args):
+    """The owner's setting, and the record's last days; --set writes the
+    setting."""
+    if args.set:
+        try:
+            path = set_reads_mode(args.set)
+        except (ValueError, PermissionError) as e:
+            print(f"ledger_sync: {e}", file=sys.stderr)
+            return 2
+        print(f"Wrote {path}: reads {args.set}.")
+        return 0
+    doc = load_record()
+    days = dict(sorted(doc["days"].items())[-7:])
+    print(json.dumps({"reads": reads_mode(), "last_full": doc["last_full"], "days": days,
+                      "recent_disagreements": doc["recent"][-10:]}, indent=1))
+    return 0
 
 
 def cmd_status(args):
@@ -718,5 +1264,10 @@ if __name__ == "__main__":
     p = sub.add_parser("status")
     p.set_defaults(func=cmd_status)
 
+    p = sub.add_parser("reads", help="how the check reads the mailbox, and the last days' counts")
+    p.add_argument("--set", choices=READS_MODES, default=None,
+                   help="the owner's setting: listing makes the inbox listing decide")
+    p.set_defaults(func=cmd_reads)
+
     args = parser.parse_args()
-    args.func(args)
+    sys.exit(args.func(args) or 0)

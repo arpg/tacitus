@@ -331,6 +331,29 @@ def test_home_builds_last_weeks_line_once_a_week_from_the_scorecard(monkeypatch)
     assert later.week == {} and opened == [1]
 
 
+SYNC_LINE = ("Last week the check that closes items you archive tried a lighter way to read your inbox "
+             "on 670 runs. It disagreed with the full way 2 times, on 1 item. It used 1,344 mailbox "
+             "requests where the full way used 20,832.")
+
+
+def test_the_archive_check_line_comes_once_a_week_with_its_disagreements():
+    src = F.sources()
+    src.week = {"week": "2026-W01", "line": WEEK_LINE, "finished": 4,
+                "sync": {"line": SYNC_LINE, "runs": 672, "compared": 670, "disagreed": 2, "rows": 1}}
+    src.checkin = {"prev": H.week_began(src) - 3600, "last": src.now}
+    got = H.build(src)["since"]
+    assert got["lines"][:2] == [{"text": WEEK_LINE}, {"text": SYNC_LINE}]
+    assert ["week_sync", 2] in got["says"]
+    plain(SYNC_LINE)
+    # the check compared nothing (its per-row way): no line
+    src.week["sync"] = {"line": "", "runs": 0, "compared": 0, "disagreed": 0, "rows": 0}
+    assert SYNC_LINE not in [x["text"] for x in H.build(src)["since"]["lines"]]
+    # a later visit the same week: seen
+    src.week["sync"] = {"line": SYNC_LINE, "disagreed": 2}
+    src.checkin = {"prev": H.week_began(src) + 60, "last": src.now}
+    assert SYNC_LINE not in [x["text"] for x in (H.build(src)["since"] or {}).get("lines", [])]
+
+
 CHECK_LINE = ("Last week Tacitus double-checked 3 of 20 replies in your project rooms and changed 2 of "
               "them after a fresh look. The checks were 4% of what the chat cost.")
 

@@ -39,6 +39,10 @@ directory that run would have used (`context_block`). The memory is
 read-only to Codex, as it is to the Claude lanes. A live turn writes
 where a Claude turn's file tools and scripts write (`live_write_paths`),
 from a working directory of its own (LIVE_CWD).
+
+`run_check` is the reply check's second pass for a turn Codex answered
+(reply_check_pass): the verify prompt on a new, ephemeral thread in the
+live sandbox, under the turn's run id, kept in no registry row.
 """
 from __future__ import annotations
 
@@ -429,9 +433,15 @@ def clear_staged(root: Path, runner=None) -> None:
 def _shape(res: dict, thread_id: str, mode: str, staged: dict | None = None) -> dict:
     """The result in the bot's shape, plus the harness fields. A command is
     (name, seconds, command, end of output, input), plus the summary its
-    `summarize` gave, the bot's trace reading of the whole output."""
+    `summarize` gave, the bot's trace reading of the whole output. A hosted
+    web search is ("WebSearch", 0.0, query, "", {"query"}), the row a
+    Claude run's search makes."""
     calls = []
     for c in res.get("tool_calls") or []:
+        if c.get("tool") == "web_search":
+            query = str((c.get("input") or {}).get("query") or "")
+            calls.append(("WebSearch", 0.0, query[:600], "", {"query": query}))
+            continue
         cmd = str((c.get("input") or {}).get("command") or "")
         row = ("Bash", float(c.get("elapsed_s") or 0.0), cmd[:600], str(c.get("output") or "")[-300:],
                {"command": cmd})
@@ -556,6 +566,68 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         if note:
             shaped["output"] = (shaped["output"].rstrip() + "\n\n" + note).strip()
     return shaped
+
+
+# ── the reply check's second pass ─────────────────────────────────────
+
+CHECK_SUFFIX = """
+
+# You are Codex, not Claude
+
+The code is at {tree} (read-only): run its scripts as `python3 {tree}/preprocessor/<script>.py ...`, never a `~` path. EA_DIR is {ea}. This run only reads: never create, change or delete a draft, a staged file, a ledger row or any other file, and never send. A mail verb's own exit status and JSON are the only signal of its outcome; never list or read `state/mail-queue`. {net} Never write an em-dash. Your final message is the reply to post, and nothing else."""
+CHECK_NET_MEDIATED = ("Your shell has no network of its own: web_search searches the web, and `fetch_url.py --url "
+                      "<url>` or `web_browser.py read --url <url>` reads a page through the mediator.")
+CHECK_NET_SANDBOXED = ("Your shell has no network: web_search searches the web. A DNS error from a command says "
+                       "nothing about a site.")
+
+
+def _no_event(ev) -> None:
+    return None
+
+
+def check_prompt(prompt: str, mediated: bool | None = None) -> str:
+    """The verify prompt (reply_check_pass.prompt) and what a Codex run
+    needs beside it: where the code is, that the run only reads, and how
+    it reaches the web."""
+    if mediated is None:
+        mediated = codex_ghost._mediated()
+    net = CHECK_NET_MEDIATED if mediated else CHECK_NET_SANDBOXED
+    return prompt + CHECK_SUFFIX.format(tree=BOT_TREE, ea=REAL_EA_DIR, net=net)
+
+
+def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None = None, codex_run=None,
+              scratch_runner=None, env: dict | None = None, mediated: bool | None = None) -> dict:
+    """The reply check's second pass on Codex (reply_check_pass): the
+    verify prompt on a new Codex thread, as the resident, in the sandbox a
+    live turn gets. The writable roots are a live turn's
+    (live_write_paths): a ledger read opens the database's write-ahead
+    files beside it in the state folder, and a mail read writes its
+    request to the mediator's queue there. The turn's run id goes with it,
+    so a draft the pass made anyway gets its card with the turn's.
+
+    Not a resume: on the resident's Codex, `codex exec resume` drops the
+    writable roots (run_turn), and a resumed pass could read neither the
+    ledger nor the mail. The thread is ephemeral and kept in no registry
+    row; nothing is prefetched and no staged preference is applied: the
+    pass reads and answers. Returns the bot's result shape (`_shape`,
+    mode "check"); `harness_error` set means it gave no reply."""
+    from reply_check import SECOND_PASS_TIMEOUT_S
+    timeout = timeout or SECOND_PASS_TIMEOUT_S
+    _ensure_live_cwd(runner=scratch_runner)
+    tmp_dir = codex_ghost.ensure_codex_tmp(runner=scratch_runner)
+    prefix = codex_ghost._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
+                                   "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
+    sent = check_prompt(prompt, mediated)
+    started = time.time()
+    # Read as a stream: a pass past its time limit is stopped with SIGTERM,
+    # which sudo hands to codex (a SIGKILL would end sudo alone and leave
+    # codex running under the turn's run id).
+    res = (codex_run or codex_cli.run)(
+        sent, cwd=LIVE_CWD, sandbox="workspace-write", add_dirs=live_write_paths(), tmp_dir=tmp_dir,
+        model=model, timeout=timeout, prefix=prefix, last_message_dir=BOT_HOME / ".local" / "state" / "ea-lanes",
+        ephemeral=True, resume="", search=True, on_event=_no_event)
+    _work_record(res, sent, started=started, run_id=run_id, live=True, lane="room", model=model)
+    return _shape(res, str(res.get("thread_id") or ""), "check")
 
 
 def ghost_scratch_id(thread_key: str) -> str:

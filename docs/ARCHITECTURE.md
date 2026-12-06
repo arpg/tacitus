@@ -4207,6 +4207,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
 | `preprocessor/quick_answers.py` | Quick answers on the web chat: "done", "cancel", "send it" and "try again" as the whole message, answered in code when the conversation gives each one target (the Done button's write-back, the card's own Cancel, a pointer to the card, the failed message once more); the failed-turn record and the note for the session's next turn |
 | `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
+| `preprocessor/ledger_sync.py` | The mail sync (cron, every 15 minutes): the user's archive of a detector row's own mail closes it, of intake's other mail rows proposes (closes with his own message in the thread), of a row the EA wrote says nothing; an answer it cannot read is unknown and never closes. Its `reads` setting (owner-private `ledger-sync.json`, `ledger_sync.py reads --set`): `per-row` reads each row's message, and its thread when the id is gone; `listing` answers the rows from one whole listing of the inbox (`get_inbox_index`, used only when its length is the folder's count), leaves unread the rows no answer about mail out of the inbox can change, reads the rest as `per-row` does, and reads every row once a day; `shadow`, the default, decides `per-row` and compares the listing's plan. The record (`ledger-sync-reads.json`, counts and row ids) gives the weekly line on Home (`closure_scorecard.sync_line`) |
 | `preprocessor/mail_snapshot.py` | One listing of the inbox per tick for the scheduled readers: after `accounts.share_tick_reads` (the entry points of the mail tagger, the admissions sweep and the preprocessor's runs), `accounts.mail()` gives `SharedReads`, whose inbox window reads (up to three days; the tagger's list since its last tick) come from the last listing when it is younger than the reader's max age (60 s for the tagger, 150 s for the others) and no move came after it (`ea_moves.record` and every write through the wrapper retire it); one reader lists under a lock while the others wait; on Gmail the tagger's small read never makes a listing. The store is `<private_dir>/mail-snapshot/`, through owner_trust's checks; `status` gives each listing's age and the listings a day |
 | `preprocessor/mail_mediation.py` | ea-bot shim: SAFE/GATED verb classification, EA-Managed auto-hold carve-out, path confinement on both argv spellings, forwards a sanitized `EA_RUN_ID` and the caller's Graph breaker lane (`EA_GRAPH_LANE`; docs/RUNBOOK.md section 10); `RESIDENT_NET` and `sandbox_forward`, the calls a Codex turn's sandbox hands over to run as the resident with the network |
 | `preprocessor/mail_mediator.py` | owner-side service: holds the tokens, re-validates every request server-side, executes SAFE verbs with no shell; runs a Codex sandbox's resident-net calls and plugin scripts as the resident, never as the owner (`_handle_resident`) |
@@ -4272,14 +4273,21 @@ project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through
 `get-conversation`); only a contradiction, an unresolved claim or a
-negative claim resumes the session for the second pass. The triggers
-are named patterns in `preprocessor/reply_check.py`, with every
+negative claim goes to the second pass (`reply_check_pass.py`), on the
+harness that answered: a Claude turn resumes its session, a Codex turn
+gets a new Codex thread (`codex_turn.run_check`; `codex exec resume`
+drops the sandbox's writable roots, which a ledger read and a mail read
+need) whose prompt carries the user's message, the reply and the turn's
+commands. The first pass's staged files are claimed before the pass, so
+the pass can neither rewrite nor remove them, and their cards post at the
+turn's claim; a pass that fails or times out posts the first reply. The
+triggers are named patterns in `preprocessor/reply_check.py`, with every
 threshold the check and its report use; a pattern whose logged passes
-caught nothing is retired there with its count. The check runs only on
-a turn Claude answered (a resume reaches no turn another harness
-answered), and every turn it examines is one line of `reply-check.jsonl`:
-a bounce with its patterns, reads, change and cost, a turn that held
-with its time and cost. `reply_check_report.py` reads that log (and the
+caught nothing is retired there with its count. A turn the local model
+answered gets no check, and every turn it examines is one line of
+`reply-check.jsonl`: a bounce with its patterns, reads, change and cost,
+a turn that held with its time and cost, each naming its harness (a
+Codex turn's cost is a token figure). `reply_check_report.py` reads that log (and the
 bot log for older weeks): catches by trigger and pattern, time, cost
 and its share, a weekly table, a backtest of the trigger set, and the
 weekly line Home shows beside last week's closing line. With

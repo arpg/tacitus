@@ -120,6 +120,15 @@ Mail (`accounts.mail()`):
   `receivedDateTime`, `sentDateTime`, `lastModifiedDateTime`) of up to `top`
   messages of a thread, in no set order; [] for an unknown thread. Graph:
   GET /me/messages with a `conversationId eq '<id>'` filter.
+- get_inbox_index() -> dict. ledger_sync's listing: `{"id"` the inbox
+  folder's id as get_folder("inbox") gives it, `"total"` the count the
+  folder reports, `"messages"` every message in the inbox as `{"id",
+  "conversationId"}`, `"requests"` the requests it made`}`; a failed page
+  raises. Graph: GET /me/mailFolders/inbox (id, totalItemCount), then its
+  messages with $select=id,conversationId, 1000 a page. Gmail: the INBOX
+  label's messagesTotal, then users.messages.list over INBOX with spam and
+  trash included (every message parentFolderId reads as INBOX), 500 a
+  page, threadId as conversationId.
 - throttled_calls() -> int. How many calls in this process the service
   refused for rate; ledger_sync backs off on a rise.
 
@@ -222,6 +231,7 @@ MAIL_CONTRACT = {
     "get_folder": (("name",), "dict"),
     "get_message_fields": (("message_id", "fields"), "dict"),
     "get_conversation_fields": (("conversation_id", "fields", "top="), "list[dict]"),
+    "get_inbox_index": ((), "dict"),
     "throttled_calls": ((), "int"),
 }
 

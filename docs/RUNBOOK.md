@@ -336,6 +336,38 @@ The mail tagger and `ledger_sync check` back off further: a tick that met
 a 429 makes the job's next 3 ticks skip (`~/.ea/state/tick-backoff.json`)
 and logs one line per skip.
 
+### The ledger sync's reads
+
+`ledger_sync check` reads the mailbox one of three ways, the owner's
+setting `reads` in `~/.ea-private/ledger-sync.json`:
+
+| `reads` | Requests a run | What decides |
+|---|---|---|
+| `per-row` | about 1.3 a candidate row (its message, and its thread when the id is gone) | each row's own read |
+| `shadow` (default) | `per-row`'s, and 2 more | each row's own read; the listing's plan is compared with it |
+| `listing` | 2 (the inbox's count and its one-page listing), and the rows an answer can change | the listing, with every row read once a day |
+
+`python3 /opt/ea-system/preprocessor/ledger_sync.py reads` prints the
+setting, the last seven days (runs, runs compared, the plan's listed,
+skipped and read rows, disagreements, runs whose listing could not be
+used, and each way's requests on the compared runs) and the last
+disagreements by row id. Home's first visit of a week says how many there
+were last week.
+
+- A disagreement names a row whose listing answer differed from its own
+  read: a listed row its read did not find in the inbox, or a skipped row
+  its read found in the inbox or changed. One now and then is a move made
+  between the run's reads and its listing. Several, or one a day on the
+  same row, mean the listing misses something: keep `shadow` and look at
+  that row's mail.
+- A run whose listing cannot be used (its length is not the folder's
+  count, an id is listed twice, the listing failed) reads every row, so
+  it costs what `per-row` costs and decides as it does.
+- After a few days with no disagreement:
+  `python3 /opt/ea-system/preprocessor/ledger_sync.py reads --set listing`.
+  `--set shadow` or `--set per-row` goes back at once; the next run reads
+  the new setting.
+
 The closure scrubber's hourly check bounds its own reads
 (`closure_scrubber.read_graph`): Sent Items, the inbox and the archive for
 14 days, and the calendar from the earliest open scheduling row (7 days

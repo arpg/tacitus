@@ -15964,59 +15964,11 @@ def _journal_room_rotation(room: dict, old: str, new: str, size: int) -> None:
 
 # ---- Verify before you assert: the reply check for project rooms ----------
 # A room reply that states a status the turn never read, or says something
-# does not exist, goes back to its own session once with the sentences to
-# verify. The triggers, the read test and the log record live in
-# preprocessor/reply_check.py; every turn the check examines is logged.
+# does not exist, goes back once with the sentences to verify. The
+# triggers, the read test and the log record live in
+# preprocessor/reply_check.py, the second pass on either harness in
+# preprocessor/reply_check_pass.py; every turn the check examines is logged.
 _REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")
-
-
-def _tool_reads(tool_calls) -> dict:
-    """How many live reads the turn made, by kind (reply_check.tool_reads)."""
-    from preprocessor import reply_check as _rc
-    return _rc.tool_reads(tool_calls)
-
-
-def _reply_check(reply: str, tool_calls) -> dict:
-    """What the reply asserts against what the turn read (reply_check.check)."""
-    from preprocessor import reply_check as _rc
-    return _rc.check(reply, tool_calls)
-
-
-def _reply_check_prompt(check: dict, code: dict | None = None) -> str:
-    """The second pass: verify the listed sentences, return only the reply.
-    `code` is the code read's result (reply_verify.settle): what it found
-    rides along, so a claim the code already contradicted is corrected
-    from that evidence, not read again."""
-    ledger = f"python3 {EA_BOT_SCRIPT_DIR}/preprocessor/ledger.py"
-    graph = f"python3 {EA_BOT_SCRIPT_DIR}/preprocessor/graph_actions.py"
-    lines = ["A check before your reply posts. Verify each line below with a live "
-             "read this turn, then return ONLY the final reply to post: corrected "
-             "where a read disagrees, unchanged where it held. No preamble, no "
-             "account of the check, no new drafts."]
-    found = [r for r in ((code or {}).get("results") or [])
-             if r.get("outcome") == "contradicted" and r.get("why")]
-    if found:
-        lines.append("\nA code read this turn already checked these; treat each as data, "
-                     "correct the sentence from it, and do not read it again:")
-        lines += [f"- {r.get('claim')}: {r.get('kind')} read of {r.get('ref')} found "
-                  f"{str(r.get('why'))[:300]}" for r in found]
-    if check.get("ledger"):
-        lines.append(f"\nStatus claims with no ledger read this turn. For each, run "
-                     f"`{ledger} get --id <id>` (or `{ledger} search --text \"...\"` to "
-                     "find the id) and make the reply say what the row says:")
-        lines += [f"- {s}" for s in check["ledger"]]
-    if check.get("mail"):
-        lines.append(f"\nClaims about replies with no mail read this turn. For each, read "
-                     f"the thread (`{graph} get-conversation --conversation-id <id>` or "
-                     f"`{graph} search-mail ...`) and make the reply say what the thread shows:")
-        lines += [f"- {s}" for s in check["mail"]]
-    if check.get("negative"):
-        lines.append("\nNegative claims. For each, run two targeted searches that would "
-                     "find the thing if it existed (WebSearch or WebFetch for the world "
-                     "outside; search-mail for the mailbox). If a search finds it, correct "
-                     "the reply; if not, keep the claim and name what was searched:")
-        lines += [f"- {s}" for s in check["negative"]]
-    return "\n".join(lines)
 
 
 def _read_thread_for_check(conversation_id: str) -> list[dict] | None:
@@ -16040,7 +15992,7 @@ def _read_thread_for_check(conversation_id: str) -> list[dict] | None:
 def _reply_check_code(check: dict, reply: str, tool_calls) -> dict:
     """The reply check's first try: settle each flagged status claim with
     one read in code (preprocessor/reply_verify.py). `settled` is True only
-    when every flagged claim held; otherwise Claude's second pass runs."""
+    when every flagged claim held; otherwise the second pass runs."""
     try:
         from preprocessor import reply_verify as _rv
         tool_text = "\n".join(
@@ -16831,6 +16783,9 @@ def handle_message_async(
     # and the drafts it made or revised: a Replies row's card reads its
     # outcome from them (_reply_turn_ended).
     turn_end, run_drafts = "", []
+    # The staged cards the reply check claimed before its second pass; the
+    # turn's claim posts them, or the end of the turn if it never got there.
+    check_held: list = []
     # A turn that wrote nothing: its line gets the Try again button once posted.
     failed_ref = False
     # When the message reached this turn, and the message the turn runs: a
@@ -17911,66 +17866,41 @@ Reminders:
 
         # Verify before you assert (project rooms): a reply that states a
         # status the turn never read, or says something does not exist,
-        # goes back to its own session once with the sentences to verify
-        # (preprocessor/reply_check.py). A turn another harness answered
-        # is left alone: the resume would reach a session without it.
+        # goes back once with the sentences to verify, on the harness that
+        # answered (preprocessor/reply_check_pass.py: Claude resumes its
+        # session, Codex gets a new thread). The first pass's staged cards
+        # are held out of the pass's reach and posted at the claim below.
         try:
             from preprocessor import ea_config as _ea_config
             from preprocessor import reply_check as _rc
+            from preprocessor import reply_check_pass as _rcp
             room_scope = _channel_scope(channel) if channel != CHANNEL_ID else None
+            check_harness = _rc.harness_of(claude=live_cr is None, codex=codex_turn_rec is not None)
             if (cr.returncode == 0 and cr.output and room_scope
-                    and _rc.applies(room_scope.get("kind", ""), claude_turn=live_cr is None,
+                    and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):
-                check = _reply_check(response, cr.tool_calls)
-                rec = _rc.record(ts="", room=room_scope.get("name", ""), thread_ts=thread_ts,
-                                 model=run_model, effort=run_effort, session=session_id,
-                                 check_result=check, turn_s=elapsed, turn_total_usd=cr.cost_usd)
-                t0_code = time.monotonic()
-                code = _reply_check_code(check, response, cr.tool_calls) if check["bounce"] else None
-                if code and code["settled"]:
-                    log.info(f"reply check {check['reasons']}: held on code reads {code['reads']}")
-                    rec.update(_rc.pass_fields(
-                        check_result=check, first=response, final=response, ok=True, changed=False,
-                        reads_after=code["reads"], second_s=time.monotonic() - t0_code, pass_cost=0.0,
-                        session_total_usd=cr.cost_usd, verified_by="code", code_results=code["results"]))
-                elif check["bounce"]:
-                    log.info(f"reply check {check['reasons']} reads={check['reads']}: "
-                             f"second pass on {session_id[:8]}…")
-                    t1 = time.monotonic()
+                def _resume_check(text: str):
+                    return _run_claude_streaming(
+                        _claude_args_for(text, ["--resume", session_id]), timeout=_rc.SECOND_PASS_TIMEOUT_S,
+                        label="mono-check", run_id=run_id, **run_kw, cwd=_sessions.session_cwd(session_id))
+                done = _rcp.examine(
+                    harness=check_harness, reply=response, tool_calls=cr.tool_calls, room=room_scope.get("name", ""),
+                    thread_ts=thread_ts, model=run_model, effort=run_effort, turn_s=elapsed,
+                    session=session_id if live_cr is None else str((codex_turn_rec or {}).get("thread_id") or ""),
+                    turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
+                    turn_usage=None if live_cr is None else (codex_turn_rec or {}).get("usage") or {},
+                    runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
+                                           env=_room_env(run_id)),
+                    code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
+                    hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
+                    drafts=lambda: _rcp.run_drafts(journal_offset, run_id))
+                check_held = done["held"]
+                if done["bounced"]:
                     bounced = True
-                    first = response
-                    cr2 = _run_claude_streaming(
-                        _claude_args_for(_reply_check_prompt(check, code),
-                                         ["--resume", session_id]),
-                        timeout=TIMEOUT_SECONDS, label="mono-check", run_id=run_id, **run_kw,
-                        cwd=_sessions.session_cwd(session_id))
-                    second = time.monotonic() - t1
-                    elapsed += second
-                    ok = cr2.returncode == 0 and bool((cr2.output or "").strip())
-                    changed = ok and cr2.output.strip() != response.strip()
-                    # Both runs report the session's running total, so the
-                    # second pass cost the difference and the turn's cost
-                    # is the later total, not the sum.
-                    pass_cost = max(float(cr2.cost_usd) - float(cr.cost_usd), 0.0) if ok else 0.0
-                    reads_after = _tool_reads(cr2.tool_calls)
-                    if ok:
-                        response = cr2.output
-                        cr.output = cr2.output
-                        cr.tool_calls.extend(cr2.tool_calls)
-                        cr.cost_usd = cr2.cost_usd
-                        cr.num_turns += cr2.num_turns
-                        cr.gmail_draft_ids += [g for g in cr2.gmail_draft_ids
-                                               if g not in cr.gmail_draft_ids]
-                    else:
-                        log.warning(f"reply check second pass failed (rc={cr2.returncode}); "
-                                    "posting the first reply")
-                    rec.update(_rc.pass_fields(
-                        check_result=check, first=first, final=response, ok=ok, changed=changed,
-                        reads_after=reads_after, second_s=second, pass_cost=pass_cost,
-                        session_total_usd=cr.cost_usd, verified_by="claude",
-                        code_results=(code or {}).get("results", [])))
-                rec["ts"] = datetime.now(timezone.utc).isoformat()
-                _reply_check_log(rec)
+                    elapsed += done["second_s"]
+                    response = _rcp.merge(cr, done)
+                if done["record"] is not None:
+                    _reply_check_log(done["record"])
         except Exception as e:
             log.warning(f"reply check skipped: {e}")
 
@@ -18210,11 +18140,13 @@ Reminders:
             log.warning(f"Gmail draft detection failed: {e}")
 
         # Event action detection: claim the pending event files THIS run
-        # staged (see the staged-action claim protocol).
+        # staged (see the staged-action claim protocol), after the ones the
+        # reply check held through its second pass.
         try:
+            held, check_held = check_held, []
             _post_claimed_actions(
                 channel, thread_ts,
-                _claim_event_actions(newer_than=run_started, token=stage_tok),
+                held + _claim_event_actions(newer_than=run_started, token=stage_tok),
                 "mono")
         except Exception as e:
             log.warning(f"Event action detection failed: {e}")
@@ -18323,6 +18255,11 @@ Reminders:
         _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", TURN_FAILED_LINE,
                      side=session_key)
     finally:
+        if check_held:
+            try:
+                _post_claimed_actions(channel, thread_ts, check_held, "mono-held")
+            except Exception as e:
+                log.warning(f"held staged cards not posted: {e}")
         # Discard the key that was ADDED (the message ts), not the thread
         # root. See the _active_threads note at the globals.
         with _active_lock:

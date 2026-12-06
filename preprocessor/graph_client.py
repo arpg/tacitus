@@ -1973,8 +1973,9 @@ def get_flagged() -> list:
     return results
 
 
-# ledger_sync's three reads (accounts.py, the contract). Each makes the one
-# graph_get ledger_sync made itself before the accounts seam named them.
+# ledger_sync's reads (accounts.py, the contract). The first three each make
+# the one graph_get ledger_sync made itself before the accounts seam named
+# them; get_inbox_index is the listing its READS_LISTING path reads.
 
 def get_folder(name: str) -> dict:
     """A well-known folder's {"id"} ("inbox", "sentitems")."""
@@ -1998,6 +1999,34 @@ def get_conversation_fields(conversation_id: str, fields, top: int = 25) -> list
         "$top": top,
     })
     return data.get("value") or []
+
+
+# The page size of the inbox index: Graph's largest for messages, so an
+# inbox of up to this many messages is one request.
+INBOX_INDEX_PAGE = 1000
+
+
+def get_inbox_index() -> dict:
+    """Every message in the inbox by id and thread, and the count the folder
+    reports: {"id": the inbox folder's id, "total": its totalItemCount,
+    "messages": [{"id", "conversationId"}], "requests": the requests made}.
+    Two requests for an inbox of up to INBOX_INDEX_PAGE messages. A failed
+    page raises what graph_get raised, so the list is whole or absent;
+    ledger_sync uses it only when its length is the folder's count."""
+    folder = graph_get("/me/mailFolders/inbox", {"$select": "id,totalItemCount"})
+    made = 1
+    data = graph_get("/me/mailFolders/inbox/messages",
+                     {"$select": "id,conversationId", "$top": INBOX_INDEX_PAGE})
+    made += 1
+    found = list(data.get("value") or [])
+    while "@odata.nextLink" in data:
+        data = graph_get(data["@odata.nextLink"])
+        made += 1
+        found.extend(data.get("value") or [])
+    return {"id": folder.get("id"), "total": folder.get("totalItemCount"),
+            "messages": [{"id": m.get("id"), "conversationId": m.get("conversationId")}
+                         for m in found if isinstance(m, dict)],
+            "requests": made}
 
 
 # The other readers' reads and writes (accounts.READER_CONTRACT): the mail

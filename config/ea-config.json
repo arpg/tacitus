@@ -77,7 +77,7 @@
   "room_reply_check": true,
   "scheduling_digest": {"enabled": false},
   "scheduling_digest_note": "true: a scheduling turn on Claude or Codex carries the digest of the scheduling rules (prompts/CLAUDE-scheduling-remote.md, about 9.5 KB, without its on-prem-only lines) and one line naming the full file for the model to read when a rule question comes up, in place of skills/scheduling-rules.md (about 39 KB). The digest is used only while its stamp names the current rules file (python3 preprocessor/remote_sched_prompt.py check); otherwise the turn carries the full rules and the bot logs why. Off by default: run the scheduling evals before turning it on (docs/EVAL.md). The on-prem model's own scheduling prompt does not change.",
-  "room_reply_check_note": "Project rooms only. After a turn, a reply that states an item's status with no ledger or mail read behind it, or that says something does not exist, goes back to its own session once with the sentences to verify; the second pass returns the reply to post. Each bounce is logged to ~/.ea/logs/reply-check.jsonl. false switches the pass off.",
+  "room_reply_check_note": "Project rooms only. After a turn Claude or Codex answered, a reply that states an item's status with no ledger or mail read behind it, or that says something does not exist, goes back once with the sentences to verify (a Claude turn to its own session, a Codex turn to a new Codex thread); the second pass returns the reply to post, and a pass that fails or runs past five minutes posts the first reply. Each examined turn is logged to the owner's reply-check.jsonl. false switches the pass off.",
   "chat": {
     "frontend": "slack",
     "shadow": "",
