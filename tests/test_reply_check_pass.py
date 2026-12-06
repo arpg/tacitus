@@ -295,3 +295,20 @@ def test_a_first_pass_draft_the_pass_deleted_is_counted_and_its_own_draft_kept(t
     assert rcp.run_drafts(offset, "run-1")["created"] == {"AAMkFirst001", "AAMkCheck001"}
     clean = _examine("claude", _runner([Result(output=FIXED)]), drafts=lambda: rcp.run_drafts(offset, "run-1"))
     assert "drafts_lost" not in clean["record"]
+
+
+def test_the_prompt_names_flags_the_scripts_take():
+    """A flag the script does not take sends the pass through --help and
+    retries (a live Codex pass did, on `search --text`)."""
+    import subprocess
+    p = rcp.prompt({"ledger": ["X is still open"], "mail": ["Dana hasn't replied"], "negative": []},
+                   script_dir=str(ROOT))
+    for script, verb in (("ledger.py", "get"), ("ledger.py", "search"), ("graph_actions.py", "get-conversation"),
+                         ("graph_actions.py", "search-mail")):
+        named = re.findall(re.escape(f"{script} {verb}") + r"((?: --[a-z-]+ [^`]*?)+)`", p)
+        assert named, (script, verb)
+        flags = re.findall(r"--[a-z-]+", named[0])
+        helptext = subprocess.run([sys.executable, str(ROOT / "preprocessor" / script), verb, "--help"],
+                                  capture_output=True, text=True, timeout=60).stdout
+        for flag in flags:
+            assert flag in helptext, (script, verb, flag)

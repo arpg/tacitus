@@ -119,13 +119,13 @@ def prompt(check: dict, code: dict | None = None, *, script_dir: str, context: d
                   f"{str(r.get('why'))[:300]}" for r in found]
     if check.get("ledger"):
         lines.append(f"\nStatus claims with no ledger read this turn. For each, run "
-                     f"`{ledger} get --id <id>` (or `{ledger} search --text \"...\"` to "
+                     f"`{ledger} get --id <id>` (or `{ledger} search --query \"...\"` to "
                      "find the id) and make the reply say what the row says:")
         lines += [f"- {s}" for s in check["ledger"]]
     if check.get("mail"):
         lines.append(f"\nClaims about replies with no mail read this turn. For each, read "
                      f"the thread (`{graph} get-conversation --conversation-id <id>` or "
-                     f"`{graph} search-mail ...`) and make the reply say what the thread shows:")
+                     f"`{graph} search-mail --query \"...\"`) and make the reply say what the thread shows:")
         lines += [f"- {s}" for s in check["mail"]]
     if check.get("negative"):
         lines.append("\nNegative claims. For each, run two targeted searches that would "
