@@ -111,8 +111,6 @@ LINE_KINDS = (("Sent from ", "mail_program"), ("Sent.", "button"), ("Marked as s
               ("Done. You sent it", "told"), ("Revised.", "revised"), ("Deleted in ", "deleted"),
               ("This draft was deleted", "deleted"), ("Send cancelled", "cancelled"),
               ("Handled.", "handled"), ("No reply needed", "handled"))
-# The rows a draft answers, the reply rows first.
-_REPLY_TYPES = ("response_needed", "follow_up", "draft_pending", "scheduling")
 DIMENSIONS = (("type", "ledger type"), ("sender", "sender"), ("vip", "VIP sender"),
               ("contact", "contact"), ("age", "age of the thread when drafted"),
               ("ask", "the mail asks for a reply"), ("record", "record kind (mail privacy layer)"),
@@ -339,16 +337,24 @@ def _age_band(days: float | None, ladder: dict) -> str:
     return f"{ladder['ask']} days or more"
 
 
+def _reply_types() -> frozenset:
+    """The ledger types a reply delivers (their traits, never names)."""
+    try:
+        import ledger as _ledger
+    except ModuleNotFoundError:
+        from preprocessor import ledger as _ledger
+    return _ledger.types_with("reply_shaped") | _ledger.types_with("closes_on_reply")
+
+
 def _pick_row(ids: list[str], conv: str, by_id: dict, by_conv: dict) -> dict | None:
+    """The row a draft answers: one it names, else a reply row on its
+    conversation, else any row there."""
     for i in ids:
         if i in by_id:
             return by_id[i]
     rows = by_conv.get(conv) or []
-    for t in _REPLY_TYPES:
-        for r in rows:
-            if r.get("type") == t:
-                return r
-    return rows[0] if rows else None
+    replies = _reply_types()
+    return next((r for r in rows if r.get("type") in replies), rows[0] if rows else None)
 
 
 def collect(*, cards, sends=(), journal=(), runs=(), rows=(), sent_to=None, vips=frozenset(),
