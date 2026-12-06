@@ -15,6 +15,10 @@ Step 1 has the reads:
 
 Step 2 has the draft writes:
     python3 mail_actions.py create-draft --provider outlook|gmail --to <a,b> --subject <s> --body-file <f> [--cc <a>] [--bcc <a>] [--ledger-id <id>]...
+    python3 mail_actions.py create-draft --provider outlook|gmail --to <a,b> --subject <s> --no-body
+A new message with no text (--no-body) carries a file: attach-file adds
+it, and the send refuses such a draft while it has no file. A reply
+always has text.
     python3 mail_actions.py create-reply --provider outlook|gmail --message-id <id> --body-file <f> [--sender-only] [--force] [--cc <a>] [--ledger-id <id>]...
     python3 mail_actions.py create-reply --provider gmail --thread-id <id> --body-file <f> [--no-quote]
     python3 mail_actions.py update-draft --provider outlook|gmail --draft-id <id> --body-file <f> [--to <a>] [--cc <a>] [--ledger-id <id>]...
@@ -183,6 +187,8 @@ OWNER_ALLOWS_HELP = ("The owner's own words, quoted from this conversation, allo
                      "the institution, a p0 or p1 meeting or one he set up). Never your own words.")
 NO_HOLD_HELP = ("The owner said the times this draft offers are not to be held on his "
                 "calendar once it is sent.")
+NO_BODY_HELP = ("A new message with no text, when the owner asks for a file sent that way. "
+                "Add the file with attach-file: the send refuses the draft while it has none.")
 
 
 def _gmail_time_refusal(args, acct: str, body: str) -> dict | None:
@@ -276,7 +282,12 @@ def _provider_argv(args, acct: str | None) -> tuple[list[str], str]:
         if args.fingerprint:
             argv.append(f"--fingerprint={args.fingerprint}")
         return argv, ""
-    if verb not in ("delete-draft", "preflight-check"):
+    if verb == "create-draft" and args.no_body:
+        # graph_actions requires --body: an empty one goes with the flag.
+        argv += ["--body=", "--no-body"] if outlook else ["--no-body"]
+        for lid in args.ledger_id or []:
+            argv += ["--ledger-id", lid]
+    elif verb not in ("delete-draft", "preflight-check"):
         # graph_actions reads --body-file over --body, which it requires.
         argv += (["--body", "-", "--body-file", args.body_file] if outlook
                  else ["--body-file", args.body_file])
@@ -738,7 +749,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cdraft.add_argument("--account", default=None, help=acct_help)
     p_cdraft.add_argument("--to", required=True, help="Comma-separated addresses")
     p_cdraft.add_argument("--subject", required=True)
-    p_cdraft.add_argument("--body-file", required=True, dest="body_file")
+    text = p_cdraft.add_mutually_exclusive_group(required=True)
+    text.add_argument("--body-file", dest="body_file")
+    text.add_argument("--no-body", action="store_true", dest="no_body", help=NO_BODY_HELP)
     p_cdraft.add_argument("--cc", default=None)
     p_cdraft.add_argument("--bcc", default=None, help="Gmail only")
     p_cdraft.add_argument("--content-type", default=None, choices=["Text", "HTML"],

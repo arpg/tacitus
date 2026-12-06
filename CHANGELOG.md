@@ -6,6 +6,11 @@ repository that preceded it.
 
 ## Unreleased
 
+- **A file can go by email with no message text.** When you ask for a
+  file sent with no words, Tacitus makes the draft with `create-draft
+  --no-body` and attaches the file; the Send card says "No message text"
+  and names the file. Send still refuses a message with no text and no
+  file, and a reply still needs words.
 - **The install steps use the product's name.** The steps setup lists,
   the root step's lines and the installer name the assistant from the
   brand, and the installer checks the brand's name with the app's own

@@ -505,6 +505,40 @@ def test_gmail_unchanged_sends_and_changed_is_refused():
         assert gm.send_draft(GMAIL, GDRAFT)["status"] == "blocked"
 
 
+def test_a_message_with_no_text_sends_only_with_a_file():
+    """create-draft --no-body makes a message that is only its file. The
+    send verb's own last check refuses one with no file, on both mail
+    systems, even with a valid token for exactly that content."""
+    for files, sends in ((True, True), (False, False)):
+        with sandbox(), outlook() as fake:
+            fake.msg.update(subject="Report", body={"contentType": "Text", "content": ""})
+            if not files:
+                fake.atts = []
+            out = _cli_send(DRAFT, gc.draft_fingerprint(DRAFT))
+            assert (out.get("status") == "sent") is sends, (files, out)
+            assert len(fake.sent) == (1 if sends else 0), files
+            if not sends:
+                assert out["status"] == "blocked" and "no file is attached" in out["errors"][0]
+        with sandbox(), gmail() as fake:
+            fake.raw = _mime(subject="Report", body="",
+                             files=(("report.pdf", b"PDF1"),) if files else ())
+            fp = gm.get_draft(GMAIL, GDRAFT, with_fingerprint=True)["fingerprint"]
+            out = _cli_send_gmail(fp)
+            assert (out.get("status") == "sent") is sends, (files, out)
+            assert len(fake.sent) == (1 if sends else 0), files
+            if not sends:
+                assert out["status"] == "blocked" and "no file is attached" in out["errors"][0]
+    # an HTML part with only markup and spaces is no text either
+    with sandbox(), gmail() as fake:
+        m = MIMEMultipart("alternative")
+        m["From"], m["To"], m["Subject"] = GMAIL, "Pat <pat@example.org>", "Report"
+        m.attach(MIMEText(" \n", "plain", "utf-8"))
+        m.attach(MIMEText('<div dir="ltr"><br>&nbsp;</div>', "html", "utf-8"))
+        fake.raw = m.as_bytes()
+        fp = gm.get_draft(GMAIL, GDRAFT, with_fingerprint=True)["fingerprint"]
+        assert _cli_send_gmail(fp)["status"] == "blocked" and fake.sent == []
+
+
 def test_a_scheduled_send_with_a_changed_draft_is_dropped():
     with sandbox() as (_tmp, posts), outlook() as fake:
         fp = gc.draft_fingerprint(DRAFT)
@@ -1460,6 +1494,28 @@ def test_the_card_names_remote_resources():
     sched = ns["_schedule_card"]("C1", "T1", DRAFT, _draft("hi", resource_warning=warn),
                                  "2026-10-20T09:00", "tomorrow 9:00")
     assert warn in sched.lines
+
+
+def test_the_card_of_a_message_with_no_text_says_so_and_names_its_files():
+    from preprocessor.chat import card_text as CT
+    ns = _card_ns()
+    one = _draft("", subject="Report", attachments=["report.pdf"])
+    card = ns["_send_card"]("C1", "T1", DRAFT, one)
+    line = f"*No message text.* 1 file attached: {CT.inert('report.pdf', 300)}."
+    assert line in card.lines and card.body == ""
+    assert card.actions[0].id == "approve_send"
+    assert not any(":x:" in ln or "empty" in ln.lower() for ln in card.lines)
+    two = _draft("", subject="Report", attachments=["a.pdf", "b.xlsx"])
+    assert any(ln.startswith("*No message text.* 2 files attached: ")
+               for ln in ns["_send_card"]("C1", "T1", DRAFT, two).lines)
+    sched = ns["_schedule_card"]("C1", "T1", DRAFT, one, "2026-10-20T09:00", "tomorrow 9:00")
+    assert line in sched.lines
+    # text, a quoted thread or no file: no such line
+    for draft in (_draft("See attached.", attachments=["report.pdf"]),
+                  _draft("", quoted="Old message.", attachments=["report.pdf"]),
+                  _draft("")):
+        assert not any("No message text" in ln
+                       for ln in ns["_send_card"]("C1", "T1", DRAFT, draft).lines), draft
 
 
 def test_a_resource_address_cannot_forge_a_card_line():
