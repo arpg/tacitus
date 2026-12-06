@@ -135,14 +135,14 @@ if CI_MODE:
         red(f"ea-config.json: routing: {'; '.join(problems + [f'{t} is not named' for t in missing])}")
 
 # ---- role-vocabulary.json (preprocessor/role_vocabulary.py) ----
-# The templates: the shipped default and the academic example. A live
-# install: its own file, when it has one (none is the designed default).
+# The templates: the general pack's (the shipped default) and the academic
+# pack's. A live install: its own file, when it has one (none is the
+# designed default).
 print("\nRole vocabulary:")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 import role_vocabulary  # noqa: E402
-_vocab_files = ([CONFIG_DIR / "defaults" / "role-vocabulary.json",
-                 CONFIG_DIR / "examples" / "academic" / "role-vocabulary.json",
-                 CONFIG_DIR / "examples" / "academic" / "earlier-installs.json"]
+_vocab_files = ([role_vocabulary.DEFAULT_FILE, role_vocabulary.ACADEMIC_FILE,
+                 role_vocabulary.EARLIER_FILE]
                 if CI_MODE else [CONFIG_DIR / "role-vocabulary.json"])
 for _path in _vocab_files:
     if not CI_MODE and not _path.exists():
@@ -157,6 +157,31 @@ for _path in _vocab_files:
         red(f"{_path}: {'; '.join(_problems)}")
     else:
         green(f"{_path.parent.name}/{_path.name}: every key passes its check")
+
+# ---- packs (preprocessor/packs.py) ----
+# The templates: every pack directory the repository ships. A live install:
+# the copy of its choice, when it has one (none: its profile decides).
+print("\nPacks:")
+import packs  # noqa: E402
+if CI_MODE:
+    for _name in packs.names():
+        _problems = packs.check_dir(packs.PACKS_DIR / _name)
+        if _problems:
+            red(f"packs/{_name}: {'; '.join(_problems)}")
+        else:
+            green(f"packs/{_name}: every file passes its check")
+else:
+    _choice = CONFIG_DIR / packs.FILE_NAME
+    if not _choice.exists():
+        green(f"{packs.FILE_NAME}: none; the profile picks the pack ({packs.chosen(EA_DIR)[0]})")
+    else:
+        _doc = packs._read_json(_choice)
+        _name = packs.resolve_name(_doc.get("pack")) if isinstance(_doc, dict) else None
+        if _name:
+            green(f"{packs.FILE_NAME}: the {_name} pack")
+        else:
+            red(f"{packs.FILE_NAME}: names no pack the repository ships")
+
 
 def _chat_frontend() -> str:
     try:
