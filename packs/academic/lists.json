@@ -1,0 +1,23 @@
+{
+  "_doc": "The academic pack's word lists (preprocessor/packs.py LISTS): the roles that make a reply the user's decision, matched as whole words in any case, and the kinds of confidential mail the mail record names. The funder and agency keywords and the confirmation senders are in role-vocabulary.json.",
+  "lists": {
+    "rail_roles": [
+      "dean",
+      "program officer",
+      "program manager",
+      "provost",
+      "chancellor"
+    ],
+    "sensitive_kinds": [
+      "none",
+      "student-record",
+      "personnel",
+      "health",
+      "letter",
+      "manuscript-review",
+      "legal-financial",
+      "admissions",
+      "other"
+    ]
+  }
+}

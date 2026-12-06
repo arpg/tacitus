@@ -1,5 +1,5 @@
 {
-  "_doc": "The first-week question bank (preprocessor/onboarding.py). The morning briefing asks one a day in a chat mode; the reviewer mode answers them in one sitting (onboarding.py ask, scripts/install/user_init.py --phase preferences). An answer becomes a rule in ~/.ea/config/preferences.json: kind and scope come from the question, text is `topic: <the answer>`, quote is the answer, source is onboarding. Order is the order asked. No institution or personal names here: the user supplies those in the answers. A question with `privacy` records a keep rule (privacy_rules.py): the answer picks a level from `answers` (a number or the words), and the rule's text is that level's line in `rule_texts`. A question with `requires: local-model` is asked only where the user's own model is set up. A question's topic, question, why and example say {assistant} where the assistant's name goes; onboarding.py puts in the name from the install's brand (docs/brand.md).",
+  "_doc": "The first-week question bank (preprocessor/onboarding.py). The morning briefing asks one a day in a chat mode; the reviewer mode answers them in one sitting (onboarding.py ask, scripts/install/user_init.py --phase preferences). An answer becomes a rule in ~/.ea/config/preferences.json: kind and scope come from the question, text is `topic: <the answer>`, quote is the answer, source is onboarding. Order is the order asked, unless the install's pack orders them (its first_questions). A pack adds the questions only its kind of work needs and may word these its own way (packs/<id>/questions.json, preprocessor/packs.py). No institution or personal names here: the user supplies those in the answers. A question with `privacy` records a keep rule (privacy_rules.py): the answer picks a level from `answers` (a number or the words), and the rule's text is that level's line in `rule_texts`. A question with `requires: local-model` is asked only where the user's own model is set up. A question's topic, question, why and example say {assistant} where the assistant's name goes; onboarding.py puts in the name from the install's brand (docs/brand.md).",
   "version": 1,
   "questions": [
     {
@@ -9,7 +9,7 @@
       "topic": "Senders never to bury",
       "question": "Whose mail must never be buried, whatever else is going on?",
       "why": "The briefing ranks these senders first and never folds them into a digest.",
-      "example": "My department chair, my program officers and my own students."
+      "example": "My manager, my two biggest clients and my accountant."
     },
     {
       "id": "skip-lists",
@@ -18,7 +18,7 @@
       "topic": "Lists and newsletters to skip",
       "question": "Which newsletters or mailing lists should {assistant} skip entirely?",
       "why": "A skipped list is archived in code and never reaches a briefing.",
-      "example": "The campus events digest and every vendor newsletter."
+      "example": "The building's events digest and every vendor newsletter."
     },
     {
       "id": "urgent-means",
@@ -27,7 +27,7 @@
       "topic": "What counts as urgent",
       "question": "What makes an item urgent enough to lead your briefing?",
       "why": "The briefing uses its URGENT framing only for what you call urgent.",
-      "example": "A grant deadline inside 48 hours or a student in trouble; a reminder is never urgent."
+      "example": "A contract deadline inside 48 hours or a client in trouble; a reminder is never urgent."
     },
     {
       "id": "never-alone",
@@ -36,7 +36,7 @@
       "topic": "Never done without asking",
       "question": "What should {assistant} never do on its own, even where the autonomy tiers allow it?",
       "why": "This rule is checked before any do-and-tell action.",
-      "example": "Never archive mail from students; never fill a poll for me."
+      "example": "Never archive mail from clients; never fill a poll for me."
     },
     {
       "id": "protected-days",
@@ -45,7 +45,7 @@
       "topic": "Protected days and blocks",
       "question": "Which days or blocks should stay free of meetings?",
       "why": "A standing rule for the drafts and the briefing. The scheduler reads its rules only from the EA-Managed calendar, so to make a block hard, add an nm event there (docs/SETUP.md 'The EA-Managed calendar').",
-      "example": "Tuesday mornings are writing time; the first week of a semester is off limits."
+      "example": "Tuesday mornings are focus time; the last week of a quarter is off limits."
     },
     {
       "id": "quiet-times",
@@ -63,7 +63,7 @@
       "topic": "Sign-off and tone in drafts",
       "question": "How do you sign off, and what tone do you want in drafts written as you?",
       "why": "The writer follows this before any style it infers from sent mail.",
-      "example": "Sign with my first name; short and warm with students, formal with sponsors."
+      "example": "Sign with my first name; short and warm with colleagues, formal with clients."
     },
     {
       "id": "never-draft-to",
@@ -72,16 +72,16 @@
       "topic": "Never draft to without asking",
       "question": "Who should {assistant} never draft to without asking you first?",
       "why": "A reply to such a person is surfaced as a question, never staged as a draft.",
-      "example": "My dean, anyone at a funding agency, and journalists."
+      "example": "My director, anyone at a regulator, and journalists."
     },
     {
       "id": "standing-facts",
       "scope": "*",
       "kind": "fact",
       "topic": "Standing facts",
-      "question": "Which standing facts about your roles, grants or eligibility should {assistant} always know?",
+      "question": "Which standing facts about your roles, contracts or eligibility should {assistant} always know?",
       "why": "A fact here corrects the briefing instead of being guessed again each day.",
-      "example": "I am not eligible for early-career awards; my lab is funded through 2028."
+      "example": "I work four days a week; my main contract runs through 2028."
     },
     {
       "id": "briefing-length",
@@ -91,47 +91,6 @@
       "question": "Do you want a short briefing or a full one?",
       "why": "Short keeps the do-list and one bookkeeping line; full keeps every section.",
       "example": "Short on weekdays; full on Monday."
-    },
-    {
-      "id": "funding-skip",
-      "scope": "funding",
-      "kind": "avoid",
-      "topic": "Funding never worth showing",
-      "question": "Which funding opportunities are never worth showing you?",
-      "why": "The funding scan drops them before they reach a briefing or a digest.",
-      "example": "Standing BAAs, small internal seed grants and anything that needs industry match."
-    },
-    {
-      "id": "reviewing-asks",
-      "scope": "manuscripts",
-      "kind": "instruction",
-      "topic": "Reviewing and editorial requests",
-      "question": "How should {assistant} handle requests to review or edit?",
-      "why": "Review invitations are triaged on this rule before they reach you.",
-      "example": "Decline anything outside my field; accept at most one review a month."
-    },
-    {
-      "id": "applicant-mail",
-      "scope": "privacy",
-      "kind": "instruction",
-      "topic": "Mail from prospective students",
-      "question": "Once you have written back to a prospective student, how much of their mail may the assistant see?",
-      "why": "Their mail stays on your machine until you write back, and their files always do. Answer 1 to keep it all there, 2 for facts only (who wrote, when, and the times they offered or took), or 3 for a short summary made on your machine, the default. With 3 the assistant can remind you of a reply you owe and set up the meeting you offered.",
-      "example": "3. A summary is fine once I have answered them.",
-      "requires": "local-model",
-      "privacy": {
-        "match": "engaged"
-      },
-      "answers": {
-        "1": "local",
-        "2": "facts",
-        "3": "summary"
-      },
-      "rule_texts": {
-        "local": "Mail from prospective students stays on your machine, also after you write back.",
-        "facts": "Once you have written to an applicant, the assistant sees only who wrote, when, and the times they offered or took.",
-        "summary": "Once you have written to an applicant, the assistant may read a short summary of their mail, made on your machine. It never reads the mail itself."
-      }
     }
   ]
 }

@@ -76,6 +76,7 @@ sys.path.insert(0, str(HERE))
 import closure  # noqa: E402
 import item_change  # noqa: E402
 import ledger as _ledger  # noqa: E402
+import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
 
 LOG_NAME = "ledger-reconcile.log"
@@ -503,12 +504,14 @@ def items_for(group: dict, *, index: dict, df: dict[str, int], user: set[str],
 
 # ── the judge ─────────────────────────────────────────────────────────
 
-SYSTEM = """You reconcile a professor's obligation ledger with his mail for his assistant. Answer with JSON only.
+# The role sentence and who "the user" is come from the install's pack
+# (packs.fill).
+SYSTEM = _packs.fill("""<<reconcile.role>> Answer with JSON only.
 
 {profile}
 It is {now}.
 
-You get one group of open ledger rows ({group}) and, for each, what the mail shows: the row's own thread as a list of messages (date, who, a one-line gist, the ask), or candidate threads (T refs) that may be the row's thread. "the user" is the professor. A thread or a row marked kept shows its title, counts and dates only. Nothing here is the mail's text.
+You get one group of open ledger rows ({group}) and, for each, what the mail shows: the row's own thread as a list of messages (date, who, a one-line gist, the ask), or candidate threads (T refs) that may be the row's thread. <<reconcile.user>> A thread or a row marked kept shows its title, counts and dates only. Nothing here is the mail's text.
 
 For every row, by its ref, answer:
 - verdict: "done" when the thread shows the row's work happened (he replied to the person who asked, the thing was sent, the meeting was placed, the question was answered); "duplicate" when another row in this group (give `of`) carries the same work; "lapsed" when the row's only work was a chance that ended at a time now past (a vote, an RSVP, a registration, a sign-up, a call for nominations or volunteers, going to an event) and the thread shows it ended (the event was held, the results came out, the window closed); else "open". Never say done because time passed, and never because the row's note sounds finished: the thread must show it. Work he still owes after its date (a letter, a review, a report, a form) is never lapsed.
@@ -521,7 +524,7 @@ For every row, by its ref, answer:
 
 Answer with a JSON array of objects {{"ref", "verdict", "of", "thread", "note", "why"}}, one per row, no other text.
 
-{rules}"""
+{rules}""")
 
 
 def _profile() -> str:
@@ -529,7 +532,7 @@ def _profile() -> str:
         import mail_privacy
         return mail_privacy._profile_line()
     except Exception:
-        return "The user is a university professor."
+        return _packs.fragment("profile.none", who="The user")
 
 
 def _rules() -> str:

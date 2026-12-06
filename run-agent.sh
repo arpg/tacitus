@@ -216,7 +216,15 @@ case "$AGENT" in
         # nothing is moved, answered or ledgered. An empty week exits
         # quietly before Claude is invoked.
         PREPROCESS_MODE="admissions-digest"
-        SKILL_FILE="$SKILL_DIR/admissions-digest.md"
+        # A skill of the academic pack (packs/academic/skills/): packs.py
+        # names the file the install's pack gives it. A pack without it
+        # runs no admissions digest.
+        SKILL_FILE=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/packs.py" \
+            skill-path admissions-digest 2>>"$LOG_FILE") || SKILL_FILE=""
+        if [[ ! -f "$SKILL_FILE" ]]; then
+            log "Done (the install's pack has no admissions digest)."
+            exit 0
+        fi
         ;;
     *)
         echo "Unknown agent: $AGENT"

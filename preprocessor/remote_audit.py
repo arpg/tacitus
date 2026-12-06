@@ -58,6 +58,7 @@ sys.path.insert(0, str(HERE))
 import keep_gate  # noqa: E402
 import ledger as _ledger  # noqa: E402
 import case_surface  # noqa: E402
+import packs as _packs  # noqa: E402
 import remote_briefing as rb  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -179,20 +180,21 @@ AUDIT_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "handoffs": rb._items("ref", "why", "task")},
     "required": ["critical", "important", "patterns", "handoffs"]}
 
-AUDIT_PROMPT = """You write the weekly audit of a professor's open work for the assistant. Answer with JSON only, in the schema.
+# The role sentence and who waits come from the install's pack (packs.fill).
+AUDIT_PROMPT = _packs.fill("""<<audit.role>> Answer with JSON only, in the schema.
 
 {profile}
 It is {now}.
 
 Use only the items given, and pick them by ref. Write short plain sentences. Never write an em-dash.
 
-- critical: at most 8 refs that need action this week: a deadline within seven days, a consequence if it slips, a sponsor or program officer waiting. `why` is one short sentence from the item's facts.
+- critical: at most 8 refs that need action this week: a deadline within seven days, a consequence if it slips, <<audit.waiting>>. `why` is one short sentence from the item's facts.
 - important: at most 8 more refs that need action within about a month, each with a short why.
 - patterns: at most 4 short observations that the items show across the week: kinds of mail that wait, senders who wait long, work that keeps slipping. Say nothing the items do not show.
-- handoffs: at most 3 refs that need more than these facts: a whole-thread read to know whether a reply is needed, a report or proposal to draft, a reply to a program officer. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model.
+- handoffs: at most 3 refs that need more than these facts: a whole-thread read to know whether a reply is needed, a report or proposal to draft, <<audit.handoff>>. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model.
 Never state anything about the calendar: you cannot see it. Never call an item done; the ledger decides that.
 
-{rules}"""
+{rules}""")
 
 
 def _prompt_items(cands: dict[str, dict]) -> list[dict]:

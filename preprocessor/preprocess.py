@@ -33,6 +33,7 @@ import accounts
 graph = accounts.mail()
 calendar_client = accounts.calendar()
 import institution as _institution
+import packs as _packs
 import role_vocabulary as _vocab
 import google_calendar_client as gcal
 # The one availability model (token preferences + merged busy time). The
@@ -1975,8 +1976,10 @@ DEADLINE_PATTERN = re.compile(
 
 # Sender domain -> deadline category. Personal vendors (insurers, banks,
 # clubs) belong in config/deadline-senders.json; the code keeps only the
-# institutional default: the institution's own domains are "university".
-_DEADLINE_SENDERS_FALLBACK = {d: "university" for d in _institution.domains()}
+# institutional default: the institution's own domains take the install's
+# pack's word for them ("university" in the academic pack, "work" in general).
+_DEADLINE_SENDERS_FALLBACK = {d: _packs.fragment("deadline.institution")
+                              for d in _institution.domains()}
 DEADLINE_SENDERS = _load_config_json("deadline-senders.json", _DEADLINE_SENDERS_FALLBACK)
 
 
@@ -3451,8 +3454,8 @@ def run_list_digest() -> dict:
 
 
 def run_admissions_digest() -> dict:
-    """The weekly admissions-inquiry digest input for
-    skills/admissions-digest.md: the last week of the admissions-inquiries
+    """The weekly admissions-inquiry digest input for the academic pack's
+    admissions-digest skill: the last week of the admissions-inquiries
     folder, grouped by sender. The logic lives in admissions_filter.py."""
     import admissions_filter
     if not admissions_filter.enabled():

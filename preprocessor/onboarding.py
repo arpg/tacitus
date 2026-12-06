@@ -50,11 +50,13 @@ from pathlib import Path
 try:
     import brand as _brand
     import ea_config as _ea_config
+    import packs as _packs
     import preferences as _prefs
     import resident_io as _rio
 except ModuleNotFoundError:  # imported as preprocessor.<mod>
     from preprocessor import brand as _brand
     from preprocessor import ea_config as _ea_config
+    from preprocessor import packs as _packs
     from preprocessor import preferences as _prefs
     from preprocessor import resident_io as _rio
 
@@ -105,11 +107,21 @@ def named(question: dict, name: str | None = None) -> dict:
 
 def load_bank(path: Path | None = None) -> list[dict]:
     """The questions, in the order they are asked, each with the
-    assistant's name in it."""
+    assistant's name in it. The shipped bank (no `path`) comes with the
+    install's pack: its wording of these questions, the questions only its
+    kind of work needs, and its order (packs.first_week_questions)."""
+    shipped = path is None
     path = BANK_FILE if path is None else Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     questions = raw.get("questions") if isinstance(raw, dict) else raw
-    return [named(q) for q in (questions or []) if isinstance(q, dict)]
+    questions = [q for q in (questions or []) if isinstance(q, dict)]
+    if shipped:
+        try:
+            questions = _packs.first_week_questions(questions)
+        except Exception as e:  # the bank still asks its own questions
+            print(f"onboarding: the pack's questions are left out ({type(e).__name__})",
+                  file=sys.stderr)
+    return [named(q) for q in questions]
 
 
 def validate_bank(questions: list[dict]) -> list[str]:

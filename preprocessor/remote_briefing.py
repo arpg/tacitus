@@ -101,6 +101,7 @@ import draft_gate  # noqa: E402
 import institution as _institution  # noqa: E402
 import keep_gate  # noqa: E402
 import ledger as _ledger  # noqa: E402
+import packs as _packs  # noqa: E402
 import case_surface  # noqa: E402
 import item_context  # noqa: E402
 import item_work  # noqa: E402
@@ -124,7 +125,9 @@ ESCALATE_AGAIN = timedelta(days=7)
 QUEUE_MAX_AGE = timedelta(hours=72)
 _MONEY = re.compile(r"\$\s?\d|\b(budget|invoice|payment|reimburs\w*|contract|agreement|legal|"
                     r"lawyer|nda|salary|offer letter|purchase order)\b", re.I)
-_ROLES = re.compile(r"\b(dean|program officer|program manager|provost|chancellor)\b", re.I)
+# The roles that make a reply the user's decision: the install's pack's
+# `rail_roles` (packs.py; the academic pack: dean, program officer, ...).
+_ROLES = _packs.words_pattern("rail_roles")
 _DECLINE = re.compile(r"\b(declin\w*|turn (it|this|them) down|not able to|unable to|can(no|')t)\b", re.I)
 
 def _card_place() -> str:
@@ -532,7 +535,9 @@ AFTERNOON_SCHEMA = {"type": "object", "additionalProperties": False, "properties
     "since_morning": _items("ref", "line"), "pending": _items("ref", "line")},
     "required": ["since_morning", "pending"]}
 
-MORNING_PROMPT = """You plan a professor's morning briefing for his assistant. Answer with JSON only, in the schema.
+# The role sentence and the rail's words come from the install's pack
+# (packs.fill: each <<key>> is a fragment).
+MORNING_PROMPT = _packs.fill("""<<briefing.morning>> Answer with JSON only, in the schema.
 
 {profile}
 It is {now}.
@@ -541,16 +546,16 @@ He wants an ordered do-list fitted to the gaps in his day, then the flexes, then
 
 - get_done_today: at most 5 refs, in the order to do them. Start from today_top's order. Drop an item whose summary or last action shows it is settled. An item with `wrote_since` (he has written to that person since their mail) or `in_slack` goes in only if the ask is plainly still open, and the why says what he already did. An item with `replied_earlier` is a new message in a thread he already answered: it goes in, or gets a draft, only when it asks him something new. You may promote an item the ranking cannot see, and the why says so. `when` is a window from today's free time ("before your 9:30", "in the 1-2:30 gap", "first thing"). `why` is a few words on what is left to do or what it unblocks; never the due date alone, which code adds from `due_in`. An item tagged optional asks nothing of him: it never goes in get_done_today or needs_you. A meeting is on his calendar, not a to-do: it goes in only for work he must do before it.
 - flexes: at most 4 more refs, one short line each.
-- drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; a dean or a program officer; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.
+- drafts: replies he would send that the item's summary and ask already answer: a yes, an answer he gave before, a link or a form, an intro, a meeting he already agreed. For each, what the reply must say in one or two sentences. When their ask is a question only he can answer (what he plans, what he needs, his use case, his preference), the reply only thanks them and says he will follow up; never answer for him, and never repeat their own message back to them. Never draft for money, a contract or a legal matter; <<rail.senior>>; a decline; a decision only he can make; mail where he is only copied. Those go to needs_you.
 - An item with `owner_said` is a thread he already decided: his words in quotes, else what he did. Never draft against it and never put it on the do-list; when it says no reply goes out or that he marked it as needing no reply, leave it to code, which asks him once.
 - An item of kind `letter` (a letter he writes for a person, with all its destinations) or `case` (a review, a form or a report he owes, with all its parts) is work with dates, never a reply: it goes in get_done_today when its next date is close, else in flexes or nowhere (code lists it on its own line). Never in drafts, needs_you or escalate.
 - needs_you: refs with the decision in one line, and what happens once he decides.
 - escalate: at most 3 refs that need more than a reply or a decision: a document to write, a multi-step task, a reply the summary does not say enough to write. Give why, and the task for the assistant. Never an item marked `kept`: it stays on his own model, so it goes to needs_you.
 A ref goes in at most one of drafts, needs_you and escalate.
 
-{rules}"""
+{rules}""")
 
-AFTERNOON_PROMPT = """You write a professor's short afternoon update for his assistant. Answer with JSON only, in the schema.
+AFTERNOON_PROMPT = _packs.fill("""<<briefing.afternoon>> Answer with JSON only, in the schema.
 
 {profile}
 It is {now}. The morning briefing already covered the day.
@@ -559,7 +564,7 @@ It is {now}. The morning briefing already covered the day.
 - pending: at most 4 open items (any ref) with no action today that still need him, one short line each. An item of kind `letter` or `case` is work he delivers, never a reply; code lists the work due soon itself.
 Write short plain sentences. Never write an em-dash. Use only the items given, and pick them by ref.
 
-{rules}"""
+{rules}""")
 
 
 _TIME = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$")
@@ -802,7 +807,7 @@ def _profile() -> str:
         import mail_privacy
         return mail_privacy._profile_line()
     except Exception:
-        return "The user is a university professor."
+        return _packs.fragment("profile.none", who="The user")
 
 
 def _rules() -> str:
@@ -873,7 +878,7 @@ def acknowledgement_brief(cand: dict, reply_must_say: str) -> str:
 
 # The rails' words, by their typed name (ledger.REPLY_RAILS); `outside`
 # says the institution's own phrase.
-RAIL_WORDS = {"dean": "a dean or a program officer", "money": "money, a contract or a legal matter",
+RAIL_WORDS = {"dean": _packs.fragment("rail.senior"), "money": "money, a contract or a legal matter",
               "decline": "a decline", "copied": "you are only copied"}
 
 
@@ -1121,7 +1126,7 @@ BACKLOG_SCHEMA = {"type": "object", "additionalProperties": False, "properties":
         "required": ["ref", "action", "text", "choices"]}}},
     "required": ["replies"]}
 
-BACKLOG_PROMPT = """You clear a professor's reply backlog for his assistant. Answer with JSON only, in the schema.
+BACKLOG_PROMPT = _packs.fill("""<<briefing.backlog>> Answer with JSON only, in the schema.
 
 {profile}
 It is {now}.
@@ -1129,13 +1134,13 @@ It is {now}.
 Each item is a mail thread where the other side wrote last and he has not answered; `waiting_days` says for how long. `thread` is its last messages, oldest first, and `own` marks his. Give every ref exactly one answer.
 
 - draft: a reply he would send that the thread already answers: a yes, a thanks, an answer he gave before, a link or a form, an intro, a meeting he already agreed. `text` is what the reply must say, in one or two sentences. Never answer a question only he can answer, and never repeat their own message back to them.
-- decide: he must choose first: money, a contract or a legal matter; a dean or a program officer; a decline; a question only he can answer; work that must be done before the reply. `text` is the question for him in one line, with the choices when the thread gives them. `choices` is the two or three answers he could give when the question has that few, each one whole in a few words ("Yes, I will review it", "No, not this term"); his pick becomes the reply.
+- decide: he must choose first: money, a contract or a legal matter; <<rail.senior>>; a decline; a question only he can answer; work that must be done before the reply. `text` is the question for him in one line, with the choices when the thread gives them. `choices` is the two or three answers he could give when the question has that few, each one whole in a few words ("Yes, I will review it", "No, not this term"); his pick becomes the reply.
 - leave: the thread needs no reply from him: the notes or the last action show it is settled, or the last message only informs. `text` says why in a few words.
 `owner_said` is what he already decided on the thread (his words in quotes, else what he did): never draft against it.
 `choices` is an empty list for a draft, for a leave and for an open question.
 Write short plain sentences. Never write an em-dash. Use only the items given.
 
-{rules}"""
+{rules}""")
 
 
 def _thread_keys(c: dict) -> set[str]:
@@ -1973,8 +1978,9 @@ def fallback_plan(b: dict, cands: dict[str, dict], *, morning: bool) -> dict:
 
 # ── the pre-send audit ────────────────────────────────────────────────
 
-AUDIT_SYSTEM = ("You check a professor's assistant's briefing. For each item, decide from the "
-                "evidence whether it is still open. Answer exactly in the format the request asks.")
+AUDIT_SYSTEM = _packs.fill("<<briefing.audit>> For each item, decide from the "
+                            "evidence whether it is still open. Answer exactly in the format the "
+                            "request asks.")
 AUDIT_MODEL = "opus"
 
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Digests on the remote model: the list-digest and admissions-digest lanes
 run in an owner process, with the remote LLM making the judgment that
-skills/list-digest.md and skills/admissions-digest.md ask of Claude, so the
+skills/list-digest.md and the academic pack's admissions-digest skill
+(packs/academic/skills/admissions-digest.md) ask of Claude, so the
 mail these lanes read never reaches Anthropic (docs/remote-llm.md,
 "Digests on the remote model").
 
@@ -77,11 +78,13 @@ from urllib.parse import urljoin, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
 import owner_trust as _owner_trust  # noqa: E402
+import packs as _packs  # noqa: E402
 import remote_llm  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 RUN_AGENT = REPO / "run-agent.sh"
-ADMISSIONS_SKILL = REPO / "skills" / "admissions-digest.md"
+# A skill of the academic pack (packs.skill_path).
+ADMISSIONS_SKILL = _packs.skill_path("admissions-digest")
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 REPORT_DIR = EA_DIR / "state" / "reports"
 
@@ -166,9 +169,9 @@ def profile_text(prof: dict, who: str = "The user") -> str:
     prof = prof or {}
     bits = [str(prof[k]) for k in ("name", "role_description", "department", "university")
             if prof.get(k)]
-    line = f"{who}: " + ", ".join(bits) + "." if bits else f"{who} is a university professor."
+    line = f"{who}: " + ", ".join(bits) + "." if bits else _packs.fragment("profile.none", who=who)
     if prof.get("bio_blurb"):
-        line += "\nResearch: " + str(prof["bio_blurb"])[:1500]
+        line += "\n" + _packs.fragment("profile.bio") + ": " + str(prof["bio_blurb"])[:1500]
     return line
 
 
@@ -266,7 +269,9 @@ def deadline_key(deadline: str, today: date | None = None) -> date:
 
 # ── list digests: prompts ─────────────────────────────────────────────
 
-_LIST_BASE = """You triage one mailing-list email for a professor's assistant: you pick out what the user would want to see. Answer with JSON only, in the given schema.
+# The role sentence and the eligibility facts come from the install's pack
+# (packs.fill).
+_LIST_BASE = _packs.fill("""<<digest.list>> Answer with JSON only, in the given schema.
 
 {profile}
 Today is {today}.
@@ -274,7 +279,7 @@ Today is {today}.
 The user's rules below are the judgment, and they outrank everything else in this prompt. Standing instructions come first. An `avoid` match is final. The facts decide fit and which awards are open to the user. The calibration rows set the bar: a run that posted too much is a warning to post less; a correction names a category to skip.
 
 {rules}
-Write plain, short sentences in the active voice, one fact per sentence. Never use an em-dash. No markdown and no URLs in any text field: links are chosen by their index."""
+Write plain, short sentences in the active voice, one fact per sentence. Never use an em-dash. No markdown and no URLs in any text field: links are chosen by their index.""")
 
 _FILTER_TASK = """Mode: filter. Post an item only if it matches a `prefer` rule or the user's work as the facts describe it, and no `avoid` rule. When unsure, drop it: a missed borderline item costs nothing, and a noisy post teaches the user to ignore the channel. Job posts were already removed in code.
 
@@ -308,8 +313,8 @@ Rank: first fit with the `prefer` rules and the facts, then how near the deadlin
 `skipped`: every other item: its n and a category, a short plural phrase in the words of the avoid rules (for example "out-of-field programs", "not eligible", "standing BAAs", "events", "news items").
 list_title: the newsletter's name as the email names it, at most five words."""
 
-_PAGES_ON = """Under each item is the text of its page, or a note that the page could not be read; then judge the item on its title and deadline and say in one bullet that the page could not be read. Read each page for what it funds, eligibility (career stage, years since PhD, citizenship, discipline, institution limits), award size and duration, the real deadline (internal or sponsor), whether it is a limited submission, and what to do next.
-"""
+_PAGES_ON = _packs.fill("""Under each item is the text of its page, or a note that the page could not be read; then judge the item on its title and deadline and say in one bullet that the page could not be read. Read each page for what it funds, eligibility (<<digest.eligibility>>), award size and duration, the real deadline (internal or sponsor), whether it is a limited submission, and what to do next.
+""")
 _PAGES_OFF = "Judge each item on its newsletter line and its note.\n"
 
 _LINK = {"type": "object", "additionalProperties": False,
@@ -636,31 +641,10 @@ ADMISSIONS_SCHEMA = _schema(senders={"type": "array", "items": {
                    "pattern": {"type": "string", "enum": list(PATTERNS)}},
     "required": ["i", "shortlist", "strength", "school", "subject", "fit", "pattern"]}})
 
-_ADMISSIONS_PROMPT = """Prospective PhD and MS students write to a professor in volume. Many of these emails are machine-written: a name-dropped paper, a claimed "gap" in the professor's research, then the ask. You read a week of them and judge each sender for the professor's weekly digest. Answer with JSON only, in the given schema. You draft nothing and suggest no reply.
-
-{profile}
-
-Shortlist a sender only when the mail shows real fit. Real fit means at least one of:
-- The work named is the professor's actual work, with a detail that only a reader of the paper would know, and the student's own prior work connects to it concretely: a system they built, a dataset, a paper.
-- A referral: a named faculty member or collaborator sent them.
-- A strong, checkable record: a first-author paper at a robotics or vision venue, a top program, a named lab they worked in.
-- They are applying to {institution_program} this cycle, with a specific plan, not "PhD programs" in general.
-Treat as templated, and do not shortlist:
-- Praise that could fit any robotics lab, or a "gap" the student says they found that is generic ("robustness in adverse conditions").
-- A long list of the professor's topics with no link to the student's work.
-- Follow-ups whose only content is the earlier ask.
-- One email that names several labs or programs, or says "Dear Professor".
-When unsure, leave the sender off the shortlist. A missed borderline student can still apply through the program; a long shortlist teaches the professor to skip the post. Three or fewer names in a week is normal. Zero is fine.
-
-{rules}
-For each sender, by its number `i`:
-- shortlist: true or false.
-- strength: 1 (templated) to 5 (clear fit).
-- school: the student's school as the mail states it, else "".
-- subject: the subject of the first message, shortened to at most eight words.
-- fit: for a shortlisted sender, one clause on the fit, at most 20 words; else "".
-- pattern: the one that fits best: {patterns}.
-Write plain, short words. Never use an em-dash. No markdown."""
+# The admissions prompt is the academic pack's own (packs/academic/prompts/
+# admissions-digest.txt); an install whose pack has none runs no admissions
+# digest.
+_ADMISSIONS_PROMPT = _packs.prompt_text("admissions-digest") or ""
 
 
 def _sender_block(i: int, g: dict) -> str:
@@ -689,7 +673,7 @@ def _batches(blocks: list[tuple[int, str]], budget: int) -> list[list[tuple[int,
 
 
 def admissions_rules(prefs_data: dict | None = None) -> str:
-    """The user's rules for the scopes skills/admissions-digest.md
+    """The user's rules for the scopes the admissions-digest skill
     declares, as every lane renders them."""
     import preferences
     scopes = preferences.scopes_from_skill(ADMISSIONS_SKILL)
@@ -708,7 +692,7 @@ def _institution_program() -> str:
         name = institution.name()
     except Exception:
         name = ""
-    return f"the {name} program" if name else "the professor's own program"
+    return f"the {name} program" if name else _packs.fragment("admissions.program")
 
 
 def judge_senders(senders: list[dict], *, profile: str, rules: str, chat=None,
@@ -999,6 +983,9 @@ def run_admissions_digest(*, dry_run: bool = False, cfg: dict | None = None, col
     if not (enabled or _admissions_enabled)():
         _report({"agent": "admissions-digest", "disabled": True})
         return 0
+    if not _ADMISSIONS_PROMPT:
+        _report({"agent": "admissions-digest", "disabled": True, "why": "the install's pack has none"})
+        return 0
     rec = {"ts": _now_iso(), "agent": "admissions-digest", "dry_run": dry_run}
     data = _collected("admissions-digest", collect or _collect_admissions)
     if data is None:
@@ -1014,7 +1001,7 @@ def run_admissions_digest(*, dry_run: bool = False, cfg: dict | None = None, col
         return 0
     try:
         verdicts, calls = judge_senders(senders, profile=profile_text(data.get("profile") or {},
-                                                                      "The professor"),
+                                                                      _packs.fragment("admissions.who")),
                                         rules=admissions_rules(prefs_data), chat=chat, cfg=cfg)
     except remote_llm.RemoteLLMError as err:
         rec["senders"] = len(senders)

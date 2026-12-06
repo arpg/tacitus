@@ -77,6 +77,7 @@ if str(HERE) not in sys.path:
 import briefing_sections  # noqa: E402
 import case_surface  # noqa: E402
 import item_work  # noqa: E402
+import packs as _packs  # noqa: E402
 
 REVIEW_LOG = "briefing-reviews.jsonl"
 LATEST = "briefing-review-latest.json"
@@ -121,7 +122,9 @@ _AUDIT_TEXT = re.compile(r"\s*(?:Evidence:\s.*$|\bstill open\?\s*$|\(reconcile\)
 _NUM = re.compile(r"\d+")
 _JSON = re.compile(r"\{.*\}", re.S)
 
-PROMPT = """You check a professor's {what} before it goes out. His assistant's local model wrote it from the assistant's records. It can be wrong: work that is finished, work that is someone else's, an item in the wrong project room, a reply that contradicts what he decided, the same thing twice, notes not meant for him. You find those. You do not write the post. You choose an action for an item by its ref, and code applies it.
+# The role sentences and whose work an item may be come from the install's
+# pack (packs.fill).
+PROMPT = _packs.fill("""<<review.role>> It can be wrong: work that is finished, work that is someone else's, an item in the wrong project room, a reply that contradicts what he decided, the same thing twice, notes not meant for him. You find those. You do not write the post. You choose an action for an item by its ref, and code applies it.
 
 {profile}
 It is {now}.
@@ -130,7 +133,7 @@ The actions:
 - keep: the item is right. You need not list kept items.
 - drop: leave the item out. Give `kind`:
   - done: the records show the work is finished. The owner said so; a closed row or an event in its history shows it; or it prepared for a one-time event whose date passed. Code asks the owner to confirm the close; it does not close it.
-  - not-owners: the work or the deadline is someone else's (a collaborator, a reviewer, a student, an office). The owner only waits, or the mail only informs him.
+  - not-owners: the work or the deadline is someone else's (<<review.others>>). The owner only waits, or the mail only informs him.
   - duplicate: another item in this post is the same obligation.
   - on-calendar: the item is only an event already on today's calendar, with no work for him before it.
 - move: put the item in another place. `to` is a section key from `sections_you_can_move_to`, or a room key from `rooms` ("room:<key>"), or "room:none" to keep it out of every project room. Use it for an item in the wrong project room, or a do-today item that only waits on others. For an item in `also` (a room's "Also open here" list) only "room:none" applies.
@@ -149,7 +152,7 @@ Rules:
 Answer with one JSON object and nothing else:
 {{"items": [{{"ref": "<ref>", "action": "drop|move|hold-draft|rewrite-line|keep", "kind": "<for drop>", "to": "<for move>", "line": "<for rewrite-line>", "why": "<one sentence>"}}], "notes": []}}
 
-{rules}"""
+{rules}""")
 
 SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "items": {"type": "array", "items": {

@@ -1,0 +1,73 @@
+{
+  "_doc": "The academic pack's first-week questions (preprocessor/packs.py first_week_questions): its wording of shared questions in config/onboarding-questions.json, and the questions only an academic install is asked. Same fields as the bank.",
+  "wording": {
+    "vip-senders": {
+      "example": "My department chair, my program officers and my own students."
+    },
+    "skip-lists": {
+      "example": "The campus events digest and every vendor newsletter."
+    },
+    "urgent-means": {
+      "example": "A grant deadline inside 48 hours or a student in trouble; a reminder is never urgent."
+    },
+    "never-alone": {
+      "example": "Never archive mail from students; never fill a poll for me."
+    },
+    "protected-days": {
+      "example": "Tuesday mornings are writing time; the first week of a semester is off limits."
+    },
+    "sign-off": {
+      "example": "Sign with my first name; short and warm with students, formal with sponsors."
+    },
+    "never-draft-to": {
+      "example": "My dean, anyone at a funding agency, and journalists."
+    },
+    "standing-facts": {
+      "question": "Which standing facts about your roles, grants or eligibility should {assistant} always know?",
+      "example": "I am not eligible for early-career awards; my lab is funded through 2028."
+    }
+  },
+  "questions": [
+    {
+      "id": "funding-skip",
+      "scope": "funding",
+      "kind": "avoid",
+      "topic": "Funding never worth showing",
+      "question": "Which funding opportunities are never worth showing you?",
+      "why": "The funding scan drops them before they reach a briefing or a digest.",
+      "example": "Standing BAAs, small internal seed grants and anything that needs industry match."
+    },
+    {
+      "id": "reviewing-asks",
+      "scope": "manuscripts",
+      "kind": "instruction",
+      "topic": "Reviewing and editorial requests",
+      "question": "How should {assistant} handle requests to review or edit?",
+      "why": "Review invitations are triaged on this rule before they reach you.",
+      "example": "Decline anything outside my field; accept at most one review a month."
+    },
+    {
+      "id": "applicant-mail",
+      "scope": "privacy",
+      "kind": "instruction",
+      "topic": "Mail from prospective students",
+      "question": "Once you have written back to a prospective student, how much of their mail may the assistant see?",
+      "why": "Their mail stays on your machine until you write back, and their files always do. Answer 1 to keep it all there, 2 for facts only (who wrote, when, and the times they offered or took), or 3 for a short summary made on your machine, the default. With 3 the assistant can remind you of a reply you owe and set up the meeting you offered.",
+      "example": "3. A summary is fine once I have answered them.",
+      "requires": "local-model",
+      "privacy": {
+        "match": "engaged"
+      },
+      "answers": {
+        "1": "local",
+        "2": "facts",
+        "3": "summary"
+      },
+      "rule_texts": {
+        "local": "Mail from prospective students stays on your machine, also after you write back.",
+        "facts": "Once you have written to an applicant, the assistant sees only who wrote, when, and the times they offered or took.",
+        "summary": "Once you have written to an applicant, the assistant may read a short summary of their mail, made on your machine. It never reads the mail itself."
+      }
+    }
+  ]
+}

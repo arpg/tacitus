@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import academic_vocabulary  # noqa: E402
+academic_vocabulary.use()  # the rails, the admissions lane: an academic install
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import remote_digests as rd  # noqa: E402
