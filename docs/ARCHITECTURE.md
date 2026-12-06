@@ -760,7 +760,12 @@ ran. On Home no tap starts a turn: an item's one turn comes from the
 owner's note on it (`_home_note`), posted as his message in the item's
 one conversation and run there with the item's context; it answers,
 drafts (its Send card as any draft's), or both, and its record
-(`home-notes.json`, `_home_notes`) is what the item shows. The item's
+(`home-notes.json`, `_home_notes`) is what the item shows. A meeting
+thread's two fixed notes are the exception (`home_items.meeting_tap`,
+`_home_tap`): Reply with times and Send an invite post code's words as a
+tap's (never his typed words) and run the same note turn with a direction
+code writes: solver times in a reply draft, or an invite staged in
+`pending-event.json` for the Create card. The item's
 mail is the bot's own graph_actions read when it opens (`_home_mail`),
 as a Send card's quoted thread is, and no model reads it.
 "Draft" starts a turn there that writes the reply for that one row; for

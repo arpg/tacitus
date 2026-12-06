@@ -255,13 +255,13 @@ NOTE_BUSY = f"{_brand.assistant()} is still working on your last note. Wait for 
 # row of the opened item, so no row holds more than three buttons.
 TIMES = {"id": "times", "label": "Reply with times", "style": "primary"}
 INVITE = {"id": "invite", "label": "Send an invite", "style": "primary"}
-TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they took."}
+TAPS = {"times": "Reply with two or three times.", "invite": "Send an invite for the time they picked."}
 # The thread record's kinds of a meeting the other side asks for: a
 # request, times they offer, a move. "confirmation" with one dated time is
 # the time agreed (agreed_time).
 ASKS_TO_MEET = ("request", "proposes-times", "reschedule")
 # What Tacitus would do next on a thread whose record carries the time they took.
-INVITE_NEXT = "Stage the invite for the time they took. Your calendar does not change until you tap Create."
+INVITE_NEXT = "Stage the invite for the time they picked. Your calendar does not change until you tap Create."
 NOTE_EMPTY = "Write your note first."
 NOTE_STARTED = f"{_brand.assistant()} is working on it."
 # The longest answer an item shows; the rest is in its conversation.
@@ -677,9 +677,16 @@ def _standing(f: Found, src) -> list[str]:
         why = _plain(prop.get("why"), SAID_MAX)
         out.append(f"{_brand.assistant()} thinks it is done: {why}" if why else f"{_brand.assistant()} thinks it is done.")
     sched = str(thread.get("scheduling") or reply.get("scheduling") or "none")
-    if sched not in ("", "none"):
+    agreed = agreed_time(thread, src)
+    if agreed:
+        at = datetime.fromisoformat(agreed.replace("Z", "+00:00"))
+        at = (at if at.tzinfo else at.replace(tzinfo=src.zone)).astimezone(src.zone)
+        noon = "AM" if at.hour < 12 else "PM"
+        out.append(f"They picked {_day_words(at.date(), _today(src))} at {hs.clock(at.timestamp(), src.zone)} {noon}.")
+    elif sched not in ("", "none"):
         times = thread.get("offered_times") or []
-        out.append(f"They offered {hs._n(len(times), 'time')} to meet." if times else "It is about a meeting.")
+        out.append(f"They offered {hs._n(len(times), 'time')} to meet." if times and sched != "confirmation"
+                   else "It is about a meeting.")
     last = _last_step(row.get("last_action"), src)
     if last and not outcome and len(out) < STANDING_MAX:
         out.append(last)

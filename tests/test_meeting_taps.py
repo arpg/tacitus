@@ -81,11 +81,14 @@ def test_send_an_invite_shows_where_the_record_carries_the_one_time_they_took():
     assert _ids(it) == ["invite"]
     assert it["choices"][0] == {"id": "invite", "label": "Send an invite", "style": "primary"}
     assert it["brief"]["next"] == I.INVITE_NEXT
+    picked = datetime.fromisoformat(_iso(2))
+    assert f"They picked {picked:%A} at {picked.hour % 12 or 12}:{picked:%M} {picked:%p}." in it["brief"]["standing"]
     for times in ([], [_iso(2), _iso(3)], [_iso(-1)], [_iso(2)[:10]], ["next Tuesday"]):
         it = I.item(_src("confirmation", times), "reply:response-r1")
         assert _ids(it) == [], times                                             # no one time ahead: no invite
         assert it["brief"]["next"] != I.INVITE_NEXT
         assert "two or three times" not in it["brief"]["next"]                   # a confirmation asks no times
+        assert not any(x.startswith(("They picked", "They offered")) for x in it["brief"]["standing"])
 
 
 def test_the_utc_and_the_local_forms_of_a_time_both_count():
@@ -240,7 +243,7 @@ def test_the_bot_stages_an_invite_for_the_create_button_and_writes_no_email():
     assert ns["_home_tap"](dict(T.ITEM, time=when), "invite")["ok"]
     ((_c, _t, _m, prompt, _u, _r),) = calls["turns"]
     assert json.dumps(when) in prompt and "pending-event.json" in prompt
-    assert '"conversation_id": "conv-ana"' in prompt and '"ledger_id": "response-ana"' in prompt
+    assert '"conversation_id": "conv-ana"' in prompt
     assert "never create the event yourself" in prompt and "Write no email" in prompt
     assert "validate-draft" in prompt
     assert calls["owner"][0][1] == I.TAPS["invite"] and ns["_home_notes"]()[0]["tap"] == "invite"

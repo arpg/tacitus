@@ -1649,9 +1649,9 @@ four lines: how long it waited, the owner's last message, his earlier
 word, what Tacitus did, a close it proposed, a meeting asked) and `next`,
 what Tacitus would do, picked from the row's type and state ("Draft a
 reply with two or three times from your calendar." only when the thread
-asks to meet; "Stage the invite for the time they took." only when its
-record carries the one time they took). No line says yes for the owner. A request that needs work,
-not only an email (`mail_completion.response_mode`: a submission, a form,
+asks to meet; "Stage the invite for the time they picked." only when its
+record carries the one time they took). No line says yes for the owner.
+A request that needs work, not only an email (`mail_completion.response_mode`: a submission, a form,
 a document; or a row of a deliverable type on the reply list) says what
 the work is ("This needs a form filled in, not just a reply.") instead of
 offering a short reply. The EA's notes name the owner; on the card a note
@@ -1922,7 +1922,7 @@ pane or route: the item opens where it is, as before.
   day after that tap's own turn answered (a failed one shows it again).
   A tap is a note with code's words (`Hooks.tap`, the bot's `_home_tap`):
   "Reply with two or three times." or "Send an invite for the time they
-  took." goes to the item's one conversation marked as a tap's
+  picked." goes to the item's one conversation marked as a tap's
   (`web_message(tap=True)`, never his typed words), and one turn runs
   there with a direction code writes. Reply with times: the reply-all
   draft offers two or three times that `scheduling_engine.py

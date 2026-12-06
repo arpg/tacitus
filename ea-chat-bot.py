@@ -8642,7 +8642,10 @@ def _home_note_prompt(item: dict, words: str, msg_id: str = "", parts: list | No
     ledger_py = "python3 /home/ea-bot/ea-system/preprocessor/ledger.py"
     brief = item.get("brief") if isinstance(item.get("brief"), dict) else {}
     shown = " ".join(one(str(brief.get(k) or ""), 200) for k in ("what", "asked", "due") if brief.get(k))
-    lines = ["[Home note: the owner opened one item on Home and wrote a note to you. One turn answers it, "
+    lines = ["[Home tap: the owner opened one item on Home and tapped one of its buttons. One turn does "
+             "what it asks, here in its conversation. He reads your answer on the item, so keep it to a few "
+             "short lines.]" if tap else
+             "[Home note: the owner opened one item on Home and wrote a note to you. One turn answers it, "
              "here in its conversation. He reads your answer on the item, so keep it to a few short lines.]",
              ""]
     from preprocessor import item_context as _ic
@@ -8744,8 +8747,8 @@ def _home_tap_direction(item: dict, tap: str) -> str:
             "/home/ea-bot/.ea/state/pending-event.json: the subject as the thread names the meeting, "
             "start, end, the other person as the attendee, \"online\": true unless the thread asks for "
             "a phone call or says in person"
-            + (f", \"conversation_id\": \"{conv}\"" if conv else "")
-            + (f", \"ledger_id\": \"{lid}\"" if lid else "")
+            + (f", \"conversation_id\": \"{conv}\" (the thread's own holds then do not count against it)"
+               if conv else "")
             + ". His Create button is posted from it: never create the event yourself. When no time "
             "is agreed, the time is taken, or the meeting is on his calendar already, stage nothing "
             "and say why in one line. Write no email. Say in one line which time the invite is for.")
