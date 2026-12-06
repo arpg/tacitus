@@ -364,6 +364,22 @@ any difference between the two copies. What Gmail cannot give (To Do
 lists, Teams chats, a message's change time) is in the docstring of
 `preprocessor/gmail_backend.py`.
 
+The mail tagger, the list digests, the admissions filter, the
+writing-style refresh and the sent index read the same Gmail account.
+Three of them change labels: the tagger's categories become Gmail labels
+of the same names, an applicant's mail moves to the label
+`admissions-inquiries`, and a posted digest leaves the inbox. Changing
+labels needs one more permission (`gmail.modify`), which the sign-in
+above does not ask for. Before you turn one of those three on, sign in
+again with it:
+
+```bash
+python3 preprocessor/gmail_client.py setup --email you@gmail.com --labels
+```
+
+Without it they read your mail and change nothing, and the doctor names
+the command.
+
 ## Google OAuth app
 
 Each install needs its own Google Cloud project; the EA reads your
