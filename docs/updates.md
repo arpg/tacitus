@@ -13,6 +13,7 @@ This page is the design and the operator's reference. The pieces:
 |---|---|
 | The release channel: a signed tag `vX.Y.Z` on every green push to `main` | `.github/workflows/ci.yml`, job `release` |
 | The release notes: a GitHub Release per tag, and what an install records of it | `scripts/release_notes.py` |
+| The changelog: one file per change, folded in when a version is named | `changelog.d/`, `scripts/changelog_fragments.py` |
 | The trust root: the public half of the signing key, pinned on each install | `.release-key.pub`, then `release_key` in `~/.ea-private/update.json` |
 | The `stable` channel: a tag the maintainer moves | `scripts/cut-tag.sh --stable` |
 | The updater on an install | `scripts/update.py` |
@@ -71,6 +72,10 @@ commit instead.
 `scripts/release_notes.py` writes the notes from the history between the
 previous release and the new tag, in merge order:
 
+- **What changed**, when there is any: the changelog entries of the
+  files in `changelog.d/` that the range added (`changelog.d/README.md`),
+  each as it stands at the tag, with its pull request. A file that does
+  not parse is left out with a warning. The updater reads none of it.
 - **Changes**: one line per first-parent commit. A merge commit gives the
   pull request's title (the line after `Merge pull request #N from ...`),
   a squash commit its subject without the trailing `(#N)`, a direct
@@ -92,9 +97,37 @@ history is a change.
 
 ```
 python3 scripts/release_notes.py v1.2.2..v1.2.3          # Markdown, the Release body
-python3 scripts/release_notes.py --tag v1.2.3 --json     # {"tag", "previous", "changes": [{"subject", "pr", "sha"}], "owner_steps": [...]}
+python3 scripts/release_notes.py --tag v1.2.3 --json     # {"tag", "previous", "changes": [{"subject", "pr", "sha"}], "owner_steps": [...], "entries": [...]}
 python3 scripts/release_notes.py --tag HEAD              # what the next release would say
 ```
+
+### The changelog
+
+A change's entry is a file of its own, `changelog.d/<branch>.md`, never a
+line under `## Unreleased` in `CHANGELOG.md`: nine pull requests that each
+add a line at the top of that section conflict at every squash merge after
+the first. The lint job fails a pull request that adds or changes an entry
+there (`scripts/changelog_fragments.py lint`); a branch whose merge base
+predates `changelog.d/` is not held to it.
+
+Where the entries are written down:
+
+- **Every release**, by CI with no step by hand: the GitHub Release of
+  each tag lists the entries its range added ("What changed", above). The
+  fold into `CHANGELOG.md` cannot happen there: a commit reaches `main`
+  only through a pull request with a green `ci` check, a rule that binds
+  admins too, so the release job cannot push one, and a commit made after
+  the tag would not be in the release it describes.
+- **On `main`**, `## Unreleased` holds one line that says the entries are
+  in `changelog.d/` and that `python3 scripts/changelog_fragments.py list`
+  prints them, newest first. That stays true with no step by hand.
+- **A named version** (`#minor` or `#major`): the pull request that
+  carries the marker runs `python3 scripts/changelog_fragments.py fold
+  --version vX.Y.0`, which moves every entry (the files, and the entries
+  `## Unreleased` held from before `changelog.d/`) under `## vX.Y.0
+  (date)`, newest first, and removes the files. It refuses a version that
+  is already tagged, and a second run changes nothing. `cut-tag.sh`
+  points at it when a version has no heading.
 
 An install records the notes when an update comes up healthy (step 13).
 The list of changes is the body of the tag's GitHub Release, read with

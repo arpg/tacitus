@@ -6,6 +6,12 @@ repository that preceded it.
 
 ## Unreleased
 
+Each change since the last version is a file in `changelog.d/`;
+`python3 scripts/changelog_fragments.py list` prints them, newest first.
+
+The entries below came before `changelog.d/`; the next version's fold
+moves them with the files.
+
 - **A file can go by email with no message text.** When you ask for a
   file sent with no words, Tacitus makes the draft with `create-draft
   --no-body` and attaches the file; the Send card says "No message text"

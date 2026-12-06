@@ -13,7 +13,8 @@
 # tag channels/stable to it. Installs on the stable channel follow it.
 #
 # Checks: on main, clean tree, the tag does not exist, CHANGELOG.md has a
-# "## v1.2.0" heading (rename "## Unreleased" first). Then
+# "## v1.2.0" heading (scripts/changelog_fragments.py fold --version v1.2.0
+# writes it from changelog.d/, on a branch merged first). Then
 # tests/release/run_release.py --tag v1.2.0 runs every lane against the
 # models in effect (about an hour; the Claude runs use the shared quota).
 # A green or amber verdict tags; red or harness stops, unless --force.
@@ -120,7 +121,7 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
 fi
 if ! grep -qE "^## $TAG( |$)" CHANGELOG.md; then
     if grep -qE "^## Unreleased" CHANGELOG.md; then
-        fail "CHANGELOG.md has no '## $TAG' heading; rename '## Unreleased' to '## $TAG ($(date +%F))' and commit"
+        fail "CHANGELOG.md has no '## $TAG' heading; on a branch, run python3 scripts/changelog_fragments.py fold --version $TAG, merge it, then tag"
     fi
     $FORCE || fail "CHANGELOG.md has no '## $TAG' heading (--force to tag without one)"
 fi

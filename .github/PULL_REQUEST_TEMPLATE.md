@@ -3,6 +3,7 @@
 **Checks**
 - [ ] `python3 tests/run_wall.py` passed locally, or I say here which files I ran.
 - [ ] Tests cover the change.
+- [ ] A change a person would notice has its entry in `changelog.d/<branch>.md`; `CHANGELOG.md` is not edited (changelog.d/README.md).
 - [ ] No real name, email address, mail text or token in the code, the tests or this description.
 - [ ] A change to `install.sh`, setup, CI, Docker or macOS paths: ask for the `full-ci` label.
 - [ ] A change that touches the approval gates, the mediator or the two-user layout: `docs/SECURITY.md` says what changed.

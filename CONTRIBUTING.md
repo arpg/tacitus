@@ -59,7 +59,14 @@ first; the operating file is read on every turn of every install.
 4. Add or update tests. Run the wall, every test file the way CI runs
    it: `python3 tests/run_wall.py` (about two minutes). One file:
    `python3 -m pytest -q tests/test_<name>.py`.
-5. Never commit real names, email addresses or mail text, in code,
+5. A change a person would notice adds its changelog entry as a file of
+   its own, `changelog.d/<branch>.md`, in the form `CHANGELOG.md` holds
+   ([changelog.d/README.md](changelog.d/README.md)). Do not edit
+   `CHANGELOG.md` under `## Unreleased`: two pull requests that add a line
+   there conflict at the second merge, so CI fails a pull request that
+   does. `python3 scripts/changelog_fragments.py list` prints the
+   unreleased entries; `check` names a file that does not parse.
+6. Never commit real names, email addresses or mail text, in code,
    tests, commit messages or pull request descriptions. Use made-up
    values, and describe a bug by its mechanism and its date. Claude Code
    sessions in a checkout also read `.claude/CLAUDE.md`, the developer
