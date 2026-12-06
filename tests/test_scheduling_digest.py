@@ -206,6 +206,38 @@ def test_the_repo_digest_names_every_rule_of_the_rules_file():
     assert set(names["covers"]) | set(names["pointer"]) <= sections
 
 
+
+def test_the_repo_digest_is_stamped_with_the_current_rules_file():
+    """skills/scheduling-rules.md changed and the digest's stamp did not:
+    every hosted turn falls back to the full file. Check the digest
+    against the changed rules (carry or list each new rule), then run
+    `python3 preprocessor/remote_sched_prompt.py stamp`."""
+    digest, rules = rsp.REMOTE_FILE.read_text(), rsp.RULES_FILE.read_text()
+    assert rsp.digest_stamp(digest) == rsp.rules_sha(rules), (
+        "skills/scheduling-rules.md changed since the digest was stamped: check "
+        "prompts/CLAUDE-scheduling-remote.md against it, then run remote_sched_prompt.py stamp")
+    assert len(rsp.STAMP.findall(digest)) == 1
+    assert rsp.hosted_rules(rules, digest, model_path=MODEL_PATH)["mode"] == "digest"
+    assert rsp.main(["check"]) == 0
+
+
+def test_check_fails_on_a_stale_stamp_or_an_unnamed_rule(tmp_path, monkeypatch, capsys):
+    rules = tmp_path / "rules.md"
+    digest = tmp_path / "digest.md"
+    rules.write_text(COVER_RULES)
+    digest.write_text(rsp.stamp_digest(COVER_DIGEST, COVER_RULES))
+    monkeypatch.setattr(rsp, "RULES_FILE", rules)
+    monkeypatch.setattr(rsp, "REMOTE_FILE", digest)
+    assert rsp.main(["check"]) == 1                      # "Decision log" is unnamed
+    assert "unnamed: the digest names none of these rules; carry or list each one: Decision log" in capsys.readouterr().out
+    digest.write_text(digest.read_text().replace('"Holds": every step.', '"Holds": every step.\n- "Decision log": the log.'))
+    assert rsp.main(["check"]) == 0
+    rules.write_text(COVER_RULES + "\n## A new rule\nIt is new.\n")
+    assert rsp.main(["check"]) == 1
+    out = capsys.readouterr().out
+    assert "stale: the digest's stamp is sha256:" in out and "A new rule" in out
+
+
 # ── the bot's scheduling context in both modes ─────────────────────────
 
 def _bot(tmp_path: Path, *, on: bool, digest: str):
