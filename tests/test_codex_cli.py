@@ -411,9 +411,6 @@ def test_build_turns_on_live_web_search_only_when_asked(tmp_path):
     assert "web_search" not in " ".join(base)
     assert on[on.index('web_search="live"') - 1] == "-c"
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q"]))
-
 
 def test_a_hosted_web_search_is_kept_in_the_trace_as_a_read():
     events = "\n".join([
@@ -428,3 +425,7 @@ def test_a_hosted_web_search_is_kept_in_the_trace_as_a_read():
     assert [c["tool"] for c in p["tool_calls"]] == ["web_search", "Bash"]
     assert p["tool_calls"][0]["input"] == {"query": "example energy contact"}
     assert p["tool_calls"][0]["output"] == "" and p["tool_calls"][0]["exit_code"] is None
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

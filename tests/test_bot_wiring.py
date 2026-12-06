@@ -928,7 +928,9 @@ def test_room_reply_check_verifies_before_it_posts():
     assert "done = _rcp.examine(" in hm and "reply=response, tool_calls=cr.tool_calls" in hm
     assert 'label="mono-check"' in hm and '["--resume", session_id]' in hm
     assert "timeout=_rc.SECOND_PASS_TIMEOUT_S" in hm
-    assert "_ct.run_check(text, run_id=run_id, env=_room_env(run_id))" in hm
+    assert "runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id," in hm
+    import reply_check_pass
+    assert reply_check_pass.runner_for("claude", resume=print, run_id="r") is print
     assert "hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok)" in hm
     assert 'check_held = done["held"]' in hm and "response = _rcp.merge(cr, done)" in hm
     assert '_reply_check_log(done["record"])' in hm

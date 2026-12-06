@@ -123,9 +123,9 @@ def test_a_codex_turn_gets_a_new_thread_with_the_turn_in_its_prompt():
     assert done["final"] == FIXED
     rec = done["record"]
     assert rec["harness"] == "codex" and rec["verified_by"] == "codex" and rec["session"] == "th-turn-"
-    assert rec["turn_units"] == rc.codex_units({"input_tokens": 9000, "cached_input_tokens": 6000,
+    assert rec["turn_units"] == rc.token_units({"input_tokens": 9000, "cached_input_tokens": 6000,
                                                 "output_tokens": 400})
-    assert rec["second_pass_units"] == rc.codex_units(shaped["usage"])
+    assert rec["second_pass_units"] == rc.token_units(shaped["usage"])
     assert rec["second_pass_cost_usd"] == 0.0 and rec["reads_after"] == {"ledger": 1, "mail": 1, "web": 1}
     cr = Result(output=REPLY, tool_calls=[DRAFT_MADE], num_turns=1)
     assert rcp.merge(cr, done) == FIXED and cr.cost_usd == 0.0 and len(cr.tool_calls) == 4

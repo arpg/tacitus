@@ -33,7 +33,7 @@ NEW line has no known cost and is left out of the cost share).
 A record names the harness that answered its turn (`harness`; an older
 record is Claude's). A Codex turn and its pass report tokens, not
 dollars: their cost is a token figure (`turn_units`, `second_pass_units`,
-reply_check.codex_units). The check's cost share is taken per harness, in
+reply_check.token_units). The check's cost share is taken per harness, in
 that harness's unit, and the shares are weighed by their turns for the
 summary and the weekly line.
 
@@ -261,9 +261,9 @@ def harness(r: dict) -> str:
 def _pass_cost(r: dict, legacy: list[tuple[datetime, float]]) -> float | None:
     """The pass's own cost in dollars: the record's when it was logged as a
     delta, else the bot-log pass logged within two seconds of the record,
-    else unknown. A Codex pass has no dollar cost (its tokens are
-    `second_pass_units`)."""
-    if harness(r) == "codex":
+    else unknown. A pass costed in tokens (`second_pass_units`, Codex) has
+    no dollar cost."""
+    if "second_pass_units" in r or "turn_units" in r:
         return None
     if r.get("cost_is_delta"):
         return float(r.get("second_pass_cost_usd") or 0)
@@ -334,16 +334,16 @@ def turn_costs(rows: list[dict]) -> list[dict]:
     Claude turn, per session, the turn's running total minus the session's
     total after the record before it (None at a session's first record);
     for a Codex turn, its own token figure (`turn_units`, reply_check.
-    codex_units) and its pass's. Each item is {"ts", "harness", "bounce",
+    token_units) and its pass's. Each item is {"ts", "harness", "bounce",
     "turn_s", "turn_cost", "pass_cost"}, each cost in its harness's unit."""
     last: dict[str, float] = {}
     out = []
     for r in rows:
-        if harness(r) == "codex":
-            if "turn_units" in r:
-                out.append({"ts": _ts(r), "harness": "codex", "bounce": bool(r.get("bounce", True)),
-                            "turn_s": float(r.get("turn_s") or 0), "turn_cost": float(r["turn_units"]),
-                            "pass_cost": float(r.get("second_pass_units") or 0) if r.get("bounce") else 0.0})
+        if "turn_units" in r:
+            out.append({"ts": _ts(r), "harness": harness(r), "unit": "tokens",
+                        "bounce": bool(r.get("bounce", True)),
+                        "turn_s": float(r.get("turn_s") or 0), "turn_cost": float(r["turn_units"]),
+                        "pass_cost": float(r.get("second_pass_units") or 0) if r.get("bounce") else 0.0})
             continue
         if "turn_total_usd" not in r:
             continue
@@ -352,7 +352,7 @@ def turn_costs(rows: list[dict]) -> list[dict]:
         cost = total - last[sid] if sid in last and total >= last[sid] - 1e-9 else None
         if sid:
             last[sid] = float(r.get("session_total_usd") or total)
-        out.append({"ts": _ts(r), "harness": "claude", "bounce": bool(r.get("bounce", True)),
+        out.append({"ts": _ts(r), "harness": harness(r), "unit": "usd", "bounce": bool(r.get("bounce", True)),
                     "turn_s": float(r.get("turn_s") or 0), "turn_cost": cost,
                     "pass_cost": float(r.get("second_pass_cost_usd") or 0) if r.get("bounce") else 0.0})
     return out
@@ -370,8 +370,8 @@ def cost_shares(tc: list[dict]) -> dict:
     and `all`: the harnesses' shares weighed by their turns."""
     out: dict = {}
     weighed, turns = 0.0, 0
-    for h in sorted({t["harness"] for t in tc}):
-        known = [t for t in tc if t["harness"] == h and t["turn_cost"] is not None]
+    for h, unit in sorted({(t["harness"], t["unit"]) for t in tc}):
+        known = [t for t in tc if (t["harness"], t["unit"]) == (h, unit) and t["turn_cost"] is not None]
         sh = share(sum(t["pass_cost"] for t in known), sum(t["turn_cost"] for t in known))
         out[h] = sh
         if sh is not None:
@@ -438,7 +438,7 @@ def summarize(rows: list[dict], turns: dict[str, int] | None = None,
     by_model: dict[str, dict] = defaultdict(lambda: {"bounces": 0, "catches": 0})
     by_harness: dict[str, dict] = defaultdict(lambda: {"examined": 0, "bounces": 0, "catches": 0,
                                                        "failed": 0, "secs": []})
-    units, codex_passes = 0.0, 0
+    units, token_passes = 0.0, 0
     reasons: Counter = Counter()
     gained: Counter = Counter()
     outcomes: Counter = Counter()
@@ -469,9 +469,9 @@ def summarize(rows: list[dict], turns: dict[str, int] | None = None,
         hb["bounces"] += 1
         if o != "held in code" and r.get("second_pass_s") is not None:
             hb["secs"].append(float(r["second_pass_s"]))
-        if harness(r) == "codex" and o != "held in code":
+        if "second_pass_units" in r and o != "held in code":
             units += float(r.get("second_pass_units") or 0)
-            codex_passes += 1
+            token_passes += 1
         if o == "failed":
             b["failed"] += 1
             hb["failed"] += 1
@@ -513,8 +513,8 @@ def summarize(rows: list[dict], turns: dict[str, int] | None = None,
         "second_pass_median_s": round(statistics.median(secs), 1) if secs else None,
         "second_pass_p90_s": _pct(secs, 0.9),
         "second_pass_cost_usd": round(cost, 2), "passes_costed": costed,
-        "passes_uncosted": total - outcomes["held in code"] - costed - codex_passes,
-        "codex_passes": codex_passes, "codex_pass_units": round(units, 1),
+        "passes_uncosted": total - outcomes["held in code"] - costed - token_passes,
+        "token_passes": token_passes, "token_pass_units": round(units, 1),
         "room_turns": room_turns,
         "cost_share": shares["all"],
         "by_harness": {h: {"examined": v["examined"], "bounces": v["bounces"], "catches": v["catches"],
@@ -553,12 +553,12 @@ def render(s: dict, since: str, until: str, chat: dict | None = None) -> str:
         out.append(f"  second pass: median {s['second_pass_median_s']} s, p90 {s['second_pass_p90_s']} s, "
                    f"mean {s['second_pass_mean_s']} s; marginal cost "
                    f"${s['second_pass_cost_usd']} over {s['passes_costed']} passes{per}{unc}")
-    if s.get("codex_passes"):
-        out.append(f"  Codex passes: {s['codex_passes']}, {s['codex_pass_units']:,.0f} token units "
-                   "(fresh input 1, cached input and output at reply_check's weights)")
+    if s.get("token_passes"):
+        out.append(f"  passes costed in tokens (Codex): {s['token_passes']}, {s['token_pass_units']:,.0f} "
+                   "token units (fresh input 1, cached input and output at reply_check's weights)")
     if s.get("cost_share") is not None:
         out.append(f"  share of the checked turns' cost: {s['cost_share'] * 100:.1f}%")
-    if len(s.get("by_harness") or {}) > 1 or "codex" in (s.get("by_harness") or {}):
+    if len(s.get("by_harness") or {}) > 1 or s.get("token_passes"):
         out.append("  by harness: " + "; ".join(
             f"{h}: {v['bounces']} checks of {v['examined']} turns, {v['catches']} catches, "
             f"median {v['second_pass_median_s'] if v['second_pass_median_s'] is not None else '-'} s, "

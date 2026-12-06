@@ -144,10 +144,10 @@ def test_the_read_test_reads_a_codex_trace_with_the_same_triggers():
 
 
 def test_codex_tokens_weigh_cached_input_and_output():
-    assert rc.codex_units({"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50}) == \
-        200 + 800 * rc.CODEX_CACHED_WEIGHT + 50 * rc.CODEX_OUTPUT_WEIGHT
-    assert rc.codex_units({"input_tokens": 10, "cached_input_tokens": 99}) == 10 * rc.CODEX_CACHED_WEIGHT
-    assert rc.codex_units(None) == rc.codex_units({}) == rc.codex_units({"input_tokens": "x"}) == 0.0
+    assert rc.token_units({"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50}) == \
+        200 + 800 * rc.TOKEN_CACHED_WEIGHT + 50 * rc.TOKEN_OUTPUT_WEIGHT
+    assert rc.token_units({"input_tokens": 10, "cached_input_tokens": 99}) == 10 * rc.TOKEN_CACHED_WEIGHT
+    assert rc.token_units(None) == rc.token_units({}) == rc.token_units({"input_tokens": "x"}) == 0.0
 
 
 def test_claim_change_counts_kept_and_rewritten_sentences():

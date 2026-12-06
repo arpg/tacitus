@@ -228,15 +228,17 @@ def test_codex_turns_count_in_the_weeks_and_the_line_by_their_tokens(tmp_path):
     assert cx["cost_share"] == round(1000.0 / (1000.0 + 26000.0), 4)
     # the two shares weighed by their known turns, two and three
     assert s["cost_share"] == round((cl["cost_share"] * 2 + cx["cost_share"] * 3) / 5, 4)
-    assert s["codex_passes"] == 2 and s["codex_pass_units"] == 1000.0
+    assert s["token_passes"] == 2 and s["token_pass_units"] == 1000.0
     assert s["passes_costed"] == 1 and s["passes_uncosted"] == 0, "a Codex pass is not a dollar pass"
     assert s["second_pass_failed"] == 1
     text = rr.render(s, "2026-01-05", "2026-01-12")
     assert "by harness: claude: 1 checks of 3 turns" in text and "codex: 2 checks of 3 turns" in text
-    assert "Codex passes: 2, 1,000 token units" in text
+    assert "passes costed in tokens (Codex): 2, 1,000 token units" in text
     got = rr.week_line(today=datetime(2026, 1, 14).date(), zone=zone, log=log, assistant="Tacitus")
     assert got["checks"] == 3 and got["catches"] == 2
     assert got["line"].startswith("Last week Tacitus double-checked 3 of 6 replies in your project rooms "
                                   "and changed 2 of them after a fresh look.")
-    # an older record with no harness is Claude's
-    assert rr.harness({}) == "claude" and rr._pass_cost({"harness": "codex", "cost_is_delta": True}, []) is None
+    # an older record with no harness is Claude's; a pass costed in tokens has no dollar cost
+    assert rr.harness({}) == "claude"
+    assert rr._pass_cost({"second_pass_units": 5.0, "cost_is_delta": True}, []) is None
+    assert rr._pass_cost({"second_pass_cost_usd": 0.3, "cost_is_delta": True}, []) == 0.3

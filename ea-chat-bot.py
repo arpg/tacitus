@@ -17879,19 +17879,18 @@ Reminders:
             if (cr.returncode == 0 and cr.output and room_scope
                     and _rc.applies(room_scope.get("kind", ""), harness=check_harness,
                                     enabled=_ea_config.is_room_reply_check_enabled())):
-                def _check_runner(text: str):
-                    if check_harness == "codex":
-                        from preprocessor import codex_turn as _ct
-                        return _ct.run_check(text, run_id=run_id, env=_room_env(run_id))
+                def _resume_check(text: str):
                     return _run_claude_streaming(
                         _claude_args_for(text, ["--resume", session_id]), timeout=_rc.SECOND_PASS_TIMEOUT_S,
                         label="mono-check", run_id=run_id, **run_kw, cwd=_sessions.session_cwd(session_id))
                 done = _rcp.examine(
                     harness=check_harness, reply=response, tool_calls=cr.tool_calls, room=room_scope.get("name", ""),
                     thread_ts=thread_ts, model=run_model, effort=run_effort, turn_s=elapsed,
-                    session=session_id if check_harness == "claude" else str(codex_turn_rec.get("thread_id") or ""),
-                    turn_cost_usd=cr.cost_usd, turn_usage=(codex_turn_rec or {}).get("usage"), user_msg=user_msg,
-                    runner=_check_runner, script_dir=EA_BOT_SCRIPT_DIR,
+                    session=session_id if live_cr is None else str((codex_turn_rec or {}).get("thread_id") or ""),
+                    turn_cost_usd=cr.cost_usd, user_msg=user_msg, script_dir=EA_BOT_SCRIPT_DIR,
+                    turn_usage=None if live_cr is None else (codex_turn_rec or {}).get("usage") or {},
+                    runner=_rcp.runner_for(check_harness, resume=_resume_check, run_id=run_id,
+                                           env=_room_env(run_id)),
                     code_read=lambda c: _reply_check_code(c, response, cr.tool_calls),
                     hold_staged=lambda: _claim_event_actions(newer_than=run_started, token=stage_tok),
                     drafts=lambda: _rcp.run_drafts(journal_offset, run_id))

@@ -59,11 +59,11 @@ SECOND_PASS_TIMEOUT_S = 300
 # the last this many, each cut to this many characters.
 CONTEXT_COMMANDS = 25
 CONTEXT_COMMAND_CHARS = 300
-# A Codex run reports tokens, not dollars. For the check's share of what
-# the chat cost, its tokens weigh at the API's price ratios: a cached
-# input token at a tenth of a fresh one, an output token at eight.
-CODEX_CACHED_WEIGHT = 0.1
-CODEX_OUTPUT_WEIGHT = 8.0
+# A harness that reports tokens, not dollars (Codex): for the check's
+# share of what the chat cost, its tokens weigh at the API's price ratios,
+# a cached input token at a tenth of a fresh one, an output token at eight.
+TOKEN_CACHED_WEIGHT = 0.1
+TOKEN_OUTPUT_WEIGHT = 8.0
 
 # ── the triggers ──────────────────────────────────────────────────────
 
@@ -245,10 +245,11 @@ def applies(scope_kind: str, *, harness: str, enabled: bool) -> bool:
     return bool(enabled and harness in HARNESSES and scope_kind == "project")
 
 
-def codex_units(usage: dict | None) -> float:
-    """A Codex run's tokens as one cost figure: fresh input at 1, cached
-    input at CODEX_CACHED_WEIGHT, output at CODEX_OUTPUT_WEIGHT. The
-    run's `input_tokens` counts its cached ones too."""
+def token_units(usage: dict | None) -> float:
+    """A run's tokens as one cost figure, for a harness that reports no
+    dollars (Codex): fresh input at 1, cached input at TOKEN_CACHED_WEIGHT,
+    output at TOKEN_OUTPUT_WEIGHT. `input_tokens` counts the cached ones
+    too."""
     u = usage if isinstance(usage, dict) else {}
     try:
         inp = max(int(u.get("input_tokens") or 0), 0)
@@ -256,7 +257,7 @@ def codex_units(usage: dict | None) -> float:
         out = max(int(u.get("output_tokens") or 0), 0)
     except (TypeError, ValueError):
         return 0.0
-    return round((inp - cached) + cached * CODEX_CACHED_WEIGHT + out * CODEX_OUTPUT_WEIGHT, 1)
+    return round((inp - cached) + cached * TOKEN_CACHED_WEIGHT + out * TOKEN_OUTPUT_WEIGHT, 1)
 
 
 # ── what the second pass changed, as numbers ──────────────────────────
@@ -292,9 +293,10 @@ def record(*, ts: str, room: str, thread_ts: str, model: str, effort: str, sessi
     """The log record of one examined turn, before any second pass. The
     bot adds the pass's fields (pass_fields) to a bounce. Sizes, counts,
     names of patterns and the flagged sentences (in `claims`, as before);
-    never the reply itself. `harness` names what answered the turn; a
-    Codex turn's cost is `turn_units` (codex_units), its `session` the
-    Codex thread."""
+    never the reply itself. `harness` names what answered the turn; a turn
+    on a harness that reports tokens (Codex) has `turn_units`
+    (token_units) for its cost, and its `session` is that harness's
+    thread."""
     c = check_result or {"reads": {}, "reasons": [], "patterns": [], "bounce": False}
     r = {"ts": ts, "room": room, "thread_ts": thread_ts, "harness": harness or "claude",
          "model": model, "effort": effort,
@@ -318,7 +320,7 @@ def pass_fields(*, check_result: dict, first: str, final: str, ok: bool, changed
     """The second pass's fields of a bounce record: what it read, whether
     it changed the reply and how much of the flagged sentences survived,
     its time and its own cost (the session's running total after it is
-    `session_total_usd`; a Codex pass's cost is `pass_units`). `failure`
+    `session_total_usd`; on a harness that reports tokens, `pass_units`). `failure`
     says why a pass gave no reply (the first one posted); `held` counts
     the first pass's staged cards kept out of the pass's reach, `writes`
     the write commands the pass ran, `drafts_lost` the first pass's drafts

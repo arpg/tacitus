@@ -12,8 +12,8 @@ How each harness runs the pass:
 
   claude   the runner resumes the turn's own Claude session with the
            verify prompt (claude -p --resume), as since the check began.
-  codex    the runner starts a new Codex thread on the verify prompt
-           (codex_turn.run_check). Not a resume: on the resident's Codex,
+  codex    a new Codex thread on the verify prompt (NEW_THREAD:
+           codex_turn.run_check). Not a resume: on the resident's Codex,
            `codex exec resume` drops the sandbox's writable roots, and a
            ledger read (the database's write-ahead files) and a mail read
            (the mediator's queue) both need them. The new thread gets
@@ -52,9 +52,29 @@ except ModuleNotFoundError:  # imported as preprocessor.<mod>
 
 log = logging.getLogger("reply_check_pass")
 
-# The harnesses whose pass starts a new thread: its prompt carries the
-# turn's context (prompt(context=...)).
-NEW_THREAD = ("codex",)
+def _codex_pass(text: str, *, run_id: str, env: dict | None):
+    try:
+        import codex_turn as _ct
+    except ModuleNotFoundError:
+        from preprocessor import codex_turn as _ct
+    return _ct.run_check(text, run_id=run_id, env=env)
+
+
+# The harnesses whose pass is a new thread, with its runner, by the name
+# reply_check.harness_of gives: the prompt carries the turn's context
+# (prompt(context=...)). Any other harness the check applies to is the
+# bot's own, whose session the bot's runner resumes (runner_for).
+NEW_THREAD = {"codex": _codex_pass}
+
+
+def runner_for(harness: str, *, resume, run_id: str, env: dict | None = None):
+    """The pass's runner: the new-thread runner of a harness in
+    NEW_THREAD, under the turn's run id and environment; else `resume`,
+    the bot's resume of the turn's own session."""
+    fresh = NEW_THREAD.get(harness)
+    if fresh is None:
+        return resume
+    return lambda text: fresh(text, run_id=run_id, env=env)
 
 # Write commands in a pass's trace (writes_in): a draft or mail write, a
 # ledger write, a staged file, a Gmail draft tool. A verify pass only reads.
@@ -192,12 +212,13 @@ def _failure(res, raised: str) -> str:
 
 def second_pass(*, harness: str, check: dict, code: dict | None, first: str, first_cost_usd: float,
                 runner, script_dir: str, context: dict | None = None, hold_staged=None,
-                drafts=None, clock=time.monotonic) -> dict:
+                drafts=None, tokens: bool = False, clock=time.monotonic) -> dict:
     """One second pass on `harness`. Never raises. `runner(prompt)` runs
     it and returns the harness's result (a ClaudeResult, or the Codex
     shape); `hold_staged()` claims the first pass's staged files and
     returns their actions; `drafts()` is the run's net drafts
-    (run_drafts). Returns {"final", "ok", "changed", "failure", "result",
+    (run_drafts); `tokens`: the harness reports tokens, not dollars, and
+    the pass's cost is `pass_units`. Returns {"final", "ok", "changed", "failure", "result",
     "held", "second_s", "pass_cost", "pass_units", "reads_after",
     "writes", "drafts_lost"}; `final` is the first reply unless the pass
     gave one."""
@@ -237,7 +258,7 @@ def second_pass(*, harness: str, check: dict, code: dict | None, first: str, fir
             # A Claude run reports the session's running total: the pass
             # cost the difference. A Codex run reports its own tokens.
             "pass_cost": max(cost - float(first_cost_usd or 0), 0.0) if cost > 0 else 0.0,
-            "pass_units": _rc.codex_units(_get(res, "usage")) if harness == "codex" else None,
+            "pass_units": _rc.token_units(_get(res, "usage")) if tokens else None,
             "reads_after": _rc.tool_reads(calls), "writes": writes_in(calls), "drafts_lost": lost}
 
 
@@ -247,7 +268,9 @@ def examine(*, harness: str, reply: str, tool_calls, room: str, thread_ts: str, 
             session: str, turn_s: float, runner, script_dir: str, turn_cost_usd: float = 0.0,
             turn_usage: dict | None = None, user_msg: str = "", code_read=None, hold_staged=None,
             drafts=None, clock=time.monotonic, now=None) -> dict:
-    """The check of one examined turn. Never raises. Returns {"final",
+    """The check of one examined turn. Never raises. `turn_usage` is the
+    turn's tokens when its harness reports no dollars (Codex): the record
+    then costs the turn and its pass in tokens. Returns {"final",
     "bounced", "record", "pass", "held", "second_s"}: `final` is the one
     reply to post (the first unless a pass gave one), `bounced` whether a
     second pass ran, `record` the log line (None only when building it
@@ -259,7 +282,7 @@ def examine(*, harness: str, reply: str, tool_calls, room: str, thread_ts: str, 
         check = _rc.check(reply, tool_calls)
         rec = _rc.record(ts="", room=room, thread_ts=thread_ts, model=model, effort=effort, session=session,
                          check_result=check, turn_s=turn_s, turn_total_usd=turn_cost_usd, harness=harness,
-                         turn_units=_rc.codex_units(turn_usage) if harness == "codex" else None)
+                         turn_units=None if turn_usage is None else _rc.token_units(turn_usage))
         done["record"] = rec
         if check["bounce"]:
             t0 = clock()
@@ -282,7 +305,8 @@ def examine(*, harness: str, reply: str, tool_calls, room: str, thread_ts: str, 
                 context = {"user_msg": user_msg, "reply": reply, "commands": commands_of(tool_calls)}
                 p = second_pass(harness=harness, check=check, code=code, first=reply,
                                 first_cost_usd=turn_cost_usd, runner=runner, script_dir=script_dir,
-                                context=context, hold_staged=hold_staged, drafts=drafts, clock=clock)
+                                context=context, hold_staged=hold_staged, drafts=drafts,
+                                tokens=turn_usage is not None, clock=clock)
                 done.update({"final": p["final"], "bounced": True, "pass": p, "held": p["held"],
                              "second_s": p["second_s"]})
                 if p["failure"]:
