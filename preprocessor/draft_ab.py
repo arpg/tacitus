@@ -402,7 +402,8 @@ def assign(draft_id: str, tool_calls, *, run_id: str = "", thread_ts: str = "",
         except Exception:
             return {}
         if graph is None:
-            import graph_client as graph
+            import accounts
+            graph = accounts.mail()
         msg = graph.get_message_full(draft_id)
         claude_text = own_text(msg)
         call = _pick_call(calls, claude_text)
@@ -462,7 +463,8 @@ def note_writer_draft(draft_id: str, run_id: str, thread_ts: str = "", *, graph=
             return {}
         if msg is None:
             if graph is None:
-                import graph_client as graph
+                import accounts
+                graph = accounts.mail()
             msg = graph.get_message_full(draft_id)
         text = own_text(msg)
         best = min(bodies, key=lambda b: edit_ratio(b["body"], text))
@@ -530,7 +532,8 @@ def snapshot(draft_id: str, *, graph=None) -> str | None:
         if not assignment(draft_id):
             return None
         if graph is None:
-            import graph_client as graph
+            import accounts
+            graph = accounts.mail()
         return own_text(graph.get_message_full(draft_id))
     except Exception as e:
         print(f"draft_ab.snapshot: {e}", file=sys.stderr)

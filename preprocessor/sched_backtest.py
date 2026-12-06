@@ -226,7 +226,8 @@ REPLAY_THREADS_MAX = 150
 
 def load_threads(conversation_ids: list[str]) -> dict:
     """{conversation id: messages} read whole through Graph, capped."""
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     out: dict = {}
     for cid in conversation_ids[:REPLAY_THREADS_MAX]:
         try:
@@ -245,7 +246,8 @@ def load_acceptance_log() -> list[dict]:
 
 
 def load_sent_times(days: int) -> dict:
-    import graph_client as graph
+    import accounts
+    graph = accounts.mail()
     out: dict = {}
     for m in graph.get_sent(days_back=days + 2):
         cid = m.get("conversationId")

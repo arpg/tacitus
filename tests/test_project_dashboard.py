@@ -48,9 +48,9 @@ def _seed(d: Path):
             from_email="kit.bancroft59@example.edu", source_message_id="AAMkMSG1")
     _insert(id="led-2", description="done", from_name="B",
             from_email="harper.juniper70@example.edu", status="completed")
-    for pid, dom, parent in (("umbrella", "service", None),
-                             ("child-a", "service", "umbrella"),
-                             ("solo", "research", None)):
+    for pid, dom, parent in (("umbrella", "admin", None),
+                             ("child-a", "admin", "umbrella"),
+                             ("solo", "work", None)):
         conn.execute("INSERT INTO projects (id,name,domain,status,parent_id,"
                      "created_at,updated_at) VALUES (?,?,?,'active',?,?,?)",
                      (pid, pid.title(), dom, parent, now, now))
@@ -60,8 +60,8 @@ def _seed(d: Path):
 def test_board_groups_by_domain(d):
     _seed(d)
     b = pd.build_board()
-    assert [p["id"] for p in b["domains"]["research"]] == ["solo"]
-    assert {p["id"] for p in b["domains"]["service"]} == {"umbrella", "child-a"}
+    assert [p["id"] for p in b["domains"]["work"]] == ["solo"]
+    assert {p["id"] for p in b["domains"]["admin"]} == {"umbrella", "child-a"}
 
 
 def test_board_and_desk_carry_the_project_channel_badge(d):
@@ -105,11 +105,11 @@ def test_unfiled_excludes_closed_and_linked(d):
 def test_set_domain_validates(d):
     _seed(d)
     assert pd.apply_op({"op": "set_domain", "project": "solo",
-                        "value": "teaching"})["ok"]
+                        "value": "professional"})["ok"]
     assert not pd.apply_op({"op": "set_domain", "project": "solo",
                             "value": "hobby"})["ok"]
     assert not pd.apply_op({"op": "set_domain", "project": "nope",
-                            "value": "teaching"})["ok"]
+                            "value": "professional"})["ok"]
 
 
 def test_reparent_refuses_cycles(d):
@@ -126,13 +126,13 @@ def test_reparent_refuses_cycles(d):
 
 def test_mutations_journal(d):
     _seed(d)
-    pd.apply_op({"op": "set_domain", "project": "solo", "value": "teaching"})
+    pd.apply_op({"op": "set_domain", "project": "solo", "value": "professional"})
     pd.apply_op({"op": "journal_add", "project": "solo", "text": "hello",
                  "kind": "decision"})
     conn = ps._get_db()
     events = [r["text"] for r in conn.execute(
         "SELECT text FROM project_events WHERE project_id='solo' ORDER BY id")]
-    assert any("domain -> teaching" in e for e in events)
+    assert any("domain -> professional" in e for e in events)
     assert "hello" in events
 
 

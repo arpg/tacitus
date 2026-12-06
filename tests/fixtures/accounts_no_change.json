@@ -1,0 +1,625 @@
+{
+ "ledger_sync.cmd_check": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id"
+    },
+    "path": "/me/mailFolders/inbox"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "parentFolderId"
+    },
+    "path": "/me/messages/MSG-TRACKED-1"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "parentFolderId"
+    },
+    "path": "/me/messages/MSG-GONE-1"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-MSG-GONE-1'",
+     "$select": "id,parentFolderId,isDraft,receivedDateTime",
+     "$top": 25
+    },
+    "path": "/me/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "lastModifiedDateTime"
+    },
+    "path": "/me/messages/MSG-GONE-1-NEW"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-MSG-GONE-1'",
+     "$select": "lastModifiedDateTime",
+     "$top": 25
+    },
+    "path": "/me/messages"
+   }
+  ],
+  "result": null,
+  "rows": [
+   {
+    "closed_at": "<ts>",
+    "conversation_id": "conv-MSG-GONE-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "An archived question",
+    "email_archived": 1,
+    "follow_up_after": null,
+    "from_email": "harper.jamison2@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-gone1",
+    "last_action": "<ts>: Auto-closed: email archived from inbox by user. Previous: Auto-added by response_needed check",
+    "metadata": "{\"closed_by\": {\"actor\": \"ledger_sync\", \"at\": \"<ts>\", \"signal\": \"user_archived\", \"tier\": \"decisive\"}, \"closes_on_derived\": \"reply\"}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-GONE-1",
+    "status": "completed",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-TRACKED-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Committee notes",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "casey.whitlock5@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-tracked1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\", \"inbox_seen\": true}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-TRACKED-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   }
+  ],
+  "stdout": "{\"checked\": 2, \"closed\": 1, \"descriptions\": [\"An archived question\"]}\n"
+ },
+ "preprocess.run_intake_check": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   }
+  ],
+  "result": {
+   "already_handled_by_reply": 0,
+   "created": 2,
+   "mail_gate": {
+    "mode": "off"
+   },
+   "mode": "intake-check",
+   "proactive_queue_len": 0,
+   "scheduling_requests": []
+  },
+  "rows": [
+   {
+    "closed_at": null,
+    "conversation_id": "",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Priority email: Urgent: the room booking form",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "ari.abernathy7@example.edu",
+    "from_name": "Ari Abernathy",
+    "gmail_thread_id": null,
+    "id": "priority-MSG-URGENT-1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Flags: urgent. Action required. Please send the signed form back today.",
+    "parent_id": null,
+    "priority": "high",
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-URGENT-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": "<ts>",
+    "conversation_id": "conv-MSG-GONE-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "An archived question",
+    "email_archived": 1,
+    "follow_up_after": null,
+    "from_email": "harper.jamison2@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-gone1",
+    "last_action": "<ts>: Auto-closed: email archived from inbox by user. Previous: Auto-added by response_needed check",
+    "metadata": "{\"closed_by\": {\"actor\": \"ledger_sync\", \"at\": \"<ts>\", \"signal\": \"user_archived\", \"tier\": \"decisive\"}, \"closes_on_derived\": \"reply\"}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-GONE-1",
+    "status": "completed",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-ASK-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Needs response: Syllabus question for the spring course",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "sol.dunmore11@example.edu",
+    "from_name": null,
+    "gmail_thread_id": null,
+    "id": "response-nv-MSG-ASK-1",
+    "last_action": "",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Could you confirm the reading list by Friday? Thanks.",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-ASK-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-TRACKED-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Committee notes",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "casey.whitlock5@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-tracked1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\", \"inbox_seen\": true}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-TRACKED-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-MEET-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Needs response: Meeting next week?",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "indra.galloway9@example.edu",
+    "from_name": null,
+    "gmail_thread_id": null,
+    "id": "response-v-MSG-MEET-1",
+    "last_action": "",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Could we meet next week to talk about the proposal? Would Tuesday or Wednesday afternoon work for a 30 minute call?",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-MEET-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   }
+  ],
+  "stdout": ""
+ },
+ "preprocess.run_priority_check": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   }
+  ],
+  "result": {
+   "mail_gate": {
+    "mode": "off"
+   },
+   "mode": "priority-check",
+   "priority_emails": [
+    {
+     "body_preview": "Action required. Please send the signed form back today.",
+     "conversation_id": "conv-MSG-URGENT-1",
+     "from": "ari.abernathy7@example.edu",
+     "from_name": "Ari Abernathy",
+     "importance": "high",
+     "is_flagged": false,
+     "is_urgent": true,
+     "is_vip": false,
+     "message_id": "MSG-URGENT-1",
+     "received": "<ts>",
+     "subject": "Urgent: the room booking form"
+    }
+   ],
+   "teams_dms": []
+  },
+  "rows": [
+   {
+    "closed_at": null,
+    "conversation_id": "",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Priority email: Urgent: the room booking form",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "ari.abernathy7@example.edu",
+    "from_name": "Ari Abernathy",
+    "gmail_thread_id": null,
+    "id": "priority-MSG-URGENT-1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Flags: urgent. Action required. Please send the signed form back today.",
+    "parent_id": null,
+    "priority": "high",
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-URGENT-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": "<ts>",
+    "conversation_id": "conv-MSG-GONE-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "An archived question",
+    "email_archived": 1,
+    "follow_up_after": null,
+    "from_email": "harper.jamison2@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-gone1",
+    "last_action": "<ts>: Auto-closed: email archived from inbox by user. Previous: Auto-added by response_needed check",
+    "metadata": "{\"closed_by\": {\"actor\": \"ledger_sync\", \"at\": \"<ts>\", \"signal\": \"user_archived\", \"tier\": \"decisive\"}, \"closes_on_derived\": \"reply\"}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-GONE-1",
+    "status": "completed",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-TRACKED-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Committee notes",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "casey.whitlock5@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-tracked1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\", \"inbox_seen\": true}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-TRACKED-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   }
+  ],
+  "stdout": ""
+ },
+ "preprocess.run_scheduling_check": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$orderby": "start/dateTime",
+     "$select": "subject,start,end,attendees,location,isAllDay,responseStatus,recurrence,onlineMeeting,organizer,seriesMasterId,type,showAs,categories,isOrganizer",
+     "$top": 200,
+     "endDateTime": "<ts>",
+     "startDateTime": "<ts>"
+    },
+    "path": "/me/calendarView"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": null,
+    "path": "/me/mailboxSettings"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   }
+  ],
+  "result": {
+   "availability_merged": [],
+   "calendar_fetch_errors": [
+    {
+     "account": "ea-managed",
+     "error": "no working-hours (wh) events readable for this window; availability cannot be computed"
+    }
+   ],
+   "mail_gate": {
+    "mode": "off"
+   },
+   "mode": "scheduling-check",
+   "scheduling_requests": [],
+   "work_hours": {
+    "days": {},
+    "from": "<ts>",
+    "to": "<ts>"
+   },
+   "working_hours": {
+    "daysOfWeek": [
+     "monday"
+    ],
+    "endTime": "17:00:00.0000000",
+    "startTime": "09:00:00.0000000",
+    "timeZone": {
+     "name": "UTC"
+    }
+   }
+  },
+  "rows": [
+   {
+    "closed_at": null,
+    "conversation_id": "",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Priority email: Urgent: the room booking form",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "ari.abernathy7@example.edu",
+    "from_name": "Ari Abernathy",
+    "gmail_thread_id": null,
+    "id": "priority-MSG-URGENT-1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Flags: urgent. Action required. Please send the signed form back today.",
+    "parent_id": null,
+    "priority": "high",
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-URGENT-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": "<ts>",
+    "conversation_id": "conv-MSG-GONE-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "An archived question",
+    "email_archived": 1,
+    "follow_up_after": null,
+    "from_email": "harper.jamison2@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-gone1",
+    "last_action": "<ts>: Auto-closed: email archived from inbox by user. Previous: Auto-added by response_needed check",
+    "metadata": "{\"closed_by\": {\"actor\": \"ledger_sync\", \"at\": \"<ts>\", \"signal\": \"user_archived\", \"tier\": \"decisive\"}, \"closes_on_derived\": \"reply\"}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-GONE-1",
+    "status": "completed",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-ASK-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Needs response: Syllabus question for the spring course",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "sol.dunmore11@example.edu",
+    "from_name": null,
+    "gmail_thread_id": null,
+    "id": "response-nv-MSG-ASK-1",
+    "last_action": "",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Could you confirm the reading list by Friday? Thanks.",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-ASK-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-TRACKED-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Committee notes",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "casey.whitlock5@example.edu",
+    "from_name": "",
+    "gmail_thread_id": null,
+    "id": "response-tracked1",
+    "last_action": "Auto-added by response_needed check",
+    "metadata": "{\"closes_on_derived\": \"reply\", \"inbox_seen\": true}",
+    "notes": "",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-TRACKED-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   },
+   {
+    "closed_at": null,
+    "conversation_id": "conv-MSG-MEET-1",
+    "created_at": "<ts>",
+    "date_identified": "<ts>",
+    "deadline": null,
+    "description": "Needs response: Meeting next week?",
+    "email_archived": 0,
+    "follow_up_after": null,
+    "from_email": "indra.galloway9@example.edu",
+    "from_name": null,
+    "gmail_thread_id": null,
+    "id": "response-v-MSG-MEET-1",
+    "last_action": "",
+    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "notes": "Could we meet next week to talk about the proposal? Would Tuesday or Wednesday afternoon work for a 30 minute call?",
+    "parent_id": null,
+    "priority": null,
+    "snooze_until": null,
+    "source": null,
+    "source_message_id": "MSG-MEET-1",
+    "status": "open",
+    "type": "response_needed",
+    "updated_at": "<ts>"
+   }
+  ],
+  "stdout": ""
+ }
+}

@@ -413,7 +413,8 @@ def sync(*, since: str = "", max_pages: int = 0, con: sqlite3.Connection | None 
         if len(start) == 10:
             start += "T00:00:00Z"
         if fetch is None:
-            import graph_client as graph
+            import accounts
+            graph = accounts.mail()
 
             def fetch(url, params):
                 return graph.graph_get(url, params)

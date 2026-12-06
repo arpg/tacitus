@@ -1404,6 +1404,17 @@ rules, and where each is enforced:
   `~/.ea/config/brand.json` is for the lanes' wording, written by the bot
   with ea-bot's access. Each name is checked before it reaches a page, a
   push or a post (docs/brand.md).
+- **The role vocabulary comes from the owner.** Its words steer owner
+  decisions (the confirmation senders close ledger rows, the automated
+  senders keep mail out of the ledger, the topic words route mail to
+  plugins), so owner processes read it only from
+  `~/.ea-private/role-vocabulary.json`, after the owner checks, over the
+  shipped default. The copy in `~/.ea/config/role-vocabulary.json` is for
+  the resident's lanes, written by the bot with ea-bot's access; an owner
+  process never opens it. An install with no file whose profile is
+  academic reads the academic set the repository ships, so the profile
+  can only choose between two shipped sets (docs/SETUP.md, Role
+  vocabulary).
 - **Where the bot posts is the owner's choice.** A staged file, a thread
   key and the room registry (`ea-channels.json`) are ea-bot space, so each
   only asks. The bot posts a staged action, or a background delivery, only

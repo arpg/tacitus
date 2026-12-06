@@ -1450,7 +1450,8 @@ def _owner_addrs() -> set[str]:
 
 
 def _graph_recipients(mid: str) -> int | None:
-    import graph_client
+    import accounts
+    graph_client = accounts.mail()
     msg = graph_client.get_message_full(mid)
     people = set()
     for f in ("toRecipients", "ccRecipients"):

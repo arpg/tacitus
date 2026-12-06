@@ -264,7 +264,8 @@ def build(*, graph=None, log=print) -> dict:
     import mail_tuning
     import mail_privacy
     if graph is None:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
     caps = _captured()
     user = mail_tuning._user_addresses()
     cfg = remote_llm.config()

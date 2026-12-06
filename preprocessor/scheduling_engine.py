@@ -43,7 +43,8 @@ if __name__ == "__main__":
     # A solver call runs for the owner unless its caller set the lane.
     import retry_policy as _retry_policy
     _retry_policy.set_graph_lane(_retry_policy.INTERACTIVE, only_if_unset=True)
-import graph_client as graph
+import accounts
+graph = accounts.calendar()
 import google_calendar_client as gcal
 import availability
 import resident_io as _rio

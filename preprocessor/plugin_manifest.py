@@ -51,9 +51,13 @@ AUTH_KINDS = ("graph",)
 # command; the item reaches a card executor as JSON on stdin.
 COMMAND_FIELDS = {"plugin_dir", "python", "token"}
 DEFAULT_STATE_DIRS = ("state",)
-# The topic tags mail_tagger gives (mail_tagger.TOPICS); a mail trigger
-# may name them.
-MAIL_TOPICS = ("lor", "recruiting", "hiring", "purchasing", "funding", "manuscripts")
+# The topic tags mail_tagger gives (mail_tagger.TOPICS, from the install's
+# role vocabulary); a mail trigger may name them.
+try:
+    import role_vocabulary as _vocab
+except ImportError:  # imported as preprocessor.plugin_manifest
+    from preprocessor import role_vocabulary as _vocab  # type: ignore
+MAIL_TOPICS = tuple(_vocab.topics())
 MAIL_TRIGGER_CAP = 10
 
 

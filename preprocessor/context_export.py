@@ -80,7 +80,8 @@ def extract_message_ids(text: str) -> list[str]:
 def fetch_email_context(message_id: str) -> dict | None:
     """Fetch full email body and metadata via Graph API."""
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
         msg = graph.get_message_full(message_id)
         if not msg or "error" in msg:
             return None
@@ -134,7 +135,8 @@ def check_workspace(path: Path) -> None:
 def download_attachments(message_id: str, output_dir: Path) -> list[dict]:
     """Download attachments for an email. Returns list of {name, path, size}."""
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
         attachments = graph.get_attachments(message_id)
         downloaded = []
 

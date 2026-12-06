@@ -502,7 +502,8 @@ def _fetch_archive(days: int = 14) -> tuple[list, str]:
     """The Archive folder's recent mail: the user archives the answer a
     row waited for, so the inbox alone hides it."""
     try:
-        import graph_client as graph
+        import accounts
+        graph = accounts.mail()
         return graph.get_messages("archive", days_back=days), "graph_client"
     except Exception as e:
         direct = f"{type(e).__name__}"
