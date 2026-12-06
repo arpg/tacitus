@@ -1011,9 +1011,25 @@ def google_client_path(auth: Path) -> str:
 def check_auth(ea_dir: Path, env: dict | None = None):
     auth = ea_dir / "auth"
     env = _read_env(ea_dir / ".env") if env is None else env
-    # Every backend reads mail and calendars through Microsoft Graph today
-    # (check_backends fails the others), so the Graph sign-in is checked
-    # whatever mail.backend says.
+    # The Microsoft sign-in is needed while anything reads Graph: mail on
+    # graph (or an unwired value, which reads graph), the calendar on
+    # graph, or other people's free/busy on graph. A Gmail install with a
+    # Google calendar and no Graph free/busy checks its Google sign-ins
+    # instead (check_google_backends).
+    b = _read_backends(ea_dir)
+    check_google_backends(ea_dir, auth, b)
+    if not _needs_graph(b):
+        ok("auth: graph sign-in",
+           f"not needed (mail {b['mail']}, calendar {b['calendar']}, "
+           f"availability {b['availability']})")
+        gclient = google_client_path(auth)
+        if gclient:
+            ok("auth: google client", gclient)
+        check_drive(ea_dir, auth)
+        key = auth / "scheduled-send-hmac.key"
+        (ok if key.exists() else warn)("auth: scheduled-send-hmac.key", "" if key.exists() else "missing",
+                                       "docs/SETUP.md 'The deferred-send signing key'")
+        return
     try:
         import graph_gate_client as _graph_gate
         gated = _graph_gate.on()
@@ -1067,6 +1083,59 @@ def check_auth(ea_dir: Path, env: dict | None = None):
     key = auth / "scheduled-send-hmac.key"
     (ok if key.exists() else warn)("auth: scheduled-send-hmac.key", "" if key.exists() else "missing",
                                    "docs/SETUP.md 'The deferred-send signing key'")
+
+
+def _read_backends(ea_dir: Path, owner: bool | None = None) -> dict:
+    """mail, calendar (as accounts.configured reads them in this process,
+    with their accounts) and availability."""
+    b = dict(_backends(ea_dir))
+    try:
+        import accounts
+        cfg = ea_dir / "config" / "ea-config.json"
+        owner = accounts.is_owner() if owner is None else owner
+        for kind in ("mail", "calendar"):
+            value = accounts.configured(kind, owner=owner, config_path=cfg)
+            b[kind] = value if accounts.is_wired(kind, value) else accounts.DEFAULT
+            b[f"{kind}_account"] = accounts.account(kind, owner=owner, config_path=cfg)
+    except Exception:
+        b["mail"], b["calendar"] = "graph", "graph"
+    return b
+
+
+def _needs_graph(b: dict) -> bool:
+    return "graph" in (b.get("mail"), b.get("calendar"), b.get("availability"))
+
+
+def _google_token(auth: Path, account: str, suffix: str = "") -> Path:
+    """gmail_client's (suffix "_gmail") or google_calendar_client's token
+    file for one account."""
+    safe = account.replace("@", "_at_").replace(".", "_")
+    return auth / f"google_token_{safe}{suffix}.json"
+
+
+def check_google_backends(ea_dir: Path, auth: Path, b: dict) -> None:
+    """The Gmail sign-in when mail.backend is gmail, and the Google
+    Calendar sign-in when calendar.backend is google: the account the
+    choice names has its token file, and the file parses."""
+    for kind, value, suffix, label, fix in (
+            ("mail", "gmail", "_gmail", "auth: gmail sign-in",
+             "python3 preprocessor/gmail_client.py --setup --email {a}"),
+            ("calendar", "google", "", "auth: google calendar sign-in",
+             "python3 preprocessor/google_calendar_client.py --setup")):
+        if b.get(kind) != value:
+            continue
+        acct = b.get(f"{kind}_account") or ""
+        if not acct:
+            fail(label, f"{kind}.backend is {value} but no account is named",
+                 f"python3 preprocessor/accounts.py set --mail {b.get('mail')} --mail-account <address>"
+                 + (f" --calendar google --calendar-account <address>" if kind == "calendar" else ""))
+            continue
+        tok = _google_token(auth, acct, suffix)
+        if not tok.exists():
+            fail(label, f"{acct}: not signed in", fix.format(a=acct))
+            continue
+        good, why = _json_ok(tok)
+        (ok if good else fail)(label, f"{acct}: {why or 'signed in'}", fix.format(a=acct))
 
 
 def _drive_token(auth: Path, account: str) -> Path:

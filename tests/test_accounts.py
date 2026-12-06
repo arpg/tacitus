@@ -552,3 +552,57 @@ def test_set_writes_the_owner_copy_only_in_an_owner_process(private, monkeypatch
     assert accounts.owner_choice()[0]["mail"] == {"backend": "gmail",
                                                  "account": "rook.talbot@example.com"}
     assert accounts.owner_choice()[0]["calendar"] == {"backend": "graph", "account": ""}
+
+
+# ── 7. the doctor on a Gmail install ──────────────────────────────────
+
+def _gmail_install(tmp_path, *, calendar="google", availability="none", token=True):
+    ea = tmp_path / "ea"
+    (ea / "config").mkdir(parents=True)
+    (ea / "auth").mkdir()
+    (ea / "config" / "ea-config.json").write_text(json.dumps({
+        "mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+        "calendar": {"backend": calendar}, "availability": {"provider": availability}}))
+    if token:
+        (ea / "auth" / "google_token_rook_talbot_at_example_com_gmail.json").write_text("{}")
+        (ea / "auth" / "google_token_rook_talbot_at_example_com.json").write_text("{}")
+    return ea
+
+
+def _auth_rows(doc, ea, monkeypatch):
+    monkeypatch.setattr(doc, "RESULTS", [])
+    monkeypatch.setattr(doc, "_graph_auth_sources", lambda: [])
+    monkeypatch.setattr(accounts, "is_owner", lambda: False)
+    doc.check_backends(ea)
+    doc.check_auth(ea, env={})
+    return {r["name"]: r for r in doc.RESULTS}
+
+
+def test_the_doctor_checks_the_gmail_sign_in_and_needs_no_microsoft_one(tmp_path, monkeypatch):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path), monkeypatch)
+    assert rows["mail backend"]["status"] == rows["calendar backend"]["status"] == "PASS"
+    assert rows["auth: gmail sign-in"]["status"] == "PASS"
+    assert rows["auth: google calendar sign-in"]["status"] == "PASS"
+    assert rows["auth: graph sign-in"]["status"] == "PASS"
+    assert rows["auth: graph sign-in"]["detail"].startswith("not needed")
+    assert "auth: msal_token_cache.json" not in rows
+
+
+def test_the_doctor_fails_a_missing_gmail_sign_in_with_the_command(tmp_path, monkeypatch):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path, token=False), monkeypatch)
+    row = rows["auth: gmail sign-in"]
+    assert row["status"] == "FAIL"
+    assert row["fix"] == "python3 preprocessor/gmail_client.py --setup --email rook.talbot@example.com"
+    assert rows["auth: google calendar sign-in"]["status"] == "FAIL"
+
+
+@pytest.mark.parametrize("calendar,availability", [("graph", "none"), ("google", "graph")])
+def test_a_calendar_or_free_busy_on_graph_still_needs_the_microsoft_sign_in(
+        tmp_path, monkeypatch, calendar, availability):
+    doc = _doctor()
+    rows = _auth_rows(doc, _gmail_install(tmp_path, calendar=calendar, availability=availability),
+                      monkeypatch)
+    assert rows["auth: gmail sign-in"]["status"] == "PASS"
+    assert rows["auth: msal_token_cache.json"]["status"] == "FAIL"

@@ -538,3 +538,41 @@ def test_the_terminal_google_sign_in_calls_the_client_setup(tmp_path, monkeypatc
     ui.google_sign_in()
     out = capsys.readouterr().out
     assert calls == ["setup"] and "successful" in out and "failed" not in out
+
+
+def test_a_gmail_answer_writes_both_copies_and_no_graph_settings(monkeypatch, tmp_path, capsys):
+    """A person with no Microsoft account: mail from Gmail, the calendar
+    from the same Google account, no one's free/busy read, in ea-config.json
+    and in the owner's accounts.json; no Graph settings and no Graph
+    question."""
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({"mail-source": "gmail",
+                                   "gmail-account": "Rook.Talbot@Example.com"}))
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "scheduling-preferences.json").write_text(json.dumps({"calendars": {}}))
+    _run_answers(monkeypatch, tmp_path, answers, "--phase", "auth")
+    cfg = json.loads((tmp_path / "config" / "ea-config.json").read_text())
+    want = {"mail": {"backend": "gmail", "account": "rook.talbot@example.com"},
+            "calendar": {"backend": "google", "account": "rook.talbot@example.com"}}
+    assert {k: cfg[k] for k in ("mail", "calendar")} == want
+    assert cfg["availability"]["provider"] == "none"
+    owner = tmp_path / "private" / "accounts.json"
+    assert json.loads(owner.read_text()) == want
+    assert owner.stat().st_mode & 0o777 == 0o600
+    sched = json.loads((tmp_path / "config" / "scheduling-preferences.json").read_text())
+    assert sched["calendars"]["gmail"] == {"type": "google_calendar_mcp",
+                                           "email": "rook.talbot@example.com",
+                                           "blocks_availability": True}
+    env = tmp_path / ".env"
+    assert not env.exists() or "GRAPH_" not in env.read_text()
+    out = capsys.readouterr().out
+    assert "gmail_client.py --setup --email rook.talbot@example.com" in out
+    # A second run offers the recorded choice as the default.
+    user_init.use_ea_dir(tmp_path)
+    ctx = user_init.context()
+    assert ctx["recorded_mail_source"] == "gmail"
+    assert ctx["recorded_gmail_account"] == "rook.talbot@example.com"
+    import setup_questions as Q
+    values, errors = Q.resolve("auth", {}, ctx, front="terminal")
+    assert not errors and values["mail-source"] == "gmail"
+    assert "graph-auth-method" not in values and "graph-client-id" not in values

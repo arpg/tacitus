@@ -483,7 +483,9 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     recorded_drafting, recorded_reports: the reviewer's two switches as
            ea-config.json records them;
     acknowledged: whether the README notice is recorded as accepted;
-    detected_timezone: `tz`, else this machine's zone, looked up on use."""
+    detected_timezone: `tz`, else this machine's zone, looked up on use;
+    recorded_mail_source, recorded_gmail_account: gmail and its account when
+           ea-config.json records the Gmail backend."""
     cfg = load_existing("ea-config.json")
     files = {name: (load_existing(name) if load else {})
              for name in (Q.PROFILE_FILE, Q.SCHED_FILE, Q.AUTONOMY_FILE)}
@@ -496,6 +498,7 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
     mode, implied, _ = ec.resolve_profile(cfg)
     recorded = mode if cfg.get("profile") else None
     reports = cfg.get("reports") if isinstance(cfg.get("reports"), dict) else {}
+    mail = cfg.get("mail") if isinstance(cfg.get("mail"), dict) else {}
     return {
         "files": files,
         "ex": ex,
@@ -515,6 +518,8 @@ def context(chat: str | None = None, load: bool = True, tz=None) -> dict:
         "private_dir": str(private_dir()),
         "vips": read_vips(),
         "graph_method": recorded_graph_method(),
+        "recorded_mail_source": "gmail" if mail.get("backend") == "gmail" else None,
+        "recorded_gmail_account": str(mail.get("account") or "") or None,
     }
 
 
@@ -978,6 +983,73 @@ def google_sign_in() -> None:
         print("  You can set this up later.")
 
 
+def gmail_sign_in_commands(account: str) -> list[str]:
+    """The two sign-ins a Gmail install needs: Gmail, then the same
+    account's Google Calendar."""
+    return [f"python3 preprocessor/gmail_client.py --setup --email {account}",
+            "python3 preprocessor/google_calendar_client.py --setup"]
+
+
+def write_gmail_choice(account: str) -> dict:
+    """Mail from Gmail, the calendar from the same Google account, and no
+    one else's free/busy read (there is no Microsoft account to ask): into
+    ea-config.json, the resident's copy, and <private dir>/accounts.json,
+    the copy owner processes read (preprocessor/accounts.py). The Google
+    account also goes into scheduling-preferences.json's calendars, so its
+    calendar counts toward free time and its sign-in is the one
+    google_calendar_client.py --setup asks for."""
+    account = account.strip().lower()
+    choice = {"mail": {"backend": "gmail", "account": account},
+              "calendar": {"backend": "google", "account": account}}
+    path = CONFIG_DIR / "ea-config.json"
+    data = load_existing("ea-config.json") if path.exists() else template_values("ea-config.json")
+    data.update({k: dict(v) for k, v in choice.items()})
+    data["availability"] = {**(data.get("availability") if isinstance(data.get("availability"), dict)
+                               else {}), "provider": "none"}
+    save_config("ea-config.json", data)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import accounts
+    owner = accounts.write_owner_choice(choice)
+    print(f"  -> Saved {owner} (the copy {Q.assistant_name()}'s own jobs read)")
+    prefs = load_existing(Q.SCHED_FILE)
+    cals = prefs.get("calendars") if isinstance(prefs.get("calendars"), dict) else {}
+    if not any(isinstance(c, dict) and str(c.get("email") or "").lower() == account
+               for c in cals.values()):
+        cals = {**cals, "gmail": {"type": "google_calendar_mcp", "email": account,
+                                  "blocks_availability": True}}
+        prefs["calendars"] = cals
+        save_config(Q.SCHED_FILE, prefs)
+    print(f"  Mail and calendar come from {account}. Colleagues' free time is not read; "
+          f"the people you invite pick from the times offered.")
+    return data
+
+
+def gmail_sign_in(account: str) -> None:
+    """The Gmail and Google Calendar sign-ins of one account, in this
+    process (the terminal only)."""
+    secret_file = AUTH_DIR / "google_client_secret.json"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocessor"))
+    import published_apps
+    if not published_apps.google_client_source(secret_file):
+        print(f"\n  Place your Google OAuth client secret at {secret_file} first")
+        print("  (docs/SETUP.md 'Google OAuth app'), then run:")
+        for cmd in gmail_sign_in_commands(account):
+            print(f"    {cmd}")
+        return
+    try:
+        import gmail_client
+        import google_calendar_client as gcal
+        if gmail_client.authenticate_account(account, interactive=True):
+            print(f"  {account}: signed in to Gmail.")
+        if gcal.authenticate_account(account, interactive=True):
+            print(f"  {account}: signed in to Google Calendar.")
+    except Exception as e:  # noqa: BLE001 - the sign-in prints its own cause
+        print(f"  The Google sign-in failed: {e}")
+        print("  Retry later:")
+        for cmd in gmail_sign_in_commands(account):
+            print(f"    {cmd}")
+
+
 WEB_SERVE_LINE = owner_steps.WEB_SERVE_LINE
 
 
@@ -1025,10 +1097,21 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
     owner-private secrets.env, never into ~/.ea (ea-bot space once the
     service account exists); the Slack ids into ~/.ea/.env (0640) and the
     Slack tokens into secrets.env. With `sign_in` (the terminal) it also
-    signs in when the answers say now."""
+    signs in when the answers say now. With mail in Gmail (no Microsoft
+    account) it writes the Gmail choice instead of the Graph settings."""
     AUTH_DIR.mkdir(parents=True, exist_ok=True)
-    method = values["graph-auth-method"]
-    if method == "skip":
+    outlook = values.get("mail-source") != "gmail"
+    method = values.get("graph-auth-method") if outlook else None
+    if not outlook:
+        gmail = values["gmail-account"].strip().lower()
+        write_gmail_choice(gmail)
+        if sign_in and values.get("gmail-sign-in-now"):
+            gmail_sign_in(gmail)
+        else:
+            print("  Sign in later, in a terminal:")
+            for cmd in gmail_sign_in_commands(gmail):
+                print(f"    {cmd}")
+    elif method == "skip":
         print("  Skipped. You can authenticate later via:")
         print("    python3 preprocessor/graph_client.py")
     else:
@@ -1061,7 +1144,7 @@ def write_auth(values: dict, ctx: dict, sign_in: bool = False) -> None:
             print("  Config saved. Sign in later with:")
             print("    python3 preprocessor/graph_client.py")
 
-    if sign_in:
+    if sign_in and outlook:
         if values.get("google-calendar-now"):
             google_sign_in()
         else:

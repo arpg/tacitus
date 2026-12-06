@@ -231,6 +231,15 @@ create one themselves. Choose by the answer:
 Check before moving on:
 `python3 preprocessor/graph_actions.py calendar-view --days 1`.
 
+**No Microsoft account at all** (mail is in Gmail): skip everything
+above. Write `answers-auth.json` with `"mail-source": "gmail"`,
+`"gmail-account": "<their address>"` and `"gmail-sign-in-now": false`,
+run the `auth` phase, then delete the file. Section 4's Google OAuth app
+is then required (with the Gmail API turned on), and its sign-ins are
+the two lines in docs/SETUP.md "Gmail, with no Microsoft account". Check:
+`python3 preprocessor/google_calendar_client.py --test` and the doctor's
+`auth: gmail sign-in` row.
+
 ## 4. Google Calendar and Drive (all modes, recommended)
 
 **Why:** a Google calendar counts as busy time only after its account

@@ -598,11 +598,11 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator("#f-timezone")).to_have_value("America/Denver")
     expect(page.locator('[data-key="cluster-meetings"]')).to_have_count(0)
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Outlook and chat")
+    expect(page.locator("#title")).to_have_text("Mail and chat")
     page.click("#prev")
     expect(page.locator("#title")).to_have_text("Scheduling")
     page.click("#next")
-    expect(page.locator("#title")).to_have_text("Outlook and chat")
+    expect(page.locator("#title")).to_have_text("Mail and chat")
     page.check("input[name=f-graph-auth-method][value=skip]")
     expect(page.locator('[data-key="graph-client-id"]')).to_be_hidden()
     expect(page.locator('[data-key="slack-bot-token"]')).to_have_count(0)
@@ -633,7 +633,7 @@ def test_the_page_in_a_phone_browser(browser, start, tmp_path):
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_hidden()
     page.check("input[name=f-inbox-zero]")
     expect(page.locator('[data-key="archive-as-completion"]')).to_be_visible()
-    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Outlook and chat"):
+    for title in ("Autonomy", "Group lists", "Deadline senders", "Reply style", "Mail and chat"):
         page.click("#next")
         expect(page.locator("#title")).to_have_text(title)
     page.check("input[name=f-graph-auth-method][value=skip]")

@@ -336,6 +336,34 @@ python3 preprocessor/graph_actions.py list-mail --folder inbox --top 1  # reads 
 The token cache is `~/.ea/auth/msal_token_cache.json`. A torn file is
 recovered on load (the client keeps its first JSON object).
 
+## Gmail, with no Microsoft account
+
+A person with no Microsoft account answers `gmail` to the first question
+of the mail step (`mail-source`, then `gmail-account`). Setup then asks no
+Microsoft question and writes the choice twice: `mail` and `calendar` in
+`~/.ea/config/ea-config.json` (the assistant's own copy) and
+`~/.ea-private/accounts.json` (the copy intake, the ledger sync and the
+bot read; the assistant cannot change it). Mail comes from the Gmail
+account (`mail.backend` `gmail`), the calendar view from the same
+account's Google calendar (`calendar.backend` `google`), and no one
+else's free/busy is read (`availability.provider` `none`: the people you
+invite pick from the times offered).
+
+The sign-ins, after the Google OAuth app below (turn on the Gmail API as
+well as the Calendar API):
+
+```bash
+python3 preprocessor/gmail_client.py --setup --email you@gmail.com
+python3 preprocessor/google_calendar_client.py --setup
+```
+
+`python3 preprocessor/accounts.py show` prints both copies and what an
+owner process reads; `accounts.py set --mail gmail --mail-account <address>`
+writes the owner's copy by hand. The doctor checks both sign-ins and names
+any difference between the two copies. What Gmail cannot give (To Do
+lists, Teams chats, a message's change time) is in the docstring of
+`preprocessor/gmail_backend.py`.
+
 ## Google OAuth app
 
 Each install needs its own Google Cloud project; the EA reads your
