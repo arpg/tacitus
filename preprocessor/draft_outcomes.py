@@ -184,12 +184,30 @@ def load_journal() -> list[dict]:
     return draft_events.read_since(0)
 
 
-def load_runs() -> list[dict]:
+def _remote_store(name: str) -> list[dict] | None:
+    """The JSON lines of one file in the remote model's owner-private store
+    (remote_llm.store_dir), read as they are: None when it is absent. No
+    directory is made."""
     try:
         import remote_llm
-        return [r for r in remote_llm.read(RUNS_FILE) if not r.get("dry_run")]
+        path = _private() / remote_llm.STORE_DIRNAME / name
+        if not path.is_file():
+            return None
+        out = []
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(rec, dict):
+                out.append(rec)
+        return out
     except Exception:
-        return []
+        return None
+
+
+def load_runs() -> list[dict]:
+    return [r for r in _remote_store(RUNS_FILE) or () if not r.get("dry_run")]
 
 
 def load_rows(conn: sqlite3.Connection | None = None) -> list[dict]:
@@ -316,7 +334,10 @@ def outcome_of(cards: list[dict], sent_path: str, record_since: float | None) ->
     last = next(((c, k) for c, k in reversed(settled) if k != "revised"), None)
     if last and last[1]:
         kind = last[1]
-        return ("sent" if kind in _send_record.PATHS else "dropped"), kind
+        if kind in _send_record.PATHS:
+            return "sent", kind
+        if kind in DROP_KINDS:
+            return "dropped", kind
     if any(c.get("status") == "live" for c in cards):
         return "open", "live"
     newest = max(float(c.get("posted_at") or 0) for c in cards)
@@ -638,10 +659,9 @@ def edits(lines, ab=None) -> dict:
 def load_ab() -> list[dict] | None:
     try:
         import draft_ab
-        import remote_llm
-        return remote_llm.read(draft_ab.OUTCOMES)
     except Exception:
         return None
+    return _remote_store(draft_ab.OUTCOMES)
 
 
 # ── rendering ────────────────────────────────────────────────────────
