@@ -99,7 +99,7 @@ systemd `Restart=always` revives it.
 
 ---
 
-## 4. Briefing ran but never reached Slack
+## 4. Briefing ran but never reached the chat
 
 **Symptom:** No morning briefing in the channel; agent log says the run
 completed.

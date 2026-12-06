@@ -499,13 +499,13 @@ def test_on_the_web_chat_the_post_goes_to_the_digest_channel(monkeypatch):
 
 def test_on_slack_the_post_takes_the_digest_webhook_else_the_ea_channel(monkeypatch):
     import chat_notify
-    import slack_notifier
+    import chat_alerts
     hooks, slack, ea = {}, [], []
     monkeypatch.setattr(chat_notify, "frontend_name", lambda: "slack")
     monkeypatch.setattr(chat_notify, "_load_webhooks", lambda: hooks)
     monkeypatch.setattr(chat_notify, "_send_slack",
                         lambda key, parts, blocks: slack.append((key, parts)) or True)
-    monkeypatch.setattr(slack_notifier, "post_to_slack",
+    monkeypatch.setattr(chat_alerts, "post_to_chat",
                         lambda key, text: ea.append((key, text)) or True)
     assert rd._post("admissions-digest", "week text")
     assert ea == [(rd.CHANNEL, "week text")] and slack == []

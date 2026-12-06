@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Regression tests for EA Slack bot prompt routing logic.
+Regression tests for EA chat bot prompt routing logic.
 
 Runs test cases from test_cases.json against functions in
 preprocessor/prompt_logic.py. Reports per-function scorecard

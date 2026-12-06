@@ -43,8 +43,8 @@ Often 0 tokens if nothing changed.
 - Check for same-day additions
 
 **chat replies** (when a chat channel is configured; without one the
-briefing JSON has no `recent_slack_messages`, so skip this block):
-- Check `recent_slack_messages` in the briefing JSON
+briefing JSON has no `recent_chat_messages`, so skip this block):
+- Check `recent_chat_messages` in the briefing JSON
 - `pending_instructions` = user messages with NO bot reply (truly pending)
 - `handled_instructions` = user messages the bot already responded to (DONE)
 - Only report `pending_instructions` as needing action

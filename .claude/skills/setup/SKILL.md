@@ -342,7 +342,7 @@ model of their own (7b). Claude: run
 `python3 preprocessor/model_routing.py set-hosted claude`. Codex needs
 ea-bot, so on a first install its step waits until the root step in
 section 8 is done: a step the user types here, a link and a code for any browser:
-`! bash deploy/enable-codex-ghost.sh` (it copies their Codex to ea-bot,
+`! bash deploy/enable-codex.sh` (it copies their Codex to ea-bot,
 signs ea-bot in and probes); on its OK run `set-hosted codex`, else say
 so in one line and run `set-hosted claude`. Check: `model_routing.py show`
 names the pick on its `Hosted model` line. Settings, then Models, in the

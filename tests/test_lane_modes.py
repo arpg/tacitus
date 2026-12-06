@@ -419,8 +419,8 @@ def test_the_steering_files_are_denied_in_every_lane():
 
 
 def test_the_lane_root_is_the_one_the_deny_list_names():
-    import slack_sessions
-    assert str(slack_sessions.LANE_ROOT).endswith("/.local/state/ea-lanes") or \
+    import session_registry
+    assert str(session_registry.LANE_ROOT).endswith("/.local/state/ea-lanes") or \
         os.environ.get("EA_LANE_ROOT")
 
 def test_the_chat_grants_add_filters_but_no_interpreter():

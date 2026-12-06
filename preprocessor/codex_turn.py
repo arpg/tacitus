@@ -58,13 +58,13 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import codex_cli  # noqa: E402
-import codex_ghost  # noqa: E402
+import codex_harness  # noqa: E402
 import remote_llm  # noqa: E402
 
-BOT_HOME = codex_ghost.BOT_HOME
-BOT_TREE = codex_ghost.BOT_TREE
+BOT_HOME = codex_harness.BOT_HOME
+BOT_TREE = codex_harness.BOT_TREE
 REAL_EA_DIR = BOT_HOME / ".ea"
-THREADS = f"{codex_ghost.STORE}/threads.json"
+THREADS = f"{codex_harness.STORE}/threads.json"
 TURN_TIMEOUT_S = 600
 ROOM_TIMEOUT_S = 1200
 STAGED_FILES = ("pending-event.json", "pending-event-update.json", "pending-event-delete.json",
@@ -100,7 +100,7 @@ def live_write_paths() -> list[Path]:
     """The folders a live turn may write: the paths a Claude turn's Write
     and Edit tools may change (resident_write_paths: globs expanded, a file
     by its folder) and SCRIPT_WRITE_DIRS, existing ones only, in order.
-    /tmp is not one: a Codex turn's temp dir is codex_ghost.CODEX_TMP
+    /tmp is not one: a Codex turn's temp dir is codex_harness.CODEX_TMP
     (run_turn), and /tmp is read-only to it."""
     import resident_write_paths
     pats = resident_write_paths.paths(str(BOT_HOME), str(REAL_EA_DIR))
@@ -121,7 +121,7 @@ def live_write_paths() -> list[Path]:
 
 def _prefetch_sites(runner=None) -> dict:
     """Fetch only configured repositories, as ea-bot outside the sandbox."""
-    cmd = codex_ghost._bot_env({"EA_DIR": str(REAL_EA_DIR)}) + [
+    cmd = codex_harness._bot_env({"EA_DIR": str(REAL_EA_DIR)}) + [
         "python3", str(BOT_TREE / "preprocessor" / "site_tools.py"), "prefetch"]
     run = runner or (lambda c, inp: subprocess.run(c, input=inp, capture_output=True, text=True, timeout=60))
     try:
@@ -158,7 +158,7 @@ def _prefetch_pages(user_text: str, runner=None) -> list[dict]:
     run = runner or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=90))
     pages = []
     for url in prefetch_urls(user_text):
-        cmd = codex_ghost._bot_env({"EA_DIR": str(REAL_EA_DIR)}) + [
+        cmd = codex_harness._bot_env({"EA_DIR": str(REAL_EA_DIR)}) + [
             "python3", str(BOT_TREE / "preprocessor" / "fetch_url.py"),
             "--url", url, "--max-chars", str(PREFETCH_CHARS)]
         try:
@@ -214,7 +214,7 @@ def _apply_staged(user_text: str, runner=None, run_id: str = "") -> dict:
     env = {"EA_DIR": str(REAL_EA_DIR)}
     if run_id:
         env["EA_RUN_ID"] = str(run_id)
-    cmd = codex_ghost._bot_env(env) + [
+    cmd = codex_harness._bot_env(env) + [
         "python3", str(BOT_TREE / "preprocessor" / "preferences.py"), "apply-staged", "--user-text-file", "-"]
     run = runner or (lambda c, inp: subprocess.run(c, input=inp, capture_output=True, text=True, timeout=60))
     try:
@@ -280,7 +280,7 @@ _MEMORY_HEAD = """Your memory is the folder {dir}. The Claude sessions of this E
 
 def memory_dir(claude_cwd) -> Path:
     """The Claude memory folder for a working directory (the project folder
-    slack_sessions.project_dir_name names)."""
+    session_registry.project_dir_name names)."""
     name = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(str(claude_cwd)))
     return BOT_HOME / ".claude" / "projects" / name / "memory"
 
@@ -340,7 +340,7 @@ def _ensure_live_cwd(runner=None) -> None:
     """Make LIVE_CWD and the home roots as the resident, mode 750 like the
     rest of the state (the bot starts Codex from inside LIVE_CWD, through
     the group); never raises."""
-    cmd = codex_ghost._bot_env() + ["install", "-d", "-m", "750", str(LIVE_CWD),
+    cmd = codex_harness._bot_env() + ["install", "-d", "-m", "750", str(LIVE_CWD),
                                     *map(str, home_roots())]
     run = runner or (lambda c, inp: subprocess.run(c, input=inp, capture_output=True, text=True, timeout=30))
     try:
@@ -352,11 +352,11 @@ def _ensure_live_cwd(runner=None) -> None:
 # ── the thread registry ───────────────────────────────────────────────
 
 def _registry() -> dict:
-    return codex_ghost._read_private(THREADS) or {}
+    return codex_harness._read_private(THREADS) or {}
 
 
 def _save_registry(reg: dict) -> None:
-    codex_ghost._write_private(THREADS, reg)
+    codex_harness._write_private(THREADS, reg)
 
 
 def thread_row(thread_key: str, mode: str) -> dict:
@@ -369,8 +369,8 @@ def remember_thread(thread_key: str, mode: str, thread_id: str, root: Path) -> N
     reg = _registry()
     row = reg.setdefault(thread_key, {})
     old = row.get(mode) or {}
-    row[mode] = {"thread_id": thread_id, "root": str(root), "started": old.get("started") or codex_ghost._iso(codex_ghost._now()),
-                 "turns": int(old.get("turns") or 0) + 1, "last": codex_ghost._iso(codex_ghost._now())}
+    row[mode] = {"thread_id": thread_id, "root": str(root), "started": old.get("started") or codex_harness._iso(codex_harness._now()),
+                 "turns": int(old.get("turns") or 0) + 1, "last": codex_harness._iso(codex_harness._now())}
     _save_registry(reg)
 
 
@@ -390,11 +390,11 @@ def ghost_prompt(prompt: str, scratch: Path) -> str:
     scratch root, so a staged file or a ledger command lands in the
     scratch, and the Codex suffix."""
     text = prompt.replace(str(REAL_EA_DIR), str(scratch))
-    return text + codex_ghost.codex_suffix(scratch, "chat")
+    return text + codex_harness.codex_suffix(scratch, "chat")
 
 
 def live_prompt(prompt: str) -> str:
-    return prompt + codex_ghost.codex_suffix(REAL_EA_DIR, "chat", live=True, mediated=codex_ghost._mediated())
+    return prompt + codex_harness.codex_suffix(REAL_EA_DIR, "chat", live=True, mediated=codex_harness._mediated())
 
 
 # ── staged files in a ghost's scratch ─────────────────────────────────
@@ -420,7 +420,7 @@ def clear_staged(root: Path, runner=None) -> None:
     """Remove a ghost's staged files as the resident, so the next turn in
     the thread starts clean (a production turn's files are the bot's)."""
     paths = [str(root / "state" / n) for n in STAGED_FILES]
-    cmd = codex_ghost._bot_env() + ["rm", "-f", "--"] + paths
+    cmd = codex_harness._bot_env() + ["rm", "-f", "--"] + paths
     run = runner or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=30))
     try:
         run(cmd)
@@ -516,17 +516,17 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         wrap = live_prompt
     else:
         jid = ghost_scratch_id(thread_key)
-        root = Path(row["root"]) if row.get("root") else codex_ghost.scratch_root(jid)
+        root = Path(row["root"]) if row.get("root") else codex_harness.scratch_root(jid)
         if not row.get("root"):
-            root = codex_ghost.prepare_scratch(jid, runner=scratch_runner)
+            root = codex_harness.prepare_scratch(jid, runner=scratch_runner)
         add_dirs = [REAL_EA_DIR / "state" / "mail-queue"]
         ea_dir = root
         wrap = lambda p: ghost_prompt(p, root)  # noqa: E731
     # Temp files go to the resident's own temp dir, never /tmp
     # (codex_cli.temp_flags): a live turn and a ghost alike.
-    tmp_dir = codex_ghost.ensure_codex_tmp(runner=scratch_runner)
+    tmp_dir = codex_harness.ensure_codex_tmp(runner=scratch_runner)
     # EA_TURN_MODEL names the model for the mail release log (data only).
-    prefix = codex_ghost._bot_env({**(env or {}), "EA_DIR": str(ea_dir), "EA_RUN_ID": run_id,
+    prefix = codex_harness._bot_env({**(env or {}), "EA_DIR": str(ea_dir), "EA_RUN_ID": run_id,
                                    "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
     runner = codex_run or codex_cli.run
     last_dir = root if not live else BOT_HOME / ".local" / "state" / "ea-lanes"
@@ -536,7 +536,7 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         text = block + "\n\n" + text
     if live:
         text += "\nSite repository refresh before this turn: " + json.dumps(site_refresh) \
-            + pages_note(pages, codex_ghost._mediated())
+            + pages_note(pages, codex_harness._mediated())
     extra = {"on_event": on_event} if on_event is not None else {}
     if summarize is not None:
         extra["summarize"] = summarize
@@ -556,7 +556,7 @@ def run_turn(prompt: str, *, thread_key: str, run_id: str, live: bool, fresh_pro
         staged = read_staged(root)
         if not persist:
             if not keep_scratch:
-                codex_ghost.remove_scratch(jid, runner=clear_runner)
+                codex_harness.remove_scratch(jid, runner=clear_runner)
         elif staged:
             clear_staged(root, runner=clear_runner)
     shaped = _shape(res, tid, mode, staged)
@@ -590,7 +590,7 @@ def check_prompt(prompt: str, mediated: bool | None = None) -> str:
     needs beside it: where the code is, that the run only reads, and how
     it reaches the web."""
     if mediated is None:
-        mediated = codex_ghost._mediated()
+        mediated = codex_harness._mediated()
     net = CHECK_NET_MEDIATED if mediated else CHECK_NET_SANDBOXED
     return prompt + CHECK_SUFFIX.format(tree=BOT_TREE, ea=REAL_EA_DIR, net=net)
 
@@ -614,8 +614,8 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
     from reply_check import SECOND_PASS_TIMEOUT_S
     timeout = timeout or SECOND_PASS_TIMEOUT_S
     _ensure_live_cwd(runner=scratch_runner)
-    tmp_dir = codex_ghost.ensure_codex_tmp(runner=scratch_runner)
-    prefix = codex_ghost._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
+    tmp_dir = codex_harness.ensure_codex_tmp(runner=scratch_runner)
+    prefix = codex_harness._bot_env({**(env or {}), "EA_DIR": str(REAL_EA_DIR), "EA_RUN_ID": run_id,
                                    "EA_BOT_HOME": str(BOT_HOME), "EA_TURN_MODEL": "codex"})
     sent = check_prompt(prompt, mediated)
     started = time.time()
@@ -632,5 +632,5 @@ def run_check(prompt: str, *, run_id: str, model: str = "", timeout: int | None 
 
 def ghost_scratch_id(thread_key: str) -> str:
     """The scratch job id for a ghost thread key (its root is
-    codex_ghost.scratch_root of this id)."""
-    return "chat-" + codex_ghost.hashlib.sha256(thread_key.encode()).hexdigest()[:12]
+    codex_harness.scratch_root of this id)."""
+    return "chat-" + codex_harness.hashlib.sha256(thread_key.encode()).hexdigest()[:12]

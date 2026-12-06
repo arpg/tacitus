@@ -192,7 +192,7 @@ setup page also read; `python3 scripts/install/owner_steps.py list --mode
 The count leaves out the IT request, which comes before the install,
 and the questions you answer, since setup writes the files. Picking
 Codex adds one step after step 6: in Claude Code (in a terminal when
-setup runs on its page), `! bash deploy/enable-codex-ghost.sh` signs
+setup runs on its page), `! bash deploy/enable-codex.sh` signs
 ea-bot in to Codex with a code in your browser. Naming Google
 Drive accounts adds one: the Drive sign-in, which you start in the chat
 (`connect Google Drive <account>`), or on `reviewer` in the second

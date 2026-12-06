@@ -580,7 +580,7 @@ def test_each_alert_poster_names_its_kind(path, kind):
     src = (REPO / path).read_text()
     found = set()
     for node in ast.walk(ast.parse(src)):
-        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in ("post", "post_to_slack"):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in ("post", "post_to_chat"):
             for kw in node.keywords:
                 if kw.arg == "light":
                     found.add(ast.get_source_segment(src, kw.value))

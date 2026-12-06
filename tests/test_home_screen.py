@@ -901,7 +901,7 @@ def test_the_briefings_switch_off_keeps_home_quiet(web):
 def test_run_agent_names_the_two_reports_home_carries():
     src = (REPO / "run-agent.sh").read_text()
     assert 'case "$AGENT" in morning-briefing|afternoon-catchup) HOME_KIND="$AGENT" ;; esac' in src
-    assert "slack.post_to_slack('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])" in src
+    assert "alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])" in src
     assert '" "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" <<<' in src  # the remote run's own id
     assert set(chat_notify.HOME_KINDS) == set(H.REPORTS) == {"morning-briefing", "afternoon-catchup"}
 

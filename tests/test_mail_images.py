@@ -28,7 +28,7 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-mail-images-")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
-import codex_ghost as cg  # noqa: E402
+import codex_harness as cg  # noqa: E402
 import codex_turn as ct  # noqa: E402
 import gmail_client  # noqa: E402
 import graph_actions as ga  # noqa: E402

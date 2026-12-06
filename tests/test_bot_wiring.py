@@ -296,7 +296,7 @@ def test_colleague_rooms_are_wired_owner_only_and_marked():
     gate = BOT_SRC[BOT_SRC.index("def on_message"):BOT_SRC.index("def catch_all_events")]
     # the DM lane: a DM (the frontend's is_dm), owner only
     assert "if msg.is_dm:" in gate
-    assert "msg.user_id != OWNER_SLACK_USER_ID" in gate
+    assert "msg.user_id != OWNER_USER_ID" in gate
     assert "_is_dm = True" in gate
     # room prefixes tell the resident where it is, but never hide a bot command
     assert "not _is_bot_command(user_msg)" in gate
@@ -315,7 +315,7 @@ def test_colleague_rooms_are_wired_owner_only_and_marked():
     # channel creation is private, invites the owner, registers, marks
     for needle in ("FRONTEND.create_private_room(\n            slack_name,",
                    "FRONTEND.create_private_room(\n            name,",
-                   "FRONTEND.invite(cid, OWNER_SLACK_USER_ID)",
+                   "FRONTEND.invite(cid, OWNER_USER_ID)",
                    "_ea_channels.register(cid, pid, slack_name, kind=\"project\"",
                    "_ea_channels.register(cid, name=name, kind=\"session\"",
                    "except _chat.NotPermitted as e:", "_CHANNEL_SCOPE_CACHE.pop(cid, None)"):
@@ -1096,7 +1096,7 @@ def test_a_reply_brings_every_file_it_names_by_full_path():
     import types
     sys.path.insert(0, str(ROOT))
     from preprocessor import reply_files as RF
-    from preprocessor import slack_outbox as SO
+    from preprocessor import chat_outbox as SO
 
     saved = (RF.MAX_ATTACH_BYTES, SO._read_runner, os.environ.get("EA_PRIVATE_DIR"))
     with tempfile.TemporaryDirectory() as td:

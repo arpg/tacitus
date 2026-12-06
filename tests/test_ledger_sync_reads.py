@@ -341,6 +341,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(retry_policy, "TICK_BACKOFF_FILE", tmp_path / "tick-backoff.json")
     monkeypatch.setattr(gmail_backend, "_sleep", lambda s: None)
     monkeypatch.setattr(ledger_sync, "_GRAPH", None)
+    # The owner's side on any machine: a host whose own home would hold the
+    # EA tree (one account, no install) reads as the resident otherwise.
+    monkeypatch.setattr(ledger_sync._owner_trust, "hosts_ea_tree", lambda: False)
     return tmp_path
 
 

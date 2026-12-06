@@ -36,7 +36,7 @@ done
 
 echo ""
 echo "Internal modules:"
-for mod in graph_client google_calendar_client preprocess slack_notifier pdf_utils; do
+for mod in graph_client google_calendar_client preprocess chat_alerts pdf_utils; do
     if python3 -c "import sys; sys.path.insert(0,'$SCRIPT_DIR/preprocessor'); import $mod" 2>/dev/null; then
         green "preprocessor.$mod"
     else

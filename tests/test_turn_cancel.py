@@ -121,7 +121,7 @@ def test_the_bot_wires_the_cancel():
 
 # --- a stopped request is withdrawn on the thread's next turn --------------
 
-import slack_sessions as ss  # noqa: E402
+import session_registry as ss  # noqa: E402
 
 
 @pytest.fixture

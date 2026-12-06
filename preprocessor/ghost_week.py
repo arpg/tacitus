@@ -1187,8 +1187,8 @@ def tripwire(*, now: datetime | None = None, post=None, cfg: dict | None = None)
                 " Turn back with `remote_llm.py set mail enforce` or `set scheduling shadow`."
             try:
                 if post is None:
-                    import slack_notifier
-                    slack_notifier.post_to_slack(slack_notifier.health_channel_key(), text,
+                    import chat_alerts
+                    chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text,
                                                  light="tripwire")
                 else:
                     post(text)

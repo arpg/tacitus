@@ -483,8 +483,8 @@ chat platform; with nothing to read `pending-event.json`, proposed holds
 and events stay text in the report), `assistant` (one chat: the EA
 channel, the DM with the cards, scheduling and digests, the resident,
 plugins; no rooms) and `collaborator` (`assistant` plus project and
-session rooms). `PROFILE_FEATURES` holds the flags; `slack` means any
-chat front end (`chat` on the CLI). A stored name without
+session rooms). `PROFILE_FEATURES` holds the flags; `chat` means any
+chat front end (`feature slack` on the CLI still answers). A stored name without
 `"profile_version": 2` is an older name and reads through
 `LEGACY_PROFILES` (the older `assistant` had rooms, so it reads as
 `collaborator`), with one log line per process, until
@@ -779,7 +779,7 @@ a draft that exists it posts a new Send card instead. "Draft" takes one
 line of the owner's words (`CardAction.ask`): the turn writes the reply
 that says it, a decline too, and on a question that line is the answer.
 Each row's turn runs in a side session of the thread
-(`slack_sessions.side_key`, one per row) with its own brief and body
+(`session_registry.side_key`, one per row) with its own brief and body
 files, so drafts started one after another are written at the same time
 and post in the thread. The turn that only asks the owner a question runs
 on the thread's own session, which reads the owner's typed answer; a
@@ -1833,7 +1833,7 @@ row's side session and a Home note's turn (their row or item named by an
 `item_work.about` frame), the Codex arm's turn and its ghost
 (`codex_turn.run_turn`), a cron or plugin lane on Claude
 (`log_claude_cost.py`, given the lane's prompt in an owner-only temp file by
-`run-agent.sh` and `run-plugin.sh`) or on Codex (`codex_ghost.run_lane_live`
+`run-agent.sh` and `run-plugin.sh`) or on Codex (`codex_harness.run_lane_live`
 and its replays), the mail sample's run with tools, the arm backtest, and
 the on-prem model's turns through the tool gateway (Claude Code is the
 harness, so they come through the same runner; the gateway's own model
@@ -2010,7 +2010,7 @@ Two prompts carry all their instructions: the scheduling prompt
 (`prompts/CLAUDE-scheduling.md`, and its compact form for the remote arm) and
 the slim reply prompt. They run outside the tree, each in its own
 directory under the resident's `~/.local/state/ea-lanes/`
-(`slack_sessions.LANES`, `prepare_lane_dir`), so Claude Code adds no
+(`session_registry.LANES`, `prepare_lane_dir`), so Claude Code adds no
 CLAUDE.md or CLAUDE.local.md to them. Claude Code also reads memory
 files above the working directory, and `~/.ea` holds a copy of
 CLAUDE.md, which is why the directories are not under `~/.ea`;
@@ -2018,7 +2018,7 @@ CLAUDE.md, which is why the directories are not under `~/.ea`;
 directory cannot be made clean runs in the tree. Only the project
 subagents are mirrored in. A session's transcript lives in its working
 directory's project folder, so a resume runs where the session began
-(`slack_sessions.session_cwd`), and the paths those prompts use are
+(`session_registry.session_cwd`), and the paths those prompts use are
 absolute.
 
 The core names no person and no institution. The install's own facts
@@ -2092,7 +2092,7 @@ in owner processes: on Slack a webhook, on the web chat a writer-only
 web front end that adds each post to the store the bot serves, whose tail thread pushes it to the open streams. The
 resident holds no credential and may not open that store, so
 `chat_upload` run as ea-bot stages its file or thread text in the outbox
-(`slack_outbox`), and the bot posts it through its own front end, in the
+(`chat_outbox`), and the bot posts it through its own front end, in the
 channel the thread key names (docs/webchat.md, CLI senders).
 
 ```mermaid
@@ -2246,16 +2246,16 @@ outside the bot process, each routed by the same `chat` config:
   (docs/webchat.md, CLI senders). `post_as_bot()`
   is the direct bot post that `scheduled_sends` and owner plugins use
   for alerts. `chat_notify.py llm-grants` prints the chat tools the LLM
-  gets on the configured platform. `slack_notifier.post_to_slack` is a
-  shim over it, so `run-agent.sh`, `run-plugin.sh` and every plugin
-  work unchanged.
+  gets on the configured platform. `chat_alerts.post_to_chat` calls
+  it for `run-agent.sh`, `run-plugin.sh` and the plugins;
+  `slack_notifier`, the old name, is a shim that older plugins import.
 - `preprocessor/chat_read.py`: the owner-side history reader for the
   briefing (`fetch_recent_messages`, `summarize_for_briefing`), with the
   dict shape `slack_reader` always produced. `slack_reader.py` is a shim.
 - `preprocessor/chat_upload.py`: the LLM-runnable upload and thread-post
   CLI, with `slack_upload.py`'s flags and JSON output. With a credential
   it calls the frontend; without one (the ea-bot case) it stages the job
-  through `slack_outbox` for the bot to deliver. `slack_upload.py` is a
+  through `chat_outbox` for the bot to deliver. `slack_upload.py` is a
   shim.
 
 **LLM-facing strings.** The prompt sites and `resident_context` take the
@@ -2276,7 +2276,7 @@ The web chat needs no secret, and owner processes take the chat block
 from `~/.ea-private/chat.json` (docs/SECURITY.md, "Owner trust
 rules"). Slack keeps its
 `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and the `EA_SLACK_*` lines in
-`.env`. `ea_config feature chat` is an alias of `feature slack`. The
+`.env`. `ea_config feature slack` is an alias of `feature chat`. The
 unit name stays `ea-chat-bot.service` on every frontend.
 
 ```
@@ -2299,9 +2299,9 @@ unit name stays `ea-chat-bot.service` on every frontend.
                                     |
                        back out through the same frontend
 
-  cron agents, plugins -> slack_notifier shim -> chat_notify -> webhook | web chat store
+  cron agents, plugins -> chat_alerts         -> chat_notify -> webhook | web chat store
   briefing             -> slack_reader shim   -> chat_read   -> frontend (read only)
-  LLM (ea-bot)         -> chat_upload         -> frontend, or slack_outbox -> bot
+  LLM (ea-bot)         -> chat_upload         -> frontend, or chat_outbox -> bot
 ```
 
 ## 1. System Overview
@@ -2336,7 +2336,7 @@ Two entry points, one shared execution model.
               validate output         reply via          |             |
                        |              transcript         |             |
                        v              segment match      |             |
-              slack_notifier.py            |             |             |
+              chat_alerts.py               |             |             |
               (post to channel)            +------+------+             |
                        |                          |                    |
               may also stage                      v                    |
@@ -2369,9 +2369,9 @@ Two entry points, one shared execution model.
 - Source code is read-only for `ea-bot` (OS-enforced)
 - Claude never holds `SLACK_BOT_TOKEN`. Dispatch replies are relayed by the bot;
   out-of-dispatch runs (cron/plugin/external) post via post-only incoming
-  webhooks in `slack_notifier.py`. Webhooks reach the channel but cannot
+  webhooks in `chat_alerts.py`. Webhooks reach the channel but cannot
   thread, so file uploads AND thread-targeted text stage to `state/outbox/`
-  for the bot to send (`slack_outbox.py`).
+  for the bot to send (`chat_outbox.py`).
 - Button-required actions need a cryptographic token the LLM cannot generate
 - A `:lock:` block has three producers: the post-run scan on a Slack
   dispatch (mono lane and resident lane), and two 60s daemon sweepers for
@@ -2431,7 +2431,7 @@ Invoked by cron (morning, afternoon, weekly) or manually.
        |    full-daily also now emits: today_top / everything_else
        |    (priority queue scored in code), handled_by_reply
        |    (sent-mail cross-referencing incl. new-thread replies to
-       |    the same person+subject), and per-item mentioned_in_slack.)
+       |    the same person+subject), and per-item mentioned_in_chat.)
        v
   DELTA SIZE CHECK
   Is delta empty AND agent is NOT always-run?
@@ -2481,7 +2481,7 @@ Invoked by cron (morning, afternoon, weekly) or manually.
                    - On failure: retry once with explicit instructions
                       |
                       v
-                 slack_notifier.py --> post to Slack channel
+                 chat_alerts.py --> post to Slack channel
 ```
 
 **Always-run agents** (never skipped even with empty delta):
@@ -2492,7 +2492,7 @@ product); every other agent defaults to sonnet. `--model` overrides.
 **Preprocessor-only agents** (no Claude invocation):
 scheduling-check, priority-check, intake-check -- these run the
 preprocessor and exit. scheduling-check and priority-check post
-notifications directly via `slack_notifier.py`; intake-check is silent
+notifications directly via `chat_alerts.py`; intake-check is silent
 (it captures ordinary needs-response mail into the ledger, which
 surfaces on the desk / App Home rather than in Slack).
 
@@ -2603,12 +2603,12 @@ The `reply`, `triage`, `thread-digest`, `rsvp-handler`,
 `dispute-tracker`, `family-sync` and `calendar-bridge` arms were removed
 from this script on 2026-08-22 (audit B7-17): no cron entry, no in-repo
 caller and no log family ever invoked them here. Those skills are still
-live -- the Slack bot's keyword router (`prompt_logic.SKILL_SIGNALS`)
+live -- the chat bot's keyword router (`prompt_logic.SKILL_SIGNALS`)
 loads them.
 
 ---
 
-## 3. Slack Bot Message Flow (`ea-chat-bot.py`)
+## 3. Chat Bot Message Flow (`ea-chat-bot.py`)
 
 > **Re-architected 2026-06-10.** The former pre-brain pipeline
 > (regex complexity classifier → Haiku decomposer → parallel step
@@ -2698,7 +2698,7 @@ Lifecycle: `scripts/ea-resident-pane.sh ensure|status|stop|rotate`;
 a crashed pane resumes the SAME session id. Sentinel check:
 `resident_pane`.
 
-### 3b. Per-thread sessions (fallback) — `slack_sessions.py`
+### 3b. Per-thread sessions (fallback) — `session_registry.py`
 
 Used when the pane is down, or for threads already sticky to this
 lane. Each Slack thread maps to a persistent headless Claude session:
@@ -2745,7 +2745,7 @@ the late one), the per-thread lane and the router's async deliveries.
 Each full path in the reply (absolute, or `~/` for ea-bot's home; in a
 code span, as a word, or a name with spaces running to the end of its
 line) of a type a person opens (PDF, Office, CSV, image, zip) is read as
-ea-bot through `slack_outbox.materialize_for_owner`, with a 10 MB cap
+ea-bot through `chat_outbox.materialize_for_owner`, with a 10 MB cap
 checked on the descriptor that is read, and no owner fallback. When the
 file was written does not matter: a reply that names a file an earlier
 turn made brings it again. A file the turn uploaded itself
@@ -2825,7 +2825,7 @@ claim protocol"): the dispatch calls `_claim_event_actions(newer_than=
 dispatch to the files ITS OWN turn staged; anything older belongs to
 whoever wrote it, and the out-of-band sweepers pick that up instead.
 A per-thread turn also has a staging token, the first 8 hex characters
-of its session id (`slack_sessions.stage_token`). Its prompt names the
+of its session id (`session_registry.stage_token`). Its prompt names the
 token (`STAGE_TOKEN_NOTE`), and the turn writes
 `pending-event.<token>.json` in place of `pending-event.json`, and the
 same for every other kind. Two turns that stage at the same time, such
@@ -2917,7 +2917,7 @@ the lanes with no token: the resident, crons and plugins' own jobs.
 
 What Claude actually sees. Two different compositions depending on path.
 
-### 4a. Slack Bot Prompt (conditional, token-optimized)
+### 4a. Chat Bot Prompt (conditional, token-optimized)
 
 ```
   PROMPT
@@ -3046,7 +3046,7 @@ What Claude actually sees. Two different compositions depending on path.
 > per-step composition explains how the surviving building blocks
 > (`prompt_logic.py`, briefing extract, scheduling context) were layered.
 
-When the Slack bot decomposes a message into multiple steps, each step
+When the chat bot decomposes a message into multiple steps, each step
 gets a focused prompt:
 
 ```
@@ -3548,7 +3548,7 @@ account holds `owner` on the calendar).
   Google Calendar (4, READ-ONLY -- run-agent.sh only):
     list_calendars, list_events, get_event, search_events
     (suggest_time is deliberately omitted: scheduling_engine.py is the
-     only sanctioned source of proposed times. The Slack bot and the
+     only sanctioned source of proposed times. The chat bot and the
      resident grant NO gcal MCP at all -- they use
      google_calendar_client.py via Bash, because the MCP gcal tools are
      unreliable in subprocess environments.)
@@ -3620,7 +3620,7 @@ Runs before Claude, consumes zero Claude tokens.
     "travel_reimbursement": [...],
     "deadline_items": [...],
     "pending_rsvps": [...],
-    "recent_slack_messages": {...},
+    "recent_chat_messages": {...},
     "availability_merged": [...],
     "todays_events": [...],
     "tomorrows_events": [...],
@@ -4154,7 +4154,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/chat/` | Chat front-end layer: `ChatFrontend` interface and `HandlerRegistry` (`base.py`), neutral types, `ConfirmationCard` and `CardRegistry` (`cards.py`), text conversion, the Slack, web, shadow and memory frontends; each of these modules is the same object as its namesake in `botcore/botcore/chat/`, and `__init__.py` (`load_frontend`) builds the frontend the chat block names |
 | `preprocessor/chat_notify.py` | Zero-token notifier routed by the chat frontend (Slack webhooks or the web chat's store); the debug-mode gate (`diagnostic=True`, `diagnostics_on`, `debug on\|off`); `post_as_bot`; `llm-grants` |
 | `preprocessor/chat_read.py` | Recent EA-channel messages for the briefing, through the configured frontend |
-| `preprocessor/chat_upload.py` | LLM-runnable upload and thread post; stages through `slack_outbox` when no credential is readable |
+| `preprocessor/chat_upload.py` | LLM-runnable upload and thread post; stages through `chat_outbox` when no credential is readable |
 | `botcore/botcore/chat/find.py` | Find or ask's rule: how the words the owner types pick and order rows (a word's start, its inside, one typing error; title over detail; a state word as a filter). `WebFrontend.find` ranks the to-dos, people and conversations with it (docs/webchat.md, Find or ask) |
 | `botcore/botcore/chat/web_frontend.py` | `WebFrontend`, the bot's own web chat: serves the static app (`chat/webui/`, no build step) and a JSON API over loopback HTTP, stdlib only; keeps messages, cards, reactions, files and the read marks per thread (every device shows the store's unread counts) in a SQLite store in the owner-private directory; one server-sent event stream with replay from the last seen sequence. The owner signs in by the Tailscale login header on tailscaled's own connection, or by the pairing cookie; it serves only the owner-private chat block, and refuses another origin before auth; at most 64 connections, 8 from one address other than loopback (`peer_connections`) (docs/webchat.md, docs/SECURITY.md "Web chat") |
 | `botcore/botcore/chat/shadow_frontend.py` | `ShadowFrontend`: drives a primary (Slack) and mirrors every post, update, card, status line, reaction and file into the web front end under the primary's ids; takes the owner's input from either side (a web message goes into the primary as the bot, its id kept in the owner-private list); copies the last `web.backfill_days` of history at start; a shadow failure is logged and never reaches the core |
@@ -4203,7 +4203,7 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/keep_gate.py` | The one keep check before a hosted model works an item with no owner asking (docs/llm-lanes.md 2.3): the strictest of what a row, its metadata and its thread brief say, the level of the thread's records and of the message's own, and the keep list; `summary` and `full` may be handed off or drafted by a scheduled lane, `local` and `facts` stay on the owner's own model (the remote briefing's local writer may still draft `facts`); `kept_line`, the fixed words a channel hosted turns read shows for a kept item; fails closed (every item from mail reads `local`). The remote briefing's candidates and reply queue, the weekly audit, the hand-off queue and the bot's tick, `draft_gate`, the inbox scan block, the pre-send review's packet, the nightly reconcile and the briefing JSON's rows read it |
 | `preprocessor/reply_scan.py` | The replies that wait, for a chat turn that scans the inbox (the `scan` module): the reply queue as a prompt block with the rule to account for every row, a project room's part of it, and after the turn the footer that names each row the reply left out |
 | `preprocessor/slack_reader.py` | Shim over `chat_read` |
-| `preprocessor/slack_notifier.py` | Shim over `chat_notify` (`post_to_slack`) |
+| `preprocessor/chat_alerts.py` | The zero-token alerts over `chat_notify` (`post_to_chat`); `slack_notifier.py`, the old name, is a shim |
 | `preprocessor/dispatch_log.py` | Dispatch instrumentation; SQLite log + precision analysis CLI |
 | `preprocessor/quick_answers.py` | Quick answers on the web chat: "done", "cancel", "send it" and "try again" as the whole message, answered in code when the conversation gives each one target (the Done button's write-back, the card's own Cancel, a pointer to the card, the failed message once more); the failed-turn record and the note for the session's next turn |
 | `preprocessor/prompt_size.py` | A chat turn's prompt bytes by named part (`measure`), the record on the dispatch-log row and the work record, and the per-lane report (median, 90th percentile, heaviest parts) |
@@ -4227,9 +4227,9 @@ Files that participate in prompt construction and action execution:
 | `preprocessor/model_routing.py` | The routing table: `local`, `hosted` or `auto` per task, read in owner processes from `<private_dir>/routing.json` (`ea_config.get_routing`); each lane's decision point asks it (`remote_llm.mode`, `remote_llm.local_for`, `model_tiers.resolve`); the stakes floor (`review` hosted only) and the keep floor (`mail`, `tagging`, `digests` never hosted while the keep list keeps anything, the admissions rule included); the web chat's Settings screen (`WebSettings`), the doctor's `model routing` row and the `routing` chat command |
 | `preprocessor/model_tiers.py` | Who the user is talking to: `local` (the on-prem arm), `opus` (the default), `fable` and `codex` (the Codex arm), picked by a message tag (`@fable`, `ask fable:`, stripped before the prompt), a topic pin (`use fable`, `escalate`, `hand back`; `tier` on the session row), the topic's name (`[fable] ...`) or the lane's default (`tiers.lanes`), in that order; a high-stakes message never runs on `local` unless tagged; a daily Fable budget; the footer label ("EA · local, checked by Claude"); `which model`; turns recorded per tier for the 17:30 report (`tier-turns.jsonl`) |
 | `preprocessor/codex_cli.py` | The one builder for a non-interactive Codex run (`codex exec`): the prompt on stdin, the sandbox (`read-only`, `workspace-write` with `--add-dir` and a `tmp_dir` that stands in for /tmp and `$TMPDIR`), the JSONL events parsed to messages, commands, files and usage, a `prefix` that runs it as the resident, a probe that starts in `~/.ea-codex-probe` (0700, no other user able to write a folder above it), and threads (`thread_id` back from a run; `resume=` continues one, but a resumed run loses the writable roots, so codex_turn never resumes) |
-| `preprocessor/codex_turn.py` | One chat turn on Codex as the resident: the fresh prompt the bot built for Claude, behind what a Claude run in the same directory loads by itself (`context_block`: the instruction files on its path and the memory index, read-only), on a new Codex thread each turn (`codex exec resume` drops the writable roots; the owner-private registry keeps the last thread id), answering in the shape the bot reads from Claude. Live: the real EA_DIR, run from `state/codex-live`, writes confined to the `resident_write_paths` folders and the folders the allowlisted scripts write (`live_write_paths`; never `config`, which holds the files that steer later runs), the resident's own temp dir in place of /tmp (`codex_ghost.CODEX_TMP`), the bot's run id; after the turn, `_apply_staged` runs `preferences.py apply-staged` as the resident with the user's message on stdin, so a preference or onboarding write the sandbox refused is applied only when the words it quotes are the user's. Ghost (`live=False`): a scratch EA_DIR with the real path replaced in the prompt, the mediator's queue the one real writable path besides the temp dir, the staged files read back; the ghost arm passes `persist=False`, so each replay is a new thread on a new scratch, removed after the turn |
-| `preprocessor/codex_ghost.py` | The Codex ghost arm: a window (`ghost.codex` in the owner-private config), one replay per finished Claude turn (a briefing lane's exact prompt from run-agent.sh; a chat turn's exact prompt from the bot) run detached as the resident; the mediator records every write on a `cron-ghost-codex-` run id and executes none, answering a draft verb in the real verb's JSON with a synthetic draft id (`ghost_answer`), and runs reads, the solver's reads and `--help`; chat turns that need the network are skipped; `grade` with the ghost week's judge against Claude's output; `report`, `final`, `gate` (GO, NO-GO, NOT ENOUGH DATA per kind against `PASS`; chat against Claude's grades on the same turns); `restart` archives a window; `limits` from `codex app-server`; the production switch `EA_HARNESS=codex` in run-agent.sh asks `gate`; a live lane (`run_lane_live`) starts in `state/codex-lane`, never the resident's home |
-| `preprocessor/turn_usage.py` | The usage line under a chat reply, for the provider that ran the turn (the bot passes `model_routing.harness_of` the tier): Claude's plan from `claude_usage.footer_usage`; Codex's windows from the reading `codex_ghost.limits` saves (`cached_limits`, no call while the reply waits; a reading older than `LIMITS_TTL_S` starts one background refresh per gap); the elapsed time alone for the local model, an unknown provider or a failed read; under Claude's `usage` report, the report of each other harness some task runs on (`more_reports`; Codex's) |
+| `preprocessor/codex_turn.py` | One chat turn on Codex as the resident: the fresh prompt the bot built for Claude, behind what a Claude run in the same directory loads by itself (`context_block`: the instruction files on its path and the memory index, read-only), on a new Codex thread each turn (`codex exec resume` drops the writable roots; the owner-private registry keeps the last thread id), answering in the shape the bot reads from Claude. Live: the real EA_DIR, run from `state/codex-live`, writes confined to the `resident_write_paths` folders and the folders the allowlisted scripts write (`live_write_paths`; never `config`, which holds the files that steer later runs), the resident's own temp dir in place of /tmp (`codex_harness.CODEX_TMP`), the bot's run id; after the turn, `_apply_staged` runs `preferences.py apply-staged` as the resident with the user's message on stdin, so a preference or onboarding write the sandbox refused is applied only when the words it quotes are the user's. Ghost (`live=False`): a scratch EA_DIR with the real path replaced in the prompt, the mediator's queue the one real writable path besides the temp dir, the staged files read back; the ghost arm passes `persist=False`, so each replay is a new thread on a new scratch, removed after the turn |
+| `preprocessor/codex_harness.py` | The Codex harness: a lane on Codex for real (`run_lane_live`) and the resident environment, scratch roots and prompt suffix a chat turn on Codex uses; and the ghost arm: a window (`ghost.codex` in the owner-private config), one replay per finished Claude turn (a briefing lane's exact prompt from run-agent.sh; a chat turn's exact prompt from the bot) run detached as the resident; the mediator records every write on a `cron-ghost-codex-` run id and executes none, answering a draft verb in the real verb's JSON with a synthetic draft id (`ghost_answer`), and runs reads, the solver's reads and `--help`; chat turns that need the network are skipped; `grade` with the ghost week's judge against Claude's output; `report`, `final`, `gate` (GO, NO-GO, NOT ENOUGH DATA per kind against `PASS`; chat against Claude's grades on the same turns); `restart` archives a window; `limits` from `codex app-server`; the production switch `EA_HARNESS=codex` in run-agent.sh asks `gate`; a live lane (`run_lane_live`) starts in `state/codex-lane`, never the resident's home |
+| `preprocessor/turn_usage.py` | The usage line under a chat reply, for the provider that ran the turn (the bot passes `model_routing.harness_of` the tier): Claude's plan from `claude_usage.footer_usage`; Codex's windows from the reading `codex_harness.limits` saves (`cached_limits`, no call while the reply waits; a reading older than `LIMITS_TTL_S` starts one background refresh per gap); the elapsed time alone for the local model, an unknown provider or a failed read; under Claude's `usage` report, the report of each other harness some task runs on (`more_reports`; Codex's) |
 | `ea-chat-bot.py` (Codex arm) | `_codex_turn_live` runs a turn drawn or pinned to the `codex` arm through `codex_turn.run_turn`, with the directory the Claude run would use (`claude_cwd`); Claude takes the turn on a harness error or an empty answer; the footer says Codex; `_codex_ghost_turn` hands a turn Claude answered, with the prompt it got, to the ghost |
 | `preprocessor/id_handles.py` | Short handles (`m3`, `c2`, `e4`) for the 150-character Outlook ids within one run: added beside every id a mediated read prints, resolved back in the next call's argv by the ea-bot shims of graph_actions, scheduling_engine and google_calendar_client, only in a process whose effective user is the resident (an owner process resolves nothing); a model never retypes a long id |
 | `preprocessor/remote_sched_prompt.py` | The scheduling lane's compact prompt for the on-prem arm (`prompts/CLAUDE-scheduling-remote.md` + profile identity + scheduling rules + request, a fifth of the lane prompt), and its rebuild from a recorded lane prompt for the replay |
@@ -4253,7 +4253,7 @@ Files that participate in prompt construction and action execution:
 
 Every place the user talks to the EA is a Claude session run as ea-bot in
 `/home/ea-bot/ea-system`; what makes one "a Slack thread's", "a channel's"
-or "the shell's" is a registry row. `preprocessor/slack_sessions.py` maps
+or "the shell's" is a registry row. `preprocessor/session_registry.py` maps
 thread_ts to a session (`adopt()` binds a thread to an EXISTING session,
 `set_title()`/`recent()` are the conversation index, and `names()` gives
 the web chat the names the owner gave conversations, its titles in Recent);
@@ -4268,7 +4268,7 @@ session has no transcript yet starts with the full prompt. A project
 room's session that has passed `rooms.rotate_bytes` (ea-config) is
 replaced before the turn (`_maybe_rotate_room_session`): the room keeps
 its model and effort, its threads move to the new session
-(`slack_sessions.repoint_session`), and the new session starts with the
+(`session_registry.repoint_session`), and the new session starts with the
 project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through

@@ -259,13 +259,13 @@ def _no_app_server(timeout: int = 30, runner=None) -> dict:
 
 @pytest.fixture(autouse=True)
 def _no_resident_codex_dirs(monkeypatch):
-    """codex_ghost.ensure_codex_tmp and ensure_lane_cwd make folders in the
+    """codex_harness.ensure_codex_tmp and ensure_lane_cwd make folders in the
     resident's real state through sudo, and read_limits starts `codex
     app-server` as the resident; no test may. Every test gets stand-ins
     that make nothing and name the same folders, and a quota read that
     answers only through a runner the test passes; a test of the real ones
     keeps references taken when its file is imported."""
-    for name in ("codex_ghost", "preprocessor.codex_ghost"):
+    for name in ("codex_harness", "preprocessor.codex_harness"):
         mod = _sys.modules.get(name)
         if mod is None:
             continue
@@ -280,10 +280,10 @@ def _no_resident_codex_dirs(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_host_mediator_in_prompts(monkeypatch):
     """The Codex prompt text and the chat row's limit note ask whether this
-    host runs the mediator (codex_ghost._mediated, model_routing._mediated).
+    host runs the mediator (codex_harness._mediated, model_routing._mediated).
     Every test gets "no", whatever the host it runs on; a test of the
     mediated text says so itself."""
-    for name in ("codex_ghost", "preprocessor.codex_ghost", "model_routing", "preprocessor.model_routing"):
+    for name in ("codex_harness", "preprocessor.codex_harness", "model_routing", "preprocessor.model_routing"):
         mod = _sys.modules.get(name)
         if mod is not None and hasattr(mod, "_mediated"):
             monkeypatch.setattr(mod, "_mediated", lambda: False)

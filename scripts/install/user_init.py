@@ -1908,7 +1908,7 @@ def phase_summary():
     print("       - Afternoon catchup: 3 PM weekdays")
     print("       - Weekly audit:      Sunday evening")
     print("  3. Set up MCP connectors for Gmail and Google Calendar")
-    print("  4. Install the Slack bot (systemd service)")
+    print("  4. Install the chat bot (systemd service)")
     print("  5. Run your first briefing:")
     print(f"       EA_DIR={EA_DIR} ./run-agent.sh morning-briefing --model sonnet")
     print()

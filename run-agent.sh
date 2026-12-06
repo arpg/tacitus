@@ -72,8 +72,8 @@ PYTHON3="$(command -v python3)"
 # nothing is posted.
 PROFILE="$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" profile 2>/dev/null || echo assistant)"
 # `chat` is the platform-neutral name of the feature (the web chat or Slack).
-HAS_SLACK=1
-EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature chat >/dev/null 2>&1 || HAS_SLACK=0
+HAS_CHAT=1
+EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature chat >/dev/null 2>&1 || HAS_CHAT=0
 # "drafting": false in ea-config.json, in any mode; a failed read counts as off.
 HAS_DRAFTING=1
 EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/ea_config.py" feature drafting >/dev/null 2>&1 || HAS_DRAFTING=0
@@ -130,7 +130,7 @@ done
 # usage_tips.py posts only on a weekday morning after that day's briefing
 # posted, once a week at most, and is silent on every other tick. A failure
 # never stops the briefing.
-if [[ "$AGENT" == "morning-briefing" && "$NOW" != true && "$HAS_SLACK" == 1 ]]; then
+if [[ "$AGENT" == "morning-briefing" && "$NOW" != true && "$HAS_CHAT" == 1 ]]; then
     EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/usage_tips.py" post \
         >> "$LOG_DIR/usage-tips.log" 2>&1 || true
 fi
@@ -317,18 +317,18 @@ if [[ -n "$PREPROCESS_MODE" ]]; then
     # sits in ea-bot space and its content goes to chat, so it is read as
     # ea-bot.
     if [[ -z "$SKILL_FILE" ]]; then
-        log "Preprocessor-only mode: posting notifications to Slack"
+        log "Preprocessor-only mode: posting notifications to the chat"
         "$SCRIPT_DIR/scripts/owner-io.sh" read "$OUTPUT_FILE" | "$PYTHON3" -c "
 import json, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
+import chat_alerts as alerts
 
 data = json.load(sys.stdin)
 mode = data.get('mode', '')
 
 if mode == 'scheduling-check':
     reqs = data.get('scheduling_requests', [])
-    slack.notify_scheduling_requests(reqs, data.get('availability_merged', []))
+    alerts.notify_scheduling_requests(reqs, data.get('availability_merged', []))
     # The proactive queue is written by preprocess.write_proactive_queue
     # (a merge by conversation id, shared with the ten-minute intake), so
     # this notifier no longer rewrites it; an overwrite here could drop an
@@ -336,7 +336,7 @@ if mode == 'scheduling-check':
     if reqs:
         print('scheduling check:', len(reqs), 'new request(s) queued by the preprocessor')
 elif mode == 'priority-check':
-    slack.notify_priority_emails(
+    alerts.notify_priority_emails(
         data.get('priority_emails', [])
     )
 " 2>&1 | tee -a "$LOG_FILE"
@@ -373,11 +373,11 @@ print(items)
             log "Done (no admissions inquiries this week)."
             exit 0
         fi
-        if [[ "$HAS_SLACK" == 1 ]]; then
+        if [[ "$HAS_CHAT" == 1 ]]; then
             "$PYTHON3" -c "
 import sys; sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
-slack.post_to_slack('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.')
+import chat_alerts as alerts
+alerts.post_to_chat('ea-assistant', '☀️ ${AGENT} – nothing new since last run. No action needed.')
 " 2>&1 | tee -a "$LOG_FILE" || true
         fi
         exit 0
@@ -515,10 +515,10 @@ case "$AGENT" in
 esac
 
 # The lane on Codex (docs/codex-harness.md, "Production"): EA_HARNESS=codex
-# runs a briefing lane through codex_ghost.py run-lane --live as ea-bot,
+# runs a briefing lane through codex_harness.py run-lane --live as ea-bot,
 # the same prompt less the literal-command rule (Codex has no allowlist),
 # writes confined to the EA state. It runs only when the ghost arm's final
-# verdict for briefings is GO (codex_ghost.py gate), or with
+# verdict for briefings is GO (codex_harness.py gate), or with
 # EA_HARNESS_FORCE=1; otherwise the Claude run below goes ahead and the
 # log says why. The owner's Settings choice (the routing table's hosted
 # model for the agent's task: briefing, audit or digests) runs the lane on
@@ -536,7 +536,7 @@ if [[ "$ROUTED_HARNESS" == "codex" ]]; then
 elif [[ "$REMOTE_BRIEFING" == 0 && "${EA_HARNESS:-claude}" == "codex" ]]; then
     case "$AGENT" in
         morning-briefing|afternoon-catchup)
-            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" gate briefing 2>>"$LOG_FILE")
+            GATE_WHY=$(EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" gate briefing 2>>"$LOG_FILE")
             GATE_RC=$?
             if [[ "$GATE_RC" == 0 || "${EA_HARNESS_FORCE:-0}" == 1 ]]; then
                 CODEX_LANE=1
@@ -583,7 +583,7 @@ fi
 # event or a draft card: the bot is the only reader of pending-event.json
 # and the only poster of Send buttons. The skills are written for the chat
 # case, so the agent is told what changes.
-if [[ "$HAS_SLACK" != 1 ]]; then
+if [[ "$HAS_CHAT" != 1 ]]; then
     NO_DRAFTING_LINE=""
     if [[ "${HAS_DRAFTING:-1}" != 1 ]]; then
         NO_DRAFTING_LINE="- Drafting is off on this install (\"drafting\": false): write no draft. Put what a reply should say in the report instead."$'\n'
@@ -596,7 +596,7 @@ This install (profile ${PROFILE}) has no chat platform. There are no buttons and
 - Do not write pending-event.json, pending-event-update.json, pending-event-delete.json or pending-schedule-send.json, and do not stage anything that needs a click.
 - A draft you create stays in the Drafts folder; the user sends it from Outlook. Say so in the report; never tell the user to click Send.
 ${NO_DRAFTING_LINE}- Describe each proposed event and each draft as text in the report: who, when, and what the body says.
-- The briefing JSON has no recent_slack_messages; skip the chat-replies step.
+- The briefing JSON has no recent_chat_messages; skip the chat-replies step.
 - The report is delivered as a file (~/.ea/state/reports/${AGENT}-latest.md) and as a phone push when one is configured. Write it for that: plain text, nothing that assumes a chat thread.
 EOF
 )
@@ -704,7 +704,7 @@ WORKFLOW ORDER:
 2. Update state (ledger add/close) — tool calls
 3. Write the briefing text — your FINAL output, NO tool calls after this
 The preprocessor has already fetched the last 24h of Slack messages — check
-recent_slack_messages in the briefing JSON. Do NOT use Slack MCP tools.
+recent_chat_messages in the briefing JSON. Do NOT use Slack MCP tools.
 Do NOT use Slack MCP to send/post messages — the orchestrator posts your text output to Slack.
 Use Slack emoji shortcodes (:sunny:, :email:) not unicode emoji.
 Use *single asterisks* for bold (Slack mrkdwn), NOT **double**.
@@ -723,7 +723,7 @@ Begin now."
 # list in sync with ea-chat-bot.py `_MCP_TOOLS` and
 # scripts/ea-resident-inner.sh.
 
-# Gmail: the same four read verbs the Slack bot grants. Drafts go through
+# Gmail: the same four read verbs the chat bot grants. Drafts go through
 # mail_actions.py; the connector's create_draft rewrote every link as a
 # google.com/url?q= redirect, so it and update_draft are denied
 # (scripts/disallowed-tools.txt).
@@ -837,8 +837,8 @@ WRITE_GRANTS=$("$PYTHON3" "$SCRIPT_DIR/preprocessor/resident_write_paths.py" \
 ALLOWED_TOOLS+=",Bash(cat *),Bash(ls *),Read,Agent"
 [[ -z "$WRITE_GRANTS" ]] || ALLOWED_TOOLS+=",${WRITE_GRANTS}"
 
-# Capture Claude's output, then post it to Slack via slack_notifier.
-# Claude has Slack MCP READ access. Its text output IS the briefing (posted by slack_notifier).
+# Capture Claude's output, then post it to the chat via chat_alerts.
+# Claude has Slack MCP READ access. Its text output IS the briefing (posted by chat_alerts).
 # Stream-json + log_claude_cost.py captures cost telemetry to claude-cost.log
 # without changing the rest of the pipeline; the helper passes through only
 # the final assistant text on stdout.
@@ -865,7 +865,7 @@ work_prompt_file() {
 
 if [[ "$CODEX_LANE" == 1 ]]; then
     set +e
-    CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" run-lane \
+    CLAUDE_OUTPUT=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" run-lane \
         --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --live 2>>"$LOG_FILE")
     CLAUDE_RC=$?
     set -e
@@ -1274,14 +1274,14 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
     # judged against this report. The enqueue returns at once; a closed
     # window is a one-line skip. Never for a run Codex itself produced.
     if [[ "${CODEX_LANE:-0}" == 0 ]]; then
-        GHOST_NOTE=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_ghost.py" enqueue-lane \
+        GHOST_NOTE=$(printf '%s' "$PROMPT" | EA_DIR="$EA_DIR" "$PYTHON3" "$SCRIPT_DIR/preprocessor/codex_harness.py" enqueue-lane \
             --agent "$AGENT" --run-id "cron-${AGENT}-${TIMESTAMP}" --report "$REPORT_DIR/${AGENT}-latest.md" 2>>"$LOG_FILE" || true)
         [[ -n "$GHOST_NOTE" ]] && log "Codex ghost: $GHOST_NOTE"
     fi
-    if [[ "$HAS_SLACK" == 1 ]]; then
+    if [[ "$HAS_CHAT" == 1 ]]; then
         # `set +e`: without it, errexit + pipefail kill the script the moment
         # the post fails, so POST_RC could only ever be 0 by the time it is
-        # tested below and the "Slack post FAILED" branch is unreachable.
+        # tested below and the "chat post FAILED" branch is unreachable.
         # On the web chat the morning briefing and the afternoon update go to
         # Home instead of a post (chat_notify.home_carries, docs/webchat.md,
         # Home), after the pre-send review and the audit, with their text;
@@ -1294,9 +1294,9 @@ if [[ -n "$CLAUDE_OUTPUT" ]]; then
         "$PYTHON3" -c "
 import sys, os
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
-import slack_notifier as slack
+import chat_alerts as alerts
 msg = sys.stdin.read().strip()
-sys.exit(0 if (msg and slack.post_to_slack('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])) else 1)
+sys.exit(0 if (msg and alerts.post_to_chat('ea-assistant', msg, home=sys.argv[1], home_run=sys.argv[2])) else 1)
 " "$HOME_KIND" "cron-${AGENT}-${TIMESTAMP}" <<< "$CLAUDE_OUTPUT" 2>&1 | tee -a "$LOG_FILE"
         POST_RC="${PIPESTATUS[0]}"
         set -e
@@ -1317,7 +1317,7 @@ sys.exit(0 if (msg and slack.post_to_slack('ea-assistant', msg, home=sys.argv[1]
         echo "=== END POSTED BRIEFING TEXT ==="
     } >> "$LOG_FILE"
     if [[ "$POST_RC" == "0" ]]; then
-        [[ "$HAS_SLACK" == 1 ]] && log "Posted to Slack." || log "Report delivered as a file."
+        [[ "$HAS_CHAT" == 1 ]] && log "Posted to the chat." || log "Report delivered as a file."
         # Record post success so sentinel.py can verify briefings actually
         # landed (a deferral during quiet hours counts as a successful
         # handoff — the flush path delivers it, and the sentinel watches
@@ -1356,7 +1356,7 @@ sys.stdout.write(json.dumps(data, indent=2))
                 ;;
         esac
     else
-        log "ERROR: Slack post FAILED — sentinel will alert."
+        log "ERROR: chat post FAILED; sentinel will alert."
     fi
 elif [[ "$LIST_DIGEST_DISPOSITION" == "silent" ]]; then
     : # judged, nothing relevant, nothing to post
@@ -1381,8 +1381,8 @@ if [[ "$AGENT" == "list-digest" ]]; then
             "$PYTHON3" -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-import slack_notifier as slack
-slack.post_to_slack("ea-assistant", sys.argv[2])
+import chat_alerts as alerts
+alerts.post_to_chat("ea-assistant", sys.argv[2])
 ' "$SCRIPT_DIR/preprocessor" ":warning: list-digest: a digest was judged but could not be archived; it is still in the inbox. Details: $LOG_FILE" \
                 2>&1 | tee -a "$LOG_FILE" || true
         fi

@@ -156,8 +156,8 @@ def _bridge(env):
     env["mp"].setitem(sys.modules, "resident_bridge", types.SimpleNamespace(
         enabled=lambda: True, pane_alive=lambda: True, PANE_SCRIPT="/nonexistent",
         send=lambda text: seen["pane"].append(text) or True))
-    env["mp"].setitem(sys.modules, "slack_notifier", types.SimpleNamespace(
-        post_to_slack=lambda channel, text: seen["chat"].append(text)))
+    env["mp"].setitem(sys.modules, "chat_alerts", types.SimpleNamespace(
+        post_to_chat=lambda channel, text: seen["chat"].append(text)))
     return seen
 
 

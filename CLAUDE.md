@@ -234,7 +234,7 @@ that skill is authoritative for the request.
 ## Channels, threads, DMs and the shell: one colleague, many rooms
 
 Every place the user talks to you is a Claude session in this project
-directory; registries say which (`preprocessor/slack_sessions.py`,
+directory; registries say which (`preprocessor/session_registry.py`,
 `preprocessor/ea_channels.py`).
 
 - **The EA channel.** Each thread is its own session. `conversations`
@@ -363,7 +363,7 @@ asks: `create-draft --no-body`, then `attach-file`.
 
 1. ALWAYS read the briefing JSON and the open ledger (`ledger.py list --status open`) before starting.
 2. ALWAYS check for user replies since the last run. The briefing carries
-   them in `recent_slack_messages` (see `pending_instructions`); read the
+   them in `recent_chat_messages` (see `pending_instructions`); read the
    channel only when a chat read tool is granted and you have no briefing.
 3. Check the autonomy tier before acting. Post to chat for ask-first tasks.
 4. Mail is `python3 /home/ea-bot/ea-system/preprocessor/mail_actions.py <verb> --provider outlook|gmail`. A draft: `mail_actions.py create-draft --provider outlook --to <addr> --subject "<subj>" --body-file /path/to/body.txt`

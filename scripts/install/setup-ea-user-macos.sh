@@ -292,7 +292,7 @@ if [ -f "$REAL_HOME/.claude/mcp-needs-auth-cache.json" ]; then
         < "$REAL_HOME/.claude/mcp-needs-auth-cache.json" || true
 fi
 # 710: the bot (owner, group ea) must see that a session transcript
-# exists before it resumes one (slack_sessions.session_file); g+x
+# exists before it resumes one (session_registry.session_file); g+x
 # lets it stat a known name, never list or read. Files stay 600.
 tc_as_user ea-bot chmod 710 "$EA_BOT_HOME/.claude" || true
 tc_as_user ea-bot find "$EA_BOT_HOME/.claude" -xdev -uid "$EA_BOT_UID" ! -gid "$EA_GID" -exec chgrp -h "$EA_GID" {} + || true

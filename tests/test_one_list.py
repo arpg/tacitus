@@ -419,7 +419,7 @@ def _reply_ns(queue, fe, **kw):
     ns, calls = T._bot(queue, **kw)
     turns: dict = {}
     kept: dict = {}
-    ns.update(FRONTEND=fe, _one_list=lambda: ns["FRONTEND"].one_list, OWNER_SLACK_USER_ID="U1", _DRAINING=False,
+    ns.update(FRONTEND=fe, _one_list=lambda: ns["FRONTEND"].one_list, OWNER_USER_ID="U1", _DRAINING=False,
               _dispatch_lock=__import__("threading").Lock(), _active_dispatches={},
               _load_reply_turns=lambda: json.loads(json.dumps(turns)),
               _save_reply_turns=lambda d: (turns.clear(), turns.update(d)),

@@ -55,7 +55,7 @@ import draft_events as de  # noqa: E402
 import draft_capture as dc  # noqa: E402
 import ea_channels  # noqa: E402
 import quiet_hours as qh  # noqa: E402
-import slack_outbox  # noqa: E402
+import chat_outbox  # noqa: E402
 import resident_bridge as rb  # noqa: E402
 import context_export as cx  # noqa: E402
 from chat import slack_frontend as sf  # noqa: E402
@@ -308,29 +308,29 @@ def test_a_post_deferred_while_the_digest_posts_is_kept():
     tmp = _tmpdir()
     with _quiet_paths(tmp), _as_owner():
         qh.defer("ea-assistant", "first", "normal")
-        orig = qh.slack_notifier.post_to_slack
+        orig = qh.chat_alerts.post_to_chat
 
         def post(channel, text, **kw):
             qh.defer("ea-assistant", "arrived mid-flush", "normal")
             return True
 
-        qh.slack_notifier.post_to_slack = post
+        qh.chat_alerts.post_to_chat = post
         try:
             assert qh.flush_if_clear(force=True) == 1
         finally:
-            qh.slack_notifier.post_to_slack = orig
+            qh.chat_alerts.post_to_chat = orig
         assert [i["text"] for i in qh._load_queue()] == ["arrived mid-flush"]
 
 
-# ── slack_outbox ──────────────────────────────────────────────────────
+# ── chat_outbox ──────────────────────────────────────────────────────
 
 def test_an_owner_process_does_not_stage():
     tmp = _tmpdir()
     src = tmp / "a.png"
     src.write_bytes(b"PNG")
     with _as_owner():
-        for call in (lambda: slack_outbox.stage(str(src), "1.2", base=tmp),
-                     lambda: slack_outbox.stage_text("hi", "1.2", base=tmp)):
+        for call in (lambda: chat_outbox.stage(str(src), "1.2", base=tmp),
+                     lambda: chat_outbox.stage_text("hi", "1.2", base=tmp)):
             try:
                 call()
             except ValueError:
@@ -342,17 +342,17 @@ def test_the_bot_dead_letters_with_the_resident_access():
     tmp = _tmpdir()
     src = tmp / "a.png"
     src.write_bytes(b"PNG")
-    slack_outbox.stage(str(src), "1.2", base=tmp)
+    chat_outbox.stage(str(src), "1.2", base=tmp)
 
     def failing(**kw):
         raise RuntimeError("upload failed")
 
     with _as_owner() as calls:
-        res = slack_outbox.drain(failing, channel="C", base=tmp, max_attempts=1)
+        res = chat_outbox.drain(failing, channel="C", base=tmp, max_attempts=1)
     assert res[0]["status"] == "failed"
     ops = [op for op, _ in _ops(calls)]
     assert "mkdir" in ops and ops.count("move") == 2, ops
-    failed = slack_outbox.outbox_dir(tmp) / "failed"
+    failed = chat_outbox.outbox_dir(tmp) / "failed"
     assert len(list(failed.iterdir())) == 2
 
 
@@ -361,13 +361,13 @@ def test_a_linked_sidecar_is_never_posted():
     victim = tmp / "victim.json"
     victim.write_text(json.dumps({"kind": "text", "thread_ts": "1.2",
                                   "comment": "owner-only text"}))
-    out = slack_outbox.outbox_dir(tmp)
+    out = chat_outbox.outbox_dir(tmp)
     out.mkdir(parents=True)
-    name = f"1-1-0.message{slack_outbox.SIDECAR_SUFFIX}"
+    name = f"1-1-0.message{chat_outbox.SIDECAR_SUFFIX}"
     (out / name).symlink_to(victim)
     posted = []
     with _as_owner():
-        res = slack_outbox.drain(lambda **kw: None, channel="C", base=tmp,
+        res = chat_outbox.drain(lambda **kw: None, channel="C", base=tmp,
                                  post_fn=lambda **kw: posted.append(kw))
     assert posted == [], "the bot posted a file read through a link"
     assert [r["status"] for r in res] == ["dropped"]

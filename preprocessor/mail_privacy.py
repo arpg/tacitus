@@ -3128,11 +3128,11 @@ def report(post: bool = False) -> dict:
     except Exception as e:
         text += f"\nModel A/B: report failed ({str(e)[:120]})."
     try:
-        # The Codex ghost arm (codex_ghost.py): its lines while a window is
+        # The Codex ghost arm (codex_harness.py): its lines while a window is
         # set, so the day's verdict per kind reaches the same report.
-        import codex_ghost
-        if codex_ghost.window():
-            text += "\n" + codex_ghost.report()
+        import codex_harness
+        if codex_harness.window():
+            text += "\n" + codex_harness.report()
     except Exception as e:
         text += f"\nCodex ghost: report failed ({str(e)[:120]})."
     try:
@@ -3159,17 +3159,17 @@ def report(post: bool = False) -> dict:
             # The report and the line after it are diagnostics: they post
             # only in debug mode (chat_notify, Debug mode).
             try:
-                import slack_notifier
-                slack_notifier.post_to_slack(slack_notifier.health_channel_key(), text,
+                import chat_alerts
+                chat_alerts.post_to_chat(chat_alerts.health_channel_key(), text,
                                              diagnostic=True)
             except Exception as e:
                 print(f"mail_privacy: post failed: {e}", file=sys.stderr)
         if last_day:
             path = final_report(m, s)
             try:
-                import slack_notifier
-                slack_notifier.post_to_slack(
-                    slack_notifier.health_channel_key(),
+                import chat_alerts
+                chat_alerts.post_to_chat(
+                    chat_alerts.health_channel_key(),
                     "The shadow run ended today. The final report and the grading sheets "
                     f"are in {path.parent} (private).", diagnostic=True)
             except Exception:

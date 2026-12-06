@@ -92,7 +92,7 @@ def stopped_session_keys(dispatch: dict) -> list[str]:
 
 def record_stop(sessions, keys: list[str], user_msg: str) -> list[str]:
     """Write a stopped request's words on each session row (`sessions` is
-    slack_sessions). Returns the keys it could not write."""
+    session_registry). Returns the keys it could not write."""
     words = stopped_words(user_msg)
     failed = []
     for key in keys if words else ():

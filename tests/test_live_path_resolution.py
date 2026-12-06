@@ -73,11 +73,11 @@ def getpwnam(name):
     return real(name)
 pwd.getpwnam = getpwnam
 sys.path.insert(0, sys.argv[1])
-import codex_ghost, codex_turn, draft_ab
+import codex_harness, codex_turn, draft_ab
 print(json.dumps({
-    "BOT_HOME": str(codex_ghost.BOT_HOME), "BOT_TREE": str(codex_ghost.BOT_TREE),
-    "RESIDENT": codex_ghost.RESIDENT, "CODEX_TMP": str(codex_ghost.CODEX_TMP),
-    "LANE_CWD": str(codex_ghost.LANE_CWD), "scratch": str(codex_ghost.scratch_root("j1")),
+    "BOT_HOME": str(codex_harness.BOT_HOME), "BOT_TREE": str(codex_harness.BOT_TREE),
+    "RESIDENT": codex_harness.RESIDENT, "CODEX_TMP": str(codex_harness.CODEX_TMP),
+    "LANE_CWD": str(codex_harness.LANE_CWD), "scratch": str(codex_harness.scratch_root("j1")),
     "REAL_EA_DIR": str(codex_turn.REAL_EA_DIR),
     "EA_BOT_HOME": str(draft_ab.EA_BOT_HOME), "USER_PROFILE": str(draft_ab.USER_PROFILE),
     "named": draft_ab._PATH.findall("see /home/ea-bot/.ea/state/ctx-1.txt and /home/other/x.txt"),
@@ -86,7 +86,7 @@ print(json.dumps({
 
 
 def test_the_module_paths_are_the_ones_written_before_on_the_live_layout(tmp_path):
-    """codex_ghost and draft_ab read the resident's home once, at import:
+    """codex_harness and draft_ab read the resident's home once, at import:
     a fresh interpreter with the live layout's passwd and environment."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("EA_BOT_HOME", "EA_RESIDENT_USER", "EA_BOT_SCRIPT_DIR")}

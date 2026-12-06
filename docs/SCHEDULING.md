@@ -328,7 +328,7 @@ python3 preprocessor/sched_thread_state.py analyze --thread-file thread.json   #
 python3 preprocessor/sched_backtest.py --days 14                               # what code would have staged
 ```
 
-## Scheduler trace (the Slack guidepost)
+## Scheduler trace (the chat guidepost)
 
 Every Slack reply that involved the scheduling engine carries a
 visible footer showing exactly which tool fired, with key args and

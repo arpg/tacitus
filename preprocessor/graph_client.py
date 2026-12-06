@@ -1057,7 +1057,7 @@ def authenticate() -> str:
         return token
 
     # Interactive path — skip entirely in headless/non-TTY environments
-    # (e.g., subprocess launched by Slack bot). Hanging here burns the
+    # (e.g., subprocess launched by chat bot). Hanging here burns the
     # entire subprocess timeout (480s) and fails silently.
     if not sys.stdin.isatty() and not _SIGN_IN_REQUESTED:
         raise RuntimeError(
@@ -3489,7 +3489,7 @@ def create_event(
     if not _validate_library_token(confirm_token, "event", subject):
         return {
             "status": "blocked",
-            "error": "Missing or invalid confirmation token. Calendar event creation requires Slack approval.",
+            "error": "Missing or invalid confirmation token. Calendar event creation requires the user's approval in the chat.",
         }
     if is_online:
         try:

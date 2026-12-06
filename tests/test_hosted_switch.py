@@ -286,7 +286,7 @@ POLICY = ["preprocessor/model_routing.py", "preprocessor/ea_config.py", "preproc
 ALLOWLIST = {
     "run-agent.sh": "harness: starts a cron lane through the Codex lane runner or `claude -p` "
                     "on the answer of `model_routing.py harness` and the EA_HARNESS override",
-    "preprocessor/codex_ghost.py": "harness: the Codex ghost arm's own config key and its judge's "
+    "preprocessor/codex_harness.py": "harness: the Codex ghost arm's own config key and its judge's "
                                    "verdict label",
     "preprocessor/draft_ab.py": "record: the writer A/B names the draft it showed, claude or qwen",
     "preprocessor/draft_review.py": "record: the writer review page labels the claude and remote sides",

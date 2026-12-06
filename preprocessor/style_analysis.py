@@ -771,8 +771,8 @@ def dispatch(report_path: Path, digest: str) -> str:
     except Exception as exc:
         print(f"  resident dispatch failed: {exc}", file=sys.stderr)
     try:
-        import slack_notifier
-        slack_notifier.post_to_slack("ea-assistant", digest)
+        import chat_alerts
+        chat_alerts.post_to_chat("ea-assistant", digest)
         return "posted-direct"
     except Exception as exc:
         print(f"  slack post failed: {exc}", file=sys.stderr)

@@ -193,7 +193,7 @@ def bot(tmp_path, monkeypatch):
 
     ns = {"json": json, "re": re, "time": time, "log": _Log(), "FRONTEND": fe, "_PS": fe.prompt_strings(),
           "CHANNEL_ID": fe.main_channel, "CHANNEL_NAME": fe.main_channel_name,
-          "SCHED_CHANNEL_ID": fe.sched_channel, "OWNER_SLACK_USER_ID": fe.owner_id,
+          "SCHED_CHANNEL_ID": fe.sched_channel, "OWNER_USER_ID": fe.owner_id,
           "BOT_USER_ID": fe.bot_user_id, "EA_DIR": tmp_path, "_USER_FIRST_NAME": "Robin",
           "SCHED_PROACTIVE_QUEUE": queue, "SCHED_PROACTIVE_SEEN": seen,
           "_resident_text": lambda p: Path(p).read_text() if Path(p).exists() else None,

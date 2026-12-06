@@ -185,7 +185,7 @@ def bot(tmp_path):
         ns = {"json": json, "re": re, "time": time, "datetime": datetime, "timezone": timezone,
               "timedelta": timedelta, "dataclasses": dataclasses, "log": log, "FRONTEND": fe,
               "_chat": _chat, "_atomic": atomic_io, "_PS": fe.prompt_strings(),
-              "CHANNEL_ID": fe.main_channel, "OWNER_SLACK_USER_ID": fe.owner_id,
+              "CHANNEL_ID": fe.main_channel, "OWNER_USER_ID": fe.owner_id,
               "MAX_CONFIRM_AGE_HOURS": 48, "_DRAFT_CONFIRMS": private / "draft-confirmations.json",
               "_draft_confirm_lock": threading.Lock(), "_DRAFT_CONFIRM_RETENTION_S": 7 * 86400,
               "_CARDS": _chat.CardRegistry(private / "chat-cards.json"),

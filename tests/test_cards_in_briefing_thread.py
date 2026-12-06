@@ -129,4 +129,4 @@ def test_run_agent_leaves_its_marker_and_start_and_removes_the_marker_on_exit():
     mark = 'RUN_MARK="${EA_PRIVATE_DIR:-$HOME/.ea-private}/scheduled-run.${AGENT}.$$"'
     assert mark in src
     assert "trap 'rm -f \"$RUN_MARK\"' EXIT" in src
-    assert src.index(mark) < src.index("export EA_SCHEDULED_RUN_START") < src.index("slack.post_to_slack('ea-assistant'")
+    assert src.index(mark) < src.index("export EA_SCHEDULED_RUN_START") < src.index("alerts.post_to_chat('ea-assistant'")

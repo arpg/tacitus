@@ -406,7 +406,7 @@ def check_doctor(ctx: Ctx) -> list[dict]:
     doctor.configure(ctx.ea_dir)
     doctor.check_owner_trust(ctx.ea_dir)
     doctor.check_hardening()
-    if doctor.NEEDS_SLACK:
+    if doctor.NEEDS_CHAT:
         doctor.check_private(ctx.ea_dir)
     return [dict(r) for r in doctor.RESULTS]
 
@@ -1668,17 +1668,17 @@ def _post(text: str) -> bool:
     chat with debug mode off the status light shows the audit's state
     instead, from STATE_FILE (chat_notify, `light`)."""
     try:
-        import slack_notifier
+        import chat_alerts
     except Exception as e:
         print(f"boundary-audit: no chat notifier ({e})", file=sys.stderr)
         return False
     try:
-        key = slack_notifier.health_channel_key()
+        key = chat_alerts.health_channel_key()
     except Exception:
         key = "ea-assistant"
     for attempt in (1, 2):
         try:
-            if slack_notifier.post_to_slack(key, text, priority="urgent",
+            if chat_alerts.post_to_chat(key, text, priority="urgent",
                                             _bypass_quiet=True, light="boundary"):
                 return True
         except Exception:
@@ -1686,7 +1686,7 @@ def _post(text: str) -> bool:
         if attempt == 1:
             time.sleep(3)
     try:
-        return bool(slack_notifier.post_to_slack("personal", f"[EA boundary audit, fallback]\n{text}",
+        return bool(chat_alerts.post_to_chat("personal", f"[EA boundary audit, fallback]\n{text}",
                                                  priority="urgent", _bypass_quiet=True))
     except Exception:
         return False

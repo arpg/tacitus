@@ -115,7 +115,7 @@
     "stale_obligations": [],
     "woken_snoozed": [],
     "scheduled_sends_due_today": [],
-    "recent_slack_messages": {
+    "recent_chat_messages": {
       "message_count": 1,
       "user_message_count": 1,
       "messages": [

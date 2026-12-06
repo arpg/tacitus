@@ -882,11 +882,11 @@ class Route:
 
     def _ghost(self, verb: str, opts: list, run_id: str) -> tuple[int, dict]:
         """A Codex ghost's run: the draft verb is recorded, never run, and
-        the record holds no body (codex_ghost.ghost_answer)."""
+        the record holds no body (codex_harness.ghost_answer)."""
         try:
-            import codex_ghost
+            import codex_harness
             argv = [verb] + [x for flag, value in opts for x in ((flag,) if value is None else (flag, value))]
-            got = codex_ghost.ghost_answer("mail_actions", verb, argv, run_id, body="")
+            got = codex_harness.ghost_answer("mail_actions", verb, argv, run_id, body="")
             return 0, got or {}
         except Exception as e:
             print(f"email_writer: the ghost's draft was not recorded: {type(e).__name__}", file=sys.stderr)

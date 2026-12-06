@@ -39,7 +39,7 @@ import ea_channels  # noqa: E402
 import ledger  # noqa: E402
 import log_paths  # noqa: E402
 import project_store  # noqa: E402
-import slack_sessions  # noqa: E402
+import session_registry  # noqa: E402
 
 # The id of a row a model named in a chat turn; the mail intake's ids
 # carry a hash (`priority-<hash>=`, `deadline-<hash>=`).
@@ -68,7 +68,7 @@ def room_projects() -> dict[str, str]:
 def thread_channels() -> dict[str, str]:
     """{thread key: channel id} from the session registry."""
     out = {}
-    for key, row in slack_sessions._load().items():
+    for key, row in session_registry._load().items():
         ch = (row.get("meta") or {}).get("channel")
         if ch:
             out[key] = ch

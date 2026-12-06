@@ -468,11 +468,11 @@ def test_every_provider_reply_and_update_option_is_reachable():
 
 
 def test_a_ghost_run_gets_a_draft_id_back():
-    import codex_ghost
-    a = codex_ghost._draft_answer("mail_actions", "create-reply",
+    import codex_harness
+    a = codex_harness._draft_answer("mail_actions", "create-reply",
                                   ["create-reply", "--provider", "gmail"], "ghostdraft-1")
     assert a["id"] == "ghostdraft-1" and a["provider"] == "gmail"
-    a = codex_ghost._draft_answer("mail_actions", "update-draft",
+    a = codex_harness._draft_answer("mail_actions", "update-draft",
                                   ["update-draft", "--provider", "outlook", "--draft-id", "AAMk="], "")
     assert a == {"status": "updated", "id": "AAMk=", "provider": "outlook", "account": None}
 

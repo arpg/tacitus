@@ -35,7 +35,7 @@ A reply's footer shows the plan of the provider that ran its turn
 
 - A Codex turn shows Codex's windows: the 5-hour window as "session" and
   the weekly window as "weekly", with their reset times. They come from
-  the reading `codex_ghost.limits` saves in the owner-private dir, read
+  the reading `codex_harness.limits` saves in the owner-private dir, read
   with no call. A reading older than 10 minutes, or none, starts one
   `codex app-server` read in the background (at most once every 10
   minutes), so a later reply has it; the reply never waits for it. The

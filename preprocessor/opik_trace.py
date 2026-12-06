@@ -154,7 +154,7 @@ def trace_slack(msg: str, is_thread: bool, skills: list[str],
                 modules: set[str], complexity: str, use_mcp: bool,
                 dispatch_path: str, output: str, duration_s: float,
                 model: str) -> str | None:
-    """Record a Slack bot interaction as an Opik trace.
+    """Record a chat bot interaction as an Opik trace.
 
     Returns trace_id on success, None on failure.
     """

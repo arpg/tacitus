@@ -164,8 +164,8 @@ def test_defer_then_flush_force_delivers_and_clears():
     with tempfile.TemporaryDirectory() as td:
         qfile = _setup(Path(td), quiet=_QH, travel=_TRAVEL_VIENNA)
         posted = []
-        orig = qh.slack_notifier.post_to_slack
-        qh.slack_notifier.post_to_slack = lambda ch, text, **kw: posted.append((ch, text)) or True
+        orig = qh.chat_alerts.post_to_chat
+        qh.chat_alerts.post_to_chat = lambda ch, text, **kw: posted.append((ch, text)) or True
         try:
             qh.defer("ea-assistant", "first normal", "normal")
             qh.defer("ea-assistant", "second urgent", "urgent")
@@ -179,15 +179,15 @@ def test_defer_then_flush_force_delivers_and_clears():
             assert body.index("second urgent") < body.index("first normal")
             assert "Held while you were offline (2 items)" in body
         finally:
-            qh.slack_notifier.post_to_slack = orig
+            qh.chat_alerts.post_to_chat = orig
 
 
 def test_flush_holds_during_quiet_hours():
     with tempfile.TemporaryDirectory() as td:
         qfile = _setup(Path(td), quiet=_QH, travel=_TRAVEL_VIENNA)
         posted = []
-        orig = qh.slack_notifier.post_to_slack
-        qh.slack_notifier.post_to_slack = lambda *a, **k: posted.append(a) or True
+        orig = qh.chat_alerts.post_to_chat
+        qh.chat_alerts.post_to_chat = lambda *a, **k: posted.append(a) or True
         # Force "now" into quiet hours by setting in_quiet_hours via a stub.
         orig_iqh = qh.in_quiet_hours
         qh.in_quiet_hours = lambda now=None: True
@@ -198,7 +198,7 @@ def test_flush_holds_during_quiet_hours():
             assert len(json.loads(qfile.read_text())) == 1
             assert posted == []
         finally:
-            qh.slack_notifier.post_to_slack = orig
+            qh.chat_alerts.post_to_chat = orig
             qh.in_quiet_hours = orig_iqh
 
 

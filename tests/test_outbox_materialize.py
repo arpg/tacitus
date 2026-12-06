@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "preprocessor"))
 
-import slack_outbox as SO  # noqa: E402
+import chat_outbox as SO  # noqa: E402
 
 
 def _mkfile(d: Path, name="pic.png", data=b"\x89PNG\r\n\x1a\nDATA") -> Path:

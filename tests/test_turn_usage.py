@@ -41,7 +41,7 @@ def _no_call(*a, **k):
 
 def _reading(*, age_s=180, session=27, weekly=41, session_in=timedelta(hours=2, minutes=10, seconds=30),
              weekly_in=timedelta(days=4, hours=5, seconds=30)):
-    """A Codex reading in codex_ghost.read_limits' shape, taken `age_s`
+    """A Codex reading in codex_harness.read_limits' shape, taken `age_s`
     before NOW; reset times in Unix seconds, as codex app-server gives them."""
     return {"plan": "plus",
             "primary": {"used_percent": session, "window_minutes": 300,

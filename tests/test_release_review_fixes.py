@@ -332,7 +332,7 @@ def test_the_reply_check_second_pass_carries_the_code_evidence():
 # ── the session registry writes under a lock ──────────────────────────
 
 def test_registry_writers_do_not_lose_each_others_rows(tmp_path, monkeypatch):
-    import slack_sessions as ss
+    import session_registry as ss
     monkeypatch.setenv("EA_DIR", str(tmp_path))
     monkeypatch.setattr(ss, "REGISTRY", tmp_path / "state" / "slack-sessions.json")
     threads = [f"t-{i}" for i in range(40)]
@@ -353,7 +353,7 @@ def test_registry_writers_do_not_lose_each_others_rows(tmp_path, monkeypatch):
 
 
 def test_a_registry_the_resident_cannot_read_is_never_written(tmp_path, monkeypatch):
-    import slack_sessions as ss
+    import session_registry as ss
     monkeypatch.setenv("EA_DIR", str(tmp_path))
     state = tmp_path / "state"
     state.mkdir()

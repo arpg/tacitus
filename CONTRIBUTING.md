@@ -100,7 +100,7 @@ ea-system/                     # this repository
 │   ├── mail_mediation.py      # the SAFE and GATED verb table; the ea-bot side of the mediator
 │   ├── mail_mediator.py       # the owner-side service that holds the tokens
 │   ├── resident_bridge.py     # the long-lived resident session
-│   ├── slack_sessions.py      # thread-to-session registry, conversation index
+│   ├── session_registry.py    # thread-to-session registry, conversation index
 │   ├── ea_channels.py         # project and session room registry
 │   └── ...
 ├── ea_plugins/                # helpers a plugin imports: scoped ledger, mediated mail

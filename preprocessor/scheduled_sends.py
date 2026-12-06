@@ -323,7 +323,7 @@ def cmd_add(args):
                                    "approval signature for this draft, time "
                                    "and content. "
                                    "Schedule via `graph_actions.py schedule-send` "
-                                   "after a Slack approval."}))
+                                   "after an approval in the chat."}))
         return
 
     def _queue() -> dict:

@@ -76,8 +76,7 @@ a mode turns on.
 | `collaborator` | `assistant` plus project rooms (`#ea-<project>`, one specialist session each), session rooms (`#tmp-<id8>`), the room picker, and a room opened by itself for each project the EA registers. |
 
 The flags behind each mode (`PROFILE_FEATURES` in
-`preprocessor/ea_config.py`; `chat` is the CLI name of the `slack` flag,
-which means any chat front end):
+`preprocessor/ea_config.py`; the `chat` flag means any chat front end):
 
 | mode | chat | buttons | drafting | resident | rooms | plugins |
 |---|---|---|---|---|---|---|
@@ -915,7 +914,7 @@ the question starts from it. With Codex and no Claude Code (or
 `./install.sh --harness codex`), the installer installs no Claude Code
 and starts the setup page, which lists the Codex sign-in among the
 steps for the terminal. On Codex, you type
-`! bash deploy/enable-codex-ghost.sh` in Claude Code (in a terminal
+`! bash deploy/enable-codex.sh` in Claude Code (in a terminal
 when setup runs on the page): it copies your
 Codex into ea-bot's space, signs ea-bot in with a link and a code for
 any browser, and ends with a probe. Setup then runs

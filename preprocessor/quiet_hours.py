@@ -3,7 +3,7 @@
 The EA's cron jobs capture work on the server's Mountain Time schedule
 (correct: the user's business is MT). But unsolicited Slack posts should
 respect the user's CURRENT local waking hours. This module gates delivery
-at slack_notifier.post_to_slack: anything that would land during local quiet
+at chat_alerts.post_to_chat: anything that would land during local quiet
 hours is held in a queue and flushed as ONE digest the moment quiet hours
 end (the user's local morning), so nothing buzzes the phone at 3am but
 nothing is lost either.
@@ -19,13 +19,13 @@ system's zone). travel_mode auto-reverts after
 `until` with no rewrite.
 
 Delivery flow:
-  post_to_slack(...) -> should_defer(priority)? -> defer() to a queue file.
+  post_to_chat(...) -> should_defer(priority)? -> defer() to a queue file.
   cron: `quiet_hours.py flush` runs every 15 min (all hours); when the
   window has ended it posts the held queue as one digest and clears it.
 
-No circular import: slack_notifier imports this lazily inside post_to_slack;
-this module imports slack_notifier at top (slack_notifier is fully loaded by
-the time post_to_slack runs).
+No circular import: chat_alerts imports this lazily inside post_to_chat;
+this module imports chat_alerts at top (chat_alerts is fully loaded by
+the time post_to_chat runs).
 
 Files: the deferred queue, the travel state and the hour overrides are in
 the resident's space and both users write them (the owner's crons and
@@ -47,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atomic_io
 import ea_config
 import resident_io
-import slack_notifier
+import chat_alerts
 import user_tz
 
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
@@ -353,7 +353,7 @@ def flush_if_clear(force: bool = False) -> int:
     # once it is off (chat_notify.post, diagnostic). A chat block that
     # cannot be read keeps it: the post itself fails the same way.
     try:
-        debug = slack_notifier.chat_notify.diagnostics_on()
+        debug = chat_alerts.chat_notify.diagnostics_on()
     except Exception:
         debug = True
     if not debug:
@@ -383,8 +383,8 @@ def flush_if_clear(force: bool = False) -> int:
                 hhmm = ""
             tag = ":red_circle: " if item.get("priority") == "urgent" else ""
             parts.append(f"{tag}_(held {hhmm})_\n{item['text']}")
-        digest = ("\n" + slack_notifier.SPLIT_MARKER + "\n").join(parts)
-        ok = slack_notifier.post_to_slack(channel_key, digest, _bypass_quiet=True)
+        digest = ("\n" + chat_alerts.SPLIT_MARKER + "\n").join(parts)
+        ok = chat_alerts.post_to_chat(channel_key, digest, _bypass_quiet=True)
         if ok:
             flushed += n
             sent.extend(items)

@@ -54,11 +54,11 @@ write a folder above its own.
 
 ## The ghost arm
 
-`preprocessor/codex_ghost.py` runs Codex beside the production Claude
+`preprocessor/codex_harness.py` runs Codex beside the production Claude
 lanes for a window of days, with nothing posted and nothing written, and
 grades it against Claude. Claude stays the workhorse throughout.
 
-- **Open a window:** `python3 preprocessor/codex_ghost.py start --days 7
+- **Open a window:** `python3 preprocessor/codex_harness.py start --days 7
   [--kinds briefing,chat] [--share 0.5]`. It writes `ghost.codex` in the
   owner-private remote-llm.json. `stop` removes it; `status` and `report`
   read it. `restart` (same options) first moves the last window's turns,
@@ -116,7 +116,7 @@ grades it against Claude. Claude stays the workhorse throughout.
 - **Quota.** `limits` reads the account's 5-hour and weekly windows
   through `codex app-server`; `enqueue` skips, and records the skip, once
   a window passes `QUOTA_STOP`.
-- **Setup.** `deploy/enable-codex-ghost.sh` as the owner, once: it copies
+- **Setup.** `deploy/enable-codex.sh` as the owner, once: it copies
   the owner's Codex binary into ea-bot's space, writes ea-bot's
   config.toml, signs ea-bot in with a device code and probes.
 
@@ -136,13 +136,13 @@ have no hosted model of their own and stay on Claude.
 The code that runs a turn or a call on Codex is the harness: the bot's
 `_HARNESS_TURNS` (`codex_turn.run_turn`), `hosted_text.CALLS`
 (`hosted_text.codex`), the lane runner in `run-agent.sh`
-(`codex_ghost.py run-lane`) and this page's modules. Everything else
+(`codex_harness.py run-lane`) and this page's modules. Everything else
 asks `model_routing` by class (`is_hosted`, `is_base`, `for_model`) and
 finds Codex by its entry in `ea_config.HOSTED_MODELS`, so a second model
 on the Codex CLI is one more entry there.
 
 `EA_HARNESS=codex` in the environment of `run-agent.sh` runs a briefing
-lane on Codex for real: `codex_ghost.py run-lane --live` as the resident
+lane on Codex for real: `codex_harness.py run-lane --live` as the resident
 against the real EA_DIR, from `~/.ea/state/codex-lane` (`LANE_CWD`, made
 as the resident, mode 750), writes confined to its state and docs, the
 same output handling, and the same prompt less the Claude lane's fifth
@@ -150,7 +150,7 @@ rule (one granted command per shell call, `EA_LITERAL_COMMANDS`): Codex
 has no allowlist to match a command against. The Claude lane starts in the
 resident's home; the Codex lane does not, because Codex makes its working
 directory writable (see "Temp files"). The prompt names every file by
-its full path, and a line after it says where the Codex run starts. It runs only when `codex_ghost.py
+its full path, and a line after it says where the Codex run starts. It runs only when `codex_harness.py
 gate briefing` finds a GO no older than 14 days (`EA_HARNESS_FORCE=1`
 overrides); otherwise the Claude run goes ahead and the log says why.
 
@@ -214,7 +214,7 @@ take /tmp for a project root for every run below it, whoever owns the
 run: the eval guard (`tests/evals/provider.py scratch_parent`) refuses a
 scratch dir under it, and Codex loads the skills in the `.agents` beside
 it. So no Codex run as the resident writes /tmp: a live turn, a ghost
-replay and a live lane get `~/.ea/state/codex-tmp` (`codex_ghost.CODEX_TMP`,
+replay and a live lane get `~/.ea/state/codex-tmp` (`codex_harness.CODEX_TMP`,
 made as the resident, mode 750, entries kept for a day after their last
 change) as their temp dir (`codex_cli.temp_flags`: /tmp and `$TMPDIR` are
 no roots, the folder is one, and the commands get it as TMPDIR, TMP and

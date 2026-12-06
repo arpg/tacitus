@@ -36,7 +36,7 @@ os.environ["EA_DIR"] = str(EA_DIR)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "preprocessor"))
 
 import resident_io as rio  # noqa: E402
-import slack_sessions as ss  # noqa: E402
+import session_registry as ss  # noqa: E402
 
 DECOY_TS = "1788000000.999999"
 DECOY_SID = "dddddddd-0000-4000-8000-000000000001"

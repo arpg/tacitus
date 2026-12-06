@@ -117,7 +117,7 @@ see [SECURITY.md](SECURITY.md) Layer 5), the client secret and the token cache
 are owned by you, not the `ea-bot` user that runs the LLM. The owner-side
 `ea-mail-mediator` service loads `~/.ea-private/secrets.env` and runs `graph_client` on
 the agent's behalf, so the confidential flow works end-to-end without the secret
-ever entering the sandboxed subprocess. `run-agent.sh` and the Slack bot pass
+ever entering the sandboxed subprocess. `run-agent.sh` and the chat bot pass
 `GRAPH_CLIENT_SECRET` to the agent only when mediation is disabled.
 
 ### Option B: MSAL public client (interactive or device code)

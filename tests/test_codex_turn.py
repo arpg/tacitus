@@ -11,7 +11,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "preprocessor"))
-import codex_ghost as cg  # noqa: E402
+import codex_harness as cg  # noqa: E402
 import codex_turn as ct  # noqa: E402
 import remote_llm  # noqa: E402
 
@@ -397,9 +397,9 @@ def test_the_context_files_are_the_ones_claude_code_finds_and_are_read_as_the_re
 
 
 def test_the_memory_folder_is_the_one_claude_code_keeps_for_the_directory():
-    import slack_sessions
+    import session_registry
     assert ct.memory_dir(ct.BOT_TREE) == (ct.BOT_HOME / ".claude" / "projects"
-                                          / slack_sessions.project_dir_name(os.path.realpath(str(ct.BOT_TREE)))
+                                          / session_registry.project_dir_name(os.path.realpath(str(ct.BOT_TREE)))
                                           / "memory")
 
 
@@ -411,7 +411,7 @@ def test_the_home_roots_are_made_before_the_write_list(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(ct, "BOT_HOME", home)
-    monkeypatch.setattr(ct.codex_ghost, "_bot_env", lambda extra=None: ["env"])
+    monkeypatch.setattr(ct.codex_harness, "_bot_env", lambda extra=None: ["env"])
     cmds = []
     _REAL_ENSURE_LIVE_CWD(runner=lambda c, inp: cmds.append(c))
     assert cmds and cmds[0][:5] == ["env", "install", "-d", "-m", "750"]
@@ -460,7 +460,7 @@ def test_the_staged_preference_writes_are_applied_after_a_live_turn_as_the_resid
     rule is applied only when the words it quotes are the user's."""
     staged = tmp_path / "preferences-staged.jsonl"
     monkeypatch.setattr(ct, "STAGED_FILE", staged)
-    monkeypatch.setattr(ct.codex_ghost, "_bot_env", lambda extra=None: ["sudo", "-u", "ea-bot", "env",
+    monkeypatch.setattr(ct.codex_harness, "_bot_env", lambda extra=None: ["sudo", "-u", "ea-bot", "env",
                                                                         *(f"{k}={v}" for k, v in (extra or {}).items())])
     runs = []
 
@@ -565,7 +565,7 @@ def test_the_bot_hands_codex_the_directory_the_claude_run_would_use():
     bot = (REPO / "ea-chat-bot.py").read_text()
     assert bot.count("claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR)") == 2, "the live arm and the ghost job"
     assert "fresh_prompt=fresh_prompt, lane=lane, claude_cwd=claude_cwd," in bot
-    ghost = (REPO / "preprocessor" / "codex_ghost.py").read_text()
+    ghost = (REPO / "preprocessor" / "codex_harness.py").read_text()
     assert 'claude_cwd=job.get("claude_cwd") or None' in ghost
 
 

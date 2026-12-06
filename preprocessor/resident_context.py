@@ -1,7 +1,7 @@
 """Smart context selection for resident-pane dispatches.
 
 The resident pane is ONE persistent interactive Claude conversation that
-the Slack bot pastes each message into. This module decides, per
+the chat bot pastes each message into. This module decides, per
 dispatch, what context is actually new:
 
   Axis 1, durable session primer (ONCE per resident session): the

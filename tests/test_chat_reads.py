@@ -924,7 +924,7 @@ def _views_ns():
     ns = {"json": json, "time": time, "threading": types.SimpleNamespace(
               Thread=lambda target, args=(), daemon=True: types.SimpleNamespace(
                   start=lambda: calls["edits"].append(args))),
-          "log": _Log(), "OWNER_SLACK_USER_ID": "U-OWNER", "CHANNEL_ID": "C-EA",
+          "log": _Log(), "OWNER_USER_ID": "U-OWNER", "CHANNEL_ID": "C-EA",
           "FRONTEND": types.SimpleNamespace(bot_user_id="U-BOT",
                                             post=lambda **kw: calls["posts"].append(kw)),
           "_post_ownerless_refusal": lambda ev: None, "_apply_draft_edit": lambda m, b: None,

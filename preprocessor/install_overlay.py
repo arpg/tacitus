@@ -130,7 +130,7 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
     features = dict(ea_config.PROFILE_FEATURES[profile_name])
     drafting = ea_config.drafting_on(cfg, implied)
     rooms = features["rooms"]
-    if not features["slack"]:
+    if not features["chat"]:
         # No chat platform in the reviewer mode: a report is a file, and
         # the user works with the EA in the Claude Code shell.
         drafts = ("sends drafts from Outlook" if drafting else

@@ -22,7 +22,7 @@ Sources, all local:
   ~/.ea/config/ea-channels.json      channel <-> project / session
 
 It runs as the ea-bot user (the transcripts are its own, mode 600). The
-Slack bot, which runs as the owner, calls it through `sudo -n -u ea-bot`
+chat bot, which runs as the owner, calls it through `sudo -n -u ea-bot`
 the way it runs claude itself, and injects the text into dispatches from
 any room; a shell session runs it directly:
 
@@ -46,11 +46,11 @@ if str(_HERE) not in sys.path:
 EA_DIR = Path(os.environ.get("EA_DIR", str(Path.home() / ".ea")))
 CLAUDE_HOME = Path(os.environ.get("EA_CLAUDE_HOME", str(Path.home() / ".claude")))
 HISTORY = CLAUDE_HOME / "history.jsonl"
-from slack_sessions import LANES, ea_bot_home, lane_dir, project_dir_name  # noqa: E402
+from session_registry import LANES, ea_bot_home, lane_dir, project_dir_name  # noqa: E402
 PROJECT_DIR_NAME = os.environ.get("EA_CLAUDE_PROJECT_DIR") or project_dir_name(
     os.path.realpath(os.path.join(ea_bot_home(), "ea-system")))
 SESSIONS_DIR = CLAUDE_HOME / "projects" / PROJECT_DIR_NAME
-# The lanes that run outside the tree (slack_sessions.LANES) keep their
+# The lanes that run outside the tree (session_registry.LANES) keep their
 # transcripts in their own working directory's project folder.
 LANE_SESSIONS_DIRS = [CLAUDE_HOME / "projects" / project_dir_name(os.path.realpath(str(lane_dir(lane))))
                       for lane in LANES]
@@ -178,7 +178,7 @@ def _registries() -> tuple[dict, dict]:
     threads: dict = {}
     rooms: dict = {}
     try:
-        import slack_sessions as ss
+        import session_registry as ss
         for ts, entry in ss._load().items():
             sid = (entry.get("session_id") or "").lower()
             if sid:
@@ -246,16 +246,16 @@ def scan(days: int = 7, sessions_dir: Path | None = None,
             kind = "room"
         elif thread:
             title = thread.get("title") or ""
-            where = f"Slack thread {title!r}" if title else f"Slack thread {thread['thread_ts']}"
+            where = f"chat thread {title!r}" if title else f"chat thread {thread['thread_ts']}"
             kind = "thread"
         elif sid == resident:
-            where = "the EA resident (Slack, main channel)"
+            where = "the EA resident (main channel)"
             kind = "resident"
         elif h.get("last_prompt"):
             where = "shell session"
             kind = "shell"
         else:
-            where = "bot dispatch (a Slack turn or a cron agent)"
+            where = "bot dispatch (a chat turn or a cron agent)"
             kind = "dispatch"
         rows.append({
             "session_id": sid, "kind": kind, "where": where,

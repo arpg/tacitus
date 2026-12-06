@@ -282,7 +282,7 @@ def render(profile: str | None, code: Path, ea_dir: Path, log_dir: Path, extra: 
     lines += [job(*j, code, log_dir) for j in COMMON]
     if drafting:
         lines.append(job(*STYLE_SYNC, code, log_dir))
-    if ea_config.PROFILE_FEATURES[mode]["slack"]:
+    if ea_config.PROFILE_FEATURES[mode]["chat"]:
         lines += [job(*j, code, log_dir) for j in CHAT]
     admissions = cfg.get("admissions_filter")
     if isinstance(admissions, dict) and admissions.get("enabled"):

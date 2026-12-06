@@ -201,7 +201,7 @@ STEPS: list[dict] = [
           "Copies your Codex to ea-bot, signs ea-bot in with a code in your browser and "
           "probes it; on its OK the second line makes Codex do the work "
           "(docs/SETUP.md 'Claude or Codex').",
-          ["bash deploy/enable-codex-ghost.sh",
+          ["bash deploy/enable-codex.sh",
            "python3 preprocessor/model_routing.py set-hosted codex"],
           check=["python3 preprocessor/model_routing.py show"],
           owner=True, where=HERE_PROMPT, when={"codex": True, "platform": "linux"},

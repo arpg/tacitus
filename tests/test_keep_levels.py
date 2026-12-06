@@ -599,8 +599,8 @@ def test_a_codex_chat_turn_reads_as_a_claude_turn_and_is_counted_by_name(env):
 
 def test_a_codex_ghost_replay_is_a_cron_lane(env):
     _extract(_msg("m1", "c1"), APPLY_BODY)
-    import codex_ghost
-    rid = codex_ghost.RUN_PREFIX + "chat-1"
+    import codex_harness
+    rid = codex_harness.RUN_PREFIX + "chat-1"
     assert mp.release_precheck("graph_actions", "get-conversation", ["--conversation-id", "c1"], rid) == mp.KEPT_REFUSAL
 
 

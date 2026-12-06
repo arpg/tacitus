@@ -31,7 +31,7 @@ import chat_notify  # noqa: E402
 import item_threads  # noqa: E402
 import ledger  # noqa: E402
 import remote_audit as ra  # noqa: E402
-import slack_notifier  # noqa: E402
+import chat_alerts  # noqa: E402
 from test_chat_notify import env, web_env  # noqa: E402,F401  (fixtures)
 
 BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
@@ -67,16 +67,16 @@ def test_the_alert_on_a_handed_off_conversation_joins_its_thread(web_env):  # no
     ns["_item_thread_record"]([{"conversation_id": CONV, "message_id": "m-original"}], handoff)
     assert item_threads.find(CONV)["thread"] == handoff
 
-    slack_notifier.notify_priority_emails([_alert("m-forward")])
+    chat_alerts.notify_priority_emails([_alert("m-forward")])
     (thread,) = [t for t in store.threads("main")]
     msgs = [m for m in store.thread("main", handoff)]
     assert thread["thread_key"] == handoff and len(msgs) == 2
     assert "New priority email" in msgs[1]["text"]
     # the same message again: nothing new, nothing posted
-    slack_notifier.notify_priority_emails([_alert("m-forward")])
+    chat_alerts.notify_priority_emails([_alert("m-forward")])
     assert len(store.thread("main", handoff)) == 2
     # another conversation: its own thread, recorded as its own
-    slack_notifier.notify_priority_emails([_alert("m-other", conv="AAQkConvOther00002=", subject="Visit")])
+    chat_alerts.notify_priority_emails([_alert("m-other", conv="AAQkConvOther00002=", subject="Visit")])
     assert len(store.threads("main")) == 2
     assert item_threads.find("AAQkConvOther00002=")["thread"] != handoff
 
@@ -85,7 +85,7 @@ def test_on_slack_an_alert_posts_as_before(env, monkeypatch):  # noqa: F811
     """Slack has no thread to join by key: one post per alert, as before."""
     sent = []
     monkeypatch.setattr(chat_notify, "_send_slack", lambda key, parts, blocks: sent.append(parts) or True)
-    slack_notifier.notify_priority_emails([_alert("m-1"), _alert("m-2")])
+    chat_alerts.notify_priority_emails([_alert("m-1"), _alert("m-2")])
     assert len(sent) == 2 and item_threads.find(CONV) is None
 
 

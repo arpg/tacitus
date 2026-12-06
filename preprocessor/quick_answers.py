@@ -308,7 +308,7 @@ class Failures:
 # ── the line for the conversation's model session ────────────────────
 
 def remember_note(sessions: Any, key: str, line: str) -> None:
-    """Keep `line` on the conversation's session row (slack_sessions), for
+    """Keep `line` on the conversation's session row (session_registry), for
     its next turn. A conversation with no session yet keeps nothing: its
     first turn reads the whole conversation."""
     if not (key and line):

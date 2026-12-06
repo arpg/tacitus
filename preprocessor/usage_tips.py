@@ -630,7 +630,7 @@ def enabled(ea_dir=None) -> bool:
 def chat_profile(ea_dir=None) -> bool:
     """The install profile has a chat (the tips need one to post in)."""
     try:
-        return bool(_ea_config.profile_features(config_path=config_file(ea_dir)).get("slack"))
+        return bool(_ea_config.profile_features(config_path=config_file(ea_dir)).get("chat"))
     except Exception:
         return False
 

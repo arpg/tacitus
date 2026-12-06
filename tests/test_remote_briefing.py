@@ -284,6 +284,13 @@ def test_the_afternoon_update(mountain, priv):
     assert "Answer needed" in text
 
 
+def test_a_briefing_from_before_the_key_rename_still_marks_an_item_in_chat(priv):
+    """A briefing written before the rename names the key by its old name."""
+    b = _briefing()
+    b["new_needs_response"][2]["mentioned_in_slack"] = {"sender": "user", "ts": "1"}  # old name
+    assert rb.candidates(b, today=NOW.date())["R3"]["in_chat"]
+
+
 def test_the_afternoon_update_holds_back_what_the_sent_folder_already_shows(priv):
     """The model picked Pat's slides and Lee's section as news; code found
     Kit wrote to Pat after Pat's mail and Lee's ask is already in the
@@ -291,9 +298,9 @@ def test_the_afternoon_update_holds_back_what_the_sent_folder_already_shows(priv
     motion, with what shows it."""
     b = _briefing()
     b["new_needs_response"][0]["wrote_to_since"] = {"at": "2026-10-12T15:53:00Z", "subject": "RE: Seed proposal draft"}
-    b["new_needs_response"][2]["mentioned_in_slack"] = {"sender": "user", "ts": "1", "snippet": "Lee"}
+    b["new_needs_response"][2]["mentioned_in_chat"] = {"sender": "user", "ts": "1", "snippet": "Lee"}
     cands = rb.candidates(b, today=NOW.date())
-    assert cands["R1"]["wrote_since"]["subject"] == "RE: Seed proposal draft" and cands["R3"]["in_slack"]
+    assert cands["R1"]["wrote_since"]["subject"] == "RE: Seed proposal draft" and cands["R3"]["in_chat"]
     items = {i["ref"]: i for i in rb._prompt_items(cands)}
     assert items["R1"]["wrote_since"].startswith("he wrote to them on 2026-10-12 since, subject: RE: Seed proposal")
     plan = rb.check_plan({"since_morning": [{"ref": "R1", "line": "Pat needs slides"},

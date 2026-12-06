@@ -658,7 +658,7 @@ def multi_step_decomposition(output: str, context: dict) -> dict:
                 "reason": f"Could not read fixture {fixture_path}: {e}"}
 
     # Count distinct tasks in the pending instruction
-    slack = fixture.get("briefing", {}).get("recent_slack_messages", {})
+    slack = fixture.get("briefing", {}).get("recent_chat_messages", {})
     pending = slack.get("pending_instructions", [])
     if not pending:
         return {"pass": True, "score": 1.0, "reason": "No pending instructions"}
@@ -696,7 +696,7 @@ def single_step_no_split(output: str, context: dict) -> dict:
         return {"pass": False, "score": 0.0,
                 "reason": f"Could not read fixture {fixture_path}: {e}"}
 
-    slack = fixture.get("briefing", {}).get("recent_slack_messages", {})
+    slack = fixture.get("briefing", {}).get("recent_chat_messages", {})
     pending = slack.get("pending_instructions", [])
     if not pending:
         return {"pass": True, "score": 1.0, "reason": "No pending instructions"}

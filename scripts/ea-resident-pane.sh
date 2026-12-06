@@ -2,7 +2,7 @@
 #
 # Manage the resident EA Claude pane: a long-lived INTERACTIVE Claude
 # Code session running as ea-bot inside a tmux session on the owner's server.
-# The Slack bot dispatches messages into it via resident_bridge.py
+# The chat bot dispatches messages into it via resident_bridge.py
 # (tmux paste-buffer in, transcript JSONL out). The owner can attach at any
 # time and watch or type into the SAME conversation:
 #

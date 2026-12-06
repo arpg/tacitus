@@ -194,7 +194,7 @@ def set_session(channel_id: str, session_id: str, model: str = "",
 def set_effort(channel_id: str, effort: str, path: Path | None = None) -> bool:
     """Pin a room's specialist to an effort level. The threads already
     bound to its session keep their own copy of the effort, so the CLI
-    updates those through slack_sessions.set_session_effort. False when
+    updates those through session_registry.set_session_effort. False when
     the channel is not registered."""
     done = {"ok": False}
 
@@ -337,9 +337,9 @@ def _main() -> int:
                 return 1
             ids = [cid]
         try:
-            import slack_sessions as _sessions
+            import session_registry as _sessions
         except ModuleNotFoundError:  # imported as preprocessor.<mod>
-            from preprocessor import slack_sessions as _sessions
+            from preprocessor import session_registry as _sessions
         out = []
         for cid in ids:
             ok = set_effort(cid, a.effort)
