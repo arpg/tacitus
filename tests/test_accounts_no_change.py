@@ -273,3 +273,45 @@ def test_the_recorded_runs_exercise_reads_and_writes(world):
     assert {"/me/mailFolders/inbox/messages", "/me/mailFolders/sentitems/messages"} <= intake
     ids = {r["id"] for r in want["preprocess.run_priority_check"]["rows"]}
     assert len(ids) > 2
+
+
+def test_ledger_sync_reads_through_named_functions_that_make_the_calls_it_made(world, monkeypatch):
+    """ledger_sync names its reads (get_folder, get_message_fields,
+    get_conversation_fields) instead of Graph paths, and graph_client's
+    implementations make the requests the sync made itself before the
+    seam: the recorded ones above, and the sent-folder pair the recorded
+    rows do not reach (a non-detector row's reply check)."""
+    src = (REPO / "preprocessor" / "ledger_sync.py").read_text()
+    assert "graph_get" not in src and "/me/" not in src
+    calls = [(c["path"], c["params"]) for c in
+             json.loads(GOLDEN.read_text())["ledger_sync.cmd_check"]["calls"]]
+    assert calls == [
+        ("/me/mailFolders/inbox", {"$select": "id"}),
+        ("/me/messages/MSG-TRACKED-1", {"$select": "parentFolderId"}),
+        ("/me/messages/MSG-GONE-1", {"$select": "parentFolderId"}),
+        ("/me/messages", {"$filter": "conversationId eq 'conv-MSG-GONE-1'",
+                          "$select": "id,parentFolderId,isDraft,receivedDateTime", "$top": 25}),
+        ("/me/messages/MSG-GONE-1-NEW", {"$select": "lastModifiedDateTime"}),
+        ("/me/messages", {"$filter": "conversationId eq 'conv-MSG-GONE-1'",
+                          "$select": "lastModifiedDateTime", "$top": 25}),
+    ]
+    import accounts
+    answer = world.answer
+    monkeypatch.setattr(world, "answer", lambda method, path, params: (
+        _Resp(200, {"id": "FOLDER-SENT"}) if path == "/me/mailFolders/sentitems"
+        else answer(method, path, params)))
+    monkey = ledger_sync._SENT_FOLDER[:]
+    ledger_sync._SENT_FOLDER.clear()
+    try:
+        world.calls.clear()
+        ledger_sync._GRAPH = accounts.mail()
+        ledger_sync._user_wrote_after("MSG-X", "conv-MSG-X", "2026-01-01T00:00:00Z")
+    finally:
+        ledger_sync._SENT_FOLDER[:] = monkey
+        ledger_sync._GRAPH = None
+    assert [(c["method"], c["path"], c["params"]) for c in world.calls] == [
+        ("GET", "/me/mailFolders/sentitems", {"$select": "id"}),
+        ("GET", "/me/messages", {"$filter": "conversationId eq 'conv-MSG-X'",
+                                 "$select": "id,parentFolderId,isDraft,receivedDateTime,sentDateTime",
+                                 "$top": 50}),
+    ]

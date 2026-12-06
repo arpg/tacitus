@@ -103,13 +103,20 @@ Mail (`accounts.mail()`):
   `name`, `contentType`, `size`, `isInline` and, for a small file,
   `contentBytes` (base64). The mail gate.
 - download_attachment(message_id, attachment_id) -> bytes. The mail gate.
-- graph_get(endpoint, params=None) -> dict. ledger_sync's reads, in Graph
-  paths: "/me/mailFolders/inbox" ({"id"}), "/me/messages/{id}"
-  ({"parentFolderId"}, an HTTPError with status 404 when the id is gone)
-  and "/me/messages" with a `conversationId eq '<id>'` filter
-  ({"value": [{"id", "parentFolderId", "isDraft", "receivedDateTime"}]}).
-  A second backend answers these three paths or gives ledger_sync named
-  functions in their place.
+- get_folder(name) -> dict. ledger_sync: a well-known folder's `{"id"}`
+  ("inbox", "sentitems"), the value a message's `parentFolderId` holds when
+  it is in that folder. Graph: GET /me/mailFolders/{name}. Gmail: the
+  INBOX and SENT labels.
+- get_message_fields(message_id, fields) -> dict. ledger_sync: the named
+  fields of one message (`parentFolderId`, `lastModifiedDateTime`); an
+  HTTPError whose `.response.status_code` is 404 when the id is gone. A
+  field the service does not keep is left out (Gmail has no
+  lastModifiedDateTime). Graph: GET /me/messages/{id} with $select.
+- get_conversation_fields(conversation_id, fields, top=25) -> list[dict].
+  ledger_sync: the named fields (`id`, `parentFolderId`, `isDraft`,
+  `receivedDateTime`, `sentDateTime`, `lastModifiedDateTime`) of up to `top`
+  messages of a thread, in no set order; [] for an unknown thread. Graph:
+  GET /me/messages with a `conversationId eq '<id>'` filter.
 - throttled_calls() -> int. How many calls in this process the service
   refused for rate; ledger_sync backs off on a rise.
 
@@ -140,7 +147,9 @@ MAIL_CONTRACT = {
     "get_conversation_messages": (("conversation_id", "top="), "(list[message], bool)"),
     "get_attachments": (("message_id",), "list[dict]"),
     "download_attachment": (("message_id", "attachment_id"), "bytes"),
-    "graph_get": (("endpoint", "params="), "dict"),
+    "get_folder": (("name",), "dict"),
+    "get_message_fields": (("message_id", "fields"), "dict"),
+    "get_conversation_fields": (("conversation_id", "fields", "top="), "list[dict]"),
     "throttled_calls": ((), "int"),
 }
 

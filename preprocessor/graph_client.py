@@ -1973,6 +1973,33 @@ def get_flagged() -> list:
     return results
 
 
+# ledger_sync's three reads (accounts.py, the contract). Each makes the one
+# graph_get ledger_sync made itself before the accounts seam named them.
+
+def get_folder(name: str) -> dict:
+    """A well-known folder's {"id"} ("inbox", "sentitems")."""
+    return graph_get(f"/me/mailFolders/{name}", {"$select": "id"})
+
+
+def get_message_fields(message_id: str, fields) -> dict:
+    """The named fields of one message. A gone id raises the HTTPError
+    with status 404 that graph_get raises."""
+    return graph_get(f"/me/messages/{message_id}", {"$select": ",".join(fields)})
+
+
+def get_conversation_fields(conversation_id: str, fields, top: int = 25) -> list:
+    """The named fields of up to `top` messages of one conversation, in no
+    set order."""
+    if "'" in conversation_id:
+        raise ValueError("a conversation id with a quote cannot go into an OData filter")
+    data = graph_get("/me/messages", {
+        "$filter": f"conversationId eq '{conversation_id}'",
+        "$select": ",".join(fields),
+        "$top": top,
+    })
+    return data.get("value") or []
+
+
 def get_message_full(message_id: str) -> dict:
     """Fetch a single message with full body."""
     return graph_get(f"/me/messages/{_id(message_id)}", {"$select": MAIL_FIELDS_FULL})

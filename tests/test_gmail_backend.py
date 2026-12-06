@@ -243,6 +243,23 @@ def test_conversation_fields(world):
     assert b.get_conversation_fields("thread-none", ["id"]) == []
 
 
+def test_the_message_ledger_sync_cannot_find_reads_as_outlooks_404(world, monkeypatch):
+    """ledger_sync's _message_inbox_state over the Gmail backend: in the
+    inbox, archived, and gone with the thread asked."""
+    import ledger_sync
+    monkeypatch.setattr(ledger_sync, "_GRAPH", world["backend"])
+    inbox = ledger_sync._get_inbox_folder_id()
+    assert inbox == "INBOX"
+    assert ledger_sync._message_inbox_state("m-ask", inbox, "thread-m-ask")[0] == ledger_sync.IN_INBOX
+    assert ledger_sync._message_inbox_state("m-arch", inbox, "thread-m-arch")[0] == ledger_sync.ARCHIVED
+    state, live, _ = ledger_sync._message_inbox_state("m-gone", inbox, "thread-m-ask")
+    assert (state, live) == (ledger_sync.IN_INBOX, "m-ask")
+    state, live, note = ledger_sync._message_inbox_state("m-gone", inbox, "thread-none")
+    assert state == ledger_sync.UNKNOWN and "404" in note
+    assert ledger_sync._user_wrote_after("m-ask", "thread-m-ask", "") == world["graph"]["m-sent"]["sentDateTime"]
+    assert ledger_sync._thread_last_modified("m-ask", "thread-m-ask") is None
+
+
 # ── 4. rate refusals ──────────────────────────────────────────────────
 
 def test_a_rate_refusal_is_retried_then_counted(world, monkeypatch):
