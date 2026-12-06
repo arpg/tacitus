@@ -1,0 +1,1 @@
++5  a room's name keeps its two-line cut in the list's header, and the button says New where two panes leave the list 300px

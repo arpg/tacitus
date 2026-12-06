@@ -81,7 +81,9 @@ def test_settings_makes_a_passkey_and_a_send_is_signed_with_it(app):
     # ...and for no other challenge.
     with pytest.raises(pk.ProofError):
         pk.verify(click["proof"]["assertion"], pk.b64u(b"x" * 32), [key])
-    assert errors == []
+    # The browser logs the 428 itself as a failed load; that answer is the
+    # request to sign, not an error of the app's.
+    assert [e for e in errors if "428" not in e] == []
 
 
 def test_a_passkey_of_another_address_says_so_and_sends_nothing(app):
