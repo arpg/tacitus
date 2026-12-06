@@ -1,7 +1,9 @@
 # CI: the three tiers docs/install-testing.md describes.
 #
 #   lint-and-validate   the secrets lint, the config templates, the syntax
-#                       of the bot and the preprocessor (ubuntu, every run)
+#                       of the bot and the preprocessor (ubuntu, every run),
+#                       and on a pull request the changelog lint
+#                       (changelog.d/README.md)
 #   browser             the web app's browser tests (tests/test_webui*.py)
 #                       with Chromium installed, on every pull request: the
 #                       wall legs have no browser and skip them, so without
@@ -79,6 +81,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # The changelog lint reads the pull request's merge base.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7.1.0
         with:
@@ -89,6 +94,20 @@ jobs:
 
       - name: Secrets lint
         run: ./tests/secrets_lint.sh
+
+      - name: Changelog entries are files in changelog.d
+        # A pull request adds its entry as changelog.d/<branch>.md and adds or
+        # changes no entry under "## Unreleased" in CHANGELOG.md, so two pull
+        # requests never conflict on it (changelog.d/README.md). A named
+        # version's fold only moves entries out of that section, which
+        # passes. A branch whose merge base predates changelog.d/ is not held
+        # to it. Pull requests only: a push to main is never failed for it.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: python3 scripts/changelog_fragments.py lint --base "$BASE_SHA" --head "$HEAD_SHA" --branch "$HEAD_REF"
 
       - name: Validate config templates
         run: python3 tests/validate_config.py --ci
@@ -456,10 +475,12 @@ jobs:
           echo "released $TAG at ${GITHUB_SHA::7}"
 
       - name: Create the GitHub Release with the notes
-        # The changes since the previous release (the pull request titles of
+        # The changelog entries of the changelog.d/ files the release added,
+        # the changes since the previous release (the pull request titles of
         # the merge commits) and the owner steps from the commit messages
-        # (docs/updates.md, "Release notes"). Every failure here warns and
-        # leaves the job green.
+        # (docs/updates.md, "Release notes"). The entries are written here,
+        # not into CHANGELOG.md: main takes a commit only through a pull
+        # request. Every failure here warns and leaves the job green.
         if: steps.push.outputs.pushed == 'true'
         continue-on-error: true
         env:

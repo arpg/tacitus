@@ -59,7 +59,14 @@ first; the operating file is read on every turn of every install.
 4. Add or update tests. Run the wall, every test file the way CI runs
    it: `python3 tests/run_wall.py` (about two minutes). One file:
    `python3 -m pytest -q tests/test_<name>.py`.
-5. Never commit real names, email addresses or mail text, in code,
+5. A change a person would notice adds its changelog entry as a file of
+   its own, `changelog.d/<branch>.md`, in the form `CHANGELOG.md` holds
+   ([changelog.d/README.md](changelog.d/README.md)). Do not edit
+   `CHANGELOG.md` under `## Unreleased`: two pull requests that add a line
+   there conflict at the second merge, so CI fails a pull request that
+   does. `python3 scripts/changelog_fragments.py list` prints the
+   unreleased entries; `check` names a file that does not parse.
+6. Never commit real names, email addresses or mail text, in code,
    tests, commit messages or pull request descriptions. Use made-up
    values, and describe a bug by its mechanism and its date. Claude Code
    sessions in a checkout also read `.claude/CLAUDE.md`, the developer
@@ -277,6 +284,28 @@ The full tiers (the wall on Linux and macOS, the Docker wall, the install
 smoke, the browser files under stress) run only when a maintainer adds the `full-ci` label, or with
 Actions > CI > Run workflow on a branch. Run the wall locally
 before you ask for it.
+
+### Landing several pull requests
+
+A maintainer lands several pull requests in a set order with the merge
+train, from any checkout or worktree (it needs `gh` signed in and git
+2.38 or newer):
+
+```bash
+scripts/merge-train.sh 101 102 103        # the plan; nothing changes
+scripts/merge-train.sh --go 101 102 103   # merge them, in this order
+```
+
+The plan simulates each squash merge against the `main` the ones before
+it would leave and prints, for each, whether it merges clean, the files
+it will conflict in, or that its `ci` check is not green yet. `--go`
+squash merges each one once its `ci` check is green on its head; it
+stops at a red check (with the failed jobs and the command to read them),
+at a conflict (with the commands to resolve it; it never resolves one)
+or after `--timeout` (60 minutes). Run the same command again after a
+stop: merged ones are skipped. It never arms auto-merge, never pushes and
+writes no working tree; at the end it prints the `git pull` that deploys,
+without running it.
 
 ## Running a session as the bot
 
