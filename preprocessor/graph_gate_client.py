@@ -174,3 +174,15 @@ def approve(challenge_text: str, assertion: dict) -> dict:
     """Hand the device's signature to the gate. On a yes the gate holds a
     ticket for each draft of the challenge; the send that follows uses it."""
     return _said(_ask({"op": "approve", "challenge": challenge_text, "assertion": assertion}, 30))
+
+
+def use_pass(challenge_text: str, value: str) -> dict:
+    """A tap under the owner's day pass: `value` is the pass the device
+    holds, the challenge names the drafts. On a yes the gate holds the
+    tickets. {"ok": False, "ended": True} when the pass is wrong or ended
+    (the device must sign); GateRefused for every other refusal. The pass
+    is handed on and kept nowhere."""
+    answer = _ask({"op": "pass", "challenge": challenge_text, "pass": value}, 30)
+    if answer.get("ended"):
+        return {"ok": False, "ended": True}
+    return _said(answer)

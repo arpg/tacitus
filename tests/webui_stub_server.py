@@ -569,6 +569,11 @@ class Stub:
                               "command": "sudo bash deploy/enable-graph-gate.sh --passkey"}
         self.passkey_posts: list[dict] = []
         self.proof_ask: dict | None = None
+        # The day pass: a signed press is answered with `day_pass` when one
+        # is set; a press that carries another pass is answered 428 with
+        # `pass_ended` and its pass kept in `passes_refused`.
+        self.day_pass: str = ""
+        self.passes_refused: list[str] = []
         # Each press the bot refused, as web_action refuses one: (action id, its body, the words). A day out of a
         # date action's range is refused, as the bot's check does; `click_refusals[action id]` refuses any other.
         self.refused_clicks: list[tuple] = []
@@ -1962,11 +1967,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             if s.proof_ask is not None and "proof" not in body:
                 return self._json(428, {"error": "Confirm this send on your device.", "proof": s.proof_ask})
+            if s.proof_ask is not None and "pass" in (body.get("proof") or {}) and body["proof"]["pass"] != s.day_pass:
+                s.passes_refused.append(body["proof"]["pass"])
+                return self._json(428, {"error": "Confirm this send on your device.", "pass_ended": True})
+            grant = {"pass": s.day_pass} if s.day_pass and "assertion" in (body.get("proof") or {}) else {}
             got = s.click(parts[1], parts[2], body)
             if isinstance(got, str):
                 return self._json(400, {"error": got})
             if got:
-                return self._json(200, {"ok": True, "trigger": "web:" + str(body.get("action_id"))})
+                return self._json(200, {"ok": True, "trigger": "web:" + str(body.get("action_id")), **grant})
             return self._json(404, {"error": "no such card"})
         return self._json(404, {"error": "not found"})
 

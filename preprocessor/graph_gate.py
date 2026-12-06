@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import collections
+import hashlib
 import json
 import os
 import socket
@@ -70,6 +71,8 @@ TICKET_FOR_S = 900             # a send follows its tap within this
 SCHEDULED_FOR_S = 7 * 86400    # a scheduled send goes within this of its time
 MAX_ITEMS = 100                # drafts one tap may cover (a "send all" card)
 MAX_CHALLENGES = 64
+PASS_HOURS = 12                # a day pass lives this long; 0: every send asks the device
+MAX_PASSES = 16
 
 # Request headers a caller may set. The gate writes Authorization itself.
 _HEADERS = ("content-type", "prefer", "consistencylevel", "accept")
@@ -145,7 +148,7 @@ class Gate:
                  clock: Callable[[], float] = time.time,
                  per_hour: int = SEND_PER_HOUR, per_day: int = SEND_PER_DAY,
                  passkeys: Callable[[], list] = lambda: [],
-                 tickets_path: Optional[str] = None):
+                 tickets_path: Optional[str] = None, pass_s: float = 0):
         self._token_for = token_for
         self._send = send
         self._api_base = api_base
@@ -164,6 +167,12 @@ class Gate:
         self._tickets_path = tickets_path
         self._tickets: dict[str, dict] = self._load_tickets()
         self._proof_lock = threading.Lock()
+        # The day pass: after one signed tap, the owner's device holds a
+        # long random value for `pass_s` seconds, and a tap that carries it
+        # needs no new signature. Only its SHA-256 is here, in memory: no
+        # file on this machine holds a pass, and a restart ends every one.
+        self._pass_s = max(float(pass_s or 0), 0.0)
+        self._passes: dict[str, float] = {}
 
     # -- the parts ---------------------------------------------------------
     def _token(self, kind: str) -> str:
@@ -308,6 +317,25 @@ class Gate:
             self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "approve",
                          "verdict": "refused", "why": str(e)}, must=False)
             raise Refused(f"the Graph gate did not accept the passkey: {e}") from None
+        out = self._grant(held, now, peer, op="approve", how="passkey",
+                          why="the owner's passkey signed", key=key.get("name") or key["id"][:16])
+        if self._pass_s and not held["after"]:
+            # Made only after the approval is on the record. The value goes
+            # back once, to the device; the gate keeps its hash.
+            value = passkey.b64u(os.urandom(32))
+            with self._proof_lock:
+                for h in [h for h, until in self._passes.items() if until < now]:
+                    del self._passes[h]
+                while len(self._passes) >= MAX_PASSES:
+                    del self._passes[min(self._passes, key=self._passes.get)]
+                self._passes[hashlib.sha256(value.encode("ascii")).hexdigest()] = now + self._pass_s
+            out["pass"], out["pass_until"] = value, round(now + self._pass_s)
+        return out
+
+    def _grant(self, held: dict, now: float, peer: tuple, *, op: str, how: str, why: str, key: str) -> dict:
+        """Keep a ticket for each draft `held` (a challenge) stood for, and
+        write the line. `how` is the ticket's origin: "passkey" for a signed
+        tap, "pass" for a tap under the day pass."""
         after = held["after"]
         start = (after - 120) if after else now
         until = (after + SCHEDULED_FOR_S) if after else now + TICKET_FOR_S
@@ -316,15 +344,14 @@ class Gate:
                 del self._tickets[k]
             for target, fingerprint in held["items"]:
                 self._tickets[self._ticket_key(target, fingerprint)] = {
-                    "from": start, "until": until, "key": key["id"][:16]}
+                    "from": start, "until": until, "how": how}
             self._save_tickets()
         # The line is written before the answer: an approval the log cannot
         # record gives no ticket the owner could not later account for.
         try:
-            self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "approve",
-                         "verdict": "proof", "why": "the owner's passkey signed",
-                         "drafts": len(held["items"]), "scheduled": bool(after),
-                         "key": key.get("name") or key["id"][:16]}, must=True)
+            self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": op,
+                         "verdict": "proof", "why": why,
+                         "drafts": len(held["items"]), "scheduled": bool(after), "key": key}, must=True)
         except Refused:
             with self._proof_lock:
                 for target, fingerprint in held["items"]:
@@ -333,11 +360,45 @@ class Gate:
             raise
         return {"ok": True, "drafts": len(held["items"])}
 
-    def _ticket(self, target: str, fingerprint: str) -> bool:
+    def _use_pass(self, req: dict, peer: tuple) -> dict:
+        """A tap under the day pass: the challenge names the drafts (the gate
+        bound them when it made it), the pass is the device's. A right pass
+        spends the challenge and gives the tickets. A wrong or ended pass
+        leaves the challenge for the device to sign, and says `ended`. A
+        scheduled send is never given under a pass."""
+        challenge, value = str(req.get("challenge") or ""), req.get("pass")
+        now = self._clock()
+        with self._proof_lock:
+            held = self._challenges.get(challenge)
+        if held is None or held["until"] < now:
+            raise Refused("this passkey request is too old; tap again")
+        good = False
+        if self._pass_s and not held["after"] and self._keys() and isinstance(value, str) and 20 <= len(value) <= 200:
+            try:
+                digest = hashlib.sha256(value.encode("ascii")).hexdigest()
+            except UnicodeEncodeError:
+                digest = ""
+            with self._proof_lock:
+                good = self._passes.get(digest, 0) >= now
+        if not good:
+            self._write({"at": round(now, 3), "uid": peer[0], "pid": peer[1], "op": "pass",
+                         "verdict": "refused", "why": "no such day pass, or it ended"}, must=False)
+            return {"ok": False, "refused": True, "ended": True, "status": 403,
+                    "why": "the day pass ended; confirm on your device"}
+        with self._proof_lock:
+            if self._challenges.pop(challenge, None) is None:
+                raise Refused("this passkey request is too old; tap again")
+        return self._grant(held, now, peer, op="pass", how="pass", why="the owner's day pass", key="day pass")
+
+    def _ticket(self, target: str, fingerprint: str) -> str:
+        """How the ticket for this draft and content was given ("passkey",
+        "pass"), or '' when none is valid now."""
         now = self._clock()
         with self._proof_lock:
             t = self._tickets.get(self._ticket_key(target, fingerprint))
-        return bool(t) and t.get("from", 0) <= now <= t.get("until", 0)
+        if not t or not t.get("from", 0) <= now <= t.get("until", 0):
+            return ""
+        return str(t.get("how") or "passkey")
 
     def _spend_ticket(self, target: str, fingerprint: str) -> None:
         with self._proof_lock:
@@ -357,6 +418,8 @@ class Gate:
                 return self._challenge(req)
             if op == "approve":
                 return self._approve(req, peer)
+            if op == "pass":
+                return self._use_pass(req, peer)
             if op == "request":
                 return self._request(req, peer)
             raise Refused("unknown request")
@@ -364,7 +427,8 @@ class Gate:
             return {"ok": False, "refused": True, "status": e.status, "why": str(e)}
 
     def _info(self) -> dict:
-        out = {"ok": True, "version": VERSION, "mode": self.mode, "passkeys": len(self._keys())}
+        out = {"ok": True, "version": VERSION, "mode": self.mode, "passkeys": len(self._keys()),
+               "pass_hours": round(self._pass_s / 3600, 2)}
         try:
             out["api_base"] = self._api_base()
             out.update(self._account() or {})
@@ -417,7 +481,7 @@ class Gate:
                     # enough. The owner's device signed for this draft and
                     # this content, or the send does not leave.
                     proved = self._ticket(decision.target, fingerprint)
-                    line["proof"] = "passkey" if proved else "none"
+                    line["proof"] = proved or "none"
                     if not proved:
                         if self.mode == ENFORCE:
                             self._write({**line, "verdict": "refused",
@@ -601,6 +665,7 @@ def main() -> int:
 
     gate = Gate(token_for=token_for, send=_http_send, api_base=graph_client._api_base,
                 passkeys=passkeys, tickets_path=os.environ.get("EA_GATE_TICKETS", TICKETS_PATH),
+                pass_s=3600 * float(os.environ.get("EA_GATE_PASS_HOURS", PASS_HOURS) or 0),
                 log=_file_log(os.environ.get("EA_GATE_LOG", LOG_PATH)), mode=mode,
                 account=account,
                 per_hour=int(os.environ.get("EA_GATE_SEND_PER_HOUR", SEND_PER_HOUR)),
