@@ -11,8 +11,8 @@ repository that preceded it.
   Create, Reschedule, Delete, Publish or Schedule card you ask for in a
   conversation comes under the reply there and changes in place, with no
   pointer and no second line; Action requests and Home link to it. A new
-  install starts with it, and an install that saved where it answers
-  keeps its choice.
+  install starts with it; an install from before keeps its cards in
+  Action requests until you pick it.
 - **A file can go by email with no message text.** When you ask for a
   file sent with no words, Tacitus makes the draft with `create-draft
   --no-body` and attaches the file; the Send card says "No message text"
