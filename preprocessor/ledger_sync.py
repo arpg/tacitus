@@ -194,8 +194,9 @@ def candidate_rows(db) -> list:
 
 _GRAPH = None
 
-# The mail reads the sync makes, counted per call (_Counted): each call is
-# one request but get_inbox_index, which says how many it made.
+# The mail reads the sync makes, counted per call (_Counted): each call
+# counts as one request (Gmail's get_folder makes none), but
+# get_inbox_index, which says how many it made.
 COUNTED = frozenset({"get_folder", "get_message_fields", "get_conversation_fields",
                      "get_inbox_index"})
 _REQUESTS = [0]
@@ -1115,10 +1116,11 @@ def cmd_check(args):
     index: InboxIndex | None = None
     index_note = ""
     full = True
+    tried = False
     first = 0  # the requests of a listing read before the rows
     if mode == READS_LISTING and not _full_pass_due():
         index, index_note, exc = _inbox_index()
-        first = _REQUESTS[0]
+        tried, first = True, _REQUESTS[0]
         if index is not None and index.usable:
             full = False
         elif exc is not None and _note_throttle(backoff, before, exc):
@@ -1171,7 +1173,7 @@ def cmd_check(args):
             # Read every row; now compare the listing's plan with what the
             # reads found. Read after the backoff decision, so a throttled
             # comparison never makes the next checks skip.
-            if index is None:
+            if not tried:
                 index, index_note, _exc = _inbox_index()
             got = compare(rows, index, inbox_id, seen)
             run.update({k: v for k, v in got.items() if k != "disagreements"},
@@ -1183,6 +1185,7 @@ def cmd_check(args):
                                  "disagreements": got["disagreements"][:20]}
             if not got["compared"]:
                 reads["compared"] = {"listing": index_note or "unusable"}
+            run["requests"] = reads["requests"] = _REQUESTS[0]
         else:
             run.update(listed=t.listed, skipped=len(t.skipped),
                        read=len(rows) - t.listed - len(t.skipped))
