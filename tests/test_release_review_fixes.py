@@ -318,17 +318,13 @@ def test_the_rotation_holds_the_old_session_lock_and_journals():
 
 
 def test_the_reply_check_second_pass_carries_the_code_evidence():
-    start = BOT_SRC.index("def _reply_check_prompt(")
-    body = BOT_SRC[start:BOT_SRC.index("\n\n\n", start)]
-    ns: dict = {}
-    exec(compile(body, "ea-chat-bot.py[prompt]", "exec"),
-         {"EA_BOT_SCRIPT_DIR": "/t", **ns}, ns)
+    import reply_check_pass
     code = {"results": [{"kind": "ledger", "claim": "X is submitted", "ref": "x-1",
                          "outcome": "contradicted", "why": "status open"},
                         {"kind": "mail", "claim": "They replied", "ref": "c",
                          "outcome": "held", "why": ""}]}
-    text = ns["_reply_check_prompt"]({"ledger": ["X is submitted"], "mail": ["They replied"],
-                                      "negative": []}, code)
+    text = reply_check_pass.prompt({"ledger": ["X is submitted"], "mail": ["They replied"],
+                                    "negative": []}, code, script_dir="/t")
     assert "X is submitted: ledger read of x-1 found status open" in text
     assert "They replied" in text and "found" not in text.split("They replied")[-1][:40]
 

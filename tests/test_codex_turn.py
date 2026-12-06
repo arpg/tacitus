@@ -639,3 +639,59 @@ def test_email_links_and_linkless_retries_always_get_the_on_demand_reader(privat
         assert "No web pages were prefetched" in prompt
         assert "web_browser.py read --url" in prompt
         assert "DNS error inside the sandbox is not evidence" in prompt
+
+
+# ── the reply check's second pass ─────────────────────────────────────
+
+def test_the_reply_check_pass_is_a_new_ephemeral_thread_in_the_live_sandbox(private, monkeypatch):
+    """A resumed thread loses its writable roots, and a ledger read (its
+    write-ahead files) and a mail read (the mediator's queue) need them:
+    the pass is a new thread, in the live turn's sandbox, under the turn's
+    run id, with the room's project, kept in no registry row."""
+    import reply_check
+    ct.remember_thread("1700.1", "live", "th-turn", ct.LIVE_CWD)
+    run = _codex([{"output": "The claim closed on Nov 2.", "thread_id": "th-check",
+                   "tool_calls": [{"input": {"command": "python3 x/ledger.py get --id claim"}, "output": "row"},
+                                  {"tool": "web_search", "input": {"query": "example lab"}, "output": ""}]}])
+    rec = ct.run_check("VERIFY THESE", run_id="run-77", codex_run=run, env={"EA_ROOM_PROJECT": "tern-geo"},
+                       mediated=True)
+    call = run.calls[0]
+    assert call["prompt"].startswith("VERIFY THESE\n\n# You are Codex, not Claude")
+    assert "This run only reads" in call["prompt"] and "fetch_url.py --url" in call["prompt"]
+    assert "=== INSTRUCTIONS" not in call["prompt"], "no context block: the pass reads and answers"
+    assert call["resume"] == "" and call["ephemeral"] is True and call["search"] is True
+    assert call["cwd"] == ct.LIVE_CWD and call["sandbox"] == "workspace-write" and call["add_dirs"] == FAKE_WRITES
+    assert call["tmp_dir"] == cg.CODEX_TMP and call["timeout"] == reply_check.SECOND_PASS_TIMEOUT_S
+    assert callable(call["on_event"]), "read as a stream: a pass past its limit gets SIGTERM, which sudo relays"
+    env = {p.split("=", 1)[0]: p.split("=", 1)[1] for p in call["prefix"][5:]}
+    assert env["EA_RUN_ID"] == "run-77" and env["EA_ROOM_PROJECT"] == "tern-geo"
+    assert env["EA_DIR"] == str(ct.REAL_EA_DIR)
+    assert rec["mode"] == "check" and rec["output"] == "The claim closed on Nov 2." and rec["returncode"] == 0
+    assert rec["tool_calls"][0][0] == "Bash" and rec["tool_calls"][1] == ("WebSearch", 0.0, "example lab", "",
+                                                                          {"query": "example lab"})
+    assert reply_check.tool_reads(rec["tool_calls"]) == {"ledger": 1, "mail": 0, "web": 1}
+    assert ct.thread_row("1700.1", "live")["thread_id"] == "th-turn", "the turn's row is untouched"
+    sandboxed = _codex([{"output": "ok"}])
+    ct.run_check("V", run_id="r", codex_run=sandboxed, mediated=False)
+    assert "Your shell has no network: web_search" in sandboxed.calls[0]["prompt"]
+    failed = _codex([{"output": "", "harness_error": "codex timed out after 300s", "exit_code": -1}])
+    out = ct.run_check("V", run_id="r", codex_run=failed, mediated=False)
+    assert out["harness_error"].startswith("codex timed out") and out["output"] == ""
+
+
+def test_the_reply_check_pass_on_codex_end_to_end_through_the_runner(private):
+    """reply_check_pass.examine with codex_turn.run_check as the runner, a
+    fake codex CLI behind it: the reply that posts is the pass's, the
+    record names Codex and counts its reads."""
+    import reply_check_pass
+    run = _codex([{"output": "The travel claim closed on Nov 2.", "thread_id": "th-c",
+                   "tool_calls": [{"input": {"command": "python3 x/ledger.py get --id travel"}, "output": "row"}]}])
+    done = reply_check_pass.examine(
+        harness="codex", reply="The travel claim is still open.", tool_calls=[], room="ea-lab",
+        thread_ts="1700.2", model="", effort="", session="th-turn", turn_s=20.0, script_dir="/opt/bot-tree",
+        runner=lambda text: ct.run_check(text, run_id="run-88", codex_run=run, mediated=False),
+        user_msg="Where is the travel claim?", turn_usage={"input_tokens": 100})
+    assert done["final"] == "The travel claim closed on Nov 2." and done["bounced"]
+    assert "=== THE REPLY ===\nThe travel claim is still open." in run.calls[0]["prompt"]
+    assert done["record"]["harness"] == "codex" and done["record"]["read_made"]
+    assert done["record"]["second_pass_units"] == 5.0

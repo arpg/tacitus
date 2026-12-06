@@ -4273,14 +4273,21 @@ project pack, the thread's history and a note to read the journal. A
 room's reply check settles each flagged status claim with one code
 read first (`reply_verify.py`: the ledger row, or the thread through
 `get-conversation`); only a contradiction, an unresolved claim or a
-negative claim resumes the session for the second pass. The triggers
-are named patterns in `preprocessor/reply_check.py`, with every
+negative claim goes to the second pass (`reply_check_pass.py`), on the
+harness that answered: a Claude turn resumes its session, a Codex turn
+gets a new Codex thread (`codex_turn.run_check`; `codex exec resume`
+drops the sandbox's writable roots, which a ledger read and a mail read
+need) whose prompt carries the user's message, the reply and the turn's
+commands. The first pass's staged files are claimed before the pass, so
+the pass can neither rewrite nor remove them, and their cards post at the
+turn's claim; a pass that fails or times out posts the first reply. The
+triggers are named patterns in `preprocessor/reply_check.py`, with every
 threshold the check and its report use; a pattern whose logged passes
-caught nothing is retired there with its count. The check runs only on
-a turn Claude answered (a resume reaches no turn another harness
-answered), and every turn it examines is one line of `reply-check.jsonl`:
-a bounce with its patterns, reads, change and cost, a turn that held
-with its time and cost. `reply_check_report.py` reads that log (and the
+caught nothing is retired there with its count. A turn the local model
+answered gets no check, and every turn it examines is one line of
+`reply-check.jsonl`: a bounce with its patterns, reads, change and cost,
+a turn that held with its time and cost, each naming its harness (a
+Codex turn's cost is a token figure). `reply_check_report.py` reads that log (and the
 bot log for older weeks): catches by trigger and pattern, time, cost
 and its share, a weekly table, a backtest of the trigger set, and the
 weekly line Home shows beside last week's closing line. With

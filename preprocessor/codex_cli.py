@@ -132,9 +132,11 @@ def build(*, cwd, model: str = "", sandbox: str = "read-only", add_dirs=(),
 
 def parse_events(stdout: str, *, elapsed: dict | None = None, summarize=None) -> dict:
     """What the JSONL event stream says: the agent's messages in order,
-    the commands it ran, the files it changed, the usage, and any error
-    items that are not the enterprise-config notices codex prints on
-    every run. `failed` is why the turn ended without completing (a
+    the commands it ran and the hosted web searches it made (`tool`
+    "web_search", the query as its input), the files it changed, the
+    usage, and any error items that are not the enterprise-config
+    notices codex prints on every run. `failed` is why the turn ended
+    without completing (a
     `turn.failed` or a stream `error` event: a usage limit, a dropped
     connection), empty when it did not say.
 
@@ -190,6 +192,11 @@ def parse_events(stdout: str, *, elapsed: dict | None = None, summarize=None) ->
                 if summary:
                     call["summary"] = str(summary)
             tool_calls.append(call)
+        elif kind == "web_search":
+            # The hosted search runs on the provider's side: a read with
+            # no command and no output, kept so a trace shows it.
+            tool_calls.append({"tool": "web_search", "input": {"query": str(item.get("query") or "")},
+                               "exit_code": None, "output": ""})
         elif kind == "file_change":
             files += [str(c.get("path") or "") for c in item.get("changes") or []]
         elif kind == "error":

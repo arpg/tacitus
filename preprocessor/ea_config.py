@@ -74,9 +74,10 @@ DEFAULTS = {
     "eval_postcommit_enabled": True,
     "log_level": "INFO",
     # Project rooms: a reply that states a status the turn never read, or
-    # says something does not exist, goes back to its session once with
-    # the sentences to verify before it posts (preprocessor/reply_check.py;
-    # a turn Claude answered, since the second pass resumes its session).
+    # says something does not exist, goes back once with the sentences to
+    # verify before it posts (preprocessor/reply_check.py; a turn Claude
+    # or Codex answered, the second pass on that harness:
+    # reply_check_pass.py).
     "room_reply_check": True,
     # Admissions filter (preprocessor/admissions_filter.py): cold mail from
     # prospective PhD/MS students moves to the Outlook folder

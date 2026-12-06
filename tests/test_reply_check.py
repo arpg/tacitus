@@ -1,6 +1,7 @@
 """reply_check: the named triggers match what the combined patterns
-matched, the retired ones are off, the check runs only on a Claude turn in
-a project room, and the record carries numbers, not the reply."""
+matched, the retired ones are off, the check runs on a Claude or a Codex
+turn in a project room, the read test reads either harness's trace, and
+the record carries numbers, not the reply."""
 import re
 import sys
 from pathlib import Path
@@ -98,12 +99,55 @@ def test_claims_keep_the_limit_and_the_length():
     assert len(long[0][0]) == rc.CLAIM_CHARS
 
 
-def test_the_check_applies_to_a_claude_turn_in_a_project_room_only():
-    assert rc.applies("project", claude_turn=True, enabled=True)
-    assert not rc.applies("project", claude_turn=False, enabled=True)     # Codex or the local model
-    assert not rc.applies("project", claude_turn=True, enabled=False)
-    assert not rc.applies("tmp", claude_turn=True, enabled=True)
-    assert not rc.applies("", claude_turn=True, enabled=True)
+def test_the_check_applies_to_a_claude_or_codex_turn_in_a_project_room_only():
+    assert rc.applies("project", harness="claude", enabled=True)
+    assert rc.applies("project", harness="codex", enabled=True)
+    assert not rc.applies("project", harness="local", enabled=True)       # the on-prem model
+    assert not rc.applies("project", harness="", enabled=True)
+    assert not rc.applies("project", harness="codex", enabled=False)
+    assert not rc.applies("tmp", harness="claude", enabled=True)
+    assert not rc.applies("", harness="codex", enabled=True)
+    # the harness of a turn: a Claude run, else the Codex arm's, else local
+    assert rc.harness_of(claude=True, codex=False) == "claude"
+    assert rc.harness_of(claude=True, codex=True) == "claude"            # Codex fell back to Claude
+    assert rc.harness_of(claude=False, codex=True) == "codex"
+    assert rc.harness_of(claude=False, codex=False) == "local"
+
+
+def _codex_row(cmd):
+    """A Codex command as codex_turn._shape gives it to the bot."""
+    return ("Bash", 1.2, cmd[:600], "tail", {"command": cmd})
+
+
+def test_the_read_test_reads_a_codex_trace_with_the_same_triggers():
+    tree = "/opt/bot-tree/preprocessor"
+    ledger = _codex_row(f"/usr/bin/bash -c 'python3 {tree}/ledger.py get --id poster-gonogo | head -40'")
+    search = _codex_row(f"/usr/bin/bash -lc \"python3 {tree}/ledger.py search --text 'poster'\"")
+    thread = _codex_row(f"/usr/bin/bash -c 'python3 {tree}/graph_actions.py get-conversation "
+                        f"--conversation-id AAQk-example'")
+    ask = _codex_row(f"/usr/bin/bash -c 'python3 {tree}/mail_actions.py ask --provider outlook "
+                     f"--conversation-id AAQk-example --question \"did they answer\"'")
+    page = _codex_row(f"/usr/bin/bash -c 'python3 {tree}/web_browser.py read --url https://example.org/x'")
+    db = _codex_row("/usr/bin/bash -c \"sqlite3 /srv/ea/state/obligations-ledger.db "
+                    "'select status from entries where id=1'\"")
+    search_web = ("WebSearch", 0.0, "example energy contact", "", {"query": "example energy contact"})
+    assert rc.tool_reads([ledger, search, db]) == {"ledger": 3, "mail": 0, "web": 0}
+    assert rc.tool_reads([thread, ask]) == {"ledger": 0, "mail": 2, "web": 0}
+    assert rc.tool_reads([page, search_web]) == {"ledger": 0, "mail": 0, "web": 2}
+    # a write or an unrelated command is no read
+    write = _codex_row(f"/usr/bin/bash -c 'python3 {tree}/ledger.py update --id x --last-action y'")
+    other = _codex_row("/usr/bin/bash -c 'cat /srv/ea/state/briefing-latest.json | jq .today_top'")
+    assert rc.tool_reads([write, other]) == {"ledger": 0, "mail": 0, "web": 0}
+    reply = "The poster form is still open. Dana hasn't replied."
+    assert rc.check(reply, [write, other])["reasons"] == ["ledger-status-without-read", "mail-status-without-read"]
+    assert not rc.check(reply, [ledger, thread])["bounce"]
+
+
+def test_codex_tokens_weigh_cached_input_and_output():
+    assert rc.token_units({"input_tokens": 1000, "cached_input_tokens": 800, "output_tokens": 50}) == \
+        200 + 800 * rc.TOKEN_CACHED_WEIGHT + 50 * rc.TOKEN_OUTPUT_WEIGHT
+    assert rc.token_units({"input_tokens": 10, "cached_input_tokens": 99}) == 10 * rc.TOKEN_CACHED_WEIGHT
+    assert rc.token_units(None) == rc.token_units({}) == rc.token_units({"input_tokens": "x"}) == 0.0
 
 
 def test_claim_change_counts_kept_and_rewritten_sentences():
@@ -136,3 +180,19 @@ def test_the_record_carries_numbers_and_the_flagged_sentences_only():
                      check_result=rc.check("Lunch was good.", []), turn_s=9, turn_total_usd=1.5)
     assert held["bounce"] is False and "claims" not in held and "reasons" not in held
     assert held["session_total_usd"] == held["turn_total_usd"] == 1.5
+
+
+def test_a_codex_record_names_its_harness_and_its_token_cost():
+    c = rc.check("Two reviews are still open.", [])
+    rec = rc.record(ts="t", room="ea-lab", thread_ts="t3", model="codex", effort="", session="thread-0123456789",
+                    check_result=c, turn_s=30, turn_total_usd=0.0, harness="codex", turn_units=1234.56)
+    assert rec["harness"] == "codex" and rec["turn_units"] == 1234.6 and rec["session"] == "thread-0"
+    rec.update(rc.pass_fields(check_result=c, first="a", final="a", ok=False, changed=False,
+                              reads_after={"ledger": 0, "mail": 0, "web": 0}, second_s=300.0, pass_cost=0.0,
+                              session_total_usd=0.0, verified_by="codex", pass_units=88.0,
+                              failure="codex timed out after 300s", held=2, writes=0, drafts_lost=0))
+    assert rec["second_pass_units"] == 88.0 and rec["failure"].startswith("codex timed out")
+    assert rec["held"] == 2 and "writes" not in rec and "drafts_lost" not in rec
+    claude = rc.record(ts="t", room="r", thread_ts="t4", model="m", effort="", session="s",
+                       check_result=c, turn_s=1, turn_total_usd=1.0)
+    assert claude["harness"] == "claude" and "turn_units" not in claude
