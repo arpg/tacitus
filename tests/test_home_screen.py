@@ -447,8 +447,17 @@ LEADS = [
     {"lead": "calendar", "next_at": "4:00", "long": True, "last": False},
     {"lead": "calendar", "open": True, "had": True},
     {"lead": "calendar", "starts": "9:30", "tomorrow": True},
-    {"lead": "sky", "weather": "Snow from 3:00"},
     {"lead": "first", "what": "a reply"},
+    {"lead": "insight", "kind": "split_today", "closed": 14, "important_left": 2},
+    {"lead": "insight", "kind": "split_today", "closed": 9, "important_left": 1},
+    {"lead": "insight", "kind": "important_done", "important_closed": 2},
+    {"lead": "insight", "kind": "important_done", "important_closed": 1},
+    {"lead": "insight", "kind": "passed_over", "what": "a review", "days": 12, "closed_since": 31},
+    {"lead": "insight", "kind": "streak", "days": 4, "each_day": 1},
+    {"lead": "insight", "kind": "faster_week", "days": 2, "usual_days": 5},
+    {"lead": "insight", "kind": "faster_week", "days": 1, "usual_days": 4},
+    {"lead": "insight", "kind": "admin_fast", "small_days": 1, "important_days": 9},
+    {"lead": "insight", "kind": "admin_fast", "small_days": 2, "important_days": 8},
 ]
 
 
@@ -458,16 +467,19 @@ LEADS = [
                                     {"part_of_day": "night", "back": "for the morning"},
                                     {"part_of_day": "evening", "shape": "evening", "when": "tonight",
                                      "back": "for the morning", "held": 4}])
-def test_every_template_line_is_plain_true_to_its_lead_and_never_counts_what_is_left(tone, ld, change):
+@pytest.mark.parametrize("level", H.LEVELS)
+def test_every_template_line_is_plain_true_to_its_lead_and_never_counts_what_is_left(tone, ld, change, level):
     """Six things are left (FACTS): no template line says six, in digits or
     words; a count it says is its lead's news, and checked_line, which
-    checks a line against what the model is given, keeps it."""
-    f = {**FACTS, **change, "lead": ld, "overdue": ld.get("overdue", 0)}
+    checks a line against what the model is given, keeps it; at every push
+    level."""
+    f = {**FACTS, **change, "lead": ld, "overdue": ld.get("overdue", 0), "level": level}
     for day in ("2026-01-01:a", "2026-01-02:b", "2026-01-03:c"):
         line = H.template(f, tone, day)
         plain(line)
         assert H.checked_line(line, f) == line, line
         assert "6" not in line and "six" not in line.lower(), line
+        assert len(line) <= H.GREETING_MAX, line
 
 
 def test_the_old_facts_with_no_lead_still_give_a_line_true_to_their_counts():
@@ -601,8 +613,12 @@ def test_a_vote_is_a_calibration_line_under_home_and_a_down_vote_drops_the_model
     fe.store.meta["greeting"] = {"key": "k", "text": "A line."}
     assert home.vote(True, "Afternoon. 6 left.") == {"ok": True, "vote": "up"}
     assert home.vote(False, "Six   left.") == {"ok": True, "vote": "down"}
-    assert got == [("home", 'Liked the Home greeting (breezy): "Afternoon. 6 left."'),
-                   ("home", 'Did not like the Home greeting (breezy): "Six left."')]
+    assert got == [("home", 'Liked the Home greeting (breezy, push plain): "Afternoon. 6 left."'),
+                   ("home", 'Did not like the Home greeting (breezy, push plain): "Six left."')]
+    # the vote is recorded with the push level it was written at
+    home.settings["push"] = "gentle"
+    home.vote(True, "A line.")
+    assert got[-1] == ("home", 'Liked the Home greeting (breezy, push gentle): "A line."')
     assert fe.store.meta["greeting"] == {}
 
 
@@ -739,21 +755,28 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     # a block that never stored where the owner answers: the cards come in the conversation
-    assert page.get() == {"tone": "dry", "briefing": "home", "answers": "thread", "evening": "short"}
-    assert page.save({"briefing": "post"}) == {"tone": "dry", "briefing": "post", "answers": "thread",
-                                               "evening": "short", "saved": True}
-    assert block["web"] == {"port": 1, "home": {"tone": "dry", "briefing": "post", "one_list": True,
-                                                "cards": "thread", "evening": True}}
-    assert fe.home.settings == {"tone": "dry", "briefing": "post", "one_list": True, "cards": "thread",
-                                "evening": True}
+    assert page.get() == {"tone": "dry", "push": "plain", "briefing": "home", "answers": "thread",
+                          "evening": "short"}
+    assert page.save({"briefing": "post"}) == {"tone": "dry", "push": "plain", "briefing": "post",
+                                               "answers": "thread", "evening": "short", "saved": True}
+    assert block["web"] == {"port": 1, "home": {"tone": "dry", "push": "plain", "briefing": "post",
+                                                "one_list": True, "cards": "thread", "evening": True}}
+    assert fe.home.settings == {"tone": "dry", "push": "plain", "briefing": "post", "one_list": True,
+                                "cards": "thread", "evening": True}
     assert fe.changed == 1
+    # the push level, beside the tone
+    assert page.save({"push": "push"})["push"] == "push"
+    assert block["web"]["home"]["push"] == "push" and fe.home.settings["push"] == "push"
+    assert page.get()["push"] == "push"
     for bad in ({}, {"tone": "loud"}, {"briefing": "slack"}, {"colour": "red"}, {"answers": "both"},
-                {"one_list": False}, {"evening": True}, {"evening": "off"}, "tone"):
+                {"one_list": False}, {"evening": True}, {"evening": "off"}, "tone", {"push": "hard"},
+                {"push": "facts"}):
         with pytest.raises(ValueError) as e:
             page.save(bad)
         plain(str(e.value))
-    assert H.home_settings({"home": {"tone": "nope", "briefing": "nope"}}) == \
-        {"tone": "breezy", "briefing": "home", "one_list": True, "cards": "thread", "evening": True}
+    assert H.home_settings({"home": {"tone": "nope", "briefing": "nope", "push": "nope"}}) == \
+        {"tone": "breezy", "push": "plain", "briefing": "home", "one_list": True, "cards": "thread",
+         "evening": True}
 
 
 def test_a_stored_choice_keeps_its_cards_in_action_requests(tmp_path):
@@ -808,8 +831,8 @@ def test_where_you_answer_turns_one_list_off_and_on(monkeypatch):
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
     assert page.save({"answers": "requests"})["answers"] == "requests"
-    assert block["web"]["home"] == {"tone": "facts", "briefing": "post", "one_list": False, "cards": "dm",
-                                    "evening": True}
+    assert block["web"]["home"] == {"tone": "facts", "push": "plain", "briefing": "post", "one_list": False,
+                                    "cards": "dm", "evening": True}
     assert fe.cfg["home"]["one_list"] is False and page.get()["answers"] == "requests"
     assert page.save({"answers": "home"})["answers"] == "home"
     assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "dm"
