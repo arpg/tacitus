@@ -19,15 +19,27 @@ scheduling turn may carry it in place of the full rules (`hosted_rules`,
 ea-config.json `scheduling_digest`, off by default). The file is written
 by hand. Lines between `<!-- on-prem only -->` and `<!-- end on-prem
 only -->` go to the arm alone (its role, its tool budget, its ban on the
-ledger, its chat format); a hosted turn gets the rest. A stamp line
+ledger, its chat format); lines between `<!-- hosted only -->` and
+`<!-- end hosted only -->` go to a hosted turn alone (the list of rules
+it reads in the full file, which the arm has no tool to open). A stamp line
 `<!-- scheduling-rules.md sha256:<16 hex> -->` names the rules text the
 digest was last checked against: a hosted turn takes the digest only
 while the rules file still has that hash, and the full rules otherwise.
 After checking the digest against a changed rules file, `stamp` writes
 the new hash.
 
+Coverage: every section heading of the rules file, and every numbered
+step under one, is named in the hosted digest, either in a `<!-- covers:
+"Section" (steps 1-3) -->` comment beside the text that carries it or in
+a line of the hosted list `- "Section" (steps 1-2): ...` that sends the
+turn to the full file. A section is named by its heading without
+backticks and without a closing parenthesis ("Mode A - Poll response").
+A covers comment that names a section without steps covers its prose
+only; a list line without steps sends the whole section, steps included.
+
 CLI:
-    remote_sched_prompt.py check    the stamp against the rules file (exit 1: stale)
+    remote_sched_prompt.py check    the stamp against the rules file, and the
+                                    coverage (exit 1: stale or a rule unnamed)
     remote_sched_prompt.py stamp    write the rules file's hash into the digest
 """
 from __future__ import annotations
@@ -41,6 +53,7 @@ REPO = Path(__file__).resolve().parent.parent
 REMOTE_FILE = REPO / "prompts/CLAUDE-scheduling-remote.md"
 RULES_FILE = REPO / "skills" / "scheduling-rules.md"
 ARM_ONLY = re.compile(r"^<!-- on-prem only -->[ \t]*\n.*?^<!-- end on-prem only -->[ \t]*\n?", re.S | re.M)
+HOSTED_ONLY = re.compile(r"^<!-- hosted only -->[ \t]*\n.*?^<!-- end hosted only -->[ \t]*\n?", re.S | re.M)
 COMMENT_LINES = re.compile(r"^<!--.*?-->[ \t]*(?:\n|\Z)", re.S | re.M)
 STAMP = re.compile(r"^<!-- scheduling-rules\.md sha256:([0-9a-f]{16}) -->[ \t]*$", re.M)
 PROFILE_START, PROFILE_END = "=== USER PROFILE ===", "=== END USER PROFILE ==="
@@ -109,12 +122,18 @@ def video_platform_label() -> str:
         return "the user's video platform"
 
 
-def fill(instructions: str) -> str:
-    """The instructions with this install's zone and video platform, less
-    the file's whole-line comments (the stamp, the on-prem markers; the
-    lines between the markers stay)."""
-    return (COMMENT_LINES.sub("", instructions).replace("{local_zone}", local_zone_label())
+def _fill_names(text: str) -> str:
+    """`text` less its whole-line comments, with this install's zone and
+    video platform."""
+    return (COMMENT_LINES.sub("", text).replace("{local_zone}", local_zone_label())
             .replace("{video_platform}", video_platform_label()))
+
+
+def fill(instructions: str) -> str:
+    """The instructions as the arm reads them: with this install's zone and
+    video platform, less the hosted-only lines and the file's whole-line
+    comments (the stamp, the markers; the on-prem lines stay)."""
+    return _fill_names(HOSTED_ONLY.sub("", instructions))
 
 
 def instructions_text() -> str:
@@ -138,7 +157,7 @@ def digest_stamp(digest_text: str) -> str:
 def hosted_digest(digest_text: str) -> str:
     """The digest as a hosted turn reads it: without the on-prem-only
     lines and the comments, with this install's zone and video platform."""
-    text = fill(ARM_ONLY.sub("", digest_text or ""))
+    text = _fill_names(ARM_ONLY.sub("", digest_text or ""))
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
@@ -163,6 +182,103 @@ def hosted_rules(rules_text: str, digest_text: str, *, model_path: str) -> dict:
             f"The full scheduling rules are in {model_path}: Read that file when a rule question "
             "comes up that this digest does not settle.")
     return {"mode": "digest", "text": text, "digest": digest}
+
+
+_HEADING = re.compile(r"^(#{2,3}) (.+?)[ \t]*$")
+_STEP = re.compile(r"^(\d+)\. ")
+_FENCE = re.compile(r"^[ \t]*```")
+_COVERS = re.compile(r"^<!-- covers: (.*?) -->[ \t]*$", re.M)
+_NAMED = re.compile(r'"([^"]+)"(?: \(steps? ([\d ,-]+)\))?')
+_POINTER = re.compile(r'^- "([^"]+)"(?: \(steps? ([\d ,-]+)\))?:', re.M)
+
+
+def section_name(heading: str) -> str:
+    """A rules-file heading as the digest names it: no backticks, no
+    closing parenthesis ("Mode A - Poll response")."""
+    name = heading.replace("`", "").strip()
+    return re.sub(r"\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*$", "", name).strip() or name
+
+
+def rule_units(rules_text: str) -> dict:
+    """{section name: [step numbers]} for every `##` and `###` heading of
+    the rules file (code blocks skipped), the numbered steps at the start
+    of a line under it, in order."""
+    units: dict = {}
+    current = None
+    fenced = False
+    for line in (rules_text or "").splitlines():
+        if _FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        m = _HEADING.match(line)
+        if m:
+            current = section_name(m.group(2))
+            units.setdefault(current, [])
+            continue
+        s = _STEP.match(line)
+        if s and current is not None and int(s.group(1)) not in units[current]:
+            units[current].append(int(s.group(1)))
+    return units
+
+
+def _steps(spec: str | None) -> set:
+    out: set = set()
+    for part in (spec or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        out.update(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def digest_names(digest_text: str) -> dict:
+    """What the hosted digest names: {"covers": {section: {steps}},
+    "pointer": {section: {steps} or None (the whole section)}}. Only the
+    hosted view counts: a covers comment or list line inside an on-prem
+    block names nothing for a hosted turn."""
+    hosted = ARM_ONLY.sub("", digest_text or "")
+    covers: dict = {}
+    for m in _COVERS.finditer(hosted):
+        for n in _NAMED.finditer(m.group(1)):
+            covers.setdefault(n.group(1), set()).update(_steps(n.group(2)))
+    pointer: dict = {}
+    for m in _POINTER.finditer(_fill_names(hosted)):
+        name, spec = m.group(1), m.group(2)
+        if spec is None:
+            pointer[name] = None
+        elif pointer.get(name, set()) is not None:
+            pointer.setdefault(name, set()).update(_steps(spec))
+    return {"covers": covers, "pointer": pointer}
+
+
+def coverage(rules_text: str, digest_text: str) -> list[dict]:
+    """One row per rule unit of the rules file (a section, or a numbered
+    step of one): {"section", "step" (None for the section), "where":
+    "digest" (a covers comment names it), "full file" (the hosted list
+    sends the turn there) or "" (unnamed)}. A unit both carried and sent
+    to the full file is "digest"."""
+    names = digest_names(digest_text)
+    covers, pointer = names["covers"], names["pointer"]
+    rows = []
+    for section, steps in rule_units(rules_text).items():
+        where = "digest" if section in covers else ("full file" if section in pointer else "")
+        rows.append({"section": section, "step": None, "where": where})
+        for n in steps:
+            if n in covers.get(section, set()):
+                where = "digest"
+            elif section in pointer and (pointer[section] is None or n in pointer[section]):
+                where = "full file"
+            else:
+                where = ""
+            rows.append({"section": section, "step": n, "where": where})
+    return rows
+
+
+def unit_label(row: dict) -> str:
+    return row["section"] + (f", step {row['step']}" if row.get("step") is not None else "")
 
 
 def stamp_digest(digest_text: str, rules_text: str) -> str:
@@ -214,16 +330,27 @@ def main(argv=None) -> int:
         return 2
     digest, rules = REMOTE_FILE.read_text(), RULES_FILE.read_text()
     have, want = digest_stamp(digest), rules_sha(rules)
+    unnamed = [unit_label(r) for r in coverage(rules, digest) if not r["where"]]
     if args == ["stamp"]:
         REMOTE_FILE.write_text(stamp_digest(digest, rules))
         print(f"stamped {REMOTE_FILE.name} with sha256:{want}")
+        if unnamed:
+            print("the digest names none of these rules; carry or list each one: " + "; ".join(unnamed))
+            return 1
         return 0
+    rc = 0
     if have == want:
         print(f"current: the digest's stamp sha256:{have} is the rules file's")
-        return 0
-    print(f"stale: the digest's stamp is {('sha256:' + have) if have else 'missing'}, the rules file is "
-          f"sha256:{want}; check the digest against the rules, then run `stamp`")
-    return 1
+    else:
+        print(f"stale: the digest's stamp is {('sha256:' + have) if have else 'missing'}, the rules file is "
+              f"sha256:{want}; check the digest against the rules, then run `stamp`")
+        rc = 1
+    if unnamed:
+        print("unnamed: the digest names none of these rules; carry or list each one: " + "; ".join(unnamed))
+        rc = 1
+    else:
+        print("covered: the digest names every section and numbered step of the rules file")
+    return rc
 
 
 if __name__ == "__main__":

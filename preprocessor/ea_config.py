@@ -96,7 +96,7 @@ DEFAULTS = {
     # call per batch, on a two-minute owner cron. Off unless turned on.
     "mail_tagger": {"enabled": False, "model": "haiku"},
     # A hosted scheduling turn (Claude or Codex) carries the digest of the
-    # scheduling rules (prompts/CLAUDE-scheduling-remote.md, about 6 KB)
+    # scheduling rules (prompts/CLAUDE-scheduling-remote.md, about 9.5 KB)
     # and a line naming the full file, in place of skills/scheduling-rules.md
     # (about 39 KB). Off unless turned on, and only while the digest's
     # stamp matches the rules file (remote_sched_prompt.hosted_rules).

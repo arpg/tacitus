@@ -139,7 +139,7 @@ def test_the_short_prompt_mode_rebuilds_the_compact_prompt(monkeypatch, tmp_path
         seen["prompt"] = prompt
         return 0, _stream(), ""
     lane = ("# Scheduling Assistant – Operating Instructions\n\n=== USER PROFILE ===\n{\"name\": \"C\"}\n=== END USER PROFILE ===\n"
-            + "rule " * 3000 + "\nThe user posted this NEW message in #ea-scheduling:\n\n> Find 30 minutes with Ana next week\n")
+            + "rule " * 8000 + "\nThe user posted this NEW message in #ea-scheduling:\n\n> Find 30 minutes with Ana next week\n")
     ex = {"session": "a", "ts": "2026-10-01T10:00:00Z", "user": lane, "reads": [], "reply": "r", "drafts": [], "writes": [], "tools": 1}
     judge = lambda prompt, schema: ({"grade": "send", "better": "same", "mode_agree": True, "withhold": False,
                                      "invented_times": [], "problems": [], "note": "", "enhancement": ""}, {"cost_usd": 0.01})
