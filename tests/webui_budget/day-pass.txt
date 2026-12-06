@@ -1,0 +1,3 @@
+# The day pass for Send: one confirmation on the device covers the sends after it.
+
++32  The day pass (kept on the device after a signed send, sealed in IndexedDB with a non-extractable key, sent with the next Send taps in place of a signature, dropped when the bot says it ended)
