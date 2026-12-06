@@ -202,7 +202,7 @@ def _talk(tk, asks):
 def test_conversation_waits_only_with_a_fresh_question():
     import home_screen as H
     src = _home_src(_talk("t1", {"at": 0, "age": 3600.0}), _talk("t2", None),
-                    _talk("t3", {"at": 0, "age": 3 * DAY}))
+                    _talk("t3", {"at": 0, "age": 6 * DAY}))
     left = {x["id"] for x in H.left(src) if x["kind"] == "conversation"}
     quiet = {x["id"] for x in H.still_open(src) if x["kind"] == "conversation"}
     assert left == {"thread:main:t1"}
@@ -280,7 +280,7 @@ def test_replay_applies_home_rules():
     threads = {
         ("r1", ZK): [m(1, "owner", "Plan?", at=NOW - 30 * DAY, history=True, key=ZK)],
         ("r1", "t5"): [m(1, "owner", "Plan?", at=NOW - 7200), m(2, text="Which one?", at=NOW - 3600)],
-        ("r1", "t6"): [m(1, "owner", "Plan?", at=NOW - 5 * DAY), m(2, text="Which one?", at=NOW - 4 * DAY)],
+        ("r1", "t6"): [m(1, "owner", "Plan?", at=NOW - 8 * DAY), m(2, text="Which one?", at=NOW - 7 * DAY)],
         ("r1", "t7"): [m(1, "owner", "Plan?", at=NOW - 7200), m(2, text="Done, filed it.", at=NOW - 3600)],
     }
     shows = [show(f"thread:r1:{ZK}", f"ref:thread:r1:{ZK}"),
@@ -293,3 +293,14 @@ def test_replay_applies_home_rules():
     assert rr.kind_of(shows[0], None) == "conversation (imported)"
     assert rr.kind_of(shows[1], None) == "conversation"
     assert rr.kind_of(show("request:w9", "ref:request:w9"), None) == "request"
+
+
+def test_a_question_waits_on_home_for_five_days():
+    """The owner's choice: a conversation whose last message is a question
+    to him stays on Home for five days, then moves to Still open."""
+    import home_screen as H
+    assert ts.WAIT_S == 5 * DAY
+    src = _home_src(_talk("t1", {"at": 0, "age": 4.9 * DAY}), _talk("t2", {"at": 0, "age": 5.1 * DAY}))
+    left = {x["id"] for x in H.left(src) if x["kind"] == "conversation"}
+    quiet = {x["id"] for x in H.still_open(src) if x["kind"] == "conversation"}
+    assert left == {"thread:main:t1"} and quiet == {"thread:main:t2"}

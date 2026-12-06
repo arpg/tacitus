@@ -352,9 +352,9 @@ IMPORTED_REASON = ("This conversation came from the old chat: it needs nothing f
 # Home lists a conversation as waiting on the owner only while the
 # assistant's question or card to him, its last message, is younger than
 # this; an older one is Still open until a new message lands. The owner
-# answers 95 of 97 such questions within a day and 96 within two
-# (the repeat report's thread-age table, docs/webchat.md, Home).
-WAIT_S = 2 * 86400
+# chose five days; he answers 95 of 97 such questions within a day and 96
+# within two (the repeat report's thread-age table, docs/webchat.md, Home).
+WAIT_S = 5 * 86400
 
 
 def imported_key(thread_key: str | None) -> bool:
