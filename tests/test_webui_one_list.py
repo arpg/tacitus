@@ -380,7 +380,7 @@ def test_the_folded_rows_buttons_act_without_unfolding(app):
     expect(days.get_by_role("button", name="Tomorrow")).to_be_visible()          # under the row, still folded
     expect(block.locator(".h-body")).to_be_hidden()
     days.get_by_role("button", name="Tomorrow").click()
-    expect(block.locator(".h-said")).to_have_text("Later. It comes back tomorrow.")
+    expect(block.locator(".h-said")).to_have_text("Later. It comes back tomorrow, or sooner if new mail arrives.")
     expect(block.get_by_role("button", name="Undo")).to_be_visible()
     wait_for(lambda: [a["choice"] for a in stub.acts] == ["later"] and stub.note_presses == [] and stub.mail_reads == [])
     other = page.locator(".h-block[data-ref='reply:response-r2']")

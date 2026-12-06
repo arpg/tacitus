@@ -318,7 +318,7 @@ def test_later_offers_its_days_and_a_date(app):
     todo.get_by_role("button", name="Tomorrow", exact=True).click()
     wait_for(lambda: len(stub.acts) == 2)
     assert stub.acts[1] == act(stub, "item:deadline-w1", "later", "tomorrow")
-    expect(todo.locator(".h-said")).to_have_text("Later. It comes back tomorrow.")
+    expect(todo.locator(".h-said")).to_have_text("Later. It comes back tomorrow, or sooner if new mail arrives.")
     assert not errors, errors
 
 
