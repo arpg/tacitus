@@ -1476,7 +1476,7 @@ def _evidence(ev: dict) -> dict:
 HOME_ACTS = {"done": "done", "not_needed": "no_reply_needed", "later": "later", "waiting": "waiting",
              "not_done": "not_done", "reopen": "not_done", "draft": "told_tacitus", "say": "told_tacitus",
              "answer": "told_tacitus", "note": "told_tacitus", "start": "told_tacitus", "undo": "undo",
-             "room": "opened_room", "not_now": "not_now"}
+             "room": "opened_room", "not_now": "not_now", "pressed": "pressed_card"}
 HOME_ACT_HEADS = {"answer": "told_tacitus", "which": "answered", "letter": "answered", "case": "answered"}
 # A choice on Home is written to the ledger once its undo window passes (a
 # tick, at most a few minutes after a restart): a ledger event of the same
@@ -1516,9 +1516,10 @@ def _home_acts(base: Path, start: datetime, end: datetime, merges: dict) -> list
         if not word or word == "undo" or (r.get("undo") and r.get("undo") in undone):
             continue
         d = ((r.get("items") or [{}])[0]) or {}
-        out.append({"ts": _utc(r.get("ts")), "act": word,
+        out.append({"ts": _utc(r.get("at") or r.get("ts")), "act": word,
                     "rows": [_registry().primary(x, merges) for x in d.get("rows") or []],
-                    "conv": d.get("conv") or "", "seq": None, "signal": "", "surface": "home",
+                    "conv": d.get("conv") or "", "key": d.get("key") or "", "seq": None, "signal": "",
+                    "surface": r.get("surface") or "home",
                     "choice": r.get("choice") or "", "act_id": r.get("id") or ""})
     return out
 
@@ -1679,8 +1680,9 @@ def _sends_after_card_edit(acts: list[dict], edits: list[dict]) -> list[dict]:
 
 def _acts_on(acts: list[dict], d: dict, merges: dict | None = None) -> list[dict]:
     rows = {_registry().primary(r, merges or {}) for r in d.get("rows") or []}
-    conv = d.get("conv") or ""
-    return [a for a in acts if (rows & set(a["rows"])) or (conv and a["conv"] == conv)]
+    conv, key = d.get("conv") or "", d.get("key") or ""
+    return [a for a in acts if (rows & set(a["rows"])) or (conv and a["conv"] == conv)
+            or (key and a.get("key") == key)]
 
 
 def _first(acts: list[dict], t0: datetime, t1: datetime) -> dict | None:

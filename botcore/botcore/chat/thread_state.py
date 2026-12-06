@@ -339,6 +339,62 @@ STALE_S = 7 * 86400
 NUDGE_AFTER_S = 24 * 3600
 NUDGE_CAP = 10
 NUDGE_TEXT = "Still need this? Reply here, or tap Done."
+
+# ── imported history, and what waits on the owner on Home ─────────────
+
+# A thread imported from the retired Zulip front end keeps Zulip's key
+# (chat.types: `stream:<id>:topic:<quoted topic>`). Its work ended with the
+# old front end: it needs nothing (rule 1b) unless the owner writes in it
+# again, a message of his own in the web chat within ACTIVE_DAYS.
+IMPORTED_KEY_RE = re.compile(r"^stream:\d+:topic:")
+IMPORTED_REASON = ("This conversation came from the old chat: it needs nothing from you "
+                   "until you write in it.")
+# Home lists a conversation as waiting on the owner only while the
+# assistant's question or card to him, its last message, is younger than
+# this; an older one is Still open until a new message lands. The owner
+# answers 95 of 97 such questions within a day and 96 within two
+# (the repeat report's thread-age table, docs/webchat.md, Home).
+WAIT_S = 2 * 86400
+
+
+def imported_key(thread_key: str | None) -> bool:
+    """The thread key is one imported from Zulip."""
+    return bool(IMPORTED_KEY_RE.match(str(thread_key or "")))
+
+
+def owner_wrote_since(messages: list[dict], since: float) -> bool:
+    """The owner wrote in the conversation at `since` or later: a message
+    of his own in the web chat, never one copied from the old chat's
+    history."""
+    return any(m.get("author") == "owner" and not m.get("history")
+               and float(m.get("posted_at") or 0) >= since for m in messages or [])
+
+
+def imported_quiet(thread_key: str | None, messages: list[dict], now: float) -> bool:
+    """Rule 1b's test: an imported thread the owner has not written in
+    within ACTIVE_DAYS."""
+    return imported_key(thread_key) and not owner_wrote_since(messages, now - ACTIVE_DAYS * 86400)
+
+
+def asks_owner(messages: list[dict], now: float) -> dict | None:
+    """The conversation's last message (the caller leaves the nudges out)
+    when it is the assistant's question or card to the owner: not his own,
+    and a card whose buttons still act, a failed card or turn, or a
+    message that asks (asks()). {"at": when it was posted or last changed,
+    "age": seconds since}; None otherwise."""
+    msgs = [m for m in messages or [] if not m.get("deleted_at")]
+    if not msgs:
+        return None
+    last = msgs[-1]
+    if last.get("author") == "owner":
+        return None
+    kind = last.get("kind")
+    failed = kind in ("status", "message") and outcome(last.get("text")) == "failed"
+    waits = _live(last, now) or failed or (kind == "message" and asks(last.get("text")))
+    if not waits:
+        return None
+    at = max(float(last.get("posted_at") or 0), float(last.get("updated_at") or 0))
+    return {"at": at, "age": max(0.0, float(now) - at)}
 # The web app's name for the DM, where every card waits for a tap.
 CARD_PLACE = "Action requests"
 CARD_WAITS = "Its request in Action requests waits for you."
@@ -643,7 +699,8 @@ def reply_over_card(messages: list[dict], linked: list[dict] | None,
 def decide(messages: list[dict], *, channel: dict | None = None,
            ledger: list[dict] | None = None, prev: dict | None = None, origin: str = "",
            devices: list[dict] | None = None, now: float | None = None,
-           linked: list[dict] | None = None, stands: str = "") -> tuple[str, str, str] | None:
+           linked: list[dict] | None = None, stands: str = "",
+           thread_key: str = "") -> tuple[str, str, str] | None:
     """(state, by, reason) when a rule is decisive, else None (the model
     judges; only ever for a thread the owner has written in, since rule 7
     settles every other). `messages` is the thread oldest first (a message may carry
@@ -655,10 +712,12 @@ def decide(messages: list[dict], *, channel: dict | None = None,
     (rule 2b); `stands` the owner's word that stands on every item its
     linked rows belong to, as the host reads it (WORD_STATES: `hold`, he
     set one aside with Not done; `no_reply`, his word that no reply is
-    needed covers them all)."""
+    needed covers them all); `thread_key` the thread's key (the first
+    message's when not given), for rule 1b."""
     if not messages:
         return None
     now = time.time() if now is None else float(now)
+    thread_key = thread_key or str(messages[0].get("thread_key") or "")
     newest = max(int(m.get("seq") or 0) for m in messages)
     first = messages[0]
 
@@ -678,6 +737,11 @@ def decide(messages: list[dict], *, channel: dict | None = None,
                 return got[0], "owner", got[1]
             return "needs_you", "owner", BACK
         return prev["state"], "owner", str(prev.get("reason") or OWNER_REASONS.get(prev["state"], ""))
+
+    # 1b. A thread imported from the old chat carries no live work: it
+    # needs nothing until the owner writes in it again.
+    if imported_quiet(thread_key, messages, now):
+        return "none", "rule", IMPORTED_REASON
 
     # 2. A card whose buttons still act, unless the owner wrote after it
     # and Tacitus has not answered yet (1a).
@@ -1391,7 +1455,8 @@ class ThreadStates:
         is written), "open" when the model must judge."""
         got = decide(ctx["messages"], channel=ctx["channel_row"], ledger=ctx["ledger"],
                      prev=ctx["prev"], origin=ctx["origin"], devices=ctx.get("devices"),
-                     now=self.clock(), linked=ctx.get("linked"), stands=ctx.get("stands") or "")
+                     now=self.clock(), linked=ctx.get("linked"), stands=ctx.get("stands") or "",
+                     thread_key=ctx["key"])
         if got is None:
             return "open"
         ctx["decided"] = got

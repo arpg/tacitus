@@ -37,7 +37,12 @@ case, or `no row`):
 With --after, the same showings again under the rules of item_change
 (a dry run of selection, nothing written): an item shown before with no
 change since is Still open (`quiet`), and a briefing line for an item that
-has a card is left out (`card`).
+has a card is left out (`card`). Home's rules for what carries no work
+leave a line out (`gone`, "Not listed"): an id that is no ledger row, a
+conversation from the old chat, one whose last message is not the
+assistant's question or card; one whose question is past the wait is
+Still open (replay). The web chat's store is read read-only for these, and
+the owner's presses on request cards count as his acts there.
 
     repeat_report.py [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--after] [--json] [--base DIR]
 
@@ -61,6 +66,7 @@ import item_change  # noqa: E402
 
 DONE_SECTIONS = ("done",)
 REQUEST_REF = "request:"
+THREAD_REF = "thread:"
 HOME = "home"
 
 
@@ -121,12 +127,33 @@ def lead_row(s: dict, rows: dict, by_conv: dict) -> dict | None:
 
 
 def kind_of(s: dict, row: dict | None) -> str:
+    """The item's ledger type, a case, or with no row behind it what Home
+    listed: a conversation (`imported` from the old chat by its key), a
+    request (a card in Action requests), else `no row`."""
     if s["case"] or s["key"].startswith("case:"):
         return "case"
     if row is None:
+        where = thread_of(s["ref"])
+        if where:
+            return "conversation (imported)" if _ts().imported_key(where[1]) else "conversation"
+        if s["ref"].startswith(REQUEST_REF):
+            return "request"
         return "no row"
     import ledger
     return ledger.canonical_type(row.get("type")) or "other"
+
+
+def _ts():
+    from chat import thread_state
+    return thread_state
+
+
+def thread_of(ref: str) -> tuple[str, str] | None:
+    """(channel, thread key) of a Home line `thread:<channel>:<key>`."""
+    if not ref.startswith(THREAD_REF):
+        return None
+    ch, _, key = ref[len(THREAD_REF):].partition(":")
+    return (ch, key) if ch and key else None
 
 
 def acted(showings_: list[dict], acts: list[dict], now: datetime, merges: dict) -> dict[int, str]:
@@ -232,18 +259,61 @@ def table(shows: list[dict], verdicts: dict[int, str], rows: dict, by_conv: dict
             "total": dict(total)}
 
 
-def replay(shows: list[dict], rows: dict, by_conv: dict, events: dict | None, zone) -> dict[int, str]:
-    """index -> `show`, `quiet` or `card`: each open showing under the new
-    rules, in time order, with a record of showings of its own (nothing
-    is written). A showing that is not of an open item, or a fold line
-    (what the owner held), shows as it did."""
+def replay(shows: list[dict], rows: dict, by_conv: dict, events: dict | None, zone,
+           threads=None, merges: dict | None = None, cards_at=None) -> dict[int, str]:
+    """index -> `show`, `quiet`, `card` or `gone`: each open showing under
+    the new rules, in time order, with a record of showings of its own
+    (nothing is written). A showing that is not of an open item, or a fold
+    line (what the owner held), shows as it did.
+
+    - a line whose rows are none of the ledger's (an id that is no row,
+      a row deleted since) and that is no conversation: `gone`
+    - a conversation (`threads(channel, key)` gives its messages, nudges
+      left out): `gone` when it came from the old chat and the owner has
+      not written in it lately (thread_state.imported_quiet), or when its
+      last message before the showing is not the assistant's question or
+      card (asks_owner); `quiet` when that question is past WAIT_S
+    - a request with a row: `quiet` when its card (`cards_at(ref)`: when
+      it was posted or last changed) is older than the item's first
+      showing and the row has not changed since, as Home's seen_as has it"""
     sim: dict = {"items": {}}
     cards = _cards_by_day(shows)
+    ts = _ts()
     out = {}
     for i, s in enumerate(shows):
-        if not s["open"] or s["section"] == "held" or s["ref"].startswith(REQUEST_REF) \
-                or s["key"].startswith("case:"):
+        if not s["open"] or s["section"] == "held" or s["key"].startswith("case:"):
             out[i] = "show"
+            continue
+        where = thread_of(s["ref"])
+        if s["rows"] and not where and not any(r in rows or r in (merges or {}) for r in s["rows"]):
+            out[i] = "gone"
+            continue
+        if where and threads is not None:
+            at = s["at"].timestamp()
+            msgs = [m for m in threads(*where) if float(m.get("posted_at") or 0) <= at]
+            if ts.imported_quiet(where[1], msgs, at):
+                out[i] = "gone"
+                continue
+            asks = ts.asks_owner(msgs, at)
+            out[i] = "gone" if asks is None else "quiet" if asks["age"] > ts.WAIT_S else "show"
+            continue
+        if s["ref"].startswith(REQUEST_REF):
+            row = lead_row(s, rows, by_conv)
+            lid = str((row or {}).get("id") or "")
+            conv = s["conv"] or str((row or {}).get("conversation_id") or "")
+            ent = item_change.entry(sim, lid, conv)
+            card_at = cards_at(s["ref"]) if cards_at is not None else None
+            first = item_change.utc((ent or {}).get("first"))
+            if row is None or ent is None or first is None or card_at is None or card_at >= first.timestamp():
+                verdict = "new" if ent is None else "changed:card"
+            else:
+                verdict = item_change.classify(ent, row, now=s["at"], events=events, zone=zone, same_day=True)
+            if not item_change.shows(verdict):
+                out[i] = "quiet"
+                continue
+            out[i] = "show"
+            if lid or conv:
+                sim = item_change.apply(sim, [(lid, conv, item_change.fresh(verdict))], now=s["at"], by=s["surface"])
             continue
         if has_card(s, cards):
             out[i] = "card"
@@ -259,6 +329,72 @@ def replay(shows: list[dict], rows: dict, by_conv: dict, events: dict | None, zo
         out[i] = "show"
         sim = item_change.apply(sim, [(lid, conv, item_change.fresh(verdict))], now=s["at"], by=s["surface"])
     return out
+
+
+# ── the web chat's store, read-only ───────────────────────────────────
+
+class WebReads:
+    """What the replay and the press join read of the web chat's store
+    (<private_dir>/webchat.sqlite), opened read-only: a conversation's
+    messages (nudges left out) and a card's status line. Nothing is kept
+    but in memory; no text leaves this process."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        if path is None:
+            import owner_trust
+            path = owner_trust.private_dir() / "webchat.sqlite"
+        self.conn = None
+        if Path(path).is_file():
+            self.conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            self.conn.row_factory = sqlite3.Row
+        self._threads: dict = {}
+
+    def thread(self, channel: str, key: str) -> list[dict]:
+        if self.conn is None:
+            return []
+        if (channel, key) not in self._threads:
+            got = []
+            for r in self.conn.execute(
+                    "SELECT m.* FROM messages m WHERE m.channel=? AND m.thread_key=? AND m.deleted_at IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM nudges n WHERE n.channel=m.channel AND "
+                    "n.thread_key=m.thread_key AND n.msg_id=m.id) ORDER BY m.seq", (channel, key)):
+                d = dict(r)
+                try:
+                    d["card"] = json.loads(d["card"]) if d.get("card") else None
+                except ValueError:
+                    d["card"] = None
+                got.append(d)
+            self._threads[(channel, key)] = got
+        return self._threads[(channel, key)]
+
+    def card(self, ref: str) -> dict | None:
+        """The message a Home line `request:<id>` stood for."""
+        if self.conn is None or not ref.startswith(REQUEST_REF):
+            return None
+        r = self.conn.execute("SELECT kind, text, posted_at, updated_at FROM messages WHERE id=?",
+                              (ref[len(REQUEST_REF):],)).fetchone()
+        return dict(r) if r else None
+
+    def card_at(self, ref: str) -> float | None:
+        c = self.card(ref)
+        return max(float(c["posted_at"] or 0), float(c["updated_at"] or 0)) if c else None
+
+    def presses(self, shows: list[dict]) -> list[dict]:
+        """The owner's press on each request card Home listed, as the acts
+        Home now records (item_registry.pressed: a status line acted on),
+        at the card's last change."""
+        out, seen = [], set()
+        for s in shows:
+            if not s["ref"].startswith(REQUEST_REF) or s["ref"] in seen:
+                continue
+            seen.add(s["ref"])
+            c = self.card(s["ref"])
+            if not c or c["kind"] != "status" or _ts().outcome(c["text"]) != "acted":
+                continue
+            at = datetime.fromtimestamp(max(float(c["posted_at"] or 0), float(c["updated_at"] or 0)), timezone.utc)
+            out.append({"ts": at, "act": "pressed_card", "rows": list(s["rows"]), "conv": s["conv"],
+                        "key": s["key"], "seq": None, "signal": "", "surface": "card"})
+        return out
 
 
 # ── the posts ─────────────────────────────────────────────────────────
@@ -312,10 +448,13 @@ def post_table(runs: list[dict], zone) -> dict:
 # ── the run ───────────────────────────────────────────────────────────
 
 def build(*, since: date, until: date, after: bool = False, base: Path | None = None, conn=None,
-          now: datetime | None = None, zone=None, runs: list[dict] | None = None, acts=None) -> dict:
+          now: datetime | None = None, zone=None, runs: list[dict] | None = None, acts=None,
+          web: WebReads | None = None) -> dict:
     """The report as data (numbers only). `conn` is a read-only ledger
-    connection, `runs` the stored posts and `acts` the owner's acts, where
-    a test gives them."""
+    connection, `runs` the stored posts, `acts` the owner's acts and `web`
+    the web chat's store, where a test gives them. The `after` table also
+    counts the owner's presses on request cards, which Home records as his
+    acts from now on (item_registry.pressed)."""
     import item_work
     zone = zone if zone is not None else _zone()
     now = now or datetime.now(timezone.utc)
@@ -346,8 +485,12 @@ def build(*, since: date, until: date, after: bool = False, base: Path | None = 
     out = {"since": since.isoformat(), "until": until.isoformat(),
            "before": table(every, verdicts, rows, by_conv, events, zone, keep=in_range)}
     if after:
-        rp = replay(every, rows, by_conv, events, zone)
-        out["after"] = table(every, verdicts, rows, by_conv, events, zone,
+        web = web if web is not None else WebReads()
+        rp = replay(every, rows, by_conv, events, zone, threads=web.thread if web.conn is not None else None,
+                    merges=merges, cards_at=web.card_at)
+        pressed = sorted(list(acts) + web.presses(every), key=lambda a: a["ts"])
+        verdicts_after = acted(every, pressed, now, merges)
+        out["after"] = table(every, verdicts_after, rows, by_conv, events, zone,
                              keep=lambda i, s: in_range(i, s) and rp[i] == "show")
         moved = defaultdict(lambda: defaultdict(int))
         for i, s in enumerate(every):
@@ -378,8 +521,8 @@ def render(rep: dict) -> str:
         head = "| Day | All shown | All no act 48h | Shown | Items | Again unchanged | No act 48h | Also a card |"
         sep = "|---|---|---|---|---|---|---|---|"
         if moved is not None:
-            head += " Still open | Card only |"
-            sep += "---|---|"
+            head += " Still open | Card only | Not listed |"
+            sep += "---|---|---|"
         lines.extend([head, sep])
         for d in t["days"] + [{"day": "Total", **t["total"]}]:
             cells = [d["day"], str(d.get("all", 0)),
@@ -390,8 +533,9 @@ def render(rep: dict) -> str:
                      str(d.get("card", 0))]
             if moved is not None:
                 m = moved.get(d["day"]) if d["day"] != "Total" else {
-                    k: sum(v.get(k, 0) for v in moved.values()) for k in ("quiet", "card")}
-                cells += [str((m or {}).get("quiet", 0)), str((m or {}).get("card", 0))]
+                    k: sum(v.get(k, 0) for v in moved.values()) for k in ("quiet", "card", "gone")}
+                cells += [str((m or {}).get("quiet", 0)), str((m or {}).get("card", 0)),
+                          str((m or {}).get("gone", 0))]
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
         lines.append("| Kind | Shown | Item-days | Again unchanged | No act 48h | Also a card |")

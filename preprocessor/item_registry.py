@@ -983,6 +983,28 @@ def _stamp(ts: float) -> str:
     return datetime.fromtimestamp(float(ts), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def pressed(src, ref: str) -> float | None:
+    """When the owner pressed the card a Home line of kind request stood
+    for (`ref` "request:<message id>"): the card is now a status line in
+    Action requests' answered ones and the line says it was acted on
+    (thread_state.outcome `acted`, never one that expired or failed). The
+    press is the owner's act on the item, which the work record would not
+    see otherwise: a card for a mail thread with no row, a Publish or a
+    Create card. None for any other line."""
+    if not ref.startswith("request:"):
+        return None
+    rid = ref.split(":", 1)[1]
+    try:
+        from chat import thread_state as ts
+    except ModuleNotFoundError:  # imported as preprocessor.item_registry
+        from preprocessor.chat import thread_state as ts
+    for r in (getattr(src, "requests", None) or {}).get("done") or []:
+        if isinstance(r, dict) and str(r.get("id") or "") == rid and r.get("kind") == "status" \
+                and not r.get("waiting") and ts.outcome(r.get("text")) == "acted":
+            return max(float(r.get("posted_at") or 0), float(r.get("updated_at") or 0)) or None
+    return None
+
+
 def shown_changes(src, state: dict, *, now: float | None = None,
                   extras: Callable[[Any], dict] | None = None) -> list[tuple[dict, str, int | None, dict]]:
     """What changed on Home since the last look (see above), as the
@@ -1030,7 +1052,8 @@ def shown_changes(src, state: dict, *, now: float | None = None,
                 was["miss"] = 0
                 continue
         parts = _parts(key, x, by_key.get(key), snap)
-        have[key] = {"section": section, "rank": rank, "since": since, "parts": parts, "miss": 0}
+        have[key] = {"section": section, "rank": rank, "since": since, "parts": parts, "miss": 0,
+                     "ref": str(x.get("id") or "")}
         out.append((parts, section, rank, {"change": change, "since": _stamp(since),
                                            "ref": str(x.get("id") or ""), **extra, **look}))
     for key in [k for k in have if k not in current]:
@@ -1038,8 +1061,10 @@ def shown_changes(src, state: dict, *, now: float | None = None,
         rec["miss"] = int(rec.get("miss") or 0) + 1
         if rec["miss"] >= GONE_TICKS:
             parts = rec.get("parts") or {"key": key}
+            press = pressed(src, str(rec.get("ref") or ""))
             out.append((parts, str(rec.get("section") or ""), None,
-                        {"change": "gone", "since": _stamp(float(rec.get("since") or now)), **look}))
+                        {"change": "gone", "since": _stamp(float(rec.get("since") or now)), **look,
+                         **({"pressed": _stamp(press)} if press else {})}))
             del have[key]
     room = max(0, SHOWN_DAY_MAX - int(state.get("day_count") or 0))
     if len(out) > room:

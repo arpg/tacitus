@@ -1566,7 +1566,14 @@ bot (`home_items.Hooks`):
   header's Done (`web_set_state`) after its Undo. A conversation about an item
   already on Home is not listed again: one that names its row or mail
   thread (`thread_state.link_keys`, Home's own "(item ...)" line), or one
-  that is an item's own conversation. One quiet for a week comes last. A
+  that is an item's own conversation. Only one whose last message is
+  the assistant's question or card to the owner waits on him
+  (`thread_state.asks_owner`: a live card, a failed card or turn, a
+  message that asks); one that ends otherwise is not listed, and one
+  whose question is older than `thread_state.WAIT_S` (two days: the
+  owner answers 96 of 97 such questions within two) is Still open until
+  a new message lands. An id in its text that is no ledger row, case or
+  merge names no item (`_real_ids`); a merged id names its primary. A
   conversation that waits on someone else stays off Home, with its
   sticker.
 - **Action requests holds what needs the lock.** Its list and its count
@@ -1739,9 +1746,18 @@ new since") instead of naming them.
   A post never repeats what an earlier post or Home showed: the afternoon
   update lists only what is new or changed since the morning.
 - **What it applies to**: a reply owed, its question and a to-do, each with
-  a ledger row. A request is its card, a "Looks done" item its close
-  question, a case keeps its own dates (`quiet_cases`), a conversation its
-  own state; none of them is Still open.
+  a ledger row, and a request (a card in Action requests) for a row: new
+  while its card is newer than the item's first showing, then as its row.
+  A request with no row is always shown. A conversation is Still open once
+  the assistant's question in it is older than the wait (above). A "Looks
+  done" item is its close question and a case keeps its own dates
+  (`quiet_cases`); neither is Still open.
+- **A pressed card is an act.** When a request line leaves Home because
+  the owner pressed its card (its status line says it was acted on, never
+  one that expired or failed), Home records the press in the work record
+  as his act on the item (`item_registry.pressed`, act `pressed_card`), so
+  the outcomes join sees a Send, Create or Publish card he answered, also
+  for a mail thread with no row.
 - A tap on a Still open line unfolds it in place with its usual choices.
   It is back in Left for you, as new, as soon as it changes.
 

@@ -41,6 +41,14 @@ thread: the colleague has not replied yet").
    this aside for now." When the hold ends with nothing new in the
    conversation, his Not done stands: `needs_you`, "You put this aside,
    and it needs you again."
+1b. A conversation imported from the retired Zulip front end (its key is
+   Zulip's, `stream:<id>:topic:<topic>`) whose owner has not written in
+   it in the web chat within `ACTIVE_DAYS`: `none`, by rule, "This
+   conversation came from the old chat: it needs nothing from you until
+   you write in it." A message of his own brings the other rules back.
+   `preprocessor/imported_threads.py` ends the states set before this
+   rule (a dry run by default; `--apply` writes them; never a state the
+   owner set).
 1a. The owner's change to a live card. The owner wrote after every card
    the conversation holds or links to (after its posting, a revision in
    place and its outcome), and the bot has not answered (rule 3's test):
