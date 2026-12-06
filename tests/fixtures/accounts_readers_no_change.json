@@ -1,0 +1,757 @@
+{
+ "admissions_filter.collect": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/AAMkAGFkbWlzc2lvbnMtaW5xdWlyaWVzLWZvbGRlci1pZA==/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body"
+    },
+    "path": "/me/messages/MSG-APP-2-MOVED"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body"
+    },
+    "path": "/me/messages/MSG-APP-3-MOVED"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body"
+    },
+    "path": "/me/messages/MSG-APP-1-MOVED"
+   }
+  ],
+  "result": {
+   "digests": [
+    {
+     "count": 2,
+     "domain": "example.org",
+     "follow_ups": 0,
+     "from": "drew.stavros88@example.org",
+     "messages": [
+      {
+       "conversation_id": "conv-APP-OLD",
+       "has_attachments": false,
+       "kinds": [
+        "filed-after-reply"
+       ],
+       "message_id": "MSG-APP-2-MOVED",
+       "received": "<ts>",
+       "subject": "PhD inquiry",
+       "text": "Dear Professor Fairbanks,\nI am a final-year student and I am applying to PhD programs for Fall 2027. I read your field robotics papers and I am seeking a PhD position in your group. I have attached my CV and transcript for your consideration as a prospective PhD student.\nBest regards,\nDrew"
+      },
+      {
+       "conversation_id": "conv-MSG-APP-1",
+       "has_attachments": false,
+       "kinds": [
+        "subject:prospective-student",
+        "subject:degree-ask",
+        "subject:intake-term",
+        "degree-position",
+        "applying",
+        "seeking-degree",
+        "cv-attached"
+       ],
+       "message_id": "MSG-APP-1-MOVED",
+       "received": "<ts>",
+       "subject": "Prospective PhD Student (Fall 2027)",
+       "text": "Dear Professor Fairbanks,\nI am a final-year student and I am applying to PhD programs for Fall 2027. I read your field robotics papers and I am seeking a PhD position in your group. I have attached my CV and transcript for your consideration as a prospective PhD student.\nBest regards,\nDrew"
+      }
+     ],
+     "name": "Drew Stavros"
+    },
+    {
+     "count": 1,
+     "domain": "example.org",
+     "follow_ups": 0,
+     "from": "tam.nakashima50@example.org",
+     "messages": [
+      {
+       "conversation_id": "conv-MSG-APP-3",
+       "has_attachments": false,
+       "kinds": [
+        "filed-after-reply"
+       ],
+       "message_id": "MSG-APP-3-MOVED",
+       "received": "<ts>",
+       "subject": "Prospective PhD student",
+       "text": "Dear Professor Fairbanks,\nI am a final-year student and I am applying to PhD programs for Fall 2027. I read your field robotics papers and I am seeking a PhD position in your group. I have attached my CV and transcript for your consideration as a prospective PhD student.\nBest regards,\nDrew"
+      }
+     ],
+     "name": "Tam Nakashima"
+    }
+   ],
+   "errors": [],
+   "folder": "admissions-inquiries",
+   "messages": 3,
+   "mode": "admissions-digest",
+   "senders": 2,
+   "window_days": 7
+  }
+ },
+ "admissions_filter.file_conversation": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-MSG-APP-3'",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,conversationId,parentFolderId,isDraft,bodyPreview",
+     "$top": 50
+    },
+    "path": "/me/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id"
+    },
+    "path": "/me/mailFolders/sentitems"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id"
+    },
+    "path": "/me/mailFolders/drafts"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id"
+    },
+    "path": "/me/mailFolders/deleteditems"
+   },
+   {
+    "json": {
+     "destinationId": "AAMkAGFkbWlzc2lvbnMtaW5xdWlyaWVzLWZvbGRlci1pZA=="
+    },
+    "method": "POST",
+    "params": null,
+    "path": "/me/messages/MSG-APP-3/move"
+   }
+  ],
+  "result": {
+   "admissions": true,
+   "moved": 1
+  }
+ },
+ "admissions_filter.file_senders": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "from/emailAddress/address eq 'drew.stavros88@example.org'",
+     "$select": "id,conversationId",
+     "$top": 50
+    },
+    "path": "/me/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-APP-OLD'",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,conversationId,parentFolderId,isDraft,bodyPreview",
+     "$top": 50
+    },
+    "path": "/me/messages"
+   },
+   {
+    "json": {
+     "destinationId": "AAMkAGFkbWlzc2lvbnMtaW5xdWlyaWVzLWZvbGRlci1pZA=="
+    },
+    "method": "POST",
+    "params": null,
+    "path": "/me/messages/MSG-APP-2/move"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-MSG-APP-1'",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,conversationId,parentFolderId,isDraft,bodyPreview",
+     "$top": 50
+    },
+    "path": "/me/messages"
+   }
+  ],
+  "result": {
+   "conversations": 2,
+   "moved": 1
+  }
+ },
+ "admissions_filter.sweep": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body"
+    },
+    "path": "/me/messages/MSG-APP-1"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "displayName eq 'admissions-inquiries'",
+     "$top": 5
+    },
+    "path": "/me/mailFolders"
+   },
+   {
+    "json": {
+     "displayName": "admissions-inquiries"
+    },
+    "method": "POST",
+    "params": null,
+    "path": "/me/mailFolders"
+   },
+   {
+    "json": {
+     "destinationId": "AAMkAGFkbWlzc2lvbnMtaW5xdWlyaWVzLWZvbGRlci1pZA=="
+    },
+    "method": "POST",
+    "params": null,
+    "path": "/me/messages/MSG-APP-1/move"
+   }
+  ],
+  "result": {
+   "checked": 1,
+   "moved": [
+    {
+     "from": "drew.stavros88@example.org",
+     "kinds": [
+      "subject:prospective-student",
+      "subject:degree-ask",
+      "subject:intake-term",
+      "degree-position",
+      "applying",
+      "seeking-degree",
+      "cv-attached"
+     ],
+     "ledger_closed": [],
+     "moved_at": "<ts>",
+     "name": "Drew Stavros",
+     "new_id": "MSG-APP-1-MOVED",
+     "received": "<ts>",
+     "score": 14,
+     "subject": "Prospective PhD Student (Fall 2027)"
+    }
+   ],
+   "restored": []
+  }
+ },
+ "list_digest.archive": {
+  "calls": [
+   {
+    "json": {
+     "destinationId": "archive"
+    },
+    "method": "POST",
+    "params": null,
+    "path": "/me/messages/MSG-LIST-1/move"
+   }
+  ],
+  "result": {
+   "archived": 1,
+   "digests": [
+    {
+     "archived": true,
+     "disposition": "posted",
+     "error": null,
+     "items_dropped": 0,
+     "items_kept": 0,
+     "items_total": null,
+     "kind": "digest",
+     "list": "field-robots",
+     "message_id": "MSG-LIST-1",
+     "subject": "s",
+     "ts": "<ts>"
+    }
+   ],
+   "disposition": "posted",
+   "failed": 0
+  }
+ },
+ "list_digest.collect": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body"
+    },
+    "path": "/me/messages/MSG-LIST-1"
+   }
+  ],
+  "result": {
+   "digests": [
+    {
+     "conversation_id": "conv-MSG-LIST-1",
+     "dropped": [],
+     "emoji": ":newspaper:",
+     "follow_links": false,
+     "from": "digest-request@lists.example.org",
+     "from_name": "field-robots list",
+     "items": [
+      {
+       "body": "The workshop on marine autonomy takes papers until December 1.\nhttps://example.org/marine-workshop",
+       "chars": 98,
+       "date": "Mon, 2 Nov 2026 09:00:00 -0700",
+       "from_email": "ari.abernathy7@example.org",
+       "from_name": "Ari Abernathy",
+       "links": [
+        "https://example.org/marine-workshop"
+       ],
+       "n": 1,
+       "subject": "[field-robots] Workshop on marine autonomy",
+       "tags": [],
+       "title": "Workshop on marine autonomy"
+      }
+     ],
+     "items_total": 1,
+     "kind": "digest",
+     "list": "field-robots",
+     "message_id": "MSG-LIST-1",
+     "mode": "filter",
+     "notes": "",
+     "parse_warnings": [],
+     "received": "<ts>",
+     "rules": {
+      "avoid": [],
+      "calibration": [],
+      "facts": [],
+      "instructions": [],
+      "prefer": [],
+      "scopes": [
+       "newsletters",
+       "newsletters:field-robots"
+      ]
+     },
+     "subject": "field-robots Digest, Vol 4, Issue 12"
+    }
+   ],
+   "errors": [],
+   "lists_configured": [
+    "field-robots"
+   ],
+   "lookback_days": 7,
+   "mode": "list-digest"
+  }
+ },
+ "mail_tagger.backfill": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 250
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   }
+  ],
+  "result": {
+   "failed": 0,
+   "skipped": 0,
+   "tagged": 0
+  }
+ },
+ "mail_tagger.tick": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "receivedDateTime ge <ts>",
+     "$orderby": "receivedDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 100
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "sentDateTime ge <ts>",
+     "$orderby": "sentDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft",
+     "$top": 50
+    },
+    "path": "/me/mailFolders/sentitems/messages"
+   },
+   {
+    "json": {
+     "categories": [
+      "auto-tagged",
+      "service",
+      "needs-reply"
+     ]
+    },
+    "method": "PATCH",
+    "params": null,
+    "path": "/me/messages/MSG-NEW-1"
+   },
+   {
+    "json": {
+     "categories": [
+      "auto-tagged",
+      "service",
+      "needs-reply"
+     ]
+    },
+    "method": "PATCH",
+    "params": null,
+    "path": "/me/messages/MSG-LIST-1"
+   },
+   {
+    "json": {
+     "categories": [
+      "auto-tagged",
+      "service",
+      "needs-reply"
+     ]
+    },
+    "method": "PATCH",
+    "params": null,
+    "path": "/me/messages/MSG-APP-1"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-REVIEW'",
+     "$select": "id,subject,categories,receivedDateTime",
+     "$top": 50
+    },
+    "path": "/me/mailFolders/inbox/messages"
+   },
+   {
+    "json": {
+     "categories": [
+      "auto-tagged",
+      "awaiting-reply"
+     ]
+    },
+    "method": "PATCH",
+    "params": null,
+    "path": "/me/messages/MSG-WAIT-1"
+   }
+  ],
+  "result": {
+   "flip": {
+    "conversations": 1,
+    "details": [
+     {
+      "cats": [
+       "auto-tagged",
+       "awaiting-reply"
+      ],
+      "subject": "Review plan"
+     }
+    ],
+    "flipped": 1
+   },
+   "inbox_rows": 4,
+   "route": {
+    "delivered": 0,
+    "matched": 0
+   },
+   "sent_rows": 1,
+   "since": "<ts>",
+   "tag": {
+    "details": [
+     {
+      "cats": [
+       "auto-tagged",
+       "service",
+       "needs-reply"
+      ],
+      "subject": "Committee schedule"
+     },
+     {
+      "cats": [
+       "auto-tagged",
+       "service",
+       "needs-reply"
+      ],
+      "subject": "field-robots Digest, Vol 4, Issue 12"
+     },
+     {
+      "cats": [
+       "auto-tagged",
+       "service",
+       "needs-reply"
+      ],
+      "subject": "Prospective PhD Student (Fall 2027)"
+     }
+    ],
+    "failed": 0,
+    "skipped": 1,
+    "tagged": 3
+   }
+  }
+ },
+ "plugin_mail._fetch": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$select": "id,body,internetMessageId,internetMessageHeaders"
+    },
+    "path": "/me/messages/MSG-NEW-1"
+   }
+  ],
+  "result": {
+   "body": {
+    "content": "Could you send your availability for the committee by Thursday?",
+    "contentType": "text"
+   },
+   "bodyPreview": "Could you send your availability for the committee by Thursday?",
+   "categories": [
+    "auto-tagged",
+    "service",
+    "needs-reply"
+   ],
+   "ccRecipients": [],
+   "conversationId": "conv-MSG-NEW-1",
+   "flag": {
+    "flagStatus": "notFlagged"
+   },
+   "from": {
+    "emailAddress": {
+     "address": "sol.dunmore11@example.edu",
+     "name": "Sol Dunmore"
+    }
+   },
+   "hasAttachments": false,
+   "id": "MSG-NEW-1",
+   "importance": "normal",
+   "internetMessageHeaders": [
+    {
+     "name": "Received",
+     "value": "from a host"
+    }
+   ],
+   "internetMessageId": "<MSG-NEW-1@example.org>",
+   "isDraft": false,
+   "isRead": false,
+   "receivedDateTime": "<ts>",
+   "sender": {
+    "emailAddress": {
+     "address": "sol.dunmore11@example.edu",
+     "name": "Sol Dunmore"
+    }
+   },
+   "sentDateTime": "<ts>",
+   "subject": "Committee schedule",
+   "toRecipients": [
+    {
+     "emailAddress": {
+      "address": "wren.fairbanks84@example.edu",
+      "name": "wren.fairbanks84@example.edu"
+     }
+    }
+   ]
+  }
+ },
+ "scheduling_engine.reschedule_brief": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "conversationId eq 'conv-REVIEW'",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body",
+     "$top": 30
+    },
+    "path": "/me/messages"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$orderby": "start/dateTime",
+     "$select": "subject,start,end,attendees,location,isAllDay,responseStatus,recurrence,onlineMeeting,organizer,seriesMasterId,type,showAs,categories,isOrganizer",
+     "$top": 200,
+     "endDateTime": "<ts>",
+     "startDateTime": "<ts>"
+    },
+    "path": "/me/calendarView"
+   },
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$orderby": "start/dateTime",
+     "$select": "subject,start,end,attendees,location,isAllDay,responseStatus,recurrence,onlineMeeting,organizer,seriesMasterId,type,showAs,categories,isOrganizer",
+     "$top": 200,
+     "endDateTime": "<ts>",
+     "startDateTime": "<ts>"
+    },
+    "path": "/me/calendarView"
+   }
+  ],
+  "result": {
+   "latest_inbound": "Here are my notes on the review plan.",
+   "sender": "sol.dunmore11@example.edu",
+   "sender_name": "Sol Dunmore",
+   "thread": [
+    {
+     "from": "sol.dunmore11@example.edu",
+     "name": "Sol Dunmore",
+     "preview": "Here are my notes on the review plan.",
+     "received": "<ts>"
+    },
+    {
+     "from": "wren.fairbanks84@example.edu",
+     "name": "Wren Fairbanks",
+     "preview": "Thanks for the notes. I read them and I agree with the plan for the review; let us talk it through at the next meeting.\n\nWren",
+     "received": "<ts>"
+    }
+   ]
+  }
+ },
+ "sent_index.sync": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "sentDateTime ge <ts>",
+     "$orderby": "sentDateTime asc",
+     "$select": "id,conversationId,sentDateTime,toRecipients,ccRecipients,subject,body",
+     "$top": 25
+    },
+    "path": "/me/mailfolders/sentitems/messages"
+   }
+  ],
+  "result": {
+   "added": 1,
+   "ea_written": 0,
+   "pages": 1,
+   "rows": [
+    "MSG-SENT-1"
+   ],
+   "skipped": 0,
+   "watermark": "<ts>"
+  }
+ },
+ "style_profiles._fetch_sent": {
+  "calls": [
+   {
+    "json": null,
+    "method": "GET",
+    "params": {
+     "$filter": "sentDateTime ge <ts>",
+     "$orderby": "sentDateTime desc",
+     "$select": "id,subject,from,toRecipients,ccRecipients,receivedDateTime,sentDateTime,bodyPreview,hasAttachments,conversationId,flag,isRead,importance,categories,isDraft,body",
+     "$top": 100
+    },
+    "path": "/me/mailfolders/sentitems/messages"
+   }
+  ],
+  "result": [
+   {
+    "body": {
+     "content": "Thanks for the notes. I read them and I agree with the plan for the review; let us talk it through at the next meeting.\n\nWren",
+     "contentType": "text"
+    },
+    "bodyPreview": "Thanks for the notes. I read them and I agree with the plan for the review; let us talk it through at the next meeting.\n\nWren",
+    "categories": [],
+    "ccRecipients": [],
+    "conversationId": "conv-REVIEW",
+    "flag": {
+     "flagStatus": "notFlagged"
+    },
+    "from": {
+     "emailAddress": {
+      "address": "wren.fairbanks84@example.edu",
+      "name": "Wren Fairbanks"
+     }
+    },
+    "hasAttachments": false,
+    "id": "MSG-SENT-1",
+    "importance": "normal",
+    "isDraft": false,
+    "isRead": false,
+    "receivedDateTime": "<ts>",
+    "sender": {
+     "emailAddress": {
+      "address": "wren.fairbanks84@example.edu",
+      "name": "Wren Fairbanks"
+     }
+    },
+    "sentDateTime": "<ts>",
+    "subject": "RE: Review plan",
+    "toRecipients": [
+     {
+      "emailAddress": {
+       "address": "sol.dunmore11@example.edu",
+       "name": "sol.dunmore11@example.edu"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}
