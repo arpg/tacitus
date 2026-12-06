@@ -1401,25 +1401,40 @@ _ELSEWHERE_FIELDS = ("id", "subject", "from", "toRecipients", "ccRecipients", "r
                      "bodyPreview", "conversationId", "isDraft", "parentFolderId")
 
 
-def _fetch_message(message_id: str) -> dict:
-    """One message's fields by id from the mail client, {} when the client
-    cannot or the id is gone. Tests replace this."""
+def _fetch_reply(message_id: str, conversation_id: str, received: str) -> dict:
+    """One reply's fields from the mail client: by its id (a rule files a
+    message before the record store reads it, so the id holds), else from
+    its conversation by the minute it arrived (a message moved by hand
+    has a new id). {} when neither finds it. Tests replace this."""
     get = getattr(graph, "get_message_fields", None)
-    if get is None:
+    if get is not None:
+        try:
+            m = get(message_id, _ELSEWHERE_FIELDS) or {}
+            if m.get("id"):
+                return m
+        except Exception:
+            pass
+    conv_get = getattr(graph, "get_conversation_fields", None)
+    if conv_get is None or not conversation_id:
         return {}
     try:
-        return get(message_id, _ELSEWHERE_FIELDS) or {}
+        for m in conv_get(conversation_id, _ELSEWHERE_FIELDS) or []:
+            if str(m.get("receivedDateTime") or "")[:16] == str(received or "")[:16]:
+                return m
     except Exception:
-        return {}
+        pass
+    return {}
 
 
 def _replies_elsewhere(inbox: list, offers: dict, gate, now: datetime | None = None) -> list:
     """The replies of the last ELSEWHERE_DAYS days that came after the
-    user's offer in its conversation but are not in the Inbox fetch: an
-    Outlook rule filed them in a folder. The record store knows every
-    inbound message, wherever it sits (mail_privacy's tick reads them all),
-    so the gate's index names them and only those are read. [] without a
-    gate or an offer."""
+    user's offer in its conversation, whose record calls them an
+    acceptance ("confirmation"), but that the Inbox fetch does not have:
+    an Outlook rule filed them in a folder, or they were moved before a
+    run saw them. The record store knows every inbound message, wherever
+    it sits (mail_privacy's tick reads them all), so the gate's index names
+    them; one the acceptance log has handled is not read again. [] without
+    a gate or an offer."""
     index = getattr(gate, "index", None) if gate is not None and getattr(gate, "on", False) else None
     if not offers or not isinstance(index, dict):
         return []
@@ -1427,19 +1442,37 @@ def _replies_elsewhere(inbox: list, offers: dict, gate, now: datetime | None = N
     now = now or getattr(gate, "now", None) or datetime.now(timezone.utc)
     since = (now - timedelta(days=ELSEWHERE_DAYS)).isoformat()
     user = getattr(gate, "user", set()) or set()
+    handled = None
     out = []
     for conv, offer in offers.items():
         for rec in (index.get("by_conv") or {}).get(conv) or []:
             mid, received = rec.get("id") or "", str(rec.get("received") or "")
+            if rec.get("status") != "ok" or (rec.get("result") or {}).get("scheduling") != "confirmation":
+                continue
             if not mid or mid in have or rec.get("own") or str(rec.get("from") or "").lower() in user:
                 continue
             if _iso_key(received) < _iso_key(since) or _iso_key(received) <= _iso_key(offer.get("at") or ""):
                 continue
-            m = _fetch_message(mid)
-            if m.get("id") and not m.get("isDraft") and m.get("conversationId") == conv:
+            if handled is None:
+                handled = _acceptances_handled()
+            if mid in handled or f"{conv}|{received[:16]}" in handled:
+                continue
+            m = _fetch_reply(mid, conv, received)
+            if m.get("id") and m.get("id") not in have and not m.get("isDraft") and m.get("conversationId") == conv:
                 have.add(m["id"])
                 out.append(m)
     return out
+
+
+def _acceptances_handled() -> set:
+    """The message ids and conversation|minute keys the acceptance log has
+    staged, handed off or found existing."""
+    try:
+        import sched_acceptance as _acc
+        recs = _acc._store_read()
+    except Exception:
+        return set()
+    return {str(r.get(k) or "") for r in recs for k in ("message_id", "key") if r.get(k)}
 
 
 def _iso_key(s: str) -> str:

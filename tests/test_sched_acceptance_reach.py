@@ -132,19 +132,24 @@ class _Gate:
         return self.fields.get(item.get("message_id"))
 
 
-def test_a_reply_a_rule_filed_outside_the_inbox_counts(monkeypatch):
+def test_a_reply_a_rule_filed_outside_the_inbox_counts(monkeypatch, store):
     from preprocessor import preprocess as pp
     monkeypatch.setattr(sa, "context", lambda *a, **k: CTX)
     monkeypatch.setattr(sa, "_now", lambda: AT)
     filed = _inbound("Tue Dec 1 at 2:15 pm works for me.", mid="m-filed")
     reads = []
-    monkeypatch.setattr(pp, "_fetch_message", lambda mid: reads.append(mid) or (filed if mid == "m-filed" else {}))
-    recs = [{"id": "m-filed", "conversation_id": "conv-1", "received": filed["receivedDateTime"], "from": THEM},
-            {"id": "m-early", "conversation_id": "conv-1", "received": "2026-11-02T10:00:00Z", "from": THEM},
-            {"id": "m-mine", "conversation_id": "conv-1", "received": "2026-11-03T16:00:00Z", "from": ME, "own": True},
-            {"id": "m-else", "conversation_id": "conv-9", "received": "2026-11-03T16:00:00Z", "from": OTHER}]
+    monkeypatch.setattr(pp, "_fetch_reply",
+                        lambda mid, conv, received: reads.append(mid) or (filed if mid == "m-filed" else {}))
+    ok = {"status": "ok", "result": {"scheduling": "confirmation"}}
+    recs = [dict(ok, id="m-filed", conversation_id="conv-1", received=filed["receivedDateTime"], **{"from": THEM}),
+            dict(ok, id="m-early", conversation_id="conv-1", received="2026-11-02T10:00:00Z", **{"from": THEM}),
+            dict(ok, id="m-mine", conversation_id="conv-1", received="2026-11-03T16:00:00Z", own=True, **{"from": ME}),
+            dict(ok, id="m-else", conversation_id="conv-9", received="2026-11-03T16:00:00Z", **{"from": OTHER}),
+            {"id": "m-note", "conversation_id": "conv-1", "received": "2026-11-03T16:30:00Z", "from": THEM,
+             "status": "ok", "result": {"scheduling": "none"}}]
     found = pp.detect_scheduling_requests([], [], gate=_Gate(recs), sent_full=[_sent()])
-    assert reads == ["m-filed"], "only a reply after the offer, in its conversation, from them, is read"
+    assert reads == ["m-filed"], \
+        "only a reply after the offer, in its conversation, from them, that its record calls an acceptance, is read"
     assert [f["message_id"] for f in found] == ["m-filed"]
     assert found[0]["acceptance"]["event"]["start"] == TUE
     reads.clear()
@@ -152,6 +157,9 @@ def test_a_reply_a_rule_filed_outside_the_inbox_counts(monkeypatch):
         "no offer of times, nothing is read"
     in_inbox = pp.detect_scheduling_requests([filed], [], gate=_Gate(recs), sent_full=[_sent()])
     assert len(in_inbox) == 1 and reads == [], "a reply the Inbox fetch has is not read again"
+    sa._store_append({"message_id": "m-filed", "key": "conv-1|2026-11-03T17:00", "status": "staged"})
+    assert pp.detect_scheduling_requests([], [], gate=_Gate(recs), sent_full=[_sent()]) == [] and reads == [], \
+        "a reply the acceptance log has handled is not read again"
 
 
 # ── the record alone choosing one of several ──────────────────────────
