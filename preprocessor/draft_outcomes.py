@@ -61,6 +61,10 @@ CLI (as the owner):
     draft_outcomes.py line [--json]
         Last week's drafts nobody asked for, as the line Home's first
         visit of a week shows under the closing line (closure_scorecard).
+    draft_outcomes.py backtest [--weeks 6] [--json]
+        draft_gate rule 7 replayed on the weeks' drafts nobody asked for:
+        the drafts it would not have made, of them the dropped ones (saved
+        work) and the sent ones (lost help), and the ones still made.
 """
 from __future__ import annotations
 
@@ -483,6 +487,63 @@ def rule(unasked) -> dict:
             "drop_over": _gate.UNASKED_DROP_OVER, "min_settled": _gate.UNASKED_MIN_SETTLED}
 
 
+# ── the backtest ─────────────────────────────────────────────────────
+
+# The sources rule 7 holds: a scheduled lane's runs (draft_gate.autonomous_run),
+# not the proactive scheduler's.
+HELD_SOURCES = ("sweep", "queue", "sweep_or_queue")
+
+
+def held_now(r: dict, held=None) -> bool:
+    """Would rule 7 have kept this draft from being made? Its source is a
+    scheduled lane's and its category is held. The category is read from
+    the row as it stands now, as the thread stood when it was drafted."""
+    held = _gate.UNASKED_HELD if held is None else held
+    return r["source"] in HELD_SOURCES and _cat(r["category"]) in held
+
+
+def backtest(recs, held=None) -> dict:
+    """Rule 7 replayed on the drafts nobody asked for: the ones it would
+    not have made (`held`: the dropped ones are saved work, the sent ones
+    lost help) and the ones it would still make (`made`), each by
+    outcome, and by source."""
+    unasked = [r for r in recs if r["unasked"] is True]
+    out_ = [r for r in unasked if held_now(r, held)]
+    kept = [r for r in unasked if not held_now(r, held)]
+    total = _tally(unasked)
+    return {"all": total, "held": _tally(out_), "made": _tally(kept),
+            "by_source": {s: {"held": _tally([r for r in out_ if r["source"] == s]),
+                              "made": _tally([r for r in kept if r["source"] == s])}
+                          for s in UNASKED},
+            "weeks": sorted({r["week"] for r in recs})}
+
+
+def render_backtest(bt: dict) -> str:
+    weeks = bt["weeks"]
+    span = f"{weeks[0]} to {weeks[-1]}" if weeks else "no weeks"
+    a, h, m = bt["all"], bt["held"], bt["made"]
+
+    def share(n, of):
+        return f"{n} of {of} ({round(100 * n / of)}%)" if of else f"{n} of {of}"
+    lines = [f"Rule 7 replayed on the drafts nobody asked for, made {span}:", "",
+             f"  {'':<28} {'drafts':>6} {'sent':>5} {'dropped':>8} {'open':>5} {'unknown':>8}  {'drop':>5}",
+             _row("all", a, 28), _row("not made (rule 7 holds it)", h, 28),
+             _row("made as before", m, 28), "",
+             f"  Not made: {h['drafts']}. Saved work (he dropped it): {h['dropped']}. "
+             f"Lost help (he sent it): {h['sent']}.",
+             f"  Of the drops, {share(h['dropped'], a['dropped'])} are not made; of the sends, "
+             f"{share(h['sent'], a['sent'])}.",
+             f"  The drafts still made: {m['dropped']} dropped of {m['sent'] + m['dropped']} settled "
+             f"({_pct(m['drop_rate'])}), against {_pct(a['drop_rate'])} before."]
+    for s in UNASKED:
+        cell = bt["by_source"][s]
+        if cell["held"]["drafts"] or cell["made"]["drafts"]:
+            lines.append(f"  {SOURCE_WORDS[s]}: {cell['held']['drafts']} not made "
+                         f"({cell['held']['dropped']} dropped, {cell['held']['sent']} sent), "
+                         f"{cell['made']['drafts']} made.")
+    return "\n".join(lines)
+
+
 # ── the weekly line ──────────────────────────────────────────────────
 
 def week_count(recs, label: str) -> dict:
@@ -695,6 +756,10 @@ def main(argv=None) -> int:
     ln = sub.add_parser("line", help="last week's line for the drafts nobody asked for",
                         allow_abbrev=False)
     ln.add_argument("--json", action="store_true")
+    bt = sub.add_parser("backtest", help="draft_gate rule 7 replayed on the weeks' unasked drafts",
+                        allow_abbrev=False)
+    bt.add_argument("--weeks", type=int, default=DEFAULT_WEEKS)
+    bt.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     zone = _zone()
     if args.cmd == "line":
@@ -703,6 +768,10 @@ def main(argv=None) -> int:
         return 0
     labels = last_weeks(datetime.now(zone).date(), args.weeks)
     recs = in_weeks(gather(zone=zone), labels)
+    if args.cmd == "backtest":
+        got = backtest(recs)
+        print(json.dumps(got, indent=2) if args.json else render_backtest(got))
+        return 0
     got = report(recs)
     ed = edits(_send_record.load(), load_ab())
     if args.json:

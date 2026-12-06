@@ -245,3 +245,26 @@ def test_the_weekly_line_counts_last_weeks_drafts_nobody_asked_for():
         "Last week Tacitus made 1 draft you did not ask for. 1 still waits."
     assert do.sentence(do.week_count(recs, "2026-W11")) == ""
     assert "—" not in do.sentence(w)
+
+
+def test_the_backtest_replays_rule_7_on_the_drafts_nobody_asked_for():
+    w = _world()
+    # the proactive scheduler's reply inside the institution: rule 7 is a
+    # scheduled lane's rule, so it is still made
+    w["cards"].append({"draft_id": "d-pro", "conversation_id": "c1", "posted_at": _ts(5, 11),
+                       "status": "retired", "line": ":incoming_envelope: Sent from Outlook."})
+    w["journal"].append({"action": "created", "draft_id": "d-pro", "run_id": "proactive-1",
+                         "ts": _iso(5, 11), "ledger_ids": ["r1"]})
+    bt = do.backtest(do.collect(**w))
+    assert (bt["all"]["drafts"], bt["held"]["drafts"], bt["made"]["drafts"]) == (3, 1, 2)
+    assert bt["held"]["dropped"] == 1 and bt["held"]["sent"] == 0       # saved work, no lost help
+    assert bt["made"]["sent"] == 2 and bt["made"]["drop_rate"] == 0.0
+    assert bt["by_source"]["sweep"]["held"]["drafts"] == 1
+    assert bt["by_source"]["proactive"]["made"]["drafts"] == 1
+    text = do.render_backtest(bt)
+    assert "Saved work (he dropped it): 1. Lost help (he sent it): 0." in text
+    assert "Of the drops, 1 of 1 (100%) are not made; of the sends, 0 of 2 (0%)." in text
+    for secret in SECRETS:
+        assert secret not in text
+    # with nothing held, every draft is made as before
+    assert do.backtest(do.collect(**w), held=frozenset())["held"]["drafts"] == 0

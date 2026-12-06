@@ -2553,9 +2553,13 @@ its categories: the ledger type, the sender (inside or outside the
 institution, VIP, first contact from the sent index), the thread's age
 when drafted, whether the mail asks for a reply, the record's kind, a
 meeting or a reply. `draft_outcomes.py report [--weeks N] [--json]`
-prints the drop rate of each, the asked-for drafts beside them, and the
-edit measure of the send record and of the drafting A/B's Send-button
-record.
+prints the drop rate of each, the asked-for drafts beside them,
+draft_gate rule 7's categories (the ones its thresholds pick and the
+ones it holds), and the edit measure of the send record and of the
+drafting A/B's Send-button record. `backtest` replays rule 7 on the
+weeks' drafts nobody asked for: the drafts it would not have made, the
+dropped ones among them (saved work) and the sent ones (lost help).
+`line` is last week's count, the line Home shows under the closing line.
 
 **list-digest** (mailing-list digests and newsletters,
 `preprocessor/list_digest.py` + `skills/list-digest.md`): the
