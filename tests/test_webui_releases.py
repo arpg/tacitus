@@ -98,11 +98,10 @@ LOGO = "(() => { const i = document.querySelector('img.logo'); return Boolean(i 
 
 def test_the_worker_serves_its_checked_copy_while_the_proxy_answers_an_error(app):
     """While the bot restarts for an update, the proxy in front of it
-    (tailscale serve) answers 502, and while a release is copied in a file
-    can be missing. The service worker serves its checked copy then, as
-    when the network fails: the logo loads, and a page opened in that
-    moment is the app, not the proxy's error page. A changed file with no
-    copy still stops the app."""
+    (tailscale serve) answers 502. The service worker serves its checked
+    copy then, as when the network fails: the logo loads, and a page
+    opened in that moment is the app, not the proxy's error page. A
+    changed file with no copy still stops the app."""
     pytest.importorskip("cryptography")
     from playwright.sync_api import expect
     page, stub, errors = app(sign=True)
@@ -116,7 +115,7 @@ def test_the_worker_serves_its_checked_copy_while_the_proxy_answers_an_error(app
     page.reload()
     page.wait_for_selector(".thread-item")
     wait_for(lambda: page.evaluate(LOGO))
-    stub.files_down.update({"index.html": 502, "app.js": 404})
+    stub.files_down.update({"index.html": 502, "app.js": 503})
     page.reload()
     page.wait_for_selector(".thread-item")
     wait_for(lambda: page.evaluate(LOGO))

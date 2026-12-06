@@ -4051,10 +4051,10 @@ its copies of the files (`tacitus-webchat-v3`).
   checked it when it kept it) and the worker marks the file as suspect.
   When there is no kept copy, the app stops.
 - The kept copy also serves when the network fails, takes over four
-  seconds, or answers 404 or a server error (`fetchOrCopy`): the proxy in
-  front of the bot (`tailscale serve`) answers 502 while the bot restarts
-  for an update, and a file can be missing for a moment while a release
-  is copied in. Without a kept copy the page gets the network's answer;
+  seconds, or answers a server error (`fetchOrCopy`): the proxy in front
+  of the bot (`tailscale serve`) answers 502 while the bot restarts for
+  an update. A 404 stays a 404. Without a kept copy the page gets the
+  network's answer;
   an image that fails loads once more a moment later, and the logo hides
   while it fails, so the menu shows the name alone.
 - On the own origin the page brings the manifest at each start

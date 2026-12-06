@@ -448,11 +448,12 @@ def test_with_one_ai_set_up_the_page_names_it_instead_of_a_choice(app):
 
 def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     """On a phone Settings is a sheet docked to the bottom: a row per page
-    (Notifications and Models where the bot serves them, and the tour), how
-    this browser reaches Tacitus under them, each control a finger's 44px. A
+    (Notifications and Models where the bot serves them, how to install the
+    app, and the tour), how this browser reaches Tacitus under them, each
+    control a finger's 44px. A
     row opens its page in place with Back focused; Back and Escape come back
     to the menu on the row they left, and Escape there closes it. With no
-    page served the menu holds the tour alone."""
+    page served the menu holds how to install and the tour."""
     from playwright.sync_api import expect
     page, _stub, errors = app(viewport={"width": 390, "height": 844}, settings=True, push=True, subscriptions=SUBS,
                               context={"has_touch": True, "is_mobile": True, "device_scale_factor": 3})
@@ -460,7 +461,7 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     page.click("#menu")
     page.click("#open-settings")
     dlg = page.locator("#settings")
-    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "Models", "How Tacitus works"])
+    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "Install as an app", "Models", "How Tacitus works"])
     expect(page.locator("#settings-title")).to_have_text("Settings")
     expect(page.locator("#settings-back")).to_be_hidden()
     expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")
@@ -499,7 +500,7 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     page, _stub, errors = app()
     page.wait_for_selector(".thread-item")
     page.click("#open-settings")
-    expect(page.locator(SHOWN_ITEMS)).to_have_text(["How Tacitus works"])
+    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "How Tacitus works"])
     assert not errors, errors
 
 
@@ -600,7 +601,7 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     page, _stub, errors = app(settings=["notify"], push=True)
     page.wait_for_selector(".thread-item")
     page.click("#open-settings")
-    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "How Tacitus works"])
+    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "Install as an app", "How Tacitus works"])
     page.click("#go-notify")
     expect(page.locator("#notify-kinds")).to_be_visible()
     assert not errors, errors
@@ -608,11 +609,11 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     page, _stub, errors = app(settings=True)
     page.wait_for_selector(".thread-item")
     page.click("#open-settings")
-    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Models", "How Tacitus works"])
+    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "Models", "How Tacitus works"])
     page, _stub, errors = app(settings=["notify"])
     page.wait_for_selector(".thread-item")
     page.click("#open-settings")
-    expect(page.locator(SHOWN_ITEMS)).to_have_text(["How Tacitus works"])
+    expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "How Tacitus works"])
     assert not errors, errors
 
 
