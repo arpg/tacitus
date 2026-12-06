@@ -2246,9 +2246,9 @@ outside the bot process, each routed by the same `chat` config:
   (docs/webchat.md, CLI senders). `post_as_bot()`
   is the direct bot post that `scheduled_sends` and owner plugins use
   for alerts. `chat_notify.py llm-grants` prints the chat tools the LLM
-  gets on the configured platform. `chat_alerts.post_to_chat` is a
-  shim over it, so `run-agent.sh`, `run-plugin.sh` and every plugin
-  work unchanged.
+  gets on the configured platform. `chat_alerts.post_to_chat` calls
+  it for `run-agent.sh`, `run-plugin.sh` and the plugins;
+  `slack_notifier`, the old name, is a shim that older plugins import.
 - `preprocessor/chat_read.py`: the owner-side history reader for the
   briefing (`fetch_recent_messages`, `summarize_for_briefing`), with the
   dict shape `slack_reader` always produced. `slack_reader.py` is a shim.
@@ -2299,7 +2299,7 @@ unit name stays `ea-chat-bot.service` on every frontend.
                                     |
                        back out through the same frontend
 
-  cron agents, plugins -> chat_alerts shim -> chat_notify -> webhook | web chat store
+  cron agents, plugins -> chat_alerts         -> chat_notify -> webhook | web chat store
   briefing             -> slack_reader shim   -> chat_read   -> frontend (read only)
   LLM (ea-bot)         -> chat_upload         -> frontend, or chat_outbox -> bot
 ```
@@ -2336,7 +2336,7 @@ Two entry points, one shared execution model.
               validate output         reply via          |             |
                        |              transcript         |             |
                        v              segment match      |             |
-              chat_alerts.py            |             |             |
+              chat_alerts.py               |             |             |
               (post to channel)            +------+------+             |
                        |                          |                    |
               may also stage                      v                    |

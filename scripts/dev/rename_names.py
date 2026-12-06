@@ -234,6 +234,19 @@ def scheduling_channel_key() -> str:
                   "# Capture Claude's output, then post it to Slack via chat_alerts.",
                   "# Capture Claude's output, then post it to the chat via chat_alerts."),
             Exact("docs/ARCHITECTURE.md",
+                  "  gets on the configured platform. `chat_alerts.post_to_chat` is a\n"
+                  "  shim over it, so `run-agent.sh`, `run-plugin.sh` and every plugin\n"
+                  "  work unchanged.\n",
+                  "  gets on the configured platform. `chat_alerts.post_to_chat` calls\n"
+                  "  it for `run-agent.sh`, `run-plugin.sh` and the plugins;\n"
+                  "  `slack_notifier`, the old name, is a shim that older plugins import.\n"),
+            Exact("docs/ARCHITECTURE.md",
+                  "  cron agents, plugins -> chat_alerts shim -> chat_notify",
+                  "  cron agents, plugins -> chat_alerts         -> chat_notify"),
+            Exact("docs/ARCHITECTURE.md",
+                  "              chat_alerts.py            |             |             |",
+                  "              chat_alerts.py               |             |             |"),
+            Exact("docs/ARCHITECTURE.md",
                   "| `preprocessor/chat_alerts.py` | Shim over `chat_notify` (`post_to_chat`) |",
                   "| `preprocessor/chat_alerts.py` | The zero-token alerts over `chat_notify` "
                   "(`post_to_chat`); `slack_notifier.py`, the old name, is a shim |"),
