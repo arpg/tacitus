@@ -527,3 +527,10 @@ def test_the_vip_list_is_read_from_the_install(tmp_path, monkeypatch):
     (tmp_path / "config" / "vip_senders.txt").write_text("# who matters\nDean@Example.org\n\n")
     monkeypatch.setattr(owner_trust, "ea_dir", lambda: tmp_path)
     assert I.vip_senders() == {"dean@example.org"}
+
+
+def test_a_verb_of_doing_counts_only_right_after_its_noun():
+    f = {"lead": {"lead": "news", "since": "Since 9:40", "closed": 3, "drafted": 0}, "part_of_day": "afternoon"}
+    assert H.checked_line("Since 9:40, 3 items were closed by Tacitus.", f)
+    # "3 things left to get done" counts what is left, not what got done
+    assert H.checked_line("Since 9:40, 3 things left to get done.", f) == ""

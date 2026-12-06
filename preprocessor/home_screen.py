@@ -1871,8 +1871,8 @@ def part_of_day(src: Sources) -> str:
 # choose()), so a second look says something new; a red light and
 # something overdue (STICKY) never give way. The line never counts what is
 # left: Home's tally says that right under it. A count shows only where it
-# is the news: nothing left, one thing left, what Tacitus did, how many
-# are overdue or due.
+# is the news: one thing left, what Tacitus did, how many are overdue or
+# due, an insight's own counts.
 LEADS = ("problem", "overdue", "due", "away", "evening", "insight", "news", "left", "due_tomorrow", "calendar",
          "first")
 STICKY = frozenset({"problem", "overdue"})
@@ -2514,6 +2514,10 @@ _COUNT_RE = re.compile(
 # nearer one winning ("closed 3 items and wrote 2 drafts").
 _DONE_RE = re.compile(r"\b(handled|done|did|finished|closed|cleared|sorted|answered|sent|took care|"
                       r"taken care|wrapped|knocked out|behind you)\b", re.I)
+# A verb of doing right after the counted noun ("31 newer items closed",
+# "2 replies were sent"), never further on ("3 things left to get done").
+_DONE_AFTER_RE = re.compile(r"^\s+(?:were\s+|was\s+|got\s+|have\s+been\s+|had\s+been\s+)?"
+                            r"(closed|done|finished|handled|cleared|sorted|answered|sent)\b", re.I)
 _DRAFTED_RE = re.compile(r"\b(drafted|wrote|written|drafts?)\b", re.I)
 _OVERDUE_RE = re.compile(r"\b(overdue|late|past due)\b", re.I)
 _DUE_RE = re.compile(r"\bdue\b", re.I)
@@ -2535,7 +2539,7 @@ def counts_ok(line: str, f: dict) -> bool:
     """Whether every count of items in `line` is true to the facts, so a line
     never makes the list sound smaller or bigger than it is. The item the
     lead names (its `what`, "a reply") is a name, not a count. A count with
-    a verb of doing before it, or after it in its clause ("12 newer items
+    a verb of doing before it, or right after its noun ("12 newer items
     closed"), is the day's done count, Tacitus's part, what it closed since
     the last visit or what an insight counts closed; after a verb of
     drafting, or of drafts, the drafts it wrote; in a clause about what is
@@ -2565,7 +2569,7 @@ def counts_ok(line: str, f: dict) -> bool:
             n = int(word) if word.isdigit() else _COUNT_WORDS[word]
             before = clause[:m.start()]
             did, drafted = _last(_DONE_RE, before), _last(_DRAFTED_RE, before)
-            if did < 0 and drafted < 0 and part != "drafted" and _DONE_RE.search(clause[m.end():]):
+            if did < 0 and drafted < 0 and part != "drafted" and _DONE_AFTER_RE.match(clause[m.end():]):
                 did = len(before)
             if part == "drafted" or drafted > did:
                 if n != f.get("drafted"):

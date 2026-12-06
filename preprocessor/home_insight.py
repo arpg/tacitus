@@ -67,7 +67,7 @@ import json
 import logging
 import statistics
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -209,7 +209,8 @@ class History:
     {"type", "created", "important", "what"}) and the closes that stand
     ({"id", "at", "by"}: "you" for the owner's own, oldest first). `open`
     is the rows open at `at` as the history says (full rows, for a look at
-    an earlier time); Home passes the lanes' own open rows instead."""
+    an earlier time); Home counts what it lists instead (candidates'
+    `open_ids`)."""
     at: float
     rows: dict = field(default_factory=dict)
     closes: list = field(default_factory=list)
