@@ -4,13 +4,16 @@
 No model: when the user's last message in a thread names clock times, the
 thread is awaiting a pick, and the next inbound either takes one of those
 times (an acceptance), names others (a counter) or says nothing with a
-clock in it. sched_agent.extract_times reads the times.
+clock in it. sched_agent.extract_times reads the times. A reply with no
+clock in it takes a time when a sentence of it says yes, asks nothing,
+and names a day only that offered time has ("Tuesday works for me";
+invite_offer.taken).
 
   analyze(messages, user_addrs)  -> {"state": "none" | "awaiting-pick" | "accepted" | "counter" | "several",
                                      "offered": [...], "offered_at": iso, "accepted": {...} | None,
                                      "counter": [...], "inbound_at": iso}
   offers_from_sent(sent_full)    -> {conversation_id: {"at", "times", "id", "subject", "from", "to", "cc", "text"}}
-  classify_reply(text, offered)  -> ("accepted" | "counter" | "several" | "none", picks, others)
+  classify_reply(text, offered, at=) -> ("accepted" | "counter" | "several" | "none", picks, others)
   match_offered(times, offered)  -> the offered time one of `times` names, or None
   new_text(text)                 -> the message's own words: HTML made text, quoted history cut
 
@@ -190,11 +193,18 @@ def match_offered(times: list, offered: list[dict], *, tz: ZoneInfo | None = Non
     return None
 
 
-def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo | None = None) -> tuple[str, list[dict], list[dict]]:
+def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo | None = None,
+                   at: datetime | None = None) -> tuple[str, list[dict], list[dict]]:
     """What a reply does with the offered times: ("accepted", [the slot],
     others), ("several", [slots], others), ("counter", [], [others]) or
-    ("none", [], []). Only the reply's own words are read."""
-    named = times_in(new_text(text), today=today, tz=tz)
+    ("none", [], []). Only the reply's own words are read. A reply that
+    names no clock time takes an offered time when a sentence of it says
+    yes, asks nothing, and names a day only that offered time has
+    ("Wednesday works"): invite_offer.taken. A yes with no day in it takes
+    nothing. `at` is when the reply was written (its "today" and
+    "tomorrow"); else noon of `today`."""
+    own = new_text(text)
+    named = times_in(own, today=today, tz=tz)
     picks, others = [], []
     for t in named:
         slot = _taken(t, offered)
@@ -208,7 +218,32 @@ def classify_reply(text: str, offered: list[dict], *, today=None, tz: ZoneInfo |
         return "several", picks, others
     if others:
         return "counter", [], others
+    slot = _taken_by_words(own, offered, today=today, tz=tz, at=at)
+    if slot is not None:
+        return "accepted", [slot], []
     return "none", [], []
+
+
+def _taken_by_words(own: str, offered: list[dict], *, today=None, tz: ZoneInfo | None = None,
+                    at: datetime | None = None) -> dict | None:
+    if not offered or not own.strip():
+        return None
+    zone = tz or _tz()
+    if at is None:
+        from datetime import time as _time
+        day = today or datetime.now(zone).date()
+        at = datetime.combine(day, _time(12, 0), tzinfo=zone)
+    elif at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    try:
+        import invite_offer
+        slot = invite_offer.taken(own, offered, at, zone)
+    except Exception:
+        return None
+    if slot is None:
+        return None
+    return {"start": slot["start"], "end": slot.get("end"), "named_end": bool(slot.get("named_end")),
+            "window": slot.get("window") or {"start": slot["start"], "end": slot.get("end")}}
 
 
 # ── the thread ────────────────────────────────────────────────────────
@@ -240,7 +275,8 @@ def analyze(messages: list[dict], user_addrs: set | list, *, today=None, tz: Zon
             # The user wrote again after the offer without new times: the
             # offer stands. With new times the loop above moved the offer.
             continue
-        kind, picks, others = classify_reply(_text(m), out["offered"], today=today or day_of(m, tz), tz=tz)
+        kind, picks, others = classify_reply(_text(m), out["offered"], today=today or day_of(m, tz), tz=tz,
+                                             at=_dt(_when(m)))
         out["inbound_at"] = _when(m)
         if kind == "accepted":
             out.update(state="accepted", accepted=picks[0], counter=others,

@@ -295,24 +295,37 @@ When the other side takes a time the user offered, no model stages the
 invite. `detect_scheduling_requests` grounds the acceptance first: the
 reply's own words (`sched_thread_state.new_text`: HTML made text, quoted
 history cut) name one of the times in the user's last offer in the
-thread, or the remote record's `confirmation` names one
-(`match_offered`). The times are read zone by zone
+thread, by its clock or, in a sentence that says yes and asks nothing,
+by a day only that time has (`invite_offer.taken`), or the remote
+record's `confirmation` names the one time offered (`match_offered`; a
+record that chose one of several opens a thread with that reason). A
+reply an Outlook rule filed outside the Inbox counts when the record
+store names it, calls it a confirmation, and finds it in a conversation
+the user offered times in (`_replies_elsewhere`; one read per such
+reply, none once the acceptance log has it). The times are read zone by zone
 (`sched_agent.extract_times`): an offer that writes each slot on two
 clocks ("3:30-4:00 PM MT (5:30-6:00 PM ET)") names one time, not two.
 `sched_acceptance.build_event` then writes the event in the
 `pending-event.json` shape (subject from the thread, the accepted slot
 on the user's clock, its length from the reply, the offer or
-`preferred_duration_minutes`, the one who accepted as attendee and the
-rest of the thread as optional, `online` unless the thread says phone or
-in person, `source: "sched-acceptance"`), or the reason it cannot: the
-offer went to several people or not to the one who answered, the reply
-hedges, the reply took a window longer than the meeting, no length is
-known, the time has passed. `queue_scheduling` registers the request
+`preferred_duration_minutes`, the one who accepted and the others the
+offer went to as attendees, nobody only CC'd, `online` unless the thread
+says phone or in person, `source: "sched-acceptance"`), or the reason it
+cannot: the offer went to more than three people or not to the one who
+answered, the reply hedges or says they send the invite, the reply took
+a window longer than the meeting, no length is known, the time has
+passed. `sched_acceptance.quiet_existing` then drops an acceptance whose
+invite exists already (a waiting Create card for that time and person,
+this thread's earlier staged invite, a Send card's offer, or the meeting
+on the calendar by title or invitee, shown free too), logged once with
+status `exists`, so it gets no row and no thread. `queue_scheduling` registers the request
 (an acceptance whose message a needs-response row already holds still
 goes on, once, with that row), runs `validate-draft` on the slot with
 the invitees as its recipients (a conflict is noted, not fatal; an event
-at that time that is this meeting stops it, and so does anything else
-there but the thread's own hold, so a taken time is never confirmed),
+at that time that is this meeting or that an invitee is on stops it, and
+so does anything else there but the thread's own hold, so a taken time
+is never confirmed; the log's lock keeps the intake and the hourly check
+from staging one reply twice),
 releases the thread's holds on the other offered times, sets the row's
 `last_action`, logs the acceptance in
 the owner store (`sched-acceptances.jsonl`) and queues the item with its

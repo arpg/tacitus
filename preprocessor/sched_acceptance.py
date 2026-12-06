@@ -3,9 +3,11 @@
 
 The other side took a time the user offered. The acceptance is grounded
 when the reply's own words name one of the times in the user's last offer
-in the thread (sched_thread_state), or when the remote record's
-"confirmation" names one (preprocess.detect_scheduling_requests). For a
-grounded acceptance, build_event writes the event in the shape the
+in the thread, by its clock or by a day only that time has ("Tuesday
+works"; sched_thread_state), or when the remote record's "confirmation"
+names the one time the user offered (preprocess.detect_scheduling_requests;
+a record that chose one of several offered times opens a thread instead).
+For a grounded acceptance, build_event writes the event in the shape the
 Create card takes (pending-event.json; docs/ea/scheduling.md):
 
   subject     the thread's subject without its Re:/Fwd: prefixes, else
@@ -16,44 +18,55 @@ Create card takes (pending-event.json; docs/ea/scheduling.md):
               slot is a longer window; else the length the offer states
               ("a 30-minute Zoom"); else the user's
               preferred_duration_minutes (scheduling-preferences.json)
-  attendees   the one who accepted, who is the one person the offer was
-              addressed to; optional: everyone else on the offer's and the
-              reply's Cc and To lines. Never the user, never a no-reply
-              address.
+  attendees   the one who accepted and the people the offer went to (at
+              most MAX_ASKED), at the thread's addresses
+              (skills/scheduling-rules.md, who is invited). Nobody only
+              CC'd, never the user, never a no-reply address.
   online      true, unless the reply asks for a phone call or the offer or
               the reply says in person, and neither names a video platform
   timezone, conversation_id, ledger_id, source "sched-acceptance"
 
-What is not one plain yes from the one person asked is not staged, and the
-reason opens the scheduling thread a model then works (`handoff`): the
-offer went to several people or not to the one who answered, the reply
-hedges ("probably", "instead"), it named a window longer than the
-meeting, no length is known, the time has passed, the meeting is already
-on the calendar. A reply that names several offered times or other times
-never reaches here: the detector files it as times proposed, with its
-own reason.
+What is not one plain yes from one of the people asked is not staged, and
+the reason opens the scheduling thread a model then works (`handoff`): the
+offer went to more than MAX_ASKED people or not to the one who answered,
+the reply hedges ("probably", "instead") or says they send the invite, it
+named a window longer than the meeting, no length is known, the time has
+passed. A reply that names several offered times or other times never
+reaches here: the detector files it as times proposed, with its own
+reason.
 
-stage() checks the slot on the user's calendars as they are now
-(scheduling_engine validate-draft, run as this process, with the invitees
-as the request's people and the thread's own holds left out, which are
-the slot kept for it: offer_holds). An event on the calendar at that time
-that is this meeting (its subject, or the other person's name in it;
-never an EA hold) stops it. So does anything else there, whoever
-accepted: the user offered the time, but an offer gives no claim to it
-once something else holds it, and a reply never confirms a time that is
-taken. The reason opens the thread for new times; for an invitee from
-outside the institution over a p0 or p1 meeting or one the user set up
-(scheduling_engine.RequestGuard) it names that rule. A staged acceptance
-releases the thread's holds on the other offered times. Each acceptance
-staged or handed off is one line in the owner store (LOG): invite_eval
-scores the staged ones nightly, sched_backtest counts them, and a later
-run does not stage the same acceptance again.
+An invite that exists already needs nothing (existing): a Create card for
+that time and one of its people waits (the owner asked in chat before the
+next run), this thread's invite for that time was staged before, a sent
+reply's card offers it (invite_offer), or the meeting is on the calendar
+(its title, the other person's name in it, or an invitee on it; shown
+busy, tentative or free; never an EA hold). quiet_existing drops such an
+acceptance before the scheduling register, with no row and no thread.
+
+stage() checks again, then the slot on the user's calendars as they are
+now (scheduling_engine validate-draft, run as this process, with the
+invitees as the request's people and the thread's own holds left out,
+which are the slot kept for it: offer_holds). An event there that an
+invitee is on, or that is this meeting by its title, is the meeting
+already. Anything else there stops it, whoever accepted: the user offered
+the time, but an offer gives no claim to it once something else holds it,
+and a reply never confirms a time that is taken. The reason opens the
+thread for new times; for an invitee from outside the institution over a
+p0 or p1 meeting or one the user set up (scheduling_engine.RequestGuard)
+it names that rule. A staged acceptance releases the thread's holds on
+the other offered times. Each acceptance staged, handed off or found
+existing is one line in the owner store (LOG), written under its lock, so
+the intake and the hourly check, which start in the same minute, stage
+it once: invite_eval scores the staged ones nightly, sched_backtest counts
+them, and a later run does not stage the same acceptance again.
 
 Nothing here reads or writes mail. The offer's text stays in the owner
 process; the queue entry carries the event, the reason and short notes.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -67,8 +80,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SOURCE = "sched-acceptance"
 LOG = "sched-acceptances.jsonl"
+# The bot's store of staged Create-card payloads (owner-private).
+BUTTON_PAYLOADS = "button-payloads.json"
 GRACE = timedelta(minutes=15)       # a slot that starts sooner than this has passed
 MAX_MINUTES = 240
+MAX_ASKED = 3
 VALIDATE_TIMEOUT_S = 120
 NOT_AN_ATTENDEE = re.compile(r"no-?reply|do-?not-?reply|notifications?@|mailer-daemon|postmaster@", re.I)
 
@@ -177,27 +193,18 @@ def subject_line(subject: str, *, first: str = "", their_name: str = "") -> str:
     return "Meeting"
 
 
-def attendee_sets(*, sender: str, offer_to: list, offer_cc: list, reply_to: list, reply_cc: list,
-                  user: set) -> tuple[list[str], list[str]]:
-    """(required, optional): the one who accepted and the offer's To line;
-    everyone else on either message is optional. The user and no-reply
-    addresses are never on it."""
+def invitees(*, sender: str, offer_to: list, user: set) -> list[str]:
+    """Who the invite goes to (skills/scheduling-rules.md, who is invited):
+    the one who accepted and the people the user's offer went to, at the
+    addresses the thread shows. Nobody only CC'd, never the user, never a
+    no-reply address."""
     skip = {a.lower() for a in user}
-
-    def ok(a: str) -> bool:
-        return bool(a) and "@" in a and a not in skip and not NOT_AN_ATTENDEE.search(a)
-
-    required: list[str] = []
+    out: list[str] = []
     for a in [sender] + list(offer_to or []):
         a = str(a or "").strip().lower()
-        if ok(a) and a not in required:
-            required.append(a)
-    optional: list[str] = []
-    for a in list(offer_cc or []) + list(reply_to or []) + list(reply_cc or []):
-        a = str(a or "").strip().lower()
-        if ok(a) and a not in required and a not in optional:
-            optional.append(a)
-    return required, optional
+        if a and "@" in a and a not in skip and not NOT_AN_ATTENDEE.search(a) and a not in out:
+            out.append(a)
+    return out
 
 
 def _dt(s) -> datetime | None:
@@ -269,16 +276,17 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
     if asked and sender not in asked:
         out["why"] = "They were not among the people the offer went to."
         return out
-    if len(asked) > 1:
+    if len(asked) > MAX_ASKED:
         out["why"] = f"The offer went to {len(asked)} people, and one has answered."
         return out
     hedge = _HEDGE.search(reply.get("text") or "")
     if hedge:
         out["why"] = f'Their reply is not a plain yes ("{hedge.group(1).lower()}").'
         return out
-    required, optional = attendee_sets(
-        sender=sender, offer_to=offer.get("to") or [], offer_cc=offer.get("cc") or [],
-        reply_to=reply.get("to") or [], reply_cc=reply.get("cc") or [], user=user)
+    if _they_send(reply.get("text") or ""):
+        out["why"] = "Their reply says they send the invite."
+        return out
+    required = invitees(sender=sender, offer_to=offer.get("to") or [], user=user)
     if not required:
         out["why"] = "No one is left to invite."
         return out
@@ -290,10 +298,18 @@ def build_event(slot: dict, *, offer: dict, reply: dict, ctx: dict, conversation
              "start": start.isoformat(), "end": end.isoformat(),
              "attendees": ",".join(required), "online": online,
              "timezone": ctx.get("tz") or "UTC", "conversation_id": conversation_id, "source": SOURCE}
-    if optional:
-        event["optional_attendees"] = ",".join(optional)
     out["event"] = event
     return out
+
+
+def _they_send(text: str) -> bool:
+    """Their reply says they send the invite or the meeting link
+    (invite_offer's reading of their message)."""
+    try:
+        import invite_offer
+        return bool(invite_offer._THEY_SEND.search(text or ""))
+    except Exception:
+        return False
 
 
 # ── the calendar check and the stage ──────────────────────────────────
@@ -329,9 +345,10 @@ def _invitees(event: dict) -> list[str]:
 def validate(event: dict, runner=None, ignore=()) -> dict:
     """{"conflicts": [subjects], "blocked": [subjects the invitees' request
     may not take, with why], "holds": [subjects of EA holds], "held":
-    [subjects of holds for another open offer], "fetch_errors": bool,
-    "checked": bool} for the event's slot on the user's own calendars.
-    `ignore` are the thread's own holds, which are the slot kept for it."""
+    [subjects of holds for another open offer], "theirs": [subjects of
+    events an invitee is on already], "fetch_errors": bool, "checked":
+    bool} for the event's slot on the user's own calendars. `ignore` are
+    the thread's own holds, which are the slot kept for it."""
     runner = runner or run_engine
     start, end = _dt(event.get("start")), _dt(event.get("end"))
     minutes = int((end - start).total_seconds() // 60) if start and end else 30
@@ -343,9 +360,9 @@ def validate(event: dict, runner=None, ignore=()) -> dict:
     rc, out, _err = runner(argv)
     parsed = _parse_json(out)
     if not isinstance(parsed, dict) or "issues" not in parsed:
-        return {"conflicts": [], "blocked": [], "holds": [], "held": [], "fetch_errors": False,
+        return {"conflicts": [], "blocked": [], "holds": [], "held": [], "theirs": [], "fetch_errors": False,
                 "checked": False}
-    conflicts, blocked, holds, held = [], [], [], []
+    conflicts, blocked, holds, held, theirs = [], [], [], [], []
     for i in parsed.get("issues") or []:
         if isinstance(i, dict) and i.get("type") == "conflict":
             subj = str(i.get("conflict_with") or "an event")
@@ -357,7 +374,9 @@ def validate(event: dict, runner=None, ignore=()) -> dict:
                 holds.append(subj)
             if i.get("held_for_offer") and subj not in held:
                 held.append(subj)
-    return {"conflicts": conflicts, "blocked": blocked, "holds": holds, "held": held,
+            if i.get("theirs") and subj not in theirs:
+                theirs.append(subj)
+    return {"conflicts": conflicts, "blocked": blocked, "holds": holds, "held": held, "theirs": theirs,
             "fetch_errors": bool(parsed.get("calendar_fetch_errors")), "checked": True}
 
 
@@ -416,13 +435,119 @@ def seen(item: dict, records: list[dict] | None = None) -> bool:
     return any(r.get("key") == key or (mid and r.get("message_id") == mid) for r in recs)
 
 
+@contextlib.contextmanager
+def _claim(record: bool):
+    """The log as it stands, read under the log's lock while the block
+    runs: the intake and the hourly scheduling check start in the same
+    minute, and each stages an acceptance only when the other has not."""
+    if not record:
+        yield None
+        return
+    fd = None
+    try:
+        import remote_llm
+        fd = os.open(remote_llm.store_dir() / (LOG + ".lock"),
+                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    except Exception as e:
+        print(f"  acceptance lock not taken: {e}", file=sys.stderr)
+    try:
+        yield _store_read()
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def waiting_invites() -> list[dict]:
+    """The events of the Create cards that wait for a tap: the bot's store
+    of staged payloads in the owner-private directory. [] when unread."""
+    try:
+        import owner_trust
+        data = json.loads(owner_trust.read_owner_file(owner_trust.private_dir() / BUTTON_PAYLOADS))
+    except Exception:
+        return []
+    out = []
+    for v in (data.values() if isinstance(data, dict) else []):
+        p = v.get("payload") if isinstance(v, dict) else None
+        if isinstance(p, dict) and p.get("start"):
+            out.append(p)
+    return out
+
+
+def _live_offers() -> dict:
+    try:
+        import invite_offer
+        return invite_offer.load()
+    except Exception:
+        return {}
+
+
+def existing(event: dict, *, names=(), staged=None, log=None, offers=None, read=None) -> str:
+    """Why this invite needs no card, or '': a Create card for that time
+    and one of its people waits, this thread's invite for that time was
+    staged before, a sent reply's card offers it, or the meeting is on the
+    calendar, shown busy, tentative or free (never an EA hold, which gives
+    way to the invite): invite_offer.exists. `staged` defaults to the
+    waiting cards (waiting_invites), `offers` to the Send cards' offers,
+    `read` to the owner's own calendar read."""
+    try:
+        import invite_offer
+    except Exception:
+        return ""
+    there = invite_offer.exists(event, names=names, staged=waiting_invites() if staged is None else staged,
+                                acceptances=log or [], offers=_live_offers() if offers is None else offers,
+                                read=read)
+    return (there[:1].upper() + there[1:]) if there else ""
+
+
+def _names(it: dict) -> list[str]:
+    return [w for w in str(it.get("from_name") or "").replace(",", " ").split() if w]
+
+
+def quiet_existing(items: list[dict], *, staged=None, read=None, offers=None,
+                   now: datetime | None = None) -> list[dict]:
+    """The items less the acceptances whose invite exists or waits already
+    (existing()): code has nothing to stage, the meeting is set, and no
+    thread opens for it. Each one is logged once with status "exists", so
+    a later run drops it with no calendar read. It runs before the
+    scheduling register, so such a reply gets no row of its own."""
+    now = now or _now()
+    out = []
+    for it in items or []:
+        acc = it.get("acceptance")
+        event = acc.get("event") if isinstance(acc, dict) else None
+        if not event:
+            out.append(it)
+            continue
+        with _claim(True) as log:
+            log = log or []
+            key, mid = _key(it), it.get("message_id") or ""
+            mine = [r for r in log if r.get("key") == key or (mid and r.get("message_id") == mid)]
+            if mine:
+                if not any(r.get("status") == "exists" for r in mine):
+                    out.append(it)  # staged or handed off before: the register knows it
+                continue
+            there = existing(event, names=_names(it), staged=staged, log=log, offers=offers, read=read)
+            if not there:
+                out.append(it)
+                continue
+            _store_append({"ts": now.isoformat(), "key": key, "message_id": mid,
+                           "conversation_id": it.get("conversation_id") or "",
+                           "received": it.get("received") or "", "sender": it.get("from") or "",
+                           "kept": bool(it.get("kept")), "source": SOURCE, "status": "exists", "why": there,
+                           "start": event.get("start") or ""})
+    return out
+
+
 def stage(items: list[dict], *, runner=None, set_last_action=None, now: datetime | None = None,
-          record: bool = True, holds=None) -> list[dict]:
+          record: bool = True, holds=None, staged=None, read=None, offers=None) -> list[dict]:
     """Stage the invite for each item whose `acceptance` carries an event;
     give the others their `handoff` reason. Returns the items to queue: a
     kept item that ends without an event is dropped, since no model may
-    read it. Each item leaves with `staged_event`, `stage_when` and
-    `stage_notes`, or with `handoff`; its `acceptance` is removed."""
+    read it, and so is one another run staged or handed off meanwhile.
+    Each item leaves with `staged_event`, `stage_when` and `stage_notes`,
+    or with `handoff`; its `acceptance` is removed. `staged`, `read` and
+    `offers` are existing()'s; `runner` is validate()'s."""
     now = now or _now()
     if set_last_action is None:
         def set_last_action(row_id: str, text: str) -> None:
@@ -437,67 +562,89 @@ def stage(items: list[dict], *, runner=None, set_last_action=None, now: datetime
         if not isinstance(acc, dict):
             out.append(it)
             continue
-        base = {"ts": now.isoformat(), "key": _key(it), "message_id": it.get("message_id") or "",
-                "conversation_id": it.get("conversation_id") or "", "received": it.get("received") or "",
-                "sender": it.get("from") or "", "kept": bool(it.get("kept")), "source": SOURCE}
-        event = acc.get("event")
-        why = acc.get("why") or ""
-        notes = list(acc.get("notes") or [])
-        check: dict = {}
-        conv = it.get("conversation_id") or ""
-        if event:
-            holds = holds or _offer_holds()
-            check = validate(event, runner, ignore=_thread_holds(holds, conv))
-            names = [w for w in str(it.get("from_name") or "").replace(",", " ").split() if w]
-            # An EA hold is the slot kept for a meeting, never the meeting.
-            same = [c for c in check["conflicts"]
-                    if c not in check.get("holds", []) and same_meeting(c, event, names)]
-            when = acc.get("when") or "The accepted time"
-            if same:
-                why = f"A meeting at that time is already on your calendar: {same[0]}."
-                event = None
-            elif check.get("blocked"):
-                subj, level = check["blocked"][0]
-                why = (f"{when} is no longer free: it now overlaps {subj} on your calendar ({level}), "
-                       "which someone outside the institution does not get unless you say so.")
-                event = None
-            elif check["conflicts"]:
-                # Whoever took it: a reply never confirms a time that is taken.
-                subj = check["conflicts"][0]
-                held = " (on hold for an open offer)" if subj in check.get("held", []) else ""
-                why = f"{when} is no longer free: it now overlaps {subj} on your calendar{held}."
-                event = None
-            else:
-                if check["fetch_errors"]:
-                    notes.append("A calendar could not be read, so conflicts are not fully checked.")
-                elif not check["checked"]:
-                    notes.append("The calendar check did not run.")
-        if event:
-            # The other side picked this time: the thread's holds on the
-            # other times go; this one stays until its invite exists.
-            try:
-                holds.release(conv, keep_start=event["start"], keep_end=event["end"],
-                              why="the other side picked a time")
-            except Exception as e:
-                print(f"  offer holds not released: {e}", file=sys.stderr)
-            row_id = it.get("row_id") or ""
-            event = dict(event, ledger_id=row_id)
-            it.update(staged_event=event, stage_when=acc.get("when") or "", stage_notes=notes)
-            if row_id:
-                set_last_action(row_id, f"{now.date().isoformat()}: the invite for {acc.get('when') or event['start']}"
-                                        " is staged from their acceptance and waits for your Create.")
-            if record:
-                _store_append(dict(base, status="staged", event=event, minutes=acc.get("minutes") or 0,
-                                   conflicts=check.get("conflicts") or [], notes=notes))
-            out.append(it)
-            continue
-        if record:
-            _store_append(dict(base, status="handoff", why=why))
-        if it.get("kept"):
-            continue
-        it["handoff"] = why
-        out.append(it)
+        with _claim(record) as log:
+            if log is not None and seen(it, log):
+                continue
+            got = _stage_one(it, acc, log=log, runner=runner, set_last_action=set_last_action, now=now,
+                             record=record, holds=holds, staged=staged, read=read, offers=offers)
+        if got is not None:
+            out.append(got)
     return out
+
+
+def _stage_one(it: dict, acc: dict, *, log, runner, set_last_action, now: datetime, record: bool, holds,
+               staged, read, offers) -> dict | None:
+    base = {"ts": now.isoformat(), "key": _key(it), "message_id": it.get("message_id") or "",
+            "conversation_id": it.get("conversation_id") or "", "received": it.get("received") or "",
+            "sender": it.get("from") or "", "kept": bool(it.get("kept")), "source": SOURCE}
+    event = acc.get("event")
+    why = acc.get("why") or ""
+    notes = list(acc.get("notes") or [])
+    check: dict = {}
+    conv = it.get("conversation_id") or ""
+    if event:
+        holds = holds or _offer_holds()
+        names = _names(it)
+        there = existing(event, names=names, staged=staged, log=log, offers=offers, read=read)
+        if there:
+            # It came to exist since quiet_existing looked: nothing to
+            # stage and no thread; the row says why.
+            row_id = it.get("row_id") or ""
+            if row_id:
+                set_last_action(row_id, f"{now.date().isoformat()}: they took {acc.get('when') or 'a time'}; "
+                                        f"no invite staged: {there}")
+            if record:
+                _store_append(dict(base, status="exists", why=there, start=event.get("start") or ""))
+            return None
+        check = validate(event, runner, ignore=_thread_holds(holds, conv))
+        # An EA hold is the slot kept for a meeting, never the meeting; an
+        # event an invitee is on is their meeting.
+        same = [c for c in check.get("conflicts", [])
+                if c not in check.get("holds", []) and (c in check.get("theirs", []) or same_meeting(c, event, names))]
+        when = acc.get("when") or "The accepted time"
+        if same:
+            why = f"A meeting at that time is already on your calendar: {same[0]}."
+            event = None
+        elif check.get("blocked"):
+            subj, level = check["blocked"][0]
+            why = (f"{when} is no longer free: it now overlaps {subj} on your calendar ({level}), "
+                   "which someone outside the institution does not get unless you say so.")
+            event = None
+        elif check["conflicts"]:
+            # Whoever took it: a reply never confirms a time that is taken.
+            subj = check["conflicts"][0]
+            held = " (on hold for an open offer)" if subj in check.get("held", []) else ""
+            why = f"{when} is no longer free: it now overlaps {subj} on your calendar{held}."
+            event = None
+        else:
+            if check["fetch_errors"]:
+                notes.append("A calendar could not be read, so conflicts are not fully checked.")
+            elif not check["checked"]:
+                notes.append("The calendar check did not run.")
+    if event:
+        # The other side picked this time: the thread's holds on the
+        # other times go; this one stays until its invite exists.
+        try:
+            holds.release(conv, keep_start=event["start"], keep_end=event["end"],
+                          why="the other side picked a time")
+        except Exception as e:
+            print(f"  offer holds not released: {e}", file=sys.stderr)
+        row_id = it.get("row_id") or ""
+        event = dict(event, ledger_id=row_id)
+        it.update(staged_event=event, stage_when=acc.get("when") or "", stage_notes=notes)
+        if row_id:
+            set_last_action(row_id, f"{now.date().isoformat()}: the invite for {acc.get('when') or event['start']}"
+                                    " is staged from their acceptance and waits for your Create.")
+        if record:
+            _store_append(dict(base, status="staged", event=event, minutes=acc.get("minutes") or 0,
+                               conflicts=check.get("conflicts") or [], notes=notes))
+        return it
+    if record:
+        _store_append(dict(base, status="handoff", why=why))
+    if it.get("kept"):
+        return None
+    it["handoff"] = why
+    return it
 
 
 # ── a whole thread (the backtest's replay, the eval) ──────────────────
