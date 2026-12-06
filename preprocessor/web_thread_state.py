@@ -139,7 +139,9 @@ web chat's store. This module gives it what only the EA has:
       on different mail threads; a card names its own rows, so none of
       those limits holds a card's Close. Every write goes through those
       CLIs, as the bot's other ledger writes do; nothing writes the
-      database here.
+      database here. The owner's typed "done" (quick_answers.py) runs
+      the same plan and write-back when the plan holds one row, with his
+      own words as the record and the missed-closure log after it.
 
 enable(frontend) hands them to a web front end (ea-chat-bot.py calls it
 for the web chat, alone or as a shadow).
