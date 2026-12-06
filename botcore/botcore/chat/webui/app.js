@@ -972,6 +972,29 @@ function renderCard(msg) {
   return box;
 }
 
+// A file's server path in a reply, which the bot attached below it (reply_files.py), reads as the file's name: a link
+// that shows the attachment. The text the bot keeps is unchanged.
+const PATH_RE = /(~?\/[^\s`'"<>|()[\]{}*,;]*[^\s`'"<>|()[\]{}*,;.:!?_])/;
+function fileNames(frag, m) {
+  const files = new Map((S.msgs.get(tkey(m.channel, threadOf(m))) || []).filter((x) => x.author !== 'owner' && x.file
+    && (x.seq || 0) > (m.seq || 0)).reverse().map((x) => [x.file.name, x]));
+  const walk = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT), hits = [];
+  for (let n = walk.nextNode(); n && files.size; n = walk.nextNode()) hits.push(n);
+  const f = (p) => p.lastIndexOf('/') > 0 && files.get(p.slice(p.lastIndexOf('/') + 1));
+  for (const n of hits) {
+    const bits = n.nodeValue.split(PATH_RE), out = bits.map((b, i) => (i % 2 && f(b) ? fileRef(f(b)) : b)).filter(Boolean);
+    if (!bits.some((b, i) => i % 2 && f(b))) continue;
+    const code = n.parentNode.nodeName === 'CODE' && n.parentNode.childNodes.length === 1 && out.length === 1;
+    (code ? n.parentNode : n).replaceWith(...out);
+  }
+  return frag;
+}
+const fileRef = (x) => h('a', { class: 'file-ref', href: '#', onclick: (e) => {
+  e.preventDefault();
+  const box = S.nodes.get(x.id);
+  if (box) { box.scrollIntoView({ block: 'nearest' }); (box.querySelector('.file-link') || box).focus(); }
+} }, x.file.name);
+
 function renderMsg(m) {
   const own = m.author === 'owner';
   // The message being edited keeps its ring when an event draws it again (a reaction, the bot's check).
@@ -990,7 +1013,7 @@ function renderMsg(m) {
     // trace posted on its own then leaves nothing to show (docs/webchat.md, Agent and model details).
     const text = S.showDetails === false && m.details_at != null ? m.text.slice(0, m.details_at) : m.text;
     if (!text && !m.file) el.hidden = true;
-    if (text) el.append(h('div', { class: 'text' }, markdown(text)));
+    if (text) el.append(h('div', { class: 'text' }, own ? markdown(text) : fileNames(markdown(text), m)));
     if (m.file) el.append(renderFile(m.file));
   }
   const chips = m.deleted ? null : reactionRow(m);
@@ -2497,6 +2520,11 @@ function ingest(m, created = true, seq = 0) {
   if (isNew && viewing && S.push && !S.push.sub) seenLater(`${m.channel}/${tk}`); // push off here: no worker says it
   if (viewing) {
     const stick = nearBottom();
+    // A file the bot attached draws again the replies above it that name its path.
+    for (const x of isNew && m.file && msgs ? msgs : []) {
+      const old = x.author !== 'owner' && String(x.text || '').includes(`/${m.file.name}`) && S.nodes.get(x.id);
+      if (old) { S.nodes.set(x.id, renderMsg(x)); old.replaceWith(S.nodes.get(x.id)); }
+    }
     const el = renderMsg(merged);
     const old = S.nodes.get(m.id);
     if (old) old.replaceWith(el);

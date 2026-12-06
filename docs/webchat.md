@@ -3454,6 +3454,16 @@ text at most 20,000 characters. Standalone, each file of an upload is a
 row of its own (`f<n>`, `w<seq>`), the first with the text and the thread
 it names (or a new one), the others in that thread.
 
+**A file named in a reply.** The assistant writes a file's full server
+path in its reply, and the bot attaches the file below it
+(`preprocessor/reply_files.py`). In the app a path in a bot message whose
+last part is the name of a file the bot posted later in the same thread
+reads as that name, a link that scrolls to the attachment and focuses its
+link (`fileNames` in `app.js`; a code span that holds only the path
+becomes the link). A file that arrives after the reply draws the reply
+again. The text the store keeps, and the model reads, is unchanged; a
+path with no attachment and the owner's own messages stay as written.
+
 **Links the core writes.** `room_url` is `<site>/#/<channel>` and
 `permalink` is `<site>/#/<channel>/<thread_key>/<msg_id>`, where site is
 `public_url` or `base_path` and each part is URL-encoded. The app can

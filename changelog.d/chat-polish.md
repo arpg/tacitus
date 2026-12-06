@@ -6,3 +6,6 @@
   the conversation, the phone gets one notification, with the card's
   title, instead of one for the reply and one for the card. A reply with
   no card notifies a few seconds later than before.
+- **A file in a reply reads as its name.** When a reply names a file
+  that comes attached below it, the web app shows the file's name, a link
+  to the attachment, in place of its long server path.
