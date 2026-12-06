@@ -908,7 +908,12 @@ body.no-composer #composer, body.no-composer #new-thread { display: none; }
 .chan.room::before, .bar h1.room-title::before { content: ""; flex: none; width: 10px; height: 10px; margin: 0 5px; border-radius: 3px;
   background: var(--room-color, var(--border-strong)); }
 .archived .chan.room { opacity: .7; }
-.bar h1.room-title { display: flex; align-items: center; gap: 6px; } .bar h1.room-title::before { margin-left: 0; }
+/* The square sits in the name's first line, so the name keeps its two-line cut (a flex row here let a narrow header
+   break the name one letter to a line, down over the list). */
+.bar h1.room-title::before { display: inline-block; margin: 0 6px 1px 0; vertical-align: middle; }
+/* Two panes with the status light in the list's header (a folded phone, a small window): the list is 300px wide
+   and the button says New, so the name keeps its width. */
+@media (min-width: 600px) and (max-width: 999px) { #new-thread .long { display: none; } }
 /* A phone's bar under the list (the places a thumb reaches, Find or ask, a new message); wider screens show the menu. */
 #tabs { display: none; }
 @media (max-width: 599px) {

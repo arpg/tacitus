@@ -617,3 +617,35 @@ def test_a_phone_has_a_bar_under_the_list_and_a_computer_has_none(app):
     expect(page.locator(".h-block").first).to_be_visible()
     expect(bar).to_be_hidden()
     assert not errors, errors
+
+
+def test_a_narrow_list_keeps_a_room_s_name_inside_its_header(app):
+    """A folded phone shows the list at about 300px beside the conversation.
+    A room's long name stays in the header, on two lines at most, and the
+    button gives it the room by saying New; a wide window says it in full."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+
+    def long_name(stub):
+        stub.channels[W.ROOM]["name"] = "ea-field-trial-proposal-for-the-spring-season"
+
+    look = """() => {
+      const name = document.getElementById('channel-name'), bar = name.closest('.bar');
+      const n = name.getBoundingClientRect(), b = bar.getBoundingClientRect();
+      return {inside: n.top >= b.top && n.bottom <= b.bottom, lines: Math.round(n.height / parseFloat(getComputedStyle(name).lineHeight)),
+              button: document.getElementById('new-thread').innerText.trim()};
+    }"""
+    page, stub, errors = app(viewport={"width": 703, "height": 900}, setup=long_name)
+    page.wait_for_selector(".thread-item")
+    page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
+    expect(page.locator("#channel-name")).to_have_class(re.compile(r"\broom-title\b"))
+    wait_for(lambda: page.evaluate(look), equals={"inside": True, "lines": 2, "button": "New"})
+    expect(page.locator("#new-thread")).to_have_attribute("aria-label", "New conversation")
+    assert not errors, errors
+
+    wide, stub, errors = app(viewport={"width": 1280, "height": 800}, setup=long_name)
+    wide.wait_for_selector(".thread-item")
+    wide.goto(wide.url.split("#")[0] + f"#/{W.ROOM}")
+    wait_for(lambda: wide.evaluate(look)["button"], equals="New conversation")
+    wait_for(lambda: wide.evaluate(look)["inside"], equals=True)
+    assert not errors, errors
