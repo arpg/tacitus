@@ -33,7 +33,8 @@ def test_a_phone_gets_44px_targets_and_never_scrolls_sideways(app):
                   + "| one two three four | five six seven eight | nine ten eleven twelve |")
     open_thread(page, "Wide:")
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
-    page.click("#earlier")
+    page.click("#to-channel")  # the channel's rows, the wide one among them
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     assert not errors, errors
 

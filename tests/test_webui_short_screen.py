@@ -198,13 +198,17 @@ def test_a_phone_on_its_side_has_home_and_the_conversation_side_by_side(app, wid
 def test_under_480px_tall_an_open_conversation_takes_the_screen(app):
     """The closed phone on its side (594 wide, under 480px tall): the
     colours in the top bar, the bar at Home's foot one line; a tap opens the
-    conversation over the whole screen, with no Home under it, and the
-    chevron goes back to Home."""
+    conversation over the whole screen, with no Home under it, a thread
+    opens in it with every button in one row, and the chevron goes back to
+    Home."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 594, 360)
     expect(page.locator(".h-greet")).to_be_visible()
     holds(page, lambda b: b["chips"][1] <= b["top"][1] and b["bar"][1] - b["bar"][0] <= 44)  # one row each
     page.click("#thread > .bar")
+    holds(page, talk_fills, 360)
+    page.locator("#messages .trow .rline").last.click()  # a thread open: its row back, Claude and Done
+    expect(page.locator("#to-channel")).to_be_visible()
     holds(page, talk_fills, 360)
     expect(page.locator("#thread-state")).to_be_visible()  # no keyboard: every button in its one row
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])

@@ -72,7 +72,6 @@ def _popovers(page, stub, size):
         page.click("#messages .msg >> nth=0 >> .msg-act")
 
     found = [
-        ("earlier", click("#earlier", main_talk), "#earlier-box:not([hidden])", "#earlier", False),
         ("project tag", click("#tag", main_talk), "#tag-box:not([hidden])", "#tag", False),
         ("more", click("#all-rooms", home), "#room-menu[open]", "#all-rooms", True),
         ("a colour's menu", click("#channel-list .chip.room", home, right=True), "#room-menu[open]",
@@ -146,17 +145,18 @@ def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
 
 @pytest.mark.parametrize("size", [(1187, 857, 0), (382, 678, 0)], ids=L.size_id)
 def test_opening_another_closes_the_first(app, size):
-    """One popover at a time: Earlier open, the project tag closes it; the
-    tag open, More closes it; More's sheet open, nothing else is pressable."""
+    """One popover at a time: a Home item's Later days open, the project tag
+    closes them; the tag open, More closes it; More's sheet open, nothing
+    else is pressable."""
     from playwright.sync_api import expect
     page, stub, errors = L.open_app(app, size)
-    L.go(page, "#/home")
+    later = next(step for name, step, *_ in _popovers(page, stub, size) if name == "later on a home item")
+    later()
+    expect(page.locator(".h-block[data-ref='item:deadline-w1'] .h-in > *").first).to_be_visible()
     L.talk(page)
-    page.click("#earlier")
-    expect(page.locator("#earlier-box")).to_be_visible()
-    page.evaluate("$('tag').click()")  # the tag, as a press reaches it, past what dims the conversation
+    page.evaluate("$('tag').click()")  # the tag, as a press reaches it
     expect(page.locator("#tag-box")).to_be_visible()
-    expect(page.locator("#earlier-box")).to_be_hidden()
+    expect(page.locator(".h-block[data-ref='item:deadline-w1'] .h-in > *")).to_have_count(0)
     page.evaluate("$('all-rooms').click()")
     expect(page.locator("#room-menu")).to_be_visible()
     expect(page.locator("#tag-box")).to_be_hidden()

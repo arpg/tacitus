@@ -25,7 +25,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 
-from webui_browser import WEBUI, app, browser, first_drawn, stub_factory  # noqa: E402,F401  (the fixtures)
+from webui_browser import WEBUI, app, browser, first_drawn, open_thread, stub_factory  # noqa: E402,F401  (the fixtures)
 
 # sw.js, which imports the worker's code (bundle.js), in a node `vm` context
 # with no Cache Storage (so it runs that imported copy), once per scenario: a `self` whose registration
@@ -344,15 +344,13 @@ def test_the_owners_message_clears_its_threads_unread_count(app):
     import webui_stub_server as W
     page, stub, errors = app()
     expect(page.locator("#live.on")).to_be_attached()
-    first_drawn(page)  # the newest topic is on show: the new one below is not
+    open_thread(page, "Draft a reply")  # a thread on show: the new one below is not
+    first_drawn(page)
     new = stub.emit_bot(W.MAIN, "A brand new thread")
-    page.click("#earlier")
-    item = page.locator("#earlier-list .thread-item:has-text('A brand new thread')")
-    expect(item.locator(".badge")).to_have_text("1")
+    expect(page).to_have_title("(3) Tacitus")  # with the weekly plan's two
     # the owner answers elsewhere (Slack, mirrored), the thread still closed here
     stub.add(W.MAIN, "On it from my phone", author="owner", thread_key=new["thread_key"],
              event="message")
-    expect(item.locator(".badge")).to_have_count(0)
     # in another conversation: its count, the server's before it was opened, goes as the server counts
     expect(page).to_have_title("(2) Tacitus")
     stub.add(W.MAIN, "Thanks", author="owner", thread_key=W.WEEKLY, event="message")

@@ -136,10 +136,9 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         expect(page.locator("#relay-note")).to_be_hidden()  # approved: the note went
 
         fe.post("main", "Hello through the relay")
-        page.click("#earlier")
-        item = page.locator("#earlier-list .thread-item:has-text('Hello through the relay')")
+        item = page.locator("#messages .trow", has_text="Hello through the relay")
         expect(item).to_be_visible(timeout=10000)
-        item.click()
+        item.locator(".rline").click()
         page.fill("#text", "Answer from the phone")
         page.press("#text", "Enter")
         wait_for(lambda: any(getattr(m, "text", "") == "Answer from the phone" for m in got), 10)
@@ -193,8 +192,7 @@ def test_a_page_hidden_for_long_lets_its_relayed_stream_go(browser, relay_bot):
         wait_for(lambda: page.evaluate("S.es.asleep") is True)
         fe.post("main", "Posted while the page was hidden")
         page.evaluate("__hide(false)")
-        page.click("#earlier")
-        expect(page.locator("#earlier-list .thread-item:has-text('Posted while the page was hidden')")).to_be_visible(timeout=15000)
+        expect(page.locator("#messages .trow", has_text="Posted while the page was hidden")).to_be_visible(timeout=15000)
         expect(page.locator("#live.on")).to_be_attached(timeout=10000)
         wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
         wait_for(lambda: fe.relay.status()["streams"] == 1, 10)
@@ -225,7 +223,6 @@ def test_a_forged_error_never_sends_a_message_twice(browser, relay_bot):
             route.fulfill(status=200, content_type="application/json",
                           body=json.dumps({"id": "x", "k": "err", "e": "session"}))
         page.route(re.compile(r".*/r/[a-z2-7]{26}/c$"), relay_c)
-        page.locator("#new-thread").click()
         # The frames are sealed, so the route cannot tell the send from a
         # read the page makes on its own. The page holds its other relay
         # calls while the send is out, and arms the forge once none is in

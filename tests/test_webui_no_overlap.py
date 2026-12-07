@@ -1,8 +1,9 @@
 """Nothing on the web app's screen collides, as a class (tests/webui_layout.py,
 RULES): at every size of the grid (a computer's windows, the phones'
 screens, the keyboard up) and in every state a person reaches (Home, a
-project picked, each popover, menu and dialog open, a long title, a long
-project name, thirty projects, a long reply scrolled halfway), no two
+project picked, its threads and one open, each popover, menu and dialog
+open, a long title, a long project name, thirty projects, a long reply
+scrolled halfway, a card that waits on its thread's row), no two
 controls share pixels, no control is cut where it cannot scroll into view,
 nothing scrolls through a header, each popover has an edge and keeps its
 parts apart, and the one picked colour at the top looks picked and is in
@@ -59,12 +60,16 @@ def _states(page, stub, size):
         page.wait_for_selector("#messages .msg >> nth=1")
         page.evaluate("(b => { b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })($('messages'))")
 
-    def earlier(at=None):
-        def step():
-            (long_title if at is None else notes_half)()
-            page.click("#earlier")
-            page.wait_for_selector("#earlier-list .thread-item")
-        return step
+    def project():
+        L.go(page, f"#/{W.ROOM}")
+        L.talk(page)
+        page.wait_for_selector("#messages .trow")
+
+    def search():
+        project()
+        page.click("#talk-find")
+        page.fill("#talk-q", "week 1")
+        page.wait_for_selector("#messages .trow")
 
     def tag():
         main_talk()
@@ -104,9 +109,10 @@ def _states(page, stub, size):
 
     def offer():
         main_talk()
-        page.click("#new-thread")
         page.fill("#text", "Where does the example project stand?")
         page.press("#text", "Enter")
+        m = wait_for(lambda: next(x for x in stub.messages if x["text"] == "Where does the example project stand?"))
+        L.go(page, f"#/{W.MAIN}/{m['thread_key']}")
         echoed(page, stub, "Where does the example project stand?")
         page.wait_for_selector("#messages .suggest")
 
@@ -124,11 +130,11 @@ def _states(page, stub, size):
 
     if kb:
         return [("conversation", keyed(main_talk)), ("long title", keyed(long_title)),
-                ("long project", keyed(project_long)), ("long reply halfway", keyed(notes_half)),
-                ("project tag", keyed(tag))]
+                ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
+                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
-              ("long project", project_long), ("long reply halfway", notes_half),
-              ("earlier", earlier()), ("earlier in a project", earlier("room")), ("project tag", tag),
+              ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
+              ("search in a conversation", search), ("project tag", tag),
               ("more", more), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
               ("settings: home", settings("home")), ("settings: models", settings("routing")),
@@ -165,7 +171,7 @@ def test_nothing_collides_in_the_dark(app, scheme):
     page, stub, errors = L.open_app(app, size, scheme=scheme)
     found = []
     for name, step in [(n, s) for n, s in _states(page, stub, size)
-                       if n in ("home", "earlier", "project tag", "more", "long reply halfway")]:
+                       if n in ("home", "conversation", "project tag", "more", "long reply halfway")]:
         L.reset(page)
         step()
         found += [f"[{name}] {v}" for v in L.violations(page)]

@@ -238,17 +238,42 @@ def key_of(stub, title):
 
 
 def open_thread(page, title):
-    """Opens, beside Home, the topic whose card in Earlier starts with
-    `title`: the conversation slid up first on a narrow screen."""
+    """Opens, beside Home, the thread whose first message starts with
+    `title`, as a tap on its row in its channel does (docs/webchat.md,
+    Threads): the conversation slid up first on a narrow screen; a thread of
+    another place opens through its address, as a link to it does."""
+    from playwright.sync_api import expect
     wait_for(lambda: page.evaluate("S.ready && S.placed"))
     if not page.evaluate("talkShown()"):
         page.click("#thread > .bar")
-    if page.locator("#earlier-box").is_hidden():
-        page.click("#earlier")
-    page.click(f"#earlier-list .thread-item:has-text({json.dumps(title)})")
-    from playwright.sync_api import expect
+    at = page.evaluate("""(t) => inThread() ? -1 : [...document.querySelectorAll('#messages .trow')].findIndex((r) =>
+        threadTitle(((S.threads.get(S.channel) || {}).list || []).find((p) => threadOf(p) === r.dataset.thread)).includes(t))""", title)
+    if at >= 0:
+        page.locator("#messages .trow").nth(at).locator(".rline").click()
+    else:
+        key = wait_for(lambda: page.evaluate("""async (t) => {
+            for (const c of S.channels) {
+              if (!S.threads.has(c.id) || S.threads.get(c.id).loading) await loadThreads(c.id);
+              const p = (S.threads.get(c.id).list || []).find((x) => threadTitle(x).includes(t));
+              if (p) return [c.id, threadOf(p)];
+            }
+            return null; }""", title))
+        page.evaluate("([c, k]) => goTo(hashFor(c, k))", key)
     expect(page.locator("#thread-title")).to_contain_text(title)
     page.wait_for_selector("#messages .msg")
+
+
+def to_channel(page):
+    """Back from an open thread to its channel, as the row back does; the
+    channel's box then starts a thread."""
+    from playwright.sync_api import expect
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
+    if not page.evaluate("talkShown()"):
+        page.click("#thread > .bar")
+    if page.evaluate("inThread()"):
+        page.click("#to-channel")
+    expect(page.locator("#to-channel")).to_be_hidden()
+    expect(page.locator("#messages")).to_be_visible()
 
 
 def settled(page):

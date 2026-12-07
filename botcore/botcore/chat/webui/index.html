@@ -52,16 +52,16 @@
     <button type="button" id="back" class="icon back-btn" aria-label="Close the conversation">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
     </button>
-    <div class="t-heads"><span id="talk-name"></span><h2 id="thread-title"></h2><span id="talk-last"></span></div>
+    <div class="t-heads"><span id="talk-name"></span>
+      <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span></button>
+      <h2 id="thread-title" hidden></h2><span id="talk-last"></span></div>
+    <input id="talk-q" type="search" placeholder="Search this conversation" autocomplete="off" aria-label="Search this conversation">
     <span id="talk-count" class="badge" hidden></span>
-    <button type="button" id="earlier" class="btn small plain" aria-expanded="false" aria-controls="earlier-box">Earlier</button>
-    <button type="button" id="new-thread" class="btn small">New topic</button>
+    <button type="button" id="talk-find" class="icon" aria-label="Search this conversation" aria-expanded="false" aria-controls="talk-q"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg></button>
     <button type="button" id="to-claude" class="btn small" hidden aria-label="Make a file to talk this over in the Claude app">Claude</button>
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
   </header>
   <div id="talk-scrim" class="scrim" hidden></div>
-  <div id="earlier-box" hidden><input id="earlier-q" type="search" placeholder="Search what you talked about" autocomplete="off" aria-label="Search earlier topics">
-    <div id="earlier-by" role="group" aria-label="Show"></div><div id="earlier-list"></div></div>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>

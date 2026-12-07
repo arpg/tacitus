@@ -1,9 +1,9 @@
 """The web app in a browser: the state of a topic (docs/webchat.md, The web
 app).
 
-Each topic's card in Earlier carries its state's sticker (a shelved one
-with its age), and the owner's override in the conversation's header
-posts and follows the bot's `thread_state` events.
+Each thread's row in its conversation carries its state's sticker on its
+reply line (a shelved one with its age), and the owner's override in an
+open thread's header posts and follows the bot's `thread_state` events.
 
 The browser fixtures (one Chromium per file, a fresh context and stub per
 test) and the helpers more than one file uses are in tests/webui_browser.py;
@@ -25,12 +25,12 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 # -- the state of a topic (docs/webchat.md, The web app) ------------------
 
 def _card(page, title):
-    """The topic's card in Earlier, which opens if it is shut (once the first
-    route is done: a route shuts Earlier)."""
+    """The reply line of the thread whose first message starts with `title`,
+    on its row in the conversation (back there from an open thread)."""
     page.wait_for_selector("html[data-placed]", state="attached")
-    if page.locator("#earlier-box").is_hidden():
-        page.click("#earlier")
-    return page.locator(f"#earlier-list .thread-item:has-text({json.dumps(title)})")
+    if page.evaluate("inThread()"):
+        page.click("#to-channel")
+    return page.locator(f"#messages .trow:has(> .msg:first-of-type:has-text({json.dumps(title)})) .rline")
 
 
 def test_each_card_shows_its_state_as_a_sticker_with_the_reason(app):
@@ -38,7 +38,7 @@ def test_each_card_shows_its_state_as_a_sticker_with_the_reason(app):
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
     _card(page, "Draft a reply")
-    page.wait_for_selector(".thread-item .sticker")
+    page.wait_for_selector(".rline .sticker")
     for title, state, word in (("Draft a reply", "needs_you", "Needs you"), ("Markup check", "done", "Done"),
                                ("Here is the figure", "working", "Working")):
         card = _card(page, title)
@@ -71,14 +71,13 @@ def test_a_late_answer_to_done_never_undoes_a_state_the_bot_sent_since(app):
         btn.click()
         wait_for(lambda: stub.state_posts)
         stub.set_state(W.MAIN, tk, "needs_you", reason="A new message asks for you.")
-        card = _card(page, "Draft a reply")
-        expect(card.locator(".sticker.st-needs_you")).to_be_visible()
         expect(btn).to_have_text("Done")
     answer.value.finished()
     frames(page)
     expect(btn).to_have_text("Done")  # main's app turned it back to Not done here
     settled(page)  # the answer to the tap is in and drawn
     expect(btn).to_have_text("Done")
+    card = _card(page, "Draft a reply")
     expect(card.locator(".sticker.st-needs_you")).to_be_visible()
     expect(card).to_have_attribute("title", "A new message asks for you.")
     assert not errors, errors
@@ -95,14 +94,15 @@ def test_the_override_posts_and_the_sticker_follows_the_event(app):
     btn.click()
     wait_for(lambda: stub.state_posts)
     assert stub.state_posts == [{"channel": W.MAIN, "thread_key": tk, "state": "done"}]
-    card = _card(page, "Draft a reply")
-    expect(card.locator(".sticker")).to_have_text("Done")  # Earlier, open beside the conversation
-    expect(card).to_have_attribute("title", "You set this.")  # the bot's reason, from its answer and event
     expect(btn).to_have_text("Not done")
+    card = _card(page, "Draft a reply")
+    expect(card.locator(".sticker")).to_have_text("Done")  # its row in the conversation
+    expect(card).to_have_attribute("title", "You set this.")  # the bot's reason, from its answer and event
     # A rule moves it back: the event alone changes the sticker and the button.
     stub.set_state(W.MAIN, tk, "needs_you", reason="A new message asks for you.")
     expect(card.locator(".sticker.st-needs_you")).to_be_visible()
     expect(card).to_have_attribute("title", "A new message asks for you.")
+    open_thread(page, "Draft a reply")
     expect(btn).to_have_text("Done")
     # Not done sends needs_you, once its label has stood long enough to be
     # the one aimed at: a tap right after a rule flipped it (a card's Done,
@@ -116,7 +116,7 @@ def test_the_override_posts_and_the_sticker_follows_the_event(app):
     btn.click()
     wait_for(lambda: len(stub.state_posts) == 2)
     assert stub.state_posts[1]["state"] == "needs_you"
-    expect(_card(page, "Draft a reply").locator(".sticker.st-needs_you")).to_be_visible()  # the press outside closed Earlier
+    expect(_card(page, "Draft a reply").locator(".sticker.st-needs_you")).to_be_visible()
     assert not errors, errors
 
 
@@ -144,6 +144,7 @@ def test_a_relayed_phone_kept_off_the_card_buttons_is_told_so_on_done(app):
     expect(btn).to_have_text("Done")
     expect(_card(page, "Draft a reply").locator(".sticker")).not_to_have_text("Done")
     assert stub.state_posts == []
+    open_thread(page, "Draft a reply")
     # the owner's own browser is told what failed, as before
     page.evaluate("T = DIRECT")
     page.evaluate("""() => { const real = DIRECT.api; DIRECT.api = (m, p, b) => p.endsWith('/state')

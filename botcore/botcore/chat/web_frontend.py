@@ -1339,21 +1339,28 @@ class WebStore:
             return False
 
     def waiting_cards(self, channel: str) -> dict[str, int]:
-        """{thread key: how many cards there wait for a tap}: a card whose
-        buttons still act (thread_state._live: no outcome yet, an action or a
-        select, no undo mark, younger than the card registry keeps it). With
-        one list on, a card of a kind Home holds waits there, not here
-        (action_requests.on_home)."""
+        """{thread key: how many cards there wait for a tap} (_live_cards)."""
+        out: dict[str, int] = {}
+        for r in self._live_cards(channel):
+            out[r["thread_key"]] = out.get(r["thread_key"], 0) + 1
+        return out
+
+    def _live_cards(self, channel: str) -> list[sqlite3.Row]:
+        """The channel's cards that wait for a tap, oldest first: a card
+        whose buttons still act (thread_state._live: no outcome yet, an
+        action or a select, no undo mark, younger than the card registry
+        keeps it). With one list on, a card of a kind Home holds waits
+        there, not here (action_requests.on_home)."""
         now = time.time()
         gated = self.one_list()
-        out: dict[str, int] = {}
-        for r in self._all("SELECT thread_key, kind, card, posted_at FROM messages WHERE channel=? "
-                           "AND kind='card' AND deleted_at IS NULL AND posted_at > ?",
+        out = []
+        for r in self._all("SELECT * FROM messages WHERE channel=? "
+                           "AND kind='card' AND deleted_at IS NULL AND posted_at > ? ORDER BY seq",
                            (channel, now - _ts.CARD_LIVE_S)):
             card = _loads(r["card"])
             if _ts.is_live_card({"kind": r["kind"], "card": card, "posted_at": r["posted_at"]}, now) \
                     and not (gated and _requests.on_home(card)):
-                out[r["thread_key"]] = out.get(r["thread_key"], 0) + 1
+                out.append(r)
         return out
 
     def _counts(self, channel: str) -> dict:
@@ -1502,7 +1509,12 @@ class WebStore:
         last_at (its newest post) and its state (`state`, `state_by`,
         `state_reason`, `state_at`; "none" and nulls for a thread with no
         state row); `before` is a first message's seq, and a page holds the
-        threads that opened before it."""
+        threads that opened before it. A conversation shows each thread as
+        its first message with a reply line (docs/webchat.md, Threads), so
+        a thread with replies carries `last` (its newest reply: author,
+        kind, one line of it, when), and one with cards that wait for a tap
+        carries them whole in `cards`, so nothing that needs the owner hides
+        inside a thread."""
         rows = self._all(
             "SELECT m.*, t.n AS n, t.last_at AS last_at, s.state AS st_state, s.by AS st_by, "
             "s.reason AS st_reason, s.at AS st_at, s.stale AS st_stale FROM messages m "
@@ -1513,9 +1525,37 @@ class WebStore:
             "WHERE (? IS NULL OR m.seq < ?) "
             "ORDER BY m.seq DESC LIMIT ?", (channel, before, before, int(limit)))
         out = [self._thread_json(r) for r in rows]
-        waiting = self.waiting_cards(channel)
+        live = self._live_cards(channel)
+        waiting: dict[str, int] = {}
+        for r in live:
+            waiting[r["thread_key"]] = waiting.get(r["thread_key"], 0) + 1
+        last = self._last_replies(channel, [j["thread_key"] for j in out if j["reply_count"]])
         for j in out:
-            j["waiting"] = waiting.get(j["thread_key"], 0)
+            k = j["thread_key"]
+            j["waiting"] = waiting.get(k, 0)
+            if k in last:
+                j["last"] = last[k]
+            if j["waiting"]:
+                j["cards"] = [self._msg_json(r, 0) for r in live if r["thread_key"] == k and r["seq"] != j["seq"]]
+        return out
+
+    def _last_replies(self, channel: str, keys: list[str]) -> dict[str, dict]:
+        """{thread key: its newest message, as the reply line shows it}: who
+        wrote it, its kind, one line of it (a card's title, a file's name)
+        and when."""
+        out: dict[str, dict] = {}
+        for i in range(0, len(keys), 200):
+            part = keys[i:i + 200]
+            marks = ",".join("?" * len(part))
+            for r in self._all(
+                    "SELECT m.* FROM messages m JOIN (SELECT thread_key, MAX(seq) AS s FROM messages "
+                    f"WHERE channel=? AND thread_key IN ({marks}) GROUP BY thread_key) x ON m.seq = x.s",
+                    (channel, *part)):
+                card, file = _loads(r["card"]) or {}, _loads(r["file"]) or {}
+                words = r["text"] or (card.get("title") if isinstance(card, dict) else "") or (
+                    file.get("name") if isinstance(file, dict) else "") or ""
+                out[r["thread_key"]] = {"author": r["author"], "kind": r["kind"], "at": r["posted_at"],
+                                        "text": "" if r["deleted_at"] is not None else _ts.plain(words, 160)}
         return out
 
     @staticmethod
@@ -1840,7 +1880,15 @@ class WebStore:
         rows = self._all(self._STATE_ROWS.format(
             where="1 WHERE s.channel = ? AND s.thread_key = ?"), (channel, thread_key))
         got = self._state_rows(rows)
-        return got[0] if got else None
+        if not got:
+            return None
+        j = got[0]  # its reply line and the cards that wait on it, as threads() gives them
+        if j.get("reply_count"):
+            j.update({"last": v for v in self._last_replies(channel, [thread_key]).values()})
+        cards = [self._msg_json(r, 0) for r in self._live_cards(channel) if r["thread_key"] == thread_key and r["seq"] != j.get("seq")]
+        if cards:
+            j["cards"] = cards
+        return j
 
     # a conversation's cards in Action requests, the stale shelf, the nudge
 

@@ -102,40 +102,31 @@ def test_the_digests_menu_on_to_read_mutes_and_unmutes_them(app, width, scheme):
 
 @pytest.mark.parametrize("width", [382, 669, 1280])
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_earlier_filters_its_topics_by_their_sticker_or_unread(app, width, scheme):
-    """Under Earlier's box: All, Unread, Needs you, Waiting and Done, as the
-    old thread list had them; a filter with nothing in it says so, and the
-    words still narrow what it shows."""
+def test_a_row_says_when_its_thread_waits_on_the_owner_or_is_at_work(app, width, scheme):
+    """Each thread's row in its conversation carries its mark: it waits on
+    the owner (Needs you), on someone else (Waiting), is at work (Working)
+    or is done (Done), with the bot's reason; a thread with no state has
+    none. The header's search narrows the rows and says when none has the
+    words."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width, scheme)
     talk_open(page)
-    page.click("#earlier")
-    by = page.locator("#earlier-by .chip-f")
-    expect(by).to_have_text(["All", "Unread", "Needs you", "Waiting", "Done"])
-    expect(by.first).to_have_attribute("aria-pressed", "true")
-    rows = page.locator("#earlier-list .thread-item")
-    expect(rows.first).to_be_visible()
-    keys = lambda: page.evaluate("[...document.querySelectorAll('#earlier-list .thread-item')].map((a) => a.dataset.thread)")  # noqa: E731
-    want = {state: {tk for (ch, tk), st in stub.states.items() if st["state"] == state and ch in (W.MAIN, W.SCHED)}
-            for state in ("waiting", "done")}
-    by.get_by_text("Waiting").click()
-    expect(by.get_by_text("Waiting")).to_have_attribute("aria-pressed", "true")
-    wait_for(lambda: set(keys()), equals=want["waiting"])
-    expect(page.locator("#earlier-list .sticker").first).to_have_text("Waiting")
-    by.get_by_text("Done").click()
-    wait_for(lambda: set(keys()), equals=want["done"])
-    by.get_by_text("Unread").click()
-    wait_for(lambda: keys(), equals=[W.WEEKLY])  # its two replies are unread
-    page.fill("#earlier-q", "nothing has these words")
-    expect(page.locator("#earlier-list .empty")).to_have_text("No topic has those words.")
-    page.fill("#earlier-q", "")
-    for tk in want["done"]:
-        stub.set_state(W.MAIN if any(ch == W.MAIN and t == tk for ch, t in stub.states) else W.SCHED, tk, "needs_you")
-    by.get_by_text("Done").click()
-    expect(page.locator("#earlier-list .empty")).to_have_text("No topic here is done.")
-    by.get_by_text("All").click()
-    expect(rows.first).to_be_visible()
+    mark = lambda tk: page.locator(f"#messages .trow[data-thread='{tk}'] .rline .sticker")  # noqa: E731
+    for (ch, tk), st in stub.states.items():
+        if ch == W.MAIN:
+            word = {"needs_you": "Needs you", "waiting": "Waiting", "working": "Working", "done": "Done"}[st["state"]]
+            expect(mark(tk)).to_have_text(word)
+            expect(mark(tk)).to_have_attribute("aria-label", f"{word}: {st['reason']}")
+    expect(mark(W.WEEKLY)).to_have_count(0)  # no state, no mark
+    done = next(tk for (ch, tk), st in stub.states.items() if ch == W.MAIN and st["state"] == "done")
+    stub.set_state(W.MAIN, done, "needs_you", reason="A new message asks for you.")
+    expect(mark(done)).to_have_text("Needs you")
+    page.click("#talk-find")
+    page.fill("#talk-q", "nothing has these words")
+    expect(page.locator("#messages .empty")).to_have_text("Nothing here has those words.")
+    page.fill("#talk-q", "")
+    expect(page.locator("#messages .trow").first).to_be_visible()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     if width < 1000:
         settled(page)

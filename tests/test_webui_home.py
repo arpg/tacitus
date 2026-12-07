@@ -43,7 +43,7 @@ def home_app(app, state="normal", **kw):
 def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, push=True)
-    expect(page).to_have_url(re.compile(r"#/stream%3A9/"))  # Home, with the EA channel's newest topic beside it
+    expect(page).to_have_url(re.compile(r"#/stream%3A9$"))  # Home, with the EA channel's conversation beside it
     p = stub.home
     expect(page.locator(".h-greet")).to_have_text(p["greeting"]["text"])
     expect(page.locator(".h-day")).to_have_text(p["day"])

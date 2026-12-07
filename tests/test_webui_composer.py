@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, key_of, open_thread, stub_factory,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, WEBUI, app, browser, echoed, key_of, open_thread, stub_factory, to_channel,
     wait_for,
 )
 from plain_words import JARGON  # noqa: E402
@@ -44,14 +44,14 @@ def test_the_composer_sends_on_enter_and_starts_threads(app):
     expect(own.locator(".chip")).to_have_attribute("title", ":white_check_mark:")
     wait_for(lambda: page.input_value("#text"), equals="")
 
-    page.click("#new-thread")
+    to_channel(page)  # the channel's box starts a thread; the channel stays on show, the thread's row at its foot
     page.fill("#text", "Start something")
     page.press("#text", "Enter")
     wait_for(lambda: len(stub.posts) == 2)
     assert stub.posts[1]["thread_key"] is None
     new_key = next(m for m in stub.messages if m["text"] == "Start something")["thread_key"]
-    expect(page).to_have_url(re.compile(re.escape(new_key) + "$"))
-    expect(page.locator("#thread-title")).to_contain_text("Start something")
+    expect(page).to_have_url(re.compile(re.escape("stream%3A9") + "$"))
+    expect(page.locator("#messages .trow").last).to_have_attribute("data-thread", new_key)
     assert not errors, errors
 
 
@@ -107,7 +107,7 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
     btn.click()
     wait_for(lambda: page.evaluate("window.__shared.length"))
     wait_for(lambda: page.evaluate("window.__shared"), equals=[[["field-plan-2026-11-17.claude.md", body]]])
-    page.click("#new-thread")
+    to_channel(page)
     expect(page.locator("#to-claude")).to_be_hidden()
     assert not errors, errors
 
@@ -126,7 +126,7 @@ def test_the_claude_button_asks_for_a_handoff_and_its_file_goes_to_the_share_she
 
 
 def go(page, title):
-    """Open a topic from Earlier while another is open: its title is the
+    """Open a thread from its row while another is open: its title is the
     header's once its route ran."""
     from playwright.sync_api import expect
     open_thread(page, title)
@@ -140,9 +140,9 @@ def _drafts(page) -> dict:
 
 
 def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
-    """What is typed in a topic, or in a new one, stays there when the owner
-    moves on (another topic, a project's colour), comes back on the return
-    and after a reload, marks the topic's card in Earlier, and a send
+    """What is typed in a thread, or in the channel's box, stays there when
+    the owner moves on (another thread, a project's colour), comes back on
+    the return and after a reload, marks the thread's row, and a send
     clears it."""
     from playwright.sync_api import expect
     import webui_stub_server as W
@@ -150,25 +150,21 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     open_thread(page, "Draft a reply")
     reply_key = key_of(stub, "Draft a reply")
     page.fill("#text", "half a reply")
-    expect(earlier_card(page, "Draft a reply").locator(".t-draft")).to_have_text("Draft")
+    expect(row_line(page, "Draft a reply").locator(".t-draft")).to_have_text("Draft")
     go(page, "Here is the figure")
     figure_key = key_of(stub, "Here is the figure")
     wait_for(lambda: page.input_value("#text"), equals="")
-    expect(earlier_card(page, "Draft a reply").locator(".t-draft")).to_be_visible()
-    page.click("#earlier")
     page.fill("#text", "about the figure")
-    page.click("#new-thread")
-    expect(page.locator("#thread-title")).to_have_text("New topic")
+    to_channel(page)
     wait_for(lambda: page.input_value("#text"), equals="")
+    expect(row_line(page, "Draft a reply").locator(".t-draft")).to_be_visible()
     page.fill("#text", "a new one")
     page.locator("#channel-list .chip.room").first.click()
     expect(page.locator("#talk-name")).to_have_text("Example project")
     wait_for(lambda: page.input_value("#text"), equals="")
     page.locator("#channel-list .chip").first.click()
     expect(page.locator("#talk-name")).to_have_text("Tacitus")
-    wait_for(lambda: page.input_value("#text"), equals="about the figure")  # Everything opens its newest topic
-    page.click("#new-thread")
-    wait_for(lambda: page.input_value("#text"), equals="a new one")
+    wait_for(lambda: page.input_value("#text"), equals="a new one")  # Everything opens its channel, its box's draft back
     go(page, "Draft a reply")
     wait_for(lambda: page.input_value("#text"), equals="half a reply")
     wait_for(lambda: ((kept := _drafts(page))[f"{W.MAIN}\n{reply_key}"]["text"], kept[f"{W.MAIN}\n{figure_key}"]["text"],
@@ -177,7 +173,7 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#text")).to_have_value("half a reply")
-    expect(earlier_card(page, "Draft a reply").locator(".t-draft")).to_be_visible()
+    expect(row_line(page, "Draft a reply").locator(".t-draft")).to_be_visible()
     go(page, "Here is the figure")
     expect(page.locator("#text")).to_have_value("about the figure")
     # A send clears its draft and the mark; another place's stays.
@@ -186,34 +182,33 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     wait_for(lambda: stub.posts)
     assert stub.posts[-1]["text"] == "half a reply" and stub.posts[-1]["thread_key"] == reply_key
     expect(page.locator("#text")).to_have_value("")
-    expect(earlier_card(page, "Draft a reply").locator(".t-draft")).to_have_count(0)
-    page.click("#earlier")
+    expect(row_line(page, "Draft a reply").locator(".t-draft")).to_have_count(0)
     wait_for(lambda: f"{W.MAIN}\n{reply_key}" not in _drafts(page))
     wait_for(lambda: _drafts(page)[f"{W.MAIN}\n{figure_key}"]["text"], equals="about the figure")
-    # A new topic's send clears the new topic's draft; what it opens has none.
-    page.click("#new-thread")
+    # The channel's send starts a thread and clears the channel's draft; the thread has none.
     expect(page.locator("#text")).to_have_value("a new one")
     page.press("#text", "Enter")
     wait_for(lambda: len(stub.posts) == 2)
     new_key = next(m for m in stub.messages if m["text"] == "a new one")["thread_key"]
-    expect(page).to_have_url(re.compile(re.escape(new_key) + "$"))
+    expect(page.locator("#messages .trow").last).to_have_attribute("data-thread", new_key)
     expect(page.locator("#text")).to_have_value("")
     wait_for(lambda: f"{W.MAIN}\n+" not in _drafts(page) and f"{W.MAIN}\n{new_key}" not in _drafts(page))
     assert not errors, errors
 
 
-def earlier_card(page, title):
-    """A topic's card in Earlier, which opens if it is shut."""
-    if page.locator("#earlier-box").is_hidden():
-        page.click("#earlier")
-    return page.locator(f"#earlier-list .thread-item:has-text({json.dumps(title)})")
+def row_line(page, title):
+    """The reply line of a thread's row, in its conversation (back there from an open thread)."""
+    if page.evaluate("inThread()"):
+        page.click("#to-channel")
+    return page.locator(f"#messages .trow:has(> .msg:first-of-type:has-text({json.dumps(title)})) .rline")
 
 
 def test_words_typed_before_the_route_runs_go_to_the_conversation_clicked(app):
-    """A click on a conversation changes the hash at once and its route runs
+    """A click on a thread's row changes the hash at once and its route runs
     a task later. Words typed in between stay in the composer, Send posts
-    them to the conversation clicked, and no other place keeps them as a
-    draft. New topic moves the composer with the hash the same way."""
+    them to the thread clicked, and no other place keeps them as a draft.
+    The row back to the channel moves the composer with the hash the same
+    way."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app()
@@ -224,8 +219,8 @@ def test_words_typed_before_the_route_runs_go_to_the_conversation_clicked(app):
         document.querySelector(sel).click();
         const t = $('text'); t.value = words; t.dispatchEvent(new Event('input'));
     }"""
-    page.click("#earlier")
-    page.evaluate(type_after_click, [f"#earlier-list .thread-item[data-thread={json.dumps(key)}]", "typed at once"])
+    page.wait_for_selector(f"#messages .trow[data-thread={json.dumps(key)}] .rline")
+    page.evaluate(type_after_click, [f"#messages .trow[data-thread={json.dumps(key)}] .rline", "typed at once"])
     expect(page.locator("#thread-title")).to_contain_text("Draft a reply")  # the route ran
     expect(page.locator("#text")).to_have_value("typed at once")
     page.press("#text", "Enter")
@@ -233,9 +228,9 @@ def test_words_typed_before_the_route_runs_go_to_the_conversation_clicked(app):
     assert (stub.posts[-1]["text"], stub.posts[-1]["thread_key"]) == ("typed at once", key)
     expect(page.locator("#text")).to_have_value("")
     wait_for(lambda: _drafts(page), equals={})
-    # New topic, typing at once: the words are the new topic's.
-    page.evaluate(type_after_click, ["#new-thread", "a new one"])
-    expect(page.locator("#thread-title")).to_have_text("New topic")
+    # Back to the channel, typing at once: the words are the channel's box's.
+    page.evaluate(type_after_click, ["#to-channel", "a new one"])
+    expect(page.locator("#to-channel")).to_be_hidden()
     expect(page.locator("#text")).to_have_value("a new one")
     wait_for(lambda: {k: d["text"] for k, d in _drafts(page).items()}, equals={f"{W.MAIN}\n+": "a new one"})
     assert not errors, errors

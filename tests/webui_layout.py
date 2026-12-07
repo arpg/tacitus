@@ -143,7 +143,6 @@ def reset(page) -> None:
     the page's own calls (closing them is what test_webui_popovers checks)."""
     page.evaluate("""() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close());
         if (typeof popClose === 'function') popClose(false);
-        if (typeof closeEarlier === 'function' && document.getElementById('earlier-box')) closeEarlier();
         if (!document.getElementById('tag-box').hidden) setTag(S.tag);
         closeStrip(); }""")
     page.mouse.move(1, 1)
@@ -281,7 +280,7 @@ RULES = r"""() => {
   }
 
   // Popovers and dialogs.
-  const pops = [...document.querySelectorAll('dialog[open], #earlier-box, #tag-box, #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
+  const pops = [...document.querySelectorAll('dialog[open], #tag-box, #msg-strip, .popover')].filter((p) => !p.hidden && seen(p) && !none(R(p), 1));
   for (const p of pops) {
     const r = R(p);
     for (const [side, d] of [['left', VW.l - r.l], ['right', r.r - VW.r], ['top', VW.t - r.t], ['bottom', r.b - VW.b]])
