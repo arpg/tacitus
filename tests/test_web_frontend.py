@@ -871,7 +871,8 @@ def test_a_room_row_names_its_project_and_a_new_topic_offers_its_room(fe):
     fe.project_hint = lambda text: {"channel": room.id, "project": "ocean-paper", "name": "Ocean paper"} \
         if "ocean" in text.lower() else None
     rows = json.loads(owner(fe, "GET", "/api/channels")[2])
-    assert next(c for c in rows if c["id"] == room.id)["project"] == {"id": "ocean-paper", "name": "Ocean paper"}
+    assert next(c for c in rows if c["id"] == room.id)["project"] == {"id": "ocean-paper", "name": "Ocean paper",
+                                                                       "status": "active", "domain": ""}
     assert not any("project" in c for c in rows if c["id"] != room.id)
     s, _h, b = owner(fe, "POST", "/api/channels/main/messages", {"text": "Where does the ocean paper stand?"})
     m = json.loads(b)

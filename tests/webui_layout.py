@@ -133,8 +133,7 @@ def keyboard_up(page, size, field="#text") -> None:
     page.focus(field)
     page.set_viewport_size({"width": w, "height": kb})
     page.evaluate(f"__vv.height = {kb}; __vv.dispatchEvent(new Event('resize'))")
-    wait_for(lambda: page.evaluate("document.body.className").find("talk-full") >= 0
-             or page.evaluate("document.body.className").find("home-full") >= 0)
+    wait_for(lambda: "kb" in page.evaluate("document.body.className").split())  # a pane's field takes the pane whole too
     settled(page)
 
 
@@ -215,6 +214,7 @@ RULES = r"""() => {
     const r = R(el);
     if (r.r - r.l < 1 || r.b - r.t < 1 || !seen(el) || el.closest('[inert]')) continue;
     let vis = r, gone = false;
+    const cuts = [];
     const cs_ = clippers(el);
     for (const a of cs_) {
       const ir = inner(a), part = cut(vis, ir), v = vis; // what the nearer clippers left of it
@@ -223,16 +223,19 @@ RULES = r"""() => {
       for (const [side, d, ax] of [['left', ir.l - v.l, 'x'], ['right', v.r - ir.r, 'x'], ['top', ir.t - v.t, 'y'], ['bottom', v.b - ir.b, 'y']]) {
         if (d <= 1.5) continue;
         const room = ax === 'x' ? a.clientWidth >= r.r - r.l - 1 : a.clientHeight >= r.b - r.t - 1; // it can show the whole control
-        if (!(scrollsOn(a, ax) && room)) say('clipped', `${label(el)} is cut at its ${side} by ${label(a)}`);
+        if (!(scrollsOn(a, ax) && room)) cuts.push(`${label(el)} is cut at its ${side} by ${label(a)}`);
       }
     }
     vis = cut(vis, VW);
     if (gone || none(vis, 8)) continue; // gone, or a sliver at a scroller's edge: nothing a person aims at
     const sc = cs_.find((a) => scrolls(a));
     for (const [side, d] of [['left', VW.l - r.l], ['right', r.r - VW.r], ['top', VW.t - r.t], ['bottom', r.b - VW.b]]) {
-      if (d > 1.5 && !sc) say('clipped', `${label(el)} runs ${Math.round(d)}px past the screen's ${side}`);
+      if (d > 1.5 && !sc) cuts.push(`${label(el)} runs ${Math.round(d)}px past the screen's ${side}`);
     }
-    const xs = [vis.l + 2, (vis.l + vis.r) / 2, vis.r - 2], ys = [vis.t + 2, (vis.t + vis.b) / 2, vis.b - 2];
+    // the corners a little in, past a rounded corner's curve, where nothing of the control is drawn to hit
+    const rad = parseFloat(cs(el).borderTopLeftRadius) || 0, ix = Math.min((vis.r - vis.l) / 2, Math.max(2, rad * 0.35 + 2)),
+      iy = Math.min((vis.b - vis.t) / 2, Math.max(2, rad * 0.35 + 2));
+    const xs = [vis.l + ix, (vis.l + vis.r) / 2, vis.r - ix], ys = [vis.t + iy, (vis.t + vis.b) / 2, vis.b - iy];
     let own = 0;
     const over = new Set();
     for (const x of xs) for (const y of ys) {
@@ -241,6 +244,7 @@ RULES = r"""() => {
       if (hit === el || el.contains(hit) || hit.contains(el)) own++; else over.add(hit);
     }
     if (!own) continue; // wholly under something (a dialog, a popover): not seen
+    cuts.forEach((m) => say('clipped', m));
     controls.push({ el, vis, sc });
     for (const hit of over) {
       if (sc && !sc.contains(hit)) continue; // it scrolls under an overlay above its scroller

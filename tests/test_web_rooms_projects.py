@@ -54,8 +54,8 @@ def _use(monkeypatch, *, bound, hits=(), names=(("ocean-paper", "Ocean paper"),)
 def test_each_project_room_names_its_project_by_the_store(monkeypatch):
     store = _use(monkeypatch, bound={"ocean-paper": {"channel": "r1", "room": "ea-ocean-paper"},
                                      "lab-move": {"channel": "r2", "room": "ea-lab-move"}})
-    assert rooms.projects() == {"r1": {"id": "ocean-paper", "name": "Ocean paper"},
-                                "r2": {"id": "lab-move", "name": "lab-move"}}  # a project the store lacks: its id
+    assert rooms.projects() == {"r1": {"id": "ocean-paper", "name": "Ocean paper", "status": "active", "domain": ""},
+                                "r2": {"id": "lab-move", "name": "lab-move", "status": "active", "domain": ""}}  # a project the store lacks: its id
     assert store.conn.closed
     _use(monkeypatch, bound={})
     assert rooms.projects() == {}

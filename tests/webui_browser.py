@@ -579,7 +579,7 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     wait_for(lambda: page.evaluate("() => T.relay") is True)
     expect(page.locator("#live.on")).to_be_attached(timeout=15000)
     page.reload()
-    expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
+    page.wait_for_selector("html[data-placed]", state="attached", timeout=15000)  # the app drew its first screen
     expect(page.locator("#live.on")).to_be_attached(timeout=10000)
     return tail, page, errors, asked
 

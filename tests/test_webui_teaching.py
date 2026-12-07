@@ -102,7 +102,8 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
 
 def test_no_new_project_in_a_mode_without_rooms(app):
     """The assistant mode has one chat and no project rooms: /api/me says
-    rooms false, More offers no New project and the box has no project tag."""
+    rooms false, the top bar has no colours and no Projects, and the box has
+    no project tag. With rooms, the tag's list offers New project."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(rooms=False)
@@ -110,14 +111,13 @@ def test_no_new_project_in_a_mode_without_rooms(app):
     stub.channels.pop(W.ROOM)
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
-    page.click("#all-rooms")
-    expect(page.locator("#room-menu").get_by_role("button", name="New project")).to_have_count(0)
-    page.keyboard.press("Escape")
+    expect(page.locator("#chips")).to_be_hidden()
+    expect(page.locator("#all-rooms")).to_be_hidden()
     expect(page.locator("#tag")).to_be_hidden()
     page2, _stub2, _ = app(rooms=True)
     page2.wait_for_selector("html[data-placed]", state="attached")
-    page2.click("#all-rooms")
-    expect(page2.locator("#room-menu").get_by_role("button", name="New project")).to_be_visible()
+    page2.click("#tag")
+    expect(page2.locator("#tag-box").get_by_role("button", name="New project")).to_be_visible()
     assert not errors, errors
 
 
@@ -127,7 +127,11 @@ def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(a
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
     page.wait_for_selector("html[data-placed]", state="attached")
-    open_new = lambda: (page.click("#all-rooms"), page.locator("#room-menu").get_by_role("button", name="New project").click())  # noqa: E731
+    def open_new():
+        if not page.evaluate("talkShown()"):
+            page.click("#thread > .bar")
+        page.click("#tag")
+        page.locator("#tag-box").get_by_role("button", name="New project").click()
     open_new()
     dlg, name = page.locator("#room"), page.locator("#room-name")
     expect(dlg).to_be_visible()
@@ -187,7 +191,7 @@ def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(
     empty = page.locator("#messages .empty")
     expect(empty.locator("p")).to_have_text("Ask for something in plain words. For example:")  # the EA channel opens first
     example = empty.locator(".example")
-    expect(example).to_have_text(["What is on tomorrow?", "Find me an hour with Dana next week.", "Reply to Sam and say Tuesday works."])
+    expect(example).to_have_text(["What is on tomorrow?", "Write a reply to Sam and say Tuesday works.", "Find 30 minutes with Alex next week."])  # the first-week tips' asks
     wait_for(lambda: [t for t in empty.all_inner_texts() if JARGON.search(t)], equals=[])
     page.evaluate("location.hash = '#/r1'")
     expect(page.locator("#messages .empty")).to_have_text("Nothing here yet. Write below to start.")
@@ -195,9 +199,9 @@ def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(
     page.locator("#channel-list .chip").first.click()
     if size == "phone":
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
-    empty.locator(".example", has_text="Find me an hour").click()
+    empty.locator(".example", has_text="Find 30 minutes").click()
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9") + "$"))
     expect(page.locator("#text")).to_be_focused()
-    wait_for(lambda: page.input_value("#text"), equals="Find me an hour with Dana next week.")
+    wait_for(lambda: page.input_value("#text"), equals="Find 30 minutes with Alex next week.")
     wait_for(lambda: page.evaluate("[$('text').selectionStart, $('text').selectionEnd]"), equals=[21, 25])
     assert not errors, errors

@@ -1085,29 +1085,61 @@ function readSoon() {
 // to the title; a hidden one (the health room while debug mode is off) is left out.
 const rooms = () => S.channels.filter((c) => c.kind === 'room' && !c.archived && !c.hidden).sort((a, b) => channelName(a).localeCompare(channelName(b)));
 const lensRoom = () => { const c = chan(S.channel); return c && c.kind === 'room' ? c : null; };
+// The top bar holds a few projects, never all (docs/webchat.md, Projects are colours): Everything, then as many as fit
+// on one line, each whole and none scrolled: the picked one always, then one made while the app is open, then the
+// pinned ones, then the ones where something waits on the owner (Home's items there, then unread), then the most
+// recently used. They show in name order
+// so a chip never moves under the pointer. Projects at the end opens the explorer with all of them and counts the ones
+// the bar leaves out. No project: no row at all; one or two: their chips alone.
+Object.assign(S, { newRooms: new Set() });
+const waitingIn = (c) => (S.home && S.home.left ? S.home.left.filter((it) => inLens(it, c)).length : 0);
+function chipOrder(lens, all) {
+  const out = [], seen = new Set(), add = (c) => { if (c && !seen.has(c.id)) { seen.add(c.id); out.push(c); } };
+  add(lens);
+  all.filter((c) => S.newRooms.has(c.id)).forEach(add); // one made while the app is open: about to be used
+  all.filter((c) => c.pinned).forEach(add);
+  all.filter((c) => waitingIn(c) || countFor(c)).sort((a, b) => waitingIn(b) - waitingIn(a) || countFor(b) - countFor(a)).forEach(add);
+  [...all].sort((a, b) => (b.last_at || 0) - (a.last_at || 0)).forEach(add);
+  return out;
+}
 function renderChannels() {
-  const lens = lensRoom(), main = mainChannel(), away = lens && S.home ? S.home.left.filter((it) => !inLens(it, lens)).length : 0;
+  const lens = lensRoom(), main = mainChannel(), all = rooms(), away = lens && S.home ? S.home.left.filter((it) => !inLens(it, lens)).length : 0;
   const chip = (c, label, n, grey, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
     'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
   h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (grey ? ' muted' : ''), 'aria-label': c.kind !== 'room'
     ? `${n} waiting outside this project` : `${n} unread${c.muted ? ', muted' : ''}` }, String(n)) : null);
-  const row = $('channel-list'), x = row.scrollLeft; // a redraw keeps the row where it was
-  row.replaceChildren(...(main ? [chip(main, 'Everything', away, true, !lens)] : []),
-    ...rooms().map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens)));
-  row.scrollLeft = x;
-  chipInView();
+  const row = $('channel-list'), every = main ? chip(main, 'Everything', away, true, !lens) : null;
+  const had = row.contains(document.activeElement) ? document.activeElement.getAttribute('href') : ''; // a redraw keeps the focus on its chip
+  document.body.classList.toggle('no-rooms', !all.length);
+  const chips = chipOrder(lens, all).map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens));
+  const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+  let room = 0, used = 0;
+  const fit = () => { room = row.clientWidth; used = every ? every.offsetWidth : 0;
+    let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
+    return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
+  // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
+  $('all-rooms').hidden = S.channels.filter((c) => c.kind === 'room' && !c.hidden).length < 3;
+  const label = (left) => { $('all-rooms').replaceChildren('Projects', left ? h('span', { class: 'badge muted', 'aria-label': `${left} more` }, String(left)) : '');
+    $('all-rooms').setAttribute('aria-label', left ? `Projects: ${left} more not shown` : 'Projects'); };
+  let keep = [];
+  for (let pass = 0; pass < 3; pass++) { // Projects' count changes its width, and so the row's: fit again until they agree
+    row.replaceChildren(...[every, ...chips].filter(Boolean));
+    keep = fit();
+    if ($('all-rooms').hidden && keep.length < chips.length) { $('all-rooms').hidden = false; keep = fit(); }
+    if (room && chips.length && !keep.includes(chips[0]) && (lens || !keep.length)) { // the picked one (or the first) always shows: its name shortened to the room left
+      Object.assign(chips[0].style, { flex: '0 1 auto', minWidth: '0', maxWidth: `${Math.max(0, room - (every ? every.offsetWidth + gap : 0))}px` });
+      keep.splice(0, keep.length, chips[0]);
+    }
+    label(all.length - keep.length);
+    if (row.clientWidth === room) break;
+  }
+  row.replaceChildren(...[every, ...keep.sort((a, b) => a.textContent.localeCompare(b.textContent))].filter(Boolean));
+  const back = had && [...row.children].find((el) => el.getAttribute('href') === had);
+  if (back) back.focus({ preventScroll: true });
+  S.chipW = row.clientWidth;
   S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !c.hidden ? countFor(c) : 0), 0);
   document.title = pageTitle();
   talkHead();
-}
-
-// The picked colour is always in view: the row scrolls to it, never the page.
-function chipInView() {
-  const row = $('channel-list'), on = row.querySelector('.chip.on');
-  if (!on || !row.clientWidth) return;
-  const r = on.getBoundingClientRect(), box = row.getBoundingClientRect(), pad = 8;
-  if (r.left < box.left) row.scrollLeft -= box.left - r.left + pad;
-  else if (r.right > box.right) row.scrollLeft += r.right - box.right + pad;
 }
 
 Object.assign(S, { names: new Map() });
@@ -1202,11 +1234,11 @@ function drawRows() {
   talkHead();
   readRowsSoon();
 }
-// A new install's first screen: what to type, and a few asks to start from.
+// A new install's first screen: what to type, and three asks to start from, the first-week tips' own (usage_tips.py).
 const firstAsk = () => h('div', { class: 'empty first' }, h('p', {}, 'Ask for something in plain words. For example:'),
   ...FIRST_ASKS.map((t) => h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, ...t)));
-const FIRST_ASKS = [['What is on ', h('b', {}, 'tomorrow'), '?'], ['Find me an hour with ', h('b', {}, 'Dana'), ' next week.'],
-  ['Reply to ', h('b', {}, 'Sam'), ' and say Tuesday works.']];
+const FIRST_ASKS = [['What is on ', h('b', {}, 'tomorrow'), '?'], ['Write a reply to ', h('b', {}, 'Sam'), ' and say Tuesday works.'],
+  ['Find 30 minutes with ', h('b', {}, 'Alex'), ' next week.']];
 async function olderRows() {
   const ch = S.channel, th = S.threads.get(ch);
   if (!th || !th.more || th.paging) return;
@@ -2336,10 +2368,11 @@ function apply(type, data, seq = 0) {
     const i = S.channels.findIndex((c) => c.id === data.id);
     if (i >= 0) S.channels[i] = { ...S.channels[i], ...data }; else S.channels.push(data);
     // A new room's event names no project: the list read once the bot has bound it gives its project's name.
-    if (i < 0 && data.kind === 'room') [3000, 15000].forEach((ms) => setTimeout(recount, ms));
+    if (i < 0 && data.kind === 'room') { S.newRooms.add(data.id); [3000, 15000].forEach((ms) => setTimeout(recount, ms)); }
     takeCounts(data.id, data);
     passed(data.id, seq);
     renderChannels();
+    if ($('explorer') && $('explorer').open) exDraw();
     // A channel event can follow rows stored with no event of their own (the
     // history the bot copies in when it starts): the open channel reads its
     // threads again. Another channel reads them when it is opened.
@@ -3484,7 +3517,7 @@ function shape() {
   if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
   fitTag();
   fitScrim();
-  chipInView();
+  if (S.ready && $('channel-list').clientWidth !== S.chipW) renderChannels(); // the bar holds what its new width fits
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -4760,10 +4793,80 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
   '#EE220C', '#D31876', '#004D80', '#006C65', '#017100', '#F27200', '#B51800', '#970E53',
   '#FFFFFF', '#D6D5D5', '#929292', '#5E5E5E', '#000000'];
 
+/* -- The project explorer: every project, found, picked, pinned ---------- */
+
+// Projects, at the end of the colours, opens every project (docs/webchat.md, The project explorer): a search field
+// with the focus, filters by the project's status (Active by default, Dormant, Closed for closed and completed ones,
+// Archived for the rooms put away), and a row per project with its colour, its name, what waits on the owner there,
+// its unread count, when it last moved, a pin that keeps it in the top bar and its menu. Waiting ones first, then the
+// most recent; grouped by the store's domain when the projects use more than one. A row picks its project and closes
+// the explorer. The arrows move, Enter opens, Escape closes. New project is at its foot.
+const EX = { by: 'active', at: 0, rows: [] };
+const EX_BY = [['active', 'Active'], ['dormant', 'Dormant'], ['closed', 'Closed'], ['archived', 'Archived']];
+const exState = (c) => (c.archived ? 'archived' : { dormant: 'dormant', closed: 'closed', completed: 'closed' }[(c.project || {}).status] || 'active');
+function exDraw() {
+  const terms = wordsOf(fold($('ex-q').value.trim())), places = S.channels.filter((c) => c.kind === 'room' && !c.hidden);
+  const counts = Object.fromEntries(EX_BY.map(([k]) => [k, places.filter((c) => exState(c) === k).length]));
+  $('ex-by').replaceChildren(...EX_BY.filter(([k]) => k === 'active' || counts[k]).map(([k, label]) => h('button', { type: 'button',
+    class: 'chip-f' + (EX.by === k ? ' on' : ''), 'aria-pressed': String(EX.by === k), onclick: () => { EX.by = k; EX.at = 0; exDraw(); $('ex-q').focus(); } },
+  label, h('span', { class: 'n' }, String(counts[k])))));
+  EX.rows = places.filter((c) => exState(c) === EX.by && (!terms.length || fits(terms, `${channelName(c)} ${roomSlug(c)}`)))
+    .sort((a, b) => waitingIn(b) - waitingIn(a) || (b.last_at || 0) - (a.last_at || 0));
+  const domains = [...new Set(EX.rows.map((c) => (c.project || {}).domain || ''))];
+  const dom = (c) => (c.project || {}).domain || '';
+  if (domains.length > 1) EX.rows.sort((a, b) => Number(!dom(a)) - Number(!dom(b)) || dom(a).localeCompare(dom(b))); // no domain: Other, last
+  EX.at = Math.min(EX.at, Math.max(0, EX.rows.length - 1));
+  let group = null;
+  $('ex-list').replaceChildren(...EX.rows.flatMap((c, i) => {
+    const d = (c.project || {}).domain || '', head = domains.length > 1 && d !== group ? h('li', { class: 'f-head', role: 'presentation' }, cap(d) || 'Other') : null;
+    group = d;
+    const w = waitingIn(c), n = countFor(c), meta = [w ? `${w} waiting` : '', n ? `${n} unread` : '', c.last_at ? when(c.last_at, true) : ''].filter(Boolean).join(' · ');
+    return [head, h('li', { id: `ex-${i}`, role: 'option', class: 'f-row ex-row room' + (i === EX.at ? ' on' : ''), 'aria-selected': String(i === EX.at),
+      css: c.color ? { '--room-color': c.color } : null, onclick: (e) => { if (!e.target.closest('button')) exGo(c); } },
+    h('span', { class: 'f-main' }, h('span', { class: 'f-title' }, channelName(c)), meta ? h('span', { class: 'f-detail' }, meta) : null),
+    c.archived ? null : h('button', { type: 'button', class: 'icon ex-pin' + (c.pinned ? ' on' : ''), 'aria-pressed': String(Boolean(c.pinned)),
+      'aria-label': c.pinned ? `Unpin ${channelName(c)} from the top bar` : `Pin ${channelName(c)} to the top bar`, onclick: () => exPin(c) }, c.pinned ? '★' : '☆'),
+    h('button', { type: 'button', class: 'icon ex-menu', 'aria-label': `${channelName(c)}: options`, onclick: () => { $('explorer').close(); roomMenu(c.id); } }, '⋯'))];
+  }).filter(Boolean), ...(EX.rows.length ? [] : [h('li', { class: 'f-head', role: 'presentation' }, terms.length ? 'No project has those words.' : 'None here.')]));
+  if (EX.rows.length) $('ex-q').setAttribute('aria-activedescendant', `ex-${EX.at}`); else $('ex-q').removeAttribute('aria-activedescendant');
+}
+function exGo(c) { $('explorer').close(); goTo(hashFor(c.id)); }
+async function exPin(c) {
+  try { apply('channel', await call('PATCH', `/channels/${enc(c.id)}`, { pinned: !c.pinned })); } catch (e) { toast(`Not changed: ${e.message}`); return; }
+  exDraw();
+}
+function openExplorer() {
+  if (!$('explorer')) {
+    const field = h('input', { id: 'ex-q', type: 'search', placeholder: 'Find a project', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go',
+      'aria-label': 'Find a project', role: 'combobox', 'aria-controls': 'ex-list', 'aria-expanded': 'true' });
+    const dlg = h('dialog', { id: 'explorer', 'aria-label': 'Projects' },
+      h('div', { class: 'f-top' }, field, h('button', { type: 'button', class: 'btn small plain', onclick: () => dlg.close() }, 'Close')),
+      h('div', { id: 'ex-by', role: 'group', 'aria-label': 'Which projects' }), h('ul', { id: 'ex-list', role: 'listbox', 'aria-label': 'Projects' }),
+      h('div', { class: 'ex-foot' }, h('button', { type: 'button', id: 'ex-new', class: 'btn small', onclick: () => { dlg.close(); newProject(); } }, 'New project')));
+    field.addEventListener('input', () => { EX.at = 0; exDraw(); });
+    field.addEventListener('keydown', (e) => {
+      const n = EX.rows.length;
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && n) {
+        e.preventDefault();
+        EX.at = (EX.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+        exDraw();
+        $(`ex-${EX.at}`).scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && !e.isComposing && EX.rows[EX.at]) { e.preventDefault(); exGo(EX.rows[EX.at]); }
+    });
+    document.body.append(dlg);
+  }
+  $('ex-new').hidden = !roomsOn();
+  Object.assign(EX, { by: 'active', at: 0 });
+  $('ex-q').value = '';
+  exDraw();
+  if (!$('explorer').open) $('explorer').showModal();
+  $('ex-q').focus();
+}
+
 function roomMenu(id, mode = 'menu') {
   const c = chan(id) || { kind: 'room', id: '' }, dlg = $('room-menu');
-  if (!hasMenu(c) || (!c.id && mode !== 'all')) return;
-  const name = c.id ? channelName(c) : 'Projects';
+  if (!hasMenu(c) || !c.id) return;
+  const name = channelName(c);
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, 'Cancel');
   const item = (label, next, cls = '') => h('button', { type: 'button', class: `sheet-item ${cls}`, onclick: next }, label);
   const error = h('p', { class: 'error', id: 'room-menu-error', 'aria-live': 'polite' });
@@ -4771,11 +4874,7 @@ function roomMenu(id, mode = 'menu') {
     rename: () => [h('label', { for: 'room-menu-name' }, 'New name'),
       h('input', { id: 'room-menu-name', value: name, maxlength: 60, autocomplete: 'off', enterkeyhint: 'done', 'aria-describedby': 'room-menu-error' }),
       error, h('div', { class: 'dialog-actions' }, cancel, h('button', { type: 'submit', class: 'btn primary' }, 'Save'))],
-    all: () => { const old = S.channels.filter((r) => r.kind === 'room' && r.archived && !r.hidden), to = (r) => () => roomMenu(r.id);
-      return [...rooms().map((r) => item(channelName(r), to(r), 'room')), rooms().length ? null : h('p', { class: 'sheet-note' }, 'No projects yet.'),
-        old.length ? h('h3', {}, 'Archived') : null, ...old.map((r) => item(channelName(r), to(r), 'room old')),
-        roomsOn() ? item('New project', newProject) : null, cancel]; },
-    archive: () => [h('p', {}, `Archive ${name}? Its conversations stay, and More lists it under Archived.`),
+    archive: () => [h('p', {}, `Archive ${name}? Its conversations stay, and Projects lists it under Archived.`),
       error, h('div', { class: 'dialog-actions' }, cancel, h('button', { type: 'submit', class: 'btn primary danger' }, 'Archive'))],
     menu: () => {
       const mute = item(c.muted ? 'Unmute' : 'Mute', () => roomDo(c, c.muted ? 'unmute' : 'mute'));
@@ -5260,7 +5359,7 @@ async function init() {
   $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
   $('talk-q').addEventListener('input', drawRows);
   $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
-  $('all-rooms').addEventListener('click', () => roomMenu('', 'all'));
+  $('all-rooms').addEventListener('click', () => openExplorer());
   $('give-file').addEventListener('click', () => $('give-input').click());
   $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
   $('tag').addEventListener('click', tagPick);

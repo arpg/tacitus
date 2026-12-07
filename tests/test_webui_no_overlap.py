@@ -79,7 +79,12 @@ def _states(page, stub, size):
     def more():
         home()
         page.click("#all-rooms")
-        page.wait_for_selector("#room-menu[open]")
+        page.wait_for_selector("#explorer[open] .ex-row")
+
+    def more_found():
+        more()
+        page.fill("#ex-q", "project 1")
+        page.wait_for_selector("#explorer[open] .ex-row")
 
     def colour():
         home()
@@ -131,11 +136,12 @@ def _states(page, stub, size):
     if kb:
         return [("conversation", keyed(main_talk)), ("long title", keyed(long_title)),
                 ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
-                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag))]
+                ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
+                ("the project explorer", keyed(more, "#ex-q"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
               ("search in a conversation", search), ("project tag", tag),
-              ("more", more), ("a colour's menu", colour), ("to read's menu", to_read),
+              ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),
               ("settings: home", settings("home")), ("settings: models", settings("routing")),
               ("settings: transcripts", settings("transcripts")), ("find", find)]
@@ -171,7 +177,7 @@ def test_nothing_collides_in_the_dark(app, scheme):
     page, stub, errors = L.open_app(app, size, scheme=scheme)
     found = []
     for name, step in [(n, s) for n, s in _states(page, stub, size)
-                       if n in ("home", "conversation", "project tag", "more", "long reply halfway")]:
+                       if n in ("home", "conversation", "project tag", "the project explorer", "long reply halfway")]:
         L.reset(page)
         step()
         found += [f"[{name}] {v}" for v in L.violations(page)]

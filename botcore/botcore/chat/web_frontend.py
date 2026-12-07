@@ -445,6 +445,8 @@ RESERVED_CHANNEL_IDS = frozenset({"needs", "status"})
 # A room's color in the app's menu (docs/webchat.md, Rooms): the grid of
 # six columns the color menu shows, the greys last. A new room gets one of
 # the first 24 at random; the owner picks any of them from the room's menu.
+# A project's status in the store (project_store): the explorer shows active ones first.
+PROJECT_STATUSES = ("active", "dormant", "closed", "completed")
 ROOM_COLORS = (
     "#56C1FF", "#73FDEA", "#88FA4E", "#FFF56D", "#FF968D", "#FF8AD8",
     "#00A2FF", "#16E7CF", "#61D836", "#FFD932", "#FF644E", "#FF42A1",
@@ -1141,6 +1143,9 @@ class WebStore:
             if "color" not in cols:
                 # A store from before room colors: each room gets one at start (color_rooms).
                 self._conn.execute("ALTER TABLE channels ADD COLUMN color TEXT")
+            if "pinned" not in cols:
+                # A store from before pins: no room is pinned to the top bar.
+                self._conn.execute("ALTER TABLE channels ADD COLUMN pinned INT DEFAULT 0")
             cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(push_subscriptions)")}
             if "last_seen" not in cols:
                 # A store from before: a subscription counts as posted when made.
@@ -1317,7 +1322,7 @@ class WebStore:
         last = self._one("SELECT MAX(posted_at) AS t FROM messages WHERE channel=?", (cid,))
         out = {"id": cid, "name": row["name"] or "", "kind": row["kind"] or "room",
                "archived": bool(row["archived"]), "description": row["description"] or "",
-               "muted": bool(row["muted"]), "color": row["color"] or "",
+               "muted": bool(row["muted"]), "color": row["color"] or "", "pinned": bool(row["pinned"]),
                "last_at": last["t"] if last else None, **self._counts(cid)}
         if out["kind"] == "dm":
             out["waiting"] = sum(self.waiting_cards(cid).values()) + self.waiting_elsewhere(cid)
@@ -2378,6 +2383,20 @@ class WebStore:
             if row is None or (row["color"] or "") == color:
                 return self._channel_json(row) if row else None
             self._conn.execute("UPDATE channels SET color=? WHERE id=?", (color, cid))
+            out = self._channel_json(self._conn.execute(
+                "SELECT * FROM channels WHERE id=?", (cid,)).fetchone())
+            self._emit("channel", cid, cid, out)
+            return out
+        return self._transaction(run)
+
+    def set_pinned(self, cid: str, pinned: bool) -> dict | None:
+        """Pin a room to the top bar, or let it go; a `channel` event when it
+        changed. None when there is no such channel."""
+        def run() -> dict | None:
+            row = self._conn.execute("SELECT * FROM channels WHERE id=?", (cid,)).fetchone()
+            if row is None or bool(row["pinned"]) == pinned:
+                return self._channel_json(row) if row else None
+            self._conn.execute("UPDATE channels SET pinned=? WHERE id=?", (int(pinned), cid))
             out = self._channel_json(self._conn.execute(
                 "SELECT * FROM channels WHERE id=?", (cid,)).fetchone())
             self._emit("channel", cid, cid, out)
@@ -4203,8 +4222,9 @@ class WebFrontend(ChatFrontend):
         return {cid} if row is not None and row["kind"] == "room" else set()
 
     def projects_of_rooms(self) -> dict[str, dict]:
-        """{room id: {"id", "name"}} from the host (room_projects); {} without
-        one or when it fails (logged)."""
+        """{room id: {"id", "name", "status", "domain"}} from the host
+        (room_projects): the project explorer filters by the status and
+        groups by the domain; {} without one or when it fails (logged)."""
         if self.room_projects is None:
             return {}
         try:
@@ -4212,7 +4232,9 @@ class WebFrontend(ChatFrontend):
         except Exception as e:
             log.warning("web chat: the rooms' projects could not be read: %s", e)
             return {}
-        return {str(k): {"id": str(v.get("id") or ""), "name": card_text.one_line(str(v.get("name") or ""), 60)}
+        return {str(k): {"id": str(v.get("id") or ""), "name": card_text.one_line(str(v.get("name") or ""), 60),
+                         "status": str(v.get("status") or "active") if str(v.get("status") or "active") in PROJECT_STATUSES else "active",
+                         "domain": card_text.one_line(str(v.get("domain") or ""), 30)}
                 for k, v in (got or {}).items() if isinstance(v, dict) and v.get("id")}
 
     def room_hint(self, channel: str, text: str) -> dict | None:
@@ -5618,6 +5640,19 @@ class WebFrontend(ChatFrontend):
             raise _HttpError(400, "Pick one of the colors in the room's menu.")
         return self.store.set_color(channel, color) or ch
 
+    def web_pin(self, channel: str, pinned: Any) -> dict:
+        """Pin a room to the top bar (the project explorer's pin), or let it
+        go: its row, sent to every open app as a `channel` event. Kept where
+        the room's color is, this app's alone."""
+        ch = self.store.channel(channel)
+        if ch is None:
+            raise _HttpError(404, "There is no such place.")
+        if ch["kind"] != "room":
+            raise _HttpError(400, "Only a project can be pinned.")
+        if not isinstance(pinned, bool):
+            raise _HttpError(400, "pinned is true or false.")
+        return self.store.set_pinned(channel, pinned) or ch
+
     def web_mute(self, channel: str, muted: bool) -> dict:
         """Mute a channel, or unmute it: its row. A muted channel's unread
         count adds nothing to the app's menu badge or tab title, and the
@@ -6054,6 +6089,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             body = self._read_json()
             if isinstance(body, dict) and set(body) == {"color"}:
                 self._json(200, fe.web_color(segs[1], body["color"]))
+                return None
+            if isinstance(body, dict) and set(body) == {"pinned"}:
+                self._json(200, fe.web_pin(segs[1], body["pinned"]))
                 return None
             row, after = fe.web_rename(segs[1], body.get("name"))
             self._json(200, row)

@@ -122,9 +122,11 @@ body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { 
   padding: max(4px, env(safe-area-inset-top)) 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
 #channels > .brand { flex: none; margin-right: 4px; }
-/* The colours scroll in their row; More stays at its end, never under it. */
+/* The colours that fit on one line; Projects stays at the row's end, with the count of the ones left out. */
 #chips { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
-#channel-list { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+#channel-list { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; } /* what fits, whole (app.js, renderChannels) */
+body.no-rooms #chips { display: none; } /* no project: the name, Find and the icons */
+#all-rooms .badge { margin-left: 2px; }
 #channel-list::-webkit-scrollbar { display: none; }
 #chips .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--border-strong); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit;
@@ -783,7 +785,7 @@ html:has(> body.talk-full) { background: var(--panel); }
 body.kb #composer { padding-bottom: 8px; } /* the keyboard covers the home bar's inset */
 body:is(.kb, .low) #tag-box > .h-label { display: none; }
 @media (max-width: 559px) { body.kb.talk-full :is(#to-claude, #thread-state) { display: none; } } /* back once the keyboard is down */
-body.kb :is(#phone, #settings, #status, #room, #welcome, #modal, #room-menu, #file-sheet, #commute-sheet, #find) {
+body.kb :is(#phone, #settings, #status, #room, #welcome, #modal, #room-menu, #file-sheet, #commute-sheet, #find, #explorer) {
   margin-block: max(8px, env(safe-area-inset-top)) auto; max-height: calc(var(--app-h, 100dvh) - 16px - env(safe-area-inset-top)); }
 @media (max-width: 600px) { body.kb #find { margin: 0; height: var(--app-h, 100dvh); max-height: none; } }
 body.kb :is(#toast, #app-update) { bottom: calc(100% - var(--app-h, 100%) + 72px); }
@@ -1148,7 +1150,7 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
   border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg); overflow: hidden; }
 #find[open] { display: flex; flex-direction: column; }
 #find::backdrop { background: var(--scrim); }
-#find .f-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-bottom: 1px solid var(--border); }
+:is(#find, #explorer) .f-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 6px; border-bottom: 1px solid var(--border); }
 #find-q { flex: 1; min-width: 0; padding: 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 17px; outline: none; }
 #find-q::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 #find-kinds { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 2px; }
@@ -1157,20 +1159,31 @@ a.h-row .h-title { text-decoration: underline; text-underline-offset: 2px; }
 .chip-f.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .chip-f .n { font-weight: 400; opacity: .75; }
 #find-note { margin: 0; padding: 10px 16px 0; color: var(--muted); font-size: 13px; }
-#find-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 6px 8px 8px; overflow-y: auto; }
-#find .f-head { padding: 10px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
-#find .f-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border-radius: var(--r-m); cursor: pointer; }
-#find .f-row.on { background: var(--hover); }
-#find .f-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#find :is(.f-title, .f-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#find .f-title { font-weight: 600; } #find .f-messages .f-title { font-weight: 400; }
-#find .f-detail { color: var(--muted); font-size: 13px; }
+#find-list, #ex-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 6px 8px 8px; overflow-y: auto; }
+/* The project explorer (app.js, openExplorer): Find's shape, a row per project with its colour, its pin and its menu. */
+#explorer { width: min(calc(100% - 32px), 560px); max-height: 80vh; margin-top: 10vh; padding: 0; border: 1px solid var(--border-strong);
+  border-radius: var(--r-xl); background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg); overflow: hidden; }
+#explorer[open] { display: flex; flex-direction: column; } #explorer::backdrop { background: var(--scrim); }
+#ex-q { flex: 1; min-width: 0; padding: 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 17px; outline: none; }
+#ex-by { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px 2px; }
+#explorer .ex-row::before { margin-right: 0; }
+#explorer .ex-row .icon { width: 36px; height: 36px; color: var(--muted); font-size: 18px; }
+#explorer .ex-pin.on { color: var(--warn); }
+.ex-foot { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--border); }
+body.kb :is(#ex-by, .ex-foot) { display: none; } /* the keyboard up: the field and the rows it finds */
+:is(#find, #explorer) .f-head { padding: 10px 10px 4px; color: var(--muted); font-size: 12px; font-weight: 700; }
+:is(#find, #explorer) .f-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border-radius: var(--r-m); cursor: pointer; }
+:is(#find, #explorer) .f-row.on { background: var(--hover); }
+:is(#find, #explorer) .f-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+:is(#find, #explorer) :is(.f-title, .f-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#find, #explorer) .f-title { font-weight: 600; } #find .f-messages .f-title { font-weight: 400; }
+:is(#find, #explorer) .f-detail { color: var(--muted); font-size: 13px; }
 #find .f-tag { flex: none; padding: 1px 8px; border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 12px; font-weight: 600; }
 #find .f-tag.open { background: color-mix(in srgb, var(--ok) 14%, transparent); color: color-mix(in srgb, var(--ok) 65%, var(--text)); } #find .f-tag.waiting { background: var(--warn-soft); color: var(--warn-text); }
 #find .f-ask { margin-top: 6px; border-top: 1px solid var(--border); border-radius: 0 0 var(--r-m) var(--r-m); }
 #find .f-ask .f-title { color: var(--accent); }
 @media (max-width: 600px) {
-  #find { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  #find, #explorer { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   #find .f-row { min-height: 52px; }
 }
-@media (pointer: coarse) { .chip-f, #find .f-top .btn { min-height: 44px; } }
+@media (pointer: coarse) { .chip-f, :is(#find, #explorer) .f-top .btn, .ex-foot .btn { min-height: 44px; } #explorer .ex-row .icon { width: 44px; height: 44px; } }

@@ -65,7 +65,7 @@ def offer_app(app, size):
 
 
 def rooms_list(page, size):
-    """The projects' colours in the top bar (a row that scrolls on a phone)."""
+    """The projects' colours in the top bar (the ones that fit its line)."""
     return page.locator("#channel-list .chip.room .c-name")
 
 
@@ -116,7 +116,9 @@ def test_open_a_room_opens_it_once_and_the_offer_goes(app, size):
     page.reload()
     expect(page.locator(LONG)).to_be_visible()                          # Home drawn again, the other offer kept
     expect(page.locator(OFFER)).to_have_count(0)
-    expect(page.locator("#channel-list .chip.room .c-name").filter(has_text="harbor-survey")).to_have_count(1)
+    page.click("#all-rooms")  # after a reload a project with no message yet is in the explorer, if not on the bar
+    expect(page.locator("#explorer .ex-row", has_text="harbor-survey")).to_have_count(1)
+    page.keyboard.press("Escape")
     settled(page)
     wait_for(lambda: stub.room_presses, equals=["harbor-survey"])       # pressed once, opened once
     assert not errors, errors
