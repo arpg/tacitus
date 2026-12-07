@@ -346,7 +346,7 @@ def test_a_card_push_and_the_answer_that_follows_buzz_once(pushing):
            thread_ts=key)
     f.post("main", "Draft created; the Send button is in your DM.", thread_ts=key)
     time.sleep(0.2)
-    assert [(p["title"], p["body"], u) for p, u in f.sent] == [("Action request", "Send this draft?", "high")]
+    assert [(p["title"], p["body"], u) for p, u in f.sent] == [("A card to tap", "Send this draft?", "high")]
 
 
 @needs_push
@@ -371,7 +371,7 @@ def test_a_reply_and_the_card_under_it_buzz_once_with_the_card_s_title(tmp_path,
         f.post("main", "Two meetings.", thread_ts=other)
         assert until(lambda: len(f.sent) == 2)
         assert [(p["title"], p["body"], u) for p, u in f.sent] == [
-            ("Action request", "Send this draft?", "high"), ("Tacitus replied", "Two meetings.", "normal")]
+            ("A card to tap", "Send this draft?", "high"), ("Tacitus replied", "Two meetings.", "normal")]
         read = owner_says(f, "main", "And Friday?")
         f.post("main", "Nothing on Friday.", thread_ts=read)
         owner_says(f, "main", "Thanks.", read)   # he read it: its push is dropped
@@ -461,13 +461,13 @@ def test_the_day_s_reply_cards_push_once(pushing):
     assert until(lambda: len(f.sent) == 1)
     time.sleep(0.2)
     ((payload, urgency),) = f.sent
-    assert (payload["title"], payload["body"], urgency) == ("Action requests", "3 replies wait for you.", "high")
+    assert (payload["title"], payload["body"], urgency) == ("Cards to tap", "3 replies wait for you.", "high")
     assert payload["tag"] == f"dm/{refs[-1].thread_key}" and payload["url"].endswith(f"/{refs[-1].id}")
     f.sent.clear()
     with f.one_push(lambda n: f"{n} replies wait for you."):
         f.post_card("dm", card())
     assert until(lambda: len(f.sent) == 1)
-    assert (f.sent[0][0]["title"], f.sent[0][0]["body"]) == ("Action request", "Send this draft?")
+    assert (f.sent[0][0]["title"], f.sent[0][0]["body"]) == ("A card to tap", "Send this draft?")
     f.sent.clear()
     with f.one_push(lambda n: "never"):
         pass
@@ -564,7 +564,7 @@ def test_quiet_hours_hold_a_briefing_and_a_reply_until_they_end(pushing):
     f.post_card("dm", card())                               # and so does a card
     assert until(lambda: len(f.sent) == 2)
     time.sleep(0.2)
-    assert sorted(s[0]["title"] for s in f.sent) == ["Action request", "Tacitus"]
+    assert sorted(s[0]["title"] for s in f.sent) == ["A card to tap", "Tacitus"]
     queued = {q["tag"]: q for q in f.store.push_queued()}
     assert set(queued) == {f"main/{b.thread_key}", f"main/{key}", f"r1/{rkey}"}
     assert {q["due_at"] for q in queued.values()} == {end}
@@ -1011,7 +1011,7 @@ def test_a_settled_card_clears_its_notifications_once(pushing):
     tag = f"dm/{ref.thread_key}"
     assert f.sent[0][0]["tag"] == tag
     assert f.replace_card_with_status(ref, ":hourglass_flowing_sand: Sending...")
-    assert until(lambda: clears(f) == [{"type": "clear", "tag": tag, "title": "Action request"}])
+    assert until(lambda: clears(f) == [{"type": "clear", "tag": tag, "title": "A card to tap"}])
     f.push._last = {k: t - 121 for k, t in f.push._last.items()}   # past the thread's two minutes
     f.post_card("dm", card(), thread_ts=ref.thread_key)
     assert until(lambda: len(shown(f)) == 2)
@@ -1056,7 +1056,7 @@ def test_a_mirrored_owner_reply_clears_like_one_from_the_app(tmp_path):
         f.mirror_post(MessageRef("stream:7", "1002", key, time.time()), "Sent it myself.",
                       "owner")
         assert until(lambda: clears(f) == [{"type": "clear", "tag": f"stream:7/{key}",
-                                            "title": "Action request"}])
+                                            "title": "A card to tap"}])
     finally:
         f.stop()
 
@@ -1077,7 +1077,7 @@ def test_a_card_settled_on_the_primary_clears_like_one_settled_here(tmp_path):
         assert until(lambda: len(f.sent) == 1)
         f.mirror_card_status(ref, ":white_check_mark: Sent.")
         assert until(lambda: clears(f) == [{"type": "clear", "tag": f"stream:7/{key}",
-                                            "title": "Action request"}])
+                                            "title": "A card to tap"}])
         f.mirror_card_status(ref, ":white_check_mark: Sent.")
         f.mirror_card_status(MessageRef("stream:7", "1003", "stream:7:topic:other", time.time()),
                              ":white_check_mark: Sent.")

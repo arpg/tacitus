@@ -566,7 +566,7 @@ def turn_prompt(step: dict, day: str) -> str:
         lines += [f"Draft a short note that passes this on to {_c._one(step.get('to'), 80)}, from what the item "
                   "and its thread hold, with the writer: SAY from the DECISION, KNOW from the WHY. Take the "
                   "address from the thread's own people or the records; never guess one, and if there is none, "
-                  "say so and stop. Create it as a draft: its Send card goes to his Action requests."]
+                  "say so and stop. Create it as a draft: its Send card waits for him on Home."]
     else:
         lead = step.get("lead") or ""
         lines += ["Write the reply in his voice with the writer (email_writer.py). The brief's SAY is his "

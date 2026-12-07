@@ -42,7 +42,7 @@ page.
 1. **The folder list is the owner's.** `<private_dir>/transcripts.json`
    holds the folders and the automatic-import setting. The resident cannot
    read or write it. A change comes from the owner's shell, the Settings
-   page (the bot's process), or the owner's own words in chat: a chat turn
+   page (Meeting transcripts, applied in the bot's process), or the owner's own words in chat: a chat turn
    runs `transcript_watch.py add-folder --path ... --quote "..."`, which in
    a resident process only stages the change (`owner_staged.py`). After
    the turn the bot applies it as the owner when the quote is the owner's
@@ -177,11 +177,19 @@ python3 preprocessor/transcript_watch.py status
 python3 preprocessor/transcript_watch.py tick --dry-run
 ```
 
-**On the Settings page.** Not yet: the page has no row for it. The
-functions are ready for the web app to draw one: the bot's process calls
-`status()`, `add_folder(path, how="settings")`, `remove_folder(path,
-how="settings")` and `set_auto(on, how="settings")`; each change refused
-says why in one plain sentence (`Refused`).
+**On the Settings page.** Settings, Meeting transcripts: one row with the
+folders named so far (each with its problem, such as the macOS
+permission, and Remove), a field to add one by its full path, and the
+choice Ask me first or Import at once. Each change is one save to
+`/api/settings/transcripts`, which only the owner's own web chat may send
+(never a relayed request; the row is hidden in a copy reached through the
+relay). The bot's process applies it as the owner's shell would
+(`transcript_watch.WebSettings`: `add_folder`, `remove_folder` and
+`set_auto` with `how="settings"`), with the same folder checks, and a
+refusal shows its one plain sentence under the row. A resident process
+that calls those functions is refused, so a chat turn still only stages a
+change. Home's Settings page registers the row's page beside it
+(`home_screen.HomeSettings`).
 
 The resident reads its copy of the list and the setting in
 `<EA_DIR>/state/transcript-folders.json`, which the owner's process
@@ -280,7 +288,7 @@ by `ea-chat-bot.py` (docs/dev/bot-split.md, How a part is wired):
    `remove-folder *`, `auto *` and `status*`, so a chat turn can answer a
    plain post and stage a folder. Not `tick`: the pass runs as the owner.
 
-The kind `transcript` is named "Meeting transcript" in Action requests
+The kind `transcript` is named "Meeting transcript" on its card's Home item
 (`botcore/botcore/chat/action_requests.py`).
 
 ## The filing step

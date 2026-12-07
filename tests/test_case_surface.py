@@ -131,7 +131,7 @@ def rows_of(*cases):
 def test_each_kind_has_one_line_in_its_own_words():
     assert C.line(review(), TODAY) == "Review for Pat Lee: report due Tue Dec 1."
     assert C.line(new_review(), TODAY) == ("Review for Jordan Park: asked Nov 22, report due Mon Dec 14. "
-                                           "Will you do this review? Answer in Action requests.")
+                                           "Will you do this review? Answer on its card.")
     assert C.line(form(), TODAY) == "Form for Compliance Office: due Fri Nov 27."
     assert C.line(report(), TODAY) == "Report for Program Office: 1 of 3 delivered. Next due Fri Dec 4: 2 parts."
     assert C.name(review()) == "Paper review for Pat Lee" and C.name(form()) == "Disclosure form for Compliance Office"
@@ -328,7 +328,7 @@ def test_one_list_for_every_case_under_one_plain_heading(mountain, priv):
     only = _post([review(), new_review()])
     text, _ = rb.run("morning-briefing", only, run_id="r", now=NOW, chat=_model(EMPTY), dry_run=True,
                      audit=lambda *a, **k: {}, rooms=lambda *a, **k: [])
-    assert ":memo: *Reviews you are doing* (2)" in text and "Will you do this review? Answer in Action requests." in text
+    assert ":memo: *Reviews you are doing* (2)" in text and "Will you do this review? Answer on its card." in text
 
 
 def test_the_afternoon_names_cases_due_today_under_the_kinds_heading(mountain, priv):
@@ -471,7 +471,7 @@ def test_an_answer_runs_the_stores_verbs_and_one_turn_for_the_rest(monkeypatch):
     assert quiet == {"ok": True, "said": "You said no. Nothing is sent."} and calls[-1] == ["decline", "--case", "fm-1"]
     got = C.answer(review(), "delivered", dest="rp1", runner=runner)
     assert got["said"] == "Returned."
-    assert calls[-1] == ["record-delivered", "--part", "rp1", "--evidence", "the owner said so in Action requests"]
+    assert calls[-1] == ["record-delivered", "--part", "rp1", "--evidence", "the owner said so on the case's card"]
     assert not C.answer(review(), "delivered", runner=runner)["ok"]
     undated = form()
     undated["parts"][0]["due"] = ""
@@ -759,7 +759,7 @@ def test_home_opens_a_case_item_and_its_choice_runs_the_case_hook(monkeypatch, t
     assert it["kind"] == "case" and it["label"] == "Review"
     assert it["brief"]["what"] == "Paper review for Pat Lee."
     # no card of its own in Action requests (one list, or none up yet): no
-    # Open it in Action requests, a button that would lead nowhere
+    # Open its card, a button that would lead nowhere
     assert [c["id"] for c in it["choices"]] == ["case:draft", "case:date_pick", "start"]
     f = I.find(src, "case:rv-1")
     f.item["href"] = "#/dm/t1/m1"

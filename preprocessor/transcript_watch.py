@@ -53,8 +53,8 @@ conversation; Skip empties the assistant's copy and records the skip. The
 seen index keeps every file, so neither is ever offered again.
 
 The folders change only by the owner: his shell (the CLI below), the
-Settings page (add_folder, remove_folder, set_auto in the bot's process),
-or his own words in chat. A resident process that runs add-folder,
+Settings page (WebSettings: add_folder, remove_folder, set_auto in the
+bot's process), or his own words in chat. A resident process that runs add-folder,
 remove-folder or auto stages the change (owner_staged.py); the bot applies
 it after the turn when its --quote is the owner's own words in his message
 and names the folder (its path or its last part).
@@ -1147,6 +1147,38 @@ def status() -> dict:
                         "problem": fs.get("error") or "", "last_scan": fs.get("last_scan")})
     return {"folders": folders, "auto_import": cfg["auto_import"], "offers": counts,
             "last_tick": st.get("last_tick"), "bot_step": bot_alive()}
+
+
+class WebSettings:
+    """The web app's Settings row (docs/transcripts.md, Settings), served
+    by the bot's process as `/api/settings/transcripts`: GET the folders
+    named so far, each with its problem in plain words, and the automatic
+    import choice; POST one change, `{"add": <path>}`, `{"remove": <path>}`
+    or `{"auto": true | false}`, which the owner's own web chat alone may
+    send (the front end refuses a relayed one). The change runs here, in
+    the owner's process, as his shell's would (add_folder, remove_folder,
+    set_auto, `how` "settings"); a resident process is refused by them, so
+    a chat turn still only stages. A refusal is a ValueError with its one
+    plain sentence, which the page shows."""
+
+    def get(self) -> dict:
+        st = status()
+        return {"folders": [{"path": f["path"], "problem": f["problem"]} for f in st["folders"]],
+                "auto_import": st["auto_import"], "max": MAX_FOLDERS}
+
+    def save(self, body, who: dict | None = None) -> dict:
+        if not isinstance(body, dict) or len(body) != 1:
+            raise ValueError("Make one change at a time.")
+        (key, value), = body.items()
+        if key in ("add", "remove") and isinstance(value, str) and value.strip():
+            (add_folder if key == "add" else remove_folder)(value, how="settings")
+        elif key == "auto" and isinstance(value, bool):
+            set_auto(value, how="settings")
+        else:
+            raise ValueError("Name a folder to add or remove, or pick how new transcripts come.")
+        print(f"transcript_watch: Settings changed {key} "
+              f"({str((who or {}).get('credential') or 'unknown')[:20]})", file=sys.stderr)
+        return {**self.get(), "saved": True}
 
 
 def view_path() -> Path:

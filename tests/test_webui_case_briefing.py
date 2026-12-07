@@ -176,7 +176,7 @@ def test_a_step_presses_the_case_cards_own_answer(app):
     deeper = block.locator(".h-deeper")
     deeper.get_by_role("button", name="Draft the letter").click()
     wait_for(lambda: stub.letter_presses == [(CID, "draft", "", "")])
-    expect(block.locator(".h-note")).to_have_text("Tacitus is on it. Its card is in Action requests.")
+    expect(block.locator(".h-note")).to_have_text("Tacitus is on it. Its card is on Home.")
     wait_for(lambda: [a["choice"] for a in stub.acts], equals=["step:s1"])
     # the date step asks for its day first, then sets the case's one date
     block = opened(page) if block.locator(".h-body").is_hidden() else block
@@ -210,7 +210,7 @@ def test_a_step_that_asks_first_needs_the_owners_yes(app):
     page.once("dialog", lambda d: d.accept())
     step.click()
     wait_for(lambda: stub.letter_presses == [(CID, "submitted", "ld-p1", "")])
-    expect(block.locator(".h-note")).to_have_text("Tacitus is on it. Its card is in Action requests.")
+    expect(block.locator(".h-note")).to_have_text("Tacitus is on it. Its card is on Home.")
     assert not errors, errors
 
 

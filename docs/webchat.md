@@ -85,15 +85,18 @@ conversation you wrote in, in the EA and scheduling channels; `rooms`
 (default true) does the same in the project rooms; `quiet` is `"queue"`
 (the default: those three wait for the end of your quiet hours) or
 `"send"` (they go at once). A key left out keeps its default. Cards, the
-DM (Action requests) and alerts push whatever the block says. The app's Settings dialog
+DM (its cards are items on Home) and alerts push whatever the block says. The app's Settings dialog
 (Notifications) changes the block: the bot writes it into the
 owner-private `chat.json` and pushes by it at once (`/api/settings/notify`,
 HTTP API). An optional `home` block,
 `{"tone": "breezy" | "dry" | "facts", "push": "gentle" | "plain" | "push", "briefing": "home" | "post", "one_list": true | false, "evening": true | false}`, is
 Home's (Home, below): how its greeting sounds and how hard it pushes, whether the briefing
-goes to Home (the default) or posts in Ask Tacitus, where the owner
-answers (`one_list`, true by default: Home, "One list"; false keeps the
-cards in Action requests), and whether Home shows the short list after
+goes to Home (the default) or posts in Ask Tacitus, where a card the
+owner asked for goes (`cards`: `"thread"`, under the reply, or `"dm"`, in
+Home's item; Where you answer, below; with no `cards`, a new install's
+store says `"thread"` and one from before the choice `"dm"`; `one_list`
+is always on, and a stored `false`, the old In Action requests, keeps its
+cards gathered, `"dm"`), and whether Home shows the short list after
 work (`evening`, true by default: Home, "After work"); the app's
 Settings (Home) writes it the same way. `"registry": "off" | "shadow"` (off by default, set by hand, kept by
 a Settings save and never shown there) runs the item registry in shadow
@@ -302,8 +305,8 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/relay/approve` | `{"device", "cards"?}` → `{"ok": true}`: let a waiting device in, and set whether a relay-origin or hosted device may press card buttons (`cards`, default false; approving again changes it); 400 for a `cards` that is not true or false, 404 for an unknown device. Through the relay, only for a device whose handoff this same phone started (403 otherwise), with a DM notice to the owner |
 | POST | `/api/relay/revoke` | `{"device"}` → `{"ok": true}`: its sessions and streams end, its push subscriptions go; 404 for an unknown device. Through the relay, only a computer the asking phone added with a code (403 otherwise: other devices are removed in the owner's own web chat) |
 | GET | `/api/relay/status` | `{"enabled": bool, ...}`: the relay client's state (`connected`, `install_id`, `bot_public`, `client_key`, `sign_public`, `devices`, `pending`, ...), how a phone can pair (`pair_own`, `pair_relay`, and `bundle`, the bundle hash or null), and `handoff` (a code for a computer would work now) with `hosted_app` (where that computer opens the app, "" when off) |
-| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "push", "briefing", "answers", "evening"}`; 404 for a page the host did not register |
-| POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post"}` → the page's data with `"saved": true`, written as the web block's `home` the same way; 400 with the reason for anything else. Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
+| GET | `/api/settings/{name}` | the page's data; for `routing` (the EA's routing table, `docs/llm-lanes.md` 1.1): `{"local": {"configured", "model", "reachable", "detail"}, "source", "values", "hosted_default", "simple": {"model", "choices": [{"model", "name", "ready"}], "line", "custom", "custom_line"}, "rows": [{"task", "label", "what", "value", "allowed", "locked", "floor", "effective", "why"}]}`; for `notify` (Notifications): `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}`, the settings in force; for `debug` (Debug mode): `{"on": bool}`; for `home` (Home): `{"tone", "push", "briefing", "answers", "evening"}`, `answers` `"thread"` or `"home"`; for `transcripts` (Meeting transcripts, docs/transcripts.md): `{"folders": [{"path", "problem"}], "auto_import": bool, "max"}`; 404 for a page the host did not register |
+| POST | `/api/settings/{name}` | for `routing`, `{"tasks": {"<task>": "local" \| "hosted" \| "auto"}}`, or the pick at the top alone, `{"hosted_default": "claude" \| "codex"}`, → the page's data with `"saved": true`; the bot writes the owner-private `routing.json`, never `ea-config.json`. 400 with the reason for an unknown task or value or a value under a floor. For `notify`, the keys to change, any of `{"briefings": bool, "replies": bool, "rooms": bool, "quiet": "queue" \| "send"}` → the page's data with `"saved": true`; the bot merges them over the web block's `notify_push` in the owner-private `chat.json` (every other key kept, mode 0600; `preprocessor/web_notify_settings.py`) and pushes by them at once. 400 with the reason for an unknown key, a switch that is not true or false, another `quiet`, an empty body, or a process that is not the owner's. For `debug`, `{"on": bool}` → `{"on": bool, "saved": true}`; the bot writes the chat block's `diagnostics` into the owner-private `chat.json` the same way and sends the health room's row with its `hidden` mark as a `channel` event; 400 "Debug mode takes on or off." for any other body. For `home`, any of `{"tone": "breezy" \| "dry" \| "facts", "push": "gentle" \| "plain" \| "push", "briefing": "home" \| "post", "answers": "thread" \| "home", "evening": "short" \| "whole"}` → the page's data with `"saved": true`, written as the web block's `home` the same way (`"answers": "requests"` from an older copy of the app saves as `"home"`); 400 with the reason for anything else. For `transcripts`, one change, `{"add": "<folder>"}`, `{"remove": "<folder>"}` or `{"auto": bool}` → the page's data with `"saved": true`, applied in the bot's process as the owner's shell would (`transcript_watch.WebSettings`); 400 with the folder check's own sentence ("That is a hidden folder. ...").  Every page: 403 for a relayed request (settings change only in the owner's own web chat) |
 | GET | `/api/home?tz=<zone>&checkin=1&full=<key>` | Home as the app draws it (Home): `{"as_of", "stale_after", "date", "day", "greeting": {"text", "by": "code" \| "model", "tone", "plain"}, "facts", "mode": {"kind": "normal" \| "travel" \| "vacation", "until", "why", "line"?, "held"?}, "tally": {"done", "left", "say", "label"}, "heads": {"left"}, "left": [item], "held": [item] (what the evening holds, what travel holds, then "Open, not now"), "fold": {"summary", "label", "line"} \| null, "done": [{"id", "kind", "by": "you" \| "tacitus", "title", "at", "href"?}], "next": {"head", "line", "minutes", "event", "fits", "says"} \| null, "tomorrow": {"head", "line"} \| null, "evening": {"key", "full", "button"} \| null, "since": {"at", "day", "lines": [{"text", "href"?}], "says"} \| null, "calendar": [{"title", "start", "end", "all_day", "past"}], "question": {...} \| null, "reports": [{"kind", "title", "text", "at"}], "clear": {"head", "line"} \| null, "light", "commute": {"show", "title", "under", "lines": [{"n", "line", "state", "left_out", "file", "button"}], "said", "again": {"n", "file", "button"} \| null, "wait", "copied", "sheet": {"line", "copy", "close"}, "not_today", "started"} \| null}` (the commute card, The commute: a line's `file` is its text in the web store, fetched and copied for the Claude app; null where it does not show, and for a device that may not open its text); an item is `{"id", "kind": "request" \| "reply" \| "item", "label", "title", "detail", "urgency", "due", "fire", "href"? \| "ask"?, "project"?}`. Every heading and line is the bot's; the app draws them. `says` is what a card's line states as typed facts (`[kind, value]`), for the greeting's check (`home_screen.repeats`); the app does not read it. `tz` is the device's IANA zone (another is ignored); `checkin=1` says the owner opened Home (a visit); `full` is the evening this device asked to see whole (After work). Any device that reads may read it, as Action requests; 404 where the bot runs no Home |
 | POST | `/api/home/vote` | `{"vote": "up" \| "down", "text": "<the greeting>"}` → `{"ok": true, "vote"}`: the owner's thumbs on the greeting, a calibration line in the preferences store under the scope `home`; 400 for another body. A chat action, like a reaction |
 | GET | `/api/status` | `{"level": "ok" \| "warn" \| "problem", "line", "conditions": [{"id", "level", "title", "line", "todo", "since", "until"?, "action"?, "read"}], "cleared": [{"id", "level", "title", "line", "since", "until", "how": "fixed" \| "read"}], "as_of", "details": bool}`: the status light (Status light); `details` says whether this device may open a condition's details; 404 where the bot runs no light |
@@ -1267,8 +1270,8 @@ What the post carried, and where it is now:
 app's name in the top bar leads there. Home is always on screen, with the
 conversation beside it (Home beside the conversation). Each
 waiting item is a block with its edge in the urgency colour, as a
-request's, that opens in place (Home items, below); Send stays in
-Action requests, and Home has none. A conversation opened from Home goes
+request's, that opens in place (Home items, below); a Send card opens in
+its item too, with its own buttons. A conversation opened from Home goes
 back to Home. The
 app reads Home on a visit (`checkin=1`), on each `home` event, on a card
 or status in Action requests, on a `light` event, when its stream opens
@@ -1277,9 +1280,10 @@ stays open through a redraw. Home in view clears the Home push on every
 device, as a thread in view does (`/api/push/seen`, tag `home`).
 Settings has a Home page with the tone (and, through its API, the push
 level: The greeting, below), where the briefing goes,
-where the owner answers (On Home, the default, or In Action requests:
-One list, below) and what Home shows after work (A short list, the
-default, or Everything: Home, After work), each saved on change.
+where the owner answers (In the conversation, a new install's default,
+or On Home: Where you answer, in Home beside the conversation) and what Home shows
+after work (A short list, the default, or Everything: Home, After work),
+each saved on change.
 
 **Kept mail.** Home's payload goes to the browser and through the relay,
 and a conversation started from it goes to a hosted model, so an item kept
@@ -1522,27 +1526,45 @@ needle, the volcano behind), Washington DC (the obelisk, the domed
 building), New York (the stepped tower, the crowned tower, the tall
 tapered one), Los Angeles (palms, the hills and the observatory, the
 round tower), Paris (the lattice tower, the hill church), London (the
-clock tower, the wheel, the glass spike), Rome (the arena, the great
-dome, umbrella pines), Zurich (the lake, the twin-towered church, the
-Alps), Tokyo (the red lattice tower, the volcano, the tall thin tower),
-Sydney (the shells, the arch bridge), Brisbane (the steel truss bridge
-on the river), Chicago (the black stepped tower, the braced tower),
-Boston (the cable bridge, brick rows, the clock tower), Denver (the
-mountains behind, the gold dome) and Singapore (the three towers with
-the deck across them, the wheel, the tree towers). Each file's root says
+clock tower, the wheel, the glass spike), Rome (the arena in tiers of
+arches, broken on one side, the great dome, umbrella pines), Zurich (the
+lake, the twin-towered church, the chain of the Alps), Tokyo (the red
+lattice tower, the volcano, the tall thin tower), Sydney (the shells,
+the arch bridge), Brisbane (the steel truss bridge on the river),
+Chicago (the black stepped tower, the braced tower), Boston (the cable
+bridge, brick row houses, the clock tower), Denver (the Front Range as
+one wall, its highest massif behind the capitol's gold dome and the
+flat-topped peak to the north; downtown's tower with the curved top,
+the tallest slab and the glass tower with the slanted top, above the
+park's trees) and Singapore (the three towers with the deck across them,
+the wheel, the tree towers). Where mountains stand close behind a city
+(Denver, Zurich) they are one continuous range, never single peaks, with
+their faces lit and in shade and snow under the crest; it is drawn in
+the city's mid layer and the city in front of it in the far layer's pale
+tones (`sky_cities.ORDER`), so the range stands out from a pale sky. A
+window drawn on a landmark shows on it (a clock face, a tower's lights
+at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
 `data-group="Cities"` (Settings lists it under Cities, by name),
 `data-at` and `data-km` (where Match my place picks it), and
-`data-snow`. Each is 4 to 18 KB (1 to 4 KB gzipped), fetched only while
+`data-snow`. Each is 4 to 19 KB (1 to 5 KB gzipped), fetched only while
 it is shown.
+
+On a window 1200 px and wider the land repeats, each nearer copy
+mirrored (The app's side). A city's landmarks stand in the middle of its
+art (columns 280 to 430) and its edges hold only what reads the same
+mirrored: the range, low buildings, trees, water. So up to about
+2,400 px of Home's width the mirrored copies show no named thing; wider
+than that, the copies' outer parts begin to show a mirrored part of the
+skyline.
 
 **Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
 Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
 or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
 step in `sky.tile`). The words stay the service's: "Snow all night" is
 still said. `webui/sky.css` colours
-each layer by its role (far, cap, sea, mid, near, tree, house, door,
-window, smoke): the scenery's own colours mixed toward the hour's tint,
+each layer by its role (far, cap, sea, mid, near, tree, house, gold,
+door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint,
 gray under a gray sky, lying snow when it snows. The light theme follows
 the hour; the dark theme is always evening, its day a dusk-toned sky with
 the sun low and dim, its night the night. The low clouds drift and snow
@@ -2323,7 +2345,17 @@ project's Home is its name in its colour, what is left for the owner in
 it, what waits for later and what got done in it today; anything overdue
 shows under every colour, and a line says how many things wait outside
 the project, with Show everything. The Everything chip counts them too,
-in grey, so a colour never hides work. An item is a project's when its
+in grey, so a colour never hides work. A project room shows its
+project's name (the store's, "Ocean sensors paper") wherever the app
+names it: its chip, the conversation's header, the box ("Message
+<project>"), the tag's list, the move offer, More and Find, which finds
+it by either name; a room with no project shows its own name with no
+`ea-`. A rename in its menu is the project's rename too (the bot's
+`project_rename`), so the chip takes the typed name at once, and a new
+room's chip takes its project's name once the bot has bound it (the app
+reads the channels again 3 and 15 seconds after the room's `channel`
+event, which carries no project). A request and a conversation in a room
+carry that project's name as their `project` too. An item is a project's when its
 `project` names the room's project (the room's row carries
 `project: {"id", "name"}`, the host's `room_projects`,
 `preprocessor/web_rooms.py`, as `briefing_rooms.rooms` counts a room: bound
@@ -2360,8 +2392,10 @@ More, and a room's rename and colour are its menu's.
 **Earlier and New topic.** The conversation opens on its place's newest
 topic. Earlier, in its header, lists the topics newest first (the EA
 channel's with Scheduling's under Everything, each with its place; the
-room's in a project), with their stickers, counts and Draft marks, and a
-box that finds them by their words; Show older topics reads further back.
+room's in a project), with their stickers, counts and Draft marks, a
+box that finds them by their words, and the old thread list's filters
+under it (All, Unread, Needs you, Waiting, Done: a topic by its sticker,
+or one with messages not yet read); Show older topics reads further back.
 New topic starts an empty one in the conversation on show; its first
 message names it. A Home item's Ask, an example in the welcome and Find
 or ask's last row start a new topic too.
@@ -2411,10 +2445,10 @@ puts the files in its box.
 |---|---|
 | Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in place in the item, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
 | Scheduling | Home's meeting items (Reply with times, Send an invite); its topics are in Earlier under Everything, and a link opens one beside Home. |
-| Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. |
+| Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
 | Recent | Earlier, in the conversation's header. |
 | Ask Tacitus | The conversation beside Home. |
-| Needs you | Home's Answer needed items (one list). |
+| Needs you | Home's Answer needed items (one list); its Older shelf is Still open at Home's foot, where Done with the N conversations (two or more) marks each one done after one question, as the shelf's Done for all did. |
 | Rooms, Archived | The colours, and More. |
 | New message, New room | New topic; New project in More and in the tag's list. |
 | Mark all as read | Gone: Home is the one list of what needs the owner, and the bar counts what is new. |
@@ -2425,16 +2459,30 @@ puts the files in its box.
 The DM, the scheduling channel and the digests stay as storage and
 routing targets where the bot needs them; nothing opens them by name.
 
-**What has no place yet.** The digests' Mute (the menu of the old row)
-has no control: the digests' count shows only in To read. The thread
-filters (Unread, Needs you, Waiting, Done) and Needs you's Older shelf
-with its Done for all are gone; a topic's sticker still shows in
-Earlier. The bot's own words still name the place cards wait as "Action
-requests" (`card_place` in the web chat's prompt strings, its pointers
-and the install overlay), where the app now shows them on Home and under
-the reply. Settings' Where you answer offers In the conversation and On
-Home; an install that stored In Action requests shows neither picked
-until the owner picks one.
+**What the old layout's controls became.** The long press on a thread
+card that marked it done: Done in the conversation's header, and Done on
+a conversation's item on Home. The thread filters: under Earlier's box.
+Needs you's Older shelf and its Done for all: Still open, with Done with
+the N conversations. The digests' Mute: the menu on To read's heading.
+
+**Where you answer.** Settings, Home, offers In the conversation (a card
+you ask for comes under the reply, and Home's item links to it) and On
+Home (it waits in Home's item, with the bot's pointer in the
+conversation). Every existing install keeps what it does today, and one
+choice always shows picked: a value that gathers the cards in one place
+is On Home, whether stored (`cards` `"dm"`), a store from before the
+choice (its record `"dm"`), or the old In Action requests (`"one_list":
+false`, read as one list on with its cards gathered); `cards` `"thread"`
+is In the conversation, and so is a new install with nothing stored (its
+store's record `"thread"`, as before). Nothing is written until the owner
+picks; an older copy of the app that sends In Action requests saves On
+Home. The bot's words say where a
+card is in the same terms: its pointer ("The Send button for this draft
+is in your list on Home: open it", `card_place`), its prompts and the
+install overlay. The DM keeps its name in the app's header (a topic of
+the DM, which only taps answer) and in the bot's conversation index, the
+two held equal by `tests/test_bot_wiring.py`, and Find no longer lists it
+as a place.
 
 ## Find or ask
 
@@ -2753,14 +2801,16 @@ passkey there too, or send from the first address.
 
 ## Action requests
 
-The DM (kind `dm`, id `dm`) is "Action requests" in the app: the one
-place where something waits for a tap (Send, Create, Reschedule, Delete,
-Schedule, Publish, a close proposal, the Replies card, a plugin's
-button). The id, the kind and the store are as they were; only the name
-and what the place does changed. With one list on (Home, "One list", the
-default), it holds what needs the lock: the replies, the close proposals
-and notes and the case cards are Home items, and the bullets below about
-them hold where one list is off.
+The DM (kind `dm`, id `dm`) holds what waits for a tap (Send, Create,
+Reschedule, Delete, Schedule, Publish, a close proposal, the Replies
+card, a plugin's button). This contract calls its requests Action
+requests (`GET /api/requests`); the app has no list of them now: each
+request that waits is an item on Home, its card opened in place there
+(Home beside the conversation, Where the old places went), and the bot's
+words say the card is on Home. The id, the kind and the store are as
+they were. One list is always on (Home, "One list"): the replies, the
+close proposals and notes and the case cards are Home items, and a
+bullet below about one list off holds only in shadow mode.
 
 - **Button presses only.** Its conversations show no composer and the
   place no New conversation; a line in the composer's place says to ask
@@ -2878,11 +2928,12 @@ them hold where one list is off.
   from Outlook that settles the card; Slack draws the card plain.
 - **One pointer, from the bot.** The bot posts one line in the asking
   conversation that points to the card (":lock: The Send button for this
-  draft is in Action requests: open it"); none where the card itself is
+  draft is in your list on Home: open it"); none where the card itself is
   in that conversation. The model's prompts tell it
   never to say where the card is, and the bot takes such a clause out of
   its reply before posting (`style_guard.strip_card_pointers`: "The Send
-  button is on the card in Action requests."). A reply turn's own lines in
+  button is on its card on Home.", and the old "... in Action
+  requests."). A reply turn's own lines in
   Action requests name no script or mail verb and no full draft id
   (`style_guard.plain_turn_text`): "`create-reply` created the draft.
   Draft ID: ..." reads "Created the draft."
@@ -3026,15 +3077,19 @@ them hold where one list is off.
   its request (rule 2 or rule 2b of the states: the state row's `tap`,
   `thread_state.waits_on_tap`), so one request is never counted twice.
 - **Names.** The front end's prompt strings name the place
-  (`card_place`: "Action requests" on the web chat, "your DM" on Slack),
-  and every poster takes it from there (`chat_notify.card_place`): the
-  bot's pointer (":lock: The Send button for this draft is in Action
-  requests: open it"), the scheduler's and the briefing's lines, the
+  (`card_place`: "your list on Home" on the web chat, "your DM" on
+  Slack), and every poster takes it from there (`chat_notify.card_place`):
+  the bot's pointer (":lock: The Send button for this draft is in your
+  list on Home: open it"), the scheduler's and the briefing's lines, the
   Replies card's own lines ("this DM" on Slack), the inbox scan's footer,
-  and the install overlay, which tells the model to say Action requests where its
+  and the install overlay, which tells the model to say that where its
   guides say the user's DM, and never to say itself where a card is (the
-  pointer does). The pointer reading (`thread_state.POINTER_RE`)
-  takes both names, and what the store held before.
+  pointer does). A case's line says "Answer on its card.", and its Home
+  choice is Open its card. The pointer reading (`thread_state.POINTER_RE`,
+  `closure_labels`) takes every name the store holds: "your list on
+  Home", "Action requests" and "your DM"; a state stored with the old
+  reason ("Its request in Action requests waits for you.") still reads as
+  a tap.
 - **Opening place.** The app opens on Home with the EA channel's newest
   topic beside it; a link or the address names any other conversation.
 - **A day to pick.** Wherever Tacitus asks for a date, the app draws one
@@ -3133,8 +3188,8 @@ nothing itself: it stores the card JSON (kind `card`) and the UI renders
 it; capabilities `{"buttons", "select", "files", "private_rooms", "reactions"}`;
 `card_fits` always true (limits generous: `Limits(20000, 20000, 200, 0)`).
 `prompt_strings()` returns web wording (platform "the Tacitus web chat",
-format rule markdown, confirm location "the Send button is on the card in
-Action requests", which the model never writes itself: the bot's pointer
+format rule markdown, confirm location "the Send button is on its card
+on Home", which the model never writes itself: the bot's pointer
 says it). `llm_tool_grants()` returns "".
 
 `post` drops a repeat: a text the bot already posted in the same thread
@@ -3940,8 +3995,8 @@ their own:
 
 | What | Push | Urgency | Quiet hours | Switch |
 |---|---|---|---|---|
-| A new card that waits for a press (`post_card`, `mirror_card` for a new row) | "Action request" and the card's title | high | at once | none |
-| The day's new reply blocks (`_reply_blocks_up`, inside `one_push`) | one push: "Action requests" and "N replies wait for you." (N counts the blocks up already too), opening the newest block under its thread's tag; one block alone is its own card push | high | at once | none |
+| A new card that waits for a press (`post_card`, `mirror_card` for a new row) | "A card to tap" and the card's title | high | at once | none |
+| The day's new reply blocks (`_reply_blocks_up`, inside `one_push`) | one push: "Cards to tap" and "N replies wait for you." (N counts the blocks up already too), opening the newest block under its thread's tag; one block alone is its own card push | high | at once | none |
 | One list: a Home item that first needs the owner, where its card would have posted (`_home_push`: the day's replies, a close proposal, a case's card) | "Home" and "N replies wait for you.", "This looks done." or the card's title; tag `home`, opening `#/home`; once per item | high | at once | none |
 | A bot message in a `dm` thread a notifier opened (`thread_origin`: a direct message, a key `web.notify` routes to the DM, the relay's notice of a new device or a handoff, origin `relay`), or the answer in a DM thread the owner wrote in (once per turn) | "Tacitus" and the first line | high for a direct message (`send_direct`, origin `personal`), else normal | at once | none |
 | The opening of a morning briefing or an afternoon update in the EA channel: a thread a notifier opened (`thread_origin`), the owner never wrote in, whose first three lines carry the title (Home off, or Home not running) | "Your morning briefing is ready" or "Afternoon update", no body | normal | waits | `briefings` |

@@ -1,0 +1,7 @@
+# Layout follow-ups: a project's readable name everywhere, the digests' menu on To read, Earlier's filters and Still open's Done for all, the Meeting transcripts row in Settings.
+
++8    a project room shown by its project's name (the colours, the header, the box, the tag, the move offer, More, Find), kept current after a rename or a new room
++6    the digests' menu on To read's heading (Mute, Unmute), its styles
++9    Earlier's filters (All, Unread, Needs you, Waiting, Done), as the thread list had them
++16   Done with the conversations Still open folds, asked once, as Needs you's Older shelf had it
++50   the Meeting transcripts page in Settings: the folders named so far, a field to add one, the automatic-import choice, its styles

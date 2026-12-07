@@ -71,7 +71,7 @@ SECTIONS = briefing_sections.room_heads()
 
 def _card_place() -> str:
     """Where the cards wait, as the chat front end names it
-    (chat_notify.card_place): "your DM" on Slack, "Action requests" on the
+    (chat_notify.card_place): "your DM" on Slack, "your list on Home" on the
     web chat."""
     try:
         import chat_notify

@@ -58,7 +58,7 @@
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
   </header>
   <div id="earlier-box" hidden><input id="earlier-q" type="search" placeholder="Search what you talked about" autocomplete="off" aria-label="Search earlier topics">
-    <div id="earlier-list"></div></div>
+    <div id="earlier-by" role="group" aria-label="Show"></div><div id="earlier-list"></div></div>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
@@ -129,6 +129,7 @@
       <div id="install-row" class="s-item"><span class="s-label">Install as an app</span><span id="install-how" class="s-detail"></span><button type="button" id="install-go" class="btn small primary" hidden>Install</button></div>
       <button type="button" id="go-home" class="s-item" hidden><span class="s-label">Home</span><span class="s-detail">How Home greets you, and where your briefing goes</span></button>
       <button type="button" id="go-routing" class="s-item" hidden><span class="s-label">Models</span><span class="s-detail">Which model does each task</span></button>
+      <button type="button" id="go-transcripts" class="s-item" hidden><span class="s-label">Meeting transcripts</span><span class="s-detail">The folders where your meeting transcripts land</span></button>
       <button type="button" id="passkey-row" class="s-item" hidden><span class="s-label">Passkey for Send</span><span id="passkey-detail" class="s-detail"></span></button>
       <button type="button" id="tour-again" class="s-item"><span class="s-label">How Tacitus works</span><span class="s-detail">A short tour in three cards</span></button>
       <label id="debug-row" class="s-item" hidden><span class="s-label">Debug mode</span><span class="s-detail">Shows the checks and reports <span data-brand="product">Tacitus</span> runs on itself. Problems you need to fix show either way.</span><input type="checkbox" role="switch" id="debug"></label>
@@ -216,6 +217,19 @@
             <button type="button" id="sky-here" class="btn small">Use this device's location</button><button type="button" id="sky-save" class="btn small primary">Save place</button></div>
           <p id="sky-note" aria-live="polite"></p></li>
       </ul>
+    </section>
+    <section id="transcript-settings" aria-labelledby="settings-title" hidden>
+      <ul id="tr-rows">
+        <li><span class="s-name" id="tr-name">Watched folders</span>
+          <ul id="tr-list" aria-labelledby="tr-name"></ul>
+          <div id="tr-add"><input id="tr-path" placeholder="~/Documents/Zoom" aria-label="A folder to watch" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+            <button type="button" id="tr-go" class="btn small">Add</button></div>
+          <span class="seg" role="radiogroup" aria-label="New transcripts">
+            <label><input type="radio" name="auto" value="ask"> Ask me first</label>
+            <label><input type="radio" name="auto" value="auto"> Import at once</label></span>
+          <p><span data-brand="product">Tacitus</span> looks in these folders for new meeting transcripts, up to ten folders. Ask me first shows each one as a card with Import and Skip; Import at once files it with its project and says so in the conversation. Give the folder's full path, such as ~/Documents/Zoom.</p></li>
+      </ul>
+      <p id="tr-note" aria-live="polite"></p>
     </section>
     <section id="routing-settings" aria-labelledby="settings-title" hidden>
       <div id="settings-default"></div>

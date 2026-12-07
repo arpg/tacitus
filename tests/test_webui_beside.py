@@ -30,10 +30,13 @@ def home():
     return F.payload("normal", dm=W.DM, main=W.MAIN)
 
 
-def open_at(app, width, scheme="light", **kw):
-    """The app on Home as the bot builds it, at `width` (a touch screen below 1000px)."""
+def open_at(app, width, scheme="light", workers=True, **kw):
+    """The app on Home as the bot builds it, at `width` (a touch screen below
+    1000px); `workers` False runs no service worker, for a test that routes
+    the page's requests (webui_browser._no_route)."""
     import webui_stub_server as W
-    ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {})}
+    ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {}),
+           **({} if workers else {"service_workers": "block"})}
     kw.setdefault("home", home())
     kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
     page, stub, errors = app(viewport={"width": width, "height": WIDTHS.get(width, 820)}, context=ctx, **kw)
@@ -98,20 +101,20 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     expect(page.locator(".h-greet")).to_be_visible()
-    room = page.locator("#channel-list .chip.room", has_text="example-project")
+    room = page.locator("#channel-list .chip.room", has_text="Example project")
     room.click()
     topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
     expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}/{topic['thread_key']}")  # the room's newest topic
-    expect(page.locator(".h-lens .h-greet")).to_have_text("example-project")
+    expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(room).to_have_attribute("aria-current", "true")
-    expect(page.locator("#talk-name")).to_have_text("example-project")
+    expect(page.locator("#talk-name")).to_have_text("Example project")
     wait_for(lambda: page.evaluate("document.body.classList.contains('lensed')"))
     left = len(stub.home["left"])
     expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(left))
     expect(page.locator(".h-shape")).to_contain_text(f"{left} more things wait outside this project.")
     talk_open(page)
     expect(page.locator("#messages .msg")).to_contain_text(["Project notes live here."])
-    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     expect(page.locator("#tag")).to_be_hidden()  # a message here is the project's already
     if width < 900:
         page.click("#back")
@@ -188,17 +191,17 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     page.click("#tag")
     box = page.locator("#tag-box")
     expect(box.get_by_role("button", name="New project")).to_be_visible()
-    expect(box.locator(".sheet-item")).to_have_text(["No project", "example-project", "New project"])
+    expect(box.locator(".sheet-item")).to_have_text(["No project", "Example project", "New project"])
     expect(box).not_to_contain_text("null")
-    box.get_by_role("button", name="example-project").click()
-    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: example-project. Change it")
-    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    box.get_by_role("button", name="Example project").click()
+    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: Example project. Change it")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     page.fill("#text", "Add the field notes to the paper")
     page.press("#text", "Enter")
     room_topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
     wait_for(lambda: stub.posts[-1], equals={"channel": W.ROOM, "text": "Add the field notes to the paper",
                                              "thread_key": room_topic["thread_key"], "file": None})
-    expect(page.locator("#talk-name")).to_have_text("example-project")
+    expect(page.locator("#talk-name")).to_have_text("Example project")
     expect(page.locator("#messages .msg").last).to_contain_text("Stub reply to: Add the field notes")
     expect(page.locator("#text")).to_have_value("")
     page.locator("#channel-list .chip").first.click()
@@ -210,7 +213,7 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     page.fill("#room-name", "Spring workshop")
     page.click("#room-open")
     wait_for(lambda: stub.posts[-1]["text"], equals="open a room for Spring workshop")
-    expect(page.locator("#channel-list .chip.room", has_text="spring-workshop")).to_be_visible()
+    expect(page.locator("#channel-list .chip.room", has_text="Spring workshop")).to_be_visible(timeout=10000)  # its project, once bound
     assert not errors, errors
 
 
@@ -236,10 +239,10 @@ def test_a_new_topic_that_names_a_project_offers_to_move_it_there(app):
     page.fill("#text", "And the example project budget?")
     page.press("#text", "Enter")
     echoed(page, stub, "And the example project budget?")
-    page.locator("#messages .suggest").get_by_role("button", name="Move this to example-project").click()
+    page.locator("#messages .suggest").get_by_role("button", name="Move this to Example project").click()
     wait_for(lambda: stub.posts[-1]["channel"], equals=W.ROOM)
     assert stub.posts[-1]["text"] == "And the example project budget?"
-    expect(page.locator("#talk-name")).to_have_text("example-project")
+    expect(page.locator("#talk-name")).to_have_text("Example project")
     page.click("#new-thread")  # in the room: no offer for a topic there
     page.fill("#text", "The example project again")
     page.press("#text", "Enter")
@@ -303,7 +306,7 @@ def test_more_holds_every_project_and_a_colour_s_menu_renames_archives_and_bring
     menu = page.locator("#room-menu")
     expect(menu.locator("h2")).to_have_text("Projects")
     expect(menu.get_by_role("button", name="old-project")).to_be_visible()
-    menu.get_by_role("button", name="example-project").click()
+    menu.get_by_role("button", name="Example project").click()
     menu.get_by_role("button", name="Rename").click()
     page.fill("#room-menu-name", "Ocean paper")
     menu.get_by_role("button", name="Save").click()
@@ -332,7 +335,7 @@ def test_a_long_press_on_a_colour_opens_its_menu_as_a_sheet_on_a_phone(app):
     page.evaluate("""() => { const el = document.querySelector('#channel-list .chip.room');
         el.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, clientX: 10, clientY: 10 })); }""")
     expect(page.locator("#room-menu")).to_be_visible()
-    expect(page.locator("#room-menu h2")).to_have_text("example-project")
+    expect(page.locator("#room-menu h2")).to_have_text("Example project")
     wait_for(lambda: abs((lambda b: b["y"] + b["height"])(page.locator("#room-menu").bounding_box()) - WIDTHS[382]) < 2)  # docked
     assert not errors, errors
 
@@ -459,7 +462,7 @@ def test_a_file_given_to_a_bot_with_no_intake_goes_to_a_new_topic(app):
     in a new topic of the EA channel, on show after."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = open_at(app, 1280)
+    page, stub, errors = open_at(app, 1280, workers=False)  # it routes the page's requests
     page.route("**/api/intake", lambda route: route.fulfill(status=404, json={"error": "not found"}))
     page.evaluate(DROP, ["notes.txt", "Notes."])
     wait_for(lambda: (page.evaluate("0"), [(u["channel"], u["thread_key"]) for u in stub.uploads])[1], equals=[(W.MAIN, None)])

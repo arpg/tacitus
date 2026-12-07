@@ -552,7 +552,7 @@ SETTINGS: dict[str, Spec] = {
     "urgency.soon.cases": Spec("horizon", "urgency", "HORIZONS", "cases",
                                f"{_H} for soon for a letter or other work on Home{_OWN}"),
     "urgency.soon.requests": Spec("horizon", "urgency", "HORIZONS", "requests",
-                                  f"{_H} for soon for a deadline or a meeting in Action requests{_OWN}"),
+                                  f"{_H} for soon for a deadline or a meeting on a card to tap{_OWN}"),
     "urgency.soon.briefing": Spec("horizon", "urgency", "HORIZONS", "briefing",
                                   f"{_H} for the dates the local briefing names at its top{_OWN}"),
     "urgency.fire": Spec("horizon", "urgency", "FIRE", "", "when an item on Home cannot wait"),

@@ -990,6 +990,41 @@ def test_each_city_stands_inside_the_land_and_its_landmarks_where_a_phone_shows_
         assert (S.SCENERY_DIR / f"{cid}.svg").stat().st_size < 20_000, cid
 
 
+def test_mountains_behind_a_city_are_one_range_and_its_landmarks_keep_off_the_mirrored_edges():
+    """Denver's and Zurich's mountains are one wall across the whole width,
+    never single peaks: in every column the range stands higher than row 12,
+    and snow lies on it. Every city keeps its landmarks off the outer
+    columns, which a wide window shows mirrored."""
+    for cid in ("denver", "zurich"):
+        drawn, roles = C.layers(cid)
+        assert roles[:3] == ("mid", "cap", "far"), cid  # the range at the back, its snow, the pale city in front
+        tops = {}
+        for x, y in drawn["mid"]:
+            tops[x] = min(y, tops.get(x, S.LH))
+        assert sorted(tops) == list(range(S.LW)) and max(tops.values()) <= 12, cid
+        assert len(drawn["cap"]) > 300, cid
+    for cid in C.CITIES:
+        drawn, _roles = C.layers(cid)
+        edge = [x for r in ("house", "gold", "door") for x, y in drawn[r] if y < 16 and not 200 <= x < 440]  # not a chimney
+        assert not edge, (cid, sorted(set(edge))[:5])
+
+
+def test_a_landmarks_windows_and_gilding_show_and_sky_css_colours_every_layer():
+    """A window drawn on a landmark lies over it (London's clock face), a
+    landmark drawn over a skyline's window hides it, and every layer any
+    scenery file names has its colour rule in sky.css."""
+    drawn, roles = C.layers("london")
+    assert roles.index("window") > roles.index("house") and (292, 8) in drawn["window"] and (292, 8) in drawn["house"]
+    drawn, _roles = C.layers("washington-dc")
+    assert not set(drawn["window"]) & set(drawn["house"])
+    drawn, roles = C.layers("denver")
+    assert "gold" in roles and all(280 <= x <= 300 for x, _y in drawn["gold"])
+    css = (S.OUT.parent / "sky.css").read_text(encoding="utf-8")
+    for k, v in K.sceneries().items():
+        for role in v["roles"]:
+            assert f'use[href$="#{role}"]' in css, (k, role)
+
+
 def test_what_falls_low_repeats_every_few_rows_so_it_can_wrap():
     sheet = S.sheet()
     for name in ("rain-low", "drizzle-low", "sleet-low", "snow-low"):

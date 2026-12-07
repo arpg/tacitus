@@ -395,10 +395,15 @@ def asks_owner(messages: list[dict], now: float) -> dict | None:
         return None
     at = max(float(last.get("posted_at") or 0), float(last.get("updated_at") or 0))
     return {"at": at, "age": max(0.0, float(now) - at)}
-# The web app's name for the DM, where every card waits for a tap.
-CARD_PLACE = "Action requests"
-CARD_WAITS = "Its request in Action requests waits for you."
-# The same reason as rows stored before the place had its name hold it.
+# Where every card in the DM waits for a tap, as a sentence names it ("is
+# in ..."): each one is an item on Home. Pointers and reasons stored while
+# the app had a list of its own for them name CARD_PLACE_BEFORE.
+CARD_PLACE = "your list on Home"
+CARD_PLACE_BEFORE = "Action requests"
+CARD_WAITS = "Its card waits for you on Home."
+# The same reason as rows stored before hold it: while the place was a list
+# of its own, and before that, while it had no name.
+CARD_WAITS_LIST = "Its request in Action requests waits for you."
 CARD_WAITS_BEFORE = "Its card in Direct messages waits for you."
 CARD_BUSY = f"{_names.assistant()} is acting on the button you pressed."
 # Where a linked card sits, in the prompt's line for it.
@@ -406,13 +411,13 @@ LINKED_PLACE = CARD_PLACE
 # The words that name the place in the bot's pointer, on Slack (the DM) and
 # on the web chat (front end prompt strings, `card_place`), and for a card
 # that lives in another conversation (ea-chat-bot.CARD_IN_CONVERSATION).
-POINTER_PLACES = ("your DM", CARD_PLACE, "its conversation")
+POINTER_PLACES = ("your DM", CARD_PLACE, CARD_PLACE_BEFORE, "its conversation")
 # The pointer the bot leaves where a card was asked for
 # (ea-chat-bot._post_dm_breadcrumb: ":lock: <What> is in <the place>: <link|open
 # it>"), as the web chat stores it: a Markdown link after the words, the
 # lock under its core name, or Zulip's in history imported from Zulip.
 POINTER_RE = re.compile(r":lock(?:ed)?:[^\n]{0,160}? (?:is|are) in "
-                        r"(?:your DM|Action requests|its conversation):? *"
+                        r"(?:" + "|".join(map(re.escape, POINTER_PLACES)) + r"):? *"
                         r"\[[^\]\n]{1,40}\]\((\S+?)\)")
 
 
@@ -440,11 +445,11 @@ def put_aside(state: str | None, by: str | None, reason: str | None) -> bool:
 
 def waits_on_tap(state: str | None, by: str | None, reason: str | None) -> bool:
     """True when a state says only that a card waits for a tap: rule 2 (a
-    live card in the thread) or rule 2b (its card in Action requests).
-    Needs you leaves such a conversation to Action requests."""
+    live card in the thread) or rule 2b (its card in the DM, an item on
+    Home). Home's item holds such a conversation."""
     r = str(reason or "")
     return state == "needs_you" and by == "rule" and (
-        r in (CARD_WAITS, CARD_WAITS_BEFORE) or r.endswith("still has its buttons."))
+        r in (CARD_WAITS, CARD_WAITS_LIST, CARD_WAITS_BEFORE) or r.endswith("still has its buttons."))
 # The card a pointer's link names: the web chat's own hash route
 # (#/<channel>/<thread>/<message>) or Slack's permalink (/archives/<C>/p<ts>).
 _WEB_LINK_RE = re.compile(r"#/([^/\s?#]+)/([^/\s?#]+)/([^/\s?#]+)$")
@@ -841,7 +846,7 @@ PROMPT = """You read one conversation from a chat between a person (the owner) a
 
 Today is {today}. The channel is "{name}" (kind: {kind}).{ledger}
 
-The messages, oldest first. Each line gives the author, the time and the text. A card shows its title and what happened to it. A card in Action requests is one this conversation asked for, posted where the owner's buttons wait.
+The messages, oldest first. Each line gives the author, the time and the text. A card shows its title and what happened to it. A card in your list on Home is one this conversation asked for, posted where the owner's buttons wait.
 
 {messages}
 
@@ -854,7 +859,7 @@ BATCH_PROMPT = """You read {count} conversations from a chat between a person (t
 
 """ + STATES_TEXT + """
 
-Today is {today}. Each conversation below opens with a line that gives its ref, then its channel and the items on the owner's task list it is linked to, if any. Its messages follow, oldest first. Each line gives the author, the time and the text. A card shows its title and what happened to it. A card in Action requests is one this conversation asked for, posted where the owner's buttons wait.
+Today is {today}. Each conversation below opens with a line that gives its ref, then its channel and the items on the owner's task list it is linked to, if any. Its messages follow, oldest first. Each line gives the author, the time and the text. A card shows its title and what happened to it. A card in your list on Home is one this conversation asked for, posted where the owner's buttons wait.
 
 {conversations}
 
@@ -926,7 +931,7 @@ def _line(m: dict, now: float, titles: dict | None = None) -> str:
 
 def _linked_line(c: dict, now: float, titles: dict | None = None) -> tuple[float, str] | None:
     """A card the conversation links to as one prompt line in the shape of a card in the thread, with the time it
-    last changed: `card "Title" in Action requests:` and its outcome (its
+    last changed: `card "Title" in your list on Home:` and its outcome (its
     status line, `failed`, `expired`, or waiting for a button). None for a
     link to no card (a card the store does not hold). A card the host
     names in its kept form shows that title, and its outcome in one word,

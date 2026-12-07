@@ -57,7 +57,7 @@ def test_the_app_names_each_place_in_plain_words(app):
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
     chips = page.locator("#channel-list .chip")
-    expect(chips.locator(".c-name")).to_have_text(["Everything", "example-project"])
+    expect(chips.locator(".c-name")).to_have_text(["Everything", "Example project"])
     wait_for(lambda: [chips.nth(i).get_attribute("href") for i in range(2)], equals=["#/stream%3A9", "#/r1"])
     expect(page.locator("#new-thread")).to_have_text("New topic")
     expect(page.locator("#channels")).to_have_attribute("aria-label", "Top")
@@ -66,7 +66,7 @@ def test_the_app_names_each_place_in_plain_words(app):
     expect(page.locator("#earlier-list .t-chan")).to_contain_text(["Ask Tacitus", "Scheduling"])
     for where, title, box in (("stream%3A9", "Tacitus", "Message Tacitus"),
                               ("stream%3A11", "Scheduling", "Message Scheduling"),
-                              ("r1", "example-project", "Message example-project")):
+                              ("r1", "Example project", "Message Example project")):
         page.evaluate(f"location.hash = '#/{where}/%2B'")
         expect(page.locator("#talk-name")).to_have_text(title)
         expect(page.locator("#text")).to_have_attribute("placeholder", box)

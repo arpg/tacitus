@@ -417,7 +417,7 @@ def answer(case: dict, choice: str, *, dest: str = "", text: str = "", question:
         opn = open_dests(case)
         for d in opn:
             if run(["record-submitted", "--dest", str(d.get("id") or ""), "--evidence",
-                    "the owner said all are submitted, in Action requests"]).get("error"):
+                    "the owner said all are submitted, on the letter's card"]).get("error"):
                 return {"ok": False, "said": "Your answer was not recorded. Ask me in Ask Tacitus."}
         return {"ok": bool(opn), "said": "Submitted: all. It is off your list." if opn
                 else "It changed since the card. Nothing was done."}
@@ -425,7 +425,7 @@ def answer(case: dict, choice: str, *, dest: str = "", text: str = "", question:
         if not dest:
             return {"ok": False, "said": "Pick the destination you submitted."}
         return done(run(["record-submitted", "--dest", dest, "--evidence",
-                         "the owner said so in Action requests"]), "Submitted.")
+                         "the owner said so on the letter's card"]), "Submitted.")
     return {"ok": True, "said": "I am writing the letter's draft.",
             "turn": _turn_prompt(case, choice, dest, text)}
 

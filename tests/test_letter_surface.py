@@ -128,7 +128,7 @@ def test_a_case_is_one_line_with_its_counts_and_next_date():
     assert L.line(riley(), TODAY) == "Letter for Rowan Ellery: 0 of 1 submitted. Next due Tue Dec 15: 1 destination."
     new = L.line(jordan(), TODAY)
     assert new.startswith("Letter for Tamsin Okafor: asked Nov 22, 1 destination. No due date yet.")
-    assert new.endswith("Will you write it? Answer in Action requests.")
+    assert new.endswith("Will you write it? Answer on its card.")
     assert "—" not in new
 
 
@@ -138,7 +138,7 @@ def test_a_case_with_no_date_asks_for_it_once():
     c = riley()
     c["destinations"][0]["due"] = ""
     c["opened"] = "2026-11-22"
-    assert L.line(c, TODAY).endswith("No due date yet. Pick its date in Action requests.")
+    assert L.line(c, TODAY).endswith("No due date yet. Pick its date on its card.")
     c["opened"] = "2026-11-10"
     assert L.line(c, TODAY).endswith("No due date yet.")
 
@@ -323,7 +323,7 @@ def test_a_morning_post_names_each_case_once_never_as_a_reply(mountain, priv):
     assert head in text
     block = text.split(head)[1].split("\n\n")[0]
     assert block.index("Rowan Ellery") < block.index("Tamsin Okafor")
-    assert "Will you write it? Answer in Action requests." in block
+    assert "Will you write it? Answer on its card." in block
     # never a draft, a decision or a hand-off for a letter
     assert "Drafts ready" not in text and "Needs you" not in text and "Sent to Claude" not in text
     assert rec["drafts"] == 0 and rec["escalated"] == 0
@@ -909,7 +909,7 @@ def test_a_new_case_with_no_destination_yet_is_shown_and_asked():
     view = L.briefing_view(rows, today=TODAY, cases=[c], closed=[])
     assert view["hide"]["ids"] == ["task-own"]
     assert view["cases"][0]["line"] == ("Letter for Sage Marlow: asked Nov 23, no places named yet. No due date yet. "
-                                        "Will you write it? Answer in Action requests.")
+                                        "Will you write it? Answer on its card.")
     plan = L.card_plan([c], {}, TODAY)
     assert [p["what"] for p in plan] == ["join"]               # the decision waits for who it is
     c_no_join = dict(c, questions=c["questions"][:1])
@@ -938,7 +938,7 @@ def test_the_stores_line_is_used_at_the_cases_level(monkeypatch):
     monkeypatch.setattr(L, "_letters", lambda: types.SimpleNamespace(summary_line=summary_line))
     c = _stored_new_case()
     assert L.line(c, TODAY) == ("Letter for Sage Marlow: will you write it? no places to send it yet. "
-                                "Answer in Action requests.")
+                                "Answer on its card.")
     assert seen[-1] == ("full", TODAY)
     assert "Sage" not in L.line(c, TODAY, lv="local")
 

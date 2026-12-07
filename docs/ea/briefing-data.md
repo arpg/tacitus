@@ -69,7 +69,7 @@ The preprocessor (Python, no Claude tokens) produces a DELTA briefing JSON:
   post counts such items in one line, and Home folds them under Still
   open. Never name one as new. A snoozed row the other side wrote on since
   the owner put it off is open again (`resurrected`), as on its day.
-- One item, one place: an item whose card waits in Action requests (a Send
+- One item, one place: an item whose card waits for a tap (a Send
   card, a close card, the Replies card) is the card's. Never list it as a
   line of its own; a draft is its Send card.
 - `recently_closed`: ledger items closed in the last 7 days.

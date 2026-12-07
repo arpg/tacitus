@@ -814,7 +814,7 @@ def answer(case_id, choice: str, *, dest: str = "", text: str = "", actor: str =
     by = _dates().parse_words(text, _today()) if choice in ("yes", "yes_ask", "yes_date", "date") else None
     if choice == "date" and not text:
         by = _dates().proposed(case)  # the date card's "By Tue Dec 1": the earliest a place states
-    quote = f"{choice if by else (text or choice)} (Action requests)"
+    quote = f"{choice if by else (text or choice)} (the letter's card)"
 
     def turn(what: str) -> dict:
         return {} if kept(case) else {"turn": _turn(case, what)}
@@ -889,15 +889,15 @@ def answer(case_id, choice: str, *, dest: str = "", text: str = "", actor: str =
             if not dests:
                 return {"ok": False, "said": "Nothing was done: every place is already submitted or closed."}
             for d in dests:
-                store.set_state(d.get("id"), "submitted", "the owner said all are submitted, in "
-                                "Action requests", actor)
+                store.set_state(d.get("id"), "submitted", "the owner said all are submitted, on "
+                                "the letter's card", actor)
             return {"ok": True, "said": f"Submitted: all. The letter for {who} is off your list."}
         if choice == "submitted":
             dests = _dests(case, dest or text, states=OPEN_STATES)
             if not dests:
                 return {"ok": False, "said": "Nothing was done: that place is already submitted or closed."}
             for d in dests:
-                store.set_state(d.get("id"), "submitted", "the owner said so in Action requests", actor)
+                store.set_state(d.get("id"), "submitted", "the owner said so on the letter's card", actor)
             case = _case(store, case_id)
             alld = [d for d in case.get("destinations") or [] if (d.get("state") or "") != "declined"]
             done = [d for d in alld if (d.get("state") or "") == "submitted"]
@@ -1858,7 +1858,7 @@ NOT_SAID = ("Your message did not say it in those words: quote the owner's own w
 ORDER_APPROVE = ("A pasted return block cannot approve a letter: the owner approves after reading the PDF. "
                  "Name the PDF and ask the owner to approve it.")
 ORDER_DECLINE = ("A pasted return block cannot decline a letter: the decline waits for the owner's tap on "
-                 "the letter's card in Action requests. Tell the owner it is there.")
+                 "the letter's card on Home. Tell the owner it is there.")
 WORK_ORDER = " (work order)"
 
 

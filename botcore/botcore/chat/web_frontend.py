@@ -372,10 +372,10 @@ HANDLER_TIMEOUT_S = 30
 # Seconds between the serving process's checks of the app's files against
 # the manifest it signed (a changed file is logged once).
 BUNDLE_CHECK_S = 15.0
-# The title of a card's push: the request waits for a tap in Action requests.
-CARD_PUSH_TITLE = "Action request"
+# The title of a card's push: the card waits for a tap on Home.
+CARD_PUSH_TITLE = "A card to tap"
 # The title of one push for several new cards (one_push).
-CARDS_PUSH_TITLE = "Action requests"
+CARDS_PUSH_TITLE = "Cards to tap"
 # The notifier key a relay notice in the DM opens its thread with: a new
 # device, a handoff (web_push_policy: a notifier's thread in the DM pushes).
 RELAY_ORIGIN = "relay"
@@ -1161,7 +1161,7 @@ class WebStore:
                 # Where a conversation's card goes while the web block's `home`
                 # names no place (Where you answer, cards_default): a store made
                 # now is a new install's, whose cards come in the conversation;
-                # a store from before keeps them in Action requests.
+                # a store from before keeps them gathered in the DM, On Home.
                 self._conn.execute("INSERT INTO meta(key, value) VALUES (?, ?)",
                                    (CARDS_DEFAULT_KEY, "thread" if fresh else "dm"))
             self._conn.commit()
@@ -1326,8 +1326,8 @@ class WebStore:
     def cards_default(self) -> str:
         """Where a conversation's card goes while the web block's `home`
         names no place: "thread" for a store made after the choice existed
-        (a new install), "dm" for one from before (its cards stay in Action
-        requests until the owner picks the choice)."""
+        (a new install: in the conversation), "dm" for one from before (its
+        cards stay gathered in the DM, each an item on Home: On Home)."""
         row = self._one("SELECT value FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
         return "thread" if row and row["value"] == "thread" else "dm"
 
@@ -3118,14 +3118,14 @@ class WebFrontend(ChatFrontend):
                              "`code`, - lists, :emoji_shortcodes: (not unicode emoji)."),
         "format_rule_reply": (f"Your reply is posted to a thread in the {_names.product()} web chat. "
                               "Write Markdown: **bold**, _italic_, [text](url) links."),
-        "confirm_location": "the Send button is on the card in Action requests",
+        "confirm_location": "the Send button is on its card on Home",
         "confirm_sentence": ("The bot posts a :lock: confirmation card with Send and Cancel "
                              "buttons itself, as the user's setting says: under your reply in "
-                             "this thread, or in Action requests (the user's DM on this web "
+                             "this thread, or as an item on Home (the user's DM on this web "
                              "chat) with its own one-line pointer here; never write where the "
                              "card or its buttons are."),
         # The place where every card waits, as a sentence names it ("is in
-        # Action requests"); Slack's is "your DM".
+        # your list on Home"); Slack's is "your DM".
         "card_place": _ts.CARD_PLACE,
         "history_note": "",
         "room_word": "room",
@@ -3138,8 +3138,8 @@ class WebFrontend(ChatFrontend):
             "[text](url) links.\n"
             "Use emoji shortcodes (:white_check_mark:, :email:) not unicode emoji."),
         "confirm_sentence_wrapped": (
-            "buttons themselves are posted on a card by the bot, under your reply or in\n"
-            "Action requests with its pointer here: never write where the card is."),
+            "buttons themselves are posted on a card by the bot, under your reply or on\n"
+            "Home with its pointer here: never write where the card is."),
     }
 
     def __init__(self, cfg: dict | None = None, *, store_path: str | Path,
@@ -3299,31 +3299,32 @@ class WebFrontend(ChatFrontend):
 
     @property
     def one_list(self) -> bool:  # type: ignore[override]
-        """One list (docs/webchat.md, Home): every card whose press needs no
-        token is a Home item, Action requests holds the gated cards alone and
-        Needs you is part of Home. On while Home runs and the web block's
-        `home` says no `"one_list": false`; never in shadow mode, where the
+        """One list (docs/webchat.md, Home): each card that waits for a tap
+        is a Home item, and what needs the owner is part of Home. On while
+        Home runs, whatever the web block's `home` says: its
+        `"one_list": false` (the old In Action requests, a list the app no
+        longer has) keeps its cards gathered in the DM, which Home lists:
+        On Home (home_screen.card_place). Never in shadow mode, where the
         primary's DM holds the cards."""
-        if self.home is None or self.inbound is not None:
-            return False
-        block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
-        return not (isinstance(block, dict) and block.get("one_list") is False)
+        return self.home is not None and self.inbound is None
 
     @property
     def cards_in_thread(self) -> bool:  # type: ignore[override]
         """Where you answer: in the conversation (docs/webchat.md, Home,
         "Where you answer"). A card a conversation asked for is posted in
-        that conversation under the reply, and Action requests and Home link
-        to it there. On with one list and the web block's `home.cards`
-        "thread", or with no `cards` where the store's default is "thread"
-        (cards_default: a new install; home_screen.card_place is the same
-        rule); never in shadow mode, where one list is off."""
+        that conversation under the reply, and Home's item links to it there.
+        On with one list and the web block's `home.cards` "thread", or with
+        no `cards` where the store's default is "thread" (cards_default: a
+        new install; home_screen.card_place is the same rule); never in
+        shadow mode, where one list is off."""
         if not self.one_list:
             return False
         block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
         block = block if isinstance(block, dict) else {}
         if block.get("cards") in ("thread", "dm"):
             return block["cards"] == "thread"
+        if block.get("one_list") is False:  # the old In Action requests: gathered, On Home
+            return False
         return self.cards_default() == "thread"
 
     def cards_default(self) -> str:
@@ -3393,8 +3394,8 @@ class WebFrontend(ChatFrontend):
     def requests(self, limit: int = REQUESTS_LIMIT) -> dict:
         """Action requests as blocks (GET /api/requests): the store's items
         (WebStore.requests) of the DM, each with its folded words
-        (action_requests.block), its `project` (the host's, else the room its
-        conversation is in) and its urgency (action_requests.urgency, from the
+        (action_requests.block), its `project` (the host's, else the project
+        of the room its conversation is in, else that room's name) and its urgency (action_requests.urgency, from the
         host's deadline and event start), and a case card's `briefing` (the
         host's, plain text); waiting ones by urgency, then newest first.
         {"waiting": [], "done": [], "as_of"} with no DM."""
@@ -3411,12 +3412,16 @@ class WebFrontend(ChatFrontend):
             except Exception as e:
                 log.warning("web chat: the requests' context could not be read: %s", e)
         now = time.time()
+        rooms = getattr(self, "projects_of_rooms", None)
+        projects = rooms() if items and callable(rooms) else {}
         for j in items:
             mine = ctx.get(j["id"]) if isinstance(ctx.get(j["id"]), dict) else {}
             j.update(_requests.block(j))
             j.update(_requests.urgency(j, j["waiting"], mine, now))
             origin = j.get("origin") or j.get("place") or {}
-            room = str(origin.get("name") or "").removeprefix("ea-") if origin.get("kind") == "room" else ""
+            # a project room's project by its name, else the room's own name
+            room = ((projects.get(str(origin.get("channel") or "")) or {}).get("name")
+                    or str(origin.get("name") or "").removeprefix("ea-")) if origin.get("kind") == "room" else ""
             j["project"] = card_text.one_line(str(mine.get("project") or room), 60)
             brief = mine.get("briefing")
             if isinstance(brief, dict) and isinstance(brief.get("text"), str) and brief["text"].strip():
@@ -4650,7 +4655,7 @@ class WebFrontend(ChatFrontend):
 
     def _push_card(self, row: dict | None, card: ConfirmationCard) -> None:
         """A new card that waits for a press is pushed at once, at high
-        urgency: "Action request" (the place it waits in), then the card's
+        urgency: "A card to tap" (CARD_PUSH_TITLE), then the card's
         title. Never a field, a line or the body: they hold addresses and
         mail text, and a notification shows on a locked screen. Two cards
         with one title are two pushes: no text check. A note of something
@@ -5262,7 +5267,7 @@ class WebFrontend(ChatFrontend):
             return channel, thread_key
         if self.inbound is not None:
             return main, None
-        line = "You wrote this in Action requests, which takes taps only, so it starts here."
+        line = "You wrote this on a card, which takes taps only, so it starts here."
         key = self.store.thread_of(channel, thread_key) if thread_key else None
         first = self.store.thread(channel, key, 1) if key else []
         if first:
@@ -5273,7 +5278,7 @@ class WebFrontend(ChatFrontend):
                 f"{card_text.one_line(str(f.get('label') or ''), 30)}: "
                 f"{card_text.one_line(str(f.get('value') or ''), 120)}"
                 for f in (card.get("fields") or [])[:3] if isinstance(f, dict))
-            line = (f"You wrote this about a request in Action requests: "
+            line = (f"You wrote this about a card on Home: "
                     f"[{title.replace(']', ')')}]({self._permalink(channel, key, m['id'])})"
                     + (f". {fields}." if fields else "."))
         opener = self.store.add_message(main, mid=None, thread_key=None,
@@ -5575,7 +5580,7 @@ class WebFrontend(ChatFrontend):
         if ch is None:
             raise _HttpError(404, "There is no such place.")
         if ch["kind"] in MUTE_FIXED:
-            raise _HttpError(400, f"Ask {_names.assistant()} and Action requests cannot be muted.")
+            raise _HttpError(400, f"Ask {_names.assistant()} and the cards to tap cannot be muted.")
         if bool(ch["muted"]) == muted:
             return ch
         return self.store.set_channel(channel, muted=muted) or ch
