@@ -177,6 +177,20 @@ owner-only private directory, with the one-time copy of an older store
 from the resident's state directory. A part that keeps a store makes its
 path with it as the part is imported, so it is imported here, not bound.""",
          spans=[("_private_state", "_private_state")], bind=["EA_DIR"]),
+
+    dict(module="cases", title="Work cases",
+         doc="""Work cases (case_surface.py; letters through letter_surface.py): a new
+case's one decision, one block per open case with its parts, dates and
+states, the loud rungs of the date ladder and a new message on a case's
+thread; the presses on them, the turns they start in the card's thread, and
+the choices Home runs on a case.""",
+         # Its turns run in the conversations the Replies part keeps for Home's
+         # items, which the bot imports later: bound, not imported.
+         spans=[("_LETTER_CARDS", "handle_case")],
+         bind=["FRONTEND", "OWNER_USER_ID", "_CARDS", "_home_push", "_item_conversation",
+               "_keep_item_conversation", "_one_list", "_replace_buttons_with_status",
+               "_resolve_dm_channel", "_strip_slack_markup", "_verify_button_user",
+               "handle_message_async"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
