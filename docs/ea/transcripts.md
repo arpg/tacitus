@@ -10,7 +10,8 @@ is `python3 /home/ea-bot/ea-system/preprocessor/transcript_offer.py`; each
 verb prints JSON.
 
 **The offer.** A card with Import and Skip, which the user presses; you do
-nothing for a card. Or a post that ends "Answer import or skip here." and a
+nothing for a card (an Import files it as a dropped file is filed, with its
+own receipt). Or a post that ends "Answer import or skip here." and a
 `Ref:` line with the offer ids (`tr` and ten characters). The user answers
 that post in words.
 
@@ -20,18 +21,18 @@ that post in words.
 2. Run `transcript_offer.py import --id <id>` (one `--id` per transcript).
    When this lane does not allow the tool, Read
    `/home/ea-bot/.ea/uploads/transcripts/offers.json`, take the offer's
-   `turns_file`, and go on at step 4.
-3. `"status": "imported"` with a `message`: the filing step did the work.
-   Give the user its message.
-4. `"status": "read"`: no filing step is installed, so you file it. Read
-   `turns_file`. Find the project: `project_store.py match --text "<the
-   meeting's subject and topic>"`. Journal each decision the meeting made
-   (`project_store.py journal`). Add a ledger row for each task someone
-   took on for the user, or that the user took on (`ledger.py add --type
-   task`, with `--deadline` when the meeting set a date, else `--closes-on
-   manual`); a promise the other side made to the user is `--type waiting`.
-   Then answer in three lines at most: the project, the decisions, the
-   tasks.
+   `turns_file`, and go on at step 3.
+3. The result says `"status": "read"`: you file it. Read `turns_file`.
+   Find the project: `project_store.py match --text "<the meeting's
+   subject and topic>"`. Journal each decision the meeting made
+   (`project_store.py journal --project <id> --kind decision --text "<who
+   decided what>"`). Add a
+   ledger row for each thing the user agreed to do (`ledger.py add`, with
+   `--deadline` when the meeting set a date, else `--closes-on manual`).
+   Add a `waiting` row only for what the user asked someone to do; nothing
+   for work people took on among themselves. Draft no mail and stage no
+   event. Then answer in five lines or fewer: the project, the decisions,
+   the rows you added.
 
 **The user says skip** (no, not this one): run `transcript_offer.py skip
 --id <id>`. Confirm in one line. Never file a skipped transcript.

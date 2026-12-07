@@ -267,9 +267,10 @@ WRITERS = [
     # one file copied into the uploads, the offers index, a skip that
     # empties the copy, the resident's view of the folder list
     W("transcript_watch", lambda m, p: m.copy_to_inbox(
-        {"copy": str(p), "turns_file": str(p.parent / "turns.json")}, b"WEBVTT\n",
+        {"copy": str(p), "turns_file": str(p.parent / "turns.json"),
+         "drop_copy": str(p.parent / "GMT20261204-140012_call.vtt")}, b"WEBVTT\n",
         m._tf.Transcript("webvtt", [m._tf.Turn("Ana Ruiz", 0.0, 1.0, "Hello.")])),
-      name="uploads/transcripts/tr0123456789/call.vtt"),
+      name="uploads/transcripts/tr0123456789/call.md"),
     W("transcript_offer", lambda m, p: m.update_index(
         lambda idx: idx.update({"tr0123456789": {"id": "tr0123456789"}}), p.parents[2]),
       name="uploads/transcripts/offers.json"),

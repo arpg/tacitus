@@ -194,3 +194,16 @@ def test_the_cli_reads_a_fixture():
     with contextlib.redirect_stdout(buf):
         rc = tf.main(["detect", str(FIX / "speaker-n.md")])
     assert rc == 0 and json.loads(buf.getvalue())["transcript"] is True
+
+
+def test_any_form_renders_as_webvtt_with_the_same_speakers_and_times():
+    for name in ("meta.json", "speaker-n.md", "meeting_saved_closed_caption.txt", "web-transcript.txt"):
+        tr, _ = _detect(name)
+        back = tf.parse("x.vtt", tf.as_webvtt(tr))
+        assert back.form == "webvtt" and back.speakers == tr.speakers, name
+        assert [t.text for t in back.turns] == [t.text for t in tr.turns], name
+        assert back.duration_s == tr.duration_s, name
+    tr = tf.Transcript("inline", [tf.Turn("Ana <Ruiz>", None, None, "a --> b"),
+                                  tf.Turn("Ben Ode", None, None, "ok")])
+    text = tf.as_webvtt(tr)
+    assert "<v Ana Ruiz>a -> b" in text and "00:00:00.000 --> 00:00:00.000" in text

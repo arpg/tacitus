@@ -13,33 +13,36 @@ the part both sides share:
     same as a plain post where the bot shows no card (text_post());
   * the offers index (`offers.json` in the uploads folder): what each offer
     is, for the assistant to list, show, import or skip;
-  * hand_to_intake(): the one call into the filing step.
+  * hand_to_intake(): the one call into the filing step, the dropped-file
+    path's own.
 
 The filing step
 ---------------
 
-hand_to_intake(path, meta) calls `file_intake.offer(path, source=SOURCE,
-meta=meta)` when the module `file_intake` is installed and has `offer`.
-What this side expects of it (docs/transcripts.md, "The filing step"):
+An imported transcript is filed the way a file the owner drops in the chat
+is filed (docs/webchat.md, Filing a dropped file): the bot's file-drop
+part reads it as the resident (file_intake.inspect_file), matches its
+project (file_intake.match), records it in the project store, posts the
+receipt (filed, or which project), and gives a transcript its one turn
+that journals the decisions and adds the to-dos. hand_to_intake(offer,
+place) calls that part's `filedrop_file(channel, thread_ts, path, name,
+typed)` in the bot's process, where the part is loaded and bound:
 
-  path    the copy under `<EA_DIR>/uploads/transcripts/<offer id>/`, which
-          the resident can read; `meta["turns_file"]` beside it holds the
-          turns in one shape (speaker, start, end, text) as JSON
-  source  "transcript-folder"
-  meta    kind "meeting-transcript", the offer id, the file's own name, its
-          form, its time span (ISO, the user's zone), minutes, speakers and
-          the calendar event it matched ({"subject", "start", "end"}) or None
-  returns a dict with `ok` (bool) and `message` (one line for the owner:
-          the receipt, or why it did not file); it does not raise for a bad
-          file, and it may queue the work and return at once
-  callers the bot's process (an Import press), the owner's watcher (with
-          automatic import on) and a resident turn (`transcript_offer.py
-          import`, when the owner answers in words)
+  path    `drop_copy`, the file that part reads: the copy itself for a
+          .vtt or .srt, else a WebVTT rendering of the same turns beside it
+          (transcript_formats.as_webvtt), named after the meeting's start
+          in Zoom's form when it is known, so the part's reader takes it as
+          a transcript and its meeting hint has the time
+  typed   the matched calendar event's subject: the words a drop carries,
+          which the project match reads
+  place   the conversation the receipt goes in: the card's thread for a
+          press, a new thread in the main conversation for an automatic
+          import
 
-With no such module the import is an ordinary upload: the bot's press hands
-the file to a turn in the conversation as an upload line (the bot's hook,
-docs/transcripts.md), and a resident turn reads the file itself and files
-what it finds (docs/ea/transcripts.md).
+Anywhere else (a cron pass, a resident turn), or with no such part, the
+import is an ordinary upload: the bot's press hands the file to a turn as
+an upload line, and a resident turn reads the file and files what it finds
+itself (docs/ea/transcripts.md).
 
 CLI (the assistant, as the resident):
 
@@ -285,7 +288,7 @@ def receipt_text(lines: list[str]) -> str:
 
 def public(offer: dict) -> dict:
     """The fields of an offer the assistant reads: no path of the owner's."""
-    keep = ("id", "batch", "name", "copy", "turns_file", "form", "sha256", "start", "end",
+    keep = ("id", "batch", "name", "copy", "drop_copy", "turns_file", "form", "sha256", "start", "end",
             "time_from", "minutes", "speakers", "speaker_count", "meeting", "day", "status",
             "at", "decided_at", "how", "receipt")
     return {k: offer.get(k) for k in keep if k in offer}
@@ -365,50 +368,54 @@ def erase_copy(offer: dict, base: Path | None = None) -> bool:
 
 # ── the filing step ───────────────────────────────────────────────────
 
-def intake_module():
-    """The filing step's module when it is installed with `offer`, else
-    None."""
-    try:
-        import file_intake  # type: ignore
-    except ImportError:
+DROP_MODULE = "preprocessor.chatbot.file_drop"
+DROP_FUNCTION = "filedrop_file"
+
+
+def drop_path():
+    """The bot's filing of one dropped file (`filedrop_file` of its
+    file-drop part), when this is the bot's process and the part is loaded
+    and bound; else None."""
+    mod = sys.modules.get(DROP_MODULE)
+    fn = getattr(mod, DROP_FUNCTION, None) if mod is not None else None
+    if not callable(fn) or getattr(mod, "FRONTEND", None) is None:
         return None
-    return file_intake if callable(getattr(file_intake, "offer", None)) else None
+    return fn
 
 
-def intake_meta(offer: dict) -> dict:
-    meta = {k: offer.get(k) for k in ("name", "form", "start", "end", "time_from", "minutes",
-                                       "speakers", "meeting", "turns_file")}
-    meta.update(kind=KIND, offer=offer.get("id"))
-    return meta
+def typed_words(offer: dict) -> str:
+    """What the filing reads as the words typed with the file: the matched
+    meeting's subject."""
+    return subject_of(offer)
 
 
-def hand_to_intake(path, meta: dict) -> dict | None:
-    """The filing step's answer for one transcript ({"ok", "message"}), or
-    None when the step is not installed. Never raises."""
-    mod = intake_module()
-    if mod is None:
+def hand_to_intake(offer: dict, place: tuple | None) -> dict | None:
+    """File one imported transcript as a dropped file is filed, with its
+    receipt in `place` ((channel, thread)). {"ok", "message"} when the
+    dropped-file path took it (or failed), None when there is no such path
+    here (the caller's fallback: an ordinary upload). Never raises."""
+    fn = drop_path()
+    if fn is None or not place or not place[0]:
         return None
+    path = str(offer.get("drop_copy") or offer.get("copy") or "")
+    if not path:
+        return {"ok": False, "message": "The transcript's copy is missing."}
+    channel, thread_ts = place[0], place[1] if len(place) > 1 else ""
     try:
-        res = mod.offer(str(path), source=SOURCE, meta=dict(meta))
+        fn(channel, thread_ts, path, Path(path).name, typed_words(offer))
     except Exception as e:
         return {"ok": False, "message": f"The filing step failed: {str(e)[:200]}"}
-    if not isinstance(res, dict):
-        res = {"ok": bool(res)}
-    try:
-        import card_text
-        msg = card_text.one_line(str(res.get("message") or ""), 300)
-    except ImportError:  # pragma: no cover
-        msg = str(res.get("message") or "")[:300]
-    return {**res, "ok": bool(res.get("ok")), "message": msg}
+    return {"ok": True, "message": "", "via": "file_drop"}
 
 
 # ── the resident's commands ───────────────────────────────────────────
 
-READ_STEPS = ("Read the transcript (the turns file has it in one shape). File what it holds: "
-              "match the project (project_store.py match), journal each decision "
-              "(project_store.py journal), and add each task someone took on for the owner "
-              "(ledger.py add). Then tell the owner in two or three lines what you filed. "
-              "docs/ea/transcripts.md has the steps.")
+READ_STEPS = ("Read the transcript (turns_file has its turns as speaker, start, end and text). "
+              "Find its project (project_store.py match). Journal each decision the meeting made "
+              "(project_store.py journal --kind decision). Add a ledger row for each thing the owner "
+              "agreed to do (ledger.py add, with --deadline when the meeting set a date, else "
+              "--closes-on manual), and a waiting row only for what the owner asked someone to do. "
+              "Draft no mail. Then reply in five lines or fewer. docs/ea/transcripts.md has the steps.")
 
 
 def _print(obj) -> None:
@@ -446,6 +453,8 @@ def cmd_show(args) -> int:
 
 
 def cmd_import(args) -> int:
+    """The owner said import in words: a resident turn has no dropped-file
+    path, so the turn files it itself (READ_STEPS)."""
     offers = read_index()
     out = []
     for i in args.id:
@@ -456,17 +465,9 @@ def cmd_import(args) -> int:
         if o.get("status") not in ("offered", "failed"):
             out.append({"id": i, "status": o.get("status"), "note": "already decided"})
             continue
-        res = hand_to_intake(o.get("copy"), intake_meta(o))
-        if res is None:
-            set_status([i], "imported", how="chat")
-            out.append({"id": i, "status": "read", "file": o.get("copy"),
-                        "turns_file": o.get("turns_file"), "next": READ_STEPS})
-        elif res["ok"]:
-            set_status([i], "imported", how="chat", receipt=res["message"])
-            out.append({"id": i, "status": "imported", "message": res["message"]})
-        else:
-            set_status([i], "failed", how="chat", receipt=res["message"])
-            out.append({"id": i, "status": "failed", "message": res["message"]})
+        set_status([i], "imported", how="chat")
+        out.append({"id": i, "status": "read", "file": o.get("copy"),
+                    "turns_file": o.get("turns_file"), "meeting": subject_of(o), "next": READ_STEPS})
     _print({"results": out})
     return 0 if all("error" not in r for r in out) else 1
 

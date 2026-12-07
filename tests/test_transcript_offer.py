@@ -105,7 +105,7 @@ def test_an_answer_in_the_offers_thread_loads_the_guide():
 def inbox(tmp_path, monkeypatch):
     ea = tmp_path / "ea"
     monkeypatch.setenv("EA_DIR", str(ea))
-    sys.modules.pop("file_intake", None)
+    monkeypatch.delitem(sys.modules, to.DROP_MODULE, raising=False)
     folder = to.inbox_dir() / "tr0123456789"
     folder.mkdir(parents=True)
     (folder / "call.md").write_text("**Speaker 1:** Hello.\n**Speaker 2:** Hi.\n")
@@ -143,13 +143,19 @@ def test_import_with_no_filing_step_tells_the_turn_to_read_and_file_it(inbox):
     assert out["results"][0]["note"] == "already decided"
 
 
-def test_import_through_the_filing_step(inbox, monkeypatch):
-    stub = types.ModuleType("file_intake")
-    stub.offer = lambda path, *, source, meta: {"ok": True, "message": f"Filed {meta['offer']}."}
-    monkeypatch.setitem(sys.modules, "file_intake", stub)
-    rc, out = _run(["import", "--id", "tr0123456789"])
-    assert out["results"][0] == {"id": "tr0123456789", "status": "imported",
-                                 "message": "Filed tr0123456789."}
+def test_the_dropped_file_path_is_only_the_bots_bound_part():
+    part = types.ModuleType(to.DROP_MODULE)
+    part.filedrop_file = lambda *a, **k: None
+    part.FRONTEND = None                                          # loaded, not bound: not the bot
+    sys.modules[to.DROP_MODULE] = part
+    try:
+        assert to.drop_path() is None
+        assert to.hand_to_intake({"copy": "/x"}, ("C", "1")) is None
+        part.FRONTEND = object()
+        assert to.drop_path() is part.filedrop_file
+        assert to.hand_to_intake({"copy": "/x"}, None) is None    # nowhere to put the receipt
+    finally:
+        sys.modules.pop(to.DROP_MODULE, None)
 
 
 def test_skip_empties_the_copy_and_keeps_the_record(inbox):

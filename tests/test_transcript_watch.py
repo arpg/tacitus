@@ -48,7 +48,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(tw, "_zone", lambda: UTC)
     monkeypatch.setattr(to, "_zone", lambda: UTC)
     monkeypatch.setattr(owner_staged, "STAGED_FILE", ea / "state" / "owner-staged.jsonl")
-    sys.modules.pop("file_intake", None)
+    monkeypatch.delitem(sys.modules, to.DROP_MODULE, raising=False)
     ns = types.SimpleNamespace(ea=ea, private=private, home=home, folder=home / "Documents" / "Zoom",
                                posts=[], now=time.time() + 120)
     ns.poster = lambda text: ns.posts.append(text) or True
@@ -249,36 +249,72 @@ def test_import_with_no_filing_step_hands_the_files_back_as_an_upload(env):
     assert again["upload"] == [] and "Already done" in again["status"]
 
 
-def test_import_hands_each_transcript_to_the_filing_step(env, monkeypatch):
+def _drop_part(monkeypatch, fail: str = ""):
+    """A stand-in for the bot's bound file-drop part: what it was handed."""
     calls = []
-    stub = types.ModuleType("file_intake")
+    part = types.ModuleType(to.DROP_MODULE)
+    part.FRONTEND = object()
 
-    def offer(path, *, source, meta):
-        calls.append((path, source, meta))
-        return {"ok": True, "message": "Filed under Sensor rig: 2 decisions, 1 task."}
-    stub.offer = offer
-    monkeypatch.setitem(sys.modules, "file_intake", stub)
-    value = _carded(env)
-    res = tw.act(value, "import", now=env.now)
-    assert res["ok"] and res["upload"] == [] and res["message"] == "Filed under Sensor rig: 2 decisions, 1 task."
-    (path, source, meta), = calls
-    assert source == "transcript-folder" and meta["kind"] == "meeting-transcript"
-    assert Path(path).parent == Path(meta["turns_file"]).parent
-    assert Path(path).is_relative_to(env.ea / "uploads" / "transcripts")
-    assert meta["speakers"] == ["Speaker 1", "Speaker 2", "Speaker 3"]
+    def filedrop_file(channel, thread_ts, local, name, typed=""):
+        if fail:
+            raise RuntimeError(fail)
+        calls.append({"channel": channel, "thread_ts": thread_ts, "local": local, "name": name,
+                      "typed": typed})
+    part.filedrop_file = filedrop_file
+    monkeypatch.setitem(sys.modules, to.DROP_MODULE, part)
+    return calls
+
+
+def test_import_files_each_transcript_as_a_dropped_file_with_its_receipt_in_the_cards_thread(
+        env, monkeypatch):
+    calls = _drop_part(monkeypatch)
+    tw.add_folder(str(env.folder))
+    tw.beat(env.now)
+    _put(env.folder, "speaker-n.md")
+    _put(env.folder, "GMT20261204-210012_Recording.transcript.vtt")
+    events = [{"subject": "Sensor review", "start": {"dateTime": "2026-12-04T21:00:00", "timeZone": "UTC"},
+               "end": {"dateTime": "2026-12-04T21:45:00", "timeZone": "UTC"}}]
+    _tick(env, calendar=lambda lo, hi: events)
+    posts = tw.claim_posts()
+    assert len(posts) == 2                                         # two days, two cards
+    for post in posts:
+        res = tw.act(post["actions"][0]["value"], "import", now=env.now, channel="C-main",
+                     thread_ts="1712.5")
+        assert res["ok"] and res["upload"] == [] and res["message"] == ""
+    by_name = {Path(c["local"]).name: c for c in calls}
+    vtt = by_name["GMT20261204-210012_Recording.transcript.vtt"]  # a cue file goes as it is
+    assert vtt["typed"] == "Sensor review" and vtt["channel"] == "C-main" and vtt["thread_ts"] == "1712.5"
+    md = by_name["speaker-n.vtt"]                                  # any other form, as WebVTT
+    rendered = Path(md["local"]).read_text()
+    assert rendered.startswith("WEBVTT") and "<v Speaker 2>I can write the methods section first." in rendered
+    assert Path(md["local"]).parent == Path(next(o["copy"] for o in _offers(env).values()
+                                                 if o["name"] == "speaker-n.md")).parent
+    assert {o["status"] for o in _offers(env).values()} == {"imported"}
+
+
+def test_a_rendering_is_named_after_the_meetings_start_for_the_filings_time_hint(env):
+    tw.add_folder(str(env.folder))
+    _put(env.folder, "2026-12-04 14.00.12 Budget/meeting_saved_closed_caption.txt",
+         src="meeting_saved_closed_caption.txt")
+    _tick(env)
     (o,) = _offers(env).values()
-    assert o["status"] == "imported" and o["receipt"].startswith("Filed under")
+    assert Path(o["drop_copy"]).name == "GMT20261204-140012_meeting_saved_closed_caption.vtt"
+    assert Path(o["drop_copy"]).is_file() and Path(o["copy"]).name == "meeting_saved_closed_caption.txt"
 
 
 def test_a_filing_step_that_fails_leaves_the_offer_failed_and_says_why(env, monkeypatch):
-    stub = types.ModuleType("file_intake")
-    stub.offer = lambda path, *, source, meta: (_ for _ in ()).throw(RuntimeError("model busy"))
-    monkeypatch.setitem(sys.modules, "file_intake", stub)
-    res = tw.act(_carded(env), "import", now=env.now)
+    _drop_part(monkeypatch, fail="model busy")
+    res = tw.act(_carded(env), "import", now=env.now, channel="C-main", thread_ts="1712.5")
     assert not res["ok"] and res["status"] == ":warning: Imported 0 of 1."
     assert "model busy" in res["message"]
     (o,) = _offers(env).values()
     assert o["status"] == "failed"
+
+
+def test_with_no_conversation_to_file_in_the_import_is_an_upload(env, monkeypatch):
+    calls = _drop_part(monkeypatch)
+    res = tw.act(_carded(env), "import", now=env.now)
+    assert calls == [] and len(res["upload"]) == 1
 
 
 def test_skip_empties_the_copy_and_the_file_is_never_offered_again(env):
@@ -310,6 +346,20 @@ def test_automatic_import_files_without_asking_and_posts_a_receipt(env):
     assert o["status"] == "imported" and o["how"] == "auto"
     assert env.posts[0].startswith(":page_facing_up: Imported on its own: A transcript saved at")
     assert f"saved at {o['copy']}" in env.posts[0]
+
+
+def test_automatic_import_in_the_bots_step_goes_through_the_dropped_file_path(env, monkeypatch):
+    calls = _drop_part(monkeypatch)
+    tw.add_folder(str(env.folder))
+    tw.set_auto(True)
+    _put(env.folder, "speaker-n.md")
+    (post,) = tw.bot_tick(now=env.now, calendar=lambda lo, hi: [])
+    assert post["kind"] == "file" and post["text"].startswith(":page_facing_up: Imported on its own:")
+    assert calls == [] and {o["status"] for o in _offers(env).values()} == {"offered"}
+    res = tw.act(post["value"], "import", now=env.now, channel="C-main", thread_ts="1800.1", how="auto")
+    assert res["ok"] and len(calls) == 1 and calls[0]["thread_ts"] == "1800.1"
+    (o,) = _offers(env).values()
+    assert o["status"] == "imported" and o["how"] == "auto"
 
 
 def test_the_bots_step_runs_a_pass_and_returns_the_card(env):

@@ -24,8 +24,8 @@ is `docs/ea/transcripts.md`.
 A capability for one person, one institution or one service is a plugin
 (CONTRIBUTING.md). A watched folder is none of these: any recorder that
 writes a file works, and the parser table is the place a new recorder
-goes. It feeds a core step (the filing of a meeting into the journal and
-the ledger) and uses core reads (the calendar match). And it reads the
+goes. It feeds a core step (the filing of a dropped file, which records a
+meeting's decisions and to-dos) and uses core reads (the calendar match). And it reads the
 owner's own folders, so it must run as the owner: as a plugin that is an
 owner-zone plugin, which a person installs with `ea-plugin.py install`,
 capability consent and cron lines, the heaviest install the system has.
@@ -71,7 +71,9 @@ page.
 6. **Only a transcript crosses.** A file that reads as a meeting
    transcript (below) is copied, with the resident's own access
    (`resident_io`), into `<EA_DIR>/uploads/transcripts/<offer id>/`, with
-   its turns in one shape beside it (`turns.json`). That copy, and the
+   its turns in one shape beside it (`turns.json`) and, for a form that is
+   not cues, a WebVTT rendering of the same turns (the file the filing
+   reads). That copy, and the
    offer in `uploads/transcripts/offers.json`, are all the resident ever
    gets from the folder. The resident never reads the folder, and the
    index it reads names no owner path.
@@ -82,10 +84,13 @@ page.
    that you answer in words ("import", "skip the second one"). With
    automatic import on, each goes to the filing step at once and the post
    is its receipt.
-8. **The press runs in the bot's process.** Import hands each transcript
-   to the filing step (`file_intake.offer`); with no filing step installed
-   the bot hands the files to a turn in the conversation as an ordinary
-   upload. Skip empties the assistant's copy and records the skip.
+8. **The press runs in the bot's process.** Import files each transcript
+   exactly as a file dropped in the chat is filed (below, "The filing
+   step"): read as the resident, matched to its project, recorded, a
+   receipt in the card's thread, and a turn that journals its decisions
+   and adds its to-dos. Where that path is not there, the bot hands the
+   files to a turn in the conversation as an ordinary upload. Skip empties
+   the assistant's copy and records the skip.
 
 The card's buttons carry the batch and offer ids, never a ledger row's id.
 Offer ids (`tr` and ten hex characters) have no hyphen, so the web chat
@@ -222,21 +227,25 @@ folder, one permission in System Settings.
 What `ea-chat-bot.py` calls, for the builder who owns it:
 
 1. **The minute step.** In a poller thread (the plugin cards poller's
-   loop serves), every 60 seconds: `posts =
-   transcript_watch.bot_tick()`. For a post of `kind` `card`, post a
-   `ConfirmationCard(kind=post["card_kind"], title=post["title"],
-   fields=[CardField(label, value) for label, value in post["fields"]],
-   lines=post["lines"], actions=[CardAction(a["id"], a["label"],
-   a["value"], a["style"], a["word"]) for a in post["actions"]],
-   block_id=f"transcript_{post['batch']}",
-   fallback_text=post["fallback"])` in the main conversation. For a post of
-   `kind` `upload`, start a turn in the main conversation with
-   `post["text"]` as the owner's message (it carries the upload lines a
-   chat upload carries).
+   loop serves), every 60 seconds: `posts = transcript_watch.bot_tick()`.
+   - `kind` `card`: post `ConfirmationCard(kind=post["card_kind"],
+     title=post["title"], fields=[CardField(label, value) for label, value
+     in post["fields"]], lines=post["lines"], actions=[CardAction(a["id"],
+     a["label"], a["value"], a["style"], a["word"]) for a in
+     post["actions"]], block_id=f"transcript_{post['batch']}",
+     fallback_text=post["fallback"])` in the main conversation.
+   - `kind` `file` (automatic import): post `post["text"]` as a new
+     conversation in the main channel, then `transcript_watch.act(
+     post["value"], "import", channel=<channel>, thread_ts=<its thread>,
+     how="auto")`, and handle its result as a press's.
+   - `kind` `upload`: start a turn in the main conversation with
+     `post["text"]` as the owner's message (it carries the upload lines a
+     chat upload carries).
 2. **The buttons.** `@app.action("transcript_import")` and
    `@app.action("transcript_skip")`: check the owner (`_verify_button_user`),
    claim the card once, then `res = transcript_watch.act(value,
-   "import"|"skip")`. Replace the buttons with `res["status"]`; post
+   "import"|"skip", channel=ev.card.channel, thread_ts=ev.card.thread_key
+   or ev.card.id)`. Replace the buttons with `res["status"]`; post
    `res["message"]` in the card's thread when it is not empty; when
    `res["upload"]` is not empty, start a turn in the card's thread with
    `transcript_watch.upload_turn_text(res["upload"])`.
@@ -250,28 +259,50 @@ The kind `transcript` is named "Meeting transcript" in Action requests
 
 ## The filing step
 
-`transcript_offer.hand_to_intake()` calls `file_intake.offer(path,
-source="transcript-folder", meta=...)` when the module `file_intake` is
-installed with an `offer` function. What this side expects of it:
+An imported transcript is filed the way a file dropped in the chat with no
+conversation chosen is filed (the bot's file-drop part,
+`preprocessor/chatbot/file_drop.py`, and `preprocessor/file_intake.py`):
+the part reads it as the resident (`file_intake.inspect_file`), matches
+its project (`file_intake.match`, which files only a clear match and else
+asks), records it in the project store, posts its receipt card (filed, with
+Wrong project; or which project), and gives a transcript one turn that
+journals the decisions, adds the to-dos, and ties the calendar event to
+the file. One receipt, one record and one turn, whether the file was
+dropped or came from the folder.
 
-- `path` is the copy under `<EA_DIR>/uploads/transcripts/<offer id>/`,
-  which the resident can read; `meta["turns_file"]` beside it holds the
-  turns as JSON.
-- `meta` holds `kind` (`meeting-transcript`), `offer`, `name` (the file's
-  own name), `form`, `start` and `end` (ISO, the user's zone, or None),
-  `time_from`, `minutes`, `speakers`, and `meeting` (`{"subject", "start",
-  "end"}` of the calendar event, or None).
-- It returns a dict with `ok` and `message`: one line for the owner, the
-  receipt or why it did not file. It does not raise for a bad file
-  (a raise is caught and reported as a failure), and it may queue the work
-  and return at once.
-- It is called from the bot's process (an Import press), the owner's pass
-  (automatic import), and a resident turn (`transcript_offer.py import`,
-  when the owner answers a plain post in words).
+`transcript_offer.hand_to_intake(offer, place)` makes the hand-off, in the
+bot's process only, through one function of the part:
 
-With no `file_intake` module the import is an ordinary upload: the bot's
-press hands the file to a turn as an upload line, and a resident turn reads
-the file and files what it finds itself (`docs/ea/transcripts.md`).
+```
+file_drop.filedrop_file(channel, thread_ts, local, name, typed="")
+```
+
+the body of `_filedrop_one` after its download: `local` is a file already
+in the uploads. `_filedrop_one` downloads, then calls it. What this side
+passes:
+
+- `local`: the file the part reads. A `.vtt` or `.srt` goes as it is; any
+  other form goes as a WebVTT rendering of the same turns beside the copy
+  (`transcript_formats.as_webvtt`), because `file_intake.inspect` reads a
+  JSON segment list or a `Speaker 1:` file with no time stamps as a
+  document. The rendering is named after the meeting's start in Zoom's
+  form (`GMT20261204-210012_<name>.vtt`) when the start is known, which
+  `file_intake.meeting_hint` reads.
+- `typed`: the matched calendar event's subject, read by the project match
+  as the words a drop carries.
+- `channel`, `thread_ts`: the card's conversation for a press; the
+  conversation the bot opened for an automatic import.
+
+The detection before the copy stays this side's
+(`transcript_formats.detect`): it must run on the owner's file before
+anything crosses, where `file_intake.inspect_file` reads only files in the
+EA's tree, and it gives the offer its times, speakers and the JSON and
+Markdown forms.
+
+Where the part is not loaded and bound (a cron pass, a resident turn, an
+install before the file-drop filing), the import is an ordinary upload:
+the bot's press hands the file to a turn as an upload line, and a resident
+turn reads the file and files what it finds itself (`docs/ea/transcripts.md`).
 
 ## Later: a Zoom account source (design note)
 

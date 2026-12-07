@@ -643,6 +643,32 @@ def detect(name: str, data: bytes) -> tuple[Transcript | None, str]:
     return (tr, "") if not why else (None, why)
 
 
+def _stamp(sec: float | None) -> str:
+    sec = max(0.0, float(sec or 0.0))
+    h, rest = divmod(int(round(sec * 1000)), 3600 * 1000)
+    m, rest = divmod(rest, 60 * 1000)
+    s, ms = divmod(rest, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def as_webvtt(tr: Transcript) -> str:
+    """The transcript as WebVTT, one cue per turn with its speaker in a
+    `<v Name>` tag: the form every reader of cues takes as a transcript
+    (the dropped-file filing reads it so). A turn with no time gets the
+    one before it."""
+    out = ["WEBVTT", ""]
+    last = 0.0
+    for i, t in enumerate(tr.turns, 1):
+        start = t.start if t.start is not None else last
+        end = t.end if t.end is not None and t.end >= start else start
+        last = end
+        words = " ".join(t.text.replace("-->", "->").split())
+        who = t.speaker.replace(">", "").replace("<", "").strip()
+        out += [str(i), f"{_stamp(start)} --> {_stamp(end)}",
+                f"<v {who}>{words}" if who else words, ""]
+    return "\n".join(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if len(argv) != 2 or argv[0] not in ("read", "detect"):

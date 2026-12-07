@@ -43,9 +43,11 @@ cron line, and:
      (`auto_import`), each is handed to the filing step at once and the
      post is its receipt.
 
-A press runs act() in the bot's process: Import hands each transcript of
-the batch to the filing step (transcript_offer.hand_to_intake), or, with
-no filing step installed, back to the bot as an upload for a turn in the
+A press runs act() in the bot's process: Import files each transcript of
+the batch as a dropped file is filed (transcript_offer.hand_to_intake: the
+bot's file-drop part reads it as the resident, matches its project,
+records it, posts the receipt and gives it its turn), or, with no such
+part, hands it back to the bot as an upload for a turn in the
 conversation; Skip empties the assistant's copy and records the skip. The
 seen index keeps every file, so neither is ever offered again.
 
@@ -624,6 +626,7 @@ def build_offer(c: Candidate, tr: _tf.Transcript, sha: str, now: float, tz) -> d
     return {
         "id": oid, "name": name, "source_path": str(c.path), "folder": str(c.folder),
         "copy": str(folder / name), "turns_file": str(folder / _to.TURNS_NAME),
+        "drop_copy": str(folder / drop_name(name, start if how != "saved" else None)),
         "form": tr.form, "sha256": sha, "start": _iso(start, tz), "end": _iso(end, tz),
         "time_from": how, "minutes": int(round(dur / 60)) if dur and dur >= 60 else None,
         "duration_s": round(dur, 1) if dur else None,
@@ -633,15 +636,37 @@ def build_offer(c: Candidate, tr: _tf.Transcript, sha: str, now: float, tz) -> d
     }
 
 
+CUE_EXTENSIONS = (".vtt", ".srt")
+
+
+def drop_name(name: str, start: datetime | None) -> str:
+    """The name of the file the dropped-file filing reads: the copy itself
+    for a .vtt or .srt (its reader takes cues as a transcript), else a
+    WebVTT rendering of the same turns, named in Zoom's form after the
+    meeting's start when it is known (its meeting hint reads that name)."""
+    if Path(name).suffix.lower() in CUE_EXTENSIONS:
+        return name
+    stem = Path(name).stem[:100] or "transcript"
+    if start is not None:
+        stem = f"GMT{start.astimezone(timezone.utc):%Y%m%d-%H%M%S}_{stem}"
+    out = f"{stem}.vtt"
+    return out if out not in (name, _to.TURNS_NAME) else f"rendered-{out}"
+
+
 def copy_to_inbox(offer: dict, data: bytes, tr: _tf.Transcript) -> bool:
-    """The one file and its turns into the offer's own folder in the
-    uploads, with the resident's access."""
+    """The one file, its turns, and for a form that is not cues its WebVTT
+    rendering, into the offer's own folder in the uploads, with the
+    resident's access."""
     folder = Path(offer["copy"]).parent
     if not _rio.make_dir(folder):
         return False
     turns = json.dumps(tr.as_json(), ensure_ascii=False, indent=1) + "\n"
-    return (_rio.replace_bytes(Path(offer["copy"]), data, 0o664)
-            and _rio.replace_text(Path(offer["turns_file"]), turns, 0o664))
+    ok = (_rio.replace_bytes(Path(offer["copy"]), data, 0o664)
+          and _rio.replace_text(Path(offer["turns_file"]), turns, 0o664))
+    drop = offer.get("drop_copy")
+    if ok and drop and drop != offer["copy"]:
+        ok = _rio.replace_text(Path(drop), _tf.as_webvtt(tr), 0o664)
+    return ok
 
 
 @contextlib.contextmanager
@@ -872,6 +897,17 @@ def _deliver(groups: list[list[dict]], cfg: dict, *, now: float, poster, tz) -> 
     out = []
     for group in groups:
         batch = group[0]["batch"]
+        if cfg.get("auto_import") and alive and _to.drop_path() is not None:
+            # The bot's process, with the dropped-file filing: the bot posts
+            # the line, then files each one with its receipt under it.
+            _stage_post({"kind": "file", "batch": batch,
+                         "value": {"batch": batch, "offers": [o["id"] for o in group]},
+                         "text": auto_receipt(group, {"messages": [], "upload": []}, now, tz),
+                         "staged_at": _iso(now)})
+            for o in group:
+                o["how"] = "auto"
+            out.append("file")
+            continue
         if cfg.get("auto_import"):
             res = import_offers(group, how="auto", now=now)
             if res["upload"] and alive:
@@ -923,14 +959,16 @@ def _say_problems(folders_state: dict, poster) -> None:
 
 # ── importing and skipping (a press, or automatic import) ─────────────
 
-def import_offers(offers: list[dict], *, how: str, now: float | None = None) -> dict:
-    """Hand each offer to the filing step. Returns {"imported", "failed",
-    "messages", "upload"}: `upload` names the files the bot hands to a
-    turn as uploads when no filing step is installed."""
+def import_offers(offers: list[dict], *, how: str, now: float | None = None,
+                  place: tuple | None = None) -> dict:
+    """File each offer as a dropped file is filed, its receipt in `place`
+    ((channel, thread)). Returns {"imported", "failed", "messages",
+    "upload"}: `upload` names the files the bot hands to a turn as uploads
+    where there is no dropped-file path (no place, or not the bot)."""
     out: dict = {"imported": [], "failed": [], "messages": [], "upload": []}
     stamp = _iso(now or _now())
     for o in offers:
-        res = _to.hand_to_intake(o["copy"], _to.intake_meta(o))
+        res = _to.hand_to_intake(o, place)
         if res is None:
             out["imported"].append(o["id"])
             out["upload"].append({"offer": o["id"], "path": o["copy"], "name": o["name"],
@@ -964,11 +1002,15 @@ def upload_turn_text(uploads: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
-def act(value, which: str, *, now: float | None = None) -> dict:
-    """An Import or Skip press on a transcript card, in the bot's process.
-    `value` is the action's value ({"batch", "offers"}). Returns {"ok",
-    "status" (the card's status line), "message" (a line for the thread, or
-    ''), "upload" (files for an upload turn, or [])}. A second press finds
+def act(value, which: str, *, now: float | None = None, channel: str = "", thread_ts: str = "",
+        how: str = "card") -> dict:
+    """An Import or Skip press on a transcript card, in the bot's process
+    (`channel` and `thread_ts` name the card's conversation, where the
+    filing's receipts go), or an automatic import the bot's step staged
+    (`how` "auto", the conversation its line opened). `value` is the
+    action's value ({"batch", "offers"}). Returns {"ok", "status" (the
+    card's status line), "message" (a line for the thread, or ''),
+    "upload" (files for an upload turn, or [])}. A second press finds
     nothing left to do."""
     if which not in ("import", "skip"):
         return {"ok": False, "status": ":x: Unknown action.", "message": "", "upload": []}
@@ -994,7 +1036,7 @@ def act(value, which: str, *, now: float | None = None) -> dict:
                 continue
             o["status"] = "importing" if which == "import" else "skipped"
             o["decided_at"] = _iso(now)
-            o["how"] = "card"
+            o["how"] = how
             taken.append(dict(o))
     _update_json(STATE_NAME, claim, _default_state())
     if not taken:
@@ -1003,11 +1045,11 @@ def act(value, which: str, *, now: float | None = None) -> dict:
     if which == "skip":
         for o in taken:
             _to.erase_copy(o)
-        _to.set_status([o["id"] for o in taken], "skipped", how="card")
+        _to.set_status([o["id"] for o in taken], "skipped", how=how)
         n = len(taken)
         return {"ok": True, "status": f":white_check_mark: Skipped{'' if n == 1 else f' {n} transcripts'}.",
                 "message": "", "upload": []}
-    res = import_offers(taken, how="card", now=now)
+    res = import_offers(taken, how=how, now=now, place=(channel, thread_ts) if channel else None)
 
     def record(st: dict) -> None:
         offers = st.setdefault("offers", {})
@@ -1017,7 +1059,7 @@ def act(value, which: str, *, now: float | None = None) -> dict:
                                         if k in o})
     _update_json(STATE_NAME, record, _default_state())
     for o in taken:
-        _to.set_status([o["id"]], o["status"], how="card", receipt=str(o.get("receipt") or ""))
+        _to.set_status([o["id"]], o["status"], how=how, receipt=str(o.get("receipt") or ""))
     n_ok, n = len(res["imported"]), len(taken)
     if n_ok == n:
         status = ":white_check_mark: Imported." if n == 1 else f":white_check_mark: Imported {n} transcripts."
@@ -1054,7 +1096,10 @@ def bot_tick(*, now: float | None = None, calendar=None) -> list[dict]:
     """The bot's step each minute (owner process): note the bot is up, run
     one pass when folders are named, and return what to post: cards
     ({"kind": "card", "card_kind", "batch", "title", "fields", "lines",
-    "actions", "fallback"}) and uploads ({"kind": "upload", "batch",
+    "actions", "fallback"}), automatic imports to file ({"kind": "file",
+    "batch", "text", "value"}: post the text as a new conversation, then
+    act(value, "import", channel=, thread_ts=, how="auto") files each one
+    with its receipt there) and uploads ({"kind": "upload", "batch",
     "text", "files"}). Never raises."""
     if not _owner():
         return []
