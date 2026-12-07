@@ -1,0 +1,199 @@
+"""Every popover, menu and dialog of the web app lets go the way a person
+expects, at every size of the grid (tests/webui_layout.py): a click or a
+tap outside it closes it, Escape closes it, opening another closes the
+first, and the focus goes back to the control that opened it. On a phone a
+sheet docked to the foot closes with a tap on the dimmed area or a swipe
+down. Made-up data only.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+import webui_layout as L  # noqa: E402
+from webui_browser import app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+
+# A point outside the open popover that lands on no control: the dimmed area, or a plain part of the page.
+OUTSIDE = r"""(sel) => {
+  const pop = document.querySelector(sel), r = pop.getBoundingClientRect();
+  const vv = window.visualViewport, bottom = vv && vv.height > 0 ? Math.min(innerHeight, vv.offsetTop + vv.height) : innerHeight;
+  const CONTROLS = 'button, a[href], input, textarea, select, summary, label, [role=option], [tabindex]';
+  for (let y = 12; y < bottom - 4; y += 9) for (let x = 6; x < innerWidth - 4; x += 11) {
+    if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) continue;
+    // clear of every control by a finger's width: a touch screen moves a tap onto a control near it
+    const near = [[0, 0], [-22, 0], [22, 0], [0, -22], [0, 22], [-16, -16], [16, 16], [-16, 16], [16, -16]].map(([dx, dy]) => document.elementFromPoint(x + dx, y + dy));
+    if (near.some((hit) => !hit || (pop.contains(hit) && hit !== pop) || (hit !== pop && hit.closest(CONTROLS)))) continue;
+    return [x, y];
+  }
+  return null;
+}"""
+
+
+def _popovers(page, stub, size):
+    """(name, a step that opens it, the selector it shows as, the opener's selector, whether it docks on a phone)."""
+    notes = next(m["thread_key"] for m in stub.messages if m["text"] == L.LONG_ASK)
+    hover = not L.touch(size)
+
+    def main_talk():
+        L.go(page, "#/home")
+        L.talk(page)
+
+    def home():
+        L.go(page, "#/home")
+
+    def notes_talk():
+        import webui_stub_server as W
+        L.go(page, f"#/{W.ROOM}/{notes}")
+        L.talk(page)
+
+    def click(sel, prep, right=False):
+        def step():
+            prep()
+            loc = page.locator(sel).first
+            loc.scroll_into_view_if_needed()
+            loc.click(button="right" if right else "left")
+        return step
+
+    def later():
+        home()
+        block = page.locator(".h-block[data-ref='item:deadline-w1']")
+        if block.locator("> button").get_attribute("aria-expanded") != "true":
+            block.locator("> button").click()
+        block.locator(".h-choices button", has_text="Later").last.click()
+
+    def strip():
+        notes_talk()
+        page.hover("#messages .msg >> nth=0")
+        page.click("#messages .msg >> nth=0 >> .msg-act")
+
+    found = [
+        ("earlier", click("#earlier", main_talk), "#earlier-box:not([hidden])", "#earlier", False),
+        ("project tag", click("#tag", main_talk), "#tag-box:not([hidden])", "#tag", False),
+        ("more", click("#all-rooms", home), "#room-menu[open]", "#all-rooms", True),
+        ("a colour's menu", click("#channel-list .chip.room", home, right=True), "#room-menu[open]",
+         "#channel-list .chip.room >> nth=0", True),
+        ("to read's menu", click(".h-read-menu", home), "#room-menu[open]", ".h-read-menu", True),
+        ("settings", click("#open-settings", home), "#settings[open]", "#open-settings", True),
+        ("find", click("#search-open", home), "#find[open]", "#search-open", False),
+        ("later on a home item", later, ".h-block[data-ref='item:deadline-w1'] .h-in > *",
+         ".h-block[data-ref='item:deadline-w1'] .h-choices button:has-text('Later') >> nth=-1", False),
+    ]
+    if hover:
+        found.append(("message options", strip, "#msg-strip", "#messages .msg >> nth=0 >> .msg-act", False))
+    return found
+
+
+def _focused(page, sel) -> bool:
+    return page.locator(sel).first.evaluate("(el) => el === document.activeElement")
+
+
+def _lets_go(page, size, step, sel, opener) -> list[str]:
+    """What keeps one popover from letting go: Escape, then a press outside, each from a fresh opening."""
+    from playwright.sync_api import Error
+    out = []
+    for how in ("Escape", "a press outside"):
+        L.reset(page)
+        try:
+            step()
+            page.wait_for_selector(sel, timeout=3000)
+        except Error:
+            return out + ["did not open"]
+        if how == "Escape":
+            page.keyboard.press("Escape")
+            if page.locator(sel).count():
+                page.keyboard.press("Escape")  # a Settings page goes back to its menu first
+        elif not page.evaluate(OUTSIDE, sel):
+            continue  # it covers the whole screen: no outside to press
+        else:
+            _press_outside(page, size, sel)
+        try:
+            wait_for(lambda: page.locator(sel).count() == 0, 2)
+        except AssertionError:
+            out.append(f"{how} left it open")
+            continue
+        try:
+            wait_for(lambda: _focused(page, opener), 2)
+        except AssertionError:
+            out.append(f"after {how} the focus is on {page.evaluate('document.activeElement.outerHTML.slice(0, 50)')}")
+    return out
+
+
+def _press_outside(page, size, sel):
+    at = wait_for(lambda: page.evaluate(OUTSIDE, sel), msg=f"no plain point outside {sel}")
+    if L.touch(size):
+        page.touchscreen.tap(*at)
+    else:
+        page.mouse.click(*at)
+
+
+@pytest.mark.parametrize("size", [s for s in L.SIZES if not s[2]], ids=L.size_id)
+def test_every_popover_closes_on_a_click_outside_and_on_escape(app, size):
+    """Each popover and menu, opened from its control: Escape closes it and
+    the focus is back on that control; opened again, a click or a tap on a
+    plain point outside it closes it, the focus back on the control too."""
+    page, stub, errors = L.open_app(app, size, settings=True)
+    failed = []
+    for name, step, sel, opener, _docks in _popovers(page, stub, size):
+        failed += [f"{name}: {why}" for why in _lets_go(page, size, step, sel, opener)]
+    assert not failed, f"at {L.size_id(size)}:\n  " + "\n  ".join(failed)
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(1187, 857, 0), (382, 678, 0)], ids=L.size_id)
+def test_opening_another_closes_the_first(app, size):
+    """One popover at a time: Earlier open, the project tag closes it; the
+    tag open, More closes it; More's sheet open, nothing else is pressable."""
+    from playwright.sync_api import expect
+    page, stub, errors = L.open_app(app, size)
+    L.go(page, "#/home")
+    L.talk(page)
+    page.click("#earlier")
+    expect(page.locator("#earlier-box")).to_be_visible()
+    page.evaluate("$('tag').click()")  # the tag, as a press reaches it, past what dims the conversation
+    expect(page.locator("#tag-box")).to_be_visible()
+    expect(page.locator("#earlier-box")).to_be_hidden()
+    page.evaluate("$('all-rooms').click()")
+    expect(page.locator("#room-menu")).to_be_visible()
+    expect(page.locator("#tag-box")).to_be_hidden()
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("size", [(382, 678, 0), (594, 820, 0)], ids=L.size_id)
+def test_a_sheet_on_a_phone_closes_with_a_tap_on_the_dim_or_a_swipe_down(app, size):
+    """A sheet docked at a phone's foot (More, a colour's menu, Settings): a
+    tap on the dimmed area above it closes it, and so does a swipe down that
+    starts on it."""
+    page, stub, errors = L.open_app(app, size, settings=True)
+    failed = []
+    for name, step, sel, opener, docks in _popovers(page, stub, size):
+        if not docks:
+            continue
+        L.reset(page)
+        step()
+        page.wait_for_selector(sel)
+        box = page.locator(sel).bounding_box()
+        page.touchscreen.tap(size[0] / 2, max(4, box["y"] / 2))
+        try:
+            wait_for(lambda: page.locator(sel).count() == 0, 2)
+        except AssertionError:
+            failed.append(f"{name}: a tap on the dim left it open")
+        L.reset(page)
+        step()
+        page.wait_for_selector(sel)
+        page.locator(sel).evaluate("""(d) => {
+            const r = d.getBoundingClientRect(), x = r.left + r.width / 2, y0 = r.top + 20;
+            const ev = (type, y) => d.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch', pointerId: 7,
+                isPrimary: true, clientX: x, clientY: y }));
+            ev('pointerdown', y0); [30, 70, 120, 160].forEach((dy) => ev('pointermove', y0 + dy)); ev('pointerup', y0 + 160);
+        }""")
+        try:
+            wait_for(lambda: page.locator(sel).count() == 0, 2)
+        except AssertionError:
+            failed.append(f"{name}: a swipe down left it open")
+    assert not failed, f"at {L.size_id(size)}:\n  " + "\n  ".join(failed)
+    assert not errors, errors

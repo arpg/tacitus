@@ -26,7 +26,8 @@
 <nav id="channels" aria-label="Top">
   <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
     <span data-brand="product">Tacitus</span></a>
-  <div id="channel-list" role="group" aria-label="Projects"></div>
+  <div id="chips"><div id="channel-list" role="group" aria-label="Projects"></div>
+    <button type="button" id="all-rooms" class="chip" aria-haspopup="dialog">More</button></div>
   <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" aria-label="Find or ask"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
     <span class="long">Find or ask</span></button>
   <span class="light-wrap"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
@@ -44,6 +45,7 @@
     <input type="file" id="give-input" multiple hidden></p>
   <div id="thread-list" class="scroll"></div>
 </section>
+<div id="scrim" class="scrim" hidden></div>
 
 <main id="thread" aria-label="Conversation">
   <header class="bar">
@@ -57,6 +59,7 @@
     <button type="button" id="to-claude" class="btn small" hidden aria-label="Make a file to talk this over in the Claude app">Claude</button>
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
   </header>
+  <div id="talk-scrim" class="scrim" hidden></div>
   <div id="earlier-box" hidden><input id="earlier-q" type="search" placeholder="Search what you talked about" autocomplete="off" aria-label="Search earlier topics">
     <div id="earlier-by" role="group" aria-label="Show"></div><div id="earlier-list"></div></div>
   <div id="messages" class="scroll" aria-live="polite"></div>

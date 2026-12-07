@@ -235,7 +235,7 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
                  "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
-                 "#channel-list .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
+                 "#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
         assert rule in css, rule
     for theme, v in _theme_colours().items():
         def ratio(a, b):
@@ -731,7 +731,7 @@ def test_the_settings_menu_is_in_the_top_bar():
     assert "$('notify-kinds').hidden = T.relay || !shown.notify;" in js
     assert "$('go-routing').hidden = T.relay || !shown.routing;" in js
     assert "disabled: !r.allowed.includes(v)" in js  # a floor locks a value
-    assert ".seg label, #channel-list .chip { min-height: 44px; }" in read("app.css")  # a finger's 44px
+    assert ".seg label, #chips .chip { min-height: 44px; }" in read("app.css")  # a finger's 44px
 
 
 def test_the_relay_transport_takes_only_its_own_answers():

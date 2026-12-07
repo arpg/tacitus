@@ -36,6 +36,7 @@
   --shadow: 0 1px 3px rgba(16, 24, 40, .06), 0 6px 20px rgba(16, 24, 40, .07);
   --shadow-lg: 0 2px 8px rgba(16, 24, 40, .08), 0 24px 56px rgba(16, 24, 40, .2);
   --scrim: rgba(10, 12, 16, .4);
+  --dim: rgba(10, 12, 16, .22); /* behind a popover: lighter than a dialog's scrim */
   /* one radius scale: inline marks, controls, cards and bubbles, sheets */
   --r-s: 6px;
   --r-m: 10px;
@@ -76,6 +77,7 @@
     --shadow: 0 1px 3px rgba(0, 0, 0, .35), 0 6px 20px rgba(0, 0, 0, .3);
     --shadow-lg: 0 2px 8px rgba(0, 0, 0, .4), 0 24px 56px rgba(0, 0, 0, .55);
     --scrim: rgba(0, 0, 0, .55);
+    --dim: rgba(0, 0, 0, .4);
   }
 }
 
@@ -120,19 +122,21 @@ body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { 
   padding: max(4px, env(safe-area-inset-top)) 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--panel); }
 body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
 #channels > .brand { flex: none; margin-right: 4px; }
-#channel-list { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 2px; overflow-x: auto; scrollbar-width: none; }
+/* The colours scroll in their row; More stays at its end, never under it. */
+#chips { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 2px; }
+#channel-list { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 #channel-list::-webkit-scrollbar { display: none; }
-#channel-list .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px;
+#chips .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px;
   border: 1px solid var(--border-strong); border-radius: 999px; background: var(--panel); color: var(--text); font: inherit;
   font-size: 14px; font-weight: 600; white-space: nowrap; text-decoration: none; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
-#channel-list .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }
-#channel-list .chip.room.on { border-color: var(--room-color); background: color-mix(in srgb, var(--room-color) 16%, var(--panel));
+#chips .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }
+#chips .chip.room.on { border-color: var(--room-color); background: color-mix(in srgb, var(--room-color) 16%, var(--panel));
   box-shadow: inset 0 0 0 1px var(--room-color); }
 #all-rooms { color: var(--muted); }
 #channel-list .c-name { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
 .room::before, .room-title::before { content: ""; display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 6px;
   border-radius: 3px; background: var(--room-color, var(--border-strong)); vertical-align: middle; }
-#channel-list .chip.room::before { margin-right: 0; }
+#chips .chip.room::before { margin-right: 0; }
 #open-settings { position: relative; color: var(--muted); }
 .c-hint { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 0 2px var(--panel); }
 
@@ -146,13 +150,9 @@ body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
   border-bottom: 1px solid var(--border);
   background: var(--panel);
 }
-/* The conversation scrolls under its header, which blurs what passes beneath it where the browser can; elsewhere it
-   is solid. The header names the conversation (the assistant, or the project in its colour) over its topic. */
-#thread > .bar { position: absolute; inset: 0 0 auto; z-index: 2; height: var(--bar-h); padding-top: 4px; }
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  #thread > .bar { background: color-mix(in srgb, var(--panel) 86%, transparent);
-    -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px); }
-}
+/* The conversation scrolls under its header, which is opaque: nothing that scrolls beneath it shows through its
+   words. The header names the conversation (the assistant, or the project in its colour) over its topic. */
+#thread > .bar { position: absolute; inset: 0 0 auto; z-index: 2; flex: none; height: var(--bar-h); padding-top: 4px; } /* in a column it never shrinks under its buttons */
 .bar h1, .bar h2 {
   flex: 1;
   margin: 0;
@@ -226,19 +226,27 @@ body.lensed #talk-name::before { content: ""; display: inline-block; width: 12px
 #earlier { color: var(--accent); font-weight: 600; }
 /* Earlier: the topics of the conversation on show, newest first, and a box that finds them by their words. */
 #earlier-box { position: absolute; top: calc(var(--bar-h) + 4px); left: 8px; right: 8px; z-index: 4; display: flex; flex-direction: column;
-  max-height: min(70%, 560px); border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
-#earlier-q { margin: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
-#earlier-by { display: flex; gap: 6px; padding: 0 10px 8px; overflow-x: auto; scrollbar-width: none; } #earlier-by .chip-f { flex: none; }
-#earlier-list { overflow-y: auto; padding-bottom: 4px; }
+  max-height: min(var(--pop-room, 70%), 560px); /* under the header, to the foot of what shows (app.js, fitEarlier) */
+  border: 1px solid var(--border-strong); border-radius: 0 0 var(--r-l) var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
+#earlier-q { flex: none; margin: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
+#earlier-by { flex: none; display: flex; gap: 6px; padding: 0 10px 8px; overflow-x: auto; scrollbar-width: none; } #earlier-by .chip-f { flex: none; }
+#earlier-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 4px; border-top: 1px solid var(--border); }
+#earlier-box.short { overflow-y: auto; } #earlier-box.short #earlier-list { flex: none; overflow: visible; }
+/* A popover over the conversation dims the rest of the screen: the conversation under it, and Home and the top bar
+   beside it. A tap on the dim closes the popover (app.js, popOpen). */
+.scrim { background: var(--dim); }
+#scrim { position: fixed; inset: 0; z-index: 14; }
+#talk-scrim { position: absolute; inset: 0; z-index: 3; } /* from under the header (app.js, fitScrim) */
+body.popped #thread { z-index: 16; }
 #earlier-list .empty { padding: 8px 16px 14px; }
 /* A narrow conversation (a pane beside Home under 460px wide, a phone): its name on a line of its own over its buttons. */
 @container talk (max-width: 459px) {
   #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
-  #messages { padding-top: 4px; } #earlier-box { top: 100px; }
+  #messages { padding-top: 4px; }
 }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#channel-list .chip:focus-visible { outline-offset: -2px; } /* inside the row's scroll edge */
+#chips .chip:focus-visible { outline-offset: -2px; } /* inside the row's scroll edge */
 
 /* channel and thread lists */
 
@@ -469,6 +477,7 @@ a.file-link .file-name { color: var(--accent); }
   background: var(--panel);
 }
 #composer.busy { opacity: .7; }
+#text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* a long project's name: one line */
 #text {
   flex: 1;
   min-width: 0;
@@ -508,6 +517,7 @@ a.file-link .file-name { color: var(--accent); }
 #tag-box { position: absolute; bottom: calc(100% + 4px); left: 8px; z-index: 5; display: flex; flex-direction: column; gap: 6px; width: min(calc(100% - 16px), 340px);
   max-height: min(440px, calc(var(--pop-room, 50vh) - 8px - env(safe-area-inset-top))); /* the room above the box (app.js) */
   padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
+#tag-box.over { left: 0; right: 0; width: auto; height: calc(var(--pop-room, 50vh) - 4px); max-height: none; border-width: 0 0 1px; border-radius: 0 0 var(--r-l) var(--r-l); } /* the whole header under it, edge to edge */
 #tag-box input { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
 #tag-box > * { flex: none; } #tag-box > .tag-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .tag-list { display: grid; gap: 4px; } .sheet-item.on { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -518,7 +528,6 @@ a.file-link .file-name { color: var(--accent); }
 
 /* overlays */
 
-#scrim { display: none; }
 #toast {
   position: fixed;
   left: 50%;
@@ -699,7 +708,7 @@ a.file-link .file-name { color: var(--accent); }
   body { grid-template-columns: minmax(0, 1fr); }
   #channels { flex-wrap: wrap; padding-bottom: 0; }
   #channels > .brand { flex: 1; }
-  #channel-list { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
+  #chips { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
   #search-open .long { display: none; }
   body:not(.no-home):not(.flat) #thread { position: absolute; inset: auto env(safe-area-inset-right) 0 env(safe-area-inset-left); z-index: 15;
     max-height: calc(100% - 56px); border: 1px solid var(--border);
@@ -713,10 +722,8 @@ a.file-link .file-name { color: var(--accent); }
   body:not(.no-home):not(.talk):not(.flat) #composer { border-top: 0; }
   body.talk:not(.flat) #thread { top: var(--sheet-top, 120px); }
   body.talk:not(.no-home):not(.flat) #thread > .bar { flex-wrap: wrap; row-gap: 2px; } body.talk:not(.flat) .t-heads { flex-basis: calc(100% - 56px); }
-  body.no-home #earlier-box { top: 100px; }
   body.talk .back-btn { display: inline-flex; }
   body:not(.no-home):not(.flat) #messages { padding-top: 4px; background: var(--bg); }
-  body:not(.no-home):not(.flat) #earlier-box { top: 60px; }
   #thread-list { padding-bottom: 150px; } /* the bar at the foot covers none of Home */
   #talk-count:not([hidden]) { display: inline-block; }
   /* A phone on its side, 640px wide and up: Home and the conversation side by side, as on a computer. */
@@ -726,7 +733,7 @@ a.file-link .file-name { color: var(--accent); }
   /* Side by side, or under 480px tall: the colours stay in the top bar. */
   body:is(.side, .low) #channels { flex-wrap: nowrap; padding-bottom: 4px; }
   body:is(.side, .low) #channels > .brand { flex: none; }
-  body:is(.side, .low) #channel-list { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
+  body:is(.side, .low) #chips { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
   /* Under 480px tall the bar at Home's foot is one line: the conversation's name, then its last line. */
   body.low:not(.talk):not(.flat) #thread > .bar { min-height: 0; padding-bottom: 0; }
   body.low:not(.talk):not(.flat) .t-heads { display: flex; align-items: baseline; gap: 8px; }
@@ -776,7 +783,6 @@ body.talk-full #thread { --bar-h: calc(max(4px, env(safe-area-inset-top)) + 49px
 body.talk-full #thread > .bar { position: absolute; height: var(--bar-h); flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; border-radius: 0; }
 body.talk-full .t-heads { flex-basis: auto; }
 body.talk-full #messages { padding-top: calc(var(--bar-h) + 4px); }
-body.talk-full #earlier-box { top: calc(var(--bar-h) + 4px); }
 body.home-full #threads { grid-area: 1 / 1 / -1 / -1; }
 html:has(> body.talk-full) { background: var(--panel); }
 body.kb #composer { padding-bottom: 8px; } /* the keyboard covers the home bar's inset */
@@ -792,7 +798,8 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
 }
 
 @media (hover: hover) { /* a touch screen keeps no hover colour after a tap */
-  .btn:not(.primary):hover, .icon:hover, #channel-list .chip:not(.on):hover { background: var(--hover); }
+  .btn:not(.primary):hover, .icon:hover { background: var(--hover); }
+  #chips .chip:not(.on):hover { border-color: var(--muted); } /* the edge only: a filled chip is the picked one */
   .thread-item:not(.active):hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
   a.file-link:hover { border-color: var(--border-strong); }
   .btn.primary:hover, #send:hover { filter: brightness(1.08); }
@@ -806,7 +813,7 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
 }
 
 @media (pointer: coarse) { /* every control a finger presses is at least 44px high */
-  .btn, .btn.small, .example, .card-actions select, .card-actions .card-ask, .toggle, .seg label, #channel-list .chip { min-height: 44px; }
+  .btn, .btn.small, .example, .card-actions select, .card-actions .card-ask, .toggle, .seg label, #chips .chip { min-height: 44px; }
   .ways button { min-height: 44px; }
   .s-help-btn { min-width: 44px; min-height: 44px; margin-left: 0; } /* the circle stays small, the press area does not */
   .card-quoted summary { padding-block: 13px; }
@@ -880,7 +887,7 @@ body.no-composer #composer { display: none; }
   background: var(--panel); color: var(--text); box-shadow: var(--shadow-lg); }
 #room-menu[open], #file-sheet[open], #commute-sheet[open] { animation: fade .18s var(--ease); }
 #room-menu::backdrop, #file-sheet::backdrop, #commute-sheet::backdrop { background: var(--scrim); }
-#room-menu .sheet, #file-sheet .sheet, #commute-sheet .sheet { display: grid; gap: 8px; padding: 20px; }
+#room-menu .sheet, #file-sheet .sheet, #commute-sheet .sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 20px; }
 #room-menu h2, #file-sheet h2 { margin: 0 0 4px; font-size: 17px; overflow-wrap: anywhere; }
 #room-menu p, #file-sheet p, #commute-sheet p { margin: 0; }
 #room-menu label, #file-sheet label { font-weight: 600; }
@@ -895,10 +902,10 @@ body.no-composer #composer { display: none; }
 .sheet-item.old { opacity: .7; }
 
 /* A room's colors in its menu: the grid of six columns, the one in use ringed. */
-.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 0 0 8px; }
+.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 0 0 8px; }
 .swatch { aspect-ratio: 3 / 2; min-height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .swatch.on, .swatch:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-@media (pointer: coarse) { .swatch { min-height: 44px; } }
+@media (pointer: coarse) { .swatch { min-height: 44px; aspect-ratio: auto; } } /* a finger's height; the width the sheet gives */
 body.low .swatches { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); } body.low .swatch { aspect-ratio: auto; height: 36px; } /* a short screen: more columns, low rows */
 @media (max-width: 599px) {
   #room-menu { width: auto; max-width: none; margin: auto env(safe-area-inset-right) 0 env(safe-area-inset-left); border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }

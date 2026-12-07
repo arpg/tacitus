@@ -116,7 +116,7 @@ def test_the_override_posts_and_the_sticker_follows_the_event(app):
     btn.click()
     wait_for(lambda: len(stub.state_posts) == 2)
     assert stub.state_posts[1]["state"] == "needs_you"
-    expect(card.locator(".sticker.st-needs_you")).to_be_visible()
+    expect(_card(page, "Draft a reply").locator(".sticker.st-needs_you")).to_be_visible()  # the press outside closed Earlier
     assert not errors, errors
 
 

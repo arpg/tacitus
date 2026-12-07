@@ -837,7 +837,11 @@ function dayAction(key, a, btn, send) {
   const st = dayState(key, a.date), part = dayPick(key, { ...a.date, ask: a.ask, label: labelWords(a) }, send);
   const show = () => { part.hidden = !st.open; btn.setAttribute('aria-expanded', String(Boolean(st.open))); };
   btn.setAttribute('aria-controls', part.id = `day-${key.replace(/\s/g, '')}`);
-  btn.addEventListener('click', () => { st.open = !st.open; show(); if (st.open) part.querySelector('input').focus(); });
+  btn.addEventListener('click', () => { // a menu: one open at a time, closed by a press outside or Escape
+    if (st.open) { if (POP.open && POP.open.from === btn) popClose(); else { st.open = false; show(); } return; }
+    popOpen({ from: btn, inside: (t) => part.contains(t), close: () => { st.open = false; show(); } });
+    st.open = true; show(); part.querySelector('input').focus();
+  });
   show();
   return part;
 }
@@ -1087,12 +1091,23 @@ function renderChannels() {
     'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
   h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (grey ? ' muted' : ''), 'aria-label': c.kind !== 'room'
     ? `${n} waiting outside this project` : `${n} unread${c.muted ? ', muted' : ''}` }, String(n)) : null);
-  $('channel-list').replaceChildren(...(main ? [chip(main, 'Everything', away, true, !lens)] : []),
-    ...rooms().map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens)),
-    h('button', { type: 'button', id: 'all-rooms', class: 'chip', 'aria-haspopup': 'dialog', onclick: () => roomMenu('', 'all') }, 'More'));
+  const row = $('channel-list'), x = row.scrollLeft; // a redraw keeps the row where it was
+  row.replaceChildren(...(main ? [chip(main, 'Everything', away, true, !lens)] : []),
+    ...rooms().map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens)));
+  row.scrollLeft = x;
+  chipInView();
   S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !c.hidden ? countFor(c) : 0), 0);
   document.title = pageTitle();
   talkHead();
+}
+
+// The picked colour is always in view: the row scrolls to it, never the page.
+function chipInView() {
+  const row = $('channel-list'), on = row.querySelector('.chip.on');
+  if (!on || !row.clientWidth) return;
+  const r = on.getBoundingClientRect(), box = row.getBoundingClientRect(), pad = 8;
+  if (r.left < box.left) row.scrollLeft -= box.left - r.left + pad;
+  else if (r.right > box.right) row.scrollLeft += r.right - box.right + pad;
 }
 
 Object.assign(S, { names: new Map() });
@@ -1177,14 +1192,28 @@ function drawEarlier() {
     rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : by[0] ? `No topic here is ${by[1].toLowerCase()}.` : 'No topics yet.'),
     more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null].filter(Boolean));
 }
+// Earlier hangs from the conversation's header (one row or two) and ends above the foot of what the screen shows.
+function fitEarlier() {
+  const box = $('earlier-box'), vv = window.visualViewport;
+  if (box.hidden) return;
+  const pane = $('thread').getBoundingClientRect(), bar = $('thread').querySelector('.bar').getBoundingClientRect();
+  const foot = Math.min(pane.bottom, vv && vv.height > 0 ? vv.offsetTop + vv.height : innerHeight);
+  box.style.top = `${Math.round(bar.bottom - pane.top)}px`; // flush with the header: nothing of the conversation between
+  box.style.setProperty('--pop-room', `${Math.max(120, Math.round(foot - bar.bottom - 8))}px`);
+  box.classList.toggle('short', foot - bar.bottom < 300); // too short for a list under the field: the whole box scrolls
+}
 function closeEarlier() {
+  if (POP.open && POP.open.from === $('earlier')) { popClose(false); return; }
   $('earlier-box').hidden = true;
   $('earlier').setAttribute('aria-expanded', 'false');
 }
 function toggleEarlier() {
-  if (!$('earlier-box').hidden) { closeEarlier(); return; }
+  if (!$('earlier-box').hidden) { popClose(); return; }
+  popOpen({ from: $('earlier'), dim: true, inside: (t) => $('earlier-box').contains(t), close: () => {
+    $('earlier-box').hidden = true; $('earlier').setAttribute('aria-expanded', 'false'); } });
   $('earlier-box').hidden = false;
   $('earlier').setAttribute('aria-expanded', 'true');
+  fitEarlier();
   talkPlaces().forEach((ch) => { if (!S.threads.has(ch)) loadThreads(ch); });
   drawEarlier();
   $('earlier-q').focus();
@@ -1680,6 +1709,7 @@ function toggleItem(ref) {
   const head = () => itemLi(ref) && itemLi(ref).querySelector('.h-block > button'), top = head() ? head().getBoundingClientRect().top : 0;
   const was = S.homeOpen;
   S.homeOpen = was === ref ? '' : ref;
+  if (POP.open && POP.open.homeIn) popClose(false);
   S.homeIn = null; // a line or the days a choice opened close with it
   S.homeSaid.delete(ref);
   S.homeMore.delete(ref);
@@ -1860,11 +1890,16 @@ function deeperPart(it, d, m) {
 function choose(it, c, arg) {
   const ref = refOf(it);
   if (c.input && arg == null) {
-    S.homeIn = S.homeIn && S.homeIn.id === c.id ? null : { ...c, ref, mode: c.input, text: '' }; // a day's: min, max, proposed
+    const again = Boolean(S.homeIn && S.homeIn.ref === ref && S.homeIn.id === c.id);
+    popClose(false); // the choice's days or line are a menu: one open at a time, the same choice again closes it
+    S.homeIn = again ? null : { ...c, ref, mode: c.input, text: '' }; // a day's: min, max, proposed
     S.days.delete(`${ref}/${c.id}`); // a day control opens at its proposed day
     drawItem(ref);
     const li = itemLi(ref), own = li.querySelector(`[data-key="${CSS.escape(`${ref}/${c.id}`)}"]`);
     li.querySelectorAll('.h-acts [aria-expanded], .h-body [aria-expanded]').forEach((el) => el.setAttribute('aria-expanded', String(el === own && Boolean(S.homeIn))));
+    if (again) return Promise.resolve();
+    popOpen({ from: own, homeIn: true, inside: (t) => Boolean(t.closest(`.h-block[data-ref="${CSS.escape(ref)}"] :is(.h-in, .h-deeper [role="group"], .day-pick)`)),
+      close: () => { if (S.homeIn && S.homeIn.ref === ref) { S.homeIn = null; if (itemLi(ref)) drawItem(ref); } } });
     const f = li.querySelector('.h-in input, .h-in button, .h-deeper input, .h-deeper [role="group"][aria-label="Later"] button') || own;
     if (f) f.focus(); // within the tap, so a phone's keyboard comes up
     return Promise.resolve();
@@ -1892,6 +1927,7 @@ async function homeAct(it, choice, arg) {
     if (itemLi(ref)) { drawItem(ref); note().textContent = out.said || 'That did not work.'; }
     return out;
   }
+  if (POP.open && POP.open.homeIn) popClose(false);
   S.homeIn = null;
   const ms = out.undo ? undoLeft(out.undo_until) : S.undoMs;
   const req = /^#\//.test(out.goto || '') && (chan(decodeURIComponent(out.goto.split('/')[1] || '')) || {}).kind === 'dm';
@@ -2381,6 +2417,7 @@ function note(text) { $('composer-note').textContent = text || ''; }
 
 function grow() {
   const ta = $('text');
+  if (!ta.value) { ta.style.height = ''; return; } // empty: one row, however long the box's hint
   ta.style.height = 'auto';
   ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
 }
@@ -2653,6 +2690,7 @@ const roomsOn = () => Boolean(S.me && S.me.rooms !== false && mainChannel());
 function setTag(id) {
   S.tag = id;
   const c = chan(id), b = $('tag');
+  if (POP.open && POP.open.from === b) popClose(false);
   $('tag-box').hidden = true;
   b.setAttribute('aria-expanded', 'false');
   b.classList.toggle('on', Boolean(c));
@@ -2663,7 +2701,9 @@ function setTag(id) {
 }
 function tagPick() {
   const box = $('tag-box');
-  if (!box.hidden) { setTag(S.tag); return; }
+  if (!box.hidden) { popClose(); return; }
+  popOpen({ from: $('tag'), dim: true, inside: (t) => box.contains(t), close: () => {
+    box.hidden = true; $('tag').setAttribute('aria-expanded', 'false'); } });
   const q = h('input', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', autocomplete: 'off' });
   const pick = (c) => h('button', { type: 'button', class: 'sheet-item' + (c ? ' room' : '') + (c && c.id === S.tag ? ' on' : ''), 'aria-pressed': String((c ? c.id : '') === S.tag),
     css: c && c.color ? { '--room-color': c.color } : null, onclick: () => { setTag(c ? c.id : ''); $('text').focus(); } }, c ? channelName(c) : 'No project');
@@ -2679,12 +2719,16 @@ function tagPick() {
   (rooms().length > 6 ? q : list.querySelector('[aria-pressed="true"]') || list.firstChild).focus();
 }
 
-// The tag's list never runs past what the screen shows above the box: the conversation's top, or the keyboard's
-// visual viewport; its list scrolls under the search field.
+// The tag's list never runs past what the screen shows above the box: the conversation's header, or the keyboard's
+// visual viewport; its list scrolls under the search field. Where that leaves too little (the keyboard up on a short
+// screen) it covers the dimmed header whole, never half of it.
 function fitTag() {
   const box = $('tag-box'), vv = window.visualViewport;
   if (box.hidden) return;
-  const top = Math.max($('thread').getBoundingClientRect().top, vv && vv.offsetTop > 0 ? vv.offsetTop : 0);
+  const floor = $('composer').getBoundingClientRect().top, bar = $('thread').querySelector('.bar').getBoundingClientRect();
+  const over = floor - bar.bottom < 180; // too little room under the header: the list covers all of it, edge to edge
+  box.classList.toggle('over', over);
+  const top = Math.max(over ? $('thread').getBoundingClientRect().top : bar.bottom, vv && vv.offsetTop > 0 ? vv.offsetTop : 0);
   box.style.setProperty('--pop-room', `${Math.round($('composer').getBoundingClientRect().top - top)}px`);
 }
 
@@ -2701,6 +2745,102 @@ function drawSuggest() {
       submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, [], await topicIn(room.id, null)); } },
     `Move this to ${channelName(room)}`),
     h('button', { type: 'button', class: 'btn small plain', onclick: () => { S.offers.delete(key); drawSuggest(); } }, 'Not now')));
+}
+
+/* -- Popovers, menus and dialogs: how each lets go (docs/webchat.md, Popovers) -- */
+
+// One popover or menu open at a time (Earlier, the project tag's list, a message's options, an answer's days): a click
+// or a tap outside it, Escape, or opening another closes it, and the focus goes back to the control that opened it (its
+// copy, when a redraw replaced it). One drawn over the conversation dims the rest of the screen, so its edge is plain and
+// a tap on the dim only closes it. `p`: {inside(node), close(), from, dim}.
+const POP = { open: null };
+const keyOfEl = (el) => (!el ? '' : el.id ? `#${CSS.escape(el.id)}` : el.dataset.room ? `.chip[data-room="${CSS.escape(el.dataset.room)}"]`
+  : el.dataset.key ? `[data-key="${CSS.escape(el.dataset.key)}"]` : '');
+const backTo = (el, key) => { const to = el && el.isConnected ? el : key && document.querySelector(key); if (to) to.focus({ preventScroll: true }); };
+function popOpen(p) {
+  if (POP.open) popClose(false);
+  POP.open = { ...p, key: keyOfEl(p.from) };
+  document.body.classList.toggle('popped', Boolean(p.dim));
+  ['scrim', 'talk-scrim'].forEach((id) => { $(id).hidden = !p.dim; });
+  fitScrim();
+}
+// The conversation's header stays live over the dim: the popover hangs from it, and its buttons still answer.
+function fitScrim() {
+  if ($('talk-scrim').hidden) return;
+  $('talk-scrim').style.top = `${Math.round($('thread').querySelector('.bar').getBoundingClientRect().bottom - $('thread').getBoundingClientRect().top)}px`;
+}
+function popClose(refocus = true) {
+  const p = POP.open;
+  if (!p) return;
+  POP.open = null;
+  document.body.classList.remove('popped');
+  ['scrim', 'talk-scrim'].forEach((id) => { $(id).hidden = true; });
+  p.close();
+  if (refocus) backTo(p.from, p.key);
+}
+// A press that starts and ends outside the open popover (and off the control that toggles it) closes it; the focus
+// goes back to its control unless the press landed on another control, which then takes it.
+function popovers() {
+  let down = null;
+  const outside = (t) => { const p = POP.open, from = p && (p.from && p.from.isConnected ? p.from : p.key && document.querySelector(p.key));
+    return p && !p.inside(t) && !(from && from.contains(t)) && !t.closest('dialog[open]'); };
+  document.addEventListener('pointerdown', (e) => { down = outside(e.target) ? e.target : null; }, true);
+  document.addEventListener('click', (e) => {
+    if (!down || !outside(e.target)) return;
+    down = null;
+    const scrim = e.target.classList.contains('scrim');
+    if (scrim) { e.preventDefault(); e.stopPropagation(); }
+    popClose(scrim || !e.target.closest('button, a[href], input, textarea, select, summary, label, [tabindex]'));
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && POP.open && !document.querySelector('dialog[open]')) { e.preventDefault(); popClose(); }
+  });
+  // A dialog opening closes the popover under it (opening another closes the first).
+  new MutationObserver(() => { if (POP.open && document.querySelector('dialog[open]')) popClose(false); })
+    .observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+}
+
+// A dialog lets go as a popover does: a press on its dimmed backdrop (that started there, not a drag out of it, nor
+// the end of the long press that opened it) closes it, unless words typed in it would be lost; Escape is the
+// browser's. A sheet docked at a phone's foot closes with a swipe down from its top too. The focus goes back to the
+// control that opened it.
+function dialogs() {
+  let from = null;
+  document.addEventListener('pointerdown', (e) => { from = e.target.closest('button, a[href], [tabindex], summary') || from; }, true);
+  document.addEventListener('focusin', (e) => { if (!e.target.closest('dialog')) from = e.target; });
+  const watch = (d) => {
+    if (d.dataset.letsGo) return;
+    d.dataset.letsGo = '1';
+    let downOn = false, swipe = null;
+    d.addEventListener('input', (e) => { if (e.target.matches('textarea, input:not([type]), input[type=text]')) d.dataset.typed = '1'; });
+    d.addEventListener('pointerdown', (e) => { downOn = e.target === d; });
+    d.addEventListener('click', (e) => {
+      const on = e.target === d && downOn, r = d.getBoundingClientRect();
+      downOn = false;
+      if (!on || (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom)) return;
+      if (!d.dataset.typed) d.close();
+    });
+    // The swipe: a finger that starts on a docked sheet scrolled to its top and goes 80px down, not sideways.
+    const atTop = (t) => { for (let a = t; a && a !== d.parentElement; a = a.parentElement) if (a.scrollTop > 0) return false; return true; };
+    const start = (x, y, t) => { const r = d.getBoundingClientRect(); swipe = r.bottom >= innerHeight - 2 && r.top > 8 && atTop(t) ? { x, y } : null; };
+    const end = (x, y) => { if (swipe && y - swipe.y > 80 && Math.abs(x - swipe.x) < y - swipe.y) d.close(); swipe = null; };
+    d.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') start(e.clientX, e.clientY, e.target); });
+    d.addEventListener('pointerup', (e) => { if (e.pointerType === 'touch') end(e.clientX, e.clientY); });
+    d.addEventListener('touchstart', (e) => start(e.touches[0].clientX, e.touches[0].clientY, e.target), { passive: true });
+    d.addEventListener('touchend', (e) => end(e.changedTouches[0].clientX, e.changedTouches[0].clientY), { passive: true });
+    d.addEventListener('close', () => {
+      delete d.dataset.typed;
+      const back = d.opener;
+      if (!document.querySelector('dialog[open]')) setTimeout(() => { if (!document.querySelector('dialog[open]') && !editing()) backTo(back, d.openerKey); }, 0);
+    });
+  };
+  new MutationObserver((rows) => rows.forEach((r) => {
+    const d = r.target;
+    if (d.tagName !== 'DIALOG' || !d.open || r.oldValue !== null) return;
+    watch(d);
+    d.opener = from && !from.closest('dialog') ? from : null;
+    d.openerKey = keyOfEl(d.opener);
+  })).observe(document.body, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['open'] });
 }
 
 /* -- Owner actions: search, reactions, edit and delete -------------- */
@@ -2777,16 +2917,13 @@ function openStrip(el, keyboard) {
   const top = r.top - s.height - 8 >= floor ? r.top - s.height - 8 : Math.min(r.bottom + 8, foot - s.height - 8);
   strip.style.top = `${Math.max(8, top)}px`;
   strip.style.left = `${Math.max(pane.left + 8, Math.min(m.author === 'owner' ? r.right - s.width : r.left, pane.right - s.width - 8))}px`;
-  S.strip = { el: strip, from: keyboard ? document.activeElement : null };
+  S.strip = { el: strip };
+  popOpen({ from: el.querySelector('.msg-act'), inside: (t) => strip.contains(t), close: () => { strip.remove(); if (S.strip && S.strip.el === strip) S.strip = null; } });
   if (keyboard) strip.querySelector('button').focus();
 }
 
 function closeStrip() {
-  const s = S.strip;
-  S.strip = null;
-  if (!s) return;
-  s.el.remove();
-  if (s.from && s.from.isConnected) s.from.focus();
+  if (S.strip) popClose(false);
 }
 
 async function copyText(text) {
@@ -2966,7 +3103,6 @@ function openFind() {
       h('div', { class: 'f-top' }, field, h('button', { type: 'button', class: 'btn small plain', onclick: () => dlg.close() }, 'Close')),
       h('div', { id: 'find-kinds', role: 'group', 'aria-label': 'Kinds' }), h('p', { id: 'find-note', role: 'status' }),
       h('ul', { id: 'find-list', role: 'listbox', 'aria-label': 'Results' }));
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
     field.addEventListener('input', () => {
       Object.assign(F, { q: field.value.trim(), at: 0, got: null, error: '' });
       findDraw();
@@ -3046,7 +3182,6 @@ function ownerActions() {
   box.addEventListener('contextmenu', (e) => { if (timer || Date.now() - fired < 800) e.preventDefault(); });
   box.addEventListener('click', (e) => { const b = e.target.closest('.msg-act'); if (b) openStrip(b.closest('.msg'), true); });
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
-  document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
   $('search-open').addEventListener('click', openFind);
   $('edit-cancel').addEventListener('click', () => { endEdit(); $('text').focus(); });
   // Leaving a conversation ends its edit and its mark.
@@ -3057,9 +3192,8 @@ function ownerActions() {
     if (S.editing && (S.editing.ch !== ch || S.editing.tk !== tk)) endEdit();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-    if (S.strip) closeStrip();
-    else if (S.editing && document.activeElement === $('text')) endEdit();
+    if (e.key !== 'Escape' || document.querySelector('dialog[open]') || POP.open) return;
+    if (S.editing && document.activeElement === $('text')) endEdit();
   });
   // Cmd+K (Ctrl+K on Windows and Linux) opens Find or ask from anywhere, the reply box too;
   // / opens it outside a text field. Neither acts over another open dialog.
@@ -3321,6 +3455,9 @@ function shape() {
   const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
   if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
   fitTag();
+  fitEarlier();
+  fitScrim();
+  chipInView();
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -4664,7 +4801,6 @@ async function roomDo(c, verb, color) {
 // press that opened it), and the long press on a project's colour.
 function roomMenus() {
   const dlg = h('dialog', { id: 'room-menu', 'aria-labelledby': 'room-menu-title' });
-  dlg.addEventListener('click', (e) => { if (e.target === dlg && Date.now() - roomMenu.at > 800) dlg.close(); });
   document.body.append(dlg);
   const list = $('channel-list');
   let timer = 0, fired = 0, at = [0, 0], swallow = false;
@@ -5089,6 +5225,7 @@ async function init() {
   $('earlier').addEventListener('click', toggleEarlier);
   $('earlier-q').addEventListener('input', drawEarlier);
   $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
+  $('all-rooms').addEventListener('click', () => roomMenu('', 'all'));
   $('give-file').addEventListener('click', () => $('give-input').click());
   $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
   $('tag').addEventListener('click', tagPick);
@@ -5171,11 +5308,8 @@ async function init() {
     S.lookedAt = Date.now();
     lookAgain().catch(() => {});
   });
-  // Escape closes Earlier or the project tag's list, unless it closes a dialog over them.
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-    if (!$('earlier-box').hidden) { closeEarlier(); $('earlier').focus(); } else if (!$('tag-box').hidden) { setTag(S.tag); $('tag').focus(); }
-  });
+  popovers();
+  dialogs();
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (homeOn()) enterHome(); }
