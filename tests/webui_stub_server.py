@@ -2030,8 +2030,8 @@ class Handler(BaseHTTPRequestHandler):
                   "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
-            if body.get("answers") == "requests":  # an older copy's In Action requests: the new default
-                body = {**body, "answers": "thread"}
+            if body.get("answers") == "requests":  # an older copy's In Action requests: gathered, On Home
+                body = {**body, "answers": "home"}
             s.home_settings.update(body)
             if "answers" in body:
                 s.one_list = True  # the bot reads it at once

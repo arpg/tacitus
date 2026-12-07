@@ -3025,16 +3025,16 @@ class _Briefing:
 
 def card_place(block: dict | None, default: str = DEFAULT_CARDS) -> str:
     """Where a card a conversation asked for goes (CARD_PLACES): the block's
-    `cards`; with none, `default`, the front end's (cards_default). A block
-    that says `"one_list": false` (the old answer In Action requests, a list
-    the app no longer has) reads as the default for a new install,
-    DEFAULT_CARDS, whatever `cards` it holds: the stored words stay until
-    the owner's next pick."""
+    `cards`; with none, `default`, the front end's (cards_default: "thread"
+    for a new install, "dm" for one from before this choice, which keeps its
+    cards gathered in the DM, On Home). A block that says `"one_list":
+    false` (the old In Action requests, which stored "dm") keeps its cards
+    gathered too, now On Home, with or without its `cards`."""
     block = block if isinstance(block, dict) else {}
-    if block.get("one_list") is False:
-        return DEFAULT_CARDS
     if block.get("cards") in CARD_PLACES:
         return block["cards"]
+    if block.get("one_list") is False:
+        return "dm"
     return default if default in CARD_PLACES else DEFAULT_CARDS
 
 
@@ -3054,7 +3054,7 @@ def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
     the line at the top pushes, plain unless the block says otherwise. `one_list` is
     always true: the owner answers on Home (WebFrontend.one_list), and a
     block's `"one_list": false` (the old In Action requests, a list the app
-    no longer has) reads as the default for a new install (card_place).
+    no longer has) keeps its cards gathered in the DM: On Home (card_place).
     `cards` (card_place, with `cards` the front end's default) is where a
     card a conversation asked for goes: "thread" puts it in that
     conversation (WebFrontend.cards_in_thread). `evening` (true unless the block says false)
@@ -3077,9 +3077,10 @@ def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
 
 # The Settings page's words for where the owner answers (a radio's value:
 # one list and where a conversation's card goes) and for after work, and
-# back. "requests" (In Action requests, from an older copy of the app) saves
-# as the default for a new install, as card_place reads a block that holds it.
-ANSWER_PLACES = {"thread": (True, "thread"), "home": (True, "dm"), "requests": (True, DEFAULT_CARDS)}
+# back. "requests" (In Action requests, from an older copy of the app: the
+# cards gathered in one place) saves as On Home, as card_place reads a block
+# that holds it.
+ANSWER_PLACES = {"thread": (True, "thread"), "home": (True, "dm"), "requests": (True, "dm")}
 EVENING_SHAPES = {"short": True, "whole": False}
 
 

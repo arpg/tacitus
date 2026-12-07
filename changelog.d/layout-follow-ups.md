@@ -9,9 +9,9 @@
   ("A card to tap") and the guides say where cards are now. Action
   requests is no longer a place you are sent to.
 - **Where you answer always shows a choice.** An install that kept its
-  cards in Action requests, or never picked, now gets them under the
-  reply in the conversation, with Home's item linking to each; On Home is
-  one tap away in Settings, Home.
+  cards in Action requests shows On Home picked, and its cards stay
+  gathered there, each an item on Home. Every install keeps the place it
+  had.
 - **Mute the digests from To read.** The menu on To read's heading mutes
   or unmutes the mail digests.
 - **Earlier filters again, and Still open clears in one tap.** Earlier

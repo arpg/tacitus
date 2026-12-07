@@ -156,13 +156,13 @@ def bot(tmp_path):
 
     def make(home: dict | str | None = None):
         if home == "before":
-            # a store made before the choice: its record names the DM
-            import sqlite3
-            from preprocessor.chat.web_frontend import WebStore
-            path = tmp_path / f"w{len(made)}" / "webchat" / "webchat.sqlite"
-            WebStore(path).close()
-            with sqlite3.connect(path) as conn:
-                conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('cards_default', 'dm')")
+            # a store made before the choice: its default is the DM
+            from preprocessor.chat.web_frontend import CARDS_DEFAULT_KEY, WebStore
+            old = WebStore(tmp_path / f"w{len(made)}" / "webchat" / "webchat.sqlite")
+            with old._lock:
+                old._conn.execute("DELETE FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+                old._conn.commit()
+            old.close()
             home = {}
         fe = _web(tmp_path / f"w{len(made)}", {} if home is None else home)
         mail = _Mail(tmp_path / f"w{len(made)}")
@@ -297,30 +297,19 @@ def test_a_card_from_no_conversation_or_from_the_dm_keeps_the_dm(bot):
     assert "is in your list on Home" in said and "#/dm/" in said
 
 
-def test_on_home_keeps_its_cards_in_the_dm_with_a_pointer_that_says_home(bot):
-    """On Home (`cards` "dm" stored): the card goes to the DM, an item on
-    Home, and its pointer in the conversation says so."""
-    ns, fe, _mail = bot.make({"cards": "dm"})
-    assert not fe.cards_in_thread
+@pytest.mark.parametrize("home", [{"cards": "dm"}, {"one_list": False, "cards": "dm"}, {"one_list": False}, "before"])
+def test_an_install_from_before_or_with_a_stored_choice_keeps_its_cards_gathered(bot, home):
+    """On Home (`cards` "dm"), the old In Action requests (`"one_list":
+    false`) and a store from before the choice (no `cards` stored: the
+    owner's install keeps On Home): the card goes to the DM, an item on
+    Home, as before, and its pointer in the conversation says so."""
+    ns, fe, _mail = bot.make(home)
+    assert fe.one_list and not fe.cards_in_thread
     key = _ask(fe)
     where = ns["_post_send_confirmation"]("main", key, DRAFT)
     assert where[0] == "dm"
     said = _thread(fe, "main", key)[-1]["text"]
     assert "is in your list on Home" in said and "Action requests" not in said
-
-
-@pytest.mark.parametrize("home", [{"one_list": False}, {"one_list": False, "cards": "dm"}, "before"])
-def test_the_old_answers_read_as_the_new_default_and_the_card_comes_in_the_conversation(bot, home):
-    """A store from before the choice (its default was the DM, Action
-    requests) and the old In Action requests (`"one_list": false`, a list
-    the app no longer has) read as a new install's default: the card comes
-    under the reply where it was asked, and Home links to it."""
-    ns, fe, _mail = bot.make(home)
-    assert fe.one_list and fe.cards_in_thread
-    key = _ask(fe)
-    where = ns["_post_send_confirmation"]("main", key, DRAFT)
-    assert where[0] == "main"
-    assert [r["kind"] for r in _thread(fe, "main", key)] == ["message", "message", "card"]
 
 
 # ── the press: the same token, the same gate ──────────────────────────

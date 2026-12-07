@@ -477,6 +477,9 @@ HOME_KEY_PREFIX = "home:"
 # only to a request that may act on a card (WebHandler._file).
 OWNER_FILE_PREFIX = "owner-"
 HOME_TICK_KEY = "home_tick"
+# The meta key of the store's own default for Where you answer
+# (WebStore.cards_default), written once when the store first opens.
+CARDS_DEFAULT_KEY = "cards_default"
 HOME_TICK_S = 60.0
 # The longest ref of a Home item (`request:<id>`, `reply:<ledger id>`,
 # `item:<conversation id>`).
@@ -1154,6 +1157,13 @@ class WebStore:
             if "stale" not in cols:
                 # A store from before the stale shelf: the next tick marks them.
                 self._conn.execute("ALTER TABLE thread_state ADD COLUMN stale INT DEFAULT 0")
+            if not self._conn.execute("SELECT 1 FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,)).fetchone():
+                # Where a conversation's card goes while the web block's `home`
+                # names no place (Where you answer, cards_default): a store made
+                # now is a new install's, whose cards come in the conversation;
+                # a store from before keeps them gathered in the DM, On Home.
+                self._conn.execute("INSERT INTO meta(key, value) VALUES (?, ?)",
+                                   (CARDS_DEFAULT_KEY, "thread" if fresh else "dm"))
             self._conn.commit()
             # "fts5" or "like": how search() reads the messages in this process.
             self.search_mode = self._open_search()
@@ -1315,12 +1325,11 @@ class WebStore:
 
     def cards_default(self) -> str:
         """Where a conversation's card goes while the web block's `home`
-        names no place: "thread", in the conversation, with Home's item
-        linking to it. A store from before the new layout may hold a meta
-        row `cards_default` "dm" (its cards stayed in Action requests until
-        the owner picked); the app has no such list now, so that store reads
-        as the new default too, and the row is left as it is."""
-        return "thread"
+        names no place: "thread" for a store made after the choice existed
+        (a new install: in the conversation), "dm" for one from before (its
+        cards stay gathered in the DM, each an item on Home: On Home)."""
+        row = self._one("SELECT value FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+        return "thread" if row and row["value"] == "thread" else "dm"
 
     def one_list(self) -> bool:
         """The front end's one-list switch, False without one or when it fails."""
@@ -3294,9 +3303,9 @@ class WebFrontend(ChatFrontend):
         is a Home item, and what needs the owner is part of Home. On while
         Home runs, whatever the web block's `home` says: its
         `"one_list": false` (the old In Action requests, a list the app no
-        longer has) reads as the default for a new install
-        (home_screen.card_place). Never in shadow mode, where the primary's
-        DM holds the cards."""
+        longer has) keeps its cards gathered in the DM, which Home lists:
+        On Home (home_screen.card_place). Never in shadow mode, where the
+        primary's DM holds the cards."""
         return self.home is not None and self.inbound is None
 
     @property
@@ -3305,27 +3314,27 @@ class WebFrontend(ChatFrontend):
         "Where you answer"). A card a conversation asked for is posted in
         that conversation under the reply, and Home's item links to it there.
         On with one list and the web block's `home.cards` "thread", or with
-        no `cards` where the store's default is "thread" (cards_default), or
-        with the old `"one_list": false` (home_screen.card_place is the same
-        rule); never in shadow mode, where one list is off."""
+        no `cards` where the store's default is "thread" (cards_default: a
+        new install; home_screen.card_place is the same rule); never in
+        shadow mode, where one list is off."""
         if not self.one_list:
             return False
         block = self.cfg.get("home") if isinstance(self.cfg, dict) else None
         block = block if isinstance(block, dict) else {}
-        if block.get("one_list") is False:
-            return True
         if block.get("cards") in ("thread", "dm"):
             return block["cards"] == "thread"
+        if block.get("one_list") is False:  # the old In Action requests: gathered, On Home
+            return False
         return self.cards_default() == "thread"
 
     def cards_default(self) -> str:
-        """The store's default for Where you answer (WebStore.cards_default),
-        "thread" before the store is open too."""
+        """The store's default for Where you answer (WebStore.cards_default);
+        "dm" before the store is open."""
         store = getattr(self, "_store", None)
         try:
-            return store.cards_default() if store is not None else "thread"
+            return store.cards_default() if store is not None else "dm"
         except sqlite3.Error:
-            return "thread"
+            return "dm"
 
     def rooms_on(self) -> bool:
         """The host's answer to "does this install open project rooms";

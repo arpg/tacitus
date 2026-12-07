@@ -779,21 +779,22 @@ def test_the_settings_page_checks_and_saves_the_web_blocks_home(monkeypatch):
          "evening": True}
 
 
-def test_a_stored_choice_keeps_its_place_and_the_old_ones_read_as_the_new_default(tmp_path):
+def test_every_stored_place_keeps_its_behaviour_and_shows_picked(tmp_path):
     """Where you answer: a stored `cards` wins; with none, the front end's
-    default does, "thread" for every store now. The old answers read as the
-    default for a new install, In the conversation, with nothing written: a
-    store from before the choice (its meta row still says "dm") and a block
-    that says `"one_list": false` (In Action requests, a list the app no
-    longer has), whatever `cards` it holds. One list is on for all. The
-    front end reads the same rule (WebFrontend.cards_in_thread)."""
-    import sqlite3
+    default does, which the web chat's store records when it first opens:
+    "thread" for a store made now (a new install), "dm" for one from before
+    the choice (its cards gathered in the DM: On Home). The old In Action
+    requests (`"one_list": false`, which stored "dm") keeps its cards
+    gathered too and shows On Home picked; one list is on for all, and
+    nothing is written. The front end reads the same rule
+    (WebFrontend.cards_in_thread)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "botcore"))
-    from botcore.chat.web_frontend import WebFrontend, WebStore
+    from botcore.chat.web_frontend import CARDS_DEFAULT_KEY, WebFrontend, WebStore
     for home, default, cards, answers in (
             ({}, "thread", "thread", "thread"), ({"tone": "dry"}, "dm", "dm", "home"),
             ({"one_list": True}, "dm", "dm", "home"), ({"one_list": True}, "thread", "thread", "thread"),
-            ({"one_list": False}, "thread", "thread", "thread"), ({"one_list": False, "cards": "dm"}, "dm", "thread", "thread"),
+            ({"one_list": False, "cards": "dm"}, "thread", "dm", "home"), ({"one_list": False}, "dm", "dm", "home"),
+            ({"one_list": False}, "thread", "dm", "home"),
             ({"one_list": True, "cards": "thread"}, "dm", "thread", "thread"),
             ({"cards": "dm"}, "thread", "dm", "home"), ({"cards": "elsewhere"}, "dm", "dm", "home")):
         settings = H.home_settings({"home": home}, default)
@@ -807,27 +808,27 @@ def test_a_stored_choice_keeps_its_place_and_the_old_ones_read_as_the_new_defaul
         assert H.cards_default(fe) == default
         fe.inbound = object()  # shadow mode: never
         assert fe.cards_in_thread is False and fe.one_list is False
-    # the store's default: "thread", for a store made now and for one from before the choice
+    # the store's own record: made now, "thread"; one from before the record, "dm"
     new = WebStore(tmp_path / "new" / "webchat.sqlite")
     assert new.cards_default() == "thread"
     new.close()
     old_path = tmp_path / "old" / "webchat.sqlite"
-    WebStore(old_path).close()
-    with sqlite3.connect(old_path) as conn:  # as a store from before the new layout holds it
-        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('cards_default', 'dm')")
+    old = WebStore(old_path)
+    with old._lock:
+        old._conn.execute("DELETE FROM meta WHERE key=?", (CARDS_DEFAULT_KEY,))
+        old._conn.commit()
+    old.close()
     again = WebStore(old_path)
-    assert again.cards_default() == "thread"
+    assert again.cards_default() == "dm"
     again.close()
-    with sqlite3.connect(old_path) as conn:  # read as the new default, and left as it was
-        assert conn.execute("SELECT value FROM meta WHERE key='cards_default'").fetchone() == ("dm",)
 
 
 def test_where_you_answer_saves_one_of_two_places(monkeypatch):
     """Settings, Home, Where you answer: On Home and In the conversation
     each write their place with one list on; the tone and the briefing stay
-    as they were. A stored `"one_list": false` shows In the conversation
-    picked until a save writes one list on, and In Action requests from an
-    older copy of the app saves as In the conversation."""
+    as they were. A stored `"one_list": false` (In Action requests) shows On
+    Home picked, with nothing written by a read, and In Action requests
+    from an older copy of the app saves as On Home."""
     import web_notify_settings as wns
     block = {"web": {"home": {"tone": "facts", "briefing": "post", "one_list": False, "cards": "dm"}}}
     monkeypatch.setattr(wns, "_rewrite", lambda change, what: change(block))
@@ -835,16 +836,17 @@ def test_where_you_answer_saves_one_of_two_places(monkeypatch):
     fe.cfg = dict(block["web"])
     fe.home = H.Home(fe, sources=lambda tz: F.sources(), background=False)
     page = H.HomeSettings(fe)
-    assert page.get()["answers"] == "thread"
+    assert page.get()["answers"] == "home"
     assert block["web"]["home"]["one_list"] is False  # nothing written by a read
+    assert page.save({"answers": "thread"})["answers"] == "thread"
+    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "thread"
     assert page.save({"answers": "home"})["answers"] == "home"
     assert block["web"]["home"] == {"tone": "facts", "push": "plain", "briefing": "post", "one_list": True,
                                     "cards": "dm", "evening": True}
     assert page.save({"answers": "thread"})["answers"] == "thread"
-    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "thread"
     assert fe.cfg["home"]["cards"] == "thread" and page.get()["answers"] == "thread"
-    assert page.save({"answers": "requests"})["answers"] == "thread"
-    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "thread"
+    assert page.save({"answers": "requests"})["answers"] == "home"
+    assert block["web"]["home"]["one_list"] is True and block["web"]["home"]["cards"] == "dm"
     with pytest.raises(ValueError, match="in the conversation or on Home"):
         page.save({"answers": "elsewhere"})
 

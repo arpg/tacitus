@@ -331,7 +331,7 @@ def test_action_requests_and_its_count_leave_out_what_home_holds(tmp_path):
         assert f.store.channel("dm")["waiting"] == 2
         every = f.store.requests("dm", every=True)["waiting"]
         assert len(every) == 6                                       # the bot's own read sees them all
-        f.cfg["home"] = {"one_list": False}                          # the old In Action requests reads as one list
+        f.cfg["home"] = {"one_list": False}                          # the old In Action requests: gathered, on Home
         assert len(f.requests()["waiting"]) == 2 and f.store.channel("dm")["waiting"] == 2
     finally:
         f.stop()

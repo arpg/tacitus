@@ -176,11 +176,10 @@ def test_settings_offers_the_conversation_and_keeps_a_stored_choice(app):
 
 @pytest.mark.parametrize("width", [382, 594, 669, 951, 1280])
 def test_a_new_install_starts_in_the_conversation_and_one_choice_is_always_picked(app, width):
-    """The bot reads the old answers (In Action requests, a store from
-    before the choice) as a new install's In the conversation, so the page
-    always has one of its two choices picked, at every width. An older copy
-    of the app that still sends In Action requests saves In the
-    conversation."""
+    """A new install starts In the conversation, and the page always has
+    one of its two choices picked, at every width (the bot reads the old In
+    Action requests as On Home). An older copy of the app that still sends
+    In Action requests saves On Home: its cards stay gathered."""
     from playwright.sync_api import expect
     page, stub, errors = app(home_src=_home, one_list=True, cards_in_thread=True, context=CLOCK,
                              viewport={"width": width, "height": 800})
@@ -190,6 +189,7 @@ def test_a_new_install_starts_in_the_conversation_and_one_choice_is_always_picke
     expect(page.locator("input[name='answers']:checked")).to_have_count(1)
     page.evaluate("call('POST', '/settings/home', { answers: 'requests' }).then(renderHomeSettings)")
     wait_for(lambda: stub.home_posts[-1:], equals=[{"answers": "requests"}])
-    expect(page.locator("input[name='answers'][value='thread']")).to_be_checked()
-    wait_for(lambda: stub.home_settings["answers"], equals="thread")
+    expect(page.locator("input[name='answers'][value='home']")).to_be_checked()
+    expect(page.locator("input[name='answers']:checked")).to_have_count(1)
+    wait_for(lambda: stub.home_settings["answers"], equals="home")
     assert not errors, errors
