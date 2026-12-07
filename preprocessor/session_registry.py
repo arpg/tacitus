@@ -47,6 +47,7 @@ import json
 import os
 import pwd
 import re
+import subprocess
 import uuid
 try:
     import resident_io as _rio
@@ -77,9 +78,8 @@ def project_dir_name(cwd: str) -> str:
 
 
 # Where the ea-bot CLI keeps session transcripts for the project directory
-# every lane runs in (~ea-bot/ea-system). The bot cannot read them (0600
-# ea-bot) but can see that they exist, through the g+x the installer puts
-# on ~ea-bot/.claude; that is all a resume or an adoption needs to check.
+# the main lane runs in (~ea-bot/ea-system). Resuming or adopting only
+# needs to know whether the transcript exists.
 SESSIONS_DIR = Path(os.environ.get("EA_CLAUDE_SESSIONS_DIR") or os.path.join(
     ea_bot_home(), ".claude", "projects",
     project_dir_name(os.path.realpath(os.path.join(ea_bot_home(), "ea-system")))))
@@ -118,13 +118,18 @@ def lane_sessions_dirs() -> list[Path]:
 def session_cwd(session_id: str) -> Path | None:
     """The lane directory a session began in, found by where its
     transcript lives; None for the deployed tree (every other session)."""
-    if (SESSIONS_DIR / f"{session_id}.jsonl").exists():
-        return None
+    return _locate_session(session_id)[0]
+
+
+def _locate_session(session_id: str) -> tuple[Path | None, bool]:
+    filename = f"{session_id}.jsonl"
+    if _transcript_exists(SESSIONS_DIR / filename):
+        return None, True
     for lane in LANES:
         d = lane_dir(lane)
-        if (_sessions_dir_for(d) / f"{session_id}.jsonl").exists():
-            return d
-    return None
+        if _transcript_exists(_sessions_dir_for(d) / filename):
+            return d, True
+    return None, False
 
 
 def prepare_lane_dir(lane: str, agents_src: Path) -> Path | None:
@@ -394,6 +399,25 @@ def session_file(session_id: str) -> Path:
     return (_sessions_dir_for(d) if d else SESSIONS_DIR) / f"{session_id}.jsonl"
 
 
+def session_exists(session_id: str) -> bool:
+    """Whether the session's transcript exists in the tree or a lane."""
+    return _locate_session(session_id)[1]
+
+
+def _transcript_exists(path: Path) -> bool:
+    """Ask as ea-bot when the project directory is private to that user."""
+    if os.access(path.parent, os.X_OK):
+        try:
+            return path.exists()
+        except PermissionError:
+            pass
+    try:
+        return subprocess.run(["sudo", "-n", "-u", "ea-bot", "test", "-e", str(path)],
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def adopt(thread_ts: str, session_id: str, *, source: str = "shell",
           model: str = "", require_file: bool = True, **meta) -> dict:
     """Bind `thread_ts` to an EXISTING Claude session. The thread's next
@@ -407,7 +431,7 @@ def adopt(thread_ts: str, session_id: str, *, source: str = "shell",
     session_id = (session_id or "").strip().lower()
     if not SESSION_ID_RE.match(session_id):
         raise ValueError(f"not a session id: {session_id!r}")
-    if require_file and not session_file(session_id).exists():
+    if require_file and not session_exists(session_id):
         raise FileNotFoundError(
             f"no transcript for session {session_id} under {SESSIONS_DIR}")
     entry = {"session_id": session_id,

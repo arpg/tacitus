@@ -8805,7 +8805,7 @@ def _open_session_channel(session_id: str, model: str = "") -> dict:
     sid = (session_id or "").strip().lower()
     if not _sessions_mod.SESSION_ID_RE.match(sid):
         return {"ok": False, "text": f":x: `{session_id}` is not a session id."}
-    if not _sessions_mod.session_file(sid).exists():
+    if not _sessions_mod.session_exists(sid):
         return {"ok": False,
                 "text": (f":x: No transcript for session `{sid[:8]}…` on the host. "
                          f"A shell session prints its id when it starts; a chat "
@@ -9875,6 +9875,7 @@ _chatbot.bind(
 from preprocessor.chatbot.arms import (  # noqa: E402,F401
     _REPLY_CHECK_LOG, _read_thread_for_check, _reply_check_code, _reply_check_log, _model_flags,
     _SCHED_TOOL_MARKERS, _used_scheduling_tools, _remote_llm_shadow_scheduling, _codex_turn_live,
+    _codex_fallback_notice,
     _HARNESS_TURNS, _codex_ghost_turn, _turn_lane, _ghost_note_turn, _remote_scheduling_live,
     _pipeline_scheduling_live, _run_draft_bodies, _withdraw_remote_turn, WITHHELD_PUT_BACK,
     WITHHELD_CARD_RETIRED, WITHHELD_RETIRED_NOTE, _settle_withheld_revisions, _settled_lines,
@@ -10169,6 +10170,7 @@ def handle_message_async(
     check_held: list = []
     # A turn that wrote nothing: its line gets the Try again button once posted.
     failed_ref = False
+    codex_notice = ""
     # When the message reached this turn, and the message the turn runs: a
     # typed "try again" puts the failed message in its place (quick answers).
     t_started, turn_msg = time.monotonic(), user_msg
@@ -10443,7 +10445,7 @@ actually want.
         # One token for the whole turn: the prompt names it and the claims
         # below take it, even if a failed resume mints a new session.
         stage_tok = _sessions.stage_token(session_id)
-        if resuming and not _sessions.session_file(session_id).exists():
+        if resuming and not _sessions.session_exists(session_id):
             # a room's first message: the session is registered but has
             # no transcript yet, so it starts with the full prompt
             resuming = False
@@ -11030,7 +11032,10 @@ Reminders:
                 lane=_turn_lane(channel, user_id), progress=progress,
                 claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR), user_text=user_msg)
             if live_cr is None:
-                arm_fallback = (f"{arm}:" + str((codex_turn_rec or {}).get("harness_error") or "no answer"))[:160]
+                harness_error = str((codex_turn_rec or {}).get("harness_error") or "no answer")
+                arm_fallback = (f"{arm}:" + harness_error)[:160]
+                if arm == "codex":
+                    codex_notice = _codex_fallback_notice(harness_error) + "\n\n"
                 log.warning(f"model arm: {arm_fallback}; Claude takes the turn on {MODEL}")
                 run_model, run_effort = MODEL, ""
             arm, arm_env = "claude", None
@@ -11338,7 +11343,7 @@ Reminders:
             label="EA · " + _tiers.label(tier_name, backstop=footer_backstop, note=tier_pick.get("note", "")),
             provider=_routing.harness_of(tier_name))
         _note_answer(msg_ts, response)
-        response += usage_footer
+        response = codex_notice + response + usage_footer
         _tiers.note_turn(tier=tier_name, source=tier_pick.get("source", ""), lane=_turn_lane(channel, user_id),
                          model=run_model, channel=channel, thread_ts=thread_ts,
                          note=tier_pick.get("note", ""), elapsed_s=elapsed)
@@ -11623,7 +11628,7 @@ Reminders:
         FRONTEND.post(
             channel=channel,
             thread_ts=thread_ts,
-            text=((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
+            text=codex_notice + ((f"No output for {int(e.timeout) // 60} minutes, so the turn was stopped "
                    "before the reply. " if stalled else
                    f"Stopped at the {run_timeout // 60} minute limit, before the reply. ")
                   + "The work done so far is kept, and any drafts it made have their Send "
@@ -11633,7 +11638,7 @@ Reminders:
         turn_end = "error"
         log.exception("Error handling message")
         _swap_reaction(channel, msg_ts, "eyes", "x")
-        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", TURN_FAILED_LINE,
+        _failed_line(channel, thread_ts, msg_ts, turn_msg, "error", codex_notice + TURN_FAILED_LINE,
                      side=session_key)
     finally:
         if check_held:

@@ -117,6 +117,39 @@ def test_chat_read_grants_come_from_the_frontend():
     assert "_BASH_ONLY_TOOLS" in BOT_SRC and "preprocessor/chat_upload.py *)" in BOT_SRC
 
 
+def test_allowed_tools_build_for_claude_with_and_without_mcp():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from preprocessor.chatbot import turn_prompt
+
+    with patch.multiple(
+        turn_prompt,
+        EA_BOT_SCRIPT_DIR="/deployed",
+        _resident_write_grants=lambda: ",Edit(/state/*)",
+        _plugin_tool_grants=lambda: ",Bash(plugin *)",
+        FRONTEND=SimpleNamespace(llm_tool_grants=lambda: "mcp__chat__read"),
+    ):
+        bash = turn_prompt._build_allowed_tools(False).split(",")
+        mcp = turn_prompt._build_allowed_tools(True).split(",")
+    assert "Bash(python3 /deployed/preprocessor/mail_actions.py *)" in bash
+    assert "Agent" in bash
+    assert bash[-2:] == ["Edit(/state/*)", "Bash(plugin *)"]
+    assert "" not in bash
+    assert "mcp__claude_ai_Gmail__search_threads" in mcp
+    assert mcp[-len(bash) - 1:] == ["mcp__chat__read", *bash]
+
+
+def test_codex_fallback_notice_names_the_cause_without_showing_raw_details():
+    from preprocessor.chatbot.arms import _codex_fallback_notice
+
+    notice = _codex_fallback_notice("Permission denied: /private/bot/file")
+    assert "could not access a file" in notice
+    assert "Claude" in notice
+    assert "/private" not in notice
+    assert "usage limit" in _codex_fallback_notice("You have hit your usage limit")
+
+
 def test_mcp_grants_drop_stale_gmail_names():
     block = _mcp_block()
     for stale in ("gmail_read_message", "gmail_search_messages",
@@ -329,7 +362,7 @@ def test_colleague_rooms_are_wired_owner_only_and_marked():
     body = _fn_body("_bind_room_session")
     assert "_ea_channels.set_session(channel, room_sid," in body
     assert 'source=f"{room.get(\'kind\')}-room"' in body
-    assert "if resuming and not _sessions.session_file(session_id).exists():" in BOT_SRC
+    assert "if resuming and not _sessions.session_exists(session_id):" in BOT_SRC
     # and the resident never takes a scoped room
     rd = _fn_block("_try_resident_dispatch", "def handle_message_async")
     assert "_channel_scope(channel) is not None" in rd and "return False" in rd[rd.index("_channel_scope(channel)"):][:200]

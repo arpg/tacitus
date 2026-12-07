@@ -143,6 +143,32 @@ def test_a_session_keeps_the_directory_it_began_in(home):
     assert ss.session_file(SID) == ss.SESSIONS_DIR / f"{SID}.jsonl"
 
 
+def test_session_lookup_uses_resident_access_for_private_project_folders(home, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    lane = ss.lane_dir("scheduling")
+    transcript = ss._sessions_dir_for(lane) / f"{SID}.jsonl"
+    projects = ss.SESSIONS_DIR.parent
+    direct_exists = Path.exists
+
+    def denied_exists(path):
+        if path.is_relative_to(projects):
+            raise PermissionError(path)
+        return direct_exists(path)
+
+    def resident_stat(args, **kwargs):
+        assert args[:-1] == ["sudo", "-n", "-u", "ea-bot", "test", "-e"]
+        return SimpleNamespace(returncode=0 if Path(args[-1]) == transcript else 1)
+
+    monkeypatch.setattr(Path, "exists", denied_exists)
+    monkeypatch.setattr(subprocess, "run", resident_stat)
+    assert ss.session_exists(SID)
+    assert ss.session_file(SID) == transcript
+    assert ss.session_cwd(SID) == lane
+    assert not ss.session_exists("ffffffff-ffff-ffff-ffff-ffffffffffff")
+
+
 def test_the_bot_runs_the_lanes_in_their_directory():
     src = bot_source.text()
     assert 'prompt_lane = "scheduling" if scheduling_only else "reply" if reply_only else ""' in src
