@@ -76,6 +76,7 @@ def test_a_long_press_on_a_phone_opens_the_strip(app):
     open_thread(page, "Draft a reply")
     bot = next(m for m in stub.messages if m["text"].startswith("Draft created"))
     hash_before = page.evaluate("location.hash")
+    page.evaluate(f"document.querySelector(\"#messages .msg[data-id='{bot['id']}']\").scrollIntoView({{ block: 'center' }})")
     page.evaluate(LONG_PRESS, f"#messages .msg[data-id='{bot['id']}'] .text li")
     expect(page).to_have_url(re.compile(re.escape(hash_before) + "$"))  # the press opened nothing
     strip = page.locator("#msg-strip")

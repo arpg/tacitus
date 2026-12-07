@@ -136,7 +136,8 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         expect(page.locator("#relay-note")).to_be_hidden()  # approved: the note went
 
         fe.post("main", "Hello through the relay")
-        item = page.locator(".thread-item:has-text('Hello through the relay')")
+        page.click("#earlier")
+        item = page.locator("#earlier-list .thread-item:has-text('Hello through the relay')")
         expect(item).to_be_visible(timeout=10000)
         item.click()
         page.fill("#text", "Answer from the phone")
@@ -144,11 +145,12 @@ def test_a_phone_pairs_on_the_tailnet_and_chats_through_the_relay(browser, relay
         wait_for(lambda: any(getattr(m, "text", "") == "Answer from the phone" for m in got), 10)
 
         _send_card(fe)
-        page.evaluate("location.hash = '#/dm'")  # Action requests: the request opens in place
-        card = page.locator(".req:has-text('Send this draft?') .req-head")
+        # its topic of the DM, opened beside Home (this bot has no Home to list it)
+        wait_for(lambda: page.evaluate("loadThreads('dm').then(() => (S.threads.get('dm').list || []).some((p) => p.kind === 'card'))"), 10)
+        page.evaluate("goTo(hashFor('dm', threadOf(newest(S.threads.get('dm').list).find((p) => p.kind === 'card'))))")
+        card = page.locator("#messages .card:has-text('Send this draft?')")
         expect(card).to_be_visible(timeout=10000)
-        card.click()
-        page.locator(".req .card button.primary").click()
+        card.locator("button.primary").click()
         wait_for(lambda: any(getattr(m, "action_id", "") == "approve_send" for m in got), 10)
 
         # The URLs the relay saw carry a one-time ticket, never the key.
@@ -191,7 +193,8 @@ def test_a_page_hidden_for_long_lets_its_relayed_stream_go(browser, relay_bot):
         wait_for(lambda: page.evaluate("S.es.asleep") is True)
         fe.post("main", "Posted while the page was hidden")
         page.evaluate("__hide(false)")
-        expect(page.locator(".thread-item:has-text('Posted while the page was hidden')")).to_be_visible(timeout=15000)
+        page.click("#earlier")
+        expect(page.locator("#earlier-list .thread-item:has-text('Posted while the page was hidden')")).to_be_visible(timeout=15000)
         expect(page.locator("#live.on")).to_be_attached(timeout=10000)
         wait_for(lambda: "live wait" in page.evaluate("__live") and "live off" not in page.evaluate("__live"))
         wait_for(lambda: fe.relay.status()["streams"] == 1, 10)
@@ -405,7 +408,7 @@ def test_a_bad_pairing_link_is_refused_and_leaves_the_address_bar(browser, stub_
             expect(page.locator("#toast")).to_contain_text(says)
             assert "tr1=" not in page.url
             wait_for(lambda: page.evaluate("loadPairing().then((r) => r === undefined)"))
-            expect(page.locator(".thread-item").first).to_be_visible()  # the chat still starts
+            expect(page.locator("#messages .msg").first).to_be_visible()  # the chat still starts
         finally:
             ctx.close()
 

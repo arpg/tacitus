@@ -1159,9 +1159,9 @@ function drawEarlier() {
   const rows = newest(places.flatMap((ch) => topicsOf(ch).map((p) => ({ ...p, channel: ch }))))
     .filter((p) => !terms.length || fits(terms, threadTitle(p)));
   const more = places.filter((ch) => (S.threads.get(ch) || {}).more);
-  $('earlier-list').replaceChildren(...rows.map((p) => threadCard(p, p.channel, places.length > 1)),
+  $('earlier-list').replaceChildren(...[...rows.map((p) => threadCard(p, p.channel, places.length > 1)),
     rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : 'No topics yet.'),
-    more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null);
+    more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null].filter(Boolean));
 }
 function closeEarlier() {
   $('earlier-box').hidden = true;
@@ -1491,9 +1491,11 @@ function renderHome(box) {
   const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
   // The header and its sky span the page; under it the list at the left and what happened at the right (one column on a phone).
-  const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
-    h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)), main = [], some = x.left.length > 0;
-  if (x.sky) skyScene(head, x.sky);
+  // The header and its sky stay the same element while their words and their scene are the same: no new fetch, no flicker.
+  const sig = JSON.stringify([x.day, g, x.sky, S.voted[g.text]]), main = [], some = x.left.length > 0;
+  const head = S.homeHead && S.homeHead.dataset.sig === sig ? S.homeHead : (S.homeHead = h('header', { class: 'h-hello', 'data-sig': sig },
+    h('p', { class: 'h-day' }, x.day || ''), h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)));
+  if (x.sky && !head.querySelector('.h-scene')) skyScene(head, x.sky);
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
@@ -2038,10 +2040,12 @@ async function openThread(ch, tk, token) {
   S.nodes = new Map();
   const isNew = !tk || tk === NEW_THREAD;
   const kind = (chan(ch) || {}).kind;
-  $('text').placeholder = kind === 'main' ? `Message ${B.assistant}` : kind === 'room' ? `Message ${channelName(chan(ch))}` : 'Reply';
+  $('text').placeholder = kind === 'main' ? `Message ${B.assistant}` : kind === 'room' || isNew ? `Message ${channelName(chan(ch))}` : 'Reply';
   if (isNew) {
     $('thread-title').textContent = 'New topic';
-    box.replaceChildren(h('p', { class: 'empty' }, 'Write your message below. It starts a new topic.'));
+    box.replaceChildren(kind === 'main' && !topicsOf(ch).length ? h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'),
+      h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, 'Find me an hour with ', h('b', {}, 'Dana'), ' next week.'))
+      : h('p', { class: 'empty' }, 'Write your message below. It starts a new topic.'));
     talkHead();
     return;
   }
@@ -2093,8 +2097,8 @@ async function route() {
   if (id && c && c.kind === 'dm') { openRequest(ch, tk, id); return; }
   if (!c || !tk) {
     if (ch === HOME) S.homeFocus = tk;
-    const home = !c || c.kind === 'dm'; // Home, or the DM (its cards are on Home): the conversation stays
-    const to = (!home && c) || chan(S.channel) || mainChannel() || S.channels.find((x) => !x.archived);
+    const home = !c || c.kind === 'dm'; // Home (Everything), or the DM (its cards are on Home): no other conversation
+    const to = (!home && c) || (ch === HOME ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
     let top = home && to.id === S.channel && S.thread ? { thread_key: S.thread } : null;
     if (!top) {
@@ -2598,14 +2602,14 @@ function tagPick() {
   const box = $('tag-box');
   if (!box.hidden) { setTag(S.tag); return; }
   const q = h('input', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', autocomplete: 'off' });
-  const pick = (c) => h('button', { type: 'button', class: 'sheet-item room' + (c && c.id === S.tag ? ' on' : ''), 'aria-pressed': String((c ? c.id : '') === S.tag),
+  const pick = (c) => h('button', { type: 'button', class: 'sheet-item' + (c ? ' room' : '') + (c && c.id === S.tag ? ' on' : ''), 'aria-pressed': String((c ? c.id : '') === S.tag),
     css: c && c.color ? { '--room-color': c.color } : null, onclick: () => { setTag(c ? c.id : ''); $('text').focus(); } }, c ? channelName(c) : 'No project');
   const list = h('div', { class: 'tag-list' });
   const draw = () => list.replaceChildren(pick(null), ...rooms().filter((c) => fits(wordsOf(fold(q.value.trim())), channelName(c)) || !q.value.trim()).map(pick),
-    roomsOn() ? h('button', { type: 'button', class: 'sheet-item', onclick: () => { setTag(S.tag); newProject(); } }, 'New project') : null);
+    ...(roomsOn() ? [h('button', { type: 'button', class: 'sheet-item', onclick: () => { setTag(S.tag); newProject(); } }, 'New project')] : []));
   q.addEventListener('input', draw);
   draw();
-  box.replaceChildren(h('p', { class: 'h-label' }, 'Send this to a project'), rooms().length > 6 ? q : null, list);
+  box.replaceChildren(...[h('p', { class: 'h-label' }, 'Send this to a project'), rooms().length > 6 ? q : null, list].filter(Boolean));
   box.hidden = false;
   $('tag').setAttribute('aria-expanded', 'true');
   (rooms().length > 6 ? q : list.querySelector('[aria-pressed="true"]') || list.firstChild).focus();
@@ -3064,8 +3068,9 @@ async function sweep() {
   const tags = new Set(((await call('POST', '/push/unclosed', { endpoint: sub.endpoint })) || {}).tags || []);
   if (tags.size) (await reg.getNotifications()).forEach((n) => tags.has(n.tag) && n.close());
 }
-function watchSeen() {
-  const seen = () => { seenHere(tagInView()).catch(() => {}); };
+function watchSeen() { // Home is in view beside an open conversation too: both tags are seen
+  const seen = () => [tagInView(), homeOn() && tagInView() ? HOME : ''].filter((t, i, a) => a.indexOf(t) === i)
+    .forEach((t) => seenHere(t).catch(() => {}));
   const back = () => { sweep().catch(() => {}); seen(); };
   window.addEventListener('hashchange', seen);
   document.addEventListener('visibilitychange', back);

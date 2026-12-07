@@ -1526,7 +1526,7 @@ daily from cron, posting to the health channel only when a result changes.
 Sentinel's alerts, the daily outbound-web, preference-rule and persistence
 reviews, and plugin integrity failures post there too: the chat key `health`, with the
 main EA channel as the fallback when no health channel is configured, or
-while debug mode keeps the web chat's health room out of the drawer. Debug
+while debug mode keeps the web chat's health room out of the top bar. Debug
 mode, off by default, holds back only the bot's own reports: each check
 above posts in any mode, and so does an outbound review that finds a
 protection that did not hold (docs/webchat.md, Debug mode). On the web

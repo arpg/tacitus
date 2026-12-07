@@ -1371,7 +1371,7 @@ command as the owner. Tailscale is optional: these steps need none.
    open event stream at once and drops its push subscriptions; with the
    CLI, the bot sees the change at the phone's next frame and drops the
    subscriptions at the next push. A subscription made before this
-   change names no device: Revoke it under Notifications in the drawer,
+   change names no device: Revoke it under Settings, Notifications,
    or replace the pairing token, which drops them all. The client key in
    the phone's links stays valid: it lets a holder spend the relay's
    limits for this install, not reach the bot. Step 10 retires it.

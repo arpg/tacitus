@@ -138,8 +138,6 @@ def test_each_phone_is_stacked_at_phone_width(app):
         page, stub, errors = app(relay_pairing=True, viewport={"width": width, "height": 844})
         stub.devices[:] = [dict(device)]
         page.wait_for_selector("html[data-placed]", state="attached")
-        if width < 900:
-            page.click("#menu")
         open_devices(page)
         expect(page.locator("#phone-devices li[data-device]")).to_contain_text("waits for approval")
         def laid_out(got):
@@ -458,7 +456,6 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     page, _stub, errors = app(viewport={"width": 390, "height": 844}, settings=True, push=True, subscriptions=SUBS,
                               context={"has_touch": True, "is_mobile": True, "device_scale_factor": 3})
     page.wait_for_selector("html[data-placed]", state="attached")
-    page.click("#menu")
     page.click("#open-settings")
     dlg = page.locator("#settings")
     expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "Install as an app", "Models", "How Tacitus works"])
@@ -521,7 +518,8 @@ def test_notifications_say_where_they_go_and_whether_they_are_on_here(app):
     page, stub, errors = app(push=True, settings=True, subscriptions=subs, init=allowed)
     page.wait_for_selector("html[data-placed]", state="attached")
     hint = page.locator("#settings-hint")
-    expect(hint).to_have_text("Notifications off")  # this browser could get them, and does not
+    expect(hint).to_be_visible()  # this browser could get them, and does not
+    expect(hint).to_have_attribute("title", "Notifications off")
     page.click("#open-settings")
     expect(page.locator("#notify-detail")).to_have_text("Off for this browser")
     page.click("#go-notify")

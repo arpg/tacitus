@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, settled, stub_factory, wait_for,
+    SIDEWAYS, SIZES, SMALL_TARGETS, _request, app, browser, open_dm_topic, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -70,10 +70,8 @@ def started(app, **kw):
 
 
 def opened(page, m):
-    """Action requests with the request `m` open; its block and its card."""
-    page.evaluate("location.hash = '#/stream%3A7'")
-    block = page.locator(f'.req[data-id="{m["id"]}"]')
-    block.locator(".req-head").click()
+    """The request `m` in its topic of the DM, beside Home; its message and its card."""
+    block = open_dm_topic(page, m)
     return block, block.locator(".card")
 
 
@@ -154,11 +152,9 @@ def test_a_day_out_of_range_never_goes_and_the_bots_refusal_shows_in_its_own_wor
     field.press("Enter")
     expect(card.locator(".card-note")).to_have_text("That place is already closed.")
     wait_for(lambda: [r[0] for r in stub.refused_clicks] == ["letter_yes_date"] and stub.clicks == [])
-    expect(block).to_have_class(re.compile(r"\bopen\b"))
     expect(field).to_have_value(FIRST.isoformat())  # the day is kept
     expect(use).to_be_enabled()
     expect(use).to_have_text(f"Use {words(FIRST)}")
-    expect(page.locator("#thread-list .reqs:not(.done) > .req")).to_have_count(1)  # no new request
     # The bot's own check holds a day the page did not check (the stub's, as the bot's web_action does).
     said = page.evaluate("""([ch, id]) => call('POST', `/cards/${enc(ch)}/${enc(id)}/actions`,
         { action_id: 'letter_yes_date', text: 'next Friday' }).catch((e) => e.message)""", [m["channel"], m["id"]])  # settled: the call's own answer
@@ -168,11 +164,9 @@ def test_a_day_out_of_range_never_goes_and_the_bots_refusal_shows_in_its_own_wor
 
 
 def test_a_redraw_keeps_the_open_day_control_its_day_and_a_failed_press_keeps_the_card_in_place(app):
-    """Action requests is drawn again on a card's arrival: the open block
-    stays as it is, its day control open with the day picked and the focus in
-    it. The bot changing the card in place (a press that did not work, its
-    words in `failed`) draws it again: still open in its place, the control
-    open with its day, the bot's words above the buttons."""
+    """The bot changing the card in place (a press that did not work, its
+    words in `failed`) draws it again: the control still open with its day,
+    the bot's words above the buttons."""
     from playwright.sync_api import expect
     page, stub, errors = started(app, context=CLOCK)
     m = decision(stub)
@@ -182,20 +176,12 @@ def test_a_redraw_keeps_the_open_day_control_its_day_and_a_failed_press_keeps_th
     later = PROPOSED + timedelta(days=3)
     field.fill(later.isoformat())
     field.focus()
-    page.evaluate("document.querySelector('.place-note').dataset.old = '1'")
-    other = _request(stub, "Send the agenda?")  # a card comes: the list is read and drawn again
-    expect(page.locator(f'.req[data-id="{other["id"]}"]')).to_have_count(1)
-    expect(page.locator(".place-note[data-old]")).to_have_count(0)
-    expect(field).to_be_focused()
-    expect(field).to_have_value(later.isoformat())
     stub.change(m, "update", card=dict(m["card"], failed="I could not set that date. Try again."))
     expect(card.locator(".answer-failed")).to_have_text("I could not set that date. Try again.")
     expect(card.locator(".answer-failed")).to_have_attribute("role", "alert")
-    expect(page.locator(".req.open")).to_have_attribute("data-id", m["id"])  # the same request, still open
     expect(field).to_be_visible()
     expect(field).to_have_value(later.isoformat())
     expect(card.locator(".day-pick .btn.primary")).to_have_text(f"Use {words(later)}")
-    expect(page.locator(f'.req[data-id="{m["id"]}"] .req-flag')).to_have_count(0)  # no new look
     card.locator(".day-pick .btn.primary").click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks[0]["text"] == later.isoformat()
@@ -214,17 +200,13 @@ def test_the_lock_marks_only_a_card_whose_press_passes_the_confirmation_gate(app
              ("send", "bulk", "schedule", "event", "event_update", "event_delete", "plugin", "publish", "browser")}
     own = {"letter_ask": decision(stub), "replies": card(stub, ":inbox_tray: *Replies*", kind="replies", actions=act),
            "close": card(stub, ":lock: *Close these?*", kind="close", actions=act)}
-    page.evaluate("location.hash = '#/stream%3A7'")
     for kind, m in {**gated, **own}.items():
-        block = page.locator(f'.req[data-id="{m["id"]}"]')
-        block.locator(".req-head").click()
+        block = open_dm_topic(page, m)
         title = block.locator(".card-title")
         expect(title).to_be_visible()
         expect(title.locator(".emoji[aria-label='lock']")).to_have_count(1 if kind in gated else 0)
-    expect(page.locator(f'.req[data-id="{own["letter_ask"]["id"]}"] .card-title .emoji').first).to_have_attribute(
-        "aria-label", "memo")  # its own icon
-    expect(page.locator(f'.req[data-id="{own["replies"]["id"]}"] .card-title .emoji').first).to_have_attribute(
-        "aria-label", "inbox_tray")
+        if kind in ("letter_ask", "replies"):  # its own icon
+            expect(title.locator(".emoji").first).to_have_attribute("aria-label", "memo" if kind == "letter_ask" else "inbox_tray")
     assert not errors, errors
 
 

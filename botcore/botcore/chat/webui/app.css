@@ -698,6 +698,7 @@ a.file-link .file-name { color: var(--accent); }
   body:not(.no-home):not(.talk) #composer { border-top: 0; }
   body.talk #thread { top: var(--sheet-top, 120px); }
   body.talk:not(.no-home) #thread > .bar { flex-wrap: wrap; row-gap: 2px; } body.talk .t-heads { flex-basis: calc(100% - 56px); }
+  body.no-home #earlier-box { top: 100px; }
   body.talk .back-btn { display: inline-flex; }
   body:not(.no-home) #messages { padding-top: 4px; background: var(--bg); }
   body:not(.no-home) #earlier-box { top: 60px; }
@@ -707,10 +708,11 @@ a.file-link .file-name { color: var(--accent); }
 @media (min-width: 594px) and (max-width: 899px) { body.talk #thread { top: 33%; } } /* Home stays in view above it */
 @media (min-width: 900px) { #talk-count { display: none; } }
 
-/* phone: the fields and buttons stacked */
+/* phone: the conversation's name on a line of its own over its buttons; the fields and buttons stacked */
 
 @media (max-width: 599px) {
-  #messages { padding-left: 8px; padding-right: 8px; }
+  #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
+  #messages { padding: 4px 8px 12px; }
   .msg { margin-top: 10px; }
   .card-fields { grid-template-columns: minmax(0, 1fr); gap: 0; } /* each label above its value */
   .card-fields dd { margin-bottom: 6px; }

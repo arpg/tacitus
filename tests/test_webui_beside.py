@@ -154,6 +154,7 @@ def test_earlier_lists_the_topics_finds_them_and_new_topic_starts_one(app, width
     expect(rows.first).to_contain_text("Here is the figure.")
     expect(page.locator("#earlier-list")).to_contain_text("Finding a time for the review.")  # Scheduling's
     expect(page.locator("#earlier-list .t-chan").first).to_be_visible()
+    expect(page.locator("#earlier-list")).not_to_contain_text("null")
     page.fill("#earlier-q", "weekly plan")
     expect(rows).to_have_count(1)
     rows.first.click()
@@ -185,6 +186,8 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     page.click("#tag")
     box = page.locator("#tag-box")
     expect(box.get_by_role("button", name="New project")).to_be_visible()
+    expect(box.locator(".sheet-item")).to_have_text(["No project", "example-project", "New project"])
+    expect(box).not_to_contain_text("null")
     box.get_by_role("button", name="example-project").click()
     expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: example-project. Change it")
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")

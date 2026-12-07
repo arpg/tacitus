@@ -45,14 +45,12 @@ def _open(app):
 
 
 def _send_card(page, stub):
-    """A Send card in Action requests, opened in place: its locator."""
-    _request(stub, fields=[{"label": "To", "value": "pat@example.org"}, {"label": "Subject", "value": "Re: Room for Friday"}],
+    """A Send card in its topic of the DM, opened beside Home: its locator."""
+    req = _request(stub, fields=[{"label": "To", "value": "pat@example.org"}, {"label": "Subject", "value": "Re: Room for Friday"}],
              actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1}, "style": "primary", "word": "send"},
                       {"id": "cancel_send", "label": "Cancel", "value": {"d": 1}, "style": "danger", "word": "cancel"}])
-    page.evaluate("location.hash = '#/stream%3A7'")
-    block = page.locator("#thread-list .reqs:not(.done) > .req").first
-    block.locator(".req-head").click()
-    return block.locator(".card")
+    page.evaluate(f"goTo('#/stream%3A7/{req['thread_key']}')")
+    return page.locator("#messages .card").first
 
 
 def test_settings_makes_a_passkey_and_a_send_is_signed_with_it(app):
@@ -130,10 +128,13 @@ def _made(page, stub):
 
 
 def _send(page, stub, n):
-    """Open the n-th waiting Send card and tap Send."""
-    block = page.locator("#thread-list .reqs:not(.done) > .req").nth(n)
-    block.locator(".req-head").click()
-    block.locator(".card button:has-text('Send')").click()
+    """Open the n-th waiting Send card, in its topic of the DM beside Home, and tap Send."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    req = [m for m in stub.messages if m["channel"] == W.DM and m["kind"] == "card"][n]
+    page.evaluate(f"goTo('#/stream%3A7/{req['thread_key']}')")
+    expect(page.locator("#thread-title")).to_contain_text("Send this reply?")
+    page.locator("#messages .card button:has-text('Send')").first.click()
 
 
 def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_nothing(app):
@@ -151,8 +152,7 @@ def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_noth
     for _ in range(3):
         _request(stub, actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},
                                  "style": "primary", "word": "send"}])
-    page.evaluate("location.hash = '#/stream%3A7'")
-    page.wait_for_selector("#thread-list .reqs:not(.done) > .req")
+    wait_for(lambda: page.evaluate("(S.channels.find((c) => c.kind === 'dm') || {}).waiting"), equals=3)
 
     _send(page, stub, 0)                                           # the first: the device signs
     wait_for(lambda: len(stub.clicks), equals=1)

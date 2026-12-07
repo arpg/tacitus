@@ -223,8 +223,8 @@ only what the resident shows: that file is ea-bot's to write, and the
 table moves mail between models. A `routing.json` that fails the owner
 checks reads as the defaults, and the doctor's row FAILs.
 
-**Changing it.** The web chat's Models page (Settings at the drawer's
-foot, then Models: the hosted model for every task at the top, Claude or
+**Changing it.** The web chat's Models page (Settings in the top bar,
+then Models: the hosted model for every task at the top, Claude or
 Codex, saved at once and alone, with a line when custom settings are on
 or only one of the two is set up (docs/model-routing.md, "One pick for
 most people"); under Advanced, closed until opened, the presets; a row

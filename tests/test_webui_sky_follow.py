@@ -62,7 +62,6 @@ def test_without_the_permission_nothing_is_sent_and_settings_offers_the_tap(app)
     expect(page.locator(".h-greet")).to_be_visible()
     page.wait_for_timeout(400)
     assert stub.heres == []  # Home never opens the browser's prompt on its own
-    page.click("#menu")
     page.click("#open-settings")
     page.click("#go-home")
     allow = page.get_by_role("button", name="Follow this device")
@@ -81,7 +80,6 @@ def test_when_the_browser_says_no_settings_says_where_to_change_it(app):
     from playwright.sync_api import expect
     page, stub, errors = app(home=home_asking(), viewport={"width": 390, "height": 844}, context=AWAY, init=DENIED)
     expect(page.locator(".h-greet")).to_be_visible()
-    page.click("#menu")
     page.click("#open-settings")
     page.click("#go-home")
     expect(page.locator("#sky-following")).to_contain_text("you can allow it in its settings for this site")
@@ -94,7 +92,6 @@ def test_when_the_browser_says_no_settings_says_where_to_change_it(app):
 def test_follow_where_i_am_is_a_switch_that_saves(app):
     from playwright.sync_api import expect
     page, stub, errors = app(home=home_asking(want=False), viewport={"width": 390, "height": 844}, context=AWAY)
-    page.click("#menu")
     page.click("#open-settings")
     page.click("#go-home")
     follow = page.get_by_role("switch", name="Follow where I am")

@@ -581,3 +581,14 @@ def open_on_home(page, stub, card):
     item.locator(".h-item").click()
     expect(item.locator(".h-req .card")).to_be_visible()
     return item
+
+
+def open_dm_topic(page, m):
+    """The topic of the DM that holds card `m`, opened beside Home (a bot
+    with no Home to list it, or its card as the thread shows it): the
+    card's message."""
+    from playwright.sync_api import expect
+    page.evaluate(f"goTo(hashFor({json.dumps(m['channel'])}, {json.dumps(m['thread_key'])}))")
+    msg = page.locator(f"#messages .msg[data-id='{m['id']}']")
+    expect(msg).to_be_visible()
+    return msg

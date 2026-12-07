@@ -166,35 +166,27 @@ def classic(browser):
     b.close()
 
 
-def test_the_scene_stops_at_a_scrollbar_that_takes_room_and_follows_the_window_and_the_channels(classic, stub_factory):
+def test_the_scene_stops_at_a_scrollbar_that_takes_room_and_follows_the_window(classic, stub_factory):
     """Chrome on Linux and Windows draws a scrollbar beside Home that takes
     room: the scene reaches it and not under it, with no sideways scroll,
-    as the window narrows from a wide screen to a foldable's width (the
-    stylesheet follows, nothing is read again), with the channels drawn
-    wider, and with the drawer open over Home."""
-    from playwright.sync_api import expect
+    as the window narrows from a wide screen to a foldable's width, Home
+    beside the conversation and then alone above its bar (the stylesheet
+    follows, nothing is read again)."""
     url, stub = stub_factory(home=home_with(SNOW))
-    for nav in ("", "420"):  # the channels' own width, then one the owner dragged wider
-        ctx = classic.new_context(viewport={"width": 2560, "height": 900}, **CLOCK)
-        if nav:
-            ctx.add_init_script(f"try {{ localStorage.setItem('tacitus-menu-width', '{nav}'); }} catch (e) {{}}")
-        try:
-            page = ctx.new_page()
-            errors = []
-            page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(url)
-            shown(page, SNOW)
-            wait_for(lambda: page.evaluate(EDGES)["bar"] > 0)  # a scrollbar that takes room
-            wait_for(lambda: page.evaluate("$('channels').getBoundingClientRect().width") > (400 if nav else 0))
-            for width in (2560, 1920, 1440, 1225, 1200, 1100, 1024, 951, 669):
-                page.set_viewport_size({"width": width, "height": 900})
-                wait_for(lambda: gaps(page.evaluate(EDGES), width >= 1200), equals=[])
-            page.click("#menu")  # 669 px: the channels open as a drawer over Home
-            expect(page.locator("body.drawer #channels")).to_be_visible()
-            wait_for(lambda: gaps(page.evaluate(EDGES), False), equals=[])
-            assert not errors, errors
-        finally:
-            ctx.close()
+    ctx = classic.new_context(viewport={"width": 2560, "height": 900}, **CLOCK)
+    try:
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url)
+        shown(page, SNOW)
+        wait_for(lambda: page.evaluate(EDGES)["bar"] > 0)  # a scrollbar that takes room
+        for width in (2560, 1920, 1440, 1225, 1200, 1100, 1024, 951, 669):
+            page.set_viewport_size({"width": width, "height": 900})
+            wait_for(lambda: gaps(page.evaluate(EDGES), width >= 1200), equals=[])
+        assert not errors, errors
+    finally:
+        ctx.close()
 
 
 def test_only_the_scenery_shown_is_fetched(app):
@@ -256,7 +248,6 @@ def test_settings_lists_the_cities_as_a_group_of_their_own(app):
                  for k, v in K.sceneries().items()]
     page, stub, errors = app(home=home_with(None), viewport={"width": 390, "height": 844},
                              sky={**W.SKY, "sceneries": sceneries}, context=PHONE_CTX)
-    page.click("#menu")
     page.click("#open-settings")
     page.click("#go-home")
     rows = page.locator("#sky-rows")
@@ -478,7 +469,6 @@ def test_settings_home_turns_the_sky_on_and_saves_the_place(app):
                                   "sceneries": [{"id": "mountain", "name": "Mountains"}, {"id": "city", "name": "City"},
                                                 {"id": "desert", "name": "Desert"}, {"id": "coast", "name": "Coast"}]},
                              context={**PHONE_CTX, "permissions": ["geolocation"], "geolocation": HERE})
-    page.click("#menu")  # the drawer, on a phone
     page.click("#open-settings")
     page.click("#go-home")
     rows = page.locator("#sky-rows")
