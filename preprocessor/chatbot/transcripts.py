@@ -173,10 +173,11 @@ def transcripts_upload_turn(channel: str, thread: str, files: list) -> None:
     seed = FRONTEND.post(channel=channel, thread_ts=thread,
                          text=f":page_facing_up: Reading {'the transcript' if n == 1 else f'{n} transcripts'} "
                               "for decisions and to-dos.")
+    ts = seed.id  # the dedupe key is the turn's message id, as for every turn
     with _active_lock:
-        if seed.id in _active_threads:
+        if ts in _active_threads:
             return
-        _active_threads.add(seed.id)
+        _active_threads.add(ts)
     threading.Thread(target=handle_message_async,
-                     args=(channel, thread, seed.id, _tw.upload_turn_text(files), TRANSCRIPTS_USER, True),
+                     args=(channel, thread, ts, _tw.upload_turn_text(files), TRANSCRIPTS_USER, True),
                      daemon=True).start()
