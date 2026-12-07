@@ -1118,104 +1118,120 @@ const TAP_CUES = new Set(['card', 'status', 'update']);
 const conversation = (r, c) => !CARD_KINDS.has(r.kind) && (c.kind !== 'dm' || r.author === 'owner');
 const CARD_KINDS = new Set(['card', 'status']);
 
-// One thread's card: its title, its sticker and time, a Draft mark, its
-// channel (in the Needs you list) and replies, and its unread count.
-function threadCard(p, ch, withChannel) {
-  const tk = threadOf(p);
-  const n = countOf(tkey(ch, tk));
-  const st = S.states.get(tkey(ch, tk)) || {};
-  // An old one is muted with its age as the bot counts it (from the owner's tap, else the last message): "Needs you · 9 days".
-  const word = STICKERS[st.state] && (st.stale ? `${STICKERS[st.state]} · ${ageDays(st.by === 'owner' ? st.at : p.last_at || p.posted_at)}` : STICKERS[st.state]);
-  const replies = p.reply_count || 0;
-  return h('a', {
-    class: 'thread-item' + (ch === S.channel && tk === S.thread ? ' active' : '') + (n ? ' unread' : ''),
-    href: hashFor(ch, tk), title: word ? st.reason || word : null, 'data-channel': ch, 'data-thread': tk,
-  }, h('span', { class: 't-title' }, threadTitle(p)),
-  word ? h('span', { class: `sticker st-${st.state}` + (st.stale ? ' stale' : ''), role: 'img', 'aria-label': st.reason ? `${word}: ${st.reason}` : word }, word) : null,
-  h('time', { class: 't-time' }, when(p.last_at || p.posted_at, true)),
-  h('span', { class: 't-meta' }, draftIn(S.drafts.get(tkey(ch, tk))) ? [h('span', { class: 't-draft' }, 'Draft'), ' · '] : null,
-    withChannel ? [h('span', { class: 't-chan' }, channelName(chan(ch)) || p.channel_name || ch), ' · '] : null,
-    `${replies} ${replies === 1 ? 'reply' : 'replies'}`),
-  n ? h('span', { class: 'badge', 'aria-label': `${n} unread` }, String(n)) : null);
-}
-
-// The left of the screen is Home; Earlier, open, draws again with it.
+// The left of the screen is Home; the channel on show draws again with it (its rows' marks and counts).
 function renderThreads() {
   if (homeOn()) renderHome($('thread-list'));
-  if (!$('earlier-box').hidden) drawEarlier();
+  if (S.ready && S.placed && !inThread()) drawRows();
 }
 
 /* -- The conversation beside Home (docs/webchat.md, Home beside the conversation) -- */
 
 // One conversation with the assistant beside Home: a project's own (its room) while its colour is picked, else the
 // EA channel's. On a wide screen it sits beside Home; narrower, it is a bar at the foot that slides up (body.talk).
-// Earlier lists the topics of the place it shows (the EA channel's with Scheduling's), newest first, and finds them by
-// their words; New topic starts one. A place opens on its newest topic.
+// It is a channel of threads (docs/webchat.md, Threads), as Slack's: each thread once, as its first message, oldest at
+// the top and the newest by the box, a reply line under each; a tap opens the thread in the same pane, with a row back
+// to the channel. The channel's box starts a thread; an open thread's box replies in it.
 const WIDE = matchMedia('(min-width: 900px)');
 const talkShown = () => WIDE.matches || !homeOn() || ['talk', 'side'].some((c) => document.body.classList.contains(c));
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
-// The places Earlier lists: the project's room, else the EA channel and Scheduling (and the place on show, if another).
-const talkPlaces = () => (lensRoom() ? [S.channel] : [...new Set([(mainChannel() || {}).id,
-  (S.channels.find((c) => c.kind === 'sched' && !c.archived) || {}).id, S.channel])].filter((id) => chan(id)));
+const inThread = () => Boolean(S.thread && S.thread !== NEW_THREAD);
 function openTalk(on = true) {
   document.body.classList.toggle('talk', on && homeOn() && !document.body.classList.contains('side'));
-  if (!on) closeEarlier();
   shape();
 }
 function talkHead() {
-  const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [];
-  $('talk-name').textContent = !c || c.kind === 'main' ? B.assistant : channelName(c);
-  if (list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
+  const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [], open = inThread();
+  const name = !c || c.kind === 'main' ? B.assistant : channelName(c);
+  $('talk-name').textContent = name;
+  $('channel-back-name').textContent = name;
+  $('thread').classList.toggle('in-thread', open);
+  $('talk-name').hidden = open;
+  $('to-channel').hidden = !open;
+  $('thread-title').hidden = !open;
+  $('talk-find').hidden = open || !S.channel;
+  if (open && list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
   document.body.classList.toggle('lensed', Boolean(room));
-  const last = list.filter((m) => !m.deleted && m.kind !== 'status').at(-1);
+  const top = newest(((S.threads.get(S.channel) || {}).list || []))[0];
+  const last = open ? list.filter((m) => !m.deleted && m.kind !== 'status').at(-1) : top && (top.last || top);
   $('talk-last').textContent = last ? plainLine(last.text || (last.file ? last.file.name : (last.card || {}).title || '')) : '';
-  const n = talkPlaces().reduce((sum, ch) => sum + (ch === S.channel ? unreadFor(ch) - countOf(tkey(ch, S.thread)) : unreadFor(ch)), 0);
+  const n = unreadFor(S.channel) - (open ? countOf(tkey(S.channel, S.thread)) : 0);
   Object.assign($('talk-count'), { hidden: !n, textContent: String(n) });
-  $('talk-count').setAttribute('aria-label', `${n} unread in other topics`);
-  $('tag').hidden = !c || c.kind !== 'main' || !(rooms().length || roomsOn());
+  $('talk-count').setAttribute('aria-label', `${n} unread in this conversation`);
+  $('tag').hidden = open || !c || c.kind !== 'main' || !(rooms().length || roomsOn());
   if (room && S.tag) setTag('');
 }
-// Earlier's filters, as the old thread list had them: a topic by its sticker, or one with messages not yet read.
-const EARLIER_BY = [['', 'All'], ['unread', 'Unread'], ['needs_you', 'Needs you'], ['waiting', 'Waiting'], ['done', 'Done']];
-const earlierFits = (p) => { const k = tkey(p.channel, threadOf(p));
-  return !S.earlierBy || (S.earlierBy === 'unread' ? countOf(k) > 0 : (S.states.get(k) || {}).state === S.earlierBy); };
-function drawEarlier() {
-  const terms = wordsOf(fold($('earlier-q').value.trim())), places = talkPlaces(), by = EARLIER_BY.find(([k]) => k === (S.earlierBy || ''));
-  const rows = newest(places.flatMap((ch) => topicsOf(ch).map((p) => ({ ...p, channel: ch }))))
-    .filter((p) => (!terms.length || fits(terms, threadTitle(p))) && earlierFits(p));
-  const more = places.filter((ch) => (S.threads.get(ch) || {}).more);
-  $('earlier-by').replaceChildren(...EARLIER_BY.map(([k, label]) => h('button', { type: 'button', class: 'chip-f' + (k === by[0] ? ' on' : ''),
-    'aria-pressed': String(k === by[0]), onclick: () => { S.earlierBy = k; drawEarlier(); } }, label)));
-  $('earlier-list').replaceChildren(...[...rows.map((p) => threadCard(p, p.channel, places.length > 1)),
-    rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : by[0] ? `No topic here is ${by[1].toLowerCase()}.` : 'No topics yet.'),
-    more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null].filter(Boolean));
+
+// The channel's rows: each thread once, as its first message, then the cards in it that wait for a tap (so nothing
+// that needs the owner hides inside a thread), then its reply line: its mark when it waits on him or is at work, how
+// many replies, who wrote last and when, one line of it, and its unread count. A reply in an old thread moves nothing:
+// its row stays at its first message's time, and its line and count change. A tap on the row or its line opens it.
+const liveCard = (m) => m.kind === 'card' && !m.deleted && Boolean(m.card && ((m.card.actions || []).length || m.card.select) && !m.card.undo);
+function threadRow(p) {
+  const ch = S.channel, tk = threadOf(p), k = tkey(ch, tk), n = countOf(k), st = S.states.get(k) || {};
+  // An old one is muted with its age as the bot counts it (from the owner's tap, else the last message): "Needs you · 9 days".
+  const word = STICKERS[st.state] && (st.stale ? `${STICKERS[st.state]} · ${ageDays(st.by === 'owner' ? st.at : p.last_at || p.posted_at)}` : STICKERS[st.state]);
+  const replies = p.reply_count || 0, last = p.last, cards = (p.cards || []).filter(liveCard);
+  const line = h('a', { class: 'rline' + (n ? ' unread' : ''), href: hashFor(ch, tk), title: word ? st.reason || word : null, 'data-channel': ch, 'data-thread': tk },
+    word ? h('span', { class: `sticker st-${st.state}` + (st.stale ? ' stale' : ''), role: 'img', 'aria-label': st.reason ? `${word}: ${st.reason}` : word }, word) : null,
+    h('span', { class: 'r-n' }, replies ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : 'Reply'),
+    last ? h('span', { class: 'r-who' }, `${last.author === 'owner' ? 'You' : B.assistant} · ${when(last.at, true)}`) : null,
+    last && last.text ? h('span', { class: 'r-text' }, plainLine(last.text)) : null,
+    draftIn(S.drafts.get(k)) ? h('span', { class: 't-draft' }, 'Draft') : null,
+    n ? h('span', { class: 'badge', 'aria-label': `${n} unread` }, String(n)) : null);
+  const head = renderMsg(p), named = p.title || S.names.get(k); // a name the owner gave the thread, over its row
+  [head, ...cards.map(renderMsg)].forEach((el) => { S.nodes.set(el.dataset.id, el); });
+  return h('div', { class: 'trow', 'data-thread': tk }, named ? h('p', { class: 'r-title' }, named) : null, head, ...cards.map((m) => S.nodes.get(m.id)), line);
 }
-// Earlier hangs from the conversation's header (one row or two) and ends above the foot of what the screen shows.
-function fitEarlier() {
-  const box = $('earlier-box'), vv = window.visualViewport;
-  if (box.hidden) return;
-  const pane = $('thread').getBoundingClientRect(), bar = $('thread').querySelector('.bar').getBoundingClientRect();
-  const foot = Math.min(pane.bottom, vv && vv.height > 0 ? vv.offsetTop + vv.height : innerHeight);
-  box.style.top = `${Math.round(bar.bottom - pane.top)}px`; // flush with the header: nothing of the conversation between
-  box.style.setProperty('--pop-room', `${Math.max(120, Math.round(foot - bar.bottom - 8))}px`);
+// The channel on show: its loaded threads in order, filtered by the header's words, a button for earlier ones at the
+// top (and a read of them when the scroll reaches it); the reading place is kept from the foot through a redraw.
+function drawRows() {
+  const box = $('messages'), ch = S.channel, th = S.threads.get(ch);
+  if (!th || th.loading) return;
+  const terms = wordsOf(fold($('talk-q').value.trim()));
+  const rows = [...th.list].sort((a, b) => (a.posted_at || 0) - (b.posted_at || 0) || (a.seq || 0) - (b.seq || 0))
+    .filter((p) => !terms.length || fits(terms, `${threadTitle(p)} ${p.text || ''} ${(p.last || {}).text || ''}`));
+  const foot = box.scrollHeight - box.scrollTop, stick = nearBottom();
+  S.nodes = new Map();
+  const first = (chan(ch) || {}).kind === 'main' && !th.list.length;
+  box.replaceChildren(...[th.more ? h('button', { type: 'button', class: 'btn plain more', onclick: () => olderRows() }, 'Show earlier') : null,
+    ...rows.map(threadRow),
+    rows.length ? null : first ? firstAsk() : h('p', { class: 'empty' }, terms.length ? 'Nothing here has those words.' : 'Nothing here yet. Write below to start.')].filter(Boolean));
+  box.scrollTop = stick ? box.scrollHeight : box.scrollHeight - foot;
+  talkHead();
+  readRowsSoon();
 }
-function closeEarlier() {
-  if (POP.open && POP.open.from === $('earlier')) { popClose(false); return; }
-  $('earlier-box').hidden = true;
-  $('earlier').setAttribute('aria-expanded', 'false');
+// A new install's first screen: what to type, and a few asks to start from.
+const firstAsk = () => h('div', { class: 'empty first' }, h('p', {}, 'Ask for something in plain words. For example:'),
+  ...FIRST_ASKS.map((t) => h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, ...t)));
+const FIRST_ASKS = [['What is on ', h('b', {}, 'tomorrow'), '?'], ['Find me an hour with ', h('b', {}, 'Dana'), ' next week.'],
+  ['Reply to ', h('b', {}, 'Sam'), ' and say Tuesday works.']];
+async function olderRows() {
+  const ch = S.channel, th = S.threads.get(ch);
+  if (!th || !th.more || th.paging) return;
+  th.paging = true;
+  await loadThreads(ch, true);
+  (S.threads.get(ch) || {}).paging = false;
 }
-function toggleEarlier() {
-  if (!$('earlier-box').hidden) { popClose(); return; }
-  popOpen({ from: $('earlier'), dim: true, inside: (t) => $('earlier-box').contains(t), close: () => {
-    $('earlier-box').hidden = true; $('earlier').setAttribute('aria-expanded', 'false'); } });
-  $('earlier-box').hidden = false;
-  $('earlier').setAttribute('aria-expanded', 'true');
-  fitEarlier();
-  talkPlaces().forEach((ch) => { if (!S.threads.has(ch)) loadThreads(ch); });
-  drawEarlier();
-  $('earlier-q').focus();
+// The rows that are whole on screen (a thread with no replies yet) are read once seen; a thread with replies is read
+// when it is opened.
+function readRowsSoon() {
+  clearTimeout(readRowsSoon.timer);
+  readRowsSoon.timer = setTimeout(() => {
+    const ch = S.channel;
+    if (inThread() || document.visibilityState !== 'visible' || !talkShown()) return;
+    for (const p of ((S.threads.get(ch) || {}).list || []).filter((x) => !x.reply_count && countOf(tkey(ch, threadOf(x)))).slice(0, 20)) {
+      call('POST', `/channels/${enc(ch)}/threads/${enc(threadOf(p))}/read`, { upto: p.seq })
+        .then((out) => { takeCounts(ch, out); redraw(); }, () => {});
+    }
+  }, 400);
+}
+// The channel's header search: the words narrow its rows; Escape or an empty field puts the name back.
+function talkFind(on) {
+  $('thread').classList.toggle('searching', on);
+  $('talk-find').setAttribute('aria-expanded', String(on));
+  if (on) $('talk-q').focus(); else { $('talk-q').value = ''; drawRows(); }
 }
 
 /* -- Action requests: each request's card, opened in place on Home ----- */
@@ -1358,12 +1374,12 @@ function enterHome() { // its push (Home is ready) clears as a thread's does: ta
   if (S.homeOpen) loadItem(S.homeOpen); // the open item as it is now (its deeper briefing may have come while away)
 }
 
-// A new topic in the conversation beside Home (the project's while one is picked, else the EA channel's), `text` in
-// the composer with `pick` of it selected, the keyboard up within the tap. A Home item's Ask, an example, Find's last row.
+// A new thread in the channel beside Home (the project's while one is picked, else the EA channel's), `text` in the
+// composer with `pick` of it selected, the keyboard up within the tap. A Home item's Ask, an example, Find's last row.
 function newTopic(text = '', pick = [text.length, text.length]) {
   const c = lensRoom() || mainChannel();
   if (!c) return;
-  goTo(hashFor(c.id, NEW_THREAD));
+  goTo(hashFor(c.id));
   openTalk();
   if (text) { $('text').value = text; saveDraft(); grow(); }
   $('text').focus();
@@ -1990,9 +2006,9 @@ const FLIP_GUARD_MS = 1500, shown = { key: '', label: '', at: 0 };
 
 function stateShown() {
   renderChannels();
-  if (!$('earlier-box').hidden) drawEarlier();
+  if (S.placed && !inThread()) drawRows(); // a row's mark
   const btn = $('thread-state');
-  btn.hidden = !S.thread || S.thread === NEW_THREAD;
+  btn.hidden = !inThread();
   $('to-claude').hidden = btn.hidden;
   const label = stateOf(S.channel, S.thread) === 'done' ? 'Not done' : 'Done', key = tkey(S.channel, S.thread);
   if (key === shown.key && label !== shown.label) shown.at = Date.now();
@@ -2075,13 +2091,13 @@ async function loadThreads(ch, older) {
       const i = list.findIndex((p) => threadOf(p) === threadOf(r));
       if (i >= 0) list[i] = r; else list.push(r);
     }
-    S.threads.set(ch, { list, more: rows.length >= PAGE });
+    S.threads.set(ch, { list, more: older || th.loading ? rows.length >= PAGE : th.more }); // a fresh read keeps the older pages
   } catch (e) {
     toast(`Could not load conversations: ${e.message}`);
     th.loading = false;
   }
-  if ((chan(ch) || {}).kind === 'digest') renderThreads(); else if (!$('earlier-box').hidden) drawEarlier();
-  if (ch === S.channel) talkHead();
+  if ((chan(ch) || {}).kind === 'digest') renderThreads();
+  if (ch === S.channel) { talkHead(); if (S.placed && !inThread()) drawRows(); }
 }
 
 function renderThread() {
@@ -2106,21 +2122,24 @@ const nearBottom = () => {
 };
 const toBottom = () => { const box = $('messages'); box.scrollTop = box.scrollHeight; };
 
+// The channel: its rows from the list of its threads, read first when it has none yet.
+async function openChannel(ch, token) {
+  const kind = (chan(ch) || {}).kind;
+  $('text').placeholder = `Message ${kind === 'main' ? B.assistant : channelName(chan(ch))}`;
+  S.nodes = new Map();
+  if (!S.threads.has(ch) || S.threads.get(ch).loading) {
+    $('messages').replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
+    await loadThreads(ch);
+  }
+  if (token !== S.route) return;
+  drawRows();
+  if (!showHit()) toBottom();
+}
+
 async function openThread(ch, tk, token) {
   const box = $('messages');
   S.nodes = new Map();
-  const isNew = !tk || tk === NEW_THREAD;
-  const kind = (chan(ch) || {}).kind;
-  $('text').placeholder = kind === 'main' ? `Message ${B.assistant}` : kind === 'room' || isNew ? `Message ${channelName(chan(ch))}` : 'Reply';
-  if (isNew) {
-    $('thread-title').textContent = 'New topic';
-    const first = kind === 'main' && S.threads.has(ch) && !S.threads.get(ch).loading && !topicsOf(ch).length; // its topics read: none
-    box.replaceChildren(first ? h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'),
-      h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, 'Find me an hour with ', h('b', {}, 'Dana'), ' next week.'))
-      : h('p', { class: 'empty' }, 'Write your message below. It starts a new topic.'));
-    talkHead();
-    return;
-  }
+  $('text').placeholder = 'Reply';
   const key = tkey(ch, tk);
   if (S.msgs.has(key)) { renderThread(); place(); } else {
     S.msgs.set(key, []); // collects what the stream brings while the read runs
@@ -2163,41 +2182,38 @@ async function route() {
   if (!S.ready) return;
   const { ch, tk, id } = parseHash(), c = chan(ch), quiet = S.quiet;
   S.quiet = false;
-  closeEarlier();
   // A notification of the status light opens its sheet over the conversation beside Home.
   if (ch === STATUS) { S.quiet = true; location.replace(S.channel ? hashFor(S.channel, S.thread) : hashFor(HOME)); openStatus(); return; }
   if (id && c && c.kind === 'dm') { openRequest(ch, tk, id); return; }
-  if (!c || !tk) {
+  if (!c || (c.kind === 'dm' && !tk)) {
+    // Home (Everything) or an unknown place: the EA channel beside Home, its open thread kept; the DM is no place (its
+    // cards are on Home).
     if (ch === HOME) S.homeFocus = tk;
-    const home = !c || c.kind === 'dm'; // Home (Everything), or the DM (its cards are on Home): no other conversation
-    const to = (!home && c) || (ch === HOME ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
+    const to = (ch === HOME ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
-    let top = home && to.id === S.channel && S.thread ? { thread_key: S.thread } : null;
-    if (!top) {
-      const at = location.hash;
-      if (!S.threads.has(to.id) || S.threads.get(to.id).loading) await loadThreads(to.id);
-      if (location.hash !== at) return; // a tap meanwhile (New topic, a colour) routed on: it wins
-      top = newest(topicsOf(to.id))[0];
-    }
     S.quiet = true;
-    location.replace(hashFor(to.id, top ? threadOf(top) : NEW_THREAD));
-    if (home && S.placed) { openTalk(false); renderThreads(); }
+    location.replace(hashFor(to.id, to.id === S.channel && inThread() ? S.thread : ''));
+    if (S.placed) { openTalk(false); renderThreads(); }
     return;
   }
   if (id) S.hit = { ch, tk, id, words: [] };
   const token = ++S.route, first = !S.placed;
   S.placed = true;
   document.documentElement.dataset.placed = ''; // <html data-placed>: the first conversation is on its way
+  const left = S.channel !== ch;
   S.channel = ch;
-  S.thread = tk;
+  S.thread = tk === NEW_THREAD ? '' : tk; // `#/<place>/+`, an older app's new topic, is the channel
   if (!quiet && !first) openTalk();
+  if (left && $('thread').classList.contains('searching')) talkFind(false);
   composerView();
   swapDraft();
   stateShown();
+  talkHead();
   if (first || S.lens !== (lensRoom() || {}).id) { S.lens = (lensRoom() || {}).id; renderThreads(); $('thread-list').scrollTop = 0; }
   if (first && homeOn()) enterHome();
+  if (!inThread()) { await openChannel(ch, token); return; }
   if (!S.threads.has(ch)) loadThreads(ch);
-  await openThread(ch, tk, token);
+  await openThread(ch, S.thread, token);
 }
 
 /* -- Live events ---------------------------------------------------- */
@@ -2251,7 +2267,7 @@ function connect() {
 function resync() {
   if (!S.channel) return;
   loadThreads(S.channel);
-  if (S.thread && S.thread !== NEW_THREAD) openThread(S.channel, S.thread, S.route).catch(() => {});
+  if (inThread()) openThread(S.channel, S.thread, S.route).catch(() => {});
 }
 
 async function reconnect(handle) {
@@ -2353,15 +2369,23 @@ function ingest(m, created = true, seq = 0) {
     else merged = msgs[i];
   }
   const th = S.threads.get(m.channel);
+  let row = null;
   if (th) {
-    const p = th.list.find((x) => threadOf(x) === tk);
-    if (!p) {
-      th.list.push({ ...m, reply_count: 0, last_at: m.posted_at });
-      fixParent(m.channel, tk);
+    row = th.list.find((x) => threadOf(x) === tk);
+    if (!row) {
+      th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at });
+      if (m.id !== tk) fixParent(m.channel, tk);
     } else {
-      if (p.id === m.id) Object.assign(p, m, { reply_count: m.reply_count ?? p.reply_count });
-      else if (isNew) p.reply_count = (p.reply_count || 0) + 1;
-      p.last_at = Math.max(p.last_at || 0, m.posted_at || 0);
+      if (row.id === m.id) Object.assign(row, m, { reply_count: m.reply_count ?? row.reply_count });
+      else if (isNew) row.reply_count = (row.reply_count || 0) + 1;
+      row.last_at = Math.max(row.last_at || 0, m.posted_at || 0);
+    }
+    if (row.id !== m.id) { // the reply line and the cards that wait on the row
+      if (!row.last || (m.posted_at || 0) >= (row.last.at || 0) || row.last.id === m.id) {
+        row.last = { id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' };
+      }
+      row.cards = (row.cards || []).filter((x) => x.id !== m.id);
+      if (liveCard(merged)) row.cards.push(merged);
     }
   }
   const viewing = m.channel === S.channel && tk === S.thread;
@@ -2391,9 +2415,20 @@ function ingest(m, created = true, seq = 0) {
     if (stick || (isNew && m.author === 'owner')) toBottom();
     if (msgs && msgs[0] === merged) $('thread-title').textContent = threadTitle(merged);
   }
+  if (row && m.channel === S.channel && !inThread() && S.placed) rowFor(row, m.author === 'owner' && isNew); // its count in too
   renderChannels();
-  if ((chan(m.channel) || {}).kind === 'digest') renderThreads(); else if (m.channel === S.channel && !$('earlier-box').hidden) drawEarlier();
+  if ((chan(m.channel) || {}).kind === 'digest') renderThreads();
   if (viewing) drawSuggest();
+}
+
+// The channel on show draws one row again (a new thread joins at the foot), the reading place kept.
+function rowFor(p, mine) {
+  const box = $('messages'), tk = threadOf(p), old = box.querySelector(`.trow[data-thread="${CSS.escape(tk)}"]`);
+  if ($('talk-q').value.trim() || (!old && box.querySelector('.empty'))) { drawRows(); return; }
+  const stick = nearBottom(), el = threadRow(p);
+  if (old) old.replaceWith(el); else box.append(el);
+  if (stick || mine) toBottom();
+  talkHead();
 }
 
 // A message in a thread the list does not hold: read the thread so its
@@ -2406,7 +2441,7 @@ async function fixParent(ch, tk) {
     if (!rows.length || !p) return;
     rows.forEach(remember);
     Object.assign(p, rows[0], { reply_count: rows.length - 1, last_at: rows[rows.length - 1].posted_at });
-    if (ch === S.channel) renderThreads();
+    if (ch === S.channel) { renderThreads(); if (!inThread()) rowFor(p, false); }
   } catch { /* the list keeps the message it has */ }
 }
 
@@ -2583,7 +2618,7 @@ async function give(list) {
   try {
     const m = await sending(() => (room ? upload() : call('POST', '/intake', form()).catch((e) => { if (e.status === 404) return upload(); throw e; })));
     if (m && m.id) ingest(m);
-    if (m && m.thread_key) goTo(hashFor(m.channel || to.ch, m.thread_key));
+    if (m && m.thread_key) goTo(hashFor(m.channel || to.ch, m.thread_key)); // the thread it starts, where its receipt comes
   } catch (e) { toast(`Not given: ${e.message}`); }
 }
 
@@ -2625,12 +2660,9 @@ async function submit(build, text, files, to = null) {
     note('');
     if (m && m.id) ingest(m);
     if (m && m.suggest) { S.offers.set(tkey(ch, m.thread_key), m.suggest); drawSuggest(); }
-    if (to && m && m.thread_key) goTo(hashFor(ch, m.thread_key));
-    else if (!tk && m && m.thread_key && ch === S.channel) {
-      // The new conversation takes what was typed while it was sent.
-      if (S.draftAt === place) { S.drafts.delete(place); keepDraft(place); S.draftAt = placeOf(ch, m.thread_key); saveDraft(); }
-      goTo(hashFor(ch, m.thread_key));
-    }
+    // A message for a project (the tag, the move offer) shows that project's channel, its new thread at the foot; a
+    // message in a channel stays there, its row at the foot, where the reply line shows the answer coming.
+    if (to && m && m.thread_key) goTo(hashFor(ch));
   } catch (e) {
     note(`Not sent: ${e.message}`);
   } finally {
@@ -2673,12 +2705,8 @@ async function send() {
   }, text, files, to);
 }
 
-// A project's conversation: its room's newest topic, else a new one (`from`: the draft the words leave).
-async function topicIn(ch, from) {
-  if (!S.threads.has(ch) || S.threads.get(ch).loading) await loadThreads(ch);
-  const top = newest(topicsOf(ch))[0];
-  return { ch, tk: top ? threadOf(top) : null, from };
-}
+// A project's channel: a message sent there starts a thread of its own (`from`: the draft the words leave).
+const topicIn = async (ch, from) => ({ ch, tk: null, from });
 
 /* -- The project tag, and the bot's offer to move a topic --------------- */
 
@@ -2734,6 +2762,7 @@ function fitTag() {
 // the topic's first words to that project's conversation, where the turn has its context; Not now leaves it.
 function drawSuggest() {
   const key = tkey(S.channel, S.thread), hint = S.offers.get(key), list = S.msgs.get(key) || [];
+  if (!inThread()) return;
   $('messages').querySelectorAll('.suggest').forEach((el) => el.remove());
   const room = hint && chan(hint.channel), first = list.find((m) => m.author === 'owner');
   if (!room || room.archived || !first || !list.some((m) => m.author !== 'owner')) return;
@@ -3050,7 +3079,7 @@ function findRows() {
       S.hit = { ch: r.channel, tk: r.thread_key, id: r.id, words: wordsOf(q) };
       if (location.hash === hashFor(r.channel, r.thread_key)) showHit(); else goTo(hashFor(r.channel, r.thread_key));
     } })), (g.messages || {}).n);
-  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask ${B.assistant}: “${q}”`, detail: 'New topic', go: () => newMessage(q) });
+  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask ${B.assistant}: “${q}”`, detail: 'A new message', go: () => newMessage(q) });
   return { rows, counts };
 }
 
@@ -3453,7 +3482,6 @@ function shape() {
   const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
   if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
   fitTag();
-  fitEarlier();
   fitScrim();
   chipInView();
 }
@@ -4553,7 +4581,7 @@ async function saveSwitch(e, page = 'debug', what = 'Debug mode') {
 async function loadShowDetails() {
   const on = (await call('GET', '/settings/details')).on === true;
   $('show-details').checked = on;
-  if (on !== S.showDetails) { S.showDetails = on; if (S.thread && S.thread !== NEW_THREAD) renderThread(); }
+  if (on !== S.showDetails) { S.showDetails = on; if (inThread()) renderThread(); else if (S.placed) drawRows(); }
 }
 
 async function saveShowDetails(e) {
@@ -4562,7 +4590,7 @@ async function saveShowDetails(e) {
   try {
     S.showDetails = (await call('POST', '/settings/details', { on: box.checked })).on === true;
     box.checked = S.showDetails;
-    if (S.thread && S.thread !== NEW_THREAD) renderThread();
+    if (inThread()) renderThread(); else if (S.placed) drawRows();
   } catch (err) {
     box.checked = !box.checked;
     $('settings-conn').textContent = `Not saved: ${err.message}`;
@@ -5220,9 +5248,17 @@ async function init() {
   $('thread').querySelector('.bar').addEventListener('click', (e) => { if (!talkShown() && !e.target.closest('button')) openTalk(); });
   $('composer').addEventListener('focusin', () => { if (!talkShown()) openTalk(); });
   WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); else shape(); });
-  $('earlier').addEventListener('click', toggleEarlier);
-  $('earlier-q').addEventListener('input', drawEarlier);
-  $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
+  // The channel's rows: a tap on a row opens its thread, save on its own buttons, links and fields, or a selection.
+  $('messages').addEventListener('click', (e) => {
+    const row = !inThread() && e.target.closest('.trow');
+    if (!row || e.target.closest('a, button, input, select, textarea, summary, pre, .card, .msg-act') || String(getSelection() || '')) return;
+    goTo(hashFor(S.channel, row.dataset.thread));
+  });
+  $('messages').addEventListener('scroll', () => { if (!inThread() && $('messages').scrollTop < 200) olderRows(); }, { passive: true });
+  $('to-channel').addEventListener('click', () => goTo(hashFor(S.channel)));
+  $('talk-find').addEventListener('click', () => talkFind(!$('thread').classList.contains('searching')));
+  $('talk-q').addEventListener('input', drawRows);
+  $('talk-q').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); talkFind(false); $('talk-find').focus(); } });
   $('all-rooms').addEventListener('click', () => roomMenu('', 'all'));
   $('give-file').addEventListener('click', () => $('give-input').click());
   $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
@@ -5230,7 +5266,6 @@ async function init() {
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });
   $('to-claude').addEventListener('click', toClaude);
   $('light-nav').addEventListener('click', openStatus);
-  $('new-thread').addEventListener('click', () => newTopic());
   // A link into the app goes through goTo, not the browser, so the composer moves with the hash.
   document.addEventListener('click', (e) => {
     const a = !e.defaultPrevented && !e.button && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href^="#/"]');

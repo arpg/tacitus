@@ -769,13 +769,16 @@ class Stub:
         """{thread key: its cards whose buttons still act}, as the bot counts
         them: a card with an action or a select and no undo mark."""
         out: dict[str, int] = {}
-        for m in self.messages:
-            c = m.get("card") or {}
-            if m["channel"] == channel and m["kind"] == "card" and not m["deleted"] \
-                    and (c.get("actions") or c.get("select")) and not c.get("undo") \
-                    and not (self.one_list and c.get("kind") in HOME_KINDS):
-                out[m["thread_key"]] = out.get(m["thread_key"], 0) + 1
+        for m in self.live_cards(channel):
+            out[m["thread_key"]] = out.get(m["thread_key"], 0) + 1
         return out
+
+    def live_cards(self, channel: str) -> list[dict]:
+        """The channel's cards whose buttons still act, oldest first (WebStore._live_cards)."""
+        return [m for m in self.messages if m["channel"] == channel and m["kind"] == "card" and not m["deleted"]
+                and ((m.get("card") or {}).get("actions") or (m.get("card") or {}).get("select"))
+                and not (m.get("card") or {}).get("undo")
+                and not (self.one_list and (m.get("card") or {}).get("kind") in HOME_KINDS)]
 
     def set_details(self, body) -> tuple[int, dict]:
         """Show agent and model details as the bot saves it."""
@@ -1169,10 +1172,18 @@ class Stub:
         replies and its state."""
         st = self.states.get((m["channel"], m["thread_key"])) or {}
         name = self.names.get(m["thread_key"])
+        rows = self.thread(m["channel"], m["thread_key"])
+        last = rows[-1] if len(rows) > 1 else None
+        cards = [dict(c) for c in self.live_cards(m["channel"]) if c["thread_key"] == m["thread_key"] and c is not m]
         return {**self.view(m), "state": st.get("state", "none"), "state_by": st.get("by", ""),
                 "state_reason": st.get("reason", ""), "state_at": st.get("at", 0),
                 "stale": bool(st.get("stale")), "tap": bool(st.get("tap")),
                 "waiting": self.waiting(m["channel"]).get(m["thread_key"], 0),
+                **({"cards": cards} if cards else {}),
+                **({"last": {"author": last["author"], "kind": last["kind"], "at": last["posted_at"],
+                             "text": "" if last["deleted"] else (last["text"] or ((last.get("card") or {}).get("title"))
+                                                                  or ((last.get("file") or {}).get("name")) or "")[:160]}}
+                   if last else {}),
                 **({"title": name} if name else {})}
 
     def recent(self, limit: int = 20) -> dict:

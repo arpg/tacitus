@@ -96,7 +96,7 @@ def test_a_place_and_a_conversation_open_in_their_pane(app):
     expect(rows(page).first.locator(".f-title")).to_have_text("Scheduling")
     page.keyboard.press("Enter")
     expect(page.locator("dialog#find")).to_be_hidden()
-    page.wait_for_function("(ch) => decodeURIComponent(location.hash).startsWith('#/' + ch + '/')", arg=W.SCHED)  # its newest topic
+    page.wait_for_function("(ch) => decodeURIComponent(location.hash) === '#/' + ch", arg=W.SCHED)  # its conversation
     thread = next(m for m in stub.messages if "Draft a reply" in (m.get("text") or ""))
     page.keyboard.press("Control+k")
     page.keyboard.type("draft a reply")
@@ -124,7 +124,7 @@ def test_a_to_do_on_home_opens_there_and_another_starts_a_conversation(app):
     page.locator(".f-row.f-items").click()  # Home does not list it
     expect(page.locator("#text")).to_have_value('About "Travel budget estimate" (waiting): ')
     expect(page.locator("#text")).to_be_focused()
-    page.wait_for_function("(ch) => decodeURIComponent(location.hash).startsWith('#/' + ch + '/')", arg=W.MAIN)
+    page.wait_for_function("(ch) => decodeURIComponent(location.hash) === '#/' + ch", arg=W.MAIN)
     assert not [e for e in errors if "404" not in e], errors  # the stub has no item to unfold
 
 
@@ -154,14 +154,14 @@ def test_the_last_row_hands_the_words_to_tacitus(app):
     sent = len(stub.messages)
     page.keyboard.press("Control+k")
     page.keyboard.type("what is on tomorrow")
-    expect(rows(page).last.locator(".f-detail")).to_have_text("New topic")
+    expect(rows(page).last.locator(".f-detail")).to_have_text("A new message")
     page.keyboard.press("ArrowUp")  # from the first row round to the last
     expect(rows(page).last).to_have_class(re.compile(r"\bon\b"))
     page.keyboard.press("Enter")
     expect(page.locator("dialog#find")).to_be_hidden()
     expect(page.locator("#text")).to_have_value("what is on tomorrow")
     expect(page.locator("#text")).to_be_focused()
-    page.wait_for_function("(ch) => decodeURIComponent(location.hash) === '#/' + ch + '/+'", arg=W.MAIN)
+    page.wait_for_function("(ch) => decodeURIComponent(location.hash) === '#/' + ch", arg=W.MAIN)  # the conversation, where the box starts a thread
     assert len(stub.messages) == sent  # settled: the composer holds the words; nothing is sent before the owner's own Send
     assert not errors, errors
 

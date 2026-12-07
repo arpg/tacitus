@@ -1,0 +1,4 @@
+# A conversation is a channel of threads (docs/webchat.md, Threads): each thread once as its first message with a reply line and the cards that wait on it, a thread opened in the pane with a row back, the header's search, earlier threads as the scroll reaches the top; Earlier, its filters and New topic go.
+
++175  the channel's rows (threadRow, drawRows, rowFor, the reply line, a named thread's title, the cards that wait on a row, a new install's first asks, Show earlier and the read at the top, the rows read on sight), the thread's row back and its one-row header, the header's search, the routes to a channel and to a thread, the box that starts a thread
+-144  Earlier (its list, its filters, its box, its fitting and its popover), the topic card, New topic, the newest-topic routes and the topic a project's message joined

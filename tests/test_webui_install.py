@@ -264,7 +264,7 @@ def test_a_tapped_notification_routes_the_open_window(app):
     expect(page.locator("#talk-name")).to_have_text("Tacitus")
     page.evaluate(post, base + "#/stream%3A11")
     expect(page.locator("#talk-name")).to_have_text("Scheduling")
-    assert page.url.startswith(base + "#/stream%3A11/")  # the place's newest topic
+    assert page.url == base + "#/stream%3A11"  # the place's conversation
     assert not errors, errors
 
 

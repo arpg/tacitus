@@ -52,18 +52,17 @@ def test_the_app_names_each_place_in_plain_words(app):
     """The fixed places go by what they are for (the assistant's own name,
     Scheduling, Mail digests), a room by its name without the bot's "ea-"
     prefix; each link keeps the channel's id, and the conversation's header
-    and a new topic's box use the same names."""
+    and its box use the same names; an older app's link to a new topic
+    (`#/<place>/+`) opens that place's conversation."""
     from playwright.sync_api import expect
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
     chips = page.locator("#channel-list .chip")
     expect(chips.locator(".c-name")).to_have_text(["Everything", "Example project"])
     wait_for(lambda: [chips.nth(i).get_attribute("href") for i in range(2)], equals=["#/stream%3A9", "#/r1"])
-    expect(page.locator("#new-thread")).to_have_text("New topic")
+    expect(page.locator("#new-thread")).to_have_count(0)  # the box starts a thread: no button for it
     expect(page.locator("#channels")).to_have_attribute("aria-label", "Top")
     expect(page.locator("#channel-list")).to_have_attribute("aria-label", "Projects")
-    page.click("#earlier")
-    expect(page.locator("#earlier-list .t-chan")).to_contain_text(["Ask Tacitus", "Scheduling"])
     for where, title, box in (("stream%3A9", "Tacitus", "Message Tacitus"),
                               ("stream%3A11", "Scheduling", "Message Scheduling"),
                               ("r1", "Example project", "Message Example project")):
@@ -332,21 +331,26 @@ def test_an_event_appends_a_message_and_marks_unread(app):
     expect(page.locator("#talk-count")).to_have_text("3")
 
     stub.emit_bot(W.MAIN, "A brand new thread")
-    page.click("#earlier")
-    item = page.locator("#earlier-list .thread-item:has-text('A brand new thread')")
-    expect(item.locator(".badge")).to_have_text("1")
-    item.click()
-    expect(page.locator("#messages .msg")).to_have_count(1)
-    page.click("#earlier")
-    expect(item.locator(".badge")).to_have_count(0)
+    expect(page).to_have_title("(4) Tacitus")
+    expect(page.locator("#talk-count")).to_have_text("4")
+    page.click("#to-channel")  # its row in the channel shows it whole: seen, it is read
+    expect(page.locator("#messages .trow").last).to_contain_text("A brand new thread")
+    expect(page).to_have_title("(3) Tacitus")
+    weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}'] .rline")
+    expect(weekly.locator(".badge")).to_have_text("3")  # a thread with replies is read when it is opened
+    weekly.click()
+    wait_for(lambda: W.WEEKLY in [p["thread_key"] for p in stub.read_posts])
+    page.click("#to-channel")
+    expect(weekly.locator(".badge")).to_have_count(0)
+    expect(page).to_have_title("Tacitus")
     assert not errors, errors
 
 
 def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub_factory):
     """Read state is the bot's: two browsers on one bot (a phone and a
     computer). Reading a thread on one clears its count on the other, on
-    the topic's card in Earlier, a project's colour and the page's title,
-    without a reload."""
+    its row's reply line, a project's colour and the page's title, without
+    a reload."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     url, stub = stub_factory()
@@ -360,8 +364,7 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
         pages.append(page)
     here, there = pages
     try:
-        weekly = there.locator("#earlier-list .thread-item:has-text('Weekly plan') .badge")
-        there.click("#earlier")
+        weekly = there.locator(f"#messages .trow[data-thread='{W.WEEKLY}'] .rline .badge")
         expect(weekly).to_have_text("2")
         expect(there).to_have_title("(2) Tacitus")
         open_thread(here, "Weekly plan")
@@ -375,6 +378,7 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
         expect(chip).to_have_text("1")
         expect(there).to_have_title("(1) Tacitus")
         here.click("#channel-list .chip.room")
+        here.locator(f"#messages .trow[data-thread='{room}'] .rline").click()
         expect(here.locator("#messages .msg").last).to_contain_text("The budget table is in.")
         expect(chip).to_have_count(0)
         expect(there).to_have_title("Tacitus")
@@ -393,28 +397,23 @@ def test_a_read_in_the_background_clears_nothing_and_coming_back_counts_again(ap
     import webui_stub_server as W
     page, stub, errors = app()
     page.wait_for_selector("html[data-placed]", state="attached")
-    first_drawn(page)  # the newest topic is on show: the new one below is not
+    open_thread(page, "Draft a reply")  # a thread on show: the channel's rows, and the new one, are not
+    first_drawn(page)
     new = stub.emit_bot(W.MAIN, "A conversation the list does not hold")
-    page.click("#earlier")
-    item = page.locator("#earlier-list .thread-item:has-text('A conversation the list does not hold')")
-    expect(item.locator(".badge")).to_have_text("1")
     wait_for(lambda: (W.MAIN, new["thread_key"]) in stub.thread_gets)
     page.wait_for_timeout(600)
-    expect(item.locator(".badge")).to_have_text("1")
     expect(page).to_have_title("(3) Tacitus")  # with the weekly plan's two
     wait_for(lambda: new["thread_key"] not in [p["thread_key"] for p in stub.read_posts]
              and stub.counts(W.MAIN)["unread_threads"][new["thread_key"]] == 1)
     page.goto(page.url.split("#")[0] + "#/" + W.MAIN + "/" + stub.messages[1]["thread_key"])
     page.reload()
     page.wait_for_selector("html[data-placed]", state="attached")
-    page.click("#earlier")
-    expect(item.locator(".badge")).to_have_text("1")
+    expect(page).to_have_title("(3) Tacitus")
     # read elsewhere while this page's stream heard nothing: back on the screen, it asks the bot
     page.evaluate(FAKE_HIDDEN)
     page.evaluate("__hide(true)")
     stub.reads[(W.MAIN, new["thread_key"])] = new["seq"]
     page.evaluate("__hide(false)")
-    expect(item.locator(".badge")).to_have_count(0)
     expect(page).to_have_title("(2) Tacitus")
     assert not errors, errors
 

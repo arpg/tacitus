@@ -70,14 +70,14 @@ def test_home_and_the_conversation_share_the_screen_at_every_width(app, width, s
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Tacitus")
     wide = width >= 900
     if wide:
-        expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")  # the newest topic, beside Home
+        expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")  # the newest thread's reply line, beside Home
         wait_for(lambda: page.locator("#thread").bounding_box()["x"] > page.locator("#threads").bounding_box()["x"] + 300)
     else:
         expect(page.locator("#messages")).to_be_hidden()
         expect(page.locator("#talk-last")).to_have_text("notes.pdf")
         expect(page.locator("#search-open .long")).to_be_hidden()
         page.click("#thread > .bar")
-        expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
+        expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
         under = lambda: page.locator("#channel-list").bounding_box()["y"] + 30  # noqa: E731  (under the colours)
         wait_for(lambda: page.locator("#thread").bounding_box()["y"] >= under())
         if width >= 594:  # Home stays in view above it
@@ -95,7 +95,7 @@ def test_home_and_the_conversation_share_the_screen_at_every_width(app, width, s
 def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, width):
     """A project's colour turns Home to that project (its name in its
     colour, its items, anything overdue) and puts its own conversation (the
-    room, its newest topic) beside it; the Everything chip counts what waits
+    room's threads) beside it; the Everything chip counts what waits
     outside, and Show everything goes back."""
     from playwright.sync_api import expect
     import webui_stub_server as W
@@ -103,8 +103,7 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     expect(page.locator(".h-greet")).to_be_visible()
     room = page.locator("#channel-list .chip.room", has_text="Example project")
     room.click()
-    topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
-    expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}/{topic['thread_key']}")  # the room's newest topic
+    expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}")  # the room's threads
     expect(page.locator(".h-lens .h-greet")).to_have_text("Example project")
     expect(room).to_have_attribute("aria-current", "true")
     expect(page.locator("#talk-name")).to_have_text("Example project")
@@ -145,44 +144,62 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
 
 
 @pytest.mark.parametrize("width", [382, 1280])
-def test_earlier_lists_the_topics_finds_them_and_new_topic_starts_one(app, width):
-    """Earlier lists the conversation's topics (the EA channel's with
-    Scheduling's under Everything, the room's in a project), newest first;
-    its box finds them by their words; one opens beside Home. New topic
-    starts an empty one, which the first message names."""
+def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
+    """The conversation is a channel of threads, as Slack's: each thread
+    once, as its first message, oldest at the top and the newest by the box,
+    with a reply line (how many replies, who wrote last, one line of it);
+    the header's search narrows the rows; a tap on a row opens its thread in
+    the pane with a row back; the channel's box starts a thread, and a
+    thread's box replies in it."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     talk_open(page)
-    page.click("#earlier")
-    rows = page.locator("#earlier-list .thread-item")
-    expect(rows.first).to_contain_text("Here is the figure.")
-    expect(page.locator("#earlier-list")).to_contain_text("Finding a time for the review.")  # Scheduling's
-    expect(page.locator("#earlier-list .t-chan").first).to_be_visible()
-    expect(page.locator("#earlier-list")).not_to_contain_text("null")
-    page.fill("#earlier-q", "weekly plan")
+    firsts = {}
+    for m in stub.messages:
+        if m["channel"] == W.MAIN:
+            firsts.setdefault(m["thread_key"], m)
+    order = [m["thread_key"] for m in sorted(firsts.values(), key=lambda m: (m["posted_at"], m["seq"]))]
+    rows = page.locator("#messages .trow")
+    expect(rows).to_have_count(len(order))
+    wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
+    weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")
+    expect(weekly.locator(".rline .r-n")).to_have_text("2 replies")
+    expect(weekly.locator(".rline .r-text")).to_have_text("Wednesday has a review.")
+    expect(page.locator("#messages")).not_to_contain_text("Finding a time for the review.")  # Scheduling's: its own place
+    page.click("#talk-find")
+    page.fill("#talk-q", "weekly plan")
     expect(rows).to_have_count(1)
-    rows.first.click()
-    expect(page.locator("#earlier-box")).to_be_hidden()
-    expect(page.locator("#messages .msg").first).to_contain_text("Weekly plan")
+    page.press("#talk-q", "Escape")
+    expect(rows).to_have_count(len(order))
+    weekly.locator(".rline").click()
     expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
-    page.click("#new-thread")
-    expect(page.locator("#thread-title")).to_have_text("New topic")
-    expect(page.locator("#text")).to_be_focused()
+    expect(page.locator("#messages .msg")).to_have_count(3)
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Reply")
+    page.fill("#text", "Thursday too")
+    page.press("#text", "Enter")
+    echoed(page, stub, "Thursday too")
+    wait_for(lambda: stub.posts[-1], equals={"channel": W.MAIN, "text": "Thursday too", "thread_key": W.WEEKLY, "file": None})
+    page.click("#to-channel")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Tacitus")
+    expect(weekly.locator(".rline .r-n")).to_have_text("4 replies")  # its row stays in its place, its line moves on
+    wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
     page.fill("#text", "A new thing to ask")
     page.press("#text", "Enter")
-    echoed(page, stub, "A new thing to ask")
     wait_for(lambda: stub.posts[-1], equals={"channel": W.MAIN, "text": "A new thing to ask", "thread_key": None, "file": None})
-    expect(page.locator("#thread-title")).to_have_text("A new thing to ask")
+    new = next(m for m in stub.messages if m["text"] == "A new thing to ask")
+    expect(rows.last).to_have_attribute("data-thread", new["thread_key"])  # a thread of its own, at the foot
+    expect(rows.last.locator(".rline")).to_contain_text("Stub reply to: A new thing to ask")
+    expect(page.locator("#to-channel")).to_be_hidden()  # the channel stays on show
     assert not errors, errors
 
 
 @pytest.mark.parametrize("width", [382, 1280])
 def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     """The tag beside the box sends a new message to a project's
-    conversation (its room's newest topic), where its turn has the
-    project's context; that conversation is on show after, and the tag is
-    back to No project. New project asks the bot for a room."""
+    conversation as a thread of its own, where its turn has the project's
+    context; that conversation is on show after, and the tag is back to No
+    project. New project asks the bot for a room."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
@@ -198,11 +215,10 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     page.fill("#text", "Add the field notes to the paper")
     page.press("#text", "Enter")
-    room_topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
     wait_for(lambda: stub.posts[-1], equals={"channel": W.ROOM, "text": "Add the field notes to the paper",
-                                             "thread_key": room_topic["thread_key"], "file": None})
+                                             "thread_key": None, "file": None})
     expect(page.locator("#talk-name")).to_have_text("Example project")
-    expect(page.locator("#messages .msg").last).to_contain_text("Stub reply to: Add the field notes")
+    expect(page.locator("#messages .trow").last).to_contain_text("Stub reply to: Add the field notes")
     expect(page.locator("#text")).to_have_value("")
     page.locator("#channel-list .chip").first.click()
     expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: none. Pick one")
@@ -218,35 +234,34 @@ def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
 
 
 def test_a_new_topic_that_names_a_project_offers_to_move_it_there(app):
-    """When a new topic's words name a project with a room (the bot's own
-    pack match), the reply carries one offer: Move this sends the topic's
-    words to that project's conversation; Not now leaves it. Nothing moves
-    by itself."""
+    """When a new thread's words name a project with a room (the bot's own
+    pack match), the reply carries one offer, in the thread: Move this sends
+    the thread's words to that project's conversation as a thread of its
+    own; Not now leaves it. Nothing moves by itself."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
-    page.click("#new-thread")
-    page.fill("#text", "Where does the example project stand?")
-    page.press("#text", "Enter")
-    echoed(page, stub, "Where does the example project stand?")
+
+    def ask(words):
+        page.fill("#text", words)
+        page.press("#text", "Enter")
+        m = wait_for(lambda: next(x for x in stub.messages if x["text"] == words))
+        page.locator(f"#messages .trow[data-thread='{m['thread_key']}'] .rline").click()
+        echoed(page, stub, words)
+    ask("Where does the example project stand?")
     offer = page.locator("#messages .suggest")
     expect(offer).to_contain_text("This sounds like Example project.")
     page.wait_for_timeout(300)  # proving nothing happens: no move by itself
     wait_for(lambda: [p["channel"] for p in stub.posts], equals=[W.MAIN])
     offer.get_by_role("button", name="Not now").click()
     expect(offer).to_have_count(0)
-    page.click("#new-thread")
-    page.fill("#text", "And the example project budget?")
-    page.press("#text", "Enter")
-    echoed(page, stub, "And the example project budget?")
+    page.click("#to-channel")
+    ask("And the example project budget?")
     page.locator("#messages .suggest").get_by_role("button", name="Move this to Example project").click()
     wait_for(lambda: stub.posts[-1]["channel"], equals=W.ROOM)
-    assert stub.posts[-1]["text"] == "And the example project budget?"
+    assert stub.posts[-1]["text"] == "And the example project budget?" and stub.posts[-1]["thread_key"] is None
     expect(page.locator("#talk-name")).to_have_text("Example project")
-    page.click("#new-thread")  # in the room: no offer for a topic there
-    page.fill("#text", "The example project again")
-    page.press("#text", "Enter")
-    echoed(page, stub, "The example project again")
+    ask("The example project again")  # in the room: no offer for a thread there
     expect(page.locator("#messages .suggest")).to_have_count(0)
     assert not errors, errors
 
@@ -357,26 +372,25 @@ def test_without_home_the_conversation_takes_the_screen(app):
     page, stub, errors = app(viewport={"width": 382, "height": 800}, context=TOUCH)
     expect(page.locator("body")).to_have_class("no-home")
     expect(page.locator("#threads")).to_be_hidden()
-    expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
+    expect(page.locator("#messages .trow").last).to_contain_text("notes.pdf")
     expect(page.locator("#back")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
 
 
 @pytest.mark.parametrize("width", [382, 1280])
-def test_a_name_the_owner_gave_titles_the_topic_in_earlier_and_the_header(app, width):
-    """A topic the owner named (`name this conversation`) shows the name in
-    Earlier and in the conversation's header; a topic that opens with a card
-    is no conversation, and Earlier leaves it out."""
+def test_a_name_the_owner_gave_titles_the_thread_on_its_row_and_in_the_header(app, width):
+    """A thread the owner named (`name this conversation`) shows the name
+    over its row and in the header once open."""
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, width, home=None, home_src=None)
     fig = next(m for m in stub.messages if m["text"] == "Here is the figure.")
     stub.names[fig["thread_key"]] = "Spring retreat plans"
     page.reload()
+    row = page.locator(f"#messages .trow[data-thread='{fig['thread_key']}']")
+    expect(row.locator(".r-title")).to_have_text("Spring retreat plans")
+    row.locator(".rline").click()
     expect(page.locator("#thread-title")).to_have_text("Spring retreat plans")
-    page.click("#earlier")
-    expect(page.locator("#earlier-list .thread-item .t-title").first).to_have_text("Spring retreat plans")
-    expect(page.locator("#earlier-list")).not_to_contain_text("Open a room")  # a card's topic
     assert not errors, errors
 
 
@@ -429,10 +443,10 @@ DROP = """([name, text]) => { const dt = new DataTransfer(); dt.items.add(new Fi
 
 def test_a_file_dropped_on_home_is_given_and_its_receipt_comes_beside_home(app):
     """Under Everything a file dropped on Home goes to the intake route with
-    no topic named; the topic it starts in the EA channel opens beside Home
-    and its receipt comes there: Filed, with Wrong project, or the question
-    with the close projects, No project and a menu, each an ordinary card
-    press. No Give a file button where a drag works."""
+    no thread named; the thread it starts in the EA channel opens beside
+    Home and its receipt comes there: Filed, with Wrong project, or the
+    question with the close projects, No project and a menu, each an
+    ordinary card press. No Give a file button where a drag works."""
     import re
     from urllib.parse import quote
     from playwright.sync_api import expect
@@ -472,15 +486,17 @@ def test_a_file_given_to_a_bot_with_no_intake_goes_to_a_new_topic(app):
 
 def test_with_a_colour_picked_a_dropped_file_goes_to_that_projects_conversation(app):
     """With a project's colour picked the owner has said which project: the
-    file goes to that project's conversation, the one on show, as an
-    ordinary upload, and never to the intake route."""
+    file goes to that project's conversation, the one on show, as a thread
+    of its own (an ordinary upload) that opens, and never to the intake
+    route."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
     page.locator("#channel-list .chip.room").first.click()
-    tk = wait_for(lambda: page.evaluate(f"S.channel === {json.dumps(W.ROOM)} && S.thread"))
+    wait_for(lambda: page.evaluate(f"S.channel === {json.dumps(W.ROOM)} && S.placed"))
     page.evaluate(DROP, ["plan.txt", "The plan."])
-    wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.ROOM, tk)])
+    wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.ROOM, None)])
+    expect(page.locator("#thread-title")).to_contain_text("plan.txt")
     expect(page.locator("#messages .msg", has_text="plan.txt")).to_be_visible()  # the bot's reply may follow it
     assert stub.intakes == []
     assert not errors, errors

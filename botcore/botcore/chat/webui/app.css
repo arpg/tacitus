@@ -211,7 +211,7 @@ button, select, textarea, input { font: inherit; color: inherit; }
   transition: background-color .15s, color .15s, transform .12s var(--ease);
 }
 .icon:active, .btn:not(.primary):active { background: var(--hover); }
-.btn:active, .thread-item:active { transform: scale(.98); }
+.btn:active { transform: scale(.98); }
 .btn.primary:active { filter: brightness(.92); }
 .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .back-btn { display: none; margin-left: -8px; color: var(--accent); }
@@ -222,22 +222,35 @@ body.lensed #talk-name::before { content: ""; display: inline-block; width: 12px
   background: var(--lens); vertical-align: -1px; }
 .bar #thread-title, #talk-last { overflow: hidden; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; text-overflow: ellipsis; display: block; }
 #talk-last { display: none; }
-#earlier, #new-thread { flex: none; }
-#earlier { color: var(--accent); font-weight: 600; }
-/* Earlier: the topics of the conversation on show, newest first, and a box that finds them by their words. */
-#earlier-box { position: absolute; top: calc(var(--bar-h) + 4px); left: 8px; right: 8px; z-index: 4; display: flex; flex-direction: column;
-  max-height: min(var(--pop-room, 70%), 560px); /* under the header, to the foot of what shows (app.js, fitEarlier) */
-  border: 1px solid var(--border-strong); border-radius: 0 0 var(--r-l) var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
-#earlier-q { flex: none; margin: 10px; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
-#earlier-by { flex: none; display: flex; gap: 6px; padding: 0 10px 8px; overflow-x: auto; scrollbar-width: none; } #earlier-by .chip-f { flex: none; }
-#earlier-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 4px; border-top: 1px solid var(--border); }
+/* The channel's header: its name, and a search that narrows its rows (talkFind). In a thread: a row back to the
+   channel over the thread's title, then Claude and Done. */
+#talk-q { display: none; flex: 1; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
+#thread.searching #talk-q { display: block; } #thread.searching .t-heads { display: none; }
+#talk-find { color: var(--muted); } #thread.searching #talk-find { color: var(--accent); }
+#to-channel { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; margin-left: -6px; padding: 0 6px 0 0; border: 0; border-radius: var(--r-s);
+  background: none; color: var(--accent); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#to-channel[hidden] { display: none; } #to-channel svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#to-channel span { overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { #to-channel { min-height: 44px; } }
+body.lensed #to-channel span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--lens); }
+/* A thread's row in its channel: the first message, the cards in it that wait for a tap, and its reply line. */
+.trow { max-width: 760px; margin: 0 auto; padding: 2px 0 6px; cursor: pointer; }
+.trow + .trow { border-top: 1px solid var(--border); }
+.trow .msg { cursor: auto; }
+.rline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 36px; margin: 2px 0 0; padding: 4px 10px; border: 1px solid transparent;
+  border-radius: var(--r-m); color: var(--muted); font-size: 13px; text-decoration: none; }
+.rline .r-n { color: var(--accent); font-weight: 600; }
+.r-title { margin: 8px 10px 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.rline .r-text { flex: 1 1 12em; min-width: 0; overflow: hidden; color: var(--text); white-space: nowrap; text-overflow: ellipsis; }
+.rline.unread .r-n { font-weight: 700; }
+.rline .badge { margin-left: auto; }
+.empty.first { display: grid; gap: 8px; justify-items: start; max-width: 520px; margin: 24px auto; }
 /* A popover over the conversation dims the rest of the screen: the conversation under it, and Home and the top bar
    beside it. A tap on the dim closes the popover (app.js, popOpen). */
 .scrim { background: var(--dim); }
 #scrim { position: fixed; inset: 0; z-index: 14; }
 #talk-scrim { position: absolute; inset: 0; z-index: 3; } /* from under the header (app.js, fitScrim) */
 body.popped #thread { z-index: 16; }
-#earlier-list .empty { padding: 8px 16px 14px; }
 /* A narrow conversation (a pane beside Home under 460px wide, a phone): its name on a line of its own over its buttons. */
 @container talk (max-width: 459px) {
   #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
@@ -296,25 +309,6 @@ body.popped #thread { z-index: 16; }
 .req-line { margin-top: 8px; color: var(--muted); font-size: 14px; }
 .req-from { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); }
 #composer-off a { display: inline-block; min-height: 44px; line-height: 44px; color: var(--accent); }
-
-/* Each topic in Earlier is its own card, so one is told from the next at a glance:
-   the title with its sticker and time on the right, the replies below (with
-   Scheduling's, its place); a bold title, an accent time and a count while it
-   has unread replies, an accent ring while on show. The rows fill in order:
-   an empty sticker column leaves the time where it was. */
-.thread-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: 4px 6px;
-  margin: 0 12px 8px; padding: 12px 14px; color: inherit; text-decoration: none;
-  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-l); box-shadow: var(--shadow-sm);
-  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
-  transition: border-color .15s, box-shadow .15s, background-color .15s, transform .12s var(--ease); }
-.thread-item.active { background: var(--accent-soft); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.t-title { grid-column: 1; margin-right: 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  font-weight: 500; line-height: 1.3; }
-.t-time { grid-column: 3; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.thread-item.unread .t-time { color: var(--accent); font-weight: 600; }
-.t-chan { font-weight: 600; }
-.t-meta { grid-column: 1 / 3; color: var(--muted); font-size: 13px; }
-.thread-item .badge { grid-column: 3; justify-self: end; }
 
 /* A thread's state: Needs you filled in the accent, Waiting in amber,
    Working with a pulse, Done quiet with a check. */
@@ -715,7 +709,7 @@ a.file-link .file-name { color: var(--accent); }
   body:not(.no-home):not(.flat) #thread > .bar::before { content: ""; position: absolute; top: 5px; left: calc(50% - 20px); width: 40px; height: 4px;
     border-radius: 2px; background: var(--border-strong); }
   body:not(.no-home):not(.talk):not(.flat) #thread > .bar { cursor: pointer; border-bottom: 0; }
-  body:not(.no-home):not(.talk):not(.flat) :is(#messages, #earlier, #new-thread, #thread-state, #to-claude, #thread-title, #earlier-box) { display: none; }
+  body:not(.no-home):not(.talk):not(.flat) :is(#messages, #thread-state, #to-claude, #thread-title, #to-channel, #talk-find) { display: none; }
   body:not(.no-home):not(.talk):not(.flat) #talk-last { display: block; }
   body:not(.no-home):not(.talk):not(.flat) #composer { border-top: 0; }
   body.talk:not(.flat) #thread { top: var(--sheet-top, 120px); }
@@ -780,6 +774,8 @@ body.talk-full #channels, body.talk-full #threads, body.home-full #channels, bod
 body.talk-full #thread { --bar-h: calc(max(4px, env(safe-area-inset-top)) + 49px); grid-area: 1 / 1 / -1 / -1; border-left: 0; }
 body.talk-full #thread > .bar { position: absolute; height: var(--bar-h); flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; border-radius: 0; }
 body.talk-full .t-heads { flex-basis: auto; }
+/* One row: an open thread's way back and its title side by side. */
+body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; gap: 6px; } body.talk-full #to-channel { flex: none; max-width: 45%; } body.talk-full #thread-title { flex: 1; min-width: 0; }
 body.talk-full #messages { padding-top: calc(var(--bar-h) + 4px); }
 body.home-full #threads { grid-area: 1 / 1 / -1 / -1; }
 html:has(> body.talk-full) { background: var(--panel); }
@@ -798,7 +794,7 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
 @media (hover: hover) { /* a touch screen keeps no hover colour after a tap */
   .btn:not(.primary):hover, .icon:hover { background: var(--hover); }
   #chips .chip:not(.on):hover { border-color: var(--muted); } /* the edge only: a filled chip is the picked one */
-  .thread-item:not(.active):hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+  .trow:hover .rline { border-color: var(--border); background: var(--panel); }
   a.file-link:hover { border-color: var(--border-strong); }
   .btn.primary:hover, #send:hover { filter: brightness(1.08); }
   .example:hover { filter: brightness(.96); }
@@ -819,7 +815,7 @@ body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 10
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
-  .btn:active, .thread-item:active, #send:active { transform: none; }
+  .btn:active, #send:active { transform: none; }
 }
 
 .mention { font-weight: 600; color: var(--accent); }

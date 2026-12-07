@@ -1,0 +1,125 @@
+"""A conversation is a channel of threads (docs/webchat.md, Threads), as a
+person sees it: each thread once, as its first message, in time order; a
+card that waits for a tap on its thread's row; an old link that opens its
+thread over its channel; a late reply that moves no row; earlier threads
+read as the scroll reaches the top. Made-up data only.
+
+The browser fixtures and the helpers more than one file uses are in
+tests/webui_browser.py.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+from webui_browser import _request, app, browser, settled, stub_factory, wait_for  # noqa: E402,F401  (the fixtures)
+
+PHONE = {"viewport": {"width": 382, "height": 678}, "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}}
+
+
+def _talk(page):
+    from playwright.sync_api import expect
+    page.wait_for_selector("html[data-placed]", state="attached")
+    if not page.evaluate("talkShown()"):
+        page.click("#thread > .bar")
+    expect(page.locator("#messages .trow").first).to_be_visible()
+
+
+@pytest.mark.parametrize("size", ["desktop", "phone"])
+def test_a_card_that_waits_shows_on_its_thread_s_row_and_answers_there(app, size):
+    """A Send card posted in a thread waits on that thread's row in the
+    channel, whole, with its buttons: nothing that needs the owner hides
+    inside a thread. Its press is the card's own; answered, it leaves the
+    row and the reply line says what came of it."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app(**(PHONE if size == "phone" else {}))
+    _talk(page)
+    ask = stub.add(W.MAIN, "Reply to the venue about the dates.", author="owner", event="message")
+    stub.add(W.MAIN, "", kind="card", thread_key=ask["thread_key"], event="card", card={
+        "kind": "send", "title": ":lock: *Send this reply?*", "fields": [], "lines": [], "body": "The dates work.",
+        "quoted": "", "actions": [{"id": "send", "label": "Send", "value": "s", "style": "primary", "word": "send"}],
+        "select": None, "block_id": "", "footer": "", "fallback_text": "Send this reply?", "thread_ts": ask["thread_key"],
+        "ea_channel": W.MAIN, "content_fingerprint": "", "no_default": False})
+    row = page.locator(f"#messages .trow[data-thread='{ask['thread_key']}']")
+    expect(row.locator(".card")).to_contain_text("Send this reply?")
+    expect(row.locator(".rline .r-n")).to_have_text("1 reply")
+    row.locator(".card").get_by_role("button", name="Send").click()
+    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
+    expect(row.locator(".card button")).to_have_count(0)  # answered: no button waits on the row
+    assert not errors, errors
+
+
+def test_a_link_to_a_thread_opens_it_over_its_channel_and_back_goes_to_the_channel(app):
+    """An old link to a thread (a notification, a card's pointer, a link in
+    a message, `#/<place>/<thread>/<message>`) opens that thread in the
+    conversation, its message ringed; the row back shows the channel with
+    the thread's row in it."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    weekly = [m for m in stub.messages if m["thread_key"] == W.WEEKLY]
+    link = page.evaluate("([c, t, i]) => hashFor(c, t) + '/' + encodeURIComponent(i)", [W.MAIN, W.WEEKLY, weekly[1]["id"]])
+    page.goto(page.url.split("#")[0] + link)
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
+    expect(page.locator(f"#messages .msg[data-id='{weekly[1]['id']}']")).to_have_class(re.compile(r"\bhit\b"))
+    expect(page.locator("#to-channel")).to_have_text("Tacitus")
+    page.click("#to-channel")
+    expect(page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")).to_be_visible()
+    expect(page.locator("#thread-title")).to_be_hidden()
+    assert not errors, errors
+
+
+def test_a_late_reply_in_an_old_thread_moves_no_row(app):
+    """A reply the bot posts in the oldest thread keeps that thread's row in
+    its place: its reply line, its last words and its unread count change,
+    and nothing is reordered."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = app()
+    _talk(page)
+    rows = page.locator("#messages .trow")
+    expect(rows.first).to_be_visible()
+    order = wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"))
+    oldest = order[0]
+    stub.emit_bot(W.MAIN, "One more thing on this, much later.", thread_key=oldest)
+    line = page.locator(f"#messages .trow[data-thread='{oldest}'] .rline")
+    expect(line.locator(".r-text")).to_have_text("One more thing on this, much later.")
+    expect(line.locator(".badge")).to_have_text("1")
+    wait_for(lambda: rows.evaluate_all("(rs) => rs.map((r) => r.dataset.thread)"), equals=order)
+    assert not errors, errors
+
+
+def test_earlier_threads_come_as_the_scroll_reaches_the_top(app):
+    """A conversation with more threads than one read holds shows the newest
+    by the box; Show earlier at the top, or the scroll reaching it, reads the
+    ones before, and the threads on screen stay where they were."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+
+    def many(stub):
+        for i in range(60):
+            stub.add(W.ROOM, f"Field question {i:02d}", author="owner", at=time.time() - 3600 + i)
+    page, stub, errors = app(setup=many)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.evaluate(f"goTo(hashFor({W.ROOM!r}))")
+    rows = page.locator("#messages .trow")
+    expect(rows).to_have_count(50)
+    expect(rows.last).to_contain_text("Field question 59")
+    expect(page.locator("#messages > .more")).to_have_text("Show earlier")
+    settled(page)
+    top = page.locator("#messages .trow", has_text="Field question 10")
+    at = page.evaluate("""() => { $('messages').scrollTop = 0; $('messages').dispatchEvent(new Event('scroll'));
+        return [...document.querySelectorAll('#messages .trow')].find((r) => r.textContent.includes('Field question 10')).getBoundingClientRect().top; }""")
+    expect(rows).to_have_count(61)  # every question and the room's own note
+    expect(rows.first).to_contain_text("Project notes live here.")
+    expect(page.locator("#messages > .more")).to_have_count(0)
+    wait_for(lambda: abs(top.bounding_box()["y"] - at) < 2)  # the earlier ones above it: nothing moved under the finger
+    assert not errors, errors
