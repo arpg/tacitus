@@ -1066,7 +1066,9 @@ def _tools_block(body_file: str, needed_modules: set[str] | None = None) -> str:
 - Bash(python3 {sd}/preprocessor/project_store.py <cmd>) for project context:
   pack --project <id> (the monolithic read), match --text "...",
   journal --project <id> --text "..." --kind decision|milestone|note,
-  file-message, link-person, add-person, list, tree, get.
+  file-message, link-person, add-person, list, tree, get,
+  files [--since YYYY-MM-DD] [--query "..."] (the files the user dropped,
+  with each one's path and gist; "did you see it?" starts here).
   Journal decisions and milestones as they happen; file notable emails to
   their project. A project pack may already be injected above — do not
   re-fetch it.
