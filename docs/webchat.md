@@ -265,18 +265,18 @@ subset and escapes everything else; it never injects HTML from text.
 | GET | `/manifest.sig.json` | the signed manifest of the app's files, without auth (Code integrity); 404 when the bot signs none |
 | GET | `/api/bundle` | the same document, for the owner: the route the relay reaches |
 | GET | `/api/app/{file}` | a file that the signed manifest names, its bytes as on disk (`headers.json` as the bot writes it), as an attachment with the sandbox policy and the type of its name; 404 for any other name. A phone off the tailnet, or on the relay's origin, takes a new release here, through the relay (Code integrity) |
-| GET | `/api/channels` | `[{"id","name","kind","archived","description","muted","color","last_at","unread","unread_threads","as_of"}]`; `color` is a room's (Rooms; "" for a fixed place); `unread_threads` maps each thread with unread messages to its count, `unread` is their sum, and `as_of` is the last event the counts take in (Unread); a row the drawer leaves out also has `"hidden": true` (Debug mode); the DM's row also has `waiting`, the cards there whose buttons still act (Action requests) |
+| GET | `/api/channels` | `[{"id","name","kind","archived","description","muted","color","last_at","unread","unread_threads","as_of"}]`; `color` is a room's (Rooms; "" for a fixed place); `unread_threads` maps each thread with unread messages to its count, `unread` is their sum, and `as_of` is the last event the counts take in (Unread); a row the app leaves out also has `"hidden": true` (Debug mode); the DM's row also has `waiting`, the cards there whose buttons still act (Action requests); a project room's row also has `project`, `{"id", "name"}` (Home beside the conversation) |
 | PATCH | `/api/channels/{ch}` | `{"color"}` alone → the room's row with that color, one of `ROOM_COLORS` in any case (400 for another color or a fixed place, 404 for an unknown place; a `channel` event when it changed; the same color answers the row as it is). `{"name"}` → the room's row: the owner renames a room (Rooms). Its spaces are collapsed and a leading `#` dropped; 400 for an empty name, one over 60 characters or one with a control character, and for a fixed place (kind `main`, `dm`, `sched` or `digest`); 404 for an unknown room; 409 for a name another channel has; the same name answers the row as it is. A chat action: a relayed device that may chat may take it |
 | POST | `/api/channels/{ch}/archive`, `/api/channels/{ch}/unarchive` | `{}` → the room's row with `archived` set or cleared; a room in that state already is answered as it is. 400 for a fixed place, 404 for an unknown room. A chat action, as the rename |
 | POST | `/api/channels/{ch}/mute`, `/api/channels/{ch}/unmute` | `{}` → the channel's row with `muted` set or cleared; a channel in that state already is answered as it is. 400 for the EA channel and the DM, 404 for an unknown channel. A chat action, as the rename (Muted channels) |
 | GET | `/api/channels/{ch}/threads?limit=50&before=<seq>` | thread parents, newest first, each with `reply_count`, `last_at` and the thread's state: `state`, `state_by`, `state_reason`, `state_at`, `stale` (State); `title` on a conversation the owner named (Recent) |
-| GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: the drawer's Recent list, conversations only, one snapshot whose `as_of` is the last event it takes in; each a threads row with `channel_name` and `unread` (the thread's count); `limit` 1 to 50 (Recent). It moves no read mark |
+| GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: the bot's Recent list (the app no longer shows it), conversations only, one snapshot whose `as_of` is the last event it takes in; each a threads row with `channel_name` and `unread` (the thread's count); `limit` 1 to 50 (Recent). It moves no read mark |
 | GET | `/api/requests?limit=40` | `{"waiting": [...], "done": [...], "as_of"}`: Action requests as blocks, one snapshot. Each a message JSON (a card, a status line, or a thread's first plain message) with `waiting`, the folded words `action`, `who`, `what`, `when`, `urgency` (`overdue`, `soon`, `calm`) with `why` (`due`, `starts`, `expires`, `waited`, "") and `at`, `project`, and `origin` (`{"channel", "thread_key", "kind", "name"}`) for a card that names its conversation; `working` for a status line that says Tacitus is acting on the press (listed with the waiting ones, never counted as waiting), `next` for one that links to another request in the place, and `lines`, the bot's lines that belong to it (`{"id", "text", "posted_at"}`, by tag); waiting ones (at work first) by urgency, then newest first; `done` newest first, `limit` (1 to 200) at most. It moves no read mark (Action requests) |
 | GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` or `waiting` in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); `needs_you` first, then newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
 | POST | `/api/threads/{ch}/{thread_key}/state` | `{"state": "done" \| "needs_you" \| "waiting"}` → the thread's row as the threads route gives it, with `channel_name`: the owner's override (`state_by` `owner`), until a new message lands in the thread; 400 for another state, 404 for an unknown thread. A chat action: a relayed device that may chat may take it (State) |
 | GET | `/api/channels/{ch}/threads/{thread_key}` | the thread, oldest first, parent first; like every GET, it moves no read mark |
 | POST | `/api/channels/{ch}/threads/{thread_key}/read` | `{"upto"?: <seq>}` → `{"channel", "thread_key", "unread", "unread_threads", "as_of"}`, the channel's counts: the owner read the thread, up to `upto` (the newest message the app shows) or its newest message; the mark never moves back. A move that changes the counts appends a `read` event with the same body. A message id names its thread; 400 for an `upto` that is not a whole number of 0 or more, 404 for an unknown channel or thread. A chat action: a relayed device that may chat may take it (Unread) |
-| POST | `/api/channels/{ch}/messages` | `{"text", "thread_key"?}` → the stored owner message; dispatches an `InboundMessage`. Posted to the DM, which takes button presses only, the message starts a new conversation in the EA channel instead, and the answer is that message (Action requests); an upload likewise |
+| POST | `/api/channels/{ch}/messages` | `{"text", "thread_key"?}` → the stored owner message; dispatches an `InboundMessage`. Posted to the DM, which takes button presses only, the message starts a new conversation in the EA channel instead, and the answer is that message (Action requests); an upload likewise. A new topic (no `thread_key`) in the EA channel whose words name a project with an open room answers with `suggest`, `{"channel", "project", "name"}` (Home beside the conversation) |
 | GET | `/api/search?q=<text>&channel=<id>&limit=50` | `{"results": [{"channel", "channel_name", "thread_key", "thread_title", "id", "author", "kind", "posted_at", "snippet"}], "mode": "fts5" \| "like"}`: the messages that hold every word of `q`, newest first, a removed one left out; `channel` optional (404 for an unknown one), `limit` 1 to 200; `snippet` is at most 160 characters on one line around the first hit; `thread_title` is the name the owner gave the conversation, else its first message's card title or first line. 400 for an empty `q` or one over 200 characters. A GET: a relayed device that reads may search (The owner's own actions) |
 | GET | `/api/find?q=<text>&limit=6&tz=<zone>` | `{"states": [...], "items": {"rows", "n"}, "people": {"rows", "n"}, "conversations": {"rows", "n"}, "messages": {"rows", "n"}}`: Find or ask's rows (Find or ask): each kind's best `limit` rows (1 to 30) and how many fit. An item is `{"kind": "item", "ref", "title", "detail", "state": "open" \| "waiting" \| "closed", "on_home", "rank", "at"?, "by"?}`, a person `{"kind": "person", "title", "detail", "rank"}`, a conversation `{"kind": "conversation", "channel", "channel_name", "thread_key", "title", "at"}`, a message a search hit. `states` are the state words taken as a filter. 400 for an empty `q` or one over 200 characters. A GET: a relayed device that reads may ask |
 | POST | `/api/messages/{ch}/{id}/react` | `{"emoji"}`, one of `+1`, `white_check_mark`, `heart`, `eyes`, `joy` (or its glyph) → the message JSON: the owner's reaction toggled, with a `reaction` event; 400 for another emoji, 404 for an unknown message, 409 for a removed one |
@@ -441,9 +441,9 @@ and only the owner's own copy of the app shows the row.
 
 ## Muted channels
 
-A muted channel's unread count adds nothing to the menu button's count
-or the tab title, it does not rise to the top of More in the drawer, its
-conversations stay out of Recent, and its own count shows in grey. Its threads count as they
+A muted channel's unread count adds nothing to the tab title, its
+conversations stay out of Recent, and its own count shows in grey on its
+colour. Its threads count as they
 always do, and pushes are unchanged (Notifications): a reply in a
 conversation the owner wrote in still pushes. The flag is the store's
 (`channels.muted`) and this app's alone; shadow mode does not tell the
@@ -495,11 +495,11 @@ owner-private `chat.json` alone, so the resident's copy in
   the owner must see does not wait on debug mode: the nightly eval's
   verdict also goes to the record of scheduled runs, and three runs in a
   row with a failed case show on the status light (Status light).
-- **The drawer.** While debug mode is off, `/api/channels` marks the
+- **The top bar.** While debug mode is off, `/api/channels` marks the
   health room (the web block's `notify.health`, when it is a room: never
   the EA channel, the DM, Scheduling or the digests) `hidden`, and the app
-  leaves it out of the drawer, its conversations out of Recent and its
-  count out of the menu badge and the title. Its threads stay in the store. A save sends the room's row with
+  leaves its colour out of the top bar, its conversations out of Recent
+  and its count out of the title. Its threads stay in the store. A save sends the room's row with
   `hidden` as a `channel` event, so every open app shows or hides it at
   once. The Mail digests channel stays: it holds the list and admissions
   digests as well.
@@ -511,7 +511,7 @@ owner-private `chat.json` alone, so the resident's copy in
   (`chat_notify._web_route`). On Slack the health webhook keeps its alerts.
 - **An install from before the switch** has no `diagnostics` key, so it
   reads off: its diagnostics stop with the update, and its health room
-  leaves the drawer with its history kept. Turning debug mode on shows the
+  leaves the top bar with its history kept. Turning debug mode on shows the
   room and its history again.
 - **`EA_DEBUG`** does not turn debug mode on. It sets the log level of one
   process (ea-config.json `log_level`), often for a short time while
@@ -935,7 +935,8 @@ matters today; the rest can wait."), never with guilt and never about
 people. After work a push reads as plain. Each insight has its words at
 each level (`home_insight.lines`); the model's prompt carries the level
 (`home_insight.LEVEL_WORDS`). The Settings page reads and saves it
-(`push` on `/api/settings/home`); its row on the page is a follow-up.
+(`push` on `/api/settings/home`), in its row "How hard the line nudges"
+under "The line at the top", saved on change.
 
 **Never a card again** (`home_screen.near_repeat`, `repeats`, `say`,
 `usable`). Each card on the page carries its words and the facts it
@@ -1263,9 +1264,8 @@ What the post carried, and where it is now:
 
 **The app.** `#/home` is Home; `#/home/morning-briefing` and
 `#/home/afternoon-catchup` open that report on it. The
-drawer's first row is Home, and the app's name at its top leads there. Home
-sits in the list's pane and takes the conversation's room from 600 px,
-as Action requests does; the status light stays in the top bar. Each
+app's name in the top bar leads there. Home is always on screen, with the
+conversation beside it (Home beside the conversation). Each
 waiting item is a block with its edge in the urgency colour, as a
 request's, that opens in place (Home items, below); Send stays in
 Action requests, and Home has none. A conversation opened from Home goes
@@ -1614,7 +1614,7 @@ bot (`home_items.Hooks`):
   same Send card again in place (`_refresh_send_confirmation`, with its
   new fingerprint): no second card, no line on the old one, and a pointer
   only in a conversation the card's own pointer is not in.
-- **Needs you is part of Home.** The drawer has no Needs you entry and no
+- **Needs you is part of Home.** The app has no Needs you entry and no
   count of its own, and `#/needs` opens Home. Each conversation whose
   state is `needs_you` (by a rule or the model; `WebStore.needs`) is an
   item of kind `conversation`, "Answer needed": its first line, the
@@ -2285,6 +2285,157 @@ item on the next commute (the mark goes once its item went out in a text
 he copied, or at a morning's pick once the item closed or is no longer
 commute work), and `commute.py report` counts the shadow.
 
+## Home beside the conversation
+
+The app's one screen: Home, with the one conversation with the assistant
+beside it. Nothing else is a place. The old left menu (Recent, Ask
+Tacitus, Action requests, More with Scheduling and Mail digests, Rooms,
+Archived, Needs you, Mark all as read, the menu's width, the phone's bar
+of tabs) is gone; what each held lives on Home or in the conversation
+(below). No stored history moved: the channels, their threads, the
+sessions and the store are as they were, and only the app draws them
+differently.
+
+**The screen.** The top bar holds the name (a link to Home), the
+projects' colours, Find or ask, the status light and Settings (a dot on it
+while notifications could be on and are off). Under it Home sits at the
+left and the conversation beside it (a third of the width, 380 to 560px).
+Below 900px (a phone, a folded phone, a small window) Home takes the
+width, the colours scroll in a row of their own under the bar, and the
+conversation is a bar at Home's foot: its name, its last line, its count
+of unread messages in its other topics, and its box. A tap on the bar, or
+in the box, slides it up over Home (to just under the colours on a narrow
+phone, to a third of the height from 594px, so Home stays in view); the
+chevron slides it down. A link to a topic opens the bar; Home's own link
+(the name) slides it down. A window 1000 to 1200px wide (a dual-screen
+phone spanned) splits at its centre, and at the hinge where the viewport
+segments API names it. A bot without Home gives the conversation the
+whole screen. The address names the conversation on show
+(`#/<place>/<topic>`); Home is always drawn.
+
+**Projects are colours.** Everything comes first, then each open project
+room as a chip with a square in its colour and its unread count (grey
+for a muted room, which leaves the title's count alone), then More. A
+chip picks the project: Home narrows to it and its own conversation goes
+beside Home; the top bar takes the project's colour under it. Everything
+is the default and shows the EA channel's conversation. Picked, a
+project's Home is its name in its colour, what is left for the owner in
+it, what waits for later and what got done in it today; anything overdue
+shows under every colour, and a line says how many things wait outside
+the project, with Show everything. The Everything chip counts them too,
+in grey, so a colour never hides work. An item is a project's when its
+`project` names the room's project (the room's row carries
+`project: {"id", "name"}`, the host's `room_projects`,
+`preprocessor/web_rooms.py`, as `briefing_rooms.rooms` counts a room: bound
+in the registry and named the same in the owner's record) or the room's
+own name, or when it is one of the room's own topics. Home's items carry
+the project their row or mail thread is filed under
+(`home_screen._filed`, as a request's block reads it). More lists every
+open project and the archived ones, and New project; a right-click on a
+colour opens its menu, and so does a long press (600 ms, held still) on a
+touch screen: the grid of colours, Rename, Mute, Archive after one
+question, and Bring back for an archived one (`PATCH` and the archive
+routes, as before).
+
+**A project's own conversation is its room.** The room (kind `room`) is
+the project's one conversation: its own long-lived session, its
+registry row (`ea_channels.py`), its project pack and its room slices,
+unchanged. Each turn there loads the project's context as a room's turn
+always has: the message reaches the bot prefixed with the room and its
+project (`[From the private #<room> channel, scoped to project
+'<id>' ...]`, ea-chat-bot's room scope); that prefix names the project's
+id, which the pack match (`_project_pack_for` in
+`preprocessor/chatbot/turn_prompt.py`, `project_store.match_projects` at a
+score of 3) takes as a deliberate signal, so the turn starts with
+the project's pack (PROJECT CONTEXT); every topic in the room is bound to
+the room's specialist session (`_bind_room_session`, model and effort
+`room_specialist`, rotated when its transcript grows,
+`_maybe_rotate_room_session`); a ledger row the turn adds is filed under
+the project (`_room_env`, `preprocessor/chatbot/turns.py`); the inbox scan lists the project's replies; and
+the reply check reads a status claim back once. The new layout changes
+none of this. `#tmp-<id>` rooms (a mirrored session) are rooms too: they
+get a colour and a conversation like any project, archived rooms sit in
+More, and a room's rename and colour are its menu's.
+
+**Earlier and New topic.** The conversation opens on its place's newest
+topic. Earlier, in its header, lists the topics newest first (the EA
+channel's with Scheduling's under Everything, each with its place; the
+room's in a project), with their stickers, counts and Draft marks, and a
+box that finds them by their words; Show older topics reads further back.
+New topic starts an empty one in the conversation on show; its first
+message names it. A Home item's Ask, an example in the welcome and Find
+or ask's last row start a new topic too.
+
+**The project tag.** In the EA channel's conversation the box has a tag:
+its list holds No project (the default), each project, a search box once
+there are more than six, and New project (where the install opens rooms;
+it asks the bot "open a room for <name>", as New room always did). A
+tagged message goes to that project's conversation (its room's newest
+topic, else a new one), so its turn has the project's context as above;
+that conversation is on show after, and the tag goes back to No
+project. The bot needs nothing new for it: the message is posted to the
+room's channel, as a message typed in the room is.
+
+**The offer to move a topic.** An untagged new topic in the EA channel
+gets the same pack match as before, and the turn is unchanged. When the
+words name a project with an open room (the host's `project_hint`,
+`web_rooms.hint`: `match_projects` at the pack's threshold, and the room
+the owner's record names), the answer to the post carries `suggest`
+(`{"channel", "project", "name"}`), and once the reply is in the app
+shows one line under it: "This sounds like <project>." with Move this to
+<project> and Not now. Move sends the topic's first words to the
+project's conversation and shows it; nothing moves by itself. The offer
+lives in the page that sent the topic.
+
+**Give a file.** A file dropped anywhere on Home is given to the
+assistant, the way one forwards something with "FYI"; where there is no
+drag (below 900px, or a touch screen with no pointer that hovers) Home's
+top has a Give a file button. Under Everything the files go to
+`POST /api/intake` (the upload's form: 1 to 10 `file` parts and a
+`nonce`, never a `thread_key`), which starts a topic in the EA channel and
+files each one with its project by what it holds (Filing a dropped
+file); that topic opens beside
+Home and its receipt comes there as a card (`file_filed` with Wrong
+project, or `file_ask` with the close projects, No project and a menu),
+whose buttons are ordinary card actions. With a project's colour picked
+the owner has said which project: the files go to that project's
+conversation (its room's newest topic, else a new one) as an ordinary
+upload. A bot with no intake route (it answers 404) takes them as an
+upload in a new topic of the EA channel. The same limits as the box hold:
+10 files, 50 MB, 10 MB away from home. A drop on the conversation still
+puts the files in its box.
+
+**Where the old places went.**
+
+| Before | Now |
+|---|---|
+| Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in place in the item, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
+| Scheduling | Home's meeting items (Reply with times, Send an invite); its topics are in Earlier under Everything, and a link opens one beside Home. |
+| Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. |
+| Recent | Earlier, in the conversation's header. |
+| Ask Tacitus | The conversation beside Home. |
+| Needs you | Home's Answer needed items (one list). |
+| Rooms, Archived | The colours, and More. |
+| New message, New room | New topic; New project in More and in the tag's list. |
+| Mark all as read | Gone: Home is the one list of what needs the owner, and the bar counts what is new. |
+| The menu's width, the phone's tab bar | Gone. |
+| The install line at the menu's foot | The top of Home; Settings has its row too. |
+| Powered by | The foot of the Settings menu. |
+
+The DM, the scheduling channel and the digests stay as storage and
+routing targets where the bot needs them; nothing opens them by name.
+
+**What has no place yet.** The digests' Mute (the menu of the old row)
+has no control: the digests' count shows only in To read. The thread
+filters (Unread, Needs you, Waiting, Done) and Needs you's Older shelf
+with its Done for all are gone; a topic's sticker still shows in
+Earlier. The bot's own words still name the place cards wait as "Action
+requests" (`card_place` in the web chat's prompt strings, its pointers
+and the install overlay), where the app now shows them on Home and under
+the reply. Settings' Where you answer offers In the conversation and On
+Home; an install that stored In Action requests shows neither picked
+until the owner picks one.
+
 ## Find or ask
 
 One box finds what the owner names, whatever kind of thing it is: a
@@ -2421,15 +2572,17 @@ pack lists its recent files with each path and gist, and
 `project_store.py files --since <day>` or `--query "<words>"` lists them
 for any turn.
 
-**The app's part.** A drop on Home, or anywhere no conversation is open,
-posts the files to `/api/intake` as a FormData with the same `file`,
-`text` and `nonce` fields the composer's upload uses, and the same size
-and count checks (50 MB in all, 10 files). It shows the answer's
-conversation (or a line on Home naming the file) and the receipts as the
-stream brings them: rows whose `author` is the bot in that `channel` and
-`thread_key`, a card of kind `file_filed` or `file_ask`, or a plain
-message. The stub server answers the route the same way (`intake`; a
-name with `ask` in it gets the question, a `.bin` file the plain line).
+**The app's part.** A drop anywhere on Home, or Give a file where there
+is no drag, posts the files to `/api/intake` (Home beside the
+conversation, Give a file) with the same `file` and `nonce` fields and the
+same checks as the composer's upload (10 files, 50 MB, 10 MB away from
+home). The conversation it starts opens beside Home, and the receipts come
+there as the stream brings them: a card of kind `file_filed` or
+`file_ask`, whose buttons and menu are ordinary card actions, or a plain
+message. With a project's colour picked the files go to that project's
+conversation as an upload instead. The stub server answers the route the
+same way (`intake`; a name with `ask` in it gets the question, a `.bin`
+file the plain line).
 
 ## Unread
 
@@ -2468,15 +2621,9 @@ bot's counts (`WebStore.mark_thread_read`, `_counts`).
   them itself, once: one for a bot message, the thread cleared for the
   owner's own.
 - The thread on screen shows no count while the page is in view.
-- Mark all as read heads the places in the drawer, under Recent, while a
-  place shows its count in bold: a count the menu's dot and the title
-  add up, other than Action requests'. A tap reads each such place up to
-  its newest message (`POST /api/channels/{ch}/read`). A muted place
-  keeps its grey count: the digests start muted, and their count is the
-  tally of what waits to be read at leisure, which a tap among the bold
-  counts would clear unseen. An archived or hidden place keeps its count
-  too, and Action requests keep their requests and the unread marks
-  inside them.
+- `POST /api/channels/{ch}/read` reads a whole place up to its newest
+  message; the app has no control for it (Mark all as read left with the
+  menu, Home beside the conversation).
 - The app takes every count from `/api/channels` again when its stream
   opens again and when the page comes back into view: an iPhone's
   home-screen app loses its stream while it is away.
@@ -2527,9 +2674,11 @@ least three days old (`--days`).
 
 ## Recent
 
-The drawer's first part lists the latest conversations of every place,
-so a conversation begun on one device is at hand on another
-(`WebStore.recent`, `GET /api/recent`).
+The bot's list of the latest conversations of every place
+(`WebStore.recent`, `GET /api/recent`). The app no longer shows it:
+Earlier, in the conversation's header, lists the topics of the
+conversation on show (Home beside the conversation). The rules below are
+the bot's.
 
 - Recent holds conversations only (`web_frontend.is_conversation`). A
   conversation is a thread the owner wrote in, in Ask Tacitus,
@@ -2557,10 +2706,6 @@ so a conversation begun on one device is at hand on another
   than the list it shows, and asks again 300 ms after a message, a card's
   status line, a read or a channel change on the stream, when the stream
   opens and when the page comes back into view.
-- Each row shows its title, its place and its time, and the thread's
-  count from this page's counts (Unread), so a read on any device clears
-  it at once. Five show; Show more shows the rest of the 20 the app asks
-  for.
 - A row's title is the name the owner gave the conversation (`name this
   conversation`, kept as `name` in the session registry beside the
   default title, which a new session's first words replace; a name lasts
@@ -2643,27 +2788,24 @@ them hold where one list is off.
   card that lives in a conversation (Where you answer: in the
   conversation), and its status line, posted within the card's seven days
   in a place not archived, is a request too (`WebStore._elsewhere`:
-  `elsewhere`, `place`): its block folds as any other, with "In <the
-  place>" on its last line, and is a link to the card in its thread
+  `elsewhere`, `place`): it counts in the DM's `waiting` while it waits,
+  and Home lists it as a request whose Open goes to the card in its thread
   (`#/<channel>/<thread>/<message>`, which opens the conversation on that
-  card), never a copy with buttons. It counts in the DM's `waiting` while
-  it waits, and Home lists it as a request whose Open goes there. One line
-  says what the place is for; the requests that wait for a tap come
-  first; the rest sit under one "Earlier" part, shut at first, with its
-  count, each one quiet line (what it was, what happened, when); a line at
-  the foot says to ask in Ask Tacitus. The page reads the channel row and
-  the list again 300 ms after a card, a status line or an update there.
-- **Folded**, a block says what to decide at a glance: the action in plain
+  card), never a copy with buttons. The app shows no list of requests
+  (Home beside the conversation): each that waits is an item on Home, and
+  the app reads the list (for the cards it opens in place) at start and
+  300 ms after a card, a status line or an update in the DM.
+- **Folded**, an item says what to decide at a glance: the action in plain
   words (Send email, Create meeting, Move meeting, Looks done, Reply
   owed...), who it concerns (To, Attendees, Organizer: two names, then
   how many more), what (the subject or the event), an event's time, why it
   is urgent or how long it has waited, and the project as a small named
   tag. The bot sends every word, from the card's kind and labelled fields,
   never its body or its text; a card with none (an old card, a plugin's)
-  shows its title. A folded block has no button of the card's: Send lives
-  inside the opened block, beside the recipients and the body.
-- **Opened**, with a tap, Enter or Space on the block (a button with
-  `aria-expanded`), the block shows the card as the thread view draws it
+  shows its title. A folded item has no button of the card's: Send lives
+  inside the opened item, beside the recipients and the body.
+- **Opened**, with a tap, Enter or Space on its Home item (a button with
+  `aria-expanded`), the item shows the card as the thread view draws it
   (`renderCard`: the fields, the body in full, the quoted thread, a
   link's target, the field for an action that takes a line) with the same
   buttons, which post to the card's own route (`/api/cards/...`) with its
@@ -2672,10 +2814,10 @@ them hold where one list is off.
   anywhere. Under the card come the bot's lines in its thread (an Edit
   question's pointer, Draft's progress) and a link to the conversation
   it came from. A case's card has its briefing above it (Home, "The
-  briefing on a case"). Opening it reads its thread. The body scrolls with
-  the page. An answered request opens to its status line, with no button.
-  The bot's pointer (`#/<dm>/<thread>/<message>`) opens Action requests
-  with that request open, never a thread view.
+  briefing on a case"). The body scrolls with the page. An answered
+  request opens to its status line, with no button. The bot's pointer
+  (`#/<dm>/<thread>/<message>`) opens its Home item; one Home does not list
+  opens its thread beside Home.
 - **A question answered in place.** A card that carries `question`
   (`ConfirmationCard.question`: a Replies row that waits on the owner's
   decision, or Tacitus's one more question about it) folds to "Answer
@@ -2876,15 +3018,12 @@ them hold where one list is off.
   up. The project is a secondary tag: the project of those ledger rows or
   of the filed mail conversation, else the room the card's conversation
   is in.
-- **The count.** The drawer's count for Action requests is the requests
-  that wait for a tap (`waiting` on the DM's row), not unread messages; it
-  adds to the menu button's dot and the page's title as an unread count
-  does (a muted place's count stays out of both, as before; the DM cannot
-  be muted).
-- **Needs you is the other list.** Needs you gathers the conversations
-  that wait on the owner's words or decision. It leaves out what waits on
-  a tap: a request in Action requests, and a conversation whose only wait
-  is its request (rule 2 or rule 2b of the states: the state row's `tap`,
+- **The count.** The DM's count is the requests that wait for a tap
+  (`waiting` on its row), not unread messages; it adds to the page's title
+  as an unread count does (the DM cannot be muted).
+- **Needs you leaves out a tap.** Home's Answer needed items leave out
+  what waits on a tap: a request, and a conversation whose only wait is
+  its request (rule 2 or rule 2b of the states: the state row's `tap`,
   `thread_state.waits_on_tap`), so one request is never counted twice.
 - **Names.** The front end's prompt strings name the place
   (`card_place`: "Action requests" on the web chat, "your DM" on Slack),
@@ -2896,8 +3035,8 @@ them hold where one list is off.
   guides say the user's DM, and never to say itself where a card is (the
   pointer does). The pointer reading (`thread_state.POINTER_RE`)
   takes both names, and what the store held before.
-- **Opening place.** The app opens on Home (a bot from before it: on Ask
-  Tacitus); a link or the address names any other place.
+- **Opening place.** The app opens on Home with the EA channel's newest
+  topic beside it; a link or the address names any other conversation.
 - **A day to pick.** Wherever Tacitus asks for a date, the app draws one
   control (`dayPick` in app.js), never a line to type a day in: a card's
   action with `date` (`{"proposed"?, "min", "max"}`, ISO days; its `ask`
@@ -3286,31 +3425,13 @@ No framework, no build step, no CDN; everything under `webui/`. The
 service worker serves only files the bot signed (`sw.js` loads its code
 from `bundle.js`; Code integrity, below).
 
-Layout: a channel list (left on wide screens, a drawer on narrow), a
-thread list for the selected channel, and the open thread with a
-composer at the bottom. Home opens by default (Home, below; Ask Tacitus
-with a bot from before it). Unread badges
-show the bot's counts per thread (Unread): on a thread's card, on its
-channel's row, as the dot on the Menu button for the other channels and
-in the page's title; Action requests' row counts the requests that wait
-for a tap instead (Action requests). A top-level message in a channel starts a thread;
-replying stays in it.
-
-The channel list's width. From 1000px wide the channel list is a column
-as wide as its longest name on one line in bold, within 240 to 300px; a
-longer name wraps to a second line, and one cut short there shows whole
-on hover. Its right edge is a handle (`role="separator"`, "Menu width"
-to a screen reader): a drag with a mouse or a finger, or the arrow keys
-(16px, 64px with Shift), set the width between 180 and 420px, Home and
-End take it to either end, and a double-click or Enter gives back the
-list's own width. The browser keeps the width set (`localStorage`); the
-stylesheet holds it narrower where the panes beside it need the room:
-the conversation keeps 480px, and in a window 1000 to 1200px wide, split
-at its centre (a dual screen at its hinge), the thread list keeps 300px
-beside the list's own width and 260px beside one the owner set. Below
-1000px the list is the drawer and has no handle. At the drawer's foot
-the install line wraps its words and keeps its buttons inside the list
-at every width.
+Layout: Home with the one conversation beside it, under a top bar with
+the projects' colours (Home beside the conversation, above). Unread
+badges show the bot's counts per thread (Unread): on a topic's card in
+Earlier, on a project's colour, on the conversation's bar for its other
+topics and in the page's title, where the requests that wait for a tap
+count too (Action requests). A top-level message starts a topic; replying
+stays in it.
 
 Words. Every string the person sees or a screen reader reads passes the
 gym coach on a phone: the app says conversation, room, card, code, app,
@@ -3323,45 +3444,28 @@ of `app.js`, `sw.js` and `bundle.js`, the page's text and labels and the manifes
 words; a literal that is code (one lower-case word: an id, a class, a
 key, a route, an event name) or on its short `NOT_SHOWN` list is
 skipped. Text the bot sends (messages, cards, its error answers, the
-Settings rows) is the bot's. The drawer names the fixed channels by
-kind, not by the bot's names: "Ask Tacitus" (`main`), "Action requests"
-(`dm`), "Scheduling" (`sched`) and "Mail digests" (`digest`), and the
-rooms each by its name without the `ea-` prefix. Under Find or ask and Needs
-you it has three parts: "Recent" (Recent, above), then Ask Tacitus and
-Action requests in that order, then "More": Scheduling, the rooms and
-Mail digests, any with unread messages first, then by kind and name;
-Archived last. The links keep the channel id; the header, a
-Needs you card's channel and a new conversation's box ("Ask Tacitus" in
-the main channel, "Message <name>" elsewhere) use the same names. The
-drawer is "Menu" to a screen reader.
+Settings rows) is the bot's. The app names the fixed channels by kind,
+not by the bot's names, where it shows one (a topic's place in Earlier,
+the conversation's header): the assistant's own name (`main`), "Action
+requests" (`dm`), "Scheduling" (`sched`) and "Mail digests" (`digest`),
+and the rooms each by its name without the `ea-` prefix. The links keep
+the channel id. The box of a conversation says "Message <the assistant>"
+in the EA channel, "Message <name>" in a room and "Reply" elsewhere. The
+top bar is "Top" to a screen reader and its colours "Projects".
 
-A room in the drawer is a row like any place, with a square in its own
-color where a place has its mark, and the rooms come last, under "Rooms".
-The open room is filled as any open place is, and its name in the list's
-header carries the same square. Each room has a color (the
-channel row's `color`): a new room gets one of the first 24 of the grid
-(`web_frontend.ROOM_COLORS`) at random, and a room from a store before
-colors gets one when the bot starts.
-
-A room's menu: each room in the drawer (and under Archived) has a small
-dots button, shown on hover or focus with a mouse ("Room options:
-<name>" to a screen reader); a right-click on the room opens the same
-menu, and with a finger a long press on the room
-(600 ms, held still) opens it, and the tap that ends the press
-opens nothing, not even the sheet's button that opened under the
-finger. The fixed places (Ask Tacitus, Action requests, Scheduling, Mail
-digests, Needs you) have no menu. The menu is a dialog, a sheet docked
-to the bottom at phone width, titled with the room's name: the grid of
-colors (six columns, the greys last, the one in use pressed; a pick saves
-it with `PATCH /api/channels/<id>` `{"color": "#RRGGBB"}`, which takes
-one of `ROOM_COLORS` alone, and closes the menu), "Rename room" and "Archive room", or "Bring back" alone for an
-archived room, and Cancel. Rename room puts the name in a field with
-Cancel and Save; Save sends it with the bot's `ea-` mark kept when the
-old name had it, and a refusal ("Another room has that name.") stays
-under the field. Archive room asks once: "Archive <name>? Its
-conversations stay; the room moves under Archived." with Cancel and
-Archive. The answer's row redraws the drawer at once; the `channel` event
-does in every other open app.
+Each room has a color (the channel row's `color`): a new room gets one
+of the first 24 of the grid (`web_frontend.ROOM_COLORS`) at random, and a
+room from a store before colors gets one when the bot starts. A
+project's menu (Home beside the conversation) gives it another: the grid
+of colors (six columns, the greys last, the one in use pressed; a pick
+saves it with `PATCH /api/channels/<id>` `{"color": "#RRGGBB"}`, which
+takes one of `ROOM_COLORS` alone, and closes the menu). Rename puts the
+name in a field with Cancel and Save; Save sends it with the bot's `ea-`
+mark kept when the old name had it, and a refusal ("Another room has
+that name.") stays under the field. Archive asks once: "Archive <name>?
+Its conversations stay, and More lists it under Archived." with Cancel
+and Archive. The answer's row redraws the colours at once; the `channel`
+event does in every other open app.
 
 Rendering: the markdown subset above, escaped first; reaction chips
 after the message, one per emoji with its count, the bot's marks and the
@@ -3429,9 +3533,9 @@ your network", and "A computer"), the "Set up this computer" screen of
 the hosted copy, the code check on the relay's copy and the QR encoder
 (`qr.js`) are in `docs/webchat-relay.md` (Pairing, and For the web app).
 
-Settings. The drawer's foot holds one "Settings" entry, shown once the
-app has started, with "Notifications off" beside it where this browser
-could get notifications and does not. It opens a menu, a sheet docked to
+Settings. The top bar holds one Settings button, shown once the app has
+started, with a dot on it where this browser could get notifications and
+does not ("Notifications off" on hover). It opens a menu, a sheet docked to
 the bottom on a phone, with a row per place, each with what it holds
 under its name, in this order: Notifications, where `/api/me` says
 `push`; Devices, where adding a device works from here (the rule the
@@ -3514,73 +3618,48 @@ model changed, `default` for one that follows the pick at the top again)
 and redraws from the answer, with "Saved." or the bot's reason under the
 rows.
 
-The state of a conversation. Each thread card carries a sticker beside
-its time for the thread's `state` (from the thread rows, `GET
-/api/needs` and the `thread_state` event): "Needs you" filled in the
-accent, "Waiting" in amber, "Working" muted with a pulse (none under
-reduced motion), "Done" muted with a check, nothing for `none`; the
-reason is the card's `title` and the sticker's `aria-label`; a stale
-state's sticker is muted and says how long it has waited ("Needs you · 9
-days"), counted as the bot ages the shelf: from the row's `state_at` when
-`state_by` is `owner`, else from its `last_at` (or `posted_at`). A "Needs you" entry heads the channel list, above the channels,
-with the count of `needs_you` threads that are not stale; it opens
-`#/needs`, the `/api/needs` list with each card's channel before its
-replies, read again on each new connection and after a state changes.
-With stale rows it has two parts: "This week", then "Older", shut at
-first with its count on the button that opens it and "Done (N)"
-beside it, which asks once in plain words and posts `done` for each. A
-thread opened from it keeps that list beside it, and Back returns to it. Chips at the top of a channel's list (All, Needs
-you, Waiting, Done) filter it; the choice is kept per browser. In the
-thread header "Done" (or "Not done" on a done thread) posts the
-owner's state to `/api/threads/{ch}/{thread_key}/state`, as does a long
-press (600 ms, held still) on a card on a touch screen; the sticker
-changes at once and follows the bot's answer and its event. A list read
-(the thread rows, `/api/needs`) sets a thread's state unless the page
-learned a state for that thread after the read was asked (an event, the
-owner's change, the bot's answer to it). The order the page learned
-them decides, not `state_at`: shelving a state keeps its `state_at`, so
-a read from before the shelving event would otherwise undo it.
+The state of a conversation. Each topic's card in Earlier carries a
+sticker beside its time for the thread's `state` (from the thread rows
+and the `thread_state` event): "Needs you" filled in the accent,
+"Waiting" in amber, "Working" muted with a pulse (none under reduced
+motion), "Done" muted with a check, nothing for `none`; the reason is the
+card's `title` and the sticker's `aria-label`; a stale state's sticker is
+muted and says how long it has waited ("Needs you · 9 days"), counted as
+the bot ages the shelf: from the row's `state_at` when `state_by` is
+`owner`, else from its `last_at` (or `posted_at`). In the conversation's
+header "Done" (or "Not done" on a done topic) posts the owner's state to
+`/api/threads/{ch}/{thread_key}/state`; the sticker changes at once and
+follows the bot's answer and its event. A list read (the thread rows)
+sets a thread's state unless the page learned a state for that thread
+after the read was asked (an event, the owner's change, the bot's answer
+to it). The order the page learned them decides, not `state_at`:
+shelving a state keeps its `state_at`, so a read from before the
+shelving event would otherwise undo it. Home lists the conversations
+that wait on the owner as Answer needed items (Needs you is part of
+Home).
 
 The app teaches itself, for a first-day owner on a phone who reads no
-docs. Its words (the welcome, New room, the empty lists and a new
-conversation's pane) follow Words, above. A welcome of three cards opens
-once per browser after the channels load, and "How Tacitus works" in
-Settings opens it again: "Ask in plain words" (type what you want
-done, the way you would text an assistant, with three examples to tap),
-"Nothing goes out without you" (a draft or a meeting arrives as a
-request in Action requests, and nothing is sent until the owner taps Send
-or Create) and "Needs you" (the list at the top gathers the conversations
-waiting on the owner's answer, and buttons to tap wait in Action
-requests; Done when a conversation is handled). Next, a swipe or an arrow key
+docs. Its words (the welcome, New project and a new topic's pane) follow
+Words, above. A welcome of three cards opens once per browser after the
+channels load, and "How Tacitus works" in Settings opens it again: "Ask
+in plain words" (type what you want done, the way you would text an
+assistant, with three examples to tap), "Nothing goes out without you"
+(a draft or a meeting waits with a Send or Create button, on Home and in
+the conversation, and nothing is sent until the owner taps it) and "Home
+and your projects" (Home lists what waits, with the conversation beside
+it, and a colour shows one project). Next, a swipe or an arrow key
 moves; Skip, Done or Escape closes it, and closing it is what is kept.
-No card is about rooms: a room is a later step. An example opens a new
-conversation in the EA channel with its words in the composer and its
-name selected, so typing replaces it; it sends nothing. Two buttons
-share a row under the menu's header, above Find or ask (side by side while
-both fit, else one under the other; the status light keeps its place in
-the header): "New message" opens a new conversation in the EA channel
-from any place, with the composer ready, and "New room", shown only in a
-mode with rooms, asks what the project is called, says in
-one line what a room is for, refuses an empty name where it is typed,
-and posts `open a room for <name>` as the owner in a new conversation in
-the EA channel, which then opens: the bot answers there, and the room
-arrives as a `channel` event. An empty list says what the place is for:
-the EA channel offers an example to tap, Action requests that drafts,
-meetings and other requests wait there for a tap and nothing goes out
-until the owner taps Send or Create (the same line heads its requests
-when it has some), a room that it is for one project, the scheduling
-channel that Tacitus finds meeting times there, and Mail digests that
-Tacitus posts the owner's mail digests there and does not read replies.
-The digest channel and Action requests show no New conversation and
-their threads no composer; a line stands in the composer's place (in
-Action requests: "Here you only tap buttons. To ask Tacitus something,
-use Ask Tacitus.", with a link).
-
-A phone's bar. Under the list pane, at phone width (599 px and less), a
-bar holds the places a thumb reaches: Home (with Home on), Needs you with
-its count (not with one list), Find (Find or ask) and New message. The
-open place is marked. The bar is not in a conversation, where the
-composer is; the menu button stays in the header for every other place.
+An example opens a new topic with its words in the composer and its name
+selected, so typing replaces it; it sends nothing. New topic, in the
+conversation's header, starts an empty one. New project (in More and in
+the tag's list, shown only in a mode with rooms) asks what the project is
+called, says in one line what a project is for, refuses an empty name
+where it is typed, and posts `open a room for <name>` as the owner in a
+new topic in the EA channel, which then opens: the bot answers there, and
+the room arrives as a `channel` event, a new colour. The digest channel
+and the DM show their topics with no composer; a line stands in the
+composer's place (in the DM: "Here you only tap buttons. To ask Tacitus
+something, use the conversation.", with a link).
 
 Keyboard shortcuts. Cmd+K, or Ctrl+K on Windows and Linux, opens Find or
 ask from anywhere, the composer too; `/` outside a text field opens it
@@ -3588,14 +3667,13 @@ ask from anywhere, the composer too; `/` outside a text field opens it
 slash. Neither acts over another open dialog. No key presses a card's
 button: Send and Create stay a click or a tap.
 
-Find or ask (Find or ask, above). "Find or ask" at the top of the drawer
-opens a dialog: a field, then one chip per kind with its count, then the
+Find or ask (Find or ask, above). "Find or ask" in the top bar (a
+magnifier below 900px) opens a dialog: a field, then one chip per kind with its count, then the
 rows under a heading per kind (Places, To-dos, People, Conversations,
 Messages), five of each; a chip shows that kind alone, up to 30. A to-do
 carries its state (Open, Waiting, Closed). The bot is asked 150 ms after
 typing stops, and the places show at once. With nothing typed the box
-lists the places (in the drawer's order) and the conversations the app
-holds. The arrows move, Enter or a click opens the row, Escape or Close
+lists the places and the conversations the app holds. The arrows move, Enter or a click opens the row, Escape or Close
 ends it; opened again, the box holds the words of the last look,
 selected. On a phone the box is the whole screen.
 
@@ -3629,13 +3707,13 @@ whose glyph keeps inside the 40% safe circle; `apple-touch-icon` is an
 opaque 180×180 PNG. The head carries the `apple-mobile-web-app-*` tags
 (status bar style `default`, so the clock stays readable in both themes),
 a `theme-color` per scheme matching the header, and a viewport with
-`viewport-fit=cover` and `interactive-widget=resizes-content`. Headers,
-the drawer, the lists and the composer pad by `env(safe-area-inset-*)`.
+`viewport-fit=cover` and `interactive-widget=resizes-content`. The top
+bar, Home and the composer pad by `env(safe-area-inset-*)`.
 There are no startup images: `app.css`, the first stylesheet, paints the
 background before anything else (inline style is outside the CSP), and
 the manifest's `background_color` is the dark theme's. Outside the
 installed app (`navigator.standalone` false on iOS, `display-mode:
-browser` elsewhere) a line at the drawer's foot says how to install: on
+browser` elsewhere) a line at the top of Home says how to install: on
 iOS Share, then Add to Home Screen; in Chrome an Install button for its
 `beforeinstallprompt`. Settings has an "Install as an app" row that is
 always there, whether the line shows or not: the same Install button
@@ -4116,8 +4194,8 @@ straight from the tap (Safari asks for the permission only then) and
 posts the subscription; off unsubscribes on both sides. At start the app
 posts a subscription the browser already holds, so a reset store learns
 it again. iOS delivers Web Push only to the app added to the Home Screen:
-where `navigator.standalone` is `false` (iOS Safari) the drawer's install
-line and the Notifications page say so. The worker (`bundle.js`) shows each push (`showNotification` with the title,
+where `navigator.standalone` is `false` (iOS Safari) the install line on
+Home and the Notifications page say so. The worker (`bundle.js`) shows each push (`showNotification` with the title,
 body, icon, tag and `data.url`) and on a tap focuses the app's window last
 in front and navigates it to the url, else opens one; a window that
 `navigate()` cannot move gets `{open: url}` as a message and routes to it
@@ -4291,8 +4369,8 @@ its copies of the files (`tacitus-webchat-v3`).
   /api/diag`), and the relay's copy says "This phone could not take the
   latest version of the app from Tacitus yet. Trying again." and runs no
   chat until it can. After an update the page shows "A new version of
-  Tacitus is ready." above the composer with an Update button, and at the
-  foot of the drawer; an update on the tailnet shows the same note. The
+  Tacitus is ready." above the composer with an Update button; an update
+  on the tailnet shows the same note. The
   note stays until the owner taps Update, which reloads the page onto the
   kept release; the page never reloads by itself in a conversation (the
   website's copy reloads only at its start, before the chat opens).

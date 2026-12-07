@@ -1,0 +1,6 @@
+# Home beside the conversation: the left menu, Recent, Needs you, the filters, the menu's width and the phone's tab bar go; the top bar, the conversation beside Home, the project colours, Earlier, the project tag and a request's card on Home come.
+
++560  the top bar's colours, the conversation beside Home and its bar on a phone, Earlier and New topic, a project's Home, To read, a request's card in its Home item, the project tag, the offer to move a topic, More and a colour's menu, the push level's row in Settings, a tap during the first route that wins over it (lines added, changed lines counted)
++7    a card whose press is on its way keeps its working state through a redraw, in its Home item and in the conversation, and what the press got (its note, a device's prompt) after it (act, drawItem, renderThread, saidOf)
++29   Give a file: a drop on Home, and a button where there is no drag, to the intake route or the picked project's conversation (give, dropFiles)
+-934  the left menu, Recent, Mark all as read, Needs you and its Older shelf, the thread filters, the Action requests list, the menu's width and its handle, the drawer, the phone's tab bar, the drawer's foot and their styles (lines removed, changed lines counted)

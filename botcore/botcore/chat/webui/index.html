@@ -22,74 +22,54 @@
 <script src="qr.js" defer></script>
 <script src="app.js" defer></script>
 </head>
-<body data-view="threads">
-<nav id="channels" aria-label="Menu">
-  <header class="bar">
-    <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
-      <span data-brand="product">Tacitus</span></a>
-    <span class="light-wrap at-nav"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
-      <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
-    <span id="live" class="live wait" title="Connecting"></span>
-  </header>
-  <div id="new-row" class="new-row" hidden><button type="button" id="new-message" class="btn small" hidden>New message</button>
-    <button type="button" id="new-room" class="btn small" hidden>New room</button></div>
-  <a id="home-link" class="chan home-link" href="#/home" hidden><span class="c-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/></svg></span>
-    <span class="c-name">Home</span></a>
-  <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
-    Find or ask</button>
-  <a id="needs-link" class="chan needs" href="#/needs" hidden><span class="c-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 21V4h12l-2 4 2 4H5"/></svg></span>
-    <span class="c-name">Needs you</span><span id="needs-count" class="badge needs" hidden></span></a>
-  <div id="channel-list" class="scroll"></div>
-  <footer id="drawer-foot" hidden>
-    <p id="update-note" role="status" hidden></p>
-    <div id="install" class="install" hidden><span id="install-text"></span>
-      <button type="button" id="install-btn" class="btn small primary" hidden>Install</button>
-      <button type="button" id="install-close" class="icon" aria-label="Hide for 30 days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <button type="button" id="open-settings" class="chan" aria-haspopup="dialog" hidden><span class="c-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></span>
-      <span class="c-name">Settings</span><span id="settings-hint" class="c-hint" hidden>Notifications off</span></button>
-    <p id="powered-by" hidden></p>
-  </footer>
-  <div id="nav-edge" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="channels" aria-label="Menu width"
-    aria-valuemin="180" aria-valuemax="420" aria-valuenow="240" title="Drag to make the menu wider or narrower. Double-click to put it back."></div>
+<body>
+<nav id="channels" aria-label="Top">
+  <a class="brand" href="#/home" aria-label="Tacitus, go to Home"><img id="logo" class="logo" src="favicon.svg" alt="" width="24" height="24">
+    <span data-brand="product">Tacitus</span></a>
+  <div id="channel-list" role="group" aria-label="Projects"></div>
+  <button type="button" id="search-open" aria-keyshortcuts="/ Control+K Meta+K" aria-haspopup="dialog" aria-label="Find or ask"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
+    <span class="long">Find or ask</span></button>
+  <span class="light-wrap"><button type="button" id="light-nav" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-nav-tip" hidden></button>
+    <span id="light-nav-tip" class="light-tip" role="tooltip"></span></span>
+  <span id="live" class="live wait" title="Connecting"></span>
+  <button type="button" id="open-settings" class="icon" aria-label="Settings" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    <span id="settings-hint" class="c-hint" title="Notifications off" hidden></span></button>
 </nav>
 
-<section id="threads" aria-label="Conversations">
-  <header class="bar">
-    <button type="button" id="menu" class="icon menu-btn" aria-label="Menu" data-unread="">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-    </button>
-    <h1 id="channel-name"></h1>
-    <span class="light-wrap at-list"><button type="button" id="light" class="icon light-btn" aria-haspopup="dialog" aria-describedby="light-tip" hidden></button>
-      <span id="light-tip" class="light-tip" role="tooltip"></span></span>
-    <button type="button" id="new-thread" class="btn small" aria-label="New conversation">New<span class="long"> conversation</span></button>
-  </header>
+<section id="threads" aria-label="Home">
+  <div id="install" class="install" hidden><span id="install-text"></span>
+    <button type="button" id="install-btn" class="btn small primary" hidden>Install</button>
+    <button type="button" id="install-close" class="icon" aria-label="Hide for 30 days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <p id="give" class="give"><button type="button" id="give-file" class="btn small">Give a file</button>
+    <input type="file" id="give-input" multiple hidden></p>
   <div id="thread-list" class="scroll"></div>
-  <nav id="tabs" aria-label="Shortcuts">
-    <a id="tab-home" href="#/home" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5"/></svg>Home</a>
-    <a id="tab-needs" href="#/needs" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h12l-2 4 2 4H5"/></svg>Needs you<span id="tab-count" class="badge needs" hidden></span></a>
-    <button type="button" id="tab-find" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>Find</button>
-    <button type="button" id="tab-new" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>New message</button>
-  </nav>
 </section>
 
 <main id="thread" aria-label="Conversation">
   <header class="bar">
-    <button type="button" id="back" class="icon back-btn" aria-label="Back to conversations">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    <button type="button" id="back" class="icon back-btn" aria-label="Close the conversation">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
     </button>
-    <h2 id="thread-title"></h2>
+    <div class="t-heads"><span id="talk-name"></span><h2 id="thread-title"></h2><span id="talk-last"></span></div>
+    <span id="talk-count" class="badge" hidden></span>
+    <button type="button" id="earlier" class="btn small plain" aria-expanded="false" aria-controls="earlier-box">Earlier</button>
+    <button type="button" id="new-thread" class="btn small">New topic</button>
     <button type="button" id="to-claude" class="btn small" hidden aria-label="Make a file to talk this over in the Claude app">Claude</button>
     <button type="button" id="thread-state" class="btn small" hidden>Done</button>
-    <button type="button" id="light-here" class="icon light-btn" aria-haspopup="dialog" hidden></button>
   </header>
+  <div id="earlier-box" hidden><input id="earlier-q" type="search" placeholder="Search what you talked about" autocomplete="off" aria-label="Search earlier topics">
+    <div id="earlier-list"></div></div>
   <div id="messages" class="scroll" aria-live="polite"></div>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
       <button type="button" id="edit-cancel" class="btn small plain">Cancel</button></div>
     <div id="pending" role="group" aria-label="Files to send" hidden></div>
+    <div id="tag-box" role="dialog" aria-label="Which project" hidden></div>
     <button type="button" id="attach" class="icon" aria-label="Attach files">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
     </button>
+    <button type="button" id="tag" class="icon" aria-label="Project: none. Pick one" aria-haspopup="dialog" aria-expanded="false" aria-controls="tag-box" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg></button>
     <input type="file" id="file" multiple hidden>
     <textarea id="text" rows="1" placeholder="Reply" aria-label="Message" enterkeyhint="send"></textarea>
     <button type="submit" id="send" class="icon send" aria-label="Send">
@@ -100,7 +80,6 @@
   <p id="composer-off" hidden><span data-brand="assistant">Tacitus</span> posts your mail digests here; it does not read replies.</p>
 </main>
 
-<div id="scrim"></div>
 <div id="app-update" role="status" hidden><span>A new version of <span data-brand="product">Tacitus</span> is ready.</span>
   <button type="button" id="app-update-go" class="btn small primary">Update</button></div>
 <div id="toast" role="status" hidden></div>
@@ -156,12 +135,13 @@
       <label id="details-row" class="s-item" hidden><span class="s-label">Show agent and model details</span><span class="s-detail">Under each reply, which model wrote it, how long it took, and the calendar tools it used.</span><input type="checkbox" role="switch" id="show-details"></label>
       <label id="quick-row" class="s-item" hidden><span class="s-label">Answer done, cancel and try again at once</span><span class="s-detail">When your whole message is one of those and the conversation shows what it means, <span data-brand="assistant">Tacitus</span> answers in a second instead of thinking it over.</span><input type="checkbox" role="switch" id="quick"></label>
       <p id="settings-conn" class="s-key"></p>
+      <p id="powered-by" class="s-key" hidden></p>
     </div>
     <section id="notify-settings" aria-labelledby="settings-title" hidden>
       <label class="toggle" id="notify-row"><input type="checkbox" role="switch" id="notify" disabled> <span id="notify-here">Notifications on this phone</span></label>
       <p id="notify-why" class="s-key" hidden></p>
       <div id="notify-kinds" hidden>
-        <p class="s-key">What reaches your phone while the app is closed. Action requests and alerts always do.</p>
+        <p class="s-key">What reaches your phone while the app is closed. Send and Create buttons and alerts always do.</p>
         <ul id="notify-rows">
           <li><label class="toggle"><input type="checkbox" role="switch" name="briefings"> Briefings</label>
             <p>Your morning briefing and the afternoon update.</p></li>
@@ -188,17 +168,22 @@
             <label><input type="radio" name="tone" value="dry"> Dry</label>
             <label><input type="radio" name="tone" value="facts"> Facts only</label></span>
           <p>Breezy and Dry have a little fun. Facts only says the numbers. When something is overdue or <span data-brand="product">Tacitus</span> needs a look, the line is plain.</p></li>
+        <li><span class="s-name" id="home-push">How hard the line nudges</span>
+          <span class="seg" role="radiogroup" aria-labelledby="home-push">
+            <label><input type="radio" name="push" value="gentle"> Gentle</label>
+            <label><input type="radio" name="push" value="plain"> Plain</label>
+            <label><input type="radio" name="push" value="push"> Push</label></span>
+          <p>When the line notices something about your own work. Plain says it and stops. Gentle says it kindly. Push names the work that matters most and lets the rest wait.</p></li>
         <li><span class="s-name" id="home-brief">Your briefing</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-brief">
             <label><input type="radio" name="briefing" value="home"> On Home</label>
             <label><input type="radio" name="briefing" value="post"> As a message</label></span>
-          <p>Your morning briefing and afternoon update. On Home, they wait at the bottom of Home and one notification says they are ready. As a message, they come in Ask <span data-brand="assistant">Tacitus</span> as before.</p></li>
+          <p>Your morning briefing and afternoon update. On Home, they wait at the bottom of Home and one notification says they are ready. As a message, they come in the conversation as before.</p></li>
         <li><span class="s-name" id="home-answers">Where you answer</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-answers">
             <label><input type="radio" name="answers" value="thread"> In the conversation</label>
-            <label><input type="radio" name="answers" value="home"> On Home</label>
-            <label><input type="radio" name="answers" value="requests"> In Action requests</label></span>
-          <p>In the conversation, a Send or Create card you ask for comes under the reply where you asked, and Home and Action requests link to it. You answer replies, letters and what looks done on Home. On Home, the same, but the cards you send or create wait in Action requests. In Action requests, everything waits there as cards, as before.</p></li>
+            <label><input type="radio" name="answers" value="home"> On Home</label></span>
+          <p>In the conversation, a Send or Create card you ask for comes under the reply where you asked, and Home links to it. On Home, it waits on Home, inside the item it is for. Either way you answer replies, letters and what looks done on Home.</p></li>
         <li><span class="s-name" id="home-evening">After work</span>
           <span class="seg" role="radiogroup" aria-labelledby="home-evening">
             <label><input type="radio" name="evening" value="short"> A short list</label>
@@ -273,12 +258,12 @@
       </section>
       <section>
         <h2>Nothing goes out without you</h2>
-        <p>When <span data-brand="assistant">Tacitus</span> drafts a reply or a meeting, a request lands in <strong class="w-dm">Action requests</strong> with a Send or Create button. Nothing is sent until you tap it.</p>
+        <p>When <span data-brand="assistant">Tacitus</span> drafts a reply or a meeting, it waits for you with a Send or Create button, on Home and in the conversation. Nothing is sent until you tap it.</p>
         <div class="w-sample w-card" aria-hidden="true"><span>Send this reply?</span><span class="w-btn">Send</span></div>
       </section>
       <section>
-        <h2>Needs you</h2>
-        <p>The <strong>Needs you</strong> list at the top gathers the conversations waiting on your answer. Buttons to tap wait in Action requests. Tap <strong>Done</strong> when a conversation is finished.</p>
+        <h2>Home and your projects</h2>
+        <p><strong>Home</strong> lists what waits for you, with the conversation beside it (on a phone, the bar at the bottom). A colour at the top shows one project: its list and its own conversation.</p>
         <p>The light at the top stays green while everything works. Tap it to see what needs a look.</p>
         <div class="w-sample" aria-hidden="true"><span>Budget question</span><span class="sticker st-needs_you">Needs you</span></div>
       </section>
@@ -293,20 +278,20 @@
 
 <dialog id="room" aria-labelledby="room-title">
   <form id="room-form" novalidate>
-    <h2 id="room-title">New room</h2>
+    <h2 id="room-title">New project</h2>
     <label for="room-name">What is the project called?</label>
     <input id="room-name" autocomplete="off" enterkeyhint="go" aria-describedby="room-hint room-error">
     <p id="room-error" class="error" aria-live="polite"></p>
-    <p id="room-hint">A room keeps one ongoing project together: its people, mail and decisions. Most people never need one on day one.</p>
+    <p id="room-hint">A project gets a colour at the top and a conversation of its own, which keeps its people, mail and decisions together. Most people never need one on day one.</p>
     <div class="dialog-actions"><button type="button" id="room-cancel" class="btn">Cancel</button>
-      <button type="submit" id="room-open" class="btn primary">Open room</button></div>
+      <button type="submit" id="room-open" class="btn primary">Make it</button></div>
   </form>
 </dialog>
 
 <div id="setup" class="gate" hidden>
   <form id="setup-form" novalidate>
     <h2>Set up this computer</h2>
-    <p>On a phone or computer where <span data-brand="product">Tacitus</span> works, open the menu, tap Settings, then Devices, then "A computer". Type the code it shows.</p>
+    <p>On a phone or computer where <span data-brand="product">Tacitus</span> works, tap Settings at the top right, then Devices, then "A computer". Type the code it shows.</p>
     <input id="setup-code" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"
       maxlength="24" placeholder="ABCDE-FGHJK" aria-label="Code" aria-describedby="setup-error">
     <button type="submit" id="setup-go" class="btn primary">Continue</button>

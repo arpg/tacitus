@@ -25,8 +25,11 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 )
 
 
-# The drawer foot's entries on show.
-FOOT = "[...$('drawer-foot').children].filter((el) => !el.hidden).map((el) => el.id)"
+def _home():
+    """Home as the bot builds it: the install line sits at its top."""
+    import home_fixtures as F
+    import webui_stub_server as W
+    return F.payload("normal", dm=W.DM, main=W.MAIN)
 
 
 # -- installing on a phone -------------------------------------------------
@@ -41,46 +44,42 @@ IOS_APP = "Object.defineProperty(Navigator.prototype, 'standalone', { get: () =>
 
 def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
     from playwright.sync_api import expect
-    page, stub, errors = app(viewport={"width": 390, "height": 844}, init=IOS_SAFARI)
-    page.wait_for_selector(".thread-item")
-    page.click("#menu")
+    page, stub, errors = app(viewport={"width": 390, "height": 844}, init=IOS_SAFARI, home=_home())
+    page.wait_for_selector("html[data-placed]", state="attached")
     line = page.locator("#install")
     expect(line).to_be_in_viewport()
     expect(page.locator("#install-text")).to_have_text("Tap Share, then Add to Home Screen, so notifications work.")
     expect(page.locator("#install-btn")).to_be_hidden()
     page.click("#install-close")
     expect(line).to_be_hidden()
-    # The stub offers no push and no relay: the foot keeps Settings.
-    wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
+    expect(page.locator("#open-settings")).to_be_visible()  # Settings keeps its row on installing
     wait_for(lambda: abs(page.evaluate("Number(localStorage.getItem('tacitus-install-hidden'))") / 1000 - time.time()) < 60)
     page.reload()
-    page.wait_for_selector(".thread-item")
-    page.click("#menu")  # closed, the drawer shows nothing
-    expect(page.locator("#channels")).to_be_in_viewport()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    expect(page.locator(".h-greet")).to_be_visible()
     expect(line).to_be_hidden()
     # Thirty days on, it is back.
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now() - 31 * 864e5))")
     page.reload()
-    page.wait_for_selector(".thread-item")
-    page.click("#menu")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(line).to_be_visible()
     assert not errors, errors
 
 
 def test_the_installed_app_shows_no_install_line(app):
     from playwright.sync_api import expect
-    page, stub, errors = app(init=IOS_APP)
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = app(init=IOS_APP, home=_home())
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(FAKE_PROMPT)
+    expect(page.locator(".h-greet")).to_be_visible()
     expect(page.locator("#install")).to_be_hidden()
-    wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
     assert not errors, errors
 
 
 def test_chrome_offers_an_install_button(app):
     from playwright.sync_api import expect
-    page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = app(home=_home())
+    page.wait_for_selector("html[data-placed]", state="attached")
     line, button = page.locator("#install"), page.locator("#install-btn")
     expect(line).to_be_hidden()  # not iOS, and no offer from the browser yet
     assert page.evaluate(FAKE_PROMPT) is True  # settled: the offer answers as it is dispatched; the app's line replaces Chrome's own banner
@@ -115,17 +114,17 @@ MAC_FIREFOX = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:128.0) Gecko/2010
 ])
 def test_settings_always_says_how_to_install_in_this_browser(app, where, agent, init, says):
     """Settings has a row on installing that is always there, whatever the
-    drawer's line does: where the browser offers no prompt, the steps in
+    line on Home does: where the browser offers no prompt, the steps in
     that browser's words (Chrome's menu, Safari's Add to Dock, Share on an
     iPhone); in the installed app, that it is installed."""
     from playwright.sync_api import expect
     page, stub, errors = app(init=init, context={"user_agent": agent} if agent else None)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     if where == "ios":
         page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
         page.reload()
-        page.wait_for_selector(".thread-item")
-        expect(page.locator("#install")).to_be_hidden()  # the drawer's line hidden for 30 days
+        page.wait_for_selector("html[data-placed]", state="attached")
+        expect(page.locator("#install")).to_be_hidden()  # Home's line hidden for 30 days
     page.click("#open-settings")
     expect(page.locator("#install-row .s-label")).to_have_text("Install as an app")
     expect(page.locator("#install-how")).to_have_text(says)
@@ -133,20 +132,19 @@ def test_settings_always_says_how_to_install_in_this_browser(app, where, agent, 
     assert not errors, errors
 
 
-def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hidden(app):
+def test_settings_offers_the_browsers_install_prompt_while_the_line_on_home_is_hidden(app):
     """Where the browser offers its own prompt, the row in Settings is an
-    Install button that opens it, even while the drawer's line is hidden;
+    Install button that opens it, even while Home's line is hidden;
     once used, the row gives the steps in the browser's menu instead."""
     from playwright.sync_api import expect
     page, stub, errors = app(viewport={"width": 382, "height": 760},
                              context={"has_touch": True, "is_mobile": True})
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(FAKE_PROMPT)  # the browser's offer, which the app takes in place of its own banner
     expect(page.locator("#install")).to_be_hidden()
-    page.click("#menu")
     page.click("#open-settings")
     go = page.locator("#install-go")
     expect(go).to_be_visible()
@@ -163,7 +161,7 @@ def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hi
 def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     base = page.url.split("#")[0]
 
     def md(text):
@@ -174,9 +172,10 @@ def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     # Another origin, and this origin's other paths (a stored file), open outside the app's window.
     wait_for(lambda: md(f"[file]({base}api/files/f1) [away](https://e.example/chat/#/x) {base}")
              .count('target="_blank" rel="noopener noreferrer"'), equals=3)
-    page.evaluate("(s) => $('thread-list').prepend(markdown(s))", f"[weekly]({base}#/stream%3A9)")
-    page.click("#thread-list a:has-text('weekly')")
-    expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
+    page.evaluate("""(s) => { const d = h('div', { id: 'probe', css: { position: 'fixed', top: '0', left: '0', 'z-index': '99' } });
+        d.append(markdown(s)); document.body.append(d); }""", f"[weekly]({base}#/stream%3A9)")  # where no redraw reaches
+    page.click("#probe a:has-text('weekly')")
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
     assert len(page.context.pages) == 1
     assert not errors, errors
 
@@ -206,7 +205,7 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     expect(link).to_have_attribute("href", route)
     wait_for(lambda: link.get_attribute("target") is None)
     link.click()
-    expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
     expect(page.locator("#messages h3")).to_have_text("Monday")
     assert page.url == base + route
     page.wait_for_timeout(200)
@@ -230,7 +229,7 @@ def test_a_link_to_the_bots_own_address_routes_in_place(app):
     # A tapped notification on the bot's own address routes this window too.
     page.evaluate("(u) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: u } }))",
                   f"{BOT_URL}/#/stream%3A11")
-    expect(page.locator(".chan.active .c-name")).to_have_text("Scheduling")
+    expect(page.locator("#talk-name")).to_have_text("Scheduling")
     assert not opened and not errors, errors
 
 
@@ -239,7 +238,7 @@ def test_a_tapped_notification_keeps_its_route_on_another_copy(app):
     bot's own address, outside this copy, opens this copy at the url's #/
     route; anything else opens the app's start page."""
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     src = _function(read("bundle.js"), "appUrl")
     cases = {"https://copy.example.test/#/r1": "https://copy.example.test/#/r1",
              f"{BOT_URL}/#/stream%3A6/t%3A1/w1": "https://copy.example.test/#/stream%3A6/t%3A1/w1",
@@ -256,16 +255,16 @@ def test_a_tapped_notification_routes_the_open_window(app):
     to it when it is a route of this app and ignores anything else."""
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     base = page.url.split("#")[0]
     post = "(u) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: u } }))"
     for away in ("https://e.example/chat/#/stream%3A9", base + "api/files/f1#/stream%3A9", 42):
         page.evaluate(post, away)
     page.wait_for_timeout(100)
-    expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
-    page.evaluate(post, base + "#/stream%3A9")
-    expect(page.locator(".chan.active .c-name")).to_have_text("Ask Tacitus")
-    assert page.url == base + "#/stream%3A9"
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    page.evaluate(post, base + "#/stream%3A11")
+    expect(page.locator("#talk-name")).to_have_text("Scheduling")
+    assert page.url.startswith(base + "#/stream%3A11/")  # the place's newest topic
     assert not errors, errors
 
 
@@ -302,7 +301,7 @@ def test_the_composer_stays_above_the_keyboard(app):
 
 def test_the_service_worker_caches_no_api_response(app):
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate("navigator.serviceWorker.ready.then(() => true)")
     page.reload()
     open_thread(page, "Draft a reply")

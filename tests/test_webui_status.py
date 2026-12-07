@@ -15,7 +15,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, drawer_drawn, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, stub_factory, wait_for,
 )
 
 NOW = time.time()
@@ -63,7 +63,7 @@ def test_the_light_says_each_level_in_shape_and_words_and_follows_the_bot(app):
     expect(light).to_have_attribute("aria-label", "Status: All good")
     expect(light).to_have_class("icon light-btn lv-ok")
     wait_for(lambda: _shape(page, "#light-nav"), equals="circle.ring path.ink")
-    expect(page.locator("#light")).to_be_hidden()  # one light at a time: the menu's column on a wide screen
+    expect(page.locator(".light-btn")).to_have_count(1)  # one light, in the top bar
     expect(page.locator("#live")).to_be_hidden()  # no green dot beside it: the light says the connection
     stub.set_status(summary(SLOW))
     expect(light).to_have_attribute("aria-label", "Status: Outlook is not answering")
@@ -151,10 +151,10 @@ def test_the_sheet_lists_each_condition_opens_its_details_and_keeps_them_through
 def test_a_device_away_from_home_reads_the_plain_words_without_details(app):
     from playwright.sync_api import expect
     page, stub, errors = app(status=summary(SIGN_IN, NOTICE), **PHONE)
-    page.wait_for_selector("#light:not([hidden])", state="attached")
+    page.wait_for_selector("#light-nav:not([hidden])", state="attached")
     stub.status_details_ok = False  # as the bot answers a device away from home
     page.evaluate("loadLight()")
-    page.click("#light")
+    page.click("#light-nav")
     sheet = page.locator("#status")
     expect(sheet.locator(".cond")).to_have_count(2)
     expect(sheet.locator(".cond details")).to_have_count(0)
@@ -164,31 +164,27 @@ def test_a_device_away_from_home_reads_the_plain_words_without_details(app):
 
 
 def test_a_phones_top_bar_holds_the_light_with_nothing_overlapping_at_382px(app):
-    """At 382 px: the list's bar (Menu, the place's name, the light, New
-    conversation) and a conversation's bar (Back, its title, Claude, Mark
-    done, and the light only while something needs a look) overlap nowhere,
-    every control is 44 px, and nothing scrolls sideways. A notification's
-    address (#/status) opens the sheet."""
+    """At 382 px the top bar (the name, Find or ask, the light, Settings)
+    and the conversation's bar (its name, Earlier, New topic, Claude, Done)
+    overlap nowhere, every control is 44 px, and nothing scrolls sideways.
+    A notification's address (#/status) opens the sheet."""
     from playwright.sync_api import expect
     page, stub, errors = app(status=summary(), viewport={"width": 382, "height": 820},
                              context=PHONE["context"])
-    page.wait_for_selector(".thread-item")
-    drawer_drawn(page)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    first_drawn(page)
     overlaps = """(sel) => { const els = [...document.querySelectorAll(sel)].filter((e) => e.offsetParent);
       const r = els.map((e) => e.getBoundingClientRect()), out = [];
       for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++)
-        if (r[i].right > r[j].left + 0.5 && r[j].right > r[i].left + 0.5) out.push([els[i].id, els[j].id]);
-      return [els.map((e) => e.id), out]; }"""
-    list_bar = "#threads > .bar > :not(form, .light-wrap), #threads > .bar .light-btn"
-    expect(page.locator("#light")).to_be_visible()
-    wait_for(lambda: "light" in (got := page.evaluate(overlaps, list_bar))[0] and "new-thread" in got[0] and not got[1])
-    page.click(".thread-item >> nth=0")
-    page.wait_for_selector("#messages .msg")
-    expect(page.locator("#light-here")).to_be_hidden()  # green: calm, out of a conversation's bar
+        if (r[i].right > r[j].left + 0.5 && r[j].right > r[i].left + 0.5 && r[i].bottom > r[j].top + 0.5 && r[j].bottom > r[i].top + 0.5)
+          out.push([els[i].id || els[i].className, els[j].id || els[j].className]);
+      return [els.map((e) => e.id || e.className), out]; }"""
+    top = "#channels > .brand, #search-open, #light-nav, #open-settings"
+    expect(page.locator("#light-nav")).to_be_visible()
+    wait_for(lambda: "light-nav" in (got := page.evaluate(overlaps, top))[0] and "open-settings" in got[0] and not got[1])
     stub.set_status(summary(SIGN_IN))
-    expect(page.locator("#light-here")).to_be_visible()
-    wait_for(lambda: "light-here" in (got := page.evaluate(overlaps, "#thread > .bar > *"))[0] and "thread-state" in got[0]
-             and not got[1])
+    wait_for(lambda: "light-nav" in (got := page.evaluate(overlaps, top))[0] and not got[1])
+    wait_for(lambda: "thread-state" in (got := page.evaluate(overlaps, "#thread > .bar > *"))[0] and not got[1])
     wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     page.evaluate("location.hash = '#/status'")
     expect(page.locator("#status")).to_be_visible()
@@ -199,7 +195,7 @@ def test_a_phones_top_bar_holds_the_light_with_nothing_overlapping_at_382px(app)
 def test_a_bot_without_the_light_shows_none_and_asks_nothing(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#light-nav")).to_be_hidden()
     expect(page.locator("#light")).to_be_hidden()
     expect(page.locator("#live")).to_be_visible()  # the dot stays where there is no light

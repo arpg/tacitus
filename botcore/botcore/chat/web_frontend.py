@@ -3253,6 +3253,17 @@ class WebFrontend(ChatFrontend):
         # host without one, or one that fails, gives the blocks no project
         # and no deadline.
         self.request_context: Callable[[list[dict]], dict] | None = None
+        # The project rooms (docs/webchat.md, Home beside the conversation):
+        # a callable the host sets that answers {room id: {"id", "name"}},
+        # each room's project; /api/channels carries it on the room's row,
+        # and the app narrows Home to it. None: no row says its project.
+        self.room_projects: Callable[[], dict] | None = None
+        # The project room a new topic's words name (the host's own pack
+        # match): a callable the host sets, given the text, that answers
+        # {"channel", "project", "name"} or None. The answer to a new topic
+        # in the EA channel carries it as `suggest`, and the app offers
+        # "Move this to <project>" under the reply; nothing moves by itself.
+        self.project_hint: Callable[[str], dict | None] | None = None
         # The owner opened a thread (the read route): the host's own note of
         # it, as (channel, thread key); a failure is logged, the read stands.
         self.thread_opened: Callable[[str, str], Any] | None = None
@@ -4137,6 +4148,37 @@ class WebFrontend(ChatFrontend):
         cid = self._health_id()
         row = self.store.channel(cid) if cid else None
         return {cid} if row is not None and row["kind"] == "room" else set()
+
+    def projects_of_rooms(self) -> dict[str, dict]:
+        """{room id: {"id", "name"}} from the host (room_projects); {} without
+        one or when it fails (logged)."""
+        if self.room_projects is None:
+            return {}
+        try:
+            got = self.room_projects()
+        except Exception as e:
+            log.warning("web chat: the rooms' projects could not be read: %s", e)
+            return {}
+        return {str(k): {"id": str(v.get("id") or ""), "name": card_text.one_line(str(v.get("name") or ""), 60)}
+                for k, v in (got or {}).items() if isinstance(v, dict) and v.get("id")}
+
+    def room_hint(self, channel: str, text: str) -> dict | None:
+        """The room a new topic in the EA channel names (project_hint), as
+        {"channel", "project", "name"}, while that room is open; None for
+        another place, no hook, no match, or a failure (logged)."""
+        row = self.store.channel(channel) or {}
+        if self.project_hint is None or row.get("kind") != "main":
+            return None
+        try:
+            got = self.project_hint(text)
+        except Exception as e:
+            log.warning("web chat: no project hint: %s", e)
+            return None
+        room = self.store.channel(str((got or {}).get("channel") or "")) if isinstance(got, dict) else None
+        if not room or room.get("kind") != "room" or room.get("archived"):
+            return None
+        return {"channel": room["id"], "project": str(got.get("project") or ""),
+                "name": card_text.one_line(str(got.get("name") or room.get("name") or ""), 60)}
 
     def hidden_channels(self) -> set[str]:
         """The channels the drawer leaves out now: the diagnostic channels
@@ -5869,8 +5911,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 self._json(200, pusher.store.push_list())
                 return None
             if segs == ["channels"]:
-                hidden = fe.hidden_channels()
-                self._json(200, [{**c, "hidden": True} if c["id"] in hidden else c
+                hidden, projects = fe.hidden_channels(), fe.projects_of_rooms()
+                self._json(200, [{**c, **({"hidden": True} if c["id"] in hidden else {}),
+                                  **({"project": projects[c["id"]]} if c["id"] in projects else {})}
                                  for c in store.channels()])
                 return None
             if n == 3 and segs[0] == "channels" and segs[2] == "threads":
@@ -5981,9 +6024,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     raise _HttpError(400, "nonce is a short string")
                 # The app marks a canned text a tap sends (`tap`): the mark
                 # only takes the typed-words proof away, never gives it.
-                row, after = fe.web_message(segs[1], text, self._key(body.get("thread_key")), nonce,
-                                            tap=body.get("tap") is True)
-                self._json(200, row)
+                key = self._key(body.get("thread_key"))
+                row, after = fe.web_message(segs[1], text, key, nonce, tap=body.get("tap") is True)
+                hint = None if key else fe.room_hint(segs[1], text)
+                self._json(200, {**row, "suggest": hint} if hint else row)
                 return after
             if n == 3 and segs[0] == "channels" and segs[2] == "files":
                 return self._upload(segs[1])

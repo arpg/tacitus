@@ -190,7 +190,7 @@ def _home(src, *, fe=None, clock=None):
     h.hooks.reopen = lambda lid: seen["reopen"].append(lid) or {"ok": True}
     h.hooks.which = lambda qid, pick: seen["which"].append((qid, pick)) or {"ok": True, "said": "Recorded."}
     h.hooks.draft = lambda rid, words, answer: seen["drafts"].append((rid, words, answer)) or \
-        {"ok": True, "home": True, "said": "Drafting the reply. Its Send card comes to Action requests."}
+        {"ok": True, "home": True, "said": "Drafting the reply. Its Send card comes here when it is ready."}
     seen["notes"], seen["mail"] = [], []
     h.hooks.note = lambda info, words: seen["notes"].append((info, words)) or \
         {"ok": True, "said": "Tacitus is working on it."}

@@ -1211,6 +1211,7 @@ def _left_all(src: Sources) -> list[dict]:
         _conversations(out, src, set(held), held_convs)
         _noted(out, src)
     _rooms_left(out, src)
+    _filed(out)
     rank = {"overdue": 0, "soon": 1, "calm": 2}
     kinds = {"request": 0, "proposal": 1, "which": 1, "question": 1, "room": 1, "reply": 2, "item": 3,
              "letter": 3, "case": 3, "conversation": 4}
@@ -1219,6 +1220,30 @@ def _left_all(src: Sources) -> list[dict]:
     for x in out:
         x["_seen"] = seen_as(src, x)
     return out[:_setting("home.left_max", LEFT_MAX)]
+
+
+def _filed(out: list[dict]) -> None:
+    """Each item with no `project` gets the name of the project its row or
+    its mail thread is filed under (web_requests._projects, as a request's
+    block gets it), so a project's colour on Home narrows to it. A store
+    that cannot be read names none."""
+    want = [x for x in out if not x.get("project") and (x.get("_lid") or x.get("_conv"))]
+    if not want:
+        return
+    try:
+        try:
+            import web_requests as _wr
+        except ModuleNotFoundError:
+            from preprocessor import web_requests as _wr
+        by_row, by_conv = _wr._projects(sorted({str(x.get("_lid")) for x in want if x.get("_lid")}),
+                                        sorted({str(x.get("_conv")) for x in want if x.get("_conv")}), None)
+    except Exception as e:
+        log.debug("home: no projects for the items: %s", e)
+        return
+    for x in want:
+        name = by_row.get(str(x.get("_lid") or "")) or by_conv.get(str(x.get("_conv") or ""))
+        if name:
+            x["project"] = _plain(name, 60)
 
 
 # The longest project name a room's offer shows, cut on a word.
@@ -1682,7 +1707,7 @@ def since(src: Sources, got: list[dict], gone: list[dict]) -> dict | None:
              and not r.get("working")]
     if fresh:
         first = next((x for x in new_reqs if x.get("_rid") == str(fresh[0].get("id") or "")), None)
-        lines.append(({"text": f"{_n(len(fresh), 'new request')} in Action requests.",
+        lines.append(({"text": f"{_n(len(fresh), 'new card')} to tap.",
                        **({"href": first["href"]} if first else {})}, ["new_requests", len(fresh)]))
     mine = [d for d in gone if d["kind"] == "closed" and d["by"] == "tacitus"]
     yours = [d for d in gone if d["by"] == "you"]

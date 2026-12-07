@@ -73,6 +73,11 @@ does; `room_changes` records each. A fixed place answers 400 (the EA
 channel and the DM to a mute too), a name another room has 409. The
 digests start muted, as the bot's do.
 
+The room's row names its project ({"id", "name"}), as the bot's
+room_projects does, and a new topic posted in the EA channel whose words
+hold a key of `hints` (by default "example project") answers with
+`suggest`, that room, as the bot's project_hint does.
+
 `debug` (True or False; None, the default, leaves both out) adds the
 health room, with a made-up report in it, and the Debug mode switch in
 the Settings menu (/api/me names `debug`). While it is False the room's
@@ -632,6 +637,9 @@ class Stub:
         self.reply_hold = threading.Event()  # cleared, the draft waits until a test sets it again
         self.reply_hold.set()
         self.request_context: dict[str, dict] = {}  # message id -> {"project", "due", "starts"}
+        # The room a new topic in the EA channel names (WebFrontend.room_hint): words -> room id; the answer to a
+        # post of a new topic whose text holds the words carries `suggest`, as the bot's does.
+        self.hints: dict[str, str] = {"example project": ROOM}
         self.tags: dict[str, str] = {}  # message id -> the tag it was posted under (a Replies row)
         self.names: dict[str, str] = {}  # thread key -> the name the owner gave it
         # Each stream request: its Last-Event-ID header and its ?since=.
@@ -646,7 +654,8 @@ class Stub:
             MAIN: {"id": MAIN, "name": "ea", "kind": "main", "archived": False},
             SCHED: {"id": SCHED, "name": "ea-scheduling", "kind": "sched", "archived": False},
             ROOM: {"id": ROOM, "name": "ea-example-project", "kind": "room", "archived": False,
-                   "description": "A made-up project room", "color": "#0076BA"},
+                   "description": "A made-up project room", "color": "#0076BA",
+                   "project": {"id": "example-project", "name": "Example project"}},
             OLD: {"id": OLD, "name": "ea-old-project", "kind": "room", "archived": True, "color": "#929292"},
             DIGEST: {"id": DIGEST, "name": "Mail digests", "kind": "digest", "archived": False,
                      "muted": True},
@@ -1069,7 +1078,7 @@ class Stub:
         m = self.add(DM, ":hourglass_flowing_sand: Drafting the reply" + (f": {said}." if said else "."),
                      kind="status", event="status")
         return {"ok": True, "channel": DM, "id": m["id"],
-                "said": "Drafting the reply. Its Send card comes to Action requests."}
+                "said": "Drafting the reply. Its Send card comes here when it is ready."}
 
     def home_act(self, body: dict):
         """POST /api/home/act: (the answer, a call to run once it is sent)."""
@@ -1444,6 +1453,8 @@ class Stub:
         m = self.add(channel, text, author="owner", kind="file" if file else "message",
                      thread_key=thread_key, file=file, event="file" if file else "message")
         self.posts.append({"channel": channel, "text": text, "thread_key": thread_key, "file": file})
+        room = next((self.channels.get(r) for w, r in self.hints.items() if channel == MAIN and not thread_key
+                     and w in text.lower()), None)
         self.post_nonces.append(nonce)
         if self.echo:
             def later():
@@ -1455,6 +1466,9 @@ class Stub:
                 self.add(channel, reply, thread_key=m["thread_key"], event="message")
                 self.change(m, "reaction", reactions=["white_check_mark"])
             threading.Timer(0.3, later).start()
+        if room and not room.get("archived"):
+            return {**self.view(m), "suggest": {"channel": room["id"], "project": (room.get("project") or {}).get("id", ""),
+                                                "name": (room.get("project") or {}).get("name", room["name"])}}
         return self.view(m)
 
     def intake(self, files: list[tuple[str, bytes]], text: str, nonce: str | None = None) -> dict:

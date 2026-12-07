@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, drawer_drawn, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, first_drawn, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -43,9 +43,8 @@ def home_app(app, state="normal", **kw):
 def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app, push=True)
-    expect(page).to_have_url(f"{page.url.split('#')[0]}#/home")
+    expect(page).to_have_url(re.compile(r"#/stream%3A9/"))  # Home, with the EA channel's newest topic beside it
     p = stub.home
-    expect(page.locator("#channel-name")).to_have_text("Home")
     expect(page.locator(".h-greet")).to_have_text(p["greeting"]["text"])
     expect(page.locator(".h-day")).to_have_text(p["day"])
     t = p["tally"]
@@ -59,8 +58,7 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     expect(items.nth(1).locator(".h-item")).to_have_attribute("aria-expanded", "false")  # it opens in place
     # Home has no Send of its own: the buttons stay in the request's block
     wait_for(lambda: page.locator(".h-page").get_by_role("button", name="Send", exact=True).count(), equals=0)
-    expect(page.locator("#home-link")).to_have_class("chan home-link active")
-    expect(page.locator("#thread")).to_be_hidden()  # Home takes the conversation's room on a wide screen
+    expect(page.locator("#thread")).to_be_visible()  # the conversation beside Home on a wide screen
     wait_for(lambda: stub.home_gets)
     assert stub.home_gets[0] == {"tz": F.ZONE_NAME, "dev": stub.home_gets[0]["dev"], "checkin": True}
     assert re.fullmatch(r"[0-9a-f]{16}", stub.home_gets[0]["dev"])  # this browser's own key (Follow where I am)
@@ -68,18 +66,18 @@ def test_the_app_opens_on_home_with_the_greeting_the_split_and_what_is_left(app)
     assert not errors, errors
 
 
-def test_a_bot_without_home_opens_on_ask_tacitus(app):
+def test_a_bot_without_home_opens_on_the_conversation(app):
     from playwright.sync_api import expect
     page, _stub, errors = app()
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
-    expect(page.locator("#home-link")).to_be_hidden()
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#threads")).to_be_hidden()
     assert not errors, errors
 
 
 def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_conversation(app):
-    """Opened in place, a request's card leads to its block in Action
-    requests (Send stays there); any other item's one Ask opens a
-    conversation where Tacitus names it, and nothing is sent for the owner."""
+    """Opened in place, a request's item shows its card there, with its
+    Send; any other item's one Ask opens a topic where Tacitus names it,
+    and nothing is sent for the owner."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = home_app(app)
@@ -91,11 +89,8 @@ def test_a_request_opens_its_block_there_and_an_item_asks_about_itself_in_a_new_
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}  # the card the stub holds
     first = page.locator(".h-main .h-block").first
     first.locator(".h-item").click()
-    first.get_by_role("link", name="Open it in Action requests").click()
-    expect(page.locator("#channel-name")).to_have_text("Action requests")
-    expect(page.locator(f".req[data-id='{card['id']}'] .req-body")).to_be_visible()
-    page.click("#home-link")
-    expect(page.locator(".h-greet")).to_be_visible()
+    expect(first.locator(".h-req .card button:has-text('Send')")).to_be_visible()
+    first.locator(".h-item").click()
     second = page.locator(".h-main .h-items > li").nth(1)
     second.locator(".h-item").click()
     expect(second.get_by_role("button", name="Ask", exact=True)).to_have_count(1)  # one Ask on the card
@@ -113,7 +108,6 @@ def test_the_next_gap_opens_the_first_things_card(app):
     first = page.locator(".h-main .h-block").first
     expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(first.locator(".h-item")).to_be_focused()
-    expect(page.locator("#channel-name")).to_have_text("Home")
     assert not errors, errors
 
 
@@ -228,30 +222,13 @@ def test_the_briefing_waits_at_the_bottom_and_a_link_opens_it(app):
     rep = page.locator("#home-morning-briefing")
     expect(rep.locator("summary")).to_have_text("This morning's briefing")
     expect(rep).not_to_have_attribute("open", "")
-    page.locator(".h-since a", has_text="new requests").wait_for()
+    page.locator(".h-since a", has_text="new cards").wait_for()
     page.evaluate("goTo('#/home/morning-briefing')")
     expect(rep).to_have_attribute("open", "")
     expect(rep.locator(".text")).to_contain_text("Get done today")
     rep.locator(".btn", has_text="Ask").click()
     expect(page.locator("#text")).to_have_value("About this morning's briefing: ")
     assert not errors, errors
-
-
-def test_a_foldable_open_gives_home_and_action_requests_the_whole_width(app):
-    """Between 600 and 999px the channels are a drawer, so a full page
-    starts at the left edge in both orientations."""
-    from playwright.sync_api import expect
-    for width, height in ((669, 951), (951, 669)):
-        page, stub, errors = home_app(app, viewport={"width": width, "height": height},
-                                      context={"has_touch": True, "is_mobile": True, **CLOCK})
-        expect(page.locator(".h-greet")).to_be_visible()
-        for place in ("home", "requests"):
-            if place == "requests":
-                page.evaluate("location.hash = '#/stream%3A7'")
-                page.wait_for_selector("body.requests")
-            wait_for(lambda: ((box := page.locator("#threads").bounding_box())["x"], box["width"]), equals=(0, width),
-                     msg=(place, width))
-        assert not errors, errors
 
 
 def test_since_and_done_link_to_their_places_and_back_returns_home(app):
@@ -265,9 +242,9 @@ def test_since_and_done_link_to_their_places_and_back_returns_home(app):
     stub.set_home(p)
     page.locator(f".h-since a[href='{href}']").click()
     expect(page.locator("#messages .msg").first).to_be_visible()
-    page.click("#back")
-    expect(page.locator(".h-greet")).to_be_visible()
-    expect(page.locator("#channel-name")).to_have_text("Home")
+    page.click("#back")  # the conversation slides down: Home in view
+    expect(page.locator("#messages")).to_be_hidden()
+    expect(page.locator(".h-since")).to_be_in_viewport()  # Home where the owner left it
     assert not errors, errors
 
 
@@ -285,11 +262,12 @@ def test_the_question_of_the_day_opens_a_conversation_for_the_answer(app):
 def test_the_brand_and_the_home_row_lead_home(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
-    drawer_drawn(page)
-    page.click("#channels .chan:has-text('Ask Tacitus')")
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
+    first_drawn(page)
+    page.click("#channel-list .chip.room")
+    expect(page.locator(".h-lens")).to_be_visible()
     page.click("#channels .brand")
-    expect(page.locator("#channel-name")).to_have_text("Home")
+    expect(page.locator(".h-lens")).to_have_count(0)  # Home, Everything
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
     assert not errors, errors
 
 
@@ -309,6 +287,13 @@ def test_settings_home_saves_the_tone_and_the_briefings_place(app):
     assert stub.home_posts[1] == {"briefing": "post"}
     wait_for(lambda: stub.home_settings, equals={"tone": "facts", "push": "plain", "briefing": "post",
                                                   "evening": "short"})
+    # How hard the line nudges: its row beside the line's tone, plain to start, saved on change
+    expect(page.locator("#home-rows input[name='push'][value='plain']")).to_be_checked()
+    expect(page.locator("#home-push")).to_have_text("How hard the line nudges")
+    page.click("#home-rows label:has-text('Push')")
+    wait_for(lambda: stub.home_posts[-1], equals={"push": "push"})
+    expect(page.locator("#home-rows input[name='push'][value='push']")).to_be_checked()
+    wait_for(lambda: stub.home_settings["push"], equals="push")
     assert not errors, errors
 
 

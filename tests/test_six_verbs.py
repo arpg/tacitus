@@ -307,7 +307,6 @@ def test_no_retired_label_comes_back():
 def test_the_web_app_thread_buttons_are_done_and_not_done():
     js = (ROOT / "botcore/botcore/chat/webui/app.js").read_text(encoding="utf-8")
     assert "=== 'done' ? 'Not done' : 'Done'" in js
-    assert "`Done (${rows.length})`" in js
 
 
 def test_typed_verbs_reach_the_older_words():

@@ -1,8 +1,8 @@
 """The web app in a browser: the app teaches itself.
 
-A welcome shown once per browser (and again from the drawer) whose
-examples fill the composer, a New room dialog that asks the bot in the EA
-channel, and empty lists that say what each place is for.
+A welcome shown once per browser (and again from Settings) whose examples fill the
+composer, a New project dialog that asks the bot in the EA channel, and a
+first topic that offers an example.
 
 The browser fixtures (one Chromium per file, a fresh context and stub per
 test) and the helpers more than one file uses are in tests/webui_browser.py;
@@ -15,18 +15,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
-    DM_NOTE, PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SIZES, SMALL_TARGETS, app, browser, stub_factory, wait_for,
 )
 from plain_words import JARGON  # noqa: E402
 
 
-def _drawer(page, size):
-    if size == "phone":
-        page.click("#menu")
-
-
 @SIZES
-def test_the_welcome_shows_once_and_again_from_the_drawer(app, size):
+def test_the_welcome_shows_once_and_again_from_settings(app, size):
     from playwright.sync_api import expect
     page, stub, errors = app(welcome=True, **(PHONE if size == "phone" else {}))
     dlg, card = page.locator("#welcome"), page.locator("#welcome-cards > section.on")
@@ -52,13 +47,13 @@ def test_the_welcome_shows_once_and_again_from_the_drawer(app, size):
             expect(dlg).to_be_visible()  # the swipe began on an example, and did not tap it
     page.click("#welcome-next")
     expect(card.locator("h2")).to_have_text("Nothing goes out without you")
-    expect(card).to_contain_text("a request lands in Action requests with a Send or Create button. "
+    expect(card).to_contain_text("it waits for you with a Send or Create button, on Home and in the conversation. "
                                  "Nothing is sent until you tap it.")
     expect(page.locator("#welcome-dots")).to_have_attribute("aria-label", "Card 2 of 3")
     page.keyboard.press("ArrowRight")
-    expect(card.locator("h2")).to_have_text("Needs you")
-    expect(card).to_contain_text("The Needs you list at the top gathers the conversations waiting on your answer. "
-                                 "Buttons to tap wait in Action requests. Tap Done when a conversation is finished.")
+    expect(card.locator("h2")).to_have_text("Home and your projects")
+    expect(card).to_contain_text("Home lists what waits for you, with the conversation beside it (on a phone, the bar "
+                                 "at the bottom). A colour at the top shows one project: its list and its own conversation.")
     expect(page.locator("#welcome-next")).to_have_text("Done")
     expect(page.locator("#welcome-skip")).to_be_hidden()
     page.click("#welcome-next")
@@ -66,18 +61,16 @@ def test_the_welcome_shows_once_and_again_from_the_drawer(app, size):
     wait_for(lambda: page.evaluate("localStorage.getItem('tacitus-welcome-seen')") == "1")  # on the close event
     # Closed once, it stays closed in this browser.
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#tour-again")).to_be_attached()
     page.wait_for_timeout(300)
     expect(dlg).to_be_hidden()
     # Settings, then "How Tacitus works" opens it again at the first card, the menu closed; Escape closes it.
-    _drawer(page, size)
     page.click("#open-settings")
     page.click("#tour-again")
     expect(dlg).to_be_visible()
     expect(page.locator("#settings")).to_be_hidden()
     expect(card.locator("h2")).to_have_text("Ask in plain words")
-    expect(page.locator("body")).not_to_have_class(re.compile("drawer"))
     page.keyboard.press("Escape")
     expect(dlg).to_be_hidden()
     assert not errors, errors
@@ -91,8 +84,8 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
     page.locator("#welcome .example", has_text="Reply to Sam").click()
     expect(page.locator("#welcome")).to_be_hidden()
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9/%2B") + "$"))
-    expect(page.locator("#thread-title")).to_have_text("New conversation")
-    expect(page.locator("#messages .empty")).to_have_text("Write your message below. It starts a new conversation.")
+    expect(page.locator("#thread-title")).to_have_text("New topic")
+    expect(page.locator("#messages .empty")).to_have_text("Write your message below. It starts a new topic.")
     expect(page.locator("#text")).to_be_focused()
     expect(page.locator("#composer")).to_be_in_viewport()
     wait_for(lambda: page.input_value("#text"), equals="Reply to Sam and say Tuesday works.")
@@ -108,38 +101,43 @@ def test_an_example_fills_the_composer_in_the_ea_channel(app, size):
     assert not errors, errors
 
 
-def test_no_new_room_button_in_a_mode_without_rooms(app):
+def test_no_new_project_in_a_mode_without_rooms(app):
     """The assistant mode has one chat and no project rooms: /api/me says
-    rooms false and the app shows no New room button."""
+    rooms false, More offers no New project and the box has no project tag."""
     from playwright.sync_api import expect
-    page, _stub, errors = app(rooms=False)
-    page.wait_for_selector(".thread-item")
-    expect(page.locator("#new-room")).to_be_hidden()
+    import webui_stub_server as W
+    page, stub, errors = app(rooms=False)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    stub.channels.pop(W.ROOM)
+    page.reload()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#all-rooms")
+    expect(page.locator("#room-menu").get_by_role("button", name="New project")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(page.locator("#tag")).to_be_hidden()
     page2, _stub2, _ = app(rooms=True)
-    page2.wait_for_selector(".thread-item")
-    expect(page2.locator("#new-room")).to_be_visible()
+    page2.wait_for_selector("html[data-placed]", state="attached")
+    page2.click("#all-rooms")
+    expect(page2.locator("#room-menu").get_by_role("button", name="New project")).to_be_visible()
     assert not errors, errors
 
 
 @SIZES
-def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app, size):
+def test_new_project_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app, size):
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
-    page.wait_for_selector(".thread-item")
-    _drawer(page, size)
-    btn = page.locator("#new-room")
-    expect(btn).to_have_text("New room")
-    # beside New message, in the row under the menu's header
-    wait_for(lambda: page.evaluate("[...$('new-row').children].map((b) => b.id)"), equals=["new-message", "new-room"])
-    wait_for(lambda: page.evaluate("$('new-row').previousElementSibling.tagName"), equals="HEADER")
-    btn.click()
+    page.wait_for_selector("html[data-placed]", state="attached")
+    open_new = lambda: (page.click("#all-rooms"), page.locator("#room-menu").get_by_role("button", name="New project").click())  # noqa: E731
+    open_new()
     dlg, name = page.locator("#room"), page.locator("#room-name")
     expect(dlg).to_be_visible()
+    expect(page.locator("#room-title")).to_have_text("New project")
     expect(name).to_be_focused()
     expect(page.locator("label[for=room-name]")).to_have_text("What is the project called?")
-    expect(page.locator("#room-hint")).to_have_text("A room keeps one ongoing project together: its people, mail "
-                                                    "and decisions. Most people never need one on day one.")
+    expect(page.locator("#room-hint")).to_have_text("A project gets a colour at the top and a conversation of its own, "
+                                                    "which keeps its people, mail and decisions together. Most people "
+                                                    "never need one on day one.")
     if size == "phone":
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
     # An empty name is refused where it is typed.
@@ -151,16 +149,15 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     page.keyboard.press("Enter")
     expect(page.locator("#room-error")).to_be_visible()
     assert not stub.posts
-    # Cancel and Escape close it and leave the drawer as it was.
+    # Cancel and Escape close it.
     page.click("#room-cancel")
     expect(dlg).to_be_hidden()
-    btn.click()
+    open_new()
     expect(page.locator("#room-error")).to_be_hidden()
     wait_for(lambda: name.input_value(), equals="")
     page.keyboard.press("Escape")
     expect(dlg).to_be_hidden()
-    expect(btn).to_be_visible()
-    btn.click()
+    open_new()
     name.fill("  Spring   tour ")
     page.click("#room-open")
     wait_for(lambda: stub.posts)
@@ -169,7 +166,7 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9/" + key) + "$"))
     expect(dlg).to_be_hidden()
     expect(page.locator("#messages .msg.own")).to_contain_text("open a room for Spring tour")
-    # The bot answers there, and the room arrives in the drawer.
+    # The bot answers there, and the project's colour arrives at the top.
     expect(page.locator("#messages .msg.bot")).to_contain_text("Opened #ea-spring-tour")
     expect(page.locator("#channel-list .c-name", has_text=re.compile("^spring-tour$"))).to_have_count(1)
     if size == "phone":
@@ -178,32 +175,28 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
 
 
 @SIZES
-def test_an_empty_list_says_what_the_place_is_for(app, size):
+def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(app, size):
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
+    url = page.url.split("#")[0]
+    page.goto("about:blank")  # the first page's reads and read marks end with it
     stub.messages[:] = [m for m in stub.messages if m["channel"] not in (W.DM, W.MAIN, W.SCHED, W.ROOM)]
-    page.reload()
-    empty = page.locator("#thread-list .empty")
-    expect(empty.locator("p")).to_have_text("Ask for something. For example:")  # Ask Tacitus opens first
-    expect(page.locator("#thread-list .filters")).to_have_count(0)  # nothing to filter
-    page.evaluate("location.hash = '#/stream%3A7'")
-    expect(page.locator("#thread-list .place-note")).to_have_text(DM_NOTE)
-    expect(empty).to_have_text("Nothing waits for you now.")
-    for where, says in (("r1", "This room is for one project. Ask about it here and Tacitus keeps track of it."),
-                        ("stream%3A11", "Tacitus finds meeting times here."),
-                        ("digests", "Tacitus posts your mail digests here; it does not read replies.")):
-        page.evaluate(f"location.hash = '#/{where}'")
-        expect(empty).to_have_text(says)
-    page.evaluate("location.hash = '#/stream%3A9'")
-    expect(empty.locator("p")).to_have_text("Ask for something. For example:")
+    page.goto(url)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    empty = page.locator("#messages .empty")
+    expect(empty.locator("p")).to_have_text("Ask for something. For example:")  # the EA channel opens first, on a new topic
     example = empty.locator(".example")
     expect(example).to_have_text("Find me an hour with Dana next week.")
     wait_for(lambda: [t for t in empty.all_inner_texts() if JARGON.search(t)], equals=[])
+    page.evaluate("location.hash = '#/r1'")
+    expect(page.locator("#messages .empty")).to_have_text("Write your message below. It starts a new topic.")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    page.locator("#channel-list .chip").first.click()
     if size == "phone":
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
-    example.click()
+    empty.locator(".example").click()
     expect(page).to_have_url(re.compile(re.escape("#/stream%3A9/%2B") + "$"))
     expect(page.locator("#text")).to_be_focused()
     wait_for(lambda: page.input_value("#text"), equals="Find me an hour with Dana next week.")

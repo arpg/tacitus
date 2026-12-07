@@ -229,7 +229,7 @@ def test_a_phone_in_another_time_zone_is_travel_and_an_old_trip_is_over():
 def test_since_counts_from_the_visit_before_and_links_where_it_can():
     p = F.payload()
     lines = [x["text"] for x in p["since"]["lines"]]
-    assert lines == ["2 new requests in Action requests.", "Tacitus closed 1 item.",
+    assert lines == ["2 new cards to tap.", "Tacitus closed 1 item.",
                      "You finished 3 things.", "1 conversation has a new answer."]
     assert p["since"]["lines"][0]["href"] == "#/dm/tw41/w41"
     src = F.sources()

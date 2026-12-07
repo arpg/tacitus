@@ -120,32 +120,6 @@ def test_a_cancel_shows_on_the_card_and_the_question_comes_under_it(app):
     assert not errors, errors
 
 
-def test_action_requests_links_to_the_card_and_counts_it(app):
-    """Action requests lists the card as a link to it in its conversation,
-    never as a copy with buttons; its count holds it while it waits; the
-    link opens the conversation on the card."""
-    from playwright.sync_api import expect
-    page, stub, errors, ask, card = _open(app)
-    wait_for(lambda: page.evaluate("(S.channels.find((c) => c.kind === 'dm') || {}).waiting"), equals=1)
-    page.evaluate(f"location.hash = '#/{quote(W.DM, safe='')}'")
-    block = page.locator(f"#thread-list .reqs:not(.done) > .req[data-id='{card['id']}']")
-    expect(block.locator(".req-act")).to_have_text("Send email")
-    expect(block.locator(".req-where")).to_have_text("In Ask Tacitus")
-    link = block.locator("a.req-head")
-    expect(link).to_have_attribute("href", f"#/{quote(W.MAIN, safe='')}/{ask['thread_key']}/{card['id']}")
-    expect(block.locator("button, .card")).to_have_count(0)  # no second copy, no second Send
-    link.click()
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
-    expect(page.locator(f"{THREAD_MSGS}.hit[data-id='{card['id']}']")).to_be_visible()
-    # answered, it leaves the count and the waiting list
-    m = next(x for x in stub.messages if x["id"] == card["id"])
-    stub.change(m, "status", kind="status", text=":white_check_mark: Sent.")
-    wait_for(lambda: page.evaluate("(S.channels.find((c) => c.kind === 'dm') || {}).waiting"), equals=0)
-    page.evaluate(f"location.hash = '#/{quote(W.DM, safe='')}'")
-    expect(page.locator(f"#thread-list .reqs:not(.done) > .req[data-id='{card['id']}']")).to_have_count(0)
-    assert not errors, errors
-
-
 def test_home_lists_the_card_with_a_link_to_its_conversation(app):
     from playwright.sync_api import expect
     held: dict = {}
@@ -181,23 +155,20 @@ def test_home_lists_the_card_with_a_link_to_its_conversation(app):
 
 
 def test_settings_offers_the_conversation_and_keeps_a_stored_choice(app):
-    """An install that stored On Home keeps it, with its cards in Action
-    requests; In the conversation is the third choice, and the bot reads
+    """An install that stored On Home keeps it, with its cards in their
+    Home items; In the conversation is the other choice, and the bot reads
     it at once."""
     from playwright.sync_api import expect
     page, stub, errors = app(home_src=_home, one_list=True, context=CLOCK)
     page.click("#open-settings")
     page.click("#go-home")
     expect(page.locator("input[name='answers'][value='home']")).to_be_checked()
-    expect(page.locator("#home-rows input[name='answers']")).to_have_count(3)
+    expect(page.locator("#home-rows input[name='answers']")).to_have_count(2)  # Action requests is no place
     page.click("#home-rows label:has-text('In the conversation')")
     wait_for(lambda: stub.home_posts and stub.home_posts[-1], equals={"answers": "thread"})
     expect(page.locator("#home-note")).to_have_text("Saved.")
     expect(page.locator("input[name='answers'][value='thread']")).to_be_checked()
     wait_for(lambda: (stub.one_list, stub.cards_in_thread), equals=(True, True))
-    page.click("#home-rows label:has-text('In Action requests')")
-    wait_for(lambda: stub.home_posts[-1], equals={"answers": "requests"})
-    wait_for(lambda: (stub.one_list, stub.cards_in_thread), equals=(False, False))
     assert not errors, errors
 
 

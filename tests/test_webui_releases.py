@@ -34,7 +34,7 @@ def test_verify_bundle_checks_the_signature_the_key_and_the_hash(app):
     changed manifest or signature, or a field it does not know is refused."""
     pytest.importorskip("cryptography")
     page, stub, errors = app(sign=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     out = page.evaluate("""async ([doc, hash]) => {
         const res = {};
         const run = async (name, ...args) => {
@@ -68,11 +68,11 @@ def test_the_worker_serves_the_signed_app_and_refuses_a_changed_file(app):
     pytest.importorskip("cryptography")
     from playwright.sync_api import expect
     page, stub, errors = app(sign=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     trusted = wait_for(lambda: _worker_state(page, "trusted"), 15)
     assert trusted["hash"] == stub.bundle.hash and trusted["pin"] is False
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: page.evaluate("Boolean(navigator.serviceWorker.controller)"))
     assert not errors, errors
 
@@ -88,7 +88,7 @@ def test_the_worker_serves_the_signed_app_and_refuses_a_changed_file(app):
 
     stub.files_served.clear()
     page.click("text=Check again")
-    page.wait_for_selector(".thread-item", timeout=15000)
+    page.wait_for_selector("html[data-placed]", state="attached", timeout=15000)
     assert wait_for(lambda: _worker_state(page, "trusted"), 15)["hash"] == stub.bundle.hash
     wait_for(lambda: _worker_state(page, "refused") is None)
 
@@ -105,19 +105,19 @@ def test_the_worker_serves_its_checked_copy_while_the_proxy_answers_an_error(app
     pytest.importorskip("cryptography")
     from playwright.sync_api import expect
     page, stub, errors = app(sign=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: _worker_state(page, "trusted"), 15)
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: page.evaluate("Boolean(navigator.serviceWorker.controller)"))
     wait_for(lambda: _kept(page, "favicon.svg") is not None)
     stub.files_down["favicon.svg"] = 502
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: page.evaluate(LOGO))
     stub.files_down.update({"index.html": 502, "app.js": 503})
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     wait_for(lambda: page.evaluate(LOGO))
     assert not errors, errors
 
@@ -208,7 +208,7 @@ def test_an_open_app_offers_a_release_the_bot_signs_and_takes_it_on_update(brows
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(bot["public"] + "/")
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         first = fe.bundle_hash()
         wait_for(lambda: (_worker_state(page, "trusted") or {}).get("hash") == first, 15)
         expect(page.locator("#app-update")).to_be_hidden()
@@ -218,12 +218,11 @@ def test_an_open_app_offers_a_release_the_bot_signs_and_takes_it_on_update(brows
         assert fe.refresh_bundle() != first
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
         expect(page.locator("#app-update")).to_contain_text(line)
-        expect(page.locator("#update-note")).to_have_text(line)
         wait_for(lambda: page.evaluate("window.__open") is True)  # no reload in the middle of a conversation
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         page.click("#app-update-go")
         page.wait_for_function("window.__open === undefined", timeout=15000)
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=css.decode())
         expect(page.locator("#app-update")).to_be_hidden()
         assert not errors, errors
@@ -264,12 +263,11 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         (webui / "app.css").write_bytes(old + b"\n/* not signed */\n")
         with caplog.at_level(logging.INFO, logger="chat.web"):
             page.reload()
-            expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+            expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
             wait_for(lambda: any('"what": "update"' in r.getMessage() and "app.css does not match the manifest"
                                  in r.getMessage() for r in caplog.records), 20)
         wait_for(lambda: _kept(page, "app.css"), equals=old.decode())
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=first)
-        expect(page.locator("#update-note")).to_be_hidden()
         # The worker hashes what the page hands it again, and keeps nothing that differs.
         out = page.evaluate("""async () => toWorker({ fromRelay: await call('GET', '/bundle'),
             files: { 'app.css': { type: 'text/css', bytes: new TextEncoder().encode('body {}').buffer } } })""")  # settled: the worker's own answer to this message
@@ -281,18 +279,16 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         del fe.note_served
         (webui / "app.css").write_bytes(new)
         page.reload()
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         page.evaluate("window.__open = true")
         expect(page.locator("#app-update")).to_be_visible(timeout=20000)
-        expect(page.locator("#update-note")).to_have_text(line)
         wait_for(lambda: page.evaluate("window.__open") is True)  # no reload in the middle of a conversation
         wait_for(lambda: _kept(page, "app.css"), equals=new.decode())
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         # The next start runs the new release from the worker's copy.
         page.reload()
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=new.decode())
-        expect(page.locator("#update-note")).to_be_hidden()
 
         # A release that changes only the page's policy: the bot signs it (headers.json),
         # and the worker's copy of the page takes it, through the relay.
@@ -306,7 +302,7 @@ def test_a_phone_off_the_tailnet_takes_a_new_release_through_the_relay(browser, 
         wait_for(lambda: _kept_headers(page, "index.html"), equals={k.lower(): v for k, v in fe.page_headers()["index.html"].items()})
         wait_for(lambda: _worker_state(page, "trusted")["headers"], equals=json.loads(fe.bundle.written["headers.json"]))
         assert page.reload().headers["content-security-policy"] == policy  # the next start runs under it
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         # A bot that signs no headers (an earlier release): a page it brings keeps the kept copy's.
         fe.page_headers = lambda: None
         html = (webui / "index.html").read_bytes() + b"<!-- the next release -->\n"
@@ -375,7 +371,7 @@ def test_a_relay_origin_phone_checks_its_app_and_presses_cards_when_the_owner_al
         expect(row.locator("label")).to_have_text("Allow card buttons on this phone")
         expect(box).not_to_be_checked()
         row.locator("button", has_text="Approve").click()
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=20000)
         (d,) = fe.relay.devices()
         assert d["pending"] is False and d["bundle_verified"] is True and d["cards_allowed"] is False
         expect(row).to_contain_text("not on your network", timeout=10000)
@@ -383,9 +379,10 @@ def test_a_relay_origin_phone_checks_its_app_and_presses_cards_when_the_owner_al
         wait_for(lambda: [_worker_state(page, "trusted")[k] for k in ("hash", "pin")], equals=[fe.bundle_hash(), True])
         wait_for(lambda: page.evaluate("loadPairing().then((r) => r.signKey)"), equals=fe.bundle.public)
         wait_for(lambda: page.evaluate("S.me.card_actions") is False)
-        page.evaluate("location.hash = '#/dm'")  # Action requests: the request opens in place
-        page.locator(".req:has-text('Send this draft?') .req-head").click()
-        expect(page.locator(".card button.primary")).to_be_disabled()
+        # its topic of the DM, opened beside Home (this bot has no Home to list it)
+        wait_for(lambda: page.evaluate("loadThreads('dm').then(() => (S.threads.get('dm').list || []).some((p) => p.kind === 'card'))"), 10)
+        page.evaluate("goTo(hashFor('dm', threadOf(newest(S.threads.get('dm').list).find((p) => p.kind === 'card'))))")
+        expect(page.locator(".card button.primary")).to_be_disabled(timeout=15000)
         expect(page.locator(".card .card-note")).to_contain_text("does not press card buttons")
         # Settings offers no pairing off the owner's own web chat, and no Models; Notifications stay.
         page.click("#open-settings")
@@ -399,14 +396,11 @@ def test_a_relay_origin_phone_checks_its_app_and_presses_cards_when_the_owner_al
         row.locator("input[type=checkbox]").check()
         wait_for(lambda: fe.relay.devices()[0]["cards_allowed"], 10)
         page.reload()
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=20000)
         wait_for(lambda: page.evaluate("S.me.card_actions") is True)
-        page.evaluate("location.hash = '#/dm'")
-        head = page.locator(".req:has-text('Send this draft?') .req-head")
-        if head.get_attribute("aria-expanded") == "true":
-            head.click()  # folded and opened again, the card draws its buttons as this device may press them
-        head.click()
-        page.locator(".req .card button.primary").click()
+        wait_for(lambda: page.evaluate("loadThreads('dm').then(() => (S.threads.get('dm').list || []).some((p) => p.kind === 'card'))"), 10)
+        page.evaluate("goTo(hashFor('dm', threadOf(newest(S.threads.get('dm').list).find((p) => p.kind === 'card'))))")  # the card, drawn as this device may press it
+        page.locator(".card button.primary").click()
         wait_for(lambda: any(getattr(m, "action_id", "") == "approve_send" for m in got), 10)
         assert not errors, errors
     finally:
@@ -452,7 +446,7 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
     contexts = []
     try:
         page, errors, device = _relay_origin_phone(browser, bot, contexts)
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=20000)
         first = fe.bundle_hash()
         wait_for(lambda: fe.relay.store.device_by_id(device).get("attested_bundle") == first, 15)
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=first)
@@ -479,8 +473,7 @@ def test_a_relay_origin_phone_takes_a_new_release_from_the_bot_through_the_relay
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"{rbase}/bundle.js", timeout=5) as r:
             assert r.read() == (WEBUI / "bundle.js").read_bytes()
         page.reload()
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
-        expect(page.locator("#update-note")).to_be_hidden()
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
         wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=css.decode())
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=new)
         assert fe.relay.devices()[0]["bundle_verified"] is True

@@ -31,7 +31,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, open_on_home, request_home, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -274,19 +274,16 @@ def letter_card(stub):
 
 
 @SIZES
-def test_action_requests_shows_the_briefing_above_the_case_card(app, size):
+def test_a_case_card_opened_on_home_has_its_briefing_above_it(app, size):
     from playwright.sync_api import expect
-    page, stub, errors = app(**(PHONE if size == "phone" else {}))
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = request_home(app, size)
+    page.wait_for_selector("html[data-placed]", state="attached")
     m = letter_card(stub)
     stub.request_context[m["id"]] = {"briefing": {"text": LONG, "by": "local", "at": time.time()}}
-    page.evaluate("location.hash = '#/stream%3A7'")
-    block = page.locator(f'.req[data-id="{m["id"]}"]')
-    expect(block.locator(".req-brief")).to_have_count(0)                  # folded block: no briefing yet
-    block.locator(".req-head").click()
+    block = open_on_home(page, stub, m)
     brief = block.locator(".req-brief")
     expect(brief.locator(".h-label")).to_have_text("What Tacitus knows")
-    wait_for(lambda: block.evaluate("(e) => [...e.querySelector('.req-body').children].map((c) => c.className)")[:2], equals=["req-brief", "card"])                                              # the briefing, then its card
+    wait_for(lambda: block.evaluate("(e) => [...e.querySelector('.h-req').children].map((c) => c.className)")[:2], equals=["req-brief", "card"])                                              # the briefing, then its card
     expect(brief.locator(".text")).to_have_class(re.compile(r"\bh-fold\b"))
     expect(brief.locator(".text")).to_contain_text("A new message from Rowan Vale")
     field = block.locator(".card-ask")
@@ -297,15 +294,16 @@ def test_action_requests_shows_the_briefing_above_the_case_card(app, size):
     expect(brief.locator(".text")).not_to_have_class(re.compile(r"\bh-fold\b"))
     expect(brief.get_by_role("button", name="Show less")).to_have_attribute("aria-expanded", "true")
     expect(field).to_have_value("Keep it to one page")                    # unfolded in place: the words stay
-    # a new request arriving draws the list again; the open block stays as it is
-    _request(stub, "Send this reply?")
-    expect(page.locator("#thread-list .reqs:not(.done) > .req")).to_have_count(2)
+    # a new request arriving reads the requests again; the open card stays as it is
+    other = _request(stub, "Send this reply?")
+    wait_for(lambda: page.evaluate(f"Boolean(reqOf('#/stream%3A7/{other['thread_key']}/{other['id']}'))"))
     expect(field).to_have_value("Keep it to one page")
     expect(brief.locator(".text")).not_to_have_class(re.compile(r"\bh-fold\b"))
     block.get_by_role("button", name="Draft the letter").click()
     wait_for(lambda: stub.clicks)
     assert stub.clicks[0]["action_id"] == "letter_draft" and stub.clicks[0]["text"] == "Keep it to one page"
     if size == "phone":
+        settled(page)
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
         wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
     assert not errors, errors
@@ -313,18 +311,15 @@ def test_action_requests_shows_the_briefing_above_the_case_card(app, size):
 
 def test_a_short_briefing_is_not_folded(app):
     from playwright.sync_api import expect
-    page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = request_home(app)
+    page.wait_for_selector("html[data-placed]", state="attached")
     m = letter_card(stub)
     stub.request_context[m["id"]] = {"briefing": {"text": "Now\n- Next due Tue, Dec 1, in 6 days: Harbor Tech PhD."}}
-    page.evaluate("location.hash = '#/stream%3A7'")
-    block = page.locator(f'.req[data-id="{m["id"]}"]')
-    block.locator(".req-head").click()
+    block = open_on_home(page, stub, m)
     expect(block.locator(".req-brief .text")).not_to_have_class(re.compile(r"\bh-fold\b"))
     expect(block.locator(".req-brief button")).to_have_count(0)
     other = _request(stub, "Send this reply?")
-    other_block = page.locator(f'.req[data-id="{other["id"]}"]')
-    other_block.locator(".req-head").click()
+    other_block = open_on_home(page, stub, other)
     expect(other_block.locator(".req-brief")).to_have_count(0)            # a card with no case has none
     assert json.dumps(stub.request_context).count("briefing") == 1
     assert not errors, errors

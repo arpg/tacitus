@@ -22,7 +22,7 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 def test_ctrl_k_and_cmd_k_open_find_or_ask_from_anywhere(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     box = page.locator("dialog#find")
     for combo in ("Control+k", "Meta+k"):  # Windows and Linux, then the Mac
         page.keyboard.press(combo)
@@ -40,7 +40,7 @@ def test_ctrl_k_and_cmd_k_open_find_or_ask_from_anywhere(app):
 def test_the_arrows_pick_the_row_enter_opens(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.keyboard.press("Control+k")
     items = page.locator("dialog#find .f-row")
     on = re.compile(r"\bon\b")
@@ -57,7 +57,7 @@ def test_the_arrows_pick_the_row_enter_opens(app):
 def test_slash_opens_the_box_outside_a_field_and_types_in_one(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.locator("#text").click()
     page.keyboard.type("a/b")
     expect(page.locator("#text")).to_have_value("a/b")

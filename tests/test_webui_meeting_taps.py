@@ -123,7 +123,7 @@ def test_a_tap_sends_once_and_the_item_shows_its_turn_as_a_notes(app):
     ((info, which),) = stub.tap_presses
     assert which == "times" and info["lid"] == "response-r1" and info["key"] == "conv-r1"
     expect(block.locator(".h-note")).to_have_text("")                            # one line, the note's, not two
-    wait_for(lambda: page.evaluate("location.hash"), equals="#/home")                    # he stays where he tapped
+    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)  # he stays on Home
     wait_for(lambda: len(stub.tap_presses), equals=1)
     assert not errors, errors
 

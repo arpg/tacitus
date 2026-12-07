@@ -83,7 +83,7 @@ def test_the_handoff_crypto_in_webcrypto_matches_the_shared_vectors(app):
     assert base64.urlsafe_b64decode(v["aad"] + "==") == v["salt"].encode() + v["mailbox"].encode()
     assert base64.urlsafe_b64decode(v["blob"] + "==")[:12].hex() == v["nonce"]
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     out = page.evaluate("""async ([v, pairs]) => {
         const said = pairs.map(([typed]) => handoffCode(typed));
         const secret = await handoffSecret(handoffCode(v.code), v.iterations);
@@ -123,7 +123,7 @@ def test_a_computer_shows_the_code_and_the_owner_approves_it(app):
     box, and Approve sends the choice."""
     from playwright.sync_api import expect
     page, stub, errors = app(relay_pairing=True, handoff=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator("#pair-phone .s-label")).to_have_text("Devices")
     page.click("#pair-phone")
@@ -168,7 +168,7 @@ def test_a_phone_through_the_relay_offers_only_a_computer(app):
     makes no phone pairing; with "none" Settings offers no Devices."""
     from playwright.sync_api import expect
     page, stub, errors = app(relay_pairing=True, handoff=True, owner_routes="handoff")
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     open_devices(page)
     expect(page.locator("#handoff-code")).to_have_text("ABCDE-FGHJK")
     expect(page.locator("#add-ways")).to_be_hidden()
@@ -176,7 +176,7 @@ def test_a_phone_through_the_relay_offers_only_a_computer(app):
     wait_for(lambda: stub.pairs == [] and stub.handoffs == [{}])
     assert not errors, errors
     page, stub, errors = app(relay_pairing=True, handoff=True, owner_routes="none")
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator("#tour-again")).to_be_visible()
     expect(page.locator("#pair-phone")).to_be_hidden()
@@ -396,8 +396,8 @@ def _runs_the_bots_release(page, fe, device):
     """The approved computer took the bot's signed files through the sealed
     channel, keeps and runs them, and attested the bot's release."""
     from playwright.sync_api import expect
-    expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=40000)
-    expect(page.locator("h1")).not_to_have_text("Tacitus stopped")
+    expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=40000)
+    expect(page.locator("h1", has_text="Tacitus stopped")).to_have_count(0)
     bot_css = (WEBUI / "app.css").read_text()
     wait_for(lambda: _kept(page, "app.css"), equals=bot_css)
     wait_for(lambda: page.evaluate("fetch('app.css').then((r) => r.text())"), equals=bot_css)
@@ -460,14 +460,14 @@ def test_a_computer_sets_up_with_a_code_and_runs_the_bots_release(browser, relay
                                                 ".then((r) => r.map((q) => q.url))"))
                  and not [k for k in keys if "?" in k or "relay=" in k])
         page.goto(shown)
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=20000)
         wait_for(lambda: "the website's own index" not in page.content())  # the bot's index, not the website's
         # The website's release.txt and a stray link stop nothing.
         page.goto(url + "release.txt")
         wait_for(lambda: page.inner_text("body").strip(), equals=WEBSITE_RELEASE.strip())
         assert page.goto(url + "stray.html").status == 404
         page.goto(url)
-        expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=20000)
+        expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=20000)
         wait_for(lambda: _worker_state(page, "refused") is None)
         wait_for(lambda: _worker_state(page, "trusted")["hash"], equals=fe.bundle_hash())
         assert not errors, errors

@@ -206,9 +206,10 @@ removes one whose maker still runs.
 
 The web app's browser tests drive Chromium against the stub server
 (`tests/webui_stub_server.py`), one file per area of the app:
-`tests/test_webui_<area>.py` (the thread, the composer, the drawer, the
-thread states, the owner's actions, the teaching, Recent, Action
-requests, installing, releases, the relay, Settings). `tests/test_webui.py`
+`tests/test_webui_<area>.py` (Home beside the conversation, the top bar,
+the thread, the composer, the thread states, the owner's actions, the
+teaching, a request's card on Home, installing, releases, the relay,
+Settings). `tests/test_webui.py`
 holds the checks that need no browser. A new test goes in its area's
 file; a new area gets its own `test_webui_<area>.py`, a name that puts it
 in the wall's browser lane. It imports its fixtures from
@@ -235,9 +236,8 @@ stopped moving:
 - Let the page's own answers land before acting: after a post,
   `echoed(page, stub, text)` (the stub answers 0.3 s later, and its reply
   scrolls the thread, which closes an open strip, and draws the message
-  again); before a step that holds a drawer row, `drawer_drawn(page)`
-  (Recent's first read draws the drawer again 300 ms after the app
-  starts). `settled(page)` waits until no call the page made is on its
+  again); before a step that holds an element, `first_drawn(page)` (the
+  app's first screen drawn and no call on its way). `settled(page)` waits until no call the page made is on its
   way (the app counts them in `<html data-calls>`) and two frames on; it
   does not wait for an event the stub has yet to send, or a read the page
   makes 300 ms after one.

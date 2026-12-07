@@ -188,11 +188,11 @@ def test_the_layout_keeps_clear_of_the_notch_and_the_home_indicator():
 
     def rule(selector):  # every block of the selector, the media queries' too
         return " ".join(re.findall(r"(?m)^\s*" + re.escape(selector) + r" \{([^}]*)\}", css))
-    assert "env(safe-area-inset-top)" in rule(".bar")  # every header: the drawer's, the lists', the thread's
+    assert "env(safe-area-inset-top)" in rule(".bar")  # the conversation's header
+    assert "env(safe-area-inset-top)" in rule("#channels")  # the top bar
     assert "env(safe-area-inset-bottom)" in rule("#composer")
-    assert "env(safe-area-inset-bottom)" in rule("#drawer-foot")
-    assert "env(safe-area-inset-bottom)" in rule("#channel-list, #thread-list")
-    assert "env(safe-area-inset-left)" in rule("#channels") and "env(safe-area-inset-right)" in rule("body")
+    assert "env(safe-area-inset-bottom)" in rule("#thread-list")
+    assert "env(safe-area-inset-left)" in rule("body") and "env(safe-area-inset-right)" in rule("body")
     assert "height: var(--app-h, 100dvh)" in rule("body")
     assert "background: var(--bg)" in rule("html") and "-webkit-tap-highlight-color: transparent" in rule("html")
     assert "overscroll-behavior: none" in rule("html, body")  # no pull-to-refresh, no bounce of the page
@@ -229,13 +229,13 @@ def test_the_colours_meet_wcag_aa_in_both_themes():
     text += [("muted", s) for s in ("bg", "panel", "own", "accent-soft", "hover", "code-bg")]
     text += [("accent", "bg"), ("accent", "panel"), ("accent", "own"), ("accent-text", "accent"),
              ("accent-text", "danger"), ("danger", "bg"), ("danger", "panel"), ("#ffffff", "badge")]
-    # The stickers (Needs you, Waiting, Working and Done), the chosen filter chip and the Needs you count.
-    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft")]
+    # The stickers (Needs you, Waiting, Working and Done), New topic, and the picked colour Everything.
+    text += [("warn-text", "warn-soft"), ("warn-text", "panel"), ("accent", "accent-soft"), ("panel", "text")]
     for rule in (".st-needs_you { background: var(--accent); color: var(--accent-text);",
                  ".st-waiting { background: var(--warn-soft); color: var(--warn-text); }",
                  "background: var(--hover); color: var(--muted);",  # the sticker's own, for Working and Done
-                 ".filter.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent);",
-                 ".badge.needs { background: var(--accent); color: var(--accent-text); }"):
+                 "#new-thread { border-color: transparent; border-radius: 999px; background: var(--accent-soft); color: var(--accent);",
+                 "#channel-list .chip.on:not(.room) { border-color: var(--text); background: var(--text); color: var(--panel); }"):
         assert rule in css, rule
     for theme, v in _theme_colours().items():
         def ratio(a, b):
@@ -286,15 +286,16 @@ def test_the_worker_checks_files_against_the_signed_manifest():
 
 
 def test_the_notifications_switch_is_under_settings():
-    """The drawer's foot has one Settings entry; the switch that turns Web
-    Push on for this browser is on its Notifications page, shown where the
-    bot can push. On iOS the install line in the foot says how notifications
-    come. A headless browser cannot grant push, so these are file checks."""
+    """The top bar has one Settings button; the switch that turns Web Push
+    on for this browser is on its Notifications page, shown where the bot
+    can push. On iOS the install line at the top of Home says how
+    notifications come. A headless browser cannot grant push, so these are
+    file checks."""
     html = read("index.html")
     nav = html[html.index('<nav id="channels"'):html.index("</nav>")]
-    assert re.search(r'<footer id="drawer-foot" hidden>', nav), "hidden until it has something to show"
-    assert '<button type="button" id="open-settings" class="chan" aria-haspopup="dialog" hidden>' in nav
-    assert '<div id="install" class="install" hidden>' in nav and 'id="notify"' not in nav and "notify-hint" not in html
+    home = html[html.index('<section id="threads"'):html.index("</section>")]
+    assert '<button type="button" id="open-settings" class="icon" aria-label="Settings" aria-haspopup="dialog" hidden>' in nav
+    assert '<div id="install" class="install" hidden>' in home and 'id="notify"' not in nav and "notify-hint" not in html
     dlg = html[html.index('<dialog id="settings"'):html.index("</dialog>", html.index('<dialog id="settings"'))]
     assert '<label class="toggle" id="notify-row"><input type="checkbox" role="switch" id="notify" disabled>' in dlg
     js = read("app.js")
@@ -494,8 +495,8 @@ def test_the_teaching_copy_is_plain():
         assert not JARGON.search(text), text
     assert "room" not in _visible_text(welcome).lower()
     assert "Type what you want done, the way you would text an assistant." in welcome
-    assert ("A room keeps one ongoing project together: its people, mail and decisions. "
-            "Most people never need one on day one.") in room
+    assert ("A project gets a colour at the top and a conversation of its own, which keeps its people, mail and "
+            "decisions together. Most people never need one on day one.") in room
     assert "`open a room for ${name}`" in teach  # the bot's own words for it (ea-chat-bot.py, _ROOM_VERB)
 
 
@@ -608,12 +609,10 @@ def test_every_string_the_person_sees_is_plain():
 
 def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     js = read("app.js")
-    # Web Storage holds eight things, none a secret: when this browser hid the
-    # install line, the connection notes it reports to the bot, the
-    # thread filter chosen (a read at start and a write per choice), that
+    # Web Storage holds six things, none a secret: when this browser hid the
+    # install line, the connection notes it reports to the bot, that
     # the welcome was closed once (a read after the channels load, a write
-    # when it closes), the menu's width (a read at start, a write per
-    # change, a removal when it goes back to its own), the evening Home
+    # when it closes), the evening Home
     # shows whole on this device (a read at each look, a write when the
     # owner turns it), and the drafts, the owner's words and their files'
     # names per place (each read at start, a write per change, a removal
@@ -622,17 +621,16 @@ def test_the_relay_keys_stay_in_webcrypto_and_indexeddb():
     # at each read of Home, a write the first time), and the names the bot
     # last sent when they are not the engine's own (docs/brand.md: a read at
     # start, a write or a removal per /api/me).
-    assert "sessionStorage" not in js and js.count("localStorage") == 25
+    assert "sessionStorage" not in js and js.count("localStorage") == 20
     assert all(f"localStorage.{verb}(BRAND_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert all(f"localStorage.{verb}(DEVICE_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(FULL_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(DRAFT_KEY" in js for verb in ("setItem", "removeItem"))
     assert "const draftKeys = () => Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_KEY));" in js
     assert "JSON.parse(localStorage.getItem(k)) || {}" in js and "localStorage.removeItem(k)" in js
-    assert all(f"localStorage.{verb}(NAV_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert all(f"localStorage.{verb}(WELCOME_KEY" in js for verb in ("getItem", "setItem"))
     assert all(f"localStorage.{verb}(INSTALL_KEY" in js for verb in ("getItem", "setItem"))
-    assert all(f"localStorage.{verb}(FILTER_KEY" in js for verb in ("getItem", "setItem"))
+    assert "NAV_KEY" not in js and "FILTER_KEY" not in js  # the menu's width and the thread filter left with the menu
     assert all(f"localStorage.{verb}(DIAG_KEY" in js for verb in ("getItem", "setItem", "removeItem"))
     assert "indexedDB.open('tacitus-relay', 1)" in js
     # The device's private key is kept as PKCS#8 bytes in IndexedDB (WebKit
@@ -690,8 +688,8 @@ def test_the_pairing_dialog_opens_from_settings():
     assert "Never send this link through chat or mail." in js and "Never send this code through chat or mail." in js
 
 
-def test_the_settings_menu_is_in_the_drawer():
-    """The one "Settings" entry at the drawer's foot opens a menu: Notifications
+def test_the_settings_menu_is_in_the_top_bar():
+    """The one Settings button in the top bar opens a menu: Notifications
     (this browser's switch, the three switches and the quiet-hours choice, read
     and saved at /settings/notify, and where notifications go), Devices ("Add
     a device"), Models (the local model's state, a row per task and Save, at
@@ -701,7 +699,7 @@ def test_the_settings_menu_is_in_the_drawer():
     names their page, and never on a relayed copy, where the bot saves none."""
     html = read("index.html")
     nav = html[html.index('<nav id="channels"'):html.index("</nav>")]
-    assert '<span class="c-name">Settings</span><span id="settings-hint" class="c-hint" hidden>Notifications off</span>' in nav
+    assert '<span id="settings-hint" class="c-hint" title="Notifications off" hidden></span></button>' in nav
     dlg = html[html.index('<dialog id="settings"'):html.index("</dialog>", html.index('<dialog id="settings"'))]
     for part in ('<button type="button" id="settings-back" class="icon" aria-label="Back to Settings" hidden>',
                  '<button type="submit" id="settings-close" class="icon" aria-label="Close">',
@@ -733,7 +731,7 @@ def test_the_settings_menu_is_in_the_drawer():
     assert "$('notify-kinds').hidden = T.relay || !shown.notify;" in js
     assert "$('go-routing').hidden = T.relay || !shown.routing;" in js
     assert "disabled: !r.allowed.includes(v)" in js  # a floor locks a value
-    assert ".chan, .seg label { min-height: 44px; }" in read("app.css")  # a finger's 44px
+    assert ".seg label, #channel-list .chip { min-height: 44px; }" in read("app.css")  # a finger's 44px
 
 
 def test_the_relay_transport_takes_only_its_own_answers():
