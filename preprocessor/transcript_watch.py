@@ -921,7 +921,7 @@ def upload_turn_text(uploads: list[dict]) -> str:
              "Import these meeting transcripts from my watched folder. File their decisions "
              "and the tasks people took on under the right projects, then give me a short receipt."]
     for u in uploads:
-        lines.append(f"[The user attached a file to THIS message — READ it before responding "
+        lines.append(f"[The user attached a file to THIS message: READ it before responding "
                      f"(the Read tool handles PDFs and images): {u['name']} (text/plain), saved at "
                      f"{u['path']}; its turns as JSON at {u['turns_file']}]")
     return "\n\n".join(lines)
