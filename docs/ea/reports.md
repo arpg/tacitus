@@ -26,7 +26,7 @@ id on a reply draft.
 #### 2. The first decision
 
 "Will you do it? Yes / Yes, ask for materials / No", with the dates. The
-Action requests card asks it; elsewhere, ask once.
+case's card on Home asks it; elsewhere, ask once.
 
 - Yes: `cases.py accept --case <id> --quote "<their words>"`. No email.
 - Yes, ask for materials: accepted, and a short request for only what

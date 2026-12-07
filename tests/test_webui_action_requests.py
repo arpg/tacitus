@@ -261,7 +261,7 @@ def test_a_send_on_its_way_keeps_its_card_through_a_redraw_and_goes_once(app):
     from playwright.sync_api import expect
     import home_fixtures as F
     import webui_stub_server as W
-    page, stub, errors = request_home(app)
+    page, stub, errors = request_home(app, workers=False)  # it routes the page's requests
     page.wait_for_selector("html[data-placed]", state="attached")
     over, soon, calm, old = _requests(stub)
     href = {m["id"]: f"#/{W.DM}/{m['thread_key']}/{m['id']}" for m in (over, calm)}
@@ -305,7 +305,7 @@ def test_a_send_on_its_way_keeps_its_card_when_the_conversation_is_read_again(ap
     until the press is answered."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = request_home(app)
+    page, stub, errors = request_home(app, workers=False)  # it routes the page's requests
     page.wait_for_selector("html[data-placed]", state="attached")
     tk, reads, held = "t-on-its-way", [], []
     stub.add(W.DM, "The draft is below.", thread_key=tk)  # what only the topic's read brings

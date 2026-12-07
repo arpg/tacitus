@@ -25,7 +25,7 @@ owner's word. Never put a form row's id on a reply draft.
 
 #### 2. The first decision
 
-"Will you fill it in? Yes / No", with the date. The Action requests card
+"Will you fill it in? Yes / No", with the date. The case's card on Home
 asks it; elsewhere, ask once.
 
 - Yes: `cases.py accept --case <id> --quote "<their words>"`.

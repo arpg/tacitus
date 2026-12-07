@@ -1022,9 +1022,9 @@ class Stub:
         home.hooks.draft, home.hooks.not_needed, home.hooks.outlook = self._draft, lambda rid, note: {"ok": True}, \
             (lambda conv: f"https://outlook.example.com/mail/{conv}")
         home.hooks.letter = lambda cid, answer, dest, words: self.letter_presses.append((cid, answer, dest, words)) or \
-            {"ok": True, "said": "Tacitus is on it. Its card is in Action requests."}
+            {"ok": True, "said": "Tacitus is on it. Its card is on Home."}
         home.hooks.case = lambda cid, answer, part, words: self.case_presses.append((cid, answer, part, words)) or \
-            {"ok": True, "said": "Tacitus is on it. Its card is in Action requests."}
+            {"ok": True, "said": "Tacitus is on it. Its card is on Home."}
         home.hooks.close = lambda lid, keep: self.home_presses.append(("close", lid, keep)) or {"ok": True}
         home.hooks.reopen = lambda lid: self.home_presses.append(("reopen", lid)) or {"ok": True}
         home.hooks.which = lambda qid, pick: self.home_presses.append(("which", qid, pick)) or \
@@ -1483,11 +1483,11 @@ class Stub:
     def post(self, channel: str, text: str, thread_key: str | None, file: dict | None = None,
              nonce: str | None = None) -> dict:
         if self.channels.get(channel, {}).get("kind") == "dm":
-            # Action requests takes taps only: the words start a conversation in the main channel.
+            # The DM takes taps only: the words start a conversation in the main channel.
             first = self.thread(channel, thread_key)[:1] if thread_key else []
             title = ((first[0].get("card") or {}).get("title") or first[0]["text"]).strip(":lock* ") if first else ""
-            line = (f"You wrote this about a request in Action requests: [{title}](#/{channel}/{thread_key})."
-                    if title else "You wrote this in Action requests, which takes taps only, so it starts here.")
+            line = (f"You wrote this about a card on Home: [{title}](#/{channel}/{thread_key})."
+                    if title else "You wrote this on a card, which takes taps only, so it starts here.")
             channel, thread_key = MAIN, self.add(MAIN, line, event="message")["thread_key"]
         m = self.add(channel, text, author="owner", kind="file" if file else "message",
                      thread_key=thread_key, file=file, event="file" if file else "message")
@@ -2030,9 +2030,11 @@ class Handler(BaseHTTPRequestHandler):
                   "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
+            if body.get("answers") == "requests":  # an older copy's In Action requests: the new default
+                body = {**body, "answers": "thread"}
             s.home_settings.update(body)
             if "answers" in body:
-                s.one_list = body["answers"] != "requests"  # the bot reads it at once
+                s.one_list = True  # the bot reads it at once
                 s.cards_in_thread = body["answers"] == "thread"
             return self._json(200, {**s.home_settings, "saved": True})
         if parts == ["settings", "notify"] and "notify" in s.settings:

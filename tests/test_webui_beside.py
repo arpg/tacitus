@@ -30,10 +30,13 @@ def home():
     return F.payload("normal", dm=W.DM, main=W.MAIN)
 
 
-def open_at(app, width, scheme="light", **kw):
-    """The app on Home as the bot builds it, at `width` (a touch screen below 1000px)."""
+def open_at(app, width, scheme="light", workers=True, **kw):
+    """The app on Home as the bot builds it, at `width` (a touch screen below
+    1000px); `workers` False runs no service worker, for a test that routes
+    the page's requests (webui_browser._no_route)."""
     import webui_stub_server as W
-    ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {})}
+    ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {}),
+           **({} if workers else {"service_workers": "block"})}
     kw.setdefault("home", home())
     kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
     page, stub, errors = app(viewport={"width": width, "height": WIDTHS.get(width, 820)}, context=ctx, **kw)
@@ -459,7 +462,7 @@ def test_a_file_given_to_a_bot_with_no_intake_goes_to_a_new_topic(app):
     in a new topic of the EA channel, on show after."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = open_at(app, 1280)
+    page, stub, errors = open_at(app, 1280, workers=False)  # it routes the page's requests
     page.route("**/api/intake", lambda route: route.fulfill(status=404, json={"error": "not found"}))
     page.evaluate(DROP, ["notes.txt", "Notes."])
     wait_for(lambda: (page.evaluate("0"), [(u["channel"], u["thread_key"]) for u in stub.uploads])[1], equals=[(W.MAIN, None)])

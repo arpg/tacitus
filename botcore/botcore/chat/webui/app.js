@@ -4595,7 +4595,7 @@ function roomMenu(id, mode = 'menu') {
     },
   }[mode]();
   dlg.replaceChildren(h('form', { class: 'sheet', novalidate: true, 'data-mode': mode,
-    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title', class: c.id ? 'room' : null,
+    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title', class: c.kind === 'room' && c.id ? 'room' : null,
     css: c.color ? { '--room-color': c.color } : null }, name), body));
   if (!dlg.open) { roomMenu.at = Date.now(); dlg.showModal(); }
   const field = $('room-menu-name');

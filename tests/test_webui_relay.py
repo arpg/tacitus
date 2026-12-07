@@ -419,7 +419,7 @@ def test_an_unpaired_browser_off_the_network_is_told_how_to_set_up(app):
     what to do, instead of a bare "could not reach"."""
     import re
     from playwright.sync_api import expect
-    page, stub, errors = app()
+    page, stub, errors = app(context={"service_workers": "block"})  # it routes the page's requests
     page.wait_for_selector("html[data-placed]", state="attached")
     page.route(re.compile(r".*/chat/api/.*"), lambda route: route.abort("connectionfailed"))
     page.reload(wait_until="load")

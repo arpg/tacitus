@@ -31,7 +31,7 @@ carries the report names its row.
 #### 2. The first decision
 
 A new case gets one decision: "Will you do this review? Yes / No", with
-the due date and what came with the request. The Action requests card
+the due date and what came with the request. The case's card on Home
 asks it. Elsewhere, ask once. Draft nothing before the answer.
 
 - Yes: `cases.py accept --case <id> --quote "<their words>"`. When the
