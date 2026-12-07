@@ -2335,6 +2335,31 @@ segments API names it. A bot without Home gives the conversation the
 whole screen. The address names the conversation on show
 (`#/<place>/<topic>`); Home is always drawn.
 
+**A short screen.** The app reads the screen's height with no keyboard
+(`shape` in app.js: while a field has the focus, the tallest window seen
+at this width; else the window). A phone on its side 640 to 899px wide
+(wider than tall) shows Home and the conversation side by side, as from
+900px, with the colours in the top bar (`body.side`). Under 480px tall
+(`body.low`) the colours stay in the top bar, the bar at Home's foot is
+one line, and an open conversation takes the whole screen. With the
+keyboard up (a focused field and a plausible visual viewport: The web
+app (B)), the pane that holds the field takes all the keyboard leaves: the
+conversation (`body.talk-full`), its header one row over the messages and
+its box at the visual viewport's foot, or Home (`body.home-full`). The
+top bar, the colours and the other pane leave the screen. Below 560px the
+topic's Claude and Done come back when the keyboard goes down. A
+conversation pane narrower than 460px puts its name on a line of its own
+over its buttons. The project tag's list opens above the box, no taller
+than the room between the box and the conversation's top or the visual
+viewport's top (`fitTag`); its search field stays at its top and its
+projects scroll under it. With the keyboard up, a dialog (Settings, a
+project's menu and Rename, More, Find or ask, a file's sheet, the commute
+sheet) sits at the top of what the keyboard leaves and fits it, and a note
+rises above the box. Where the viewport segments API names a hinge, the
+whole-screen conversation stays right of it and Home left of it. The
+conversation's sheet and a sheet docked to a phone's foot keep inside the
+safe-area insets at the left and right.
+
 **Projects are colours.** Everything comes first, then each open project
 room as a chip with a square in its colour and its unread count (grey
 for a muted room, which leaves the title's count alone), then More. A
@@ -3791,8 +3816,11 @@ place too. Any other keeps `target="_blank"`, so the installed app hands
 it to the browser. On iOS
 the keyboard shrinks only the visual viewport: the app sets its height
 from `visualViewport` (not while zoomed in) and keeps the thread at its
-newest message while the pane shrinks. The page does not overscroll, so
-no pull-to-refresh.
+newest message while the pane shrinks; the keyboard counts as up only
+while a text field has the focus (or had it in the last second) and the
+visual viewport is plausible, and the pane that holds the field then takes
+the screen (Home beside the conversation, A short screen). The page does
+not overscroll, so no pull-to-refresh.
 
 ## Implementation notes (A)
 

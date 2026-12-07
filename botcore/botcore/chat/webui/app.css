@@ -4,7 +4,9 @@
    own, and the conversation is a bar at Home's foot that slides up over it (body.talk): to the colours on a narrow
    phone, to a third of the height from 594px. A window 1000 to 1200px wide (a dual-screen phone spanned) splits at
    its centre, at the hinge where the viewport segments API names it. A bot without Home (body.no-home): the
-   conversation takes the screen. */
+   conversation takes the screen. A short screen (body.side, .low, .kb, .talk-full, .home-full; app.js, shape): a phone
+   on its side has Home and the conversation side by side, and with the keyboard up the pane with the field takes all
+   the keyboard leaves. */
 
 :root {
   --bg: #f3f4f7;
@@ -105,7 +107,7 @@ time, .badge, .t-time { font-variant-numeric: tabular-nums; }
   min-height: 0;
   min-width: 0;
 }
-#thread { --bar-h: 53px; border-left: 1px solid var(--border); background: var(--bg); }
+#thread { --bar-h: 53px; border-left: 1px solid var(--border); background: var(--bg); container: talk / inline-size; }
 body.no-home { grid-template-columns: minmax(0, 1fr); } body.no-home #threads { display: none; } body.no-home #thread { border-left: 0; }
 
 .scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
@@ -229,6 +231,11 @@ body.lensed #talk-name::before { content: ""; display: inline-block; width: 12px
 #earlier-by { display: flex; gap: 6px; padding: 0 10px 8px; overflow-x: auto; scrollbar-width: none; } #earlier-by .chip-f { flex: none; }
 #earlier-list { overflow-y: auto; padding-bottom: 4px; }
 #earlier-list .empty { padding: 8px 16px 14px; }
+/* A narrow conversation (a pane beside Home under 460px wide, a phone): its name on a line of its own over its buttons. */
+@container talk (max-width: 459px) {
+  #thread > .bar { position: relative; height: auto; flex-wrap: wrap; row-gap: 2px; } .t-heads { flex-basis: calc(100% - 56px); }
+  #messages { padding-top: 4px; } #earlier-box { top: 100px; }
+}
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #channel-list .chip:focus-visible { outline-offset: -2px; } /* inside the row's scroll edge */
@@ -498,9 +505,11 @@ a.file-link .file-name { color: var(--accent); }
 @media (max-width: 899px), (hover: none) { .give { display: flex; } }
 /* The project tag beside the box: its colour once picked; its list over the box. The bot's offer to move a topic. */
 #tag { color: var(--muted); } #tag.on { color: var(--text); } #tag.on svg { fill: var(--room-color); }
-#tag-box { position: absolute; bottom: calc(100% + 4px); left: 8px; z-index: 5; display: grid; gap: 6px; width: min(calc(100% - 16px), 340px);
-  max-height: 50vh; overflow-y: auto; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
+#tag-box { position: absolute; bottom: calc(100% + 4px); left: 8px; z-index: 5; display: flex; flex-direction: column; gap: 6px; width: min(calc(100% - 16px), 340px);
+  max-height: min(440px, calc(var(--pop-room, 50vh) - 8px - env(safe-area-inset-top))); /* the room above the box (app.js) */
+  padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow-lg); }
 #tag-box input { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--bg); font-size: 16px; }
+#tag-box > * { flex: none; } #tag-box > .tag-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .tag-list { display: grid; gap: 4px; } .sheet-item.on { box-shadow: inset 0 0 0 2px var(--accent); }
 .suggest { max-width: 760px; margin: 12px auto 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px;
   border: 1px dashed var(--border-strong); border-radius: var(--r-l); color: var(--muted); font-size: 14px; }
@@ -683,7 +692,8 @@ a.file-link .file-name { color: var(--accent); }
 .dots i.on { background: var(--accent); }
 
 /* Below 900px: the colours in a row of their own under the bar, and the conversation a bar at Home's foot (its name,
-   its last line, its box) that slides up over Home with a tap; the chevron slides it down. */
+   its last line, its box) that slides up over Home with a tap; the chevron slides it down. Not where the conversation
+   is flat (body.flat, app.js): beside Home on a phone on its side (body.side), or the whole screen (body.talk-full). */
 
 @media (max-width: 899px) {
   body { grid-template-columns: minmax(0, 1fr); }
@@ -691,25 +701,37 @@ a.file-link .file-name { color: var(--accent); }
   #channels > .brand { flex: 1; }
   #channel-list { order: 9; flex: 1 0 100%; margin: 0 -8px 0 -12px; padding: 2px 12px 8px; }
   #search-open .long { display: none; }
-  body:not(.no-home) #thread { position: absolute; inset: auto 0 0; z-index: 15; max-height: calc(100% - 56px); border: 1px solid var(--border);
+  body:not(.no-home):not(.flat) #thread { position: absolute; inset: auto env(safe-area-inset-right) 0 env(safe-area-inset-left); z-index: 15;
+    max-height: calc(100% - 56px); border: 1px solid var(--border);
     border-bottom: 0; border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--panel); box-shadow: 0 -6px 24px rgba(16, 24, 40, .14); }
-  body:not(.no-home) #thread > .bar { position: relative; height: auto; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; }
-  body:not(.no-home) #thread > .bar::before { content: ""; position: absolute; top: 5px; left: calc(50% - 20px); width: 40px; height: 4px;
+  body:not(.no-home):not(.flat) #thread > .bar { position: relative; height: auto; padding-top: 12px; border-radius: var(--r-xl) var(--r-xl) 0 0; }
+  body:not(.no-home):not(.flat) #thread > .bar::before { content: ""; position: absolute; top: 5px; left: calc(50% - 20px); width: 40px; height: 4px;
     border-radius: 2px; background: var(--border-strong); }
-  body:not(.no-home):not(.talk) #thread > .bar { cursor: pointer; border-bottom: 0; }
-  body:not(.no-home):not(.talk) :is(#messages, #earlier, #new-thread, #thread-state, #to-claude, #thread-title, #earlier-box) { display: none; }
-  body:not(.no-home):not(.talk) #talk-last { display: block; }
-  body:not(.no-home):not(.talk) #composer { border-top: 0; }
-  body.talk #thread { top: var(--sheet-top, 120px); }
-  body.talk:not(.no-home) #thread > .bar { flex-wrap: wrap; row-gap: 2px; } body.talk .t-heads { flex-basis: calc(100% - 56px); }
+  body:not(.no-home):not(.talk):not(.flat) #thread > .bar { cursor: pointer; border-bottom: 0; }
+  body:not(.no-home):not(.talk):not(.flat) :is(#messages, #earlier, #new-thread, #thread-state, #to-claude, #thread-title, #earlier-box) { display: none; }
+  body:not(.no-home):not(.talk):not(.flat) #talk-last { display: block; }
+  body:not(.no-home):not(.talk):not(.flat) #composer { border-top: 0; }
+  body.talk:not(.flat) #thread { top: var(--sheet-top, 120px); }
+  body.talk:not(.no-home):not(.flat) #thread > .bar { flex-wrap: wrap; row-gap: 2px; } body.talk:not(.flat) .t-heads { flex-basis: calc(100% - 56px); }
   body.no-home #earlier-box { top: 100px; }
   body.talk .back-btn { display: inline-flex; }
-  body:not(.no-home) #messages { padding-top: 4px; background: var(--bg); }
-  body:not(.no-home) #earlier-box { top: 60px; }
+  body:not(.no-home):not(.flat) #messages { padding-top: 4px; background: var(--bg); }
+  body:not(.no-home):not(.flat) #earlier-box { top: 60px; }
   #thread-list { padding-bottom: 150px; } /* the bar at the foot covers none of Home */
   #talk-count:not([hidden]) { display: inline-block; }
+  /* A phone on its side, 640px wide and up: Home and the conversation side by side, as on a computer. */
+  body.side { grid-template-columns: minmax(0, 1fr) var(--talk-w, clamp(360px, 46%, 440px)); }
+  body.side #thread-list { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  body.side #talk-count { display: none; }
+  /* Side by side, or under 480px tall: the colours stay in the top bar. */
+  body:is(.side, .low) #channels { flex-wrap: nowrap; padding-bottom: 4px; }
+  body:is(.side, .low) #channels > .brand { flex: none; }
+  body:is(.side, .low) #channel-list { order: 0; flex: 1 1 auto; margin: 0; padding: 4px 2px; }
+  /* Under 480px tall the bar at Home's foot is one line: the conversation's name, then its last line. */
+  body.low:not(.talk):not(.flat) #thread > .bar { min-height: 0; padding-bottom: 0; }
+  body.low:not(.talk):not(.flat) .t-heads { display: flex; align-items: baseline; gap: 8px; }
 }
-@media (min-width: 594px) and (max-width: 899px) { body.talk #thread { top: 33%; } } /* Home stays in view above it */
+@media (min-width: 594px) and (max-width: 899px) { body.talk:not(.flat) #thread { top: 33%; } } /* Home stays in view above it */
 @media (min-width: 900px) { #talk-count { display: none; } }
 
 /* phone: the conversation's name on a line of its own over its buttons; the fields and buttons stacked */
@@ -743,6 +765,30 @@ a.file-link .file-name { color: var(--accent); }
   body { grid-template-columns: env(viewport-segment-right 0 0) calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0))
     minmax(0, 1fr); } /* the middle column is the hinge */
   #thread { grid-column: 3; }
+}
+
+/* A short screen (docs/webchat.md, A short screen; app.js sets the classes). With the keyboard up, the pane that holds
+   the field takes all the keyboard leaves: the conversation (body.talk-full), its header one row over the messages and
+   its box at the foot, or Home (body.home-full). Under 480px tall an open conversation takes the screen too. No top
+   bar, no colours and nothing of Home behind it; a dialog sits at the top of what the keyboard leaves. */
+body.talk-full #channels, body.talk-full #threads, body.home-full #channels, body.home-full #thread { display: none; }
+body.talk-full #thread { --bar-h: calc(max(4px, env(safe-area-inset-top)) + 49px); grid-area: 1 / 1 / -1 / -1; border-left: 0; }
+body.talk-full #thread > .bar { position: absolute; height: var(--bar-h); flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; border-radius: 0; }
+body.talk-full .t-heads { flex-basis: auto; }
+body.talk-full #messages { padding-top: calc(var(--bar-h) + 4px); }
+body.talk-full #earlier-box { top: calc(var(--bar-h) + 4px); }
+body.home-full #threads { grid-area: 1 / 1 / -1 / -1; }
+html:has(> body.talk-full) { background: var(--panel); }
+body.kb #composer { padding-bottom: 8px; } /* the keyboard covers the home bar's inset */
+body:is(.kb, .low) #tag-box > .h-label { display: none; }
+@media (max-width: 559px) { body.kb.talk-full :is(#to-claude, #thread-state) { display: none; } } /* back once the keyboard is down */
+body.kb :is(#phone, #settings, #status, #room, #welcome, #modal, #room-menu, #file-sheet, #commute-sheet, #find) {
+  margin-block: max(8px, env(safe-area-inset-top)) auto; max-height: calc(var(--app-h, 100dvh) - 16px - env(safe-area-inset-top)); }
+@media (max-width: 600px) { body.kb #find { margin: 0; height: var(--app-h, 100dvh); max-height: none; } }
+body.kb :is(#toast, #app-update) { bottom: calc(100% - var(--app-h, 100%) + 72px); }
+body.kb #app-update:not([hidden]) ~ #toast { bottom: calc(100% - var(--app-h, 100%) + 128px); }
+@media (horizontal-viewport-segments: 2) { /* Home stays left of the hinge, the conversation right of it */
+  body.talk-full #threads { display: flex; grid-area: 1 / 1 / -1 / 2; } body.talk-full #thread { grid-area: 1 / 3 / -1 / 4; }
 }
 
 @media (hover: hover) { /* a touch screen keeps no hover colour after a tap */
@@ -825,7 +871,7 @@ body.no-composer #composer { display: none; }
 #settings-conn { margin-top: 6px; }
 #settings-conn:empty, #notify-why:empty { display: none; }
 @media (max-width: 599px) {
-  #settings, #status { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0;
+  #settings, #status { width: auto; max-width: none; margin: auto env(safe-area-inset-right) 0 env(safe-area-inset-left); border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0;
     max-height: calc(100dvh - 16px - env(safe-area-inset-top)); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 }
 /* A project's menu (a right-click or a long press on its colour, or More): its sheet, docked to the bottom on a phone. */
@@ -853,8 +899,9 @@ body.no-composer #composer { display: none; }
 .swatch { aspect-ratio: 3 / 2; min-height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .swatch.on, .swatch:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 @media (pointer: coarse) { .swatch { min-height: 44px; } }
+body.low .swatches { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); } body.low .swatch { aspect-ratio: auto; height: 36px; } /* a short screen: more columns, low rows */
 @media (max-width: 599px) {
-  #room-menu { width: 100%; max-width: none; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
+  #room-menu { width: auto; max-width: none; margin: auto env(safe-area-inset-right) 0 env(safe-area-inset-left); border-width: 1px 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
   #room-menu .sheet { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   #room-menu .dialog-actions > .btn { flex: 1; min-height: 44px; }
 }
