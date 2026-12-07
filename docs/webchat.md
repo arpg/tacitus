@@ -2392,7 +2392,8 @@ drag (below 900px, or a touch screen with no pointer that hovers) Home's
 top has a Give a file button. Under Everything the files go to
 `POST /api/intake` (the upload's form: 1 to 10 `file` parts and a
 `nonce`, never a `thread_key`), which starts a topic in the EA channel and
-files each one with its project by what it holds; that topic opens beside
+files each one with its project by what it holds (Filing a dropped
+file); that topic opens beside
 Home and its receipt comes there as a card (`file_filed` with Wrong
 project, or `file_ask` with the close projects, No project and a menu),
 whose buttons are ordinary card actions. With a project's colour picked
@@ -2570,15 +2571,17 @@ pack lists its recent files with each path and gist, and
 `project_store.py files --since <day>` or `--query "<words>"` lists them
 for any turn.
 
-**The app's part.** A drop on Home, or anywhere no conversation is open,
-posts the files to `/api/intake` as a FormData with the same `file`,
-`text` and `nonce` fields the composer's upload uses, and the same size
-and count checks (50 MB in all, 10 files). It shows the answer's
-conversation (or a line on Home naming the file) and the receipts as the
-stream brings them: rows whose `author` is the bot in that `channel` and
-`thread_key`, a card of kind `file_filed` or `file_ask`, or a plain
-message. The stub server answers the route the same way (`intake`; a
-name with `ask` in it gets the question, a `.bin` file the plain line).
+**The app's part.** A drop anywhere on Home, or Give a file where there
+is no drag, posts the files to `/api/intake` (Home beside the
+conversation, Give a file) with the same `file` and `nonce` fields and the
+same checks as the composer's upload (10 files, 50 MB, 10 MB away from
+home). The conversation it starts opens beside Home, and the receipts come
+there as the stream brings them: a card of kind `file_filed` or
+`file_ask`, whose buttons and menu are ordinary card actions, or a plain
+message. With a project's colour picked the files go to that project's
+conversation as an upload instead. The stub server answers the route the
+same way (`intake`; a name with `ask` in it gets the question, a `.bin`
+file the plain line).
 
 ## Unread
 
