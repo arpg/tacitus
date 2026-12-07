@@ -55,6 +55,8 @@ CARD = {
     "reply_discuss": "ask",
     "reply_choice_{}": "answer",
     "room_open_project": "pick", "room_pick_project": "pick", "room_create_project": "pick",
+    # a dropped file's project: a project, No project, or Wrong project to choose again
+    "filedrop_pick": "pick", "filedrop_wrong": "pick",
     "review_proposed": "split", "review_replies": "split",
     "retry_turn": "retry",
     # a sent reply's card that confirms a meeting time (invite_offer)
