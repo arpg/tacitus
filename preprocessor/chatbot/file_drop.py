@@ -96,9 +96,9 @@ def _filedrop_post(channel: str, thread_ts: str, text: str) -> None:
         log.warning(f"file drop: a receipt did not post in {channel}: {e}")
 
 
-def _filedrop_run(channel: str, thread_ts: str, ts: str, files: list, typed: str) -> None:
+def _filedrop_run(channel: str, thread_ts: str, msg_ts: str, files: list, typed: str) -> None:
     try:
-        FRONTEND.react(channel, ts, "eyes")
+        FRONTEND.react(channel, msg_ts, "eyes")
         for f in files[:FILEDROP_MAX_FILES]:
             try:
                 _filedrop_one(channel, thread_ts, f, typed)
@@ -107,12 +107,12 @@ def _filedrop_run(channel: str, thread_ts: str, ts: str, files: list, typed: str
                 _filedrop_post(channel, thread_ts,
                                f":x: I could not file {_filedrop_inert(getattr(f, 'name', ''))}: "
                                f"{_filedrop_inert(e, 200)}. It is saved in the conversation.")
-        _swap_reaction(channel, ts, "eyes", "white_check_mark")
+        _swap_reaction(channel, msg_ts, "eyes", "white_check_mark")
     except Exception as e:
         log.warning(f"file drop in {channel} failed: {e}")
     finally:
         with _active_lock:
-            _active_threads.discard(ts)
+            _active_threads.discard(msg_ts)
 
 
 def _filedrop_resident() -> dict | None:
@@ -426,13 +426,13 @@ def filedrop_transcript_turn(fid: int, channel: str, thread_ts: str) -> str:
     except Exception as e:
         log.warning(f"file drop: the transcript turn for file {fid} did not start: {e}")
         return ""
-    key = where_ts or seed.thread_key or seed.id
+    key, ts = where_ts or seed.thread_key or seed.id, seed.id
     with _active_lock:
-        if seed.id in _active_threads:
+        if ts in _active_threads:
             return room
-        _active_threads.add(seed.id)
+        _active_threads.add(ts)
     log.info(f"file drop: transcript file {fid} read in {where_ch} {key}")
     threading.Thread(target=handle_message_async,
-                     args=(where_ch, key, seed.id, prompt, FILEDROP_USER, bool(where_ts)),
+                     args=(where_ch, key, ts, prompt, FILEDROP_USER, bool(where_ts)),
                      daemon=True).start()
     return room

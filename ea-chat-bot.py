@@ -14555,7 +14555,12 @@ def on_message(msg: "_chat.InboundMessage"):
     # A file dropped with no conversation chosen (the web chat's intake):
     # filed by its content in code, one receipt per file in the
     # conversation it opened, no general turn (preprocessor/chatbot/file_drop.py).
-    if filedrop_is_intake(msg):
+    try:
+        intake = filedrop_is_intake(msg)
+    except Exception as e:
+        log.warning(f"file drop: the intake check failed for {msg.msg_id}: {e}")
+        intake = False
+    if intake:
         filedrop_start(channel, msg.thread_key or msg.msg_id, msg.msg_id, msg.files, text.strip())
         return
 
