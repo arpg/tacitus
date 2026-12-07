@@ -218,6 +218,9 @@ def world(tmp_path, monkeypatch):
     # the shadow and listing ways compare against
     # (tests/test_ledger_sync_reads.py).
     monkeypatch.setattr(ledger_sync, "reads_mode", lambda: ledger_sync.READS_PER_ROW)
+    # The priority check with every trigger on, as it ran before the
+    # install chose (priority_alerts.mode; the default is people and flags).
+    monkeypatch.setattr(pp._priority_alerts, "mode", lambda *a, **k: "all")
     fake = FakeGraph()
     for verb in ("GET", "POST", "PATCH", "DELETE", "PUT"):
         monkeypatch.setattr(requests, verb.lower(), fake.handler(verb))

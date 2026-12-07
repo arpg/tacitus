@@ -12,7 +12,8 @@ host's install:
   * the token, auth-custody, private-dir and env checks on a scratch install;
   * the /proc check on scratch fstab and mountinfo files: not staged,
     staged but not active, live with the resident blind and the owner
-    exempt, and each way that fails or warns;
+    exempt, each way that fails or warns, and off Linux, where its fix
+    names the Linux step;
   * the mediator probe: the verdict (a pass only when the mediator refuses
     every request), the requests, the decoy, and one round trip of the
     probe program through mail_mediator.handle() with its child stubbed;
@@ -464,6 +465,27 @@ def test_the_owner_without_the_gid_or_a_dropped_fstab_line_is_a_warning(tmp_path
     assert got["status"] == "WARN" and "no gid= exemption" in got["detail"]
 
 
+def test_proc_off_linux_names_the_linux_step_and_reads_nothing(tmp_path):
+    """macOS has no /proc (a contributor's Mac run, #511): the line stays a
+    WARN, since ea-bot does list every process there, and its fix names the
+    Linux script, so apply-host.sh prints it as not available rather than as
+    a step by hand with no fix. Nothing is read: the mountinfo is absent."""
+    ctx = _proc_ctx(tmp_path, MOUNTINFO_OFF, FSTAB_PLAIN)
+    ctx.mountinfo = tmp_path / "no-such-mountinfo"
+    asked = []
+    (got,) = audit.check_proc(ctx, probe=lambda pid: asked.append(pid), system="Darwin")
+    assert got["status"] == "WARN" and asked == []
+    assert got["detail"].startswith("macOS has no setting") and "ea-bot can list every process" in got["detail"]
+    assert "deploy/stage-proc-hidepid.sh" in got["fix"] and got["fix"].startswith("none on macOS yet")
+
+
+def test_proc_on_linux_without_mountinfo_stays_a_line_by_hand(tmp_path):
+    ctx = _proc_ctx(tmp_path, MOUNTINFO_OFF, FSTAB_PLAIN)
+    ctx.mountinfo = tmp_path / "no-such-mountinfo"
+    (got,) = audit.check_proc(ctx, system="Linux")
+    assert got["status"] == "WARN" and "could not read" in got["detail"] and got["fix"] == ""
+
+
 def test_a_check_that_crashes_is_a_warning():
     def broken(ctx):
         raise RuntimeError("no answer")
@@ -559,7 +581,11 @@ def test_ssh_fails_on_a_dropin_that_does_not_deny(monkeypatch, tmp_path):
 
 
 def test_ssh_fails_when_sshd_ignores_the_dropins(monkeypatch, tmp_path):
-    assert _ssh(monkeypatch, tmp_path, "DenyUsers ea-bot\n", include=False)["status"] == "FAIL"
+    r = _ssh(monkeypatch, tmp_path, "DenyUsers ea-bot\n", include=False)
+    assert r["status"] == "FAIL"
+    # ssh-deny-resident.sh stops on this too, so the fix is by hand and names
+    # no root script apply-host.sh would run.
+    assert "DenyUsers ea-bot" in r["fix"] and "deploy/" not in r["fix"]
 
 
 # ── the mediator probe ────────────────────────────────────────────────

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import doc_write as dw  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 try:
     import openpyxl
@@ -172,7 +173,7 @@ def test_the_cli_fills_a_template_and_reports_json(tmp_path):
 
 
 def test_the_lanes_are_told_about_the_sheet_verbs():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "doc_write.py xlsx" in bot and ".xlsx" in bot.split("doc_text.py <path>)")[1][:200]
     core = (ROOT / "CLAUDE.md").read_text()
     assert "doc_write.py xlsx" in core

@@ -28,7 +28,8 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-buttons-")
 import draft_events as de  # noqa: E402
 import button_promises as bp  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _fn_src(name: str) -> str:

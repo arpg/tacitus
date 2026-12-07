@@ -20,7 +20,9 @@ post that asks for a room ("open a room for X") gets a new room, named
 from X, announced with a `channel` event, as the bot's reply says. An
 upload takes one `file` part or several, as the bot does: the first
 file's message carries the text, the others follow it in the same
-thread, and `uploads` records each request.
+thread, and `uploads` records each request. POST /api/intake (a drop with
+no conversation chosen) starts a conversation in the EA channel and
+answers it with the bot's receipts (`intake`), recorded in `intakes`.
 `emit_bot` (or POST /_stub/emit) posts a bot message from outside, and
 `--tick N` posts one every N seconds. `drop_streams` closes the open
 streams (and can refuse the next ones); `streams` records how each stream
@@ -70,6 +72,11 @@ answered with the room's row and sent as a `channel` event, as the bot
 does; `room_changes` records each. A fixed place answers 400 (the EA
 channel and the DM to a mute too), a name another room has 409. The
 digests start muted, as the bot's do.
+
+The room's row names its project ({"id", "name"}), as the bot's
+room_projects does, and a new topic posted in the EA channel whose words
+hold a key of `hints` (by default "example project") answers with
+`suggest`, that room, as the bot's project_hint does.
 
 `debug` (True or False; None, the default, leaves both out) adds the
 health room, with a made-up report in it, and the Debug mode switch in
@@ -472,7 +479,7 @@ class Stub:
         # Where you answer: in the conversation (WebFrontend.cards_in_thread), which a
         # one-list stub starts with only when a test asks (`cards_in_thread`).
         self.cards_in_thread = bool(one_list and cards_in_thread)
-        self.home_settings = {"tone": "breezy", "briefing": "home",
+        self.home_settings = {"tone": "breezy", "push": "plain", "briefing": "home",
                               **({"answers": "thread" if self.cards_in_thread else "home"} if one_list else {}),
                               "evening": "short"}
         self.home_posts: list[dict] = []
@@ -555,9 +562,13 @@ class Stub:
         self.notify = dict(NOTIFY)
         self.notify_posts: list[dict] = []
         # The signed bundle of WEBUI (web_bundle.Bundle) when `sign`; the
-        # bytes served in place of a file, by name.
+        # bytes served in place of a file, by name; and the status a proxy in
+        # front of the bot answers for a file while the bot restarts
+        # (tailscale serve says 502), by name: always, or with a list one per
+        # request in order, then the file.
         self.bundle = None
         self.files_served: dict[str, bytes] = {}
+        self.files_down: dict[str, int | list[int]] = {}
         if sign:
             import sys
             sys.path.insert(0, str(WEBUI.parents[2]))
@@ -607,6 +618,7 @@ class Stub:
         self.posts: list[dict] = []
         self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
         self.uploads: list[dict] = []  # each POST .../files: its text, thread key, nonce and (name, bytes) per file
+        self.intakes: list[dict] = []  # each POST /api/intake: its text, nonce and (name, bytes) per file
         self.owner_actions: list[dict] = []  # each search, find, reaction, edit and removal
         self.finds: list[dict] | None = None  # Find or ask's to-dos and people; None: Home's items and FIND_EXTRA
         # (channel, thread key) -> {"state", "by", "reason", "at"}
@@ -625,6 +637,9 @@ class Stub:
         self.reply_hold = threading.Event()  # cleared, the draft waits until a test sets it again
         self.reply_hold.set()
         self.request_context: dict[str, dict] = {}  # message id -> {"project", "due", "starts"}
+        # The room a new topic in the EA channel names (WebFrontend.room_hint): words -> room id; the answer to a
+        # post of a new topic whose text holds the words carries `suggest`, as the bot's does.
+        self.hints: dict[str, str] = {"example project": ROOM}
         self.tags: dict[str, str] = {}  # message id -> the tag it was posted under (a Replies row)
         self.names: dict[str, str] = {}  # thread key -> the name the owner gave it
         # Each stream request: its Last-Event-ID header and its ?since=.
@@ -639,7 +654,8 @@ class Stub:
             MAIN: {"id": MAIN, "name": "ea", "kind": "main", "archived": False},
             SCHED: {"id": SCHED, "name": "ea-scheduling", "kind": "sched", "archived": False},
             ROOM: {"id": ROOM, "name": "ea-example-project", "kind": "room", "archived": False,
-                   "description": "A made-up project room", "color": "#0076BA"},
+                   "description": "A made-up project room", "color": "#0076BA",
+                   "project": {"id": "example-project", "name": "Example project"}},
             OLD: {"id": OLD, "name": "ea-old-project", "kind": "room", "archived": True, "color": "#929292"},
             DIGEST: {"id": DIGEST, "name": "Mail digests", "kind": "digest", "archived": False,
                      "muted": True},
@@ -1062,7 +1078,7 @@ class Stub:
         m = self.add(DM, ":hourglass_flowing_sand: Drafting the reply" + (f": {said}." if said else "."),
                      kind="status", event="status")
         return {"ok": True, "channel": DM, "id": m["id"],
-                "said": "Drafting the reply. Its Send card comes to Action requests."}
+                "said": "Drafting the reply. Its Send card comes here when it is ready."}
 
     def home_act(self, body: dict):
         """POST /api/home/act: (the answer, a call to run once it is sent)."""
@@ -1437,6 +1453,8 @@ class Stub:
         m = self.add(channel, text, author="owner", kind="file" if file else "message",
                      thread_key=thread_key, file=file, event="file" if file else "message")
         self.posts.append({"channel": channel, "text": text, "thread_key": thread_key, "file": file})
+        room = next((self.channels.get(r) for w, r in self.hints.items() if channel == MAIN and not thread_key
+                     and w in text.lower()), None)
         self.post_nonces.append(nonce)
         if self.echo:
             def later():
@@ -1448,7 +1466,64 @@ class Stub:
                 self.add(channel, reply, thread_key=m["thread_key"], event="message")
                 self.change(m, "reaction", reactions=["white_check_mark"])
             threading.Timer(0.3, later).start()
+        if room and not room.get("archived"):
+            return {**self.view(m), "suggest": {"channel": room["id"], "project": (room.get("project") or {}).get("id", ""),
+                                                "name": (room.get("project") or {}).get("name", room["name"])}}
         return self.view(m)
+
+    def intake(self, files: list[tuple[str, bytes]], text: str, nonce: str | None = None) -> dict:
+        """POST /api/intake as the bot answers it: the files start a new
+        conversation in the EA channel (the first carries the text), and
+        the bot files each one there with one receipt (file_drop.py): a
+        name with `ask` in it gets the question card (two projects and No
+        project), a `.bin` file the plain line that it could not be read,
+        any other the note that it was filed, with Wrong project."""
+        self.intakes.append({"text": text, "nonce": nonce, "files": list(files)})
+        refs = []
+        for fname, data in files:
+            fid = f"f{len(self.files) + 1}"
+            mime = "image/png" if data.startswith(b"\x89PNG") else "application/octet-stream"
+            self.files[fid] = (fname or "upload", mime, data)
+            refs.append({"id": fid, "name": fname, "url": "", "mimetype": mime, "size": len(data)})
+        first = self.add(MAIN, text, author="owner", kind="file", file=refs[0], event="file")
+        self.post_nonces.append(nonce)
+        for ref in refs[1:]:
+            self.add(MAIN, "", author="owner", kind="file", thread_key=first["thread_key"], file=ref, event="file")
+        tk = first["thread_key"]
+
+        def receipts():
+            self.change(first, "reaction", reactions=["eyes"])
+            for n, ref in enumerate(refs, 1):
+                name = ref["name"] or "upload"
+                if name.endswith(".bin"):
+                    self.add(MAIN, f":warning: I could not read *{name}*: I cannot read a .bin file. "
+                             "It is saved; nothing was filed.", thread_key=tk, event="message")
+                    continue
+                base = {"fields": [], "body": "", "quoted": "", "select": None, "footer": "",
+                        "thread_ts": tk, "ea_channel": MAIN, "content_fingerprint": "", "no_default": False}
+                if "ask" in name:
+                    card = {**base, "kind": "file_ask", "title": ":file_folder: Which project is this file for?",
+                            "lines": [f"*{name}*: A document, 120 words."],
+                            "actions": [{"id": "filedrop_pick", "label": p, "value": {"f": n, "p": pid},
+                                         "style": "", "word": "pick"}
+                                        for p, pid in (("Harbor survey", "harbor-survey"), ("Lab move", "lab-move"))]
+                            + [{"id": "filedrop_pick", "label": "No project", "value": {"f": n, "p": ""},
+                                "style": "", "word": "none"}],
+                            "select": {"id": "filedrop_pick_menu", "placeholder": "Another project…",
+                                       "options": [["Harbor survey", "harbor-survey"], ["Lab move", "lab-move"]]},
+                            "block_id": f"filedrop-pick::{n}", "fallback_text": f"Which project is {name} for?"}
+                else:
+                    card = {**base, "kind": "file_filed", "undo": True,
+                            "title": f":file_folder: Filed *{name}* under *Harbor survey*.",
+                            "lines": ["A document, 120 words. Matched by its people."],
+                            "actions": [{"id": "filedrop_wrong", "label": "Wrong project",
+                                         "value": {"f": n}, "style": "", "word": "wrong"}],
+                            "block_id": "", "fallback_text": f"Filed {name} under Harbor survey."}
+                self.add(MAIN, card["fallback_text"], kind="card", thread_key=tk, card=card, event="card")
+            self.change(first, "reaction", reactions=["white_check_mark"])
+        if self.echo:
+            threading.Timer(0.3, receipts).start()
+        return self.view(first)
 
     def search(self, q: str, limit: int = 50) -> list[dict]:
         """Every message that holds each word of `q`, newest first."""
@@ -1790,6 +1865,19 @@ class Handler(BaseHTTPRequestHandler):
                           "line": rest[0]["title"] if len(rest) == 1 else f"{len(rest)} things need a look" if rest else "All good",
                           "cleared": [{**cond, "until": time.time(), "how": "read"}, *s.status.get("cleared", [])]})
             return self._json(200, s.status)
+        if parts == ["intake"]:
+            # A drop with no conversation chosen, as the bot takes it (web_intake).
+            got = self._parts()
+            fields = {name: (fname, data) for name, fname, data in got}
+            files = [(fname, data) for name, fname, data in got if name == "file"]
+            if not files or any(fname is None for fname, _d in files):
+                return self._json(400, {"error": "a file part is required"})
+            if len(files) > 10:
+                return self._json(400, {"error": "Send at most 10 files at once."})
+            if fields.get("thread_key", (None, b""))[1].strip():
+                return self._json(400, {"error": "An intake starts its own conversation; it takes no thread_key."})
+            return self._json(200, s.intake(files, fields.get("text", (None, b""))[1].decode(),
+                                            fields.get("nonce", (None, b""))[1].decode() or None))
         if len(parts) == 3 and parts[0] == "channels" and parts[2] in ("archive", "unarchive"):
             return self._json(*s.change_room(parts[1], archived=parts[2] == "archive"))
         if len(parts) == 3 and parts[0] == "channels" and parts[2] in ("mute", "unmute"):
@@ -1893,7 +1981,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["settings", "home"] and "home" in s.settings:
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)
-            ok = {"tone": ("breezy", "dry", "facts"), "briefing": ("home", "post"),
+            ok = {"tone": ("breezy", "dry", "facts"), "push": ("gentle", "plain", "push"), "briefing": ("home", "post"),
                   "answers": ("thread", "home", "requests"), "evening": ("short", "whole")}
             if not body or any(body[k] not in ok.get(k, ()) for k in body):
                 return self._json(400, {"error": "Home has no such setting."})
@@ -2096,6 +2184,11 @@ class Handler(BaseHTTPRequestHandler):
         path = (WEBUI / name).resolve()
         if path.parent not in (WEBUI, WEBUI / "scenery") or not path.is_file():  # the app's files, and its sceneries
             return self._json(404, {"error": "not found"})
+        down = self.stub.files_down.get(path.name)
+        if isinstance(down, list):
+            down = down.pop(0) if down else None
+        if down:
+            return self._send(down, b"Bad gateway", "text/plain")
         data = self.stub.files_served.get(path.name, None)
         self._send(200, path.read_bytes() if data is None else data,
                    TYPES.get(path.suffix, "application/octet-stream"),

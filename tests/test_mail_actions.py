@@ -17,6 +17,7 @@ os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-mail-actions-")
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import mail_actions  # noqa: E402
 import mail_mediation as MM  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 ME = "me@example.com"
 # what graph_actions search-mail prints for one hit, and a folder-miss note
@@ -711,7 +712,7 @@ def test_every_provider_verb_the_unified_cli_runs_is_denied_directly():
                        ("gmail_client", "attach-file"), ("graph_actions", "snooze-message")):
         assert f"Bash(*{tool}.py {verb} *)" not in denied
     assert "Bash(python3 {script_dir}/preprocessor/mail_actions.py *)," in \
-        (ROOT / "ea-chat-bot.py").read_text()
+        bot_source.text()
     assert "/preprocessor/mail_actions.py *)" in (ROOT / "run-agent.sh").read_text()
 
 
@@ -722,7 +723,7 @@ def test_no_ea_facing_text_names_a_denied_provider_verb():
     # a gated verb is named only to say it is refused
     denied = {pv for by_provider in mail_actions.DELEGATE.values() for pv in by_provider.values()
               if not MM.is_gated(*pv)}
-    files = [ROOT / "CLAUDE.md", ROOT / "run-agent.sh", ROOT / "ea-chat-bot.py",
+    files = [ROOT / "CLAUDE.md", ROOT / "run-agent.sh", *bot_source.files(),
              ROOT / "preprocessor" / "resident_context.py",
              ROOT / "preprocessor" / "prompt_logic.py",
              *(ROOT / "docs" / "ea").glob("*.md"), *(ROOT / "skills").glob("*.md"),
@@ -734,7 +735,7 @@ def test_no_ea_facing_text_names_a_denied_provider_verb():
             assert not hit, (path.name, f"{tool}.py {verb}")
     # The bot's Tools block lists each CLI's verbs under its line: a denied
     # verb under a provider CLI's line sends the EA into a refusal too.
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     block = src[src.index("def _tools_block("):]
     block = block[:block.index("\ndef ", 10)]
     assert "mail_actions.py <verb> --provider outlook|gmail" in block

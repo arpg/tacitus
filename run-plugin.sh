@@ -440,11 +440,11 @@ if ! sudo -u ea-bot env \
     if [[ ! -f "$ALERT_MARK" || -n "$(find "$ALERT_MARK" -mmin +1440 2>/dev/null)" ]]; then
         LAST_ERR=$(grep -E "Error|Exception" "$LOG_FILE" 2>/dev/null | tail -1 | cut -c1-200)
         ALERT_TEXT=":warning: *plugin:$PLUGIN_NAME could not collect its data*, so it posted no digest this run. ${LAST_ERR} Log: $LOG_FILE" \
-        ALERT_KEY="$CHANNEL_KEY" "$PYTHON3" -c "
+        ALERT_KEY="$CHANNEL_KEY" ALERT_NOTICE="run:plugin-$PLUGIN_NAME" "$PYTHON3" -c "
 import os, sys
 sys.path.insert(0, '$SCRIPT_DIR/preprocessor')
 import chat_alerts as alerts
-alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'])
+alerts.post_to_chat(os.environ['ALERT_KEY'], os.environ['ALERT_TEXT'], notice=os.environ['ALERT_NOTICE'])
 " 2>&1 | tee -a "$LOG_FILE" || true
         "$OWNER_IO" touch "$ALERT_MARK" 2>/dev/null || true
     fi

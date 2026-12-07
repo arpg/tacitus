@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "preprocessor"))
 import browser_gate as G
 import web_browser as W
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def item():
@@ -119,7 +120,7 @@ def test_slack_shows_every_approved_answer_without_markdown_or_truncation():
 
 def test_bot_registers_owner_check_claim_and_sweeper():
     import ast
-    source = (Path(__file__).resolve().parents[1] / "ea-chat-bot.py").read_text()
+    source = bot_source.text()
     tree = ast.parse(source)
     functions = {n.name: ast.get_source_segment(source, n) for n in tree.body if isinstance(n, ast.FunctionDef)}
     handler = functions["handle_approve_browser"]

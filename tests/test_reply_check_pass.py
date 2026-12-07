@@ -23,7 +23,8 @@ import draft_events as de  # noqa: E402
 import reply_check as rc  # noqa: E402
 import reply_check_pass as rcp  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 TREE = "/opt/bot-tree"
 REPLY = ("The travel claim is still open, and Dana hasn't replied about the poster. "
          "The draft to Sam is ready for your Send.")
@@ -216,9 +217,8 @@ def _claim_ns(tmp: Path) -> dict:
           "_chat": types.SimpleNamespace(private_dir=lambda: tmp / "private"),
           "log": types.SimpleNamespace(warning=lambda *a, **k: None, info=lambda *a, **k: None,
                                        error=lambda *a, **k: None)}
-    start = BOT_SRC.index("# === staged-action claim protocol")
-    end = BOT_SRC.index("def _handle_context_export", start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[claims]", "exec"), ns)
+    block = bot_source.block("# === staged-action claim protocol", "def _handle_context_export")
+    exec(compile(block, "ea-chat-bot.py[claims]", "exec"), ns)
     return ns
 
 

@@ -2,7 +2,7 @@
   "about": "Accepted exceptions to scripts/boundary_lint.py (docs/SECURITY.md, \"Owner trust rules\"). Each entry is one file and rule, one reason, and the source line of every accepted hit, whitespace collapsed. tests/test_boundary_lint.py fails on a hit that is not listed and on a listed line no hit matches, so the list only shrinks: remove a line when its hit is fixed.",
   "exceptions": [
     {
-      "file": "ea-chat-bot.py",
+      "file": "preprocessor/chatbot/staged_claims.py",
       "rule": "py-write",
       "reason": "The staged-file claim renames the resident's entry out of state/ by path; the claim is then read without following a link, as a single-linked regular file.",
       "lines": [

@@ -21,7 +21,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402
-from test_apply_host import _logged, _on_a_terminal, _sh  # noqa: E402
+from test_apply_host import _logged, _on_a_terminal, _sh, mac_audit  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "apply-host.sh"
@@ -97,7 +97,10 @@ def _host(tmp_path, chat=None):
     _sh(fake / "dscl", f'case "$3" in /Users/{user}) echo "NFSHomeDirectory: {owner}" ;;\n'
                        f'  /Users/ea-bot) [ -e {state}/ea-bot ] || exit 56; echo "NFSHomeDirectory: {bot}" ;;\n'
                        '  *) exit 56 ;; esac\n')
-    _sh(fake / "sudo", 'case "$*" in *boundary-audit.py*) echo \'{"results": []}\'; exit 0 ;; esac\n'
+    # The audit's answer: state/audit.json when a test writes one, else a
+    # clean audit.
+    _sh(fake / "sudo", f'case "$*" in *boundary-audit.py*) cat {state}/audit.json 2>/dev/null '
+                       '|| echo \'{"results": []}\'; exit 0 ;; esac\n'
                        'user=""\n'
                        'while [ $# -gt 0 ]; do case "$1" in -n|-H) shift ;; -u) user="$2"; shift 2 ;; *) break ;; esac; done\n'
                        f'[ "$user" = ea-bot ] && [ ! -e {state}/ea-bot ] && exit 1\n'
@@ -163,6 +166,54 @@ def test_a_new_mac_is_one_command_with_one_screen(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert "The install's root steps: all done." in r.stdout
     assert "Every value this run uses" not in r.stdout and len(_logged(log)) == 8
+
+
+def _installed_mac(tmp_path):
+    """A fake Mac with every root step done, as after a first install."""
+    script, env, log, state, owner = _host(tmp_path)
+    rc, out = _on_a_terminal(script, env, f"{WEB_URL}\n8470\n{WEB_LOGIN}\nyes\n")
+    assert rc == 0, out
+    assert len(_logged(log)) == 8
+    return script, env, log, state, owner
+
+
+def test_a_healthy_mac_full_run_exits_0(tmp_path):
+    """#511: on a Mac with every step done, the audit's lines are the ones
+    every Mac shows (ea-bot's cron, the network policy, ssh, /proc). The
+    /proc line had no fix and landed by hand, so a run without --plan ended
+    1; now each one is not available on macOS and the run exits 0."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path)}))
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "The install's root steps: all done." in r.stdout
+    assert "Not available on macOS yet" in r.stdout and "Not fixed by this command" not in r.stdout
+    assert "proc: macOS has no setting" in r.stdout
+    assert len(_logged(log)) == 8, "nothing ran"
+    # A line this command cannot fix and the person can still ends 1.
+    by_hand = {"status": "WARN", "name": "private: out of the resident's reach",
+               "detail": "the owner's home is searchable by the resident", "fix": "chmod o-x ~"}
+    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path) + [by_hand]}))
+    r = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "      found: the owner's home is searchable by the resident" in r.stdout
+
+
+def test_plan_on_a_done_mac_lists_each_step_as_done(tmp_path):
+    """#511: with every step done --plan named none of them ("all done");
+    it now lists each step it checked."""
+    script, env, log, state, owner = _installed_mac(tmp_path)
+    (state / "audit.json").write_text(json.dumps({"results": mac_audit(tmp_path)}))
+    r = subprocess.run(["bash", str(script), "--plan"], capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all done" not in r.stdout
+    section = r.stdout.split("The install's root steps on macOS", 1)[1].split("Checking this machine", 1)[0]
+    assert re.findall(r"^  done   (.+)$", section, re.M) == TITLES, section
+    assert "to do" not in section and "  Every step is done." in section
+    assert "(--plan: nothing changed)" in r.stdout and len(_logged(log)) == 8
 
 
 def test_a_value_not_typed_back_changes_nothing_on_a_mac(tmp_path):

@@ -34,6 +34,7 @@ import owner_trust  # noqa: E402
 import people as P  # noqa: E402
 import project_store  # noqa: E402
 import remote_llm  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 # 18:35 on Nov 30 on the owner's clock (America/Denver): Dec 1 in UTC.
 NOW = datetime(2026, 12, 1, 1, 35, tzinfo=timezone.utc)
@@ -379,7 +380,7 @@ def _kept_draft_context():
     class _Log:
         def warning(self, *a, **k):
             pytest.fail(f"the Draft turn's meetings were not read: {a}")
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("def _reply_kept_context(")
     ns = {"_chat": _chat, "log": _Log()}
     exec(src[start:src.index("\ndef ", start + 10)], ns)

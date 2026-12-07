@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import log_paths  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def test_owner_log_dir_is_under_the_private_dir(tmp_path, monkeypatch):
@@ -43,7 +44,7 @@ def test_owner_writers_use_the_private_dir():
     assert "owner_log" not in mc
 
     # the bot's own logs (slack-bot.log, reply-check.jsonl, scheduler dumps)
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "LOG_DIR = _owner_log_dir()" in bot
     assert '_REPLY_CHECK_LOG = _owner_log("reply-check.jsonl")' in bot
     assert 'dump_dir = _owner_log_dir() / "scheduler"' in bot

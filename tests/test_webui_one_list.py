@@ -30,7 +30,6 @@ from test_webui_case_briefing import a_case  # noqa: E402
 CLOCK = {"timezone_id": F.ZONE_NAME}
 PHONE = {"viewport": {"width": 390, "height": 844},
          "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 3, **CLOCK}}
-REQS = "#thread-list .reqs:not(.done) > .req"
 SEND = {"conversation_id": "conv-r1", "draft_id": "d-made-up"}
 
 
@@ -103,7 +102,7 @@ def test_home_holds_a_decision_a_close_proposal_and_a_letter_each_answered_in_pl
     expect(block.locator(".h-said")).to_have_text("Not done. Tacitus holds it for a week, or until something changes.")  # its line alone
     letter = opened(page, "letter:lc-made-up-1")
     expect(letter.locator("[data-part='choices'] .btn").first).to_be_visible()
-    wait_for(lambda: not {"Open it in Action requests", "Ask"} & set(letter.locator("[data-part='choices'] .btn")
+    wait_for(lambda: not {"Open its card", "Ask"} & set(letter.locator("[data-part='choices'] .btn")
                                                                      .all_inner_texts()))  # no card to open: its answers here
     expect(letter.locator("[data-part='tell'] textarea")).to_be_visible()                    # and the note in Ask's place
     assert not errors, errors
@@ -150,43 +149,25 @@ def test_a_reply_being_written_turns_into_its_send_card_in_the_same_block(app):
     state.update(turns={}, requests={"waiting": [send], "done": []})
     stub.set_home(stub.real_payload())
     expect(block.locator(".h-label")).to_have_text("Send email")
-    expect(block.locator("[data-part='choices'] a.btn")).to_have_text("Open it in Action requests")
+    expect(block.locator("[data-part='choices'] a.btn")).to_have_text("Open its card")  # a card the app does not hold
     wait_for(lambda: page.locator(f".h-block[data-ref='{ref}']").count(), equals=1)
     assert not errors, errors
 
 
-def test_action_requests_and_its_count_hold_only_what_needs_the_lock(app):
-    from playwright.sync_api import expect
+def test_the_dm_s_count_holds_only_what_needs_the_lock(app):
     page, stub, errors, _state = one_list_app(app)
     send, _row, _close = cards(stub)
-    page.evaluate("location.hash = '#/stream%3A7'")
-    expect(page.locator(REQS)).to_have_count(1)
-    expect(page.locator(f'{REQS}[data-id="{send["id"]}"] .req-act')).to_have_text("Send email")
     wait_for(lambda: page.evaluate("(S.channels.find((c) => c.kind === 'dm') || {}).waiting") == 1)
+    wait_for(lambda: page.evaluate("S.reqs && S.reqs.waiting.map((r) => r.id)"), equals=[send["id"]])
     assert not errors, errors
 
 
-def test_with_one_list_off_action_requests_holds_every_card_as_before(app):
-    from playwright.sync_api import expect
+def test_with_one_list_off_the_dm_holds_every_card_as_before(app):
     page, stub, errors, _state = one_list_app(app, {"one_list": False})
     cards(stub)
     wait_for(lambda: page.locator(".h-block[data-ref='proposal:task-s2']").count(), equals=0)
-    page.evaluate("location.hash = '#/stream%3A7'")
-    expect(page.locator(REQS)).to_have_count(3)
     wait_for(lambda: page.evaluate("(S.channels.find((c) => c.kind === 'dm') || {}).waiting") == 3)
-    assert not errors, errors
-
-
-def test_settings_where_you_answer_turns_it_back(app):
-    from playwright.sync_api import expect
-    page, stub, errors, _state = one_list_app(app)
-    page.click("#open-settings")
-    page.click("#go-home")
-    expect(page.locator("input[name='answers'][value='home']")).to_be_checked()
-    page.click("#home-rows label:has-text('In Action requests')")
-    wait_for(lambda: stub.home_posts and stub.home_posts[-1] == {"answers": "requests"})
-    expect(page.locator("#home-note")).to_have_text("Saved.")
-    assert stub.one_list is False
+    wait_for(lambda: page.evaluate("S.reqs && S.reqs.waiting.length"), equals=3)
     assert not errors, errors
 
 
@@ -219,7 +200,6 @@ def _with_talk(app, one=True):
 def test_needs_you_is_part_of_home_with_one_count(app):
     from playwright.sync_api import expect
     page, stub, errors = _with_talk(app)
-    expect(page.locator("#needs-link")).to_be_hidden()
     block = page.locator(".h-block[data-ref^='thread:']")
     expect(block.locator(".h-label")).to_have_text("Answer needed")
     expect(block.locator(".h-title")).to_have_text("Which project is the new grant for?")
@@ -227,25 +207,11 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     block.locator("> button").click()
     expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_disabled()             # the note's, empty
     block.get_by_role("link", name="Open it there").click()
-    expect(page.locator("#channel-name")).to_have_text("example-project")    # its room, its thread
+    expect(page.locator("#talk-name")).to_have_text("example-project")       # its room, its thread
     page.evaluate("location.hash = '#/needs'")
-    expect(page.locator("#channel-name")).to_have_text("Home")               # no Needs you place
+    expect(page.locator("#talk-name")).to_have_text("example-project")       # no Needs you place: the conversation stays
+    expect(page.locator(".h-page")).to_be_visible()
     assert not errors, errors
-
-
-def test_needs_you_comes_back_when_the_owner_answers_in_action_requests(app):
-    from playwright.sync_api import expect
-    page, stub, errors = _with_talk(app)
-    expect(page.locator("#needs-link")).to_be_hidden()
-    page.click("#open-settings")
-    page.click("#go-home")
-    page.click("#home-rows label:has-text('In Action requests')")
-    wait_for(lambda: stub.home_posts and stub.home_posts[-1] == {"answers": "requests"})
-    assert wait_for(lambda: page.evaluate("$('needs-link').hidden") is False)
-    page2, _stub2, errors2 = _with_talk(app, one=False)
-    wait_for(lambda: page2.evaluate("$('needs-link').hidden") is False)
-    wait_for(lambda: page2.locator(".h-block[data-ref^='thread:']").count(), equals=0)
-    assert not errors and not errors2, errors + errors2
 
 
 # ── an item unfolds in place: its mail, what Tacitus has, one note box ──
@@ -355,7 +321,7 @@ def test_a_note_sends_once_and_its_answer_shows_on_the_item(app):
     expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_enabled()   # the words typed are kept
     expect(block.locator(".h-deeper .text")).to_be_visible()                     # the briefing is in
     expect(block.locator(".req-busy")).to_have_count(0)                          # no line says Tacitus still reads
-    wait_for(lambda: page.evaluate("location.hash"), equals="#/home")                            # he stays where he pressed
+    wait_for(lambda: page.evaluate("document.body.classList.contains('talk')"), equals=False)  # he stays on Home
     assert not errors, errors
 
 

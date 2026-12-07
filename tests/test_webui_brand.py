@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from webui_browser import app, browser, drawer_drawn, settled, stub_factory, wait_for  # noqa: E402,F401
+from webui_browser import app, browser, first_drawn, settled, stub_factory, wait_for  # noqa: E402,F401
 import webui_stub_server as W  # noqa: E402
 
 MARLOW = {"product": "Marlow", "assistant": "Marlow", "engine": "Tacitus",
@@ -45,23 +45,21 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
     # once the page listens, where a key pressed too early is lost.
     page.click("#welcome-skip")
     expect(page.locator("#welcome")).to_be_hidden()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("a.brand")).to_have_attribute("aria-label", "Marlow, go to Home")
     expect(page.locator("a.brand span")).to_have_text("Marlow")
     expect(page.locator('meta[name="apple-mobile-web-app-title"]')).to_have_attribute("content", "Marlow")
     expect(page.locator("#powered-by")).to_have_text("Powered by Tacitus")
-    expect(page.locator("#channel-list")).to_contain_text("Ask Marlow")
+    expect(page.locator("#talk-name")).to_have_text("Marlow")
     # The Home Screen's name: the bot's own web manifest.
     expect(page.locator('link[rel="manifest"]')).to_have_attribute("href", "brand.webmanifest")
     named = "fetch(document.querySelector('link[rel=manifest]').href).then((r) => r.json())"
     wait_for(lambda: [page.evaluate(named)[k] for k in ("name", "short_name")], equals=["Marlow", "Marlow"])
     # The assistant's messages and the composer of a new conversation.
-    drawer_drawn(page)
-    page.locator(".thread-item").first.click()
-    page.wait_for_selector("#messages .msg")
+    first_drawn(page)
     expect(page.locator("#messages .msg:not(.own) .who").first).to_have_text("Marlow")
     page.goto(page.url.split("#")[0] + f"#/{W.MAIN}/+")
-    expect(page.locator("#text")).to_have_attribute("placeholder", "Ask Marlow")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Marlow")
     settled(page)
     wait_for(lambda: "Tacitus" not in page.evaluate(PAGE_TEXT) and "Marlow" in page.evaluate(PAGE_TEXT),
              msg="a surface still names the engine")
@@ -71,7 +69,7 @@ def test_a_branded_install_shows_its_own_names_everywhere(app):
 def test_the_next_start_shows_the_names_before_the_bot_answers(app):
     from playwright.sync_api import expect
     page, stub, errors = app(setup=_branded)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("a.brand span")).to_have_text("Marlow")
     stub.slow["GET /me"] = [3.0]
     page.reload()
@@ -84,7 +82,7 @@ def test_the_next_start_shows_the_names_before_the_bot_answers(app):
 def test_without_a_brand_the_app_keeps_the_engine_s_names(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page).to_have_title(re.compile(r"(^|\) )Tacitus$"))
     expect(page.locator("a.brand span")).to_have_text("Tacitus")
     expect(page.locator("#powered-by")).to_be_hidden()

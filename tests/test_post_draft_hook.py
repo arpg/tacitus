@@ -491,7 +491,8 @@ ACTIONS = {"approve_send", "cancel_send", "approve_schedule_send",
            "keep_open_proposed", "reopen_closed", "approve_browser", "cancel_browser",
            "review_replies", "reply_draft", "reply_skip", "reply_not_needed", "reply_discuss",
            "reply_choice_two", "letter_submitted", "case_delivered", "case_which",
-           "retry_turn", "send_invite"}
+           "retry_turn", "send_invite", "filedrop_pick", "filedrop_pick_menu", "filedrop_wrong",
+           "transcript_import", "transcript_skip"}
 VIEWS = {"edit_draft_modal", "home_ask_modal", "home_journal_modal"}
 
 

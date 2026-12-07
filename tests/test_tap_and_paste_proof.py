@@ -251,7 +251,8 @@ def test_the_history_check_reads_each_message_as_he_typed_it(tmp_path, monkeypat
 
 # ── the bot's side ──────────────────────────────────────────────────
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _bot_fn(name: str, ns: dict):

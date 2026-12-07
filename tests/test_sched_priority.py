@@ -614,7 +614,8 @@ def test_event_check_names_what_the_time_overlaps_and_refuses_an_outside_invitee
     assert allowed["refused"] == "" and allowed["conflicts"], "his tap decides, and the card still says it"
 
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _bot_fn(name: str) -> str:

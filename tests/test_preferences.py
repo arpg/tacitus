@@ -34,7 +34,7 @@ import preferences as prefs  # noqa: E402
 
 RUN_AGENT = REPO / "run-agent.sh"
 RUN_PLUGIN = REPO / "run-plugin.sh"
-BOT = REPO / "ea-chat-bot.py"
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 SKILLS = REPO / "skills"
 CLI = [sys.executable, str(REPO / "preprocessor" / "preferences.py")]
 
@@ -296,9 +296,9 @@ def test_run_agent_and_plugin_runner_append_rules_to_the_skill():
 
 
 def test_slack_bot_appends_rules_to_the_skill_blob_and_grants_the_cli():
-    src = BOT.read_text()
+    src = bot_source.text()
     assert "import preprocessor.preferences as _preferences" in src
-    body = src[src.index("def _detect_skill("):src.index("def _smart_chunk(")]
+    body = bot_source.block("def _detect_skill(", "\ndef ")
     assert "_preferences.render_for_skills(loaded)" in body
     assert "except Exception" in body, "a preferences failure must not break a dispatch"
     allow = src[src.index("_BASH_ONLY_TOOLS = ("):src.index("def _load_disallowed_tools")]

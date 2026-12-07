@@ -638,7 +638,7 @@ sign-in ([docs/docker.md](docker.md#web-chat), Web chat).
    notices and progress lines do not, and the briefing and the answers
    wait for the end of your quiet hours (the `notify_push` block in
    [docs/webchat.md](webchat.md#config) turns them off or sends them at
-   once). **Settings** in the drawer has the same switches under
+   once). **Settings** in the app's top bar has the same switches under
    Notifications, and a change there counts at once. The bot then sends
    encrypted pushes over
    https to your browser's push service (Google, Apple, Mozilla or
@@ -1270,14 +1270,16 @@ Then, and on every run after setup and after every update
 (`sudo bash /opt/ea-system/deploy/apply-host.sh`), it runs every step
 below that the boundary audit finds missing, in order, and checks again.
 On an install where the install's own steps are done it says so in one
-line and asks nothing. On macOS the install's own steps take the macOS
+line and asks nothing (`--plan` lists each step as done). On macOS the install's own steps take the macOS
 order (`deploy/apply-host-macos.sh`, behind the same one screen): the
 service account (`scripts/install/setup-ea-user-macos.sh`), the overlay,
 ea-bot's token login, the `tailscale serve` line, the LaunchDaemons
 (`deploy/macos/install-services.sh --confirmed`, [launchd](#launchd)),
 mail mediation and the cron lines. Of the audit's scripts it runs mail
 mediation only and prints the others as not available (they are
-Linux-only). The sections below say what each step does.
+Linux-only), each with what the audit found; a hardening line about the
+services themselves is printed to do by hand, with its macOS fix,
+`deploy/macos/install-services.sh`. The sections below say what each step does.
 
 The bot and the mail mediator run as you, but by default they load their
 environment and run their code from ea-bot's home, which ea-bot can
@@ -1360,7 +1362,12 @@ chat's Settings and `chat_notify.py debug on|off` write); the operational toggle
 paused"; token refresh and ledger sync continue),
 `log_level` (`EA_DEBUG` overrides to DEBUG and does not turn on debug
 mode in the chat; the bot needs a restart for this one); `quiet_hours` and `travel_mode`;
-`admissions_filter`; `mail_gate`. Missing toggles default to on. The
+`admissions_filter`; `mail_gate`; `priority_alerts.mode`, which new mail
+breaks through as a priority alert: `"people"` (the default: mail from
+someone in `vip_senders.txt` and mail you flagged), `"all"` (also mail
+the sender marked important and mail that says "urgent", "deadline" and
+the like) or `"off"` (`preprocessor/priority_alerts.py`; `report`
+measures each trigger on your own alerts). Missing toggles default to on. The
 nightly full-mode evals and the weekly release tests run a model as the
 owner, so their switches (`eval_full_enabled`, `release_tests_enabled`)
 are in the owner-private `~/.ea-private/evals.json` instead
@@ -1389,7 +1396,8 @@ inject the matching rules into each skill.
 the stale-thread threshold, the writing-style window.
 **`group-senders.json`**: group lists for noisy-thread detection.
 **`deadline-senders.json`**: sender domain to deadline category.
-**`vip_senders.txt`**: one address per line.
+**`vip_senders.txt`**: one address per line; new mail from these people
+is a priority alert (`priority_alerts.mode` in `ea-config.json`).
 **`list-digests.json`**: the mailing lists the list-digest agent triages
 and archives.
 **`reimbursement-config.json`**: submitter name and email, the form URL;

@@ -1,7 +1,7 @@
 """The fixtures and helpers of the web app's browser tests.
 
 The browser tests are in tests/test_webui_<area>.py, a file per area of the
-app (the thread, the composer, the drawer, the relay, Settings, ...), so the
+app (Home beside the conversation, the thread, the composer, the relay, Settings, ...), so the
 wall runs them side by side (tests/run_wall.py) and no file nears its time
 limit; tests/test_webui.py holds the checks that need no browser. A file
 imports what it uses from here, and with a fixture the fixtures it asks
@@ -22,8 +22,8 @@ once the page has stopped moving it (CONTRIBUTING.md, Browser tests):
   - `echoed` after a post: the stub answers 0.3 s later (an eyes reaction,
     a reply and a check, as the bot does), and that answer moves the thread
     and draws the message again;
-  - `drawer_drawn` before a step that holds a drawer row: Recent's first
-    read draws the drawer again 300 ms after the app starts;
+  - `first_drawn` before a step that holds an element: the app's first
+    screen drawn and no call on its way;
   - `wait_for` on a stub's record (`stub.posts`, `stub.clicks`, ...): the
     page can show a click's effect before its request reaches the stub;
   - `wait_for` or `expect` on any read of the page an assert checks
@@ -221,7 +221,16 @@ def key_of(stub, title):
 
 
 def open_thread(page, title):
-    page.click(f".thread-item:has-text({json.dumps(title)})")
+    """Opens, beside Home, the topic whose card in Earlier starts with
+    `title`: the conversation slid up first on a narrow screen."""
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
+    if not page.evaluate("talkShown()"):
+        page.click("#thread > .bar")
+    if page.locator("#earlier-box").is_hidden():
+        page.click("#earlier")
+    page.click(f"#earlier-list .thread-item:has-text({json.dumps(title)})")
+    from playwright.sync_api import expect
+    expect(page.locator("#thread-title")).to_contain_text(title)
     page.wait_for_selector("#messages .msg")
 
 
@@ -243,12 +252,11 @@ def frames(page):
     page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
-def drawer_drawn(page):
-    """Once the drawer is drawn with Recent. The app reads Recent 300 ms
-    after it starts (recentSoon) and draws the drawer again, which replaces
-    every row in it; a step that holds a row (scroll_into_view_if_needed,
-    a bounding box) taken before then fails with the row detached."""
-    wait_for(lambda: page.evaluate("S.recentAsOf >= 0"))
+def first_drawn(page):
+    """Once the app has drawn its first screen (the colours, Home and the
+    conversation beside it) and no call is on its way: a step that holds an
+    element (scroll_into_view_if_needed, a bounding box) waits for this."""
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
     settled(page)
 
 
@@ -289,7 +297,7 @@ SUBS = [{"id": "s1", "host": "push.example.com", "created_at": 1767225600, "last
 
 # The controls a finger presses, and the ones under 44px of the visible ones.
 SMALL_TARGETS = """() => [...document.querySelectorAll(
-    'button, select, textarea, summary, a.chan, a.thread-item, label.toggle')].filter((el) => {
+    'button, select, textarea, summary, #channel-list .chip, a.thread-item, label.toggle')].filter((el) => {
   const r = el.getBoundingClientRect();
   if (!r.width || getComputedStyle(el).visibility === 'hidden' || r.bottom < 0 || r.top > innerHeight) return false;
   return r.height < 44 || (el.classList.contains('icon') && r.width < 44);
@@ -319,7 +327,7 @@ DM_NOTE = "Drafts, meetings and other requests wait here for your tap. Nothing g
 
 
 def _request(stub, title="Send this reply?", at=None, event="card", **card):
-    """A card in Action requests that waits for a tap, as the bot posts one."""
+    """A card in the DM that waits for a tap, as the bot posts one."""
     import webui_stub_server as W
     return stub.add(W.DM, "", kind="card", at=at, event=event, card={
         "kind": "send", "title": f":lock: *{title}*", "fields": [], "lines": [], "body": "Tuesday works.",
@@ -529,7 +537,7 @@ def _pair_and_approve(browser, relay_bot, contexts, workers=False):
     wait_for(lambda: page.evaluate("() => T.relay") is True)
     expect(page.locator("#live.on")).to_be_attached(timeout=15000)
     page.reload()
-    expect(page.locator("#channel-list .chan .c-name").first).to_be_visible(timeout=15000)
+    expect(page.locator("#channel-list .chip .c-name").first).to_be_visible(timeout=15000)
     expect(page.locator("#live.on")).to_be_attached(timeout=10000)
     return tail, page, errors, asked
 
@@ -540,3 +548,47 @@ def _kept(page, name):
         const hit = await (await caches.open('tacitus-webchat-v3')).match(name === 'index.html' ? './' : name);
         return hit ? hit.text() : null;
     }""", name)
+
+
+# -- a request's card on Home (Home beside the conversation) -------------
+
+def request_home(app, size="desktop"):
+    """The app on Home as the bot builds it, at a phone's width or a computer's."""
+    import home_fixtures as F
+    import webui_stub_server as W
+    kw = PHONE if size == "phone" else {}
+    ctx = {**kw.get("context", {}), "timezone_id": F.ZONE_NAME}
+    return app(viewport=kw.get("viewport"), context=ctx, home=F.payload("normal", dm=W.DM, main=W.MAIN),
+               home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+
+
+def open_on_home(page, stub, card):
+    """Home's first item names `card`, as the bot's Home lists a request that waits, and is opened: the card in place."""
+    from playwright.sync_api import expect
+    import home_fixtures as F
+    import webui_stub_server as W
+    href = f"#/{W.DM}/{card['thread_key']}/{card['id']}"
+    p = F.payload("normal", dm=W.DM, main=W.MAIN)
+    p["left"][0]["href"] = href
+    stub.set_home(p)
+    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}
+    item = page.locator(".h-main .h-block").first
+    expect(item.locator(".h-item")).to_be_visible()
+    wait_for(lambda: page.evaluate(f"Boolean(reqOf({href!r}))"))
+    if item.locator(".h-item").get_attribute("aria-expanded") == "true":
+        item.locator(".h-item").click()
+        expect(item.locator(".h-item")).to_have_attribute("aria-expanded", "false")
+    item.locator(".h-item").click()
+    expect(item.locator(".h-req .card")).to_be_visible()
+    return item
+
+
+def open_dm_topic(page, m):
+    """The topic of the DM that holds card `m`, opened beside Home (a bot
+    with no Home to list it, or its card as the thread shows it): the
+    card's message."""
+    from playwright.sync_api import expect
+    page.evaluate(f"goTo(hashFor({json.dumps(m['channel'])}, {json.dumps(m['thread_key'])}))")
+    msg = page.locator(f"#messages .msg[data-id='{m['id']}']")
+    expect(msg).to_be_visible()
+    return msg

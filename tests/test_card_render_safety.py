@@ -35,7 +35,8 @@ from chat import slack_frontend as S  # noqa: E402
 from chat.base import ChatError  # noqa: E402
 from chat.cards import CardAction, CardField, ConfirmationCard  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 QUIET = types.SimpleNamespace(info=lambda *a, **k: None, debug=lambda *a, **k: None,
                               warning=lambda *a, **k: None, error=lambda *a, **k: None)
 

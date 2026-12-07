@@ -53,6 +53,7 @@ import ledger  # noqa: E402
 import letters  # noqa: E402
 import letters_work as LW  # noqa: E402
 from letters_fake import FakeStore, a_case, dest  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOW = "2026-11-12T00:00:00Z"
 NO_PLUGINS = ([], [])
@@ -345,7 +346,7 @@ def _bot(monkeypatch, conn, clock):
     """The bot's case section over a real store in memory: the letters
     layer reads it, letters_work answers on it, and the frontend records
     cards, status lines, plain lines and in-place redraws."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("_LETTER_CARDS = _private_state(")
     end = src.index("# The Replies card: the replies that wait")
     from preprocessor import case_surface as PC

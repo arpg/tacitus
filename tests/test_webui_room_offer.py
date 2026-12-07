@@ -65,12 +65,8 @@ def offer_app(app, size):
 
 
 def rooms_list(page, size):
-    """The rooms in the menu, open where it is a drawer."""
-    from playwright.sync_api import expect
-    if size == "phone":
-        page.click("#menu")
-        expect(page.locator("body.drawer")).to_be_attached()
-    return page.locator("#channel-list a.chan.room .c-name")
+    """The projects' colours in the top bar (a row that scrolls on a phone)."""
+    return page.locator("#channel-list .chip.room .c-name")
 
 
 @pytest.mark.parametrize("size", list(SIZES))
@@ -120,7 +116,7 @@ def test_open_a_room_opens_it_once_and_the_offer_goes(app, size):
     page.reload()
     expect(page.locator(LONG)).to_be_visible()                          # Home drawn again, the other offer kept
     expect(page.locator(OFFER)).to_have_count(0)
-    expect(page.locator("#channel-list a.chan.room .c-name").filter(has_text="harbor-survey")).to_have_count(1)
+    expect(page.locator("#channel-list .chip.room .c-name").filter(has_text="harbor-survey")).to_have_count(1)
     settled(page)
     wait_for(lambda: stub.room_presses, equals=["harbor-survey"])       # pressed once, opened once
     assert not errors, errors

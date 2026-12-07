@@ -863,15 +863,9 @@ SCHEDULING_DONE_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Priority keywords
-PRIORITY_KEYWORDS = [
-    "urgent", "asap", "immediately", "time-sensitive", "deadline",
-    "action required", "please respond", "by end of day", "by eod",
-    "by tomorrow", "overdue", "past due", "final notice", "reminder",
-]
-PRIORITY_PATTERN = re.compile(
-    "|".join(PRIORITY_KEYWORDS), re.IGNORECASE
-)
+# Priority alerts: what fires and why (priority_alerts.py, the install's
+# `priority_alerts.mode`). The urgency words fire only in the "all" mode.
+import priority_alerts as _priority_alerts
 
 # Receipt / reimbursement indicators
 RECEIPT_KEYWORDS = [
@@ -1676,15 +1670,19 @@ def write_proactive_queue(reqs: list, path: Path | None = None,
 # Priority email detection
 # -------------------------------------------------------------------
 def detect_priority_emails(
-    inbox: list, vip_senders: set, sent: list = None, hours_back: int = 4
+    inbox: list, vip_senders: set, sent: list = None, hours_back: int = 4,
+    mode: str | None = None,
 ) -> list:
-    """Find high-priority emails from recent hours.
+    """Find high-priority emails from recent hours: those whose triggers
+    fire in `mode` (priority_alerts.MODES; None reads the install's). Each
+    row names its triggers and the plain words for them (`reason`).
 
     If sent is provided, skip emails in conversations the user already replied
     to, unless new inbound arrived after the latest sent timestamp. Outlook's
     auto-generated "Accepted:" calendar-acceptance message lands in the sent
     folder too, so accepting an invite also counts as closing the thread.
     """
+    mode = mode or _priority_alerts.mode()
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours_back)
 
     sent_conv_times: dict = {}
@@ -1715,16 +1713,12 @@ def detect_priority_emails(
         from_addr = (
             m.get("from", {}).get("emailAddress", {}).get("address", "").lower()
         )
-        preview = m.get("bodyPreview", "") + " " + m.get("subject", "")
-        is_vip = from_addr in vip_senders
-        # A bool: the row goes into the run's JSON, which a re.Match breaks.
-        is_urgent = bool(
-            m.get("importance") == "high"
-            or PRIORITY_PATTERN.search(preview)
-        )
-        is_flagged = m.get("flag", {}).get("flagStatus") == "flagged"
+        trigs = _priority_alerts.triggers(m, vip_senders)
+        is_vip = "vip" in trigs
+        is_urgent = any(t == "importance" or t.startswith("kw:") for t in trigs)
+        is_flagged = "flag" in trigs
 
-        if is_vip or is_urgent or is_flagged:
+        if _priority_alerts.fires(trigs, mode):
             priority.append({
                 "message_id": m["id"],
                 "conversation_id": conv or "",
@@ -1737,6 +1731,8 @@ def detect_priority_emails(
                 "is_urgent": is_urgent,
                 "is_flagged": is_flagged,
                 "importance": m.get("importance", "normal"),
+                "triggers": trigs,
+                "reason": _priority_alerts.reason(trigs),
             })
 
     return priority
@@ -3377,16 +3373,32 @@ def run_priority_check() -> dict:
 
     Dedup: skips emails already tracked in the ledger (any status).
     New items are auto-added to the ledger on first detection.
+
+    The install's mode (priority_alerts.mode) says what fires; "off" reads
+    no mail. The run's sent mail also marks the earlier alerts whose
+    conversation the user has answered since (system_notices.note_answered),
+    so they stop counting as unread.
     """
     print("Running priority check...", file=sys.stderr)
+    mode = _priority_alerts.mode()
+    if mode == "off":
+        print("  priority alerts are off (priority_alerts.mode); no mail read", file=sys.stderr)
+        return {"generated_at": datetime.now(timezone.utc).isoformat(), "mode": "priority-check",
+                "alert_mode": mode, "priority_emails": [], "teams_dms": []}
 
     vip_senders = load_vip_senders()
     # Last day of messages (read + unread); the 4-hour filter is in detect_priority_emails
     recent = graph.get_messages("inbox", days_back=1)
     sent = graph.get_sent(days_back=2)
+    try:
+        import system_notices
+        system_notices.note_answered(sent)
+    except Exception as e:
+        print(f"  answered alerts not noted: {type(e).__name__}", file=sys.stderr)
 
     gate = _mail_gate(recent, "priority-check")
-    priority = gate.items(detect_priority_emails(recent, vip_senders, sent=sent, hours_back=4))
+    priority = gate.items(detect_priority_emails(recent, vip_senders, sent=sent, hours_back=4,
+                                                 mode=mode))
 
     # Filter out emails already tracked in the ledger
     known_ids = _ledger_mod.get_all_source_message_ids()
@@ -3407,6 +3419,7 @@ def run_priority_check() -> dict:
             source_message_id=p["message_id"],
             notes=f"Flags: {', '.join(flags)}. {p.get('body_preview', '')[:250]}",
             priority="high" if p.get("is_urgent") else None,
+            metadata={"alert_triggers": p.get("triggers") or []},
             actor="detector:priority",
         )
 
@@ -3434,6 +3447,7 @@ def run_priority_check() -> dict:
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": "priority-check",
+        "alert_mode": mode,
         "mail_gate": gate.summary(),
         "priority_emails": new_priority,
         "teams_dms": teams_dms,

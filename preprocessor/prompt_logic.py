@@ -93,6 +93,9 @@ TOPIC_FILES = {
     "docreview": ["doc-review.md"],
     "sites": ["sites.md"],
     "overleaf": ["overleaf.md"],
+    # Meeting transcripts from a watched folder (transcript_watch.py):
+    # setting a folder up, and the answer to an offer.
+    "transcripts": ["transcripts.md"],
 }
 
 
@@ -328,6 +331,10 @@ MODULE_KEYWORDS: dict[str, set[str]] = {
     "overleaf": {"overleaf", "overleaf_tools", "latex", ".tex", "push it", "push the",
                  "push again", "can push", "pushed to", "white paper", "whitepaper",
                  "quad chart"},
+    # Meeting transcripts from a watched folder (docs/ea/transcripts.md).
+    "transcripts": {"transcript", "transcript folder", "transcripts folder",
+                    "meeting recording", "recordings folder", "superwhisper",
+                    "transcript_offer", "transcript_watch"},
 }
 
 # The modules of the work cases other than letters (case_surface): each
@@ -479,6 +486,9 @@ def _scheduling_thread(ctx: str) -> bool:
             or len(_CLOCK_TIME.findall(ctx)) >= 2)
 
 
+_TRANSCRIPT_REF = re.compile(r"\bRef: tr[0-9a-f]{10}\b")
+
+
 def detect_needed_modules(msg: str, context: str = "") -> set[str]:
     """Determine which instruction modules a message needs, by keyword match
     (whole words, has_keyword) and by MODULE_PATTERNS.
@@ -518,6 +528,12 @@ def detect_needed_modules(msg: str, context: str = "") -> set[str]:
                 or any(p.search(context.lower()) for p in MODULE_PATTERNS[module])):
             needed.add(module)
             keyword_matched.add(module)
+    # An answer in a transcript offer's thread ("import", "skip the
+    # second one") is work on that offer: the post names its offers on a
+    # "Ref: tr..." line.
+    if context and "transcripts" not in needed and _TRANSCRIPT_REF.search(context):
+        needed.add("transcripts")
+        keyword_matched.add("transcripts")
     if (context and "scheduling" not in needed
             and ("drafting" in needed or _TIME_FOLLOWUP.search(lower))
             and _scheduling_thread(context.lower())):

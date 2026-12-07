@@ -32,7 +32,8 @@ import resident_write_paths as RW  # noqa: E402
 
 MODE = ["--permission-mode", "dontAsk"]
 NO_CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS=false"
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 BYPASS_LANES = ("scripts/ea-resident-inner.sh", "scripts/ea-bot-shell.sh")
 
 
@@ -427,7 +428,7 @@ def test_the_chat_grants_add_filters_but_no_interpreter():
     """jq replaces `| python3 -c` for JSON; uniq is granted only as a filter
     (`uniq IN OUT` writes a file); no grant names a bare interpreter, shell or
     network client."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("_BASH_ONLY_TOOLS = (")
     grants = src[start:src.index("\n)\n", start)]
     assert '"Bash(jq *),Bash(uniq),Bash(uniq -c),"' in grants
@@ -443,7 +444,7 @@ def test_the_chat_grants_add_filters_but_no_interpreter():
 def test_the_doc_review_prompt_names_the_lanes_tree():
     """The lane's grant names the lanes' tree; a command on the bot's own
     tree (/opt/ea-system) matches no rule and is refused."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     body = src[src.index("def _doc_review_prompt"):]
     body = body[:body.index("\ndef ")]
     assert 'f"python3 {EA_BOT_SCRIPT_DIR}/preprocessor/doc_review.py"' in body

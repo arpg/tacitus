@@ -29,14 +29,14 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, drawer_drawn, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
 PHONE = {"viewport": {"width": 390, "height": 844},
          "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 3, **CLOCK}}
 BUSY = "Reading the messages..."
-WRITING = "Drafting the reply. Its Send card comes to Action requests."
+WRITING = "Drafting the reply. Its Send card comes here when it is ready."
 
 
 def sources(state="normal", decision=False):
@@ -174,9 +174,9 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
     expect(other.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(head).to_have_attribute("aria-expanded", "false")
     expect(block.locator(".h-body")).to_be_hidden()
-    expect(other.locator(".h-choices .btn")).to_have_text(["Open it in Action requests"])
+    expect(other.locator(".h-choices .btn")).to_have_text(["Open its card"])  # a card the app does not hold: its link
     page.keyboard.press("Tab")  # the card's own controls follow its head
-    expect(other.get_by_role("link", name="Open it in Action requests")).to_be_focused()
+    expect(other.get_by_role("link", name="Open its card")).to_be_focused()
     # a tap again shows the briefing the bot keeps, at once, above the choices, and asks for none
     gets = stub.item_gets.count(ref)
     head.click()
@@ -192,8 +192,8 @@ def test_a_tap_shows_the_quick_briefing_and_the_choices_at_once_and_a_missing_br
 
 def test_a_to_do_and_a_request_lead_to_their_places(app):
     """A to-do's Ask opens a conversation where Tacitus names the item and
-    the owner writes next (nothing is sent for him); a request opens its
-    block in Action requests, where its Send stays."""
+    the owner writes next (nothing is sent for him); a request's link to
+    its card opens the request's own item."""
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
     stub.deeper_stored, stub.deeper_delay = False, None  # no briefing yet: Ask opens on the quick one
@@ -210,10 +210,10 @@ def test_a_to_do_and_a_request_lead_to_their_places(app):
     expect(page.locator("#text")).to_be_visible()  # the composer is the owner's
     assert len([m for m in stub.messages if m["author"] == "owner"]) == owners  # nothing sent as him
     wait_for(lambda: stub.acts, equals=[act(stub, "item:deadline-w1", "start")])
-    page.click("#home-link")
+    page.click("#channels .brand")
     req = opened(page, "request:w41")
-    req.get_by_role("link", name="Open it in Action requests").click()  # its place, with nothing to ask the bot
-    expect(page.locator("#channel-name")).to_have_text("Action requests")
+    req.get_by_role("link", name="Open its card").click()  # its item, with nothing to ask the bot
+    expect(req.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     wait_for(lambda: len(stub.acts), equals=1)
     assert not errors, errors
 
@@ -236,8 +236,7 @@ def test_a_decision_is_answered_with_the_decision_control_of_action_requests(app
     expect(go).to_have_text("Draft")
     picks.first.click()  # one tap answers, and takes the place of a typed line
     expect(q.locator(".h-note")).to_contain_text(WRITING)  # Home stays, with the way to the draft's line
-    expect(q.locator(".h-note a")).to_have_text("Open it in Action requests")
-    expect(page.locator("#channel-name")).to_have_text("Home")
+    expect(q.locator(".h-note a")).to_have_text("Open the card")
     wait_for(lambda: stub.acts, equals=[act(stub, ref, "answer:1")])
     field = q.locator(".answer-ctl input")
     field.fill("Yes, from January.")
@@ -340,11 +339,9 @@ def test_tell_tacitus_what_to_say_takes_one_line_and_drafts_from_it(app):
     note = reply.locator(".h-note")
     expect(note).to_contain_text(WRITING)  # Home stays
     expect(field).to_have_count(0)  # the line closed once the bot had it
-    expect(page.locator("#channel-name")).to_have_text("Home")
     wait_for(lambda: stub.acts, equals=[act(stub, ref, "say", "Yes, the form is signed. It goes out Friday.")])
-    note.get_by_role("link", name="Open it in Action requests").click()  # where the draft comes, with its Send
-    expect(page.locator("#channel-name")).to_have_text("Action requests")
-    expect(page.locator(".req.open")).to_contain_text("Drafting the reply: Yes, the form is signed. It goes out Friday.")
+    note.get_by_role("link", name="Open the card").click()  # where the draft comes, with its Send: beside Home
+    expect(page.locator("#messages")).to_contain_text("Drafting the reply: Yes, the form is signed. It goes out Friday.")
     assert not errors, errors
 
 
@@ -416,16 +413,16 @@ def test_the_deeper_briefing_keeps_working_while_the_owner_is_away_and_shows_on_
     ref = "item:deadline-w1"
     todo = opened(page, ref)
     expect(todo.locator(".req-busy")).to_have_text(BUSY)
-    drawer_drawn(page)
-    page.click("#channels .chan:has-text('Ask Tacitus')")
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
-    page.click("#home-link")
+    first_drawn(page)
+    page.click("#channel-list .chip.room")  # a project's Home: the item is not its
+    expect(page.locator(".h-lens")).to_be_visible()
+    page.locator("#channel-list .chip").first.click()
     expect(todo.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(todo.locator(".req-busy")).to_have_text(BUSY)  # still at work
-    page.click("#channels .chan:has-text('Ask Tacitus')")
-    expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
-    finish(stub, ref)  # it comes while the owner is away
-    page.click("#home-link")
+    page.click("#channel-list .chip.room")
+    expect(page.locator(".h-lens")).to_be_visible()
+    finish(stub, ref)  # it comes while the owner is in the project
+    page.locator("#channel-list .chip").first.click()
     expect(todo.locator(".h-deeper .text")).to_contain_text("The thread has three messages.")
     expect(todo.locator(".req-busy")).to_have_count(0)
     wait_for(lambda: stub.deeper_posts, equals=[ref])  # one job
@@ -506,8 +503,7 @@ def test_the_ring_opens_the_first_items_card(app):
     first = page.locator(".h-main .h-block").first
     expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
     expect(first.locator(".h-item")).to_be_focused()
-    expect(first.locator(".h-choices .btn")).to_have_text(["Open it in Action requests"])
-    expect(page.locator("#channel-name")).to_have_text("Home")
+    expect(first.locator(".h-choices .btn")).to_have_text(["Open its card"])
     assert not errors, errors
 
 
@@ -575,7 +571,7 @@ def test_a_row_of_so_far_today_opens_in_place_and_not_done_yet_reopens_it(app):
     # a draft that waits for Send is left for you, never also under So far today
     wait_for(lambda: page.locator(".h-block[data-ref='drafted:w41']").count(), equals=0)
     waiting = opened(page, "request:w41")
-    expect(waiting.get_by_role("link", name="Open it in Action requests")).to_have_attribute("href", "#/stream%3A7/tw41/w41")
+    expect(waiting.get_by_role("link", name="Open its card")).to_have_attribute("href", "#/stream%3A7/tw41/w41")
     expect(row.locator(".h-body")).to_be_hidden()  # one open at a time, across both lists
     row = opened(page, ref)
     row.get_by_role("button", name="Not done").click()

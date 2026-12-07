@@ -223,7 +223,7 @@ Once the chat runs on one device, add the others from it.
   Screen.
 - **Without Tailscale** (a work laptop, a computer you cannot install
   on): this needs the relay (SETUP.md "Web chat", step 6). On a device
-  that is already signed in, open the menu, tap **Settings**, then
+  that is already signed in, tap **Settings** at the top right, then
   **Devices** and **A computer**. It shows a code and an address. On the computer, open
   that address (`tacitus-ai.github.io`) and type the code. The computer
   shows a six-digit code: tap **Approve** on the first device only when
@@ -359,7 +359,8 @@ rewrites them. The audit's Linux-only scripts print as not available.
 `apply-host.sh` is the one root step on Linux and macOS, at the install and after every update.
 On an install that has them it says in one line that the install's own
 steps are done (the service account, the overlay, the Claude login, the
-web chat's address, the hardening, the cron lines). Then it runs the
+web chat's address, the hardening, the cron lines); `--plan` lists each
+one as done. Then it runs the
 boundary audit, runs only the root scripts whose checks fail (hardening,
 mail mediation, the auth pin, the network policy, ssh, the process view),
 says in plain words what each one does and why, and checks again.

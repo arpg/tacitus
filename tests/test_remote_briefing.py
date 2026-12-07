@@ -359,7 +359,8 @@ def test_off_exits_3(priv):
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 RUN_AGENT = (ROOT / "run-agent.sh").read_text()
 
 

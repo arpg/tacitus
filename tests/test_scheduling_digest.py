@@ -27,7 +27,8 @@ import ea_config  # noqa: E402
 import prompt_size  # noqa: E402
 import remote_sched_prompt as rsp  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 RULES = "# Scheduling Rules\n\nRule one: propose three times.\nRule two: never decline.\n" + "Long rule text. " * 400
 DIGEST = """<!-- A note for whoever edits this file. -->

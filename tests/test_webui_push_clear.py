@@ -25,7 +25,7 @@ import pytest
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 
-from webui_browser import WEBUI, app, browser, stub_factory  # noqa: E402,F401  (the fixtures)
+from webui_browser import WEBUI, app, browser, first_drawn, stub_factory  # noqa: E402,F401  (the fixtures)
 
 # sw.js, which imports the worker's code (bundle.js), in a node `vm` context
 # with no Cache Storage (so it runs that imported copy), once per scenario: a `self` whose registration
@@ -322,7 +322,7 @@ def test_the_phone_closes_what_no_clear_reached_when_the_app_comes_back(app):
     import time
     from webui_browser import wait_for
     page, stub, errors = app(push=True, init=FAKE_PHONE)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     endpoint = "https://web.push.apple.com/made-up"
     wait_for(lambda: stub.sweeps)
     assert stub.sweeps == [{"endpoint": endpoint}]           # at start, with nothing owed
@@ -344,17 +344,17 @@ def test_the_owners_message_clears_its_threads_unread_count(app):
     import webui_stub_server as W
     page, stub, errors = app()
     expect(page.locator("#live.on")).to_be_attached()
+    first_drawn(page)  # the newest topic is on show: the new one below is not
     new = stub.emit_bot(W.MAIN, "A brand new thread")
-    item = page.locator(".thread-item:has-text('A brand new thread')")
+    page.click("#earlier")
+    item = page.locator("#earlier-list .thread-item:has-text('A brand new thread')")
     expect(item.locator(".badge")).to_have_text("1")
     # the owner answers elsewhere (Slack, mirrored), the thread still closed here
     stub.add(W.MAIN, "On it from my phone", author="owner", thread_key=new["thread_key"],
              event="message")
     expect(item.locator(".badge")).to_have_count(0)
     # in another conversation: its count, the server's before it was opened, goes as the server counts
-    main = page.locator('a.chan[href="#/stream%3A9"] .badge')
-    expect(main).to_have_text("2")
+    expect(page).to_have_title("(2) Tacitus")
     stub.add(W.MAIN, "Thanks", author="owner", thread_key=W.WEEKLY, event="message")
-    expect(main).to_have_count(0)
     expect(page).to_have_title("Tacitus")
     assert not errors, errors

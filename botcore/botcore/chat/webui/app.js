@@ -85,10 +85,8 @@ const S = {
   sending: false,
   push: undefined,      // {reg, key, sub} once the toggle is ready
   states: new Map(),    // channel + thread key -> {state, by, reason, at, stale}
-  needs: [],            // the Needs you list: thread rows of every channel
-  needsView: false,     // the list pane shows the Needs you list
-  olderOpen: false,     // its Older part is open
-  filter: 'all',        // the thread filter chosen in this browser
+  tag: '',              // the project a new message is tagged with: a room id, or none
+  offers: new Map(),    // channel + thread key -> the room a new topic's words named (the bot's `suggest`)
   card: 0,              // the welcome's card on show
   welcomed: false,      // the welcome had its chance on this page
   updateReady: false,   // a new release is kept and waits for a reload
@@ -124,7 +122,7 @@ function useBrand(b, keep = true) {
   drawBrand();
 }
 const pageTitle = () => (S.titleCount ? `(${S.titleCount}) ${B.product}` : B.product);
-// The names in the page's own markup (each [data-brand] element, the title, the labels and the drawer's foot).
+// The names in the page's own markup (each [data-brand] element, the title, the labels and Settings' foot).
 function drawBrand() {
   if (S.halted) return; // the refusal took the page
   document.querySelectorAll('[data-brand]').forEach((el) => { el.textContent = B[el.dataset.brand] || ENGINE; });
@@ -754,12 +752,17 @@ async function passkeySign(ask) {
     client_data_json: b64u(got.response.clientDataJSON), signature: b64u(got.response.signature) } };
 }
 
+// What a press got (its note, a device's prompt to answer again), by card: a redraw draws it until the card changes.
+Object.assign(S, { cardSaid: new Map() });
+const saidOf = (m) => { const x = S.cardSaid.get(m.id); return x && x.at === m.updated_at ? x : {}; };
 async function act(msg, body, box) {
   const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input')];
   const note = box.querySelector('.card-note');
+  const say = (text, ask = null) => { note.textContent = text; box.proofAsk = ask; S.cardSaid.set(msg.id, { at: msg.updated_at, text, ask }); };
   const post = (b) => call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b);
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
+  box.dataset.acting = ''; // on its way: a redraw keeps this card as it is (drawItem, renderThread)
   try {
     // A send with a passkey installed: the first answer is the request to
     // sign (428); the tap goes again with the device's answer. A device
@@ -782,23 +785,22 @@ async function act(msg, body, box) {
         note.textContent = 'Confirm on this device...';
         try { r = await post({ ...body, proof: await passkeySign(ask) }); } catch (e2) {
           if (e2.name !== 'NotAllowedError' && e2.name !== 'SecurityError') throw e2;
-          box.proofAsk = ask;
-          note.textContent = 'Nothing was sent. Tap again to confirm on this device.';
+          say('Nothing was sent. Tap again to confirm on this device.', ask);
           return;
         }
       }
     }
     if (r && r.pass) passSet(r.pass);
-    box.proofAsk = null;
-    note.textContent = `Received. The card updates when ${B.assistant} answers.`;
+    say(`Received. The card updates when ${B.assistant} answers.`);
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
-    if (w && w.modal) { note.textContent = ''; openModal(r.trigger, w.modal); }
+    if (w && w.modal) { say(''); openModal(r.trigger, w.modal); }
   } catch (e) { // a refusal the bot words (a day out of its range) in its own words
-    box.proofAsk = null;
-    note.textContent = e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`;
+    say(e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`);
   } finally {
     controls.forEach((c) => { c.disabled = false; });
+    delete box.dataset.acting;
+    if (S.homeOpen) drawItem(S.homeOpen); // what changed while it was on its way
   }
 }
 
@@ -967,7 +969,8 @@ function renderCard(msg) {
   // origin) sees the buttons but cannot press them.
   const locked = Boolean(row.firstChild && S.me && S.me.card_actions === false);
   if (locked) row.querySelectorAll('button, select, input').forEach((c) => { c.disabled = true; });
-  box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : null));
+  box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null));
+  box.proofAsk = saidOf(msg).ask || null;
   if (c.footer) box.append(cardText(c.footer, 'card-footer'));
   return box;
 }
@@ -1032,7 +1035,7 @@ const hashFor = (ch, tk) => '#/' + enc(ch) + (tk ? '/' + enc(tk) : '');
 // The thread on screen shows no count while the page is in view: the owner is reading it (readSoon).
 const countOf = (k) => (k === tkey(S.channel, S.thread) && tagInView() ? 0 : S.unread.get(k) || 0);
 const unreadFor = (ch) => [...S.unread.keys()].reduce((n, k) => n + (k.startsWith(ch + '\n') ? countOf(k) : 0), 0);
-// What a place's count means: in Action requests the requests that wait for a tap, elsewhere unread messages.
+// What a place's count means: in the DM the requests that wait for a tap, elsewhere unread messages.
 const countFor = (c) => (c.kind === 'dm' ? c.waiting || 0 : unreadFor(c.id));
 
 // The bot's counts for a channel (its row, a `channel` or `read` event, a read's answer) take in every event up to
@@ -1043,27 +1046,17 @@ function takeCounts(ch, row) {
   for (const [tk, n] of Object.entries(row.unread_threads)) S.unread.set(tkey(ch, tk), Number(n) || 0);
   S.counted.set(ch, row.as_of || 0);
 }
-// Mark all as read: each channel with unread messages is read up to its newest message; Action requests that wait
-// for a tap stay. A failure leaves that channel's count for the next try.
-async function markAllRead() {
-  $('read-all').disabled = true;
-  for (const c of S.channels.filter((c) => unreadFor(c.id) > 0)) {
-    await call('POST', `/channels/${enc(c.id)}/read`, {}).then((out) => takeCounts(c.id, out)).catch(() => {});
-  }
-  $('read-all').disabled = false;
-  redraw();
-}
 // The stream brings events in order: the page's counts of a channel take in this event and each one before it.
 const passed = (ch, seq) => { if (seq > (S.counted.get(ch) || 0)) S.counted.set(ch, seq); };
 
-// The menu and every count from the bot: at the start, back on the screen, and when the stream opens again
+// The places and every count from the bot: at the start, back on the screen, and when the stream opens again
 // (an iPhone's home-screen app loses its stream while it is away).
 async function loadChannels() {
   S.channels = (await call('GET', '/channels')) || [];
   S.channels.forEach((c) => takeCounts(c.id, c));
 }
 const redraw = () => { renderChannels(); renderThreads(); };
-const recount = () => { recentSoon(); return loadChannels().then(redraw, () => {}); };
+const recount = () => loadChannels().then(redraw, () => {});
 
 // The owner reads the thread on screen: the bot marks it read up to the newest message shown here, and its `read`
 // event clears the count on every device. Once, a moment after the last cue, while it has a count or a message
@@ -1079,115 +1072,34 @@ function readSoon() {
   }, 400);
 }
 
+// The top bar's colours (docs/webchat.md, Home beside the conversation): Everything, then each open project room as
+// a chip in its own colour with its unread count; More holds every room's options, the archived ones and New project.
+// A chip narrows Home to its project and puts its conversation beside it. In a project the Everything chip counts
+// what waits on Home outside it, so a colour never hides work. A muted room shows its count in grey and adds nothing
+// to the title; a hidden one (the health room while debug mode is off) is left out.
+const rooms = () => S.channels.filter((c) => c.kind === 'room' && !c.archived && !c.hidden).sort((a, b) => channelName(a).localeCompare(channelName(b)));
+const lensRoom = () => { const c = chan(S.channel); return c && c.kind === 'room' ? c : null; };
 function renderChannels() {
-  const box = $('channel-list');
-  // Under Recent, Ask Tacitus and Action requests in that order; the other places under More, where a channel with
-  // unread messages rises to the top and the rest keep their kind order, then their names; the rooms come last, under
-  // their own name, each a row with a square in its own color (docs/webchat.md, Rooms). A muted one keeps its
-  // place, shows its count in grey and adds nothing to the menu's count or the title. A hidden one (the health
-  // channel while debug mode is off) is left out, its count and its conversations in Recent too.
-  const loud = (c) => (!c.muted && countFor(c) ? 1 : 0);
-  const rows = S.channels.filter((c) => !c.hidden).sort((a, b) => loud(b) - loud(a)
-    || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9) || channelName(a).localeCompare(channelName(b)));
-  let total = 0;
-  const item = (c) => {
-    const n = countFor(c);
-    if (!c.archived && !c.muted) total += n;
-    const room = c.kind === 'room';
-    return roomRow(c, h('a', {
-      class: 'chan' + (room ? ' room' : '') + (c.id === S.channel && !S.needsView && !S.homeView ? ' active' : '')
-        + (n && !c.muted ? ' unread' : '') + (c.muted ? ' muted' : ''),
-      href: hashFor(c.id), title: c.description || null, css: room && c.color ? { '--room-color': c.color } : null,
-    }, room ? null : h('span', { class: 'c-icon', 'aria-hidden': 'true' }, c.kind === 'dm' ? '✓' : '#'),
-    h('span', { class: 'c-name' }, channelName(c)),
-    n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': c.kind === 'dm' ? `${n} waiting for you`
-      : `${n} unread${c.muted ? ', muted' : ''}` }, String(n)) : null));
-  };
-  const open = rows.filter((c) => !c.archived), top = (c) => c.kind === 'main' || c.kind === 'dm';
-  const more = open.filter((c) => !top(c) && c.kind !== 'room').map(item);
-  const rooms = open.filter((c) => c.kind === 'room').map(item);
-  box.replaceChildren(...recentPart(), ...open.filter(top).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).map(item),
-    ...(more.length ? [h('h2', { class: 'nav-head' }, 'More'), ...more] : []),
-    ...(rooms.length ? [h('h2', { class: 'nav-head' }, 'Rooms'), ...rooms] : []));
-  const readAll = $('read-all');
-  readAll.hidden = !S.channels.some((c) => unreadFor(c.id) > 0);
-  if (readAll.hidden) readAll.disabled = false;
-  const old = rows.filter((c) => c.archived);
-  if (old.length) { // the owner's open or shut stays through every redraw (a message's count, Recent)
-    const fold = h('details', { class: 'archived', open: S.archivedOpen ?? old.some((c) => c.id === S.channel) },
-      h('summary', { onclick: () => { S.archivedOpen = !fold.open; } }, `Archived (${old.length})`), old.map(item));
-    box.append(fold);
-  }
-  S.titleCount = total;
+  const lens = lensRoom(), main = mainChannel(), away = lens && S.home ? S.home.left.filter((it) => !inLens(it, lens)).length : 0;
+  const chip = (c, label, n, grey, on) => h('a', { class: 'chip' + (on ? ' on' : '') + (c.kind === 'room' ? ' room' : ''), href: hashFor(c.id),
+    'aria-current': on ? 'true' : null, 'data-room': c.kind === 'room' ? c.id : null, css: c.color ? { '--room-color': c.color } : null },
+  h('span', { class: 'c-name' }, label), n ? h('span', { class: 'badge' + (grey ? ' muted' : ''), 'aria-label': c.kind !== 'room'
+    ? `${n} waiting outside this project` : `${n} unread${c.muted ? ', muted' : ''}` }, String(n)) : null);
+  $('channel-list').replaceChildren(...(main ? [chip(main, 'Everything', away, true, !lens)] : []),
+    ...rooms().map((c) => chip(c, channelName(c), countFor(c), c.muted, c === lens)),
+    h('button', { type: 'button', id: 'all-rooms', class: 'chip', 'aria-haspopup': 'dialog', onclick: () => roomMenu('', 'all') }, 'More'));
+  S.titleCount = S.channels.reduce((n, c) => n + (!c.archived && !c.muted && !c.hidden ? countFor(c) : 0), 0);
   document.title = pageTitle();
-  fitNav();
-  const here = !S.homeView && chan(S.channel);
-  const others = total - (here && !here.archived && !here.muted && !here.hidden ? countFor(here) : 0);
-  $('menu').dataset.unread = others > 0 ? String(others) : '';
-  // The Needs you entry above the channels, with the count of threads that need the owner this week.
-  const need = needsRows().filter((r) => stateOf(r.channel, threadOf(r)) === 'needs_you' && !staleOf(r)).length;
-  $('needs-link').hidden = oneList(); // one list: what it listed is on Home, with Home's one count
-  $('needs-link').classList.toggle('active', S.needsView);
-  $('home-link').hidden = !homeOn();
-  $('home-link').classList.toggle('active', S.homeView);
-  $('needs-count').hidden = !need;
-  $('needs-count').textContent = String(need);
-  $('needs-count').setAttribute('aria-label', `${need} ${need === 1 ? 'conversation needs' : 'conversations need'} you`);
-  // A phone's bar under the list: the same places a thumb away, and Find or ask.
-  $('tab-home').hidden = !homeOn();
-  $('tab-needs').hidden = oneList();
-  $('tab-new').hidden = !mainChannel();
-  $('tab-home').classList.toggle('active', S.homeView);
-  $('tab-needs').classList.toggle('active', S.needsView);
-  $('tab-count').hidden = !need;
-  $('tab-count').textContent = String(need);
-  $('new-room').hidden = !mainChannel() || Boolean(S.me && S.me.rooms === false);
-  $('new-message').hidden = !mainChannel();
-  $('new-row').hidden = $('new-message').hidden && $('new-room').hidden;
+  talkHead();
 }
 
-// Recent: the latest conversations of every place, in the bot's order (newest first), so a conversation begun on one
-// device is at hand on another. The bot lists conversations only (a thread the owner wrote in, or a briefing); the page
-// also keeps out what it can tell is none: a card's thread, and a thread in Action requests the owner did not open.
-// An answer older than the list shown (its `as_of`, the last event it takes in) is dropped; each count is this
-// page's, as on every card.
-const RECENT_SHOWN = 5;
-const RECENT_CUES = new Set([...CREATED, 'status', 'read', 'channel']); // the events that can move the list
-const TAP_CUES = new Set(['card', 'status', 'update']); // the events that change what waits in Action requests
-Object.assign(S, { recent: [], recentAsOf: -1, recentAll: false, names: new Map() });
-const recentSoon = () => { clearTimeout(S.recentTimer); S.recentTimer = setTimeout(loadRecent, 300); };
+Object.assign(S, { names: new Map() });
 // The names the owner gave conversations, from every list the bot sends: the cards and the header show them.
 const noteNames = (rows) => rows.forEach((r) => { if (r.title) S.names.set(tkey(r.channel, threadOf(r)), r.title); });
-
-async function loadRecent() {
-  try {
-    const out = await call('GET', '/recent');
-    if (!out || !Array.isArray(out.threads) || (out.as_of || 0) < S.recentAsOf) return;
-    Object.assign(S, { recent: out.threads, recentAsOf: out.as_of || 0 });
-    noteNames(out.threads);
-  } catch { return; } // the list keeps what it had
-  if (S.ready) renderChannels();
-}
-
+// The events that change what waits for a tap: a card's arrival or its answer.
+const TAP_CUES = new Set(['card', 'status', 'update']);
 const conversation = (r, c) => !CARD_KINDS.has(r.kind) && (c.kind !== 'dm' || r.author === 'owner');
 const CARD_KINDS = new Set(['card', 'status']);
-
-function recentPart() {
-  const rows = S.recent.filter((r) => chan(r.channel) && !chan(r.channel).archived && !chan(r.channel).hidden
-    && conversation(r, chan(r.channel)));
-  if (!rows.length) return [];
-  const toggle = () => { S.recentAll = !S.recentAll; renderChannels(); $('recent-more').focus(); };
-  return [h('section', { class: 'recent', 'aria-labelledby': 'recent-head' }, h('h2', { id: 'recent-head', class: 'nav-head' }, 'Recent'),
-    rows.slice(0, S.recentAll ? rows.length : RECENT_SHOWN).map((r) => {
-      const tk = threadOf(r), c = chan(r.channel), n = countOf(tkey(r.channel, tk));
-      return h('a', { class: 'chan recent-item' + (r.channel === S.channel && tk === S.thread ? ' active' : '') + (n ? ' unread' : ''),
-        href: hashFor(r.channel, tk) }, h('span', { class: 'r-text' }, h('span', { class: 'r-title' }, threadTitle(r)),
-        h('span', { class: 'r-where' }, `${channelName(c)} · ${when(r.last_at || r.posted_at, true)}`)),
-      n ? h('span', { class: 'badge' + (c.muted ? ' muted' : ''), 'aria-label': `${n} unread` }, String(n)) : null);
-    }),
-    rows.length > RECENT_SHOWN ? h('button', { type: 'button', id: 'recent-more', class: 'btn plain small',
-      'aria-expanded': String(S.recentAll), onclick: toggle }, S.recentAll ? 'Show less' : 'Show more') : null)];
-}
 
 // One thread's card: its title, its sticker and time, a Draft mark, its
 // channel (in the Needs you list) and replies, and its unread count.
@@ -1210,125 +1122,82 @@ function threadCard(p, ch, withChannel) {
   n ? h('span', { class: 'badge', 'aria-label': `${n} unread` }, String(n)) : null);
 }
 
+// The left of the screen is Home; Earlier, open, draws again with it.
 function renderThreads() {
-  const box = $('thread-list');
-  if (S.homeView) return renderHome(box);
-  if (S.needsView) {
-    const rows = needsRows();
-    const fresh = rows.filter((r) => !staleOf(r)), old = rows.filter(staleOf);
-    box.replaceChildren(...(old.length ? [h('h2', { class: 'needs-head' }, 'This week')] : []),
-      ...fresh.map((r) => threadCard(r, r.channel, true)));
-    if (!fresh.length) box.append(h('p', { class: 'empty' }, old.length ? 'Nothing new this week.' : 'Nothing needs you now.'));
-    if (old.length) box.append(olderPart(old));
-    return;
-  }
-  if ((chan(S.channel) || {}).kind === 'dm') { // drawn again, an open request the same as before stays; one redrawn keeps the focus
-    const had = document.activeElement && document.activeElement.closest('.req'), keep = had && had.matches('.open') ? had : box.querySelector('.req.open');
-    keepOpen(box, requestsPart().filter(Boolean), keep && `.req.open[data-id="${CSS.escape(keep.dataset.id)}"][data-sig="${CSS.escape(keep.dataset.sig)}"]`);
-    const again = had && !had.isConnected && box.querySelector(`.req[data-id="${CSS.escape(had.dataset.id)}"] .req-head`);
-    if (again) again.focus({ preventScroll: true });
-    return;
-  }
-  const th = S.threads.get(S.channel);
-  if (!th || (th.loading && !th.list.length)) {
-    box.replaceChildren(h('p', { class: 'empty' }, 'Loading...'));
-    return;
-  }
-  const sorted = [...th.list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
-  const shown = S.filter === 'all' ? sorted : S.filter === 'unread'
-    ? sorted.filter((p) => countOf(tkey(S.channel, threadOf(p))) > 0)
-    : sorted.filter((p) => stateOf(S.channel, threadOf(p)) === S.filter);
-  const chips = h('div', { class: 'filters', role: 'group', 'aria-label': 'Show conversations' }, FILTERS.map(([v, label]) =>
-    h('button', { type: 'button', class: 'filter' + (v === S.filter ? ' on' : ''), 'aria-pressed': String(v === S.filter),
-      'data-filter': v, onclick: () => setFilter(v) }, label)));
-  const kind = (chan(S.channel) || {}).kind;
-  box.replaceChildren(...(th.list.length ? [chips] : []), ...shown.map((p) => threadCard(p, S.channel)));
-  if (!th.list.length) box.append(emptyNote(kind));
-  else if (!shown.length) box.append(h('p', { class: 'empty' }, FILTERS.find(([v]) => v === S.filter)[2]));
-  if (th.more) {
-    box.append(h('button', { type: 'button', class: 'btn plain more', onclick: () => loadThreads(S.channel, true) },
-      'Show older conversations'));
-  }
+  if (homeOn()) renderHome($('thread-list'));
+  if (!$('earlier-box').hidden) drawEarlier();
 }
 
-/* -- Action requests: one block per request, opened in place --------- */
+/* -- The conversation beside Home (docs/webchat.md, Home beside the conversation) -- */
 
-// The DM is Action requests (GET /api/requests): a block per request, folded to what a person decides at a glance (the
-// action in plain words, who and what it concerns, an event's time, how long it has waited, the project), its left
-// edge by urgency with a word for Soon and Overdue. A tap opens it in place to the card as it is, with the same
-// buttons, the same route and the same rules; folded, it has no button. The answered ones fold to one line each under
-// a shut Earlier part. The bot sends every word of the folded block; an old card with none shows its title.
-Object.assign(S, { reqs: null, reqOpen: new Map(), reqMore: new Set() }); // reqOpen: an open one -> the one it linked on to
+// One conversation with the assistant beside Home: a project's own (its room) while its colour is picked, else the
+// EA channel's. On a wide screen it sits beside Home; narrower, it is a bar at the foot that slides up (body.talk).
+// Earlier lists the topics of the place it shows (the EA channel's with Scheduling's), newest first, and finds them by
+// their words; New topic starts one. A place opens on its newest topic.
+const WIDE = matchMedia('(min-width: 900px)');
+const talkShown = () => WIDE.matches || !homeOn() || document.body.classList.contains('talk');
+const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
+const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
+// The places Earlier lists: the project's room, else the EA channel and Scheduling (and the place on show, if another).
+const talkPlaces = () => (lensRoom() ? [S.channel] : [...new Set([(mainChannel() || {}).id,
+  (S.channels.find((c) => c.kind === 'sched' && !c.archived) || {}).id, S.channel])].filter((id) => chan(id)));
+function openTalk(on = true) {
+  document.body.style.setProperty('--sheet-top', `${Math.round($('channels').getBoundingClientRect().bottom)}px`); // under the colours
+  document.body.classList.toggle('talk', on && homeOn());
+  if (!on) closeEarlier();
+}
+function talkHead() {
+  const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [];
+  $('talk-name').textContent = !c || c.kind === 'main' ? B.assistant : channelName(c);
+  if (list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
+  document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
+  document.body.classList.toggle('lensed', Boolean(room));
+  const last = list.filter((m) => !m.deleted && m.kind !== 'status').at(-1);
+  $('talk-last').textContent = last ? plainLine(last.text || (last.file ? last.file.name : (last.card || {}).title || '')) : '';
+  const n = talkPlaces().reduce((sum, ch) => sum + (ch === S.channel ? unreadFor(ch) - countOf(tkey(ch, S.thread)) : unreadFor(ch)), 0);
+  Object.assign($('talk-count'), { hidden: !n, textContent: String(n) });
+  $('talk-count').setAttribute('aria-label', `${n} unread in other topics`);
+  $('tag').hidden = !c || c.kind !== 'main' || !(rooms().length || roomsOn());
+  if (room && S.tag) setTag('');
+}
+function drawEarlier() {
+  const terms = wordsOf(fold($('earlier-q').value.trim())), places = talkPlaces();
+  const rows = newest(places.flatMap((ch) => topicsOf(ch).map((p) => ({ ...p, channel: ch }))))
+    .filter((p) => !terms.length || fits(terms, threadTitle(p)));
+  const more = places.filter((ch) => (S.threads.get(ch) || {}).more);
+  $('earlier-list').replaceChildren(...[...rows.map((p) => threadCard(p, p.channel, places.length > 1)),
+    rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : 'No topics yet.'),
+    more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null].filter(Boolean));
+}
+function closeEarlier() {
+  $('earlier-box').hidden = true;
+  $('earlier').setAttribute('aria-expanded', 'false');
+}
+function toggleEarlier() {
+  if (!$('earlier-box').hidden) { closeEarlier(); return; }
+  $('earlier-box').hidden = false;
+  $('earlier').setAttribute('aria-expanded', 'true');
+  talkPlaces().forEach((ch) => { if (!S.threads.has(ch)) loadThreads(ch); });
+  drawEarlier();
+  $('earlier-q').focus();
+}
+
+/* -- Action requests: each request's card, opened in place on Home ----- */
+
+// The DM holds Action requests (GET /api/requests), a place no more: each request that waits is an item on Home (its
+// `href` names the card), and a tap opens the card there, in place, with the same buttons, the same route and the same
+// rules. A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread.
+Object.assign(S, { reqs: null, reqMore: new Set() });
 const URGENT = { overdue: 'Overdue', soon: 'Soon' };
-
+const reqOf = (href) => { const [, ch, , id] = /^#\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(href || '') || [];
+  return ch && (chan(decodeURIComponent(ch)) || {}).kind === 'dm' && S.reqs ? [...S.reqs.waiting, ...S.reqs.done].find((r) => r.id === decodeURIComponent(id)) : null; };
 async function loadRequests() {
   try { S.reqs = await call('GET', '/requests'); } catch { return; } // the list keeps what it had
-  if ((chan(S.channel) || {}).kind !== 'dm' || S.needsView) return;
-  // An open request whose status links on since it opened (its draft's Send request, one more question) gives way to
-  // that one; an old one the owner opened to read stays open.
-  const all = [...S.reqs.waiting, ...S.reqs.done];
-  for (const x of all) {
-    if (S.reqOpen.has(x.id) && x.next && x.next !== S.reqOpen.get(x.id) && all.some((y) => y.id === x.next)) { S.reqOpen.delete(x.id); S.reqFocus = x.next; }
-  }
-  renderThreads();
-  const r = S.reqFocus && all.find((x) => x.id === S.reqFocus);
-  S.reqFocus = '';
-  if (!r) return;
-  if (!r.waiting && !r.working) { S.earlierOpen = true; renderThreads(); }
-  S.reqOpen.delete(r.id);
-  await toggleRequest(r);
-  const li = $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"]`);
-  if (li) li.scrollIntoView({ block: 'start' });
+  if (S.homeOpen) drawItem(S.homeOpen);
 }
-
-function requestsPart() {
-  if (!S.reqs) { loadRequests(); return [h('p', { class: 'place-note' }, DM_NOTE), h('p', { class: 'empty' }, 'Loading...')]; }
-  const { waiting = [], done = [] } = S.reqs;
-  const toggle = () => { S.earlierOpen = !S.earlierOpen; renderThreads(); $('earlier-toggle').focus(); };
-  return [h('p', { class: 'place-note' }, DM_NOTE),
-    waiting.length ? h('ul', { class: 'reqs', 'aria-label': 'Waiting for you' }, waiting.map(reqBlock))
-      : h('p', { class: 'empty' }, 'Nothing waits for you now.'),
-    done.length ? h('section', { class: 'older', 'aria-label': 'Earlier' }, h('div', { class: 'needs-head' },
-      h('button', { type: 'button', id: 'earlier-toggle', class: 'older-toggle', 'aria-expanded': String(Boolean(S.earlierOpen)),
-        onclick: toggle }, `Earlier (${done.length})`)), S.earlierOpen ? h('ul', { class: 'reqs done' }, done.map(reqBlock)) : null) : null,
-    h('p', { class: 'taps-note' }, ...tapsOnly())];
-}
-
-// Why a request is urgent, in words: its deadline, its event's time, its buttons' last day, or its wait.
-function reqWhy(r) {
-  const days = Math.round(((r.at || 0) * 1000 - new Date().setHours(0, 0, 0, 0)) / 864e5 - 0.5);
-  return {
-    due: r.urgency === 'overdue' ? `Was due ${when(r.at, true)}` : `Due ${when(r.at, true)}`,
-    starts: r.urgency === 'overdue' ? 'Its time has passed' : `Starts ${when(r.at)}`,
-    expires: days <= 0 ? 'Expires today' : 'Expires tomorrow',
-    waited: `Waiting ${ageDays(r.at)}`,
-  }[r.why] || (Date.now() / 1000 - (r.posted_at || 0) >= 86400 ? `Waiting ${ageDays(r.posted_at)}` : '');
-}
-
-function reqBlock(r) {
-  const open = S.reqOpen.has(r.id), id = `req-${r.id}`, busy = r.working, done = !r.waiting && !busy;
-  const word = r.waiting && URGENT[r.urgency];
-  // Opened, a question shows itself as the card's headline: the head keeps the action and the time.
-  const asked = open && r.kind === 'card' && ((r.card || {}).question || {}).text;
-  const what = asked ? '' : r.what || (done ? '' : r.text && oneLine(r.text, 120)), why = !done && !asked && reqWhy(r);
-  const time = h('time', { class: 'req-time' }, when(r.posted_at, true));
-  // A card that lives in its conversation (Where you answer: in the conversation) is a link to it there, never a copy.
-  const where = r.elsewhere ? h('span', { class: 'req-where' }, `In ${channelName(chan(r.channel)) || (r.place || {}).name || 'its conversation'}`) : null;
-  const button = (...kids) => r.elsewhere ? h('a', { class: 'req-head', href: `${hashFor(r.channel, r.thread_key)}/${enc(r.id)}` }, ...kids)
-    : h('button', { type: 'button', class: 'req-head', 'aria-expanded': String(open), 'aria-controls': id, onclick: () => toggleRequest(r) }, ...kids);
-  // Answered: one quiet line, what it was and what happened, then when.
-  const head = done ? button(h('span', { class: 'req-sum' }, h('b', {}, r.action || 'Request'), what ? `: ${what}` : '', ' · ',
-    r.kind === 'status' ? cardText(r.text, 'req-out') : 'A note'), time)
-    : button(h('span', { class: 'req-top' }, h('span', { class: 'req-act' }, r.action || 'Request'),
-      word ? h('span', { class: `req-flag u-${r.urgency}` }, word) : null, time),
-    what ? h('span', { class: 'req-what' }, what) : null,
-    busy ? h('span', { class: 'req-busy', role: 'status' }, cardText(String(r.text || '').replace(/^\s*:[a-z0-9_]+:\s*/, ''), 'req-out')) // at work
-      : !asked && (r.who || r.when) ? h('span', { class: 'req-who' }, [r.who, r.when].filter(Boolean).join(' · ')) : null,
-    !busy && (why || r.project || where) ? h('span', { class: 'req-meta' }, why ? h('span', {}, why) : null,
-      r.project ? h('span', { class: 'req-proj' }, r.project) : null, where) : null);
-  return h('li', { class: `req u-${busy ? 'working' : done ? 'done' : r.urgency || 'calm'}${open ? ' open' : ''}`, 'data-id': r.id,
-    'data-sig': JSON.stringify([r.updated_at, r.waiting, busy, (r.lines || []).length, r.next]) }, head,
-    r.elsewhere ? null : h('div', { class: 'req-body', id, hidden: !open }, open ? reqBody(r) : null));
+function openRequest(ch, tk, id) {
+  const it = S.home && S.home.left.find((x) => (x.href || '').split('/').at(-1) === enc(id));
+  if (it) openOnHome(refOf(it)); else goTo(hashFor(ch, tk));
 }
 
 // Opened: the card as the bot posted it, with its buttons while they act; its status line once answered; then the
@@ -1397,26 +1266,13 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
     h('fieldset', { class: 'card-actions answer-ctl' }, h('legend', {}, 'Your answer'),
       chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, field, go),
     more.length ? h('div', { class: 'card-actions answer-more' }, more) : null, ...days,
-    h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : null)].filter(Boolean));
+    h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null)].filter(Boolean));
   if (locked) box.querySelectorAll('button, input').forEach((x) => { x.disabled = true; });
   sync();
   return box;
 }
 
-async function toggleRequest(r) {
-  S.reqOpen.has(r.id) ? S.reqOpen.delete(r.id) : S.reqOpen.set(r.id, r.next || '');
-  const redrawOne = () => {
-    const li = $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"]`);
-    if (li) { li.replaceWith(reqBlock(r)); $('thread-list').querySelector(`.req[data-id="${CSS.escape(r.id)}"] .req-head`).focus(); }
-  };
-  redrawOne();
-  if (!S.reqOpen.has(r.id)) return;
-  // Opening it reads its thread.
-  await call('POST', `/channels/${enc(r.channel)}/threads/${enc(r.thread_key)}/read`, {})
-    .then((out) => takeCounts(r.channel, out), () => {});
-}
-
-// A card's arrival or its answer changes what waits in Action requests: its count and its list come from the bot again.
+// A card's arrival or its answer changes what waits for a tap: the counts and the requests come from the bot again.
 function tapSoon() {
   clearTimeout(S.tapTimer);
   S.tapTimer = setTimeout(() => {
@@ -1433,11 +1289,10 @@ function tapSoon() {
 // again. A waiting item opens in place (Home items, below). Home has no Send of its own: the buttons stay in the request's block.
 const HOME = 'home';
 const VISIT_MS = 30 * 60000; // back after this long, a visit: "since you last checked in" counts from the one before
-Object.assign(S, { home: null, homeView: false, homeAt: 0, homeStale: false, homeFocus: '', backHome: false, voted: {} });
+Object.assign(S, { home: null, homeAt: 0, homeStale: false, homeFocus: '', voted: {} });
 const homeOn = () => Boolean(S.me && S.me.home);
 const oneList = () => homeOn() && Boolean(S.me.one_list); // Home is the one place to act (docs/webchat.md, One list)
 const homeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } };
-const homeHash = () => (homeOn() ? hashFor(HOME) : hashFor((defaultChannel() || {}).id || ''));
 
 // After work, the whole list for one evening: the evening's key, kept on this device only (a convenience, not state).
 const FULL_KEY = 'tacitus-home-full';
@@ -1448,7 +1303,7 @@ async function loadHome(checkin = false) {
   if (checkin) S.homeAt = Date.now();
   S.homeStale = false;
   if ((S.home.sky || {}).want) followHere();
-  if (S.homeView && S.ready) { renderThreads(); drawItem(S.homeOpen); } // the open block kept, its line new
+  if (S.ready) { renderThreads(); renderChannels(); drawItem(S.homeOpen); } // the open block kept, its line new; Everything's count
   const c = S.homeCards.get(S.homeOpen) || {}, o = S.homeOpen && listed(S.homeOpen); // a deeper briefing the stream missed, or an item that
   if ((c.deeper || {}).state === 'working' || (o && c.kind && !c.pending && (o.kind !== c.kind || o.detail !== c.detail))) loadItem(S.homeOpen); // turned (written, now its Send card)
 }
@@ -1456,9 +1311,9 @@ async function loadHome(checkin = false) {
 const homeSoon = () => {
   if (!homeOn()) return;
   clearTimeout(S.homeTimer);
-  S.homeTimer = setTimeout(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
+  S.homeTimer = setTimeout(() => { if (document.visibilityState === 'visible') loadHome(); else S.homeStale = true; }, 300);
 };
-setInterval(() => { if (S.homeView && document.visibilityState === 'visible') loadHome(); }, 5 * 60000); // the gap's minutes
+setInterval(() => { if (S.ready && document.visibilityState === 'visible') loadHome(); }, 5 * 60000); // the gap's minutes
 // Home's words hold until the bot's `stale_after`, counted on its clock from when this page read it.
 const homeOld = () => S.home.as_of + (Date.now() - S.homeGot) / 1000 > S.home.stale_after;
 function enterHome() { // its push (Home is ready) clears as a thread's does: tagInView, watchSeen
@@ -1467,22 +1322,21 @@ function enterHome() { // its push (Home is ready) clears as a thread's does: ta
   if (S.homeOpen) loadItem(S.homeOpen); // the open item as it is now (its deeper briefing may have come while away)
 }
 
-// A conversation about an item: a new one in Ask Tacitus, its words in the composer, the keyboard up within the tap.
-function askAbout(text) {
-  const main = mainChannel();
-  if (!main) return;
-  goTo(hashFor(main.id, NEW_THREAD));
-  document.body.classList.remove('home', 'no-composer', 'requests', 'drawer');
-  document.body.dataset.view = 'thread';
-  $('text').value = text;
-  saveDraft();
-  grow();
+// A new topic in the conversation beside Home (the project's while one is picked, else the EA channel's), `text` in
+// the composer with `pick` of it selected, the keyboard up within the tap. A Home item's Ask, an example, Find's last row.
+function newTopic(text = '', pick = [text.length, text.length]) {
+  const c = lensRoom() || mainChannel();
+  if (!c) return;
+  goTo(hashFor(c.id, NEW_THREAD));
+  openTalk();
+  if (text) { $('text').value = text; saveDraft(); grow(); }
   $('text').focus();
-  $('text').setSelectionRange(text.length, text.length);
+  $('text').setSelectionRange(...pick);
 }
+const askAbout = (text) => newTopic(text);
 
 const svgEl = (tag, attrs) => {
-  const el = document.createElementNS($('menu').querySelector('svg').namespaceURI, tag);
+  const el = document.createElementNS($('search-open').querySelector('svg').namespaceURI, tag);
   Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
   return el;
 };
@@ -1530,7 +1384,7 @@ async function vote(how, text) {
     await call('POST', '/home/vote', { vote: how, text });
     S.voted[text] = how;
   } catch (e) { toast(`Not saved: ${e.message}`); }
-  if (S.homeView) renderThreads();
+  renderThreads();
 }
 
 const DONE_KINDS = new Set(['closed', 'answered']);
@@ -1637,14 +1491,17 @@ function commuteCard(c) {
 }
 
 function renderHome(box) {
-  const x = S.home;
+  const x = S.home, lens = lensRoom();
   if (!x) { box.replaceChildren(h('p', { class: 'empty' }, 'Loading...')); return; }
+  if (lens) { lensHome(box, x, lens); return; }
   const g = x.greeting || {}, md = x.mode || {}, away = md.kind && md.kind !== 'normal';
   const was = (cls) => Boolean(box.querySelector(`details.${cls}[open]`)); // a part the owner opened stays open
   // The header and its sky span the page; under it the list at the left and what happened at the right (one column on a phone).
-  const head = h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
-    h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)), main = [], some = x.left.length > 0;
-  if (x.sky) skyScene(head, x.sky);
+  // The header and its sky stay the same element while their words and their scene are the same: no new fetch, no flicker.
+  const sig = JSON.stringify([x.day, g, x.sky, S.voted[g.text]]), main = [], some = x.left.length > 0;
+  const head = S.homeHead && S.homeHead.dataset.sig === sig ? S.homeHead : (S.homeHead = h('header', { class: 'h-hello', 'data-sig': sig },
+    h('p', { class: 'h-day' }, x.day || ''), h('p', { class: 'h-greet' }, g.text || ''), g.plain ? null : voteRow(g.text)));
+  if (x.sky && !head.querySelector('.h-scene')) skyScene(head, x.sky);
   if (x.light === 'problem' && S.light) {
     main.push(h('p', { class: 'h-alert', role: 'status' }, h('span', {}, 'Something needs a look before the rest.'),
       h('button', { type: 'button', class: 'btn small', onclick: openStatus }, 'See what')));
@@ -1697,6 +1554,15 @@ function renderHome(box) {
   side.push(cal.length ? h('details', { class: 'h-card h-cal', open: was('h-cal') }, h('summary', {}, `Today's calendar (${cal.length})`),
     h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null }, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
     : h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
+  // To read: the newest mail digests, each opening beside Home; a digest not yet read carries its count.
+  const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];
+  if (reads.length) {
+    side.push(h('section', { class: 'h-card h-read' }, h('h2', {}, 'To read'), h('ul', {}, reads.map((p) => {
+      const n = countOf(tkey(dg.id, threadOf(p)));
+      return h('li', {}, h('a', { class: 'h-row' + (n ? ' unread' : ''), href: hashFor(dg.id, threadOf(p)) }, h('span', { class: 'h-title' }, threadTitle(p)),
+        n ? h('span', { class: 'badge muted', 'aria-label': `${n} unread` }, String(n)) : h('time', {}, when(p.last_at || p.posted_at, true))));
+    }))));
+  }
   for (const r of x.reports || []) { // today's briefing and update, as they would have posted, each folded
     side.push(h('details', { class: `h-card h-report r-${r.kind}`, id: `home-${r.kind}`, open: S.homeFocus === r.kind || was(`r-${r.kind}`) },
       h('summary', {}, r.title), h('div', { class: 'text' }, markdown(r.text)),
@@ -1708,6 +1574,27 @@ function renderHome(box) {
   if (focus) { S.homeFocus = ''; focus.scrollIntoView({ block: 'start' }); }
 }
 
+// An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
+const keyOf = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, '');
+const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name, channelName(room)].some((n) => n && keyOf(n) === keyOf(it.project)))
+  || (it.href || '').startsWith(`${hashFor(room.id)}/`);
+// One project's Home: its name in its colour, what is left for the owner in it (and anything overdue anywhere), what
+// waits for later and what got done in it today, and how many things wait outside it, a tap from Everything.
+function lensHome(box, x, room) {
+  const mine = (list) => (list || []).filter((it) => inLens(it, room) || it.urgency === 'overdue'), main = mainChannel();
+  const left = mine(x.left), out = x.left.length - left.length, done = mine(x.done), held = mine(x.held), f = x.fold;
+  keepOpen(box, [h('div', { class: 'h-area' }, h('div', { class: 'h-page h-lens' }, h('header', { class: 'h-hello' }, h('p', { class: 'h-day' }, x.day || ''),
+    h('h1', { class: 'h-greet room-title', css: room.color ? { '--room-color': room.color } : null }, channelName(room))),
+  h('div', { class: 'h-main' }, h('section', { class: 'h-card h-list' }, h('div', { class: 'h-list-head' }, h('h2', {}, `${x.heads.left} (${left.length})`)),
+    left.length ? items(left, x.heads.left, 'left') : h('p', { class: 'h-quiet' }, 'Nothing waits for you in this project.')),
+  out && main ? h('p', { class: 'h-shape' }, `${out} more ${out === 1 ? 'thing waits' : 'things wait'} outside this project. `,
+    h('a', { href: hashFor(main.id) }, 'Show everything')) : null),
+  h('div', { class: 'h-side' }, done.length ? h('section', { class: 'h-card h-done' }, h('h2', {}, `So far today (${done.length})`),
+    h('ul', {}, withActed(done, 'done').map(homeItem))) : null),
+  held.length && f ? h('details', { class: 'h-card h-peek' }, h('summary', {}, f.summary), items(held, f.label, 'held')) : null))],
+  S.homeOpen && `.h-block[data-ref="${CSS.escape(S.homeOpen)}"]`);
+}
+
 /* -- Home items, opened in place (docs/webchat.md, Home) ------------- */
 
 // A tap opens an item in place, one at a time, as a request's block (GET /api/home/item): the quick briefing the bot
@@ -1717,7 +1604,7 @@ function renderHome(box) {
 // after the card opened goes below everything, so nothing under a thumb moves, and above the choices on the next open.
 // A choice acts at once (POST /api/home/act) and the card says what the bot did; one it can take back
 // offers Undo, counting down to the end of the bot's window (`undo_until`). The item holds its place from the tap until
-// then, though Home read again lacks it. No choice sends: Send stays in Action requests.
+// then, though Home read again lacks it. No choice sends: Send is the request's card, opened in its item.
 Object.assign(S, { homeOpen: '', homeCards: new Map(), homeActed: new Map(), homeSaid: new Map(), homeIn: null, itemSeq: {}, undoMs: 30000,
   homeTop: {}, homeMore: new Set(), homeNotes: {} });
 const ready = (x) => Boolean(x && x.deeper && x.deeper.state === 'ready' && !x.deeper.stale);
@@ -1760,6 +1647,7 @@ function keepOpen(box, kids, sel) {
   patch(box, [...wrap.childNodes].map((n) => (n === B[B.length - 1] ? A[A.length - 1] : n)));
 }
 // One item drawn again where it is: its head, and each part of its row and its card whose data changed (`data-sig`).
+// A part with a card on its way (a Send, a device's prompt) stays as it is until the answer comes (act).
 function drawItem(ref) {
   const old = ref && itemLi(ref), it = old && listed(ref);
   if (!it) return;
@@ -1771,7 +1659,7 @@ function drawItem(ref) {
     sameAttrs(o, n);
     if (n.dataset.pane === 'head') o.replaceChildren(...n.childNodes);
     else patch(o, [...n.children].map((k) => [...o.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
-      && x.dataset.sig === k.dataset.sig) || k));
+      && (x.dataset.sig === k.dataset.sig || Boolean(x.querySelector('[data-acting]')))) || k));
     return o;
   }));
 }
@@ -1833,7 +1721,9 @@ function itemBody(it) {
     h('span', { class: 'h-quiet', 'data-end': held.end }, undoWords(held.end))) : null];
   }
   const m = S.homeIn && S.homeIn.ref === ref && !onRow(x || it, S.homeIn.id) ? S.homeIn : null, step = Boolean(m && m.id.startsWith('step:'));
-  const none = Boolean(x && !(x.choices || []).length), said = S.homeSaid.get(ref) || {}, row = ((x || it).acts || []).length;
+  // A request's card opens here, in its item: its Send or Create with the card's own route, in place of Open it.
+  const r = x && reqOf(x.goto || it.href), c = r && !r.elsewhere ? { ...x, choices: (x.choices || []).filter((ch) => ch.id !== 'open') } : x;
+  const none = Boolean(c && !(c.choices || []).length), said = S.homeSaid.get(ref) || {}, row = ((x || it).acts || []).length;
   const top = S.homeTop.ref === ref && S.homeTop.top, d = (x && x.deeper) || {}, mail = x && x.mail;
   const deep = x ? part('deeper', [d, step && [m.id, m.mode], cardsOff(), S.showDetails, S.homeMore.has(ref)], deeperPart(it, d, step && m)) : null;
   return [mail ? part('mail', [mail], h('details', { class: 'card-quoted' }, h('summary', {}, mail.label),
@@ -1841,17 +1731,18 @@ function itemBody(it) {
   part('brief', [x && b, x && x.error], x ? [...[b.what, b.asked, b.due].filter(Boolean).map((t) => h('p', {}, t)),
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
-  top ? deep : null, x && !none ? part('choices', [x.kind, x.choices, x.goto, cardsOff()], choiceRow(it, x)) : null,
+  c !== x ? part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r)) : null,
+  top ? deep : null, c && !none ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
   part('in', !step && m && [m.id, m.mode], !step && m ? inputRow(it, m) : null),
   x && x.note ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, row ? null : saidLine(said),
-  part('links', [none], none && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
+  part('links', [none, c !== x], none && c === x && it.href ? h('a', { class: 'req-from', href: it.href }, 'Open it there') : null,
     none && it.link ? h('a', { class: 'req-from', href: it.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Outlook') : null),
   top ? null : deep];
 }
 const part = (name, sig, ...kids) => h('div', { class: `h-${name}`, 'data-part': name, 'data-sig': JSON.stringify(sig) }, ...kids);
 const onRow = (x, id) => (x.acts || []).some((c) => c.id === id);
 const saidLine = (said) => h('p', { class: 'card-note h-note', 'data-part': 'note', 'data-sig': JSON.stringify(said), 'aria-live': 'polite' },
-  said.text || '', said.goto ? [' ', h('a', { class: 'req-from', href: said.goto }, 'Open it in Action requests')] : null);
+  said.text || '', said.goto ? [' ', h('a', { class: 'req-from', href: said.goto }, 'Open the card')] : null);
 // One list: the row's buttons, Later's days under them, and the line a press gets, there whether the item is open or not.
 function actsRow(it, x, acts) {
   const ref = refOf(it), m = S.homeIn && S.homeIn.ref === ref && onRow({ acts }, S.homeIn.id) ? S.homeIn : null;
@@ -1869,7 +1760,7 @@ function tellPart(it, x) {
       busy ? h('p', { class: 'req-busy', role: 'status' }, `${B.assistant} is working on it.`)
         : h('p', { class: last.state === 'failed' ? 'answer-failed' : 'h-answer', role: 'status' }, last.said),
       last.state === 'drafted' ? h('p', { class: 'h-then' }, 'A draft is ready.', last.card ? [' ', h('a', { class: 'req-from',
-        href: last.card }, 'Open it in Action requests')] : null) : null,
+        href: last.card }, 'Open the card')] : null) : null,
       last.goto ? h('a', { class: 'req-from', href: last.goto }, 'Open the conversation') : null);
   }
   if (!n.open) return out;
@@ -1996,11 +1887,11 @@ async function homeAct(it, choice, arg) {
   if (out.undo || out.held || out.gone) Object.assign(spot, { said: out.said, undo: out.undo || '', back: false, end: Date.now() + ms }); // a Not done, a room opened: its line alone
   else S.homeSaid.set(ref, { text: NOTED.includes(choice) ? '' : out.said || '', goto: req ? out.goto : '' }); // a draft's place: a link, Home stays
   if (NOTED.includes(choice) && choice !== 'note') loadItem(ref); // a fixed note shows as a note's turn, as the box's does
-  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); if (S.homeView) renderThreads(); } }, ms);
+  setTimeout(() => { if (S.homeActed.get(ref) === spot) { S.homeActed.delete(ref); renderThreads(); } }, ms);
   homeSoon();
   if (out.goto && /^https:/.test(out.goto)) window.open(out.goto, '_blank', 'noopener');
   else if (out.goto && !req) { goTo(out.goto); if (out.said) toast(out.said); } // a conversation where the work goes on
-  else if (itemLi(ref)) drawItem(ref); else if (S.homeView) renderThreads();
+  else if (itemLi(ref)) drawItem(ref); else renderThreads();
   return out;
 }
 async function undoItem(ref, token) {
@@ -2022,31 +1913,15 @@ async function undoItem(ref, token) {
   drawItem(ref);
 }
 
-function setFilter(v) {
-  S.filter = v;
-  try { localStorage.setItem(FILTER_KEY, v); } catch { /* kept for this visit */ }
-  renderThreads();
-  $('thread-list').querySelector('.filter.on').focus();
-}
+/* -- The state of a thread: stickers and the override ---------------- */
 
-/* -- The state of a thread: stickers, Needs you, the override -------- */
-
-// The sticker's words per state (`none` has no sticker); the filters, with
-// what an empty list says under each.
+// The sticker's words per state (`none` has no sticker).
 const STICKERS = { needs_you: 'Needs you', working: 'Working', waiting: 'Waiting', done: 'Done' };
-const FILTERS = [['all', 'All', ''], ['unread', 'Unread', 'Nothing here is unread.'], ['needs_you', 'Needs you', 'Nothing here needs you.'],
-  ['waiting', 'Waiting', 'Nothing here is waiting.'], ['done', 'Done', 'Nothing here is done.']];
-const FILTER_KEY = 'tacitus-thread-filter';
-const NEEDS = 'needs'; // the Needs you route (#/needs): no channel id is this word
-try { S.filter = localStorage.getItem(FILTER_KEY) || 'all'; } catch { /* no storage: All */ }
-if (!FILTERS.some(([v]) => v === S.filter)) S.filter = 'all';
 
 // A thread row carries state_by, state_reason, state_at; an event carries by, reason, at.
 const rowState = (r) => ({ state: r.state, by: r.state_by ?? r.by, reason: r.state_reason ?? r.reason, at: r.state_at ?? r.at ?? 0,
   stale: Boolean(r.stale), tap: Boolean(r.tap), aside: Boolean(r.aside) });
 const stateOf = (ch, tk) => (S.states.get(tkey(ch, tk)) || {}).state || 'none';
-// A state the bot put on the stale shelf: a week or more with no change.
-const staleOf = (r) => Boolean((S.states.get(tkey(r.channel, threadOf(r))) || {}).stale);
 const ageDays = (at) => { const d = Math.max(1, Math.floor((Date.now() / 1000 - (at || 0)) / 86400)); return `${d} ${d === 1 ? 'day' : 'days'}`; };
 
 // A state the page learned on its own (an event, the owner's change, the
@@ -2063,37 +1938,13 @@ function noteState(ch, r, asked) {
   if ((S.stateMark.get(key) || 0) <= asked) S.states.set(key, rowState(r));
 }
 
-// The Needs you list as the bot gave it, less the threads whose state has
-// moved on since: needs you first, then the newest. What waits on a tap is
-// Action requests' alone, as the bot leaves it out: a request there, and a
-// conversation whose only wait is its request (`tap`); what he put aside with Not done (`aside`) waits off it.
-function needsRows() {
-  const rank = (r) => ({ needs_you: 0, waiting: 1 })[stateOf(r.channel, threadOf(r))];
-  const tap = (r) => ((s) => s.tap || s.aside)(S.states.get(tkey(r.channel, threadOf(r))) || {}) || !conversation(r, chan(r.channel) || {});
-  return S.needs.filter((r) => rank(r) !== undefined && !tap(r))
-    .sort((a, b) => rank(a) - rank(b) || (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
-}
-
-// The list from the bot: on connect, on opening it, and after a state changes.
-async function loadNeeds() {
-  clearTimeout(S.needsTimer);
-  const asked = S.stateSeq;
-  try {
-    const out = await call('GET', '/needs');
-    S.needs = (out && out.threads) || [];
-    noteNames(S.needs);
-    S.needs.forEach((r) => noteState(r.channel, r, asked));
-  } catch { return; } // the entry keeps what it had
-  if (S.ready) { renderChannels(); renderThreads(); }
-}
-
 // A tap within FLIP_GUARD_MS of the header button's label flipping was aimed at the old
 // label (a card's Done, then the header's Done at once as a rule settles it): it does nothing.
 const FLIP_GUARD_MS = 1500, shown = { key: '', label: '', at: 0 };
 
 function stateShown() {
   renderChannels();
-  renderThreads();
+  if (!$('earlier-box').hidden) drawEarlier();
   const btn = $('thread-state');
   btn.hidden = !S.thread || S.thread === NEW_THREAD;
   $('to-claude').hidden = btn.hidden;
@@ -2114,48 +1965,9 @@ function toClaude() {
   submit(() => call('POST', `/channels/${enc(ch)}/messages`, { text: HANDOFF_ASK, thread_key: tk, nonce: n, tap: true }), HANDOFF_ASK, []);
 }
 
-// A `thread_state` event: the sticker, the filter and Needs you follow, and
-// the list is read again, since a thread may have joined it.
+// A `thread_state` event: the sticker and the header's button follow.
 function onState(d) {
   putState(tkey(d.channel, d.thread_key), rowState(d));
-  const p = (S.threads.get(d.channel) || { list: [] }).list.find((x) => threadOf(x) === d.thread_key);
-  if (p && !d.aside && !S.needs.some((r) => r.channel === d.channel && threadOf(r) === d.thread_key)) S.needs.push({ ...p, channel: d.channel });
-  clearTimeout(S.needsTimer);
-  S.needsTimer = setTimeout(loadNeeds, 400);
-  stateShown();
-}
-
-// Needs you's Older part: shut at first, its count on the button that opens
-// it, and one tap on Done for them all (asked once).
-function olderPart(rows) {
-  const toggle = () => { S.olderOpen = !S.olderOpen; renderThreads(); $('older-toggle').focus(); };
-  return h('section', { class: 'older', 'aria-label': 'Older' },
-    h('div', { class: 'needs-head' },
-      h('button', { type: 'button', id: 'older-toggle', class: 'older-toggle', 'aria-expanded': String(S.olderOpen), onclick: toggle },
-        `Older (${rows.length})`),
-      h('button', { type: 'button', id: 'older-done', class: 'btn plain small', onclick: () => markAllDone(rows) }, `Done (${rows.length})`)),
-    S.olderOpen ? rows.map((r) => threadCard(r, r.channel, true)) : null);
-}
-
-async function markAllDone(rows) {
-  const n = rows.length;
-  if (!n || !confirm(`Done with all ${n} older ${n === 1 ? 'item' : 'items'}? They leave Needs you. Nothing is sent or deleted.`)) return;
-  const before = rows.map((r) => [r, S.states.get(tkey(r.channel, threadOf(r)))]);
-  // Stamped now, so a list read before the bot answers each one keeps them done.
-  for (const [r] of before) putState(tkey(r.channel, threadOf(r)), { state: 'done', by: 'owner', at: Date.now() / 1000, reason: 'You tapped Done.' });
-  stateShown();
-  let failed = 0, why = '';
-  for (const [r, old] of before) { // one at a time: the bot answers each in turn
-    const key = tkey(r.channel, threadOf(r));
-    try {
-      const row = await call('POST', `/threads/${enc(r.channel)}/${enc(threadOf(r))}/state`, { state: 'done' });
-      if (row && row.state) putState(key, rowState(row));
-    } catch (e) {
-      failed += 1; why = e.status === 403 && T.relay ? noCards() : e.message;
-      if (old) S.states.set(key, old); else S.states.delete(key);
-    }
-  }
-  if (failed) toast(`${failed} not changed: ${why}`);
   stateShown();
 }
 
@@ -2177,24 +1989,6 @@ async function setState(ch, tk) {
     toast(e.status === 403 && T.relay ? noCards() : `Not changed: ${e.message}`);
   }
   stateShown();
-}
-
-// A long press (600 ms, held still) on a card on a touch screen does what
-// the header's button does. The tap that ends it opens nothing, and the
-// phone's own long-press menu stays shut.
-function longPress(list) {
-  let timer = 0, fired = 0, at = [0, 0];
-  const stop = () => { clearTimeout(timer); timer = 0; };
-  list.addEventListener('pointerdown', (e) => {
-    const card = e.pointerType === 'touch' && e.target.closest('.thread-item');
-    if (!card) return;
-    at = [e.clientX, e.clientY];
-    timer = setTimeout(() => { timer = 0; fired = Date.now(); setState(card.dataset.channel, card.dataset.thread); }, 600);
-  });
-  list.addEventListener('pointermove', (e) => { if (timer && Math.hypot(e.clientX - at[0], e.clientY - at[1]) > 10) stop(); });
-  ['pointerup', 'pointercancel'].forEach((t) => list.addEventListener(t, stop));
-  list.addEventListener('click', (e) => { if (Date.now() - fired < 800) e.preventDefault(); }, true);
-  list.addEventListener('contextmenu', (e) => { if (timer || Date.now() - fired < 800) e.preventDefault(); });
 }
 
 function remember(m) { S.known.add(tkey(m.channel, m.id)); }
@@ -2224,19 +2018,23 @@ async function loadThreads(ch, older) {
     toast(`Could not load conversations: ${e.message}`);
     th.loading = false;
   }
-  if (ch === S.channel) renderThreads();
+  if ((chan(ch) || {}).kind === 'digest') renderThreads(); else if (!$('earlier-box').hidden) drawEarlier();
+  if (ch === S.channel) talkHead();
 }
 
 function renderThread() {
   const box = $('messages');
   const list = S.msgs.get(tkey(S.channel, S.thread)) || [];
+  const busy = box.querySelector('.msg:has([data-acting])'); // a card on its way stays as it is until its answer (act)
   S.nodes = new Map();
   box.replaceChildren(...list.map((m) => {
-    const el = renderMsg(m);
+    const el = busy && busy.dataset.id === m.id ? busy : renderMsg(m);
     S.nodes.set(m.id, el);
     return el;
   }));
   $('thread-title').textContent = threadTitle(list[0]) || 'Conversation';
+  drawSuggest();
+  talkHead();
   readSoon();
 }
 
@@ -2250,11 +2048,15 @@ async function openThread(ch, tk, token) {
   const box = $('messages');
   S.nodes = new Map();
   const isNew = !tk || tk === NEW_THREAD;
-  $('text').placeholder = !isNew ? 'Reply' : (chan(ch) || {}).kind === 'main' ? `Ask ${B.assistant}` : `Message ${channelName(chan(ch))}`;
+  const kind = (chan(ch) || {}).kind;
+  $('text').placeholder = kind === 'main' ? `Message ${B.assistant}` : kind === 'room' || isNew ? `Message ${channelName(chan(ch))}` : 'Reply';
   if (isNew) {
-    $('thread-title').textContent = 'New conversation';
-    box.replaceChildren(h('p', { class: 'empty' }, tk ? 'Write your message below. It starts a new conversation.'
-      : 'Pick a conversation, or write a message to start a new one.'));
+    $('thread-title').textContent = 'New topic';
+    const first = kind === 'main' && S.threads.has(ch) && !S.threads.get(ch).loading && !topicsOf(ch).length; // its topics read: none
+    box.replaceChildren(first ? h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'),
+      h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, 'Find me an hour with ', h('b', {}, 'Dana'), ' next week.'))
+      : h('p', { class: 'empty' }, 'Write your message below. It starts a new topic.'));
+    talkHead();
     return;
   }
   const key = tkey(ch, tk);
@@ -2291,60 +2093,49 @@ function parseHash() {
   return { ch: dec(ch), tk: dec(tk), id: dec(id) };
 }
 
-// With no Home (a bot from before it), the app opens on Ask Tacitus, where the owner asks.
-function defaultChannel() {
-  const open = S.channels.filter((c) => !c.archived);
-  return open.find((c) => c.kind === 'main') || open.find((c) => c.kind === 'dm') || open[0] || S.channels[0];
-}
-
-// The list's header names the place; a room's name sits in the same outline, in its color, as its card in the menu.
-function showChannelName(c) {
-  const el = $('channel-name'), room = Boolean(c && c.kind === 'room');
-  el.textContent = typeof c === 'string' ? c : channelName(c);
-  el.classList.toggle('room-title', room);
-  if (room && c.color) el.style.setProperty('--room-color', c.color);
-  else el.style.removeProperty('--room-color');
-}
-
+// Home is always on screen; the address names the conversation beside it (#/<place>/<topic>), and a link to a message
+// in it (#/<place>/<topic>/<id>) shows that message. Home (#/home, #/home/<part>) and a place with no topic open the
+// place's newest topic (Home: the one beside it now, else the EA channel's), the bar on a phone left as it was. A link
+// to a card in the DM (the bot's pointer, a notification) opens its item on Home. Any other topic opens the bar.
 async function route() {
   if (!S.ready) return;
-  const { ch, tk, id } = parseHash();
-  // A notification of the status light opens its sheet over the place the app shows.
-  if (ch === STATUS) { location.replace(S.homeView || !S.channel ? homeHash() : hashFor(S.channel)); openStatus(); return; }
-  const needs = ch === NEEDS && !oneList(), home = ch === HOME && homeOn();
-  // A link to a card in Action requests (the bot's pointer) opens its block in place, in the list.
-  if (id && (chan(ch) || {}).kind === 'dm') { S.reqFocus = id; location.replace(hashFor(ch)); return; }
-  // A link to one message elsewhere (a card in its conversation, from Action requests, Home or a notification) shows it.
-  if (id && tk && chan(ch)) S.hit = { ch, tk, id, words: [] };
-  // The app opens on Home (a bot from before it: Ask Tacitus); a link or the address names any other place.
-  if (!needs && !home && !chan(ch)) {
-    if (homeOn() || defaultChannel()) location.replace(homeHash());
-    else $('thread-list').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.'));
+  const { ch, tk, id } = parseHash(), c = chan(ch), quiet = S.quiet;
+  S.quiet = false;
+  closeEarlier();
+  // A notification of the status light opens its sheet over the conversation beside Home.
+  if (ch === STATUS) { S.quiet = true; location.replace(S.channel ? hashFor(S.channel, S.thread) : hashFor(HOME)); openStatus(); return; }
+  if (id && c && c.kind === 'dm') { openRequest(ch, tk, id); return; }
+  if (!c || !tk) {
+    if (ch === HOME) S.homeFocus = tk;
+    const home = !c || c.kind === 'dm'; // Home (Everything), or the DM (its cards are on Home): no other conversation
+    const to = (!home && c) || (ch === HOME ? mainChannel() : chan(S.channel)) || mainChannel() || S.channels.find((x) => !x.archived);
+    if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
+    let top = home && to.id === S.channel && S.thread ? { thread_key: S.thread } : null;
+    if (!top) {
+      const at = location.hash;
+      if (!S.threads.has(to.id) || S.threads.get(to.id).loading) await loadThreads(to.id);
+      if (location.hash !== at) return; // a tap meanwhile (New topic, a colour) routed on: it wins
+      top = newest(topicsOf(to.id))[0];
+    }
+    S.quiet = true;
+    location.replace(hashFor(to.id, top ? threadOf(top) : NEW_THREAD));
+    if (home && S.placed) { openTalk(false); renderThreads(); }
     return;
   }
-  const token = ++S.route;
-  // A thread opened from the Needs you list keeps the list beside it, and Back returns to it; one opened from Home returns there.
-  S.backHome = !home && Boolean(tk) && (S.homeView || S.backHome);
-  S.homeView = home;
-  S.needsView = !home && (needs || (Boolean(tk) && S.needsView));
-  const changed = !needs && !home && ch !== S.channel;
-  if (!needs && !home) S.channel = ch;
-  else if (!chan(S.channel)) S.channel = (defaultChannel() || {}).id || '';
-  S.thread = needs || home ? '' : tk;
-  if (S.placed) document.body.classList.remove('drawer'); // the first place leaves a menu opened while the app loaded
+  if (id) S.hit = { ch, tk, id, words: [] };
+  const token = ++S.route, first = !S.placed;
   S.placed = true;
-  document.body.dataset.view = S.thread ? 'thread' : 'threads';
-  showChannelName(home ? 'Home' : S.needsView ? 'Needs you' : chan(ch));
-  $('new-thread').hidden = S.needsView || home;
-  if (home) S.homeFocus = tk;
+  document.documentElement.dataset.placed = ''; // <html data-placed>: the first conversation is on its way
+  S.channel = ch;
+  S.thread = tk;
+  if (!quiet && !first) openTalk();
   composerView();
   swapDraft();
   stateShown();
-  if (home) enterHome();
-  else if (needs) loadNeeds();
-  else if (changed || !S.threads.has(ch)) loadThreads(ch);
-  if (!needs && !home && (chan(ch) || {}).kind === 'dm') loadRequests();
-  await openThread(S.channel, S.thread, token);
+  if (first || S.lens !== (lensRoom() || {}).id) { S.lens = (lensRoom() || {}).id; renderThreads(); $('thread-list').scrollTop = 0; }
+  if (first && homeOn()) enterHome();
+  if (!S.threads.has(ch)) loadThreads(ch);
+  await openThread(ch, tk, token);
 }
 
 /* -- Live events ---------------------------------------------------- */
@@ -2381,7 +2172,7 @@ function connect() {
   let opened;
   const handle = { ready: new Promise((resolve) => { opened = resolve; }) };
   const es = T.events(S.lastSeq, {
-    open: () => { S.retry = 0; setLive('on'); opened(); loadNeeds(); recentSoon(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); } },
+    open: () => { S.retry = 0; setLive('on'); opened(); loadLight(); if (S.ready) { resync(); recount(); homeSoon(); } },
     event: onEvent,
     down: (closed) => {
       setLive('down');
@@ -2396,8 +2187,8 @@ function connect() {
 // The stream is back after a drop (a deploy restarts the bot): the open
 // place is read again, so what the stream missed in between shows now.
 function resync() {
-  if (!S.channel || S.needsView || S.homeView) return;
-  if (!S.threads.has(S.channel) || true) loadThreads(S.channel);
+  if (!S.channel) return;
+  loadThreads(S.channel);
   if (S.thread && S.thread !== NEW_THREAD) openThread(S.channel, S.thread, S.route).catch(() => {});
 }
 
@@ -2448,8 +2239,7 @@ function onEvent(type, id, raw) {
 }
 
 function apply(type, data, seq = 0) {
-  if (RECENT_CUES.has(type)) recentSoon();
-  // A card's arrival or answer anywhere: one that lives in its conversation counts in Action requests too.
+  // A card's arrival or answer anywhere changes what waits for a tap, on Home too.
   if (TAP_CUES.has(type) && ((chan(data.channel) || {}).kind === 'dm' || type !== 'update')) { tapSoon(); homeSoon(); }
   if (type === 'home') { homeSoon(); return; }
   if (type === 'home-item') { if (data.ref && data.ref === S.homeOpen) loadItem(data.ref); return; }
@@ -2473,10 +2263,7 @@ function apply(type, data, seq = 0) {
     // A channel event can follow rows stored with no event of their own (the
     // history the bot copies in when it starts): the open channel reads its
     // threads again. Another channel reads them when it is opened.
-    if (data.id === S.channel) {
-      if (!S.needsView) showChannelName(chan(data.id));
-      loadThreads(data.id);
-    }
+    if (data.id === S.channel) loadThreads(data.id);
     return;
   }
   if (data.channel && data.id) { ingest(data, CREATED.has(type), seq); passed(data.channel, seq); }
@@ -2541,7 +2328,8 @@ function ingest(m, created = true, seq = 0) {
     if (msgs && msgs[0] === merged) $('thread-title').textContent = threadTitle(merged);
   }
   renderChannels();
-  if (m.channel === S.channel || S.needsView) renderThreads();
+  if ((chan(m.channel) || {}).kind === 'digest') renderThreads(); else if (m.channel === S.channel && !$('earlier-box').hidden) drawEarlier();
+  if (viewing) drawSuggest();
 }
 
 // A message in a thread the list does not hold: read the thread so its
@@ -2692,25 +2480,47 @@ function sent(place, text, files) {
 }
 
 // A file dragged over the open conversation rings it, and dropped there
-// waits in the composer. A drop anywhere else does nothing, so a near miss
-// never opens the file in the app's place.
+// waits in the composer; dropped on Home it is given to Tacitus (give). A
+// drop anywhere else does nothing, so a near miss never opens the file in
+// the app's place.
 function dropFiles() {
   const dragged = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
-  const here = (e) => Boolean(e.target.closest && e.target.closest('#thread')) && !document.body.classList.contains('no-composer');
+  const on = (e, id) => Boolean(e.target.closest && e.target.closest(`#${id}`));
+  const here = (e) => on(e, 'thread') && !document.body.classList.contains('no-composer'), home = (e) => on(e, 'threads') && homeOn();
+  const ring = (e) => { $('thread').classList.toggle('dropping', Boolean(e && here(e))); $('threads').classList.toggle('dropping', Boolean(e && home(e))); };
   window.addEventListener('dragover', (e) => {
     if (!dragged(e)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = here(e) ? 'copy' : 'none';
-    $('thread').classList.toggle('dropping', here(e));
+    e.dataTransfer.dropEffect = here(e) || home(e) ? 'copy' : 'none';
+    ring(e);
     clearTimeout(S.dropTimer); // no dragleave to trust: the ring goes once the drag stops passing over
-    S.dropTimer = setTimeout(() => $('thread').classList.remove('dropping'), 200);
+    S.dropTimer = setTimeout(() => ring(null), 200);
   });
   window.addEventListener('drop', (e) => {
     if (!dragged(e)) return;
     e.preventDefault();
-    $('thread').classList.remove('dropping');
-    if (here(e)) attach(e.dataTransfer.files);
+    ring(null);
+    if (here(e)) attach(e.dataTransfer.files); else if (home(e)) give(e.dataTransfer.files);
   });
+}
+
+// A file given to Tacitus (dropped on Home, or Give a file where there is no drag) is filed with its project by what
+// it holds: POST /api/intake starts a topic in the EA channel, on show after, where its receipt comes as a card. With a
+// project's colour picked the project is said: an upload to that project's conversation. A bot with no intake route
+// (404) takes it as an upload in a new topic of the EA channel.
+async function give(list) {
+  const files = [...(list || [])], room = lensRoom(), main = mainChannel(), most = T.relay ? RELAY_MAX_BODY : MAX_BYTES;
+  if (!files.length || !main) return;
+  if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > most) { toast(`You can give at most ${MAX_FILES} files and ${size(most)} at once.`); return; }
+  const to = room ? await topicIn(room.id) : { ch: main.id, tk: null }, n = sendNonce();
+  const form = () => { const fd = new FormData(); files.forEach((f) => fd.append('file', f, f.name)); if (to.tk) fd.append('thread_key', to.tk); fd.append('nonce', n); return fd; };
+  const upload = () => call('POST', `/channels/${enc(to.ch)}/files`, form());
+  toast(`Giving ${files.length === 1 ? files[0].name : `${files.length} files`} to ${B.assistant}...`);
+  try {
+    const m = await sending(() => (room ? upload() : call('POST', '/intake', form()).catch((e) => { if (e.status === 404) return upload(); throw e; })));
+    if (m && m.id) ingest(m);
+    if (m && m.thread_key) goTo(hashFor(m.channel || to.ch, m.thread_key));
+  } catch (e) { toast(`Not given: ${e.message}`); }
 }
 
 // A send that the host did not take (the connection refused while the bot
@@ -2736,11 +2546,13 @@ function sendNonce() {
   return (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 }
 
-async function submit(build, text, files) {
+// `to` sends elsewhere than the conversation on show ({ch, tk, from}: a tagged message, a move to a project), its words
+// out of the composer's draft (`from`) as they go, the conversation it went to on show after.
+async function submit(build, text, files, to = null) {
   if (S.sending) return;
   if (!S.channel) { note('Not sent: the app is still connecting. Try again in a moment.'); return; }
-  const { ch, tk } = target();
-  const place = placeOf(ch, tk);
+  const { ch, tk } = to || target();
+  const place = to ? to.from || placeOf(ch, tk) : placeOf(ch, tk);
   S.sending = true;
   $('composer').classList.add('busy');
   try {
@@ -2748,7 +2560,9 @@ async function submit(build, text, files) {
     sent(place, text, files);
     note('');
     if (m && m.id) ingest(m);
-    if (!tk && m && m.thread_key && ch === S.channel) {
+    if (m && m.suggest) { S.offers.set(tkey(ch, m.thread_key), m.suggest); drawSuggest(); }
+    if (to && m && m.thread_key) goTo(hashFor(ch, m.thread_key));
+    else if (!tk && m && m.thread_key && ch === S.channel) {
       // The new conversation takes what was typed while it was sent.
       if (S.draftAt === place) { S.drafts.delete(place); keepDraft(place); S.draftAt = placeOf(ch, m.thread_key); saveDraft(); }
       goTo(hashFor(ch, m.thread_key));
@@ -2765,13 +2579,16 @@ async function submit(build, text, files) {
 // request; the bot posts the files in order in the conversation and
 // Tacitus reads them as one message. Away from home the relay takes at most
 // RELAY_MAX_BODY in a request, so larger files wait for the own network.
-function send() {
+// A message tagged with a project goes to that project's conversation (its room's newest topic), where its turn has
+// the project's context, and that conversation is on show after.
+async function send() {
   if (S.editing) return saveEdit();
   const text = $('text').value, files = [...S.pending];
   if (!text.trim() && !files.length) return;
-  const n = sendNonce();
+  const n = sendNonce(), to = S.tag ? await topicIn(S.tag, S.draftAt) : null;
+  if (to) setTag('');
   if (!files.length) {
-    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files);
+    submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, files, to);
     return;
   }
   const total = files.reduce((sum, f) => sum + f.size, 0);
@@ -2789,7 +2606,62 @@ function send() {
     if (tk) fd.append('thread_key', tk);
     fd.append('nonce', n);
     return call('POST', `/channels/${enc(ch)}/files`, fd);
-  }, text, files);
+  }, text, files, to);
+}
+
+// A project's conversation: its room's newest topic, else a new one (`from`: the draft the words leave).
+async function topicIn(ch, from) {
+  if (!S.threads.has(ch) || S.threads.get(ch).loading) await loadThreads(ch);
+  const top = newest(topicsOf(ch))[0];
+  return { ch, tk: top ? threadOf(top) : null, from };
+}
+
+/* -- The project tag, and the bot's offer to move a topic --------------- */
+
+// The tag beside the box (in the EA channel's conversation): the projects' colours to pick from (a search box once
+// there are many), No project (the default) and New project, which asks the bot for a room as New project always did.
+const roomsOn = () => Boolean(S.me && S.me.rooms !== false && mainChannel());
+function setTag(id) {
+  S.tag = id;
+  const c = chan(id), b = $('tag');
+  $('tag-box').hidden = true;
+  b.setAttribute('aria-expanded', 'false');
+  b.classList.toggle('on', Boolean(c));
+  b.style.setProperty('--room-color', (c && c.color) || '');
+  b.setAttribute('aria-label', c ? `Project: ${channelName(c)}. Change it` : 'Project: none. Pick one');
+  b.title = c ? channelName(c) : '';
+  $('text').placeholder = c ? `Message ${channelName(c)}` : (chan(S.channel) || {}).kind === 'main' ? `Message ${B.assistant}` : $('text').placeholder;
+}
+function tagPick() {
+  const box = $('tag-box');
+  if (!box.hidden) { setTag(S.tag); return; }
+  const q = h('input', { type: 'search', placeholder: 'Find a project', 'aria-label': 'Find a project', autocomplete: 'off' });
+  const pick = (c) => h('button', { type: 'button', class: 'sheet-item' + (c ? ' room' : '') + (c && c.id === S.tag ? ' on' : ''), 'aria-pressed': String((c ? c.id : '') === S.tag),
+    css: c && c.color ? { '--room-color': c.color } : null, onclick: () => { setTag(c ? c.id : ''); $('text').focus(); } }, c ? channelName(c) : 'No project');
+  const list = h('div', { class: 'tag-list' });
+  const draw = () => list.replaceChildren(pick(null), ...rooms().filter((c) => fits(wordsOf(fold(q.value.trim())), channelName(c)) || !q.value.trim()).map(pick),
+    ...(roomsOn() ? [h('button', { type: 'button', class: 'sheet-item', onclick: () => { setTag(S.tag); newProject(); } }, 'New project')] : []));
+  q.addEventListener('input', draw);
+  draw();
+  box.replaceChildren(...[h('p', { class: 'h-label' }, 'Send this to a project'), rooms().length > 6 ? q : null, list].filter(Boolean));
+  box.hidden = false;
+  $('tag').setAttribute('aria-expanded', 'true');
+  (rooms().length > 6 ? q : list.querySelector('[aria-pressed="true"]') || list.firstChild).focus();
+}
+
+// The bot's offer under a new topic whose words name a project with a room (the answer's `suggest`): Move this sends
+// the topic's first words to that project's conversation, where the turn has its context; Not now leaves it.
+function drawSuggest() {
+  const key = tkey(S.channel, S.thread), hint = S.offers.get(key), list = S.msgs.get(key) || [];
+  $('messages').querySelectorAll('.suggest').forEach((el) => el.remove());
+  const room = hint && chan(hint.channel), first = list.find((m) => m.author === 'owner');
+  if (!room || room.archived || !first || !list.some((m) => m.author !== 'owner')) return;
+  $('messages').append(h('div', { class: 'suggest', role: 'group', 'aria-label': 'A project for this', css: room.color ? { '--room-color': room.color } : null },
+    h('span', {}, `This sounds like ${hint.name || channelName(room)}.`),
+    h('button', { type: 'button', class: 'btn small primary', onclick: async () => { S.offers.delete(key); const n = sendNonce(), text = first.text;
+      submit((ch, tk) => call('POST', `/channels/${enc(ch)}/messages`, tk ? { text, thread_key: tk, nonce: n } : { text, nonce: n }), text, [], await topicIn(room.id, null)); } },
+    `Move this to ${channelName(room)}`),
+    h('button', { type: 'button', class: 'btn small plain', onclick: () => { S.offers.delete(key); drawSuggest(); } }, 'Not now')));
 }
 
 /* -- Owner actions: search, reactions, edit and delete -------------- */
@@ -2946,21 +2818,12 @@ function fits(terms, text) {
   return sum;
 }
 
-// A new conversation in Ask Tacitus from any place, the composer open on it with `text`.
-function newMessage(text) {
-  const main = mainChannel();
-  if (!main) return;
-  goTo(hashFor(main.id, NEW_THREAD)); // the composer is the new conversation's now, before its route runs
-  document.body.dataset.view = 'thread';
-  document.body.classList.remove('drawer');
-  if (text) { $('text').value = text; saveDraft(); grow(); }
-  $('text').focus();
-}
+const newMessage = (text) => newTopic(text || '');
 
 // An item Home lists opens there, in place; Home may still be on its way.
 function openOnHome(ref, tries = 30) {
-  if (!S.homeView) goTo(hashFor(HOME));
-  const li = S.homeView && itemLi(ref);
+  openTalk(false);
+  const li = itemLi(ref);
   if (!li) { if (tries) setTimeout(() => openOnHome(ref, tries - 1), 100); return; }
   for (let d = li.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
   if (S.homeOpen !== ref) toggleItem(ref);
@@ -2991,7 +2854,7 @@ function findRows() {
     const shown = (c) => c && !c.archived && !c.hidden;
     add('places', S.channels.filter(shown).sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
       || channelName(a).localeCompare(channelName(b))).map(findPlace));
-    add('conversations', [...new Map([...S.recent, ...[...S.threads.values()].flatMap((t) => t.list)]
+    add('conversations', [...new Map([...S.threads.values()].flatMap((t) => t.list)
       .filter((r) => shown(chan(r.channel)) && conversation(r, chan(r.channel)))
       .map((r) => [tkey(r.channel, threadOf(r)), { title: threadTitle(r), detail: channelName(chan(r.channel)),
         go: () => goTo(hashFor(r.channel, threadOf(r))) }])).values()]);
@@ -3012,7 +2875,7 @@ function findRows() {
       S.hit = { ch: r.channel, tk: r.thread_key, id: r.id, words: wordsOf(q) };
       if (location.hash === hashFor(r.channel, r.thread_key)) showHit(); else goTo(hashFor(r.channel, r.thread_key));
     } })), (g.messages || {}).n);
-  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask ${B.assistant}: “${q}”`, detail: 'New conversation', go: () => newMessage(q) });
+  if (mainChannel()) rows.push({ kind: 'ask', title: `Ask ${B.assistant}: “${q}”`, detail: 'New topic', go: () => newMessage(q) });
   return { rows, counts };
 }
 
@@ -3089,7 +2952,6 @@ function openFind() {
   }
   Object.assign(F, { at: 0, got: null, error: '' }); // the words of the last look stay, selected: the hits are one key away
   $('find-q').value = F.q;
-  document.body.classList.remove('drawer');
   findDraw();
   findRun();
   if (!$('find').open) $('find').showModal();
@@ -3145,10 +3007,7 @@ function ownerActions() {
   box.addEventListener('click', (e) => { const b = e.target.closest('.msg-act'); if (b) openStrip(b.closest('.msg'), true); });
   box.addEventListener('scroll', () => { if (Date.now() - fired > 800) closeStrip(); }, { passive: true });
   document.addEventListener('pointerdown', (e) => { if (S.strip && !S.strip.el.contains(e.target)) closeStrip(); }, true);
-  $('read-all').addEventListener('click', markAllRead);
   $('search-open').addEventListener('click', openFind);
-  $('tab-find').addEventListener('click', openFind);
-  $('tab-new').addEventListener('click', () => newMessage());
   $('edit-cancel').addEventListener('click', () => { endEdit(); $('text').focus(); });
   // Leaving a conversation ends its edit and its mark.
   window.addEventListener('hashchange', () => {
@@ -3225,8 +3084,8 @@ async function initPush() {
 // off here, the message on the stream says it (ingest).
 const SEEN_MS = 5000;
 // Home in view is the tag of its push (Your morning is ready), so its notification clears the same way.
-const tagInView = () => (document.visibilityState !== 'visible' ? '' : S.homeView ? HOME
-  : S.thread && S.thread !== NEW_THREAD ? `${S.channel}/${S.thread}` : '');
+const tagInView = () => (document.visibilityState !== 'visible' ? '' : talkShown() && S.thread && S.thread !== NEW_THREAD
+  ? `${S.channel}/${S.thread}` : homeOn() ? HOME : '');
 async function seenHere(tag, elsewhere = true) {
   if (!tag || !S.push) return;
   const { reg, sub } = S.push;
@@ -3243,8 +3102,9 @@ async function sweep() {
   const tags = new Set(((await call('POST', '/push/unclosed', { endpoint: sub.endpoint })) || {}).tags || []);
   if (tags.size) (await reg.getNotifications()).forEach((n) => tags.has(n.tag) && n.close());
 }
-function watchSeen() {
-  const seen = () => { seenHere(tagInView()).catch(() => {}); };
+function watchSeen() { // Home is in view beside an open conversation too: both tags are seen
+  const seen = () => [tagInView(), homeOn() && tagInView() ? HOME : ''].filter((t, i, a) => a.indexOf(t) === i)
+    .forEach((t) => seenHere(t).catch(() => {}));
   const back = () => { sweep().catch(() => {}); seen(); };
   window.addEventListener('hashchange', seen);
   document.addEventListener('visibilitychange', back);
@@ -3256,7 +3116,7 @@ function watchSeen() {
 }
 
 // Whether this browser gets notifications, and why not, in one line each for the
-// menu, the page and the drawer's foot ("Notifications off" where they could be on).
+// menu, the page and the dot on the Settings button (notifications off where they could be on).
 const here = () => (phoneHere() ? 'phone' : 'browser');
 function notifyState() {
   $('notify-here').textContent = `Notifications on this ${here()}`;
@@ -3316,13 +3176,19 @@ async function toggleNotify() {
 
 /* -- Installing the app, and the phone's viewport -------------------- */
 
-// Outside the installed app a line at the drawer's foot says how to install
-// it: on iOS (navigator.standalone false) Share, then Add to Home Screen; in
-// Chrome its own prompt. Hidden, it stays so 30 days, in this browser only.
+// Outside the installed app a line at the top of Home says how to install it: on iOS (navigator.standalone false) Share,
+// then Add to Home Screen; in Chrome its own prompt. Hidden, it stays so 30 days, in this browser only. Settings always
+// says it: the browser's prompt, else the steps in this browser (howToInstall), else that this is the installed app.
 const INSTALL_KEY = 'tacitus-install-hidden';
 let installPrompt = null;
 let installHidden = 0;
 try { installHidden = Number(localStorage.getItem(INSTALL_KEY)) || 0; } catch { /* no storage: shown each visit */ }
+const howToInstall = (ios, ua = navigator.userAgent) => (ios || /iPhone|iPad/.test(ua) ? 'Tap Share, then Add to Home Screen.'
+  : /Android/.test(ua) ? "Open the browser's menu (⋮), then Add to Home screen."
+  : /Firefox\//.test(ua) ? 'Firefox does not install apps. Open this page in Chrome, Edge or Safari to install it.'
+  : /Edg\//.test(ua) ? 'Open the menu (…) at the top right, then Apps, then Install this site as an app.'
+  : /Chrome\//.test(ua) ? "Open Chrome's menu (⋮) at the top right, then Cast, save, and share, then Install."
+  : /Safari\//.test(ua) ? 'In the menu bar, choose File, then Add to Dock.' : 'Open this page in Chrome, Edge or Safari to install it.');
 
 function installHint(prompt) {
   if (prompt !== undefined) installPrompt = prompt;
@@ -3332,10 +3198,10 @@ function installHint(prompt) {
     : 'Tap Share, then Add to Home Screen, so notifications work.';
   $('install-btn').hidden = !installPrompt;
   $('install').hidden = installed || !(installPrompt || ios) || Date.now() - installHidden < 30 * 864e5;
-  footer();
+  $('install-go').hidden = installed || !installPrompt;
+  $('install-how').textContent = installed ? 'Already installed: you are using the app.'
+    : installPrompt ? 'Opens in a window of its own, with its own icon.' : howToInstall(ios);
 }
-
-const footer = () => { $('drawer-foot').hidden = ['install', 'open-settings', 'update-note'].every((id) => $(id).hidden); };
 
 // iOS shrinks the visual viewport for the keyboard, and from iOS 27 the window
 // too (interactive-widget=resizes-content), the two out of step while the
@@ -3393,75 +3259,6 @@ function fitViewport() {
     if (!keyboard) flushDiag().catch(() => {});
   }
   wasKeyboard = keyboard;
-}
-
-/* -- The menu's width ----------------------------------------------- */
-
-// Where the menu is a column (1000px and up), its edge is a handle: a drag
-// (a mouse or a finger) or the arrow keys set the width, Home and End take
-// it to either end, and a double-click or Enter gives back the menu's own
-// width: its longest name on one line in bold, within NAV_FIT (a longer
-// name wraps, and one cut short shows whole on hover). This browser keeps
-// a width set; the stylesheet keeps the panes beside it wide enough to use.
-const NAV_KEY = 'tacitus-menu-width';
-const NAV = [180, 420], NAV_FIT = [240, 300];
-const textWidth = document.createElement('canvas').getContext('2d');
-const within = (w, [lo, hi]) => Math.round(Math.min(Math.max(w, lo), hi));
-const navW = () => Math.round($('channels').getBoundingClientRect().width);
-const rootStyle = document.documentElement.style;
-
-// Sets the width and answers the width shown, which is the one kept.
-function setNav(w) {
-  rootStyle.setProperty('--nav-w', `${within(w, NAV)}px`);
-  const shown = navW();
-  rootStyle.setProperty('--nav-w', `${shown}px`);
-  return shown;
-}
-
-function fitNav() {
-  const names = [...$('channels').querySelectorAll('.c-name')].filter((el) => el.offsetWidth);
-  if (!names.length) return;
-  const st = getComputedStyle(names[0]), w = navW();
-  textWidth.font = `700 ${st.fontSize} ${st.fontFamily}`;
-  // Each name, and the room its row takes beside it (the icon, the padding, a room's dots) less a badge's.
-  const need = Math.max(...names.map((el) => { const box = el.getBoundingClientRect(), tail = el.nextElementSibling;
-    return textWidth.measureText(el.textContent).width + 2 + w - box.width - (tail && tail.offsetWidth ? tail.getBoundingClientRect().right - box.right : 0); }));
-  rootStyle.setProperty('--nav-fit', `${within(need, NAV_FIT)}px`);
-  cutNames();
-}
-
-const cutNames = () => $('channels').querySelectorAll('.c-name').forEach((el) => {
-  if (el.scrollHeight > el.clientHeight + 1) el.title = el.textContent; else el.removeAttribute('title'); });
-
-function navEdge() {
-  const edge = $('nav-edge');
-  const keep = (w) => { try { if (w) localStorage.setItem(NAV_KEY, String(w)); else localStorage.removeItem(NAV_KEY); } catch { /* for this visit */ } };
-  try { const kept = Number(localStorage.getItem(NAV_KEY)); if (kept) rootStyle.setProperty('--nav-w', `${within(kept, NAV)}px`); } catch { /* its own width */ }
-  const reset = () => { rootStyle.removeProperty('--nav-w'); keep(0); };
-  new ResizeObserver(() => { if (!S.halted) { edge.setAttribute('aria-valuenow', String(navW())); cutNames(); } }).observe($('channels'));
-  let drag = null;
-  edge.addEventListener('pointerdown', (e) => {
-    if (e.button) return;
-    e.preventDefault();
-    edge.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, w: navW(), to: 0 };
-    document.body.classList.add('resizing');
-  });
-  edge.addEventListener('pointermove', (e) => { if (drag) drag.to = setNav(drag.w + e.clientX - drag.x); });
-  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => edge.addEventListener(t, () => {
-    if (drag && drag.to) keep(drag.to);
-    drag = null;
-    document.body.classList.remove('resizing');
-  }));
-  edge.addEventListener('dblclick', reset);
-  edge.addEventListener('keydown', (e) => {
-    const w = navW(), step = e.shiftKey ? 64 : 16;
-    const to = { ArrowLeft: w - step, ArrowRight: w + step, Home: NAV[0], End: NAV[1] }[e.key];
-    if (e.key === 'Enter') reset();
-    else if (to !== undefined) keep(setNav(to));
-    else return;
-    e.preventDefault();
-  });
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -4304,7 +4101,7 @@ const settingsShown = () => {
 
 /* -- Settings: the menu and its pages ------------------------------- */
 
-// The drawer's one Settings entry opens a menu of what this browser can change:
+// The top bar's Settings button opens a menu of what this browser can change:
 // Notifications where the bot pushes, Devices where adding one works from here,
 // Models where the bot serves the table and the copy is the owner's own, and the
 // tour; under them, how this browser reaches Tacitus now. A page opens in place
@@ -4475,7 +4272,6 @@ async function saveHomeSettings(e) {
   try {
     const out = await call('POST', '/settings/home', { [el.name]: el.value });
     renderHomeSettings(out);
-    if (out.answers && S.me) { S.me.one_list = out.answers !== 'requests'; renderChannels(); } // Needs you comes and goes
     $('home-note').textContent = 'Saved.';
     S.homeStale = true;
   } catch (err) {
@@ -4556,7 +4352,7 @@ const LIGHT_SHAPES = {
 };
 
 function lightIcon(level) {
-  const svg = document.createElementNS($('menu').querySelector('svg').namespaceURI, 'svg'); // the page's own icons' namespace
+  const svg = document.createElementNS($('search-open').querySelector('svg').namespaceURI, 'svg'); // the page's own icons' namespace
   [['viewBox', '0 0 24 24'], ['aria-hidden', 'true']].forEach(([k, v]) => svg.setAttribute(k, v));
   for (const [tag, attrs] of LIGHT_SHAPES[level] || LIGHT_SHAPES.unknown) {
     const el = svg.appendChild(document.createElementNS(svg.namespaceURI, tag));
@@ -4581,7 +4377,7 @@ function drawLight() {
   const level = lightLevel(), line = lightLine(), conds = (S.light && S.light.conditions) || [];
   const away = level === 'unknown' || $('live').classList.contains('wait');
   $('live').classList.toggle('folded', Boolean(S.light));
-  for (const id of ['light-nav', 'light', 'light-here']) {
+  for (const id of ['light-nav']) {
     const b = $(id);
     b.hidden = !S.light;
     b.className = `icon light-btn lv-${level}${away && level !== 'unknown' ? ' wait' : ''}`;
@@ -4682,22 +4478,18 @@ async function markRead(c, btn) {
   } catch (e) { btn.disabled = false; toast(`Not saved: ${e.message}`); }
 }
 
-/* -- A room's menu: rename, mute, archive, bring back -------------- */
+/* -- A project's menu: colour, rename, mute, archive, bring back ----- */
 
-// A room in the drawer has a menu: its dots button opens it with a mouse, a
-// long press (600 ms, held still) with a finger. The digests have one with
-// Mute or Unmute alone; the other fixed places have none. It renames the
-// room in place, mutes or unmutes it, archives it after one plain question,
-// or brings an archived one back. The answer redraws the drawer at once,
-// and the bot's `channel` event does in every other open app.
-const hasMenu = (c) => c.kind === 'room' || c.kind === 'digest';
-
-function roomRow(c, link) {
-  if (!hasMenu(c)) return link;
-  return h('div', { class: 'chan-row', 'data-room': c.id }, link,
-    h('button', { type: 'button', class: 'room-more',
-      'aria-label': `${c.kind === 'room' ? 'Room options' : 'Options'}: ${channelName(c)}`,
-      'aria-haspopup': 'dialog', onclick: () => roomMenu(c.id) }));
+// A project's colour at the top has a menu: a right-click opens it with a mouse, a long press (600 ms, held still)
+// with a finger, and More lists every project, open and archived, with New project. It gives the room its colour,
+// renames it in place, mutes or unmutes it, archives it after one plain question, or brings an archived one back. The
+// answer redraws the colours at once, and the bot's `channel` event does in every other open app.
+const hasMenu = (c) => c.kind === 'room';
+function newProject() {
+  if ($('room-menu').open) $('room-menu').close();
+  $('room-name').value = '';
+  roomError('');
+  $('room').showModal();
 }
 
 // The colors a room's menu offers, as the bot's ROOM_COLORS: six columns, the greys last.
@@ -4707,9 +4499,9 @@ const ROOM_COLORS = ['#56C1FF', '#73FDEA', '#88FA4E', '#FFF56D', '#FF968D', '#FF
   '#FFFFFF', '#D6D5D5', '#929292', '#5E5E5E', '#000000'];
 
 function roomMenu(id, mode = 'menu') {
-  const c = chan(id), dlg = $('room-menu');
-  if (!c || !hasMenu(c)) return;
-  const name = channelName(c);
+  const c = chan(id) || { kind: 'room', id: '' }, dlg = $('room-menu');
+  if (!hasMenu(c) || (!c.id && mode !== 'all')) return;
+  const name = c.id ? channelName(c) : 'Projects';
   const cancel = h('button', { type: 'button', class: 'btn', onclick: () => dlg.close() }, 'Cancel');
   const item = (label, next, cls = '') => h('button', { type: 'button', class: `sheet-item ${cls}`, onclick: next }, label);
   const error = h('p', { class: 'error', id: 'room-menu-error', 'aria-live': 'polite' });
@@ -4717,7 +4509,11 @@ function roomMenu(id, mode = 'menu') {
     rename: () => [h('label', { for: 'room-menu-name' }, 'New name'),
       h('input', { id: 'room-menu-name', value: name, maxlength: 60, autocomplete: 'off', enterkeyhint: 'done', 'aria-describedby': 'room-menu-error' }),
       error, h('div', { class: 'dialog-actions' }, cancel, h('button', { type: 'submit', class: 'btn primary' }, 'Save'))],
-    archive: () => [h('p', {}, `Archive ${name}? Its conversations stay; the room moves under Archived.`),
+    all: () => { const old = S.channels.filter((r) => r.kind === 'room' && r.archived && !r.hidden), to = (r) => () => roomMenu(r.id);
+      return [...rooms().map((r) => item(channelName(r), to(r), 'room')), rooms().length ? null : h('p', { class: 'sheet-note' }, 'No projects yet.'),
+        old.length ? h('h3', {}, 'Archived') : null, ...old.map((r) => item(channelName(r), to(r), 'room old')),
+        roomsOn() ? item('New project', newProject) : null, cancel]; },
+    archive: () => [h('p', {}, `Archive ${name}? Its conversations stay, and More lists it under Archived.`),
       error, h('div', { class: 'dialog-actions' }, cancel, h('button', { type: 'submit', class: 'btn primary danger' }, 'Archive'))],
     menu: () => {
       const mute = item(c.muted ? 'Unmute' : 'Mute', () => roomDo(c, c.muted ? 'unmute' : 'mute'));
@@ -4727,14 +4523,15 @@ function roomMenu(id, mode = 'menu') {
           'aria-label': `Color ${i + 1} of ${ROOM_COLORS.length}`, 'aria-pressed': String(col === now),
           onclick: () => roomDo(c, 'color', col) })));
       return [...(c.kind !== 'room' ? [mute] : c.archived ? [item('Bring back', () => roomDo(c, 'unarchive'))]
-        : [colors, item('Rename room', () => roomMenu(id, 'rename')), mute, item('Archive room', () => roomMenu(id, 'archive'), 'danger')]),
+        : [colors, item('Rename', () => roomMenu(id, 'rename')), mute, item('Archive', () => roomMenu(id, 'archive'), 'danger')]),
       ...(c.kind === 'room' && c.archived ? [] : [h('p', { class: 'sheet-note' }, c.muted
-        ? 'Muted: its new messages do not add to the count on the menu.'
-        : 'Mute it to keep its new messages off the count on the menu.')]), error, cancel];
+        ? 'Muted: its new messages show a grey count and leave the count in the title alone.'
+        : 'Mute it to keep its new messages out of the count in the title.')]), error, cancel];
     },
   }[mode]();
   dlg.replaceChildren(h('form', { class: 'sheet', novalidate: true, 'data-mode': mode,
-    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title' }, name), body));
+    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title', class: c.id ? 'room' : null,
+    css: c.color ? { '--room-color': c.color } : null }, name), body));
   if (!dlg.open) { roomMenu.at = Date.now(); dlg.showModal(); }
   const field = $('room-menu-name');
   if (field) { field.focus(); field.select(); }
@@ -4747,7 +4544,7 @@ async function roomDo(c, verb, color) {
     const typed = $('room-menu-name').value.trim().replace(/\s+/g, ' ');
     if (!typed) { $('room-menu-error').textContent = 'Type a name for the room.'; return; }
     if (typed === channelName(c)) { dlg.close(); return; }
-    // The drawer shows a room without the bot's "ea-" mark; its new name keeps the mark.
+    // The app shows a room without the bot's "ea-" mark; its new name keeps the mark.
     body = { name: /^ea-./.test(c.name || '') && !typed.startsWith('ea-') ? `ea-${typed}` : typed };
   } else if (verb === 'color') body = { color };
   const buttons = [...dlg.querySelectorAll('button')];
@@ -4765,7 +4562,7 @@ async function roomDo(c, verb, color) {
 }
 
 // The menu's own dialog, a tap outside it to close it (not the end of the
-// press that opened it), and the long press on the drawer's rooms.
+// press that opened it), and the long press on a project's colour.
 function roomMenus() {
   const dlg = h('dialog', { id: 'room-menu', 'aria-labelledby': 'room-menu-title' });
   dlg.addEventListener('click', (e) => { if (e.target === dlg && Date.now() - roomMenu.at > 800) dlg.close(); });
@@ -4774,7 +4571,7 @@ function roomMenus() {
   let timer = 0, fired = 0, at = [0, 0], swallow = false;
   const stop = () => { clearTimeout(timer); timer = 0; };
   list.addEventListener('pointerdown', (e) => {
-    const row = e.pointerType === 'touch' && e.target.closest('.chan-row');
+    const row = e.pointerType === 'touch' && e.target.closest('[data-room]');
     if (!row) return;
     at = [e.clientX, e.clientY];
     timer = setTimeout(() => { timer = 0; fired = Date.now(); swallow = true; roomMenu(row.dataset.room); }, 600);
@@ -4785,16 +4582,16 @@ function roomMenus() {
   // Nor does it press the sheet's button that opened under the finger: the sheet takes a click after a press of its own.
   dlg.addEventListener('pointerdown', () => { swallow = false; }, true);
   dlg.addEventListener('click', (e) => { if (swallow) { swallow = false; e.preventDefault(); e.stopPropagation(); } }, true);
-  // A right-click on a place with a menu opens it, as the long press does with a finger.
+  // A right-click on a project's colour opens its menu, as the long press does with a finger.
   list.addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('.chan-row');
+    const row = e.target.closest('[data-room]');
     if (!row) return;
     e.preventDefault();
     if (!timer && Date.now() - fired >= 800) roomMenu(row.dataset.room);
   });
 }
 
-/* -- Teaching: the welcome, the examples, New room, empty lists ------ */
+/* -- Teaching: the welcome, the examples, New project ---------------- */
 
 // The welcome: three cards, shown once per browser after the channels
 // load, again from "How Tacitus works". Next, a swipe or an arrow key
@@ -4811,7 +4608,6 @@ function welcome(at) {
   $('welcome-next').textContent = S.card === cards.length - 1 ? 'Done' : 'Next';
   $('welcome-skip').hidden = S.card === cards.length - 1;
   if ($('welcome').open) return;
-  document.body.classList.remove('drawer');
   $('welcome').showModal();
   $('welcome').focus(); // the dialog itself, not its first example: Enter taps nothing by surprise
 }
@@ -4823,57 +4619,31 @@ function welcomeOnce() {
   S.welcomed = true;
 }
 
-// An example opens a new conversation in the EA channel with its words in
-// the composer; a name in bold is selected, so typing replaces it. The view
-// changes at once, so the focus opens a phone's keyboard within the tap.
+// An example opens a new topic with its words in the composer; a name in
+// bold is selected, so typing replaces it. The view changes at once, so the
+// focus opens a phone's keyboard within the tap.
 function prefill(btn) {
-  const main = mainChannel();
-  if (!main) return;
   if ($('welcome').open) $('welcome').close();
-  const text = btn.textContent;
-  const slot = (btn.querySelector('b') || {}).textContent || '';
-  const at = slot ? text.indexOf(slot) : text.length;
-  goTo(hashFor(main.id, NEW_THREAD)); // the composer is the new conversation's now, before its route runs
-  document.body.dataset.view = 'thread';
-  document.body.classList.remove('drawer');
-  $('text').value = text;
-  saveDraft();
-  grow();
-  $('text').focus();
-  $('text').setSelectionRange(at, at + slot.length);
+  const text = btn.textContent, slot = (btn.querySelector('b') || {}).textContent || '', at = slot ? text.indexOf(slot) : text.length;
+  newTopic(text, [at, at + slot.length]);
 }
 
-const example = () => h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) },
-  'Find me an hour with ', h('b', {}, 'Dana'), ' next week.');
-
-// What an empty list says: what the place is for, and in the EA channel an example to tap.
-function emptyNote(kind) {
-  if (kind === 'main') return h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'), example());
-  return h('p', { class: 'empty' }, {
-    dm: DM_NOTE, room: `This room is for one project. Ask about it here and ${B.assistant} keeps track of it.`,
-    sched: `${B.assistant} finds meeting times here.`, digest: DIGEST_NOTE(),
-  }[kind] || 'Nothing here yet.');
-}
-
-const DM_NOTE = 'Drafts, meetings and other requests wait here for your tap. Nothing goes out until you tap Send or Create.';
-// Two places take no message, so their threads show no composer and no New conversation, and a line says why:
-// the digests (the bot posts there and reads no reply) and Action requests (it takes taps only; words go to Ask Tacitus).
+// Two places take no message, so their topics show no composer, and a line says why: the digests (the bot posts there
+// and reads no reply) and the DM (it takes taps only; words go to the EA channel).
 const DIGEST_NOTE = () => `${B.assistant} posts your mail digests here; it does not read replies.`;
 function composerView() {
-  const kind = S.needsView || S.homeView ? '' : (chan(S.channel) || {}).kind;
+  const kind = (chan(S.channel) || {}).kind;
   document.body.classList.toggle('no-composer', kind === 'digest' || kind === 'dm');
-  document.body.classList.toggle('requests', kind === 'dm'); // on a wide screen its blocks take the conversation's room
-  document.body.classList.toggle('home', S.homeView); // and Home's cards too
   $('composer-off').hidden = kind !== 'digest' && kind !== 'dm';
   if (kind === 'digest') $('composer-off').replaceChildren(DIGEST_NOTE());
   else if (kind === 'dm') $('composer-off').replaceChildren(...tapsOnly());
 }
 const tapsOnly = (main = mainChannel()) => [`Here you only tap buttons. To ask ${B.assistant} something, use `,
-  main ? h('a', { href: hashFor(main.id) }, kindName('main')) : kindName('main'), '.'];
+  main ? h('a', { href: hashFor(main.id) }, 'the conversation') : 'the conversation', '.'];
 
-// New room: the owner's own words to the bot, in a new conversation in the
-// EA channel, which then opens; the bot answers there and the room arrives
-// as a channel event.
+// New project: the owner's own words to the bot ("open a room for ..."), in a
+// new topic in the EA channel, which then opens; the bot answers there and the
+// room arrives as a channel event, a new colour at the top.
 function roomError(text) {
   $('room-error').textContent = text;
   $('room-name').setAttribute('aria-invalid', String(Boolean(text)));
@@ -4884,7 +4654,7 @@ async function openRoom(e) {
   const name = $('room-name').value.trim().replace(/\s+/g, ' ');
   const main = mainChannel();
   if (!name || !main) {
-    roomError(main ? 'Type the name of the project.' : `${B.assistant} has no place to ask for a room yet.`);
+    roomError(main ? 'Type the name of the project.' : `${B.assistant} has no place to ask for a project yet.`);
     $('room-name').focus();
     return;
   }
@@ -4918,13 +4688,6 @@ function teaching() {
   });
   $('welcome-cards').addEventListener('click', (e) => { if (Date.now() - swiped < 500) e.stopPropagation(); }, true);
   for (const b of $('welcome').querySelectorAll('.example')) b.addEventListener('click', () => prefill(b));
-  // New message: a new conversation in Ask Tacitus from any place; the composer opens on it, as an example does.
-  $('new-message').addEventListener('click', () => newMessage());
-  $('new-room').addEventListener('click', () => {
-    $('room-name').value = '';
-    roomError('');
-    $('room').showModal();
-  });
   $('room-form').addEventListener('submit', openRoom);
   $('room-cancel').addEventListener('click', () => $('room').close());
   $('room-name').addEventListener('input', () => roomError(''));
@@ -5012,14 +4775,10 @@ async function updateOverRelay() {
 // A new release is kept, and runs from the next start: the page does not
 // reload in the middle of a conversation. The note above the composer stays
 // until the owner taps Update (a reload, which runs the kept release) or the
-// app starts again; the foot of the drawer says the same.
-const UPDATE_LINE = () => `A new version of ${B.product} is ready.`;
+// app starts again.
 function appUpdated() {
   S.updateReady = true;
   $('app-update').hidden = false;
-  $('update-note').textContent = UPDATE_LINE();
-  $('update-note').hidden = false;
-  footer();
 }
 
 // A release while the app is open. The bot says so on the stream when it signs
@@ -5179,13 +4938,17 @@ async function boot() {
   try {
     await loadChannels();
   } catch (e) {
-    toast(`Could not load the menu: ${e.message}`);
+    toast(`Could not load your projects: ${e.message}`);
     return;
   }
   S.ready = true;
+  document.body.classList.toggle('no-home', !homeOn()); // a bot without Home: the conversation takes the screen
   S.queue.splice(0).forEach(([t, d, s]) => apply(t, d, s));
   renderChannels();
   route();
+  loadRequests(); // the cards Home's items open in place
+  const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden);
+  if (dg && homeOn()) loadThreads(dg.id); // To read
   if (S.push === undefined) { S.push = null; initPush().catch(() => {}); }
   // Adding a device happens where the API answers (the tailnet or this machine), and a computer from
   // the owner's own phone through the relay too, when the bot lets it (owner_routes, handoff).
@@ -5198,7 +4961,6 @@ async function boot() {
   $('passkey-row').hidden = true;
   if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
   $('open-settings').hidden = false;
-  footer();
   $('debug-row').hidden = T.relay || !((S.me && S.me.settings) || []).includes('debug'); // saved only from the owner's own copy
   for (const k of ['details', 'quick']) $(`${k}-row`).hidden = T.relay || !((S.me && S.me.settings) || []).includes(k); // the owner's own copy
   welcomeOnce();
@@ -5210,19 +4972,29 @@ async function boot() {
 
 async function init() {
   try { useBrand(JSON.parse(localStorage.getItem(BRAND_KEY)), false); } catch { /* the engine's names until /api/me */ }
+  // An image that fails loads once more a moment later; a logo hides while it fails (the name, never a broken image).
+  ['error', 'load'].forEach((t) => document.addEventListener(t, ({ type, target: img }) => {
+    if (img.tagName !== 'IMG') return;
+    if (img.classList.contains('logo')) img.hidden = type === 'error';
+    if (type === 'error' && !img.dataset.again) { img.dataset.again = '1'; setTimeout(() => img.setAttribute('src', img.getAttribute('src')), 1500); }
+  }, true));
+  if ($('logo').complete && !$('logo').naturalWidth) $('logo').dispatchEvent(new Event('error'));
   window.addEventListener('hashchange', () => S.halted || route()); // a stopped app renders nothing
-  $('menu').addEventListener('click', () => document.body.classList.toggle('drawer'));
-  $('scrim').addEventListener('click', () => document.body.classList.remove('drawer'));
-  // A tap on the open channel changes no hash, so the drawer closes here.
-  $('channels').addEventListener('click', (e) => {
-    if (e.target.closest('a.chan')) document.body.classList.remove('drawer');
-  });
-  $('back').addEventListener('click', () => goTo(S.backHome ? hashFor(HOME) : S.needsView ? hashFor(NEEDS) : hashFor(S.channel)));
+  // On a phone the conversation is a bar at the foot: a tap on its head or in its box slides it up, the chevron down.
+  $('back').addEventListener('click', (e) => { e.stopPropagation(); openTalk(false); });
+  $('thread').querySelector('.bar').addEventListener('click', (e) => { if (!talkShown() && !e.target.closest('button')) openTalk(); });
+  $('composer').addEventListener('focusin', () => { if (!talkShown()) openTalk(); });
+  WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); });
+  $('earlier').addEventListener('click', toggleEarlier);
+  $('earlier-q').addEventListener('input', drawEarlier);
+  $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
+  $('give-file').addEventListener('click', () => $('give-input').click());
+  $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
+  $('tag').addEventListener('click', tagPick);
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });
   $('to-claude').addEventListener('click', toClaude);
-  ['light-nav', 'light', 'light-here'].forEach((id) => $(id).addEventListener('click', openStatus));
-  longPress($('thread-list'));
-  $('new-thread').addEventListener('click', () => { goTo(hashFor(S.channel, NEW_THREAD)); $('text').focus(); });
+  $('light-nav').addEventListener('click', openStatus);
+  $('new-thread').addEventListener('click', () => newTopic());
   // A link into the app goes through goTo, not the browser, so the composer moves with the hash.
   document.addEventListener('click', (e) => {
     const a = !e.defaultPrevented && !e.button && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && e.target.closest?.('a[href^="#/"]');
@@ -5248,14 +5020,13 @@ async function init() {
   $('pair-form').addEventListener('submit', pair);
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installHint(e); });
   window.addEventListener('appinstalled', () => installHint(null));
-  $('install-btn').addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); });
+  ['install-btn', 'install-go'].forEach((id) => $(id).addEventListener('click', () => { const p = installPrompt; installHint(null); p?.prompt(); }));
   $('install-close').addEventListener('click', () => {
     installHidden = Date.now();
     try { localStorage.setItem(INSTALL_KEY, String(installHidden)); } catch { /* hidden for this visit */ }
     installHint();
   });
   installHint();
-  navEdge();
   if (window.visualViewport) ['resize', 'scroll'].forEach((t) => visualViewport.addEventListener(t, fitViewport));
   // A fold or a rotation settles its sizes over a few hundred milliseconds: fit again after each.
   const refit = () => { fitViewport(); [250, 600].forEach((ms) => setTimeout(fitViewport, ms)); };
@@ -5299,11 +5070,14 @@ async function init() {
     S.lookedAt = Date.now();
     lookAgain().catch(() => {});
   });
-  // Escape closes the drawer, unless it closes a dialog over it.
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) document.body.classList.remove('drawer'); });
+  // Escape closes Earlier or the project tag's list, unless it closes a dialog over them.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (!$('earlier-box').hidden) { closeEarlier(); $('earlier').focus(); } else if (!$('tag-box').hidden) { setTag(S.tag); $('tag').focus(); }
+  });
   // Back on the screen: the thread in view is read, and every count comes from the bot again.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (S.homeView) enterHome(); }
+    if (document.visibilityState === 'visible' && !S.halted && S.ready) { redraw(); readSoon(); recount(); if (homeOn()) enterHome(); }
   });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register(`${BASE}/sw.js`, { scope: `${BASE}/` }).catch(() => {});

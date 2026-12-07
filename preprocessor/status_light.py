@@ -73,6 +73,14 @@ except ModuleNotFoundError:  # imported as preprocessor.status_light
     from preprocessor import brand as _brand
     from preprocessor import log_redact, owner_trust
 
+def _notices():
+    try:
+        import system_notices
+    except ModuleNotFoundError:
+        from preprocessor import system_notices
+    return system_notices
+
+
 RANK = {"ok": 0, "warn": 1, "problem": 2}
 # The sentinel runs every 10 minutes; results older than this mean it stopped.
 SENTINEL_STALE_S = 40 * 60
@@ -937,6 +945,10 @@ class Light:
         self._push(shown, mem, now)
         self._save()
         self.fe.store.light_mark()
+        # The system's own notices in the chat that nothing is left to do
+        # about stop counting as unread (system_notices; at most once in
+        # SETTLE_EVERY_S, never raises).
+        _notices().tick(self.fe.store, now=now)
         return summary
 
     def _push(self, shown: list[Condition], mem: dict, now: float) -> None:

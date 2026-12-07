@@ -24,6 +24,7 @@ import brand  # noqa: E402
 import owner_trust  # noqa: E402
 import resident_io  # noqa: E402
 from botcore.chat import names  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 MARLOW = {"product": "Marlow", "assistant": "Marlow", "engine": "Tacitus",
           "tagline": "Your week, sorted.", "home_url": "https://marlow.example.test/"}
@@ -251,7 +252,7 @@ def test_the_owner_keeps_the_copy_in_step(env, monkeypatch):
 def test_the_bot_keeps_the_copy_with_the_other_copies():
     src = (ROOT / "preprocessor" / "owner_staged.py").read_text()
     assert '("autonomy_tiers", "privacy_rules", "brand", "role_vocabulary", "packs")' in src
-    assert "_brand.sync_view()" in (ROOT / "ea-chat-bot.py").read_text()
+    assert "_brand.sync_view()" in bot_source.text()
 
 
 # -- the CLI ----------------------------------------------------------------------

@@ -25,6 +25,7 @@ sys.path.insert(1, str(ROOT))
 sys.path.insert(2, str(ROOT / "botcore"))
 
 import letter_surface as L  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 TODAY = date(2026, 11, 23)                                   # a Monday
 NOW = datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc)     # 04:00 in Denver
@@ -678,7 +679,7 @@ class _Sync:
 
 
 def _bot(monkeypatch, case_list, store=None):
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("_LETTER_CARDS = _private_state(")
     end = src.index("# The Replies card: the replies that wait")
     from preprocessor import chat as _chat

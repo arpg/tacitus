@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-BOT = REPO / "ea-chat-bot.py"
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 DENIAL = ("Permission to use Bash has been denied because Claude Code is "
           "running in don't ask mode")
@@ -39,8 +39,7 @@ def _flat(text: str) -> str:
 
 
 def test_tools_block_carries_the_shape_rule_for_every_lane():
-    text = BOT.read_text()
-    block = _section(text, 'return f"""Tools available:', "\ndef resolve_bot_user_id")
+    block = bot_source.block('return f"""Tools available:', "\ndef resolve_bot_user_id")
     head = block[: block.index("- Read/Write/Edit files")]
     assert "COMMAND SHAPE" in head, "the shape rule leads the tools block"
     assert DENIAL in _flat(head), "the rule names the CLI's own denial text"
@@ -50,7 +49,7 @@ def test_tools_block_carries_the_shape_rule_for_every_lane():
 
 
 def test_slim_reply_prompt_retries_on_the_real_denial_text():
-    text = BOT.read_text()
+    text = bot_source.text()
     paths = _section(text, "PATHS:\nAll ea-system scripts", "EFFICIENCY RULE")
     assert DENIAL in _flat(paths)
     assert "requires approval" not in paths, "the CLI no longer prints this phrase"
@@ -82,7 +81,7 @@ def test_tools_block_renders_with_every_placeholder_stubbed():
     becomes a format spec and raises on every chat turn, which py_compile
     does not catch. Render it with each placeholder stubbed."""
     import ast
-    text = BOT.read_text()
+    text = bot_source.text()
     start = text.index('return f"""Tools available:') + len("return ")
     end = text.index('"""', start + 4) + 3
     tree = ast.parse(text[start:end], mode="eval")

@@ -35,7 +35,8 @@ import plugin_install as I  # noqa: E402
 import plugin_manifest as PM  # noqa: E402
 import plugin_registry as R  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _v2(name: str, **extra) -> dict:
@@ -402,7 +403,7 @@ def test_the_graph_sign_in_command_runs_with_no_terminal(monkeypatch):
 
 
 def test_the_bot_names_a_missing_chat_setting():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     assert "try:\n    FRONTEND = _chat.load_frontend()\nexcept KeyError as _missing:\n    sys.exit(" in src
     assert "the chat setting {_missing.args[0]} is not set" in src
 
@@ -422,7 +423,7 @@ def test_harden_counts_a_unit_up_only_when_its_process_stays():
 def _bot_function(name: str, ns: dict):
     """One function of ea-chat-bot.py, run in ns (its decorator left out)."""
     import ast
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     for node in ast.parse(src).body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
             exec(compile(ast.get_source_segment(src, node), "ea-chat-bot.py", "exec"), ns)
@@ -578,7 +579,7 @@ def _state_fn(registry: dict):
 def _bot_constant(name: str):
     """A literal module constant of ea-chat-bot.py."""
     import ast
-    for node in ast.parse((REPO / "ea-chat-bot.py").read_text()).body:
+    for node in ast.parse(bot_source.text()).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
             return ast.literal_eval(node.value)
     raise AssertionError(f"no constant {name}")

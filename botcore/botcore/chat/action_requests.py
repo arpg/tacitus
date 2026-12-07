@@ -43,6 +43,7 @@ ACTIONS = {
     "invite_offer": "Send an invite",
     "letter_ask": "Letter request", "letter": "Letter",
     "case_ask": "Work request", "case": "Work",
+    "transcript": "Meeting transcript",
 }
 # The card kinds whose press passes the bot's confirmation gate (a token,
 # `_reject_if_stale_confirmation` or `request-confirm`): the lock in the app

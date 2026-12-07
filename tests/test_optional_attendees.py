@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import graph_client as gc  # noqa: E402
 import graph_actions as ga  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 START, END = _dt.datetime(2026, 10, 14, 10), _dt.datetime(2026, 10, 14, 11)
 
@@ -82,7 +83,7 @@ def test_the_cli_passes_the_flag(capsys):
 
 
 def _bot_fn(name):
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index(f"\ndef {name}(")
     ends = [i for i in (src.find("\ndef ", start + 1), src.find("\n@", start + 1)) if i > 0]
     return src[start:min(ends)]
@@ -100,7 +101,7 @@ def test_the_bot_carries_and_shows_optional_attendees():
 
     import brand
     import chat
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("# ── Confirmation cards")
     ns.update(json=json, _chat=chat, _brand=brand, dataclasses=dataclasses, FRONTEND=types.SimpleNamespace())
     exec(src[start:src.index("# ── End confirmation cards", start)], ns)

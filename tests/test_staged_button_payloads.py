@@ -34,7 +34,8 @@ import chat as _chat  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 from chat.slack_frontend import render_card  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 AGENDA = ("Agenda item that runs long. " * 120)          # ~3.2 KB
 

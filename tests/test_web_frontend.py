@@ -858,6 +858,39 @@ def test_a_canned_send_carries_the_apps_tap_mark_to_the_core(fe):
     assert ev.wait(5) and got[-1].raw["typed"] == "the larger room"
 
 
+def test_a_room_row_names_its_project_and_a_new_topic_offers_its_room(fe):
+    """Home beside the conversation (docs/webchat.md): /api/channels gives a
+    project room its project ({"id", "name"}, the host's room_projects). A new topic in the EA channel whose words name
+    a project with an open room answers with `suggest` (the host's
+    project_hint), which the app offers as "Move this to <project>"; a reply,
+    another place, an archived room or a hint that fails carries none, and
+    the message is posted and handed in either way."""
+    got, ev = catcher(fe)
+    room = fe.create_private_room("ea-ocean-paper", "A made-up project")
+    fe.room_projects = lambda: {room.id: {"id": "ocean-paper", "name": "Ocean paper"}, "gone": {"name": "x"}}
+    fe.project_hint = lambda text: {"channel": room.id, "project": "ocean-paper", "name": "Ocean paper"} \
+        if "ocean" in text.lower() else None
+    rows = json.loads(owner(fe, "GET", "/api/channels")[2])
+    assert next(c for c in rows if c["id"] == room.id)["project"] == {"id": "ocean-paper", "name": "Ocean paper"}
+    assert not any("project" in c for c in rows if c["id"] != room.id)
+    s, _h, b = owner(fe, "POST", "/api/channels/main/messages", {"text": "Where does the ocean paper stand?"})
+    m = json.loads(b)
+    assert s == 200 and ev.wait(5)
+    assert m["suggest"] == {"channel": room.id, "project": "ocean-paper", "name": "Ocean paper"}
+    for path, body in (("/api/channels/main/messages", {"text": "And the ocean figures?", "thread_key": m["thread_key"]}),
+                       ("/api/channels/main/messages", {"text": "Lunch on Friday?"}),
+                       (f"/api/channels/{room.id}/messages", {"text": "The ocean paper again"})):
+        ev.clear()
+        s, _h, b = owner(fe, "POST", path, body)
+        assert s == 200 and ev.wait(5) and "suggest" not in json.loads(b), body
+    fe.archive(room.id)
+    assert "suggest" not in json.loads(owner(fe, "POST", "/api/channels/main/messages", {"text": "ocean"})[2])
+    fe.project_hint = lambda text: 1 / 0
+    fe.room_projects = lambda: 1 / 0
+    assert "suggest" not in json.loads(owner(fe, "POST", "/api/channels/main/messages", {"text": "ocean"})[2])
+    assert not any("project" in c for c in json.loads(owner(fe, "GET", "/api/channels")[2]))
+
+
 def test_a_send_with_a_nonce_is_taken_once_and_a_refused_hand_in_is_a_503(fe):
     """The browser retries a send the host did not answer, with the same
     nonce: the second post answers the first row and dispatches nothing.
@@ -1089,6 +1122,48 @@ def test_several_files_post_as_one_message_in_one_thread(fe, tmp_path, monkeypat
     body, ctype = multipart([("file", (f"{n}.txt", "text/plain", b"x")) for n in range(wf.MAX_UPLOAD_FILES + 1)])
     status, _h, out = owner(fe, "POST", "/api/channels/main/files", raw=body, headers={"Content-Type": ctype})
     assert status == 400 and json.loads(out)["error"] == f"Send at most {wf.MAX_UPLOAD_FILES} files at once."
+
+
+def test_an_intake_starts_a_conversation_in_the_ea_channel_marked_for_the_core(fe, tmp_path, monkeypatch):
+    """POST /api/intake (a file dropped with no conversation chosen): the
+    files start a new conversation in the EA channel, the first carrying
+    the text, and the core gets one file_share message marked
+    raw["intake"]. It takes no thread key; a nonce sent again answers the
+    same row; the upload limits hold; an ordinary upload is never marked."""
+    monkeypatch.setenv("EA_DIR", str(tmp_path / "ea"))
+    got, ev = catcher(fe)
+    body, ctype = multipart([("text", "fyi from the call"), ("nonce", "n-intake"),
+                             ("file", ("call.vtt", "text/vtt", b"WEBVTT\n\nmade-up")),
+                             ("file", ("memo.txt", "text/plain", b"made-up memo"))])
+    status, _h, out = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    row = json.loads(out)
+    assert status == 200 and row["channel"] == "main" and row["kind"] == "file"
+    assert row["text"] == "fyi from the call" and row["file"]["name"] == "call.vtt"
+    rows = json.loads(owner(fe, "GET", f"/api/channels/main/threads/{row['thread_key']}")[2])
+    assert [(r["file"]["name"], r["author"]) for r in rows] == [("call.vtt", "owner"), ("memo.txt", "owner")]
+    assert ev.wait(5)
+    msg = got[0]
+    assert (msg.channel, msg.msg_id, msg.subtype, msg.is_reply) == ("main", row["id"], "file_share", False)
+    assert msg.raw == {"source": "web", "intake": True}
+    assert [f.name for f in msg.files] == ["call.vtt", "memo.txt"]
+    ev.clear()
+    status, _h, again = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    assert status == 200 and json.loads(again)["id"] == row["id"]
+    assert not ev.wait(0.3) and len(got) == 1
+    # an intake is a conversation of its own
+    body, ctype = multipart([("thread_key", row["thread_key"]), ("file", ("x.txt", "text/plain", b"x"))])
+    status, _h, out = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    assert status == 400 and "no thread_key" in json.loads(out)["error"]
+    body, ctype = multipart({"text": "no file"})
+    assert owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 400
+    body, ctype = multipart([("file", (f"{n}.txt", "text/plain", b"x")) for n in range(wf.MAX_UPLOAD_FILES + 1)])
+    assert owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 400
+    body, ctype = multipart([("file", ("x.txt", "text/plain", b"x"))])
+    assert call(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 401
+    # an upload into a conversation stays unmarked
+    ev.clear()
+    assert owner(fe, "POST", "/api/channels/main/files", raw=body, headers={"Content-Type": ctype})[0] == 200
+    assert ev.wait(5) and got[-1].raw == {"source": "web"}
 
 
 def test_parse_multipart_keeps_every_part_of_a_repeated_name():
@@ -1620,6 +1695,7 @@ def test_get_chat_defaults_the_web_block(tmp_path):
 
 sys.path.insert(0, str(ROOT / "tests"))
 from plain_words import JARGON  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 @pytest.fixture
@@ -1848,7 +1924,7 @@ def test_the_notify_page_refuses_in_plain_words_and_never_from_the_relay(fe, not
 
 
 def test_the_bot_registers_the_notify_page_beside_the_routing_table():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert '_web.settings_pages["notify"] = _web_notify_settings.NotifySettings(_web)' in bot
 
 
@@ -2102,7 +2178,7 @@ def test_the_owner_s_names_title_recent_threads_needs_and_search(fe):
 
 
 def test_the_bot_names_conversations_in_the_web_chat():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "_web.conversation_names = lambda: _conversation_names()" in bot
     assert "_NAMES_CACHE[0] = None" in bot  # a new name shows at the next read
 
@@ -2551,9 +2627,7 @@ def _scheduler_trace(tool_calls):
     import re as _re
     import tempfile
     import types
-    src = (ROOT / "ea-chat-bot.py").read_text()
-    start = src.index("_SCHEDULER_TOOL_PATTERNS = [")
-    block = src[start:src.index("\n\n\n# Track in-flight requests", start)]
+    block = bot_source.block("_SCHEDULER_TOOL_PATTERNS = [", "\n\n\n# Track in-flight requests")
     ns = {"re": _re, "json": json, "Path": Path, "EA_DIR": Path(tempfile.mkdtemp(prefix="ea-test-details-")),
           "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None)}
     exec(compile(block, "ea-chat-bot.py", "exec"), ns)
@@ -2617,7 +2691,7 @@ def test_the_details_page_saves_the_switch_off_by_default(fe, notify_page, caplo
     assert status == 403 and "own web chat" in json.loads(raw)["error"]
     assert (priv / "chat.json").read_text() == before
     assert not [t for t in said if JARGON.search(t)]
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert '_web.settings_pages["details"] = _web_notify_settings.DetailsSettings()' in bot
 
 def test_a_relayed_device_that_may_chat_may_rename_and_archive(fe):
@@ -3043,7 +3117,7 @@ def test_each_front_end_names_the_place_where_cards_wait():
     assert "your DM" in slack["confirm_location"] and "Action requests" not in " ".join(slack.values())
     assert ts.CARD_WAITS == "Its request in Action requests waits for you." and ts.LINKED_PLACE == ts.CARD_PLACE
     assert "A card in Action requests" in ts.PROMPT and "Direct messages" not in ts.PROMPT + ts.BATCH_PROMPT
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "place = _PS['card_place'] if in_dm else CARD_IN_CONVERSATION" in bot  # the pointer line takes the front end's name
     assert '"dm": "Action requests"' in bot
     assert WebFrontend.dm_takes_text is False and SlackFrontend.dm_takes_text is True

@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+SRC = bot_source.text()
 
 # The internal domains come from the profile (preprocessor/institution.py).
 _EA = Path(tempfile.mkdtemp(prefix="ea-test-attendee-review-"))

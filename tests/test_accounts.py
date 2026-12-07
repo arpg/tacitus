@@ -177,9 +177,12 @@ SPLIT = {("preprocessor/preprocess.py", "<module>", "calendar")}
 # Seam calls that replaced no import: the reschedule brief read its thread
 # through the solver's calendar client and now reads it through the mail
 # client, which on a Gmail install is not the calendar's; mail_routes hands
-# graph_actions' archive verbs the Gmail backend on a Gmail install.
+# graph_actions' archive verbs the Gmail backend on a Gmail install; the
+# transcript watcher reads the owner's calendar to name a transcript's
+# meeting.
 ADDED = {("preprocessor/scheduling_engine.py", "cmd_reschedule_brief", "mail"),
-         ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail")}
+         ("preprocessor/mail_routes.py", "gmail_client_or_none", "mail"),
+         ("preprocessor/transcript_watch.py", "_calendar_events", "calendar")}
 NOW_ROUTED = [s for s in NOW["accounts"]
               if (s["file"], s["scope"], s["kind"]) not in SPLIT | ADDED]
 ROUTED = [s for s in BEFORE if _key(s) not in LEFT_ALONE]

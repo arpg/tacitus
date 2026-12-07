@@ -267,7 +267,9 @@ COVERED = ["preprocessor/status_light.py", "preprocessor/home_items.py", "prepro
            "preprocessor/home_deeper.py", "preprocessor/case_surface.py", "preprocessor/commute.py",
            "preprocessor/model_routing.py", "preprocessor/install_overlay.py",
            "botcore/botcore/chat/thread_state.py", "botcore/botcore/chat/web_frontend.py",
-           "botcore/botcore/chat/web_push_policy.py", "botcore/botcore/chat/web_push.py", "ea-chat-bot.py"]
+           "botcore/botcore/chat/web_push_policy.py", "botcore/botcore/chat/web_push.py", "ea-chat-bot.py",
+           # the bot's parts (docs/dev/bot-split.md)
+           *sorted(f"preprocessor/chatbot/{p.name}" for p in (ROOT / "preprocessor" / "chatbot").glob("*.py"))]
 ALLOWED_LITERALS = ("X-Tacitus-Relay", '"Tacitus", "OK", "Outlook"', "log.warning(", 'server_version = "Tacitus"',
                     'b"<title>Tacitus</title>', "in the Tacitus folder on the computer", "is the engine underneath",
                     "Tacitus puts a line at its top", "What Tacitus holds on it")

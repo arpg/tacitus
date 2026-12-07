@@ -1,4 +1,4 @@
-"""Action requests in the web app, as a person sees it (docs/webchat.md,
+"""A request's card in the web app, opened in its Home item (docs/webchat.md,
 Action requests): a reply that was not written, and a thread several
 requests share. The browser fixtures are in tests/webui_browser.py; the
 rest of Action requests is in tests/test_webui_action_requests.py. Made-up
@@ -11,7 +11,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, reply_quiet, stub_factory, wait_for,
+    PHONE, SIDEWAYS, SMALL_TARGETS, app, browser, open_on_home, reply_quiet, request_home, settled, stub_factory, wait_for,
 )
 
 VALUE = {"row": "response-r1", "batch": "b1"}
@@ -35,25 +35,21 @@ def _not_written(stub, why="The thread has no address to answer.", thread_key=No
 
 
 def test_a_reply_that_was_not_written_says_why_and_offers_try_again_not_an_answer(app):
-    """Folded, it reads Not drafted and its reason; opened, the reason with
-    Try again first and Ask, no answer field pretending it
-    is a question. Try again presses the card's own action, which carries
-    the answer it repeats."""
+    """Opened in its Home item, the card says why, with Try again first and
+    Ask, no answer field pretending it is a question. Try again presses the
+    card's own action, which carries the answer it repeats."""
     from playwright.sync_api import expect
-    page, stub, errors = app(**PHONE)
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = request_home(app, "phone")
+    page.wait_for_selector("html[data-placed]", state="attached")
     m = _not_written(stub)
-    page.evaluate("location.hash = '#/stream%3A7'")
-    block = page.locator(f'.req[data-id="{m["id"]}"]')
-    expect(block.locator(".req-act")).to_have_text("Not drafted")
-    expect(block.locator(".req-what")).to_have_text("The thread has no address to answer.")
-    block.locator(".req-head").click()
-    card = block.locator(".req-body .card")
+    block = open_on_home(page, stub, m)
+    card = block.locator(".h-req .card")
     expect(card).to_contain_text("I could not write it: The thread has no address to answer.")
     expect(card.locator(".answer-ctl, input:not([type='date'])")).to_have_count(0)  # Later's day only
     buttons = card.locator(".card-actions button")
     expect(buttons.first).to_have_text("🔁 Try again")
     wait_for(lambda: [buttons.nth(i).get_attribute("data-action") for i in range(4)], equals=["reply_draft", "reply_discuss", "reply_skip", "reply_not_needed"])
+    settled(page)
     wait_for(lambda: page.evaluate(SMALL_TARGETS) == [] and page.evaluate(SIDEWAYS) == [0, 0])
     buttons.first.click()
     wait_for(lambda: stub.clicks)
@@ -63,12 +59,13 @@ def test_a_reply_that_was_not_written_says_why_and_offers_try_again_not_an_answe
 
 
 def test_requests_that_share_a_thread_each_show_only_their_own_lines(app):
-    """Two rows' cards in one thread: each block shows the bot's lines
-    tagged with its own row, and an untagged line of the thread in none."""
+    """Two rows' cards in one thread: each card, opened in its Home item,
+    shows the bot's lines tagged with its own row, and an untagged line of
+    the thread in none."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page, stub, errors = request_home(app)
+    page.wait_for_selector("html[data-placed]", state="attached")
     parent = stub.add(W.DM, "One by one:", kind="status", card={"kind": "replies", "title": "Two wait"})
     # Each card in the parent's thread from the start, as the bot posts it: a page that reads a card's thread
     # when its event comes finds it there.
@@ -80,10 +77,8 @@ def test_requests_that_share_a_thread_each_show_only_their_own_lines(app):
         line = stub.add(W.DM, text, thread_key=parent["thread_key"])
         if tag:
             stub.tags[line["id"]] = tag
-    page.evaluate("location.hash = '#/stream%3A7'")
     for m, own in ((a, "Writing the reply to A."), (b, "Writing the reply to B.")):
-        block = page.locator(f'.req[data-id="{m["id"]}"]')
-        block.locator(".req-head").click()
+        block = open_on_home(page, stub, m)
         expect(block.locator(".req-line")).to_have_text([own])
     expect(page.locator(".req-line", has_text="Still working")).to_have_count(0)
     assert not errors, errors

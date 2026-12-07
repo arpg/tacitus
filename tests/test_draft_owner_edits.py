@@ -303,7 +303,8 @@ def test_an_edit_names_only_the_first_send_after_it(owner):
 
 # ── the wiring ────────────────────────────────────────────────────────
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text(encoding="utf-8")
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _fn_body(name: str) -> str:

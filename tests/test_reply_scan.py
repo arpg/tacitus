@@ -35,7 +35,8 @@ import ledger  # noqa: E402
 import prompt_logic  # noqa: E402
 import reply_scan  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 TODAY = date(2026, 3, 11)
 ZONE = ZoneInfo("America/Denver")
 OWNER = reply_scan.owner_words("Jordan Ames", "jordan.ames@example.edu")
@@ -303,8 +304,9 @@ def test_a_codex_turn_and_a_claude_turn_are_read_the_same_way():
 # ── 4. the bot ────────────────────────────────────────────────────────
 
 def _scan_bot(entries, *, scope=None, placer=None):
-    start = BOT_SRC.index("def _reply_scan_owner(")
-    end = BOT_SRC.index("_CONV_INDEX_CACHE: dict")
+    # The reply scan stays in the bot; the indexes after it are a part
+    # (preprocessor/chatbot/turn_prompt.py), and the deny list is read next.
+    block = bot_source.block("def _reply_scan_owner(", "\n_DISALLOWED_TOOLS = ")
     calls = []
 
     def ledger_cli(*argv):
@@ -315,7 +317,7 @@ def _scan_bot(entries, *, scope=None, placer=None):
           "_profile_path": Path("/nonexistent/user-profile.json"),
           "_resident_io": types.SimpleNamespace(read_text=lambda p: json.dumps({"name": "Jordan Ames"})),
           "log": types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None)}
-    exec(compile(BOT_SRC[start:end], "bot[reply-scan]", "exec"), ns)
+    exec(compile(block, "bot[reply-scan]", "exec"), ns)
     if placer is not None:
         ns["_reply_scan_placer"] = lambda: placer
     return ns, calls
