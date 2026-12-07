@@ -1457,7 +1457,12 @@ commute"). Three steps, each code's:
    every part reads at full). Per item it takes the thread record's ask,
    the sender's name, the offered choices, the deeper briefing's
    unknowns, a case's places, notes and questions, never a mail's text, a
-   link or a draft's words; it sheds optional lines, then the last items.
+   link, a path or a draft's words. A `plan` or `put_off` item also
+   carries its background (`BACKGROUND`, seven levels): the row's notes
+   (`item_context.own_notes`, through `_plain`) and its project from the
+   snapshot (`_project_lines`: summary, people, the decisions `_decided`
+   ranks, the other open items). It sheds the background a level at a
+   time, then optional lines, then the last items.
    A `talk_through` item (a review with a document) carries a reading
    instead: `make_reading` asks the owner's local model (remote_llm,
    purpose `commute-reading`) on this machine, from item_context's

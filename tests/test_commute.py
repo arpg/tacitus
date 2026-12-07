@@ -501,6 +501,100 @@ def test_a_letters_text_holds_its_facts_and_the_stories_to_gather_never_its_mate
     assert m2["items"][0]["view"] == "facts" and "Graduate program" not in kept and "Took two" not in kept
 
 
+def _plan_world(notes=None, **project):
+    """A dated task on a project, as the text reads it: its row's notes
+    and day, its project with a summary, people and decisions, and two
+    more open items on the project (one kept)."""
+    row = {"id": "t-trial", "description": "Plan the field trial", "date_identified": "2026-11-24T16:00:00Z",
+           "last_action": "2026-11-24: Read the meeting notes; kept them in /srv/ea/docs/trial/notes.md.",
+           "notes": notes if notes is not None else (
+               "The boat is booked for two days. Robin is to name who runs the second day. "
+               "Full notes: /srv/ea/docs/trial/notes.md. See https://example.org/trial for the site.")}
+    ctx = SimpleNamespace(level="full", packed={"row": row, "thread": {}, "people": {}, "owner_word": []},
+                          views={"row": "full"})
+    proj = C.Project(id="p1", name="Field trial", horizon="project", open_items=3,
+                     summary="A two-day test of the rover on the dunes with the coastal lab.",
+                     people=("Ari Moss (Boat and permits)", "Mira Okafor (Student)"),
+                     journal=(("2026-11-10T09:00:00Z", "The trial moves to spring if the permit is late."),
+                              ("2026-11-24T16:05:00Z", "Two days on site; the second day needs a lead."),
+                              ("2026-11-30T12:00:00Z", "The Thursday call moves to 3 pm.")), **project)
+    things = [C.Thing(key="row:t-trial", title="Plan the field trial", type="task", due="2026-12-14",
+                      project="p1", lead="t-trial", rows=("t-trial",)),
+              C.Thing(key="row:t-permit", title="Send the permit form", type="task", due="2026-12-09", project="p1"),
+              C.Thing(key="conv:kept", title="A kept message", level="local", project="p1"),
+              C.Thing(key="row:t-done", title="Order the batteries", state="done", project="p1"),
+              C.Thing(key="row:t-else", title="Grade the midterm", project="p2")]
+    c = _stored([{"label": "L1", "key": "row:t-trial", "kind": "plan", "level": "full", "minutes": 10}],
+                kind="plan", project="p1")
+    return c, _snap(things, projects={"p1": proj}), {"row:t-trial": ctx}
+
+
+def test_a_plan_carries_what_is_known_of_it_and_of_its_project(env):
+    c, snap, ctxs = _plan_world()
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs)
+    item = text[text.index("THE ITEMS"):]
+    # the row's notes, with no path and no link; a sentence that only names a file goes whole
+    assert ("What Tacitus knows: The boat is booked for two days. Robin is to name who runs the second day. "
+            "See a link for the site.") in item
+    assert "Last step: 2026-11-24: Read the meeting notes; kept them in a file." in item
+    assert "/srv/" not in text and "notes.md" not in text and "https://" not in text
+    # the project: what it is, who is on it, and the decision made with the row before the newest one
+    assert "Its project, Field trial: A two-day test of the rover on the dunes with the coastal lab." in item
+    assert "People on it: Ari Moss (Boat and permits); Mira Okafor (Student)." in item
+    first, second = [ln for ln in item.splitlines() if ln.startswith("Decided on it: ")]
+    assert first.endswith("Two days on site; the second day needs a lead.") and second.endswith("moves to 3 pm.")
+    # what else is open on it, dated first, a kept one in its fixed words; never itself, a done one, another project's
+    assert "Also open on it: Send the permit form (due Wed Dec 9); A kept message." in item
+    assert "Order the batteries" not in text and "Grade the midterm" not in text
+    assert item.rstrip().endswith("Open: what has to happen before it is due, the next step and its date, "
+                                  "and what to pass on.")
+    assert m["shed"] == [] and len(text) <= C.TEXT_CHARS
+    # the talk hears names through speech, and may go on after the work order
+    assert "A name that sounds like one in these notes is that name." in text
+    assert "talk about the other open work named here" in text
+    assert text.index("write the work order again") < text.index("TACITUS RETURN")
+
+
+def test_a_decision_that_names_the_row_comes_first_and_none_goes_below_full(env):
+    c, snap, ctxs = _plan_world()
+    p = snap.projects["p1"]
+    p.journal = (("2026-10-01T09:00:00Z", "Row t-trial waits for the permit."),) + p.journal
+    assert C._decided(p, 2, ("t-trial",), "2026-11-24T16:00:00Z") == [
+        "Row t-trial waits for the permit.", "Two days on site; the second day needs a lead."]
+    assert C._decided(p, 1) == ["The Thursday call moves to 3 pm."]          # a project's own plan: the newest
+    # an item read at Summary: a decision's words can echo its mail, so none goes
+    ctxs["row:t-trial"].level = "summary"
+    snap.things[0].level = "summary"
+    text, m = C.brief(dict(c, items=[dict(c["items"][0], level="summary")]), snap, contexts=lambda keys: ctxs)
+    assert m["items"][0]["view"] == "summary" and "Decided on it" not in text
+    assert "Its project, Field trial:" in text and "What Tacitus knows: The boat is booked" in text
+
+
+def test_the_background_is_shed_before_any_line_or_item(env):
+    c, snap, ctxs = _plan_world(notes="The boat is booked for two days and the crew is three. " * 40)
+    snap.projects["p1"].summary = "A two-day test of the rover on the dunes. " * 20
+    c["items"].append({"label": "L2", "key": "row:t-permit", "kind": "put_off", "level": "full", "minutes": 3})
+    ctxs["row:t-permit"] = ctxs["row:t-trial"]
+    whole = C._render(c, snap, ctxs, {}, 2, len(C.BACKGROUND) - 1)[0]
+    assert len(whole) > C.TEXT_CHARS
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs)
+    assert m["shed"] == ["background"] and m["dropped"] == [] and len(text) <= C.TEXT_CHARS
+    assert text.count("What Tacitus knows: The boat is booked") == 2 and "Last step:" in text
+    assert "L2. Send the permit form. Due Wed Dec 9." in text and "Open: do it, pass it on, or drop it." in text
+
+
+def test_a_project_plan_names_its_people_and_its_other_open_work(env):
+    c, snap, _ = _plan_world()
+    c = dict(c, items=[{"label": "L1", "key": "project:p1", "kind": "plan", "level": "full", "minutes": 10}])
+    text, _m = C.brief(c, snap)
+    item = text[text.index("THE ITEMS"):]
+    assert "L1. A plan for the project Field trial." in item
+    assert "The project, Field trial: A two-day test of the rover" in item and "People on it: Ari Moss" in item
+    assert "Decided on it: The Thursday call moves to 3 pm." in item and "Last decision:" not in item
+    assert "Also open on it: Send the permit form (due Wed Dec 9); Plan the field trial (due Mon Dec 14); " \
+           "A kept message." in item
+
+
 def test_the_text_stays_within_its_budget_shedding_in_order(env):
     long = "The sender asks whether the shared instrument time can move to the spring, and why. " * 4
     things, items, ctxs = [], [], {}
@@ -1136,6 +1230,30 @@ def test_the_stamp_moves_with_a_row_a_case_or_a_project_and_with_nothing_else(en
         now = C.stamps(want)["x"]
         assert now not in seen, change
         seen.append(now)
+    c.close()
+
+
+def test_a_project_is_read_with_its_summary_its_people_and_its_decisions(env, monkeypatch):
+    c = _stores(env, monkeypatch)
+    c.execute("UPDATE projects SET summary = 'A two-day test on the dunes.' WHERE id = 'p1'")
+    for email, name, role in (("ari@example.org", "Ari Moss", "Boat and permits"), ("m@example.org", "", "Student"),
+                              ("mira@example.org", "Mira Okafor", "")):
+        c.execute("INSERT INTO people (email, name, role, created_at, updated_at) VALUES (?, ?, 'Collaborator', ?, ?)",
+                  (email, name, STAMPED, STAMPED))
+        c.execute("INSERT INTO project_people (project_id, email, role_in_project) VALUES ('p1', ?, ?)", (email, role))
+    for n in range(C.JOURNAL + 2):
+        c.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES ('p1', ?, 'decision', ?)",
+                  (f"2026-11-{n + 1:02d}T09:00:00Z", f"Decision {n}"))
+    c.execute("INSERT INTO project_events (project_id, ts, kind, text) VALUES ('p1', '2026-11-30T09:00:00Z', "
+              "'note', 'A note, not a decision')")
+    c.commit()
+    projects, _links = C._projects(c)
+    p = projects["p1"]
+    assert p.summary == "A two-day test on the dunes."
+    # a name and a role, the project's role first; never an address, and no one with no name
+    assert p.people == ("Ari Moss (Boat and permits)", "Mira Okafor (Collaborator)")
+    assert len(p.journal) == C.JOURNAL and p.journal[-1] == ("2026-11-14T09:00:00Z", "Decision 13")
+    assert p.decisions[-1] == "Decision 13"
     c.close()
 
 

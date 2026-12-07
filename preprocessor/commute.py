@@ -84,8 +84,12 @@ it), then the items, each through item_context's `commute` purpose (the
 keep level's view of a lane on its own, or every part at full when the
 owner-side `handoff_reads` is `full`, handoff_reads()): what it is and
 from whom, the ask as the owner's own model read it, the choices, what
-Tacitus does not know. Never a mail's text, a link, an attached file's
-text or a draft's words. A document item carries its prepared reading
+Tacitus does not know. An item to plan or one he keeps moving also
+carries its background (BACKGROUND): what Tacitus noted on its row, and
+its project (what it is, who is on it, its last decisions, what else is
+open on it), so the talk can cover the item whole and go on to the
+project when time is left. Never a mail's text, a link, a path, an
+attached file's text or a draft's words. A document item carries its prepared reading
 instead (what it is and claims, its main parts, its open points, the
 author's own first): made by the owner's local model from the thread
 and its documents read whole (item_context's `mail_text` part for the
@@ -196,7 +200,26 @@ TEXT_CHARS = 4_000
 TEXT_HEAD = "TACITUS COMMUTE for"
 # The bounds of one item's lines (characters, and how many of a list).
 CAPS = {"title": 90, "who": 60, "ask": 300, "choice": 60, "choices": 4, "unknown": 160, "unknowns": 2,
-        "word": 160, "notes": 200, "question": 140, "questions": 3, "places": 2, "step": 140}
+        "word": 160, "notes": 200, "question": 140, "questions": 3, "places": 2, "step": 140,
+        "person": 60, "other": 70}
+# The background of an item to plan or one he keeps moving, by its level
+# (brief starts at the last and sheds one level at a time, down to the
+# first, before it sheds anything else): the characters of what the
+# assistant noted on its row, of the project's own summary and of one
+# decision, and how many people, decisions and other open items it names.
+# Level 0 is none.
+BACKGROUND = ({},
+              {"knows": 200, "project": 0, "people": 0, "decisions": 0, "decision": 0, "others": 0},
+              {"knows": 300, "project": 120, "people": 0, "decisions": 0, "decision": 0, "others": 0},
+              {"knows": 400, "project": 160, "people": 0, "decisions": 0, "decision": 0, "others": 3},
+              {"knows": 400, "project": 160, "people": 0, "decisions": 1, "decision": 200, "others": 3},
+              {"knows": 600, "project": 200, "people": 3, "decisions": 1, "decision": 300, "others": 4},
+              {"knows": 700, "project": 300, "people": 4, "decisions": 2, "decision": 260, "others": 5})
+BACKGROUND_KINDS = ("plan", "put_off")
+# The decisions of a project an item's background picks from, and how
+# near its row's making a decision counts as the one that made it.
+JOURNAL = 12
+MADE_WITH_S = 3600
 # The prepared reading of a document (talk_through), made on this machine
 # by the owner's own model (remote_llm) from the item's thread and its
 # documents read whole: the most text it reads (mail_ask's bound), the
@@ -427,6 +450,10 @@ class Project:
     open_items: int = 0
     last_decision: str = ""
     decisions: tuple = ()
+    summary: str = ""
+    people: tuple = ()
+    # its newest decisions as (when, words), for an item's background (_decided)
+    journal: tuple = ()
 
 
 @dataclass
@@ -1171,9 +1198,11 @@ def _projects(conn) -> tuple[dict, dict]:
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
         horizon = "horizon" if "horizon" in cols else "'' AS horizon"
-        for r in cur.execute(f"SELECT id, name, status, next_actions, {horizon} FROM projects"):
+        summary = "summary" if "summary" in cols else "'' AS summary"
+        for r in cur.execute(f"SELECT id, name, status, next_actions, {horizon}, {summary} FROM projects"):
             out[r["id"]] = Project(id=r["id"], name=r["name"] or r["id"], horizon=r["horizon"] or "",
-                                   status=r["status"] or "active", next_actions=r["next_actions"] or "")
+                                   status=r["status"] or "active", next_actions=r["next_actions"] or "",
+                                   summary=r["summary"] or "")
         for r in cur.execute("SELECT project_id, ledger_id FROM project_ledger"):
             links[r["ledger_id"]] = r["project_id"]
         for r in cur.execute("SELECT project_id, ts, text FROM project_events WHERE kind = 'decision' "
@@ -1181,7 +1210,18 @@ def _projects(conn) -> tuple[dict, dict]:
             p = out.get(r["project_id"])
             if p is not None:
                 p.last_decision = r["ts"]
-                p.decisions = (p.decisions + (_one(r["text"], 200),))[-3:]
+                p.decisions = (p.decisions + (_one(r["text"], 400),))[-3:]
+                p.journal = (p.journal + ((str(r["ts"] or ""), _one(r["text"], 400)),))[-JOURNAL:]
+    except sqlite3.Error:
+        pass
+    try:  # who is on each project: a name and a role, never an address
+        for r in cur.execute("SELECT pp.project_id, pp.role_in_project, p.name, p.role FROM project_people pp "
+                             "JOIN people p ON p.email = pp.email ORDER BY pp.project_id, p.name"):
+            p = out.get(r["project_id"])
+            name = _name_only(r["name"])
+            if p is not None and name:
+                role = _one(r["role_in_project"] or r["role"] or "", CAPS["person"])
+                p.people += (f"{name} ({role})" if role else name,)
     except sqlite3.Error:
         pass
     return out, links
@@ -1448,9 +1488,11 @@ You are {name}'s coworker. {assistant}, {name}'s assistant, prepared the items b
 - Take the items in order. For each, say in a few words what it is and what is open, and give your own read in a sentence or two where the facts support one. Then ask what {name} decides, and why.
 - Say the decision back in one short sentence, then go on.
 - Never write or suggest wording for a reply or a letter, and never ask {name} to approve a draft. {assistant} writes the drafts later from the decisions.
-- Use only the facts here. If one is missing, say so and add it to OPEN.
+- For the items, use only the facts here. If one is missing, say so and add it to OPEN.
+- {name}'s words reach you through speech to text. A name that sounds like one in these notes is that name.
 - If an item cannot be decided by voice, say so, add it to OPEN, and go on.
-- On "wrap up", or after the last item, write the work order below in one code block, from what was said, even if some items were not reached. Then say: "The work order is in the chat.\""""
+- On "wrap up", or after the last item, write the work order below in one code block, from what was said, even if some items were not reached. Then say: "The work order is in the chat."
+- If {name} goes on after that, talk about the other open work named here, then what is on {name}'s mind; there you may use what you know. Add what to keep to OPEN and write the work order again."""
 
 # A rule more for the kinds that need one.
 RULES_MORE = {
@@ -1534,6 +1576,17 @@ def _clean(text) -> str:
     them (the text carries neither)."""
     t = re.sub(r"(?:https?://|www\.)[^\s<>()\[\]]*[^\s<>()\[\].,;:!?'\"]", "a link", str(text or ""))
     return re.sub(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "an address", t)
+
+
+_PATH = re.compile(r"(?<![\w./~])~?/(?:[\w.\-]+/)+[\w.\-]*\w")
+_POINTER = re.compile(r"(?:(?<=[.;] )|^)[^.;:]{1,40}: a file[.;]?\s*")
+
+
+def _plain(text) -> str:
+    """Notes as words to talk from: no link, no address (_clean) and no
+    path; a sentence that only says where a file is goes whole."""
+    t = _PATH.sub("a file", _clean(text))
+    return " ".join(_POINTER.sub("", t).split())
 
 
 def _name_only(sender) -> str:
@@ -1662,10 +1715,70 @@ def _reading_lines(reading: dict, detail: int) -> list[str]:
     return out
 
 
+def _stamp(value) -> float | None:
+    try:
+        d = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _decided(p: Project, n: int, rows=(), made: str = "") -> list[str]:
+    """The `n` decisions of a project that say most about one item, by
+    structure: one that names a row of the item, then one made with the
+    row (inside MADE_WITH_S of it, the nearest first), then the newest."""
+    journal = list(p.journal) or [("", d) for d in p.decisions]
+    at = _stamp(made)
+
+    def rank(pair) -> tuple:
+        ts, text = pair
+        if any(r and r in text for r in rows):
+            return (0, 0.0)
+        when = _stamp(ts)
+        near = abs(when - at) if at is not None and when is not None else None
+        return (1, near) if near is not None and near <= MADE_WITH_S else (2, 0.0)
+    order = sorted(range(len(journal)), key=lambda i: (rank(journal[i]), -i))
+    return [journal[i][1] for i in order[:n]]
+
+
+def _project_lines(pid: str, snap: Snap, back: int, skip=(), *, decisions: bool = True, rows=(),
+                   made: str = "") -> list[str]:
+    """An item's project as background (BACKGROUND): what it is, who is
+    on it, the decisions that say most about the item (_decided, from its
+    `rows` and the day its row was `made`) and what else is open on it
+    (each in Home's words, so a kept item has code's fixed ones), `skip`
+    the keys the text holds as items of their own."""
+    p, b = snap.projects.get(pid), BACKGROUND[back]
+    if p is None or not b:
+        return []
+    out = []
+    about = _cut(_plain(p.summary), b["project"]) if b["project"] and p.summary else ""
+    if about:
+        out.append(f"Its project, {_cut(p.name, CAPS['title'])}: {about}")
+    people = list(p.people)[:b["people"]]
+    if people:
+        out.append("People on it: " + "; ".join(people) + ".")
+    if decisions:
+        for d in _decided(p, b["decisions"], rows, made):
+            out.append(f"Decided on it: {_cut(_plain(d), b['decision'])}")
+    others = sorted((t for t in snap.things if t.project == pid and t.key not in skip
+                     and t.state in OPEN_STATES and t.title), key=lambda t: (t.due or "9999", t.key))
+    named = []
+    for t in others[:b["others"]]:
+        d = _date(t.due)
+        named.append(_cut(t.title, CAPS["other"]).rstrip(".") + (f" (due {day_words(d)})" if d else ""))
+    if named:
+        more = len(others) - len(named)
+        out.append("Also open on it: " + "; ".join(named) + (f"; and {more} more" if more > 0 else "") + ".")
+    return out
+
+
 def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, first: str,
-          detail: int) -> tuple[list[str], dict]:
+          detail: int, skip=(), back: int = 0) -> tuple[list[str], dict]:
     """One item's lines at `detail` (2 all, 1 lean, 0 the head and the
-    ask), and what went (the manifest's line)."""
+    ask) with its background at level `back` (BACKGROUND), and what went
+    (the manifest's line). `skip`: the keys of the text's items
+    (_project_lines)."""
     open_ = view in ("full", "summary")
     lines = [f"{it['label']}. {_head(it, t, ctx, view)}"]
     made = {"reading": ""}
@@ -1677,8 +1790,10 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
         p = snap.projects.get(it["key"][8:])
         if p is not None and p.next_actions:
             lines.append(f"Next action now: {_cut(_clean(p.next_actions), CAPS['step'])}")
-        if p is not None and p.decisions and detail:
-            lines.append(f"Last decision: {_cut(_clean(p.decisions[-1]), CAPS['step'])}")
+        got = _project_lines(it["key"][8:], snap, back, skip)
+        if p is not None and p.decisions and detail and not any(x.startswith("Decided on it:") for x in got):
+            lines.append(f"Last decision: {_cut(_plain(p.decisions[-1]), CAPS['step'])}")
+        lines += [x.replace("Its project, ", "The project, ", 1) for x in got]
         lines.append("Open: the next action and its date, the to-dos before it, and any decision.")
         return lines, made
     if t.case is not None:
@@ -1692,10 +1807,19 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
     if kind in ("reply_lines", "talk_through") and t.unknown:
         got = [_cut(_clean(u), CAPS["unknown"]).rstrip(".") for u in t.unknown[:CAPS["unknowns"] if detail else 1]]
         lines.append(f"{_brand.assistant()} does not know: " + "; ".join(got) + ".")
+    row = (ctx.packed.get("row") or {}) if ctx is not None and t.case is None else {}
+    caps = BACKGROUND[back] if kind in BACKGROUND_KINDS else {}
+    if caps:
+        notes = _plain(_mod("item_context").own_notes(row.get("notes")))
+        if notes:
+            lines.append(f"What {_brand.assistant()} knows: {_cut(notes, caps['knows'])}")
+    if kind == "plan" and row.get("last_action") and detail:
+        lines.append(f"Last step: {_cut(_plain(row['last_action']), CAPS['step'])}")
+    if caps and t.project:
+        # a decision's words can echo the mail it came from: only where the item reads at full
+        lines += _project_lines(t.project, snap, back, skip, decisions=view == "full",
+                                rows=t.rows or (t.lead,), made=str(row.get("date_identified") or ""))
     if kind == "plan":
-        row = (ctx.packed.get("row") or {}) if ctx is not None and t.case is None else {}
-        if row.get("last_action") and detail:
-            lines.append(f"Last step: {_cut(_clean(row['last_action']), CAPS['step'])}")
         lines.append("Open: what has to happen before it is due, the next step and its date, and what to pass on.")
     if kind == "put_off":
         moved = int(it.get("later") or t.later or 0)
@@ -1720,7 +1844,8 @@ def _item(it: dict, t: Thing, ctx, snap: Snap, view: str, reading: dict | None, 
     return lines, made
 
 
-def _render(c: dict, snap: Snap, ctxs: dict, readings: dict, detail: int) -> tuple[str, list[dict]]:
+def _render(c: dict, snap: Snap, ctxs: dict, readings: dict, detail: int,
+            back: int = 0) -> tuple[str, list[dict]]:
     name = owner_name()
     first = name.split(" ")[0] if name != "the owner" else "the owner"
     things = {t.key: t for t in snap.things}
@@ -1733,6 +1858,7 @@ def _render(c: dict, snap: Snap, ctxs: dict, readings: dict, detail: int) -> tup
     out = [f"{TEXT_HEAD} {first}, {day_words(snap.today)}: {c['line']}", "", rules, "", order, "",
            "THE ITEMS"]
     manifest = []
+    skip = {i["key"] for i in c["items"]}
     for it in c["items"]:
         t = things.get(it["key"]) or Thing(key=it["key"], title=it.get("title") or "An item",
                                            due=it.get("due") or "", project=it.get("project") or "",
@@ -1745,7 +1871,7 @@ def _render(c: dict, snap: Snap, ctxs: dict, readings: dict, detail: int) -> tup
         else:
             level, view = _item_view(t, ctx)
         rd = readings.get(it["key"]) if it["kind"] == "talk_through" else None
-        lines, made = _item(it, t, ctx, snap, view, rd, first, detail)
+        lines, made = _item(it, t, ctx, snap, view, rd, first, detail, skip, back)
         out += lines + [""]
         manifest.append({"label": it["label"], "key": it["key"], "kind": it["kind"], "level": level,
                          "view": view, "views": dict(ctx.views) if ctx is not None else {},
@@ -1766,9 +1892,10 @@ def brief(c: dict, snap: Snap, *, contexts=None, readings: dict | None = None) -
     (the live read when not given): each item's view is its keep level's,
     or full with the owner-side handoff_reads `full`, and a kept one is
     named in fixed words. `readings` are the documents' prepared readings
-    by item key (reading_for). Past TEXT_CHARS it sheds in order: the
-    items' optional lines, then the last item (it moves to another day),
-    then a lone item's details. The manifest names what went: per item
+    by item key (reading_for). Past TEXT_CHARS it sheds in order: part of
+    the items' background, then their optional lines, then the last item
+    (it moves to another day), then a lone item's details. The manifest
+    names what went: per item
     its level, its view and its reading, whether its details were left
     out, and the items dropped."""
     keys = [i["key"] for i in c["items"] if not i["key"].startswith("project:")]
@@ -1777,12 +1904,16 @@ def brief(c: dict, snap: Snap, *, contexts=None, readings: dict | None = None) -
     c = dict(c, items=list(c["items"]))
     dropped: list[str] = []
     shed: list[str] = []
-    detail = 2
+    detail, back = 2, len(BACKGROUND) - 1
     while True:
-        text, manifest = _render(c, snap, ctxs, readings, detail)
+        text, manifest = _render(c, snap, ctxs, readings, detail, back)
         if len(text) <= TEXT_CHARS:
             break
-        if detail == 2:
+        if back > 1:
+            back -= 1
+            if _render(c, snap, ctxs, readings, detail, back)[0] != text:
+                shed.append("background")
+        elif detail == 2:
             detail = 1
             shed.append("lean")
         elif len(c["items"]) > 1:
@@ -1790,7 +1921,7 @@ def brief(c: dict, snap: Snap, *, contexts=None, readings: dict | None = None) -
             c["line"] = line_now(c, snap.today)  # the first line counts what is left
             shed.append("items")
         elif detail == 1:
-            detail = 0
+            detail = back = 0
             shed.append("details")
         else:
             text = text[:TEXT_CHARS - 2].rstrip() + "\n"

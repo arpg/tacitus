@@ -2172,12 +2172,25 @@ before the items, so a paste cut short still has it; then the items. Per
 item: what it is and from whom with its date, the ask as the owner's own
 model read it, the choices when the ask has them, and what Tacitus does
 not know; a letter's places, notes and form questions; a project's next
-action. Never a mail's text, a link, an attached file's text or a
-draft's words. Each item is read at its keep level (item_context's
+action. An item to plan, and one he keeps moving, also carries its
+background, so the talk can cover it whole: what Tacitus noted on its
+row, then its project (what it is, who is on it by name and role, the
+decisions that say most about the item, and what else is open on it in
+Home's words). The decisions are picked by structure: one that names the
+item's row, then the one made with the row, then the newest; they go
+only where the item reads at full. Never a mail's text, a link, a path,
+an attached file's text or a draft's words. Each item is read at its keep level (item_context's
 `commute` purpose, the view of a lane on its own), or at full with the
 owner-side `handoff_reads` at `full` (his choice for his own install;
 remote-llm.json); a kept item is named in fixed words. Past the budget it
-sheds the optional lines, then the last items (they move to another day).
+sheds the background a level at a time, then the optional lines, then the
+last items (they move to another day). The rules tell Claude that it
+hears the owner through speech to text, so a name that sounds like one
+in the notes is that name; and that the talk may go on after the work
+order, to the other open work the text names and then to what is on his
+mind, with what he wants kept added to OPEN and the work order written
+again. The summary of a work order shows each OPEN line whole, up to 320
+characters.
 
 A document to talk through carries its reading instead: what it is and
 claims, its main parts, and its open points, the author's own doubts and
