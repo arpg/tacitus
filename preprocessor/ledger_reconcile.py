@@ -1027,16 +1027,32 @@ def main(argv=None) -> int:
         print(json.dumps({"active": active(), "last": runs[-1] if runs else None}, indent=2,
                          default=str))
         return 0
-    if not active():
+    on = active()
+    if not on:
         print("ledger_reconcile: off (reconcile switch, or mail not enforced)", file=sys.stderr)
-        return EXIT_OFF
-    rec = run(dry_run=a.dry_run, only=a.project)
-    line = summary_line(rec)
-    print(json.dumps(rec, default=str))
-    print(line)
-    if a.post:
-        _post(line)
-    return 0
+    else:
+        rec = run(dry_run=a.dry_run, only=a.project)
+        line = summary_line(rec)
+        print(json.dumps(rec, default=str))
+        print(line)
+        if a.post:
+            _post(line)
+    return 0 if _housekeeping(a) or on else EXIT_OFF
+
+
+def _housekeeping(a) -> bool:
+    """The night's housekeeping after the reconcile, on the same cron line
+    (row_housekeeping.night, behind its own switch): old rows whose notes
+    went out of date. Not on a dry run or a one-project run. True when it
+    ran."""
+    if a.dry_run or a.project:
+        return False
+    try:
+        import row_housekeeping
+        return row_housekeeping.night() is not None
+    except Exception as e:
+        print(f"ledger_reconcile: housekeeping failed: {str(e)[:200]}", file=sys.stderr)
+        return False
 
 
 if __name__ == "__main__":
