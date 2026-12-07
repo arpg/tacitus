@@ -79,18 +79,18 @@ page.
    index it reads names no owner path.
 7. **The offer.** The pass matches the calendar event at the transcript's
    time (the owner's calendar read), then offers each day's new
-   transcripts as one batch: a card the bot posts, or, when the bot's
-   minute step has not run in five minutes, the same offer as a plain post
-   that you answer in words ("import", "skip the second one"). With
-   automatic import on, each goes to the filing step at once and the post
-   is its receipt.
+   transcripts as one batch: a card the bot posts in the main
+   conversation. On an install with no bot step (below, "Running the
+   pass"), the same offer comes as a plain post that you answer in words
+   ("import", "skip the second one"). With automatic import on, the bot
+   posts one line as its own conversation and files each transcript under
+   it; that line and the filing's receipt are all you see.
 8. **The press runs in the bot's process.** Import files each transcript
    exactly as a file dropped in the chat is filed (below, "The filing
    step"): read as the resident, matched to its project, recorded, a
    receipt in the card's thread, and a turn that journals its decisions
-   and adds its to-dos. Where that path is not there, the bot hands the
-   files to a turn in the conversation as an ordinary upload. Skip empties
-   the assistant's copy and records the skip.
+   and adds its to-dos. Skip empties the assistant's copy, its turns and
+   its rendering, and records the skip.
 
 The card's buttons carry the batch and offer ids, never a ledger row's id.
 Offer ids (`tr` and ten hex characters) have no hyphen, so the web chat
@@ -177,10 +177,11 @@ python3 preprocessor/transcript_watch.py status
 python3 preprocessor/transcript_watch.py tick --dry-run
 ```
 
-**On the Settings page.** The bot's process calls `status()`,
-`add_folder(path, how="settings")`, `remove_folder(path, how="settings")`
-and `set_auto(on, how="settings")`; each change refused says why in one
-plain sentence (`Refused`). The page's row is the web app's to draw.
+**On the Settings page.** Not yet: the page has no row for it. The
+functions are ready for the web app to draw one: the bot's process calls
+`status()`, `add_folder(path, how="settings")`, `remove_folder(path,
+how="settings")` and `set_auto(on, how="settings")`; each change refused
+says why in one plain sentence (`Refused`).
 
 The resident reads its copy of the list and the setting in
 `<EA_DIR>/state/transcript-folders.json`, which the owner's process
@@ -200,59 +201,79 @@ Linux: `~/Downloads`, `~/Documents/Zoom`, or a synced folder such as
 macOS guards Documents, Downloads, Desktop and iCloud Drive. A program
 reads them only with the owner's permission in System Settings, Privacy &
 Security: Full Disk Access, or Files and Folders. The program is the one
-that runs the pass: the bot's Python (the path the problem line names) for
-the bot's step, `/usr/sbin/cron` for a cron line. A pass that is refused
-posts one line naming the program, once, and `status` shows it. A folder
+that runs the pass: the bot's Python (the path the problem line names),
+or `/usr/sbin/cron` on an install that runs the pass from cron. A pass
+that is refused posts one line naming the program, once, and `status`
+shows it. A folder
 right in your home (`~/superwhisper/recordings`) needs no permission. A
 cloud folder's files may be placeholders that download when the pass reads
 them. Linux has no such permission.
 
 ## Running the pass
 
-`transcript_watch.bot_tick()` is the bot's minute step: it notes the bot
-is up, runs a pass when a folder is named, and returns the cards and
-uploads to post. Until the bot calls it, or on an install whose bot does
-not run, a cron line runs the pass, and the offers come as plain posts:
+The bot runs it. Each minute the bot's event sweeper calls
+`transcripts_tick()` (`preprocessor/chatbot/transcripts.py`), which runs
+`transcript_watch.bot_tick()` in a worker of its own: it notes the bot is
+up, runs one pass when a folder is named, and hands back the cards and
+automatic imports to post. A pass still running when the next minute
+comes (a slow network drive, a cloud folder's placeholders downloading)
+is left to finish, and that minute starts none, so a folder never holds
+the sweeper. With no folder named the pass returns at once: nothing is
+read and nothing is posted.
+
+Owner steps: name the folder, in chat or by the shell command above.
+Nothing else. On a Mac, a folder in Documents, Downloads, Desktop or
+iCloud Drive needs one privacy permission for the bot's Python (above).
+
+An install with no chat bot running the minute step can run the pass from
+cron instead; its offers then come as plain posts, answered in words, and
+an automatic import's line says where the copy is:
 
 ```
 1-59/2 * * * *  python3 /opt/ea-system/preprocessor/transcript_watch.py tick >> ~/.ea-private/logs/transcript-watch.log 2>&1
 ```
 
-Owner steps: none with the bot's step in place (name the folder in chat or
-on the Settings page); one cron line without it; on a Mac with a guarded
-folder, one permission in System Settings.
+A cron line kept on an install whose bot runs the step does no harm: the
+passes take one lock, and while the bot's step is seen (within five
+minutes) a cron pass stages its cards and automatic imports for the bot,
+which posts and files them as its own.
 
 ## The bot's hook
 
-What `ea-chat-bot.py` calls, for the builder who owns it:
+The bot's side is one part, `preprocessor/chatbot/transcripts.py`, bound
+by `ea-chat-bot.py` (docs/dev/bot-split.md, How a part is wired):
 
-1. **The minute step.** In a poller thread (the plugin cards poller's
-   loop serves), every 60 seconds: `posts = transcript_watch.bot_tick()`.
-   - `kind` `card`: post `ConfirmationCard(kind=post["card_kind"],
-     title=post["title"], fields=[CardField(label, value) for label, value
-     in post["fields"]], lines=post["lines"], actions=[CardAction(a["id"],
-     a["label"], a["value"], a["style"], a["word"]) for a in
-     post["actions"]], block_id=f"transcript_{post['batch']}",
-     fallback_text=post["fallback"])` in the main conversation.
-   - `kind` `file` (automatic import): post `post["text"]` as a new
-     conversation in the main channel, then `transcript_watch.act(
-     post["value"], "import", channel=<channel>, thread_ts=<its thread>,
-     how="auto")`, and handle its result as a press's.
-   - `kind` `upload`: start a turn in the main conversation with
-     `post["text"]` as the owner's message (it carries the upload lines a
-     chat upload carries).
+1. **The minute step.** `transcripts_tick()`, the first line of each turn
+   of the event sweeper's loop (`_pending_events_poller`, the loop that
+   also posts a staged deferred send), starts the pass in a worker unless
+   one still runs. Each post it hands back:
+   - `kind` `card`: a `ConfirmationCard` of kind `transcript` with the
+     post's title, fields, lines, Import and Skip, `block_id`
+     `transcript_<batch>` and the plain post as its fallback text, posted
+     in the main conversation as a conversation of its own.
+   - `kind` `file` (automatic import): its line posted as a new
+     conversation in the main channel, then `transcript_watch.act(value,
+     "import", channel=, thread_ts=<that conversation>, how="auto")`,
+     whose result is handled as a press's.
 2. **The buttons.** `@app.action("transcript_import")` and
-   `@app.action("transcript_skip")`: check the owner (`_verify_button_user`),
-   claim the card once, then `res = transcript_watch.act(value,
-   "import"|"skip", channel=ev.card.channel, thread_ts=ev.card.thread_key
-   or ev.card.id)`. Replace the buttons with `res["status"]`; post
-   `res["message"]` in the card's thread when it is not empty; when
-   `res["upload"]` is not empty, start a turn in the card's thread with
-   `transcript_watch.upload_turn_text(res["upload"])`.
-3. **The allowlist.** `Bash(python3 {script_dir}/preprocessor/transcript_offer.py *)`
-   and `Bash(python3 {script_dir}/preprocessor/transcript_watch.py add-folder *)`,
-   `remove-folder *`, `auto *` and `status*`, so a chat turn can answer an
-   offer and stage a folder.
+   `@app.action("transcript_skip")` check the owner (`_verify_button_user`)
+   and claim the card once (`_claim_plugin_card`, the guard the publish
+   card uses), then `transcripts_press`: Import first shows "Importing…",
+   and in a worker `transcript_watch.act(value, "import"|"skip",
+   channel=ev.card.channel, thread_ts=ev.card.thread_key or ev.card.id)`.
+   The buttons give way to `res["status"]`; `res["message"]` (what did not
+   file) goes in the card's thread; files handed back as uploads (no
+   filing step in the process) get a turn in the card's thread with
+   `transcript_watch.upload_turn_text`. A card value carries the batch and
+   offer ids only. There is no age limit on the card, as there is on a
+   Send card: the offer's state is in the seen index, which the press
+   reads again, and a refused old card would leave a file that is never
+   offered again.
+3. **The allowlist.** The chat lane's tools
+   (`preprocessor/chatbot/turn_prompt.py`, `_BASH_ONLY_TOOLS`) grant
+   `transcript_offer.py *` and `transcript_watch.py add-folder *`,
+   `remove-folder *`, `auto *` and `status*`, so a chat turn can answer a
+   plain post and stage a folder. Not `tick`: the pass runs as the owner.
 
 The kind `transcript` is named "Meeting transcript" in Action requests
 (`botcore/botcore/chat/action_requests.py`).
@@ -299,10 +320,11 @@ anything crosses, where `file_intake.inspect_file` reads only files in the
 EA's tree, and it gives the offer its times, speakers and the JSON and
 Markdown forms.
 
-Where the part is not loaded and bound (a cron pass, a resident turn, an
-install before the file-drop filing), the import is an ordinary upload:
-the bot's press hands the file to a turn as an upload line, and a resident
-turn reads the file and files what it finds itself (`docs/ea/transcripts.md`).
+Where the part is not loaded and bound (a cron pass on an install with no
+bot step, a resident turn answering a plain post), the import is an
+ordinary upload: the cron pass's line says where the copy is, and a
+resident turn reads the file and files what it finds itself
+(`docs/ea/transcripts.md`).
 
 ## Later: a Zoom account source (design note)
 
