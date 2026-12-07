@@ -19,6 +19,15 @@ The land's rows are sky_sprites' (0 just under the greeting, the first card
 from row 28); on a 390 px phone the columns shown are about 222 to 418, the
 vote buttons over the first 55 of them, so each city's landmarks stand
 between columns 280 and 415, and its skyline runs across the whole width.
+On a wide window the art repeats, each nearer copy mirrored, so the outer
+columns (below about 200 and above about 440) hold only what reads the
+same mirrored: a range, low buildings, trees, water.
+
+Mountains close behind a city are one continuous range (crest, range_wall),
+never single peaks: its crest through a few named points, the faces that
+rise to the right lit, the rest in shade, snow under the crest. ORDER draws
+that range in the mid layer and the city in front of it in the far layer's
+pale tones, so the range stands out against a pale sky.
 """
 from __future__ import annotations
 
@@ -27,7 +36,10 @@ import math
 import sky_sprites as S
 from sky_sprites import LH, LW, Cells, rnd
 
-ROLES = ("far", "cap", "sea", "mid", "window", "house", "door", "near", "tree")
+# Back to front. The windows lie over the landmarks (house, gold, door), so a window drawn on one shows; a
+# landmark drawn over a window takes it away (put), as a building in front hides one behind it.
+ROLES = ("far", "cap", "sea", "mid", "house", "gold", "door", "window", "near", "tree")
+COVER = ("house", "gold", "door")
 
 
 def new() -> dict[str, Cells]:
@@ -37,6 +49,8 @@ def new() -> dict[str, Cells]:
 def put(L, role, x, y, tone="#"):
     if 0 <= x < LW and 1 <= y < LH:
         L[role][(x, y)] = tone
+        if role in COVER:
+            L["window"].pop((x, y), None)
 
 
 def box(L, role, x, y, w, h, tone="#"):
@@ -88,7 +102,7 @@ def ground(L, top, x0=0, x1=LW):
             L["near"][(x, y)] = "+" if y == top else "#"
 
 
-def skyline(L, x0, x1, low, high, salt, gap=1, roof=1, windows=True):
+def skyline(L, x0, x1, low, high, salt, gap=1, roof=1, windows=True, role="mid"):
     """Blocks from row `high` (tallest) to `low` (lowest) tops, a lighter roof
     edge `roof` rows deep, windows in rows that light at night."""
     x, i = x0, 0
@@ -97,7 +111,7 @@ def skyline(L, x0, x1, low, high, salt, gap=1, roof=1, windows=True):
         top = high + int(rnd(i, salt + 1) * (low - high))
         for c in range(x, min(x1, x + w)):
             for y in range(top, LH):
-                put(L, "mid", c, y, "+" if y < top + roof else "#")
+                put(L, role, c, y, "+" if y < top + roof else "#")
         if windows:
             for wy in range(top + roof + 1, 27, 3):
                 for wx in range(x + 1, min(x1, x + w) - 1, 2):
@@ -128,6 +142,57 @@ def peaks(L, spec, snow_from, salt):
     for x, t in enumerate(tops):
         for y in range(t, min(snow_from + (1 if rnd(x, salt + 1) > .5 else 0), t + 4)):
             put(L, "cap", x, y)
+
+
+def crest(points, salt, smooth=()):
+    """A range's crest, a row for each column: straight runs between the points (x, row) and out to both
+    edges, a cell up or down here and there, except over the (x0, x1) runs in `smooth` (a flat top)."""
+    pts = sorted(points)
+    tops = []
+    for x in range(LW):
+        if x <= pts[0][0]:
+            t = pts[0][1]
+        elif x >= pts[-1][0]:
+            t = pts[-1][1]
+        else:
+            (xa, ya), (xb, yb) = next((a, b) for a, b in zip(pts, pts[1:]) if a[0] <= x <= b[0])
+            t = ya + (yb - ya) * (x - xa) / max(1, xb - xa)
+        if not any(a <= x <= b for a, b in smooth):
+            t += (1 if rnd(x, salt) > .85 else 0) - (1 if rnd(x, salt + 1) > .95 else 0)
+        tops.append(max(1, round(t)))
+    return tops
+
+
+def range_wall(L, tops, snow_from, salt, bottom=26, role="far", lit_tone="#", shade_tone="+"):
+    """One continuous range of mountains in the layer `role`: the faces that rise to the right lit, the rest
+    in shade, the line between them leaning down from each summit as a spur does; and snow where the crest
+    is above row snow_from, under the crest's own row, which draws the outline against a pale sky, deeper
+    the higher the crest, and down a gully here and there."""
+    near = [sum(tops[max(0, x - 7):x + 8]) / len(tops[max(0, x - 7):x + 8]) for x in range(LW)]
+    lit = [near[min(LW - 1, x + 2)] < near[max(0, x - 2)] - .7 for x in range(LW)]
+    for x, t in enumerate(tops):
+        for y in range(t, bottom):
+            put(L, role, x, y, lit_tone if lit[max(0, x - (y - t) // 2)] else shade_tone)
+    for x, t in enumerate(tops):
+        if t >= snow_from:
+            continue
+        deep = 1 + (snow_from - t) * 2 // 3 + (2 if rnd(x // 2, salt + 3) > .75 else 0) - (1 if rnd(x, salt + 2) > .7 else 0)
+        for y in range(t + 1, min(t + 1 + deep, bottom)):
+            put(L, "cap", x, y)
+
+
+def canopy(L, x0, x1, top, salt, bottom=26):
+    """Round crowns of trees side by side, from about row top down to bottom, the way a park's trees stand
+    in front of a city."""
+    x, i = x0, 0
+    while x < x1:
+        r = 2 + int(rnd(i, salt) * 3)
+        t = top + int(rnd(i, salt + 1) * 2)
+        for dx in range(-r, r + 1):
+            if x0 <= x + dx < x1:
+                box(L, "tree", x + dx, t + (1 if abs(dx) == r else 0), 1, bottom - t)
+        x += r + 1 + int(rnd(i, salt + 2) * 3)
+        i += 1
 
 
 def palm(L, x, base, h):
@@ -344,17 +409,22 @@ def rome():
         box(L, "mid", x, top, 6, LH - top)
         box(L, "mid", x, top, 6, 1, "+")
     ground(L, 25)
-    x0, x1 = 286, 338  # the great oval arena, in tiers of arches, its rim broken on one side
+    # the great oval arena: three tiers of arches under a high wall with small windows, its ends curving
+    # away; at the right its outer ring is broken off in steps down to the lower inner ring. The arches are
+    # windows, so the arena glows at night.
+    x0, x1, brk = 283, 342, 318
     for x in range(x0, x1):
-        top = 13 if x < 322 else 13 + (x - 322) // 2
-        for y in range(max(top, 13), 25):
-            put(L, "house", x, y)
-    for tier, y in enumerate((15, 18, 21)):
-        for x in range(x0 + 1, x1 - 1, 3):
-            if y >= (13 if x < 322 else 13 + (x - 322) // 2) + 1:
-                box(L, "door", x, y, 1, 2)
-    for x in range(x0, x1):
-        put(L, "house", x, 13 if x < 322 else 13 + (x - 322) // 2, "+")
+        top = 8 + (1 if x in (x0, x1 - 1) else 0)
+        if x >= brk:
+            top = min(16, 8 + (x - brk) * 3 // 4 + (2 if rnd(x // 2, 92) > .6 else 0))
+        box(L, "house", x, top, 1, 25 - top)
+    for x in range(x0 + 1, x1 - 3, 4):
+        for y in (21, 17, 13):  # the ground arcade, the second and third tiers: round-topped arches
+            if all((x + k, y - 1) in L["house"] for k in range(3)):
+                put(L, "window", x + 1, y, "+" if y < 21 else "#")
+                box(L, "window", x, y + 1, 3, 2, "+" if y < 21 else "#")
+        if all((x + k, 9) in L["house"] for k in range(3)) and (x - x0) % 8 == 1:
+            put(L, "window", x + 1, 10, "+")  # the wall's small windows, every other bay
     box(L, "house", 378, 15, 22, 10)  # the great dome over its church
     box(L, "house", 382, 11, 14, 4)
     dome(L, "house", 389, 10, 7)
@@ -366,15 +436,29 @@ def rome():
     return L
 
 
+# The Alps across the lake from the old town, one long white chain on the horizon: jagged teeth at the
+# left, a sharp peak, the broad massif with the snowfield on its top right of the churches, the highest
+# snow dome farther right.
+ZURICH_ALPS = [(0, 11), (30, 9), (40, 10), (52, 8), (62, 9.5), (74, 8), (86, 9.5), (110, 8.5), (130, 10), (160, 9),
+               (190, 10.5), (215, 9), (240, 7), (248, 5.5), (256, 7.5), (268, 9), (285, 8), (300, 9), (320, 8.5),
+               (345, 9.5), (362, 7), (372, 5), (384, 4.5), (396, 4), (404, 4.5), (412, 6), (420, 8), (440, 6),
+               (452, 4), (460, 3.5), (470, 4), (484, 6.5), (495, 5.5), (510, 7), (540, 6), (548, 5), (560, 7.5),
+               (585, 9), (610, 8.5), (640, 10)]
+
+
 def zurich():
     L = new()
-    peaks(L, [(30, 4, .7), (120, 3, .8), (210, 5, .7), (300, 3, .75), (380, 2, .7), (460, 4, .8), (540, 3, .7),
-              (620, 5, .7)], 11, 101)
+    """The Alps in the mid layer, the old town in front of them in the far layer's pale tones (ORDER)."""
+    range_wall(L, crest(ZURICH_ALPS, 101, smooth=[(388, 404)]), 10, 104, bottom=21, role="mid", lit_tone="+",
+               shade_tone="#")
+    for x in range(LW):  # the wooded hills on both shores, in front of the mountains
+        t = round(17.5 + 1.3 * math.sin(x / 41 + 2.2) + .5 * math.sin(x / 9.3))
+        box(L, "mid", x, t, 1, 21 - t)
     water(L, 21, 0, LW, salt=5)
     for x in range(260, 430, 6):  # the old town on the shore
         top = 15 + int(rnd(x, 102) * 4)
-        box(L, "mid", x, top, 5, 21 - top)
-        box(L, "mid", x, top, 5, 1, "+")
+        box(L, "far", x, top, 5, 21 - top)
+        box(L, "far", x, top, 5, 1, "+")
         put(L, "window", x + 2, top + 2, "#" if rnd(x, 103) > .5 else "+")
     for tx in (330, 340):  # the church with two towers and domed tops
         box(L, "house", tx - 2, 5, 5, 16)
@@ -481,9 +565,15 @@ def boston():
     L = new()
     skyline(L, 330, 430, 18, 8, 151)
     skyline(L, 430, LW, 22, 14, 152)
-    for x in range(0, 280, 6):  # brick rows
-        box(L, "house", x, 19, 5, 7, "+")
-        box(L, "door", x + 2, 21, 1, 2)
+    x, i = 0, 0
+    while x < 280:  # brick row houses wall to wall, their heights uneven, a dark cornice, windows in rows
+        w, top = 4 + int(rnd(i, 153) * 3), 17 + int(rnd(i, 154) * 4)
+        box(L, "house", x, top, w, LH - top, "+")
+        box(L, "door", x, top, w, 1)
+        for wy in range(top + 2, 25, 3):
+            for wx in range(x + 1, x + w - 1, 2):
+                put(L, "window", wx, wy, "#" if rnd(wx * 7 + wy, 155) > .5 else "+")
+        x, i = x + w, i + 1
     water(L, 25, salt=9)
     for tx in (290, 318):  # the cable bridge: two white forked towers, a few cables fanned to the deck
         line(L, "house", tx - 3, 20, tx - 1, 9)
@@ -503,21 +593,73 @@ def boston():
     return L
 
 
+# The Front Range as Denver sees it from the east, south at the left: low ridges, the broad lone massif far
+# off at the left, the highest massif behind the domed capitol, the divide running on behind downtown, and at
+# the right the pointed peak beside the flat-topped one. One wall from edge to edge, never single peaks.
+DENVER_RANGE = [(0, 11), (40, 10.5), (80, 11), (112, 9.5), (134, 8), (150, 6.5), (160, 5.5), (168, 5), (176, 5.5),
+                (190, 7), (206, 9), (228, 10), (244, 9), (254, 7), (262, 5), (267, 4.5), (271, 6), (276, 4), (283, 2),
+                (287, 2.5), (294, 4), (302, 4.5), (312, 6.5), (326, 7.5), (342, 8), (352, 6.5), (358, 7.5), (368, 9),
+                (378, 7.5), (384, 6.5), (388, 7.5), (392, 6), (397, 4), (400, 5), (403, 3), (411, 3), (415, 5), (419, 7),
+                (428, 8.5), (446, 8), (462, 7.5), (480, 8.5), (510, 9.5), (560, 10), (600, 10.5), (640, 11)]
+
+
 def denver():
+    """The range in the mid layer (its lit faces the lighter tone), the city in front of it in the far
+    layer's pale tones (ORDER)."""
     L = new()
-    peaks(L, [(20, 6, .9), (90, 3, 1.0), (160, 7, .8), (230, 4, .9), (290, 2, 1.0), (350, 5, .9), (410, 3, .95),
-              (480, 6, .85), (550, 2, 1.0), (620, 5, .9)], 8, 161)  # the high mountains behind
-    skyline(L, 0, LW, 22, 15, 162)
-    box(L, "door", 330, 7, 10, 19)  # the tower with the rounded top, the tall one, and others
-    dome(L, "door", 334, 7, 4)
-    box(L, "mid", 352, 4, 8, 22, "+")
-    box(L, "mid", 368, 10, 7, 16, "+")
-    for wy in range(9, 26, 2):
-        for wx in (331, 333, 335, 337, 339):
-            put(L, "window", wx, wy, "#" if rnd(wx * 3 + wy, 163) > .6 else "+")
-    box(L, "house", 290, 19, 14, 6)  # the gold dome
-    dome(L, "house", 297, 18, 4, "+")
+    tops = crest(DENVER_RANGE, 161, smooth=[(403, 411)])
+    range_wall(L, tops, 9, 162, role="mid", lit_tone="+", shade_tone="#")
+    for x in range(LW):  # the foothills in front, in shade, rolling
+        t = round(15 + 1.1 * math.sin(x / 23 + .7) + .7 * math.sin(x / 9.1 + 2.0))
+        box(L, "mid", x, t, 1, LH - t)
+    skyline(L, 0, 284, 21, 17, 163, role="far")  # the low city spread out on the plain
+    skyline(L, 384, LW, 21, 17, 164, role="far")
+    # downtown: the towers behind, then the three tallest, the old clock tower in front
+    for x, top, w in ((313, 12, 5), (329, 9, 4), (341, 8, 5), (355, 10, 4), (360, 7, 6), (367, 11, 6), (374, 13, 6)):
+        box(L, "far", x, top, w, LH - top)
+        box(L, "far", x + w - 1, top, 1, LH - top, "+")
+    box(L, "door", 318, 10, 10, 16)  # the tower whose top curves over like an old till
+    for y in range(5, 10):
+        half = round(5 * math.sqrt(max(0.0, 1 - ((10 - y) / 5.4) ** 2)))
+        box(L, "door", 323 - half, y, 2 * half, 1)
+    box(L, "door", 316, 18, 2, 8)
+    for wy in range(8, 25, 2):
+        for wx in range(319, 327, 2):
+            if wy >= 10 or 320 <= wx <= 325:
+                put(L, "window", wx, wy, "#" if rnd(wx * 3 + wy, 166) > .62 else "+")
+    box(L, "house", 333, 4, 9, 22)  # the tallest: a plain slab, its corners notched
+    for y in (4, 5):
+        L["house"].pop((333, y), None)
+        L["house"].pop((341, y), None)
+    for wy in range(7, 25, 2):
+        for wx in range(334, 341, 2):
+            put(L, "window", wx, wy, "#" if rnd(wx * 5 + wy, 167) > .6 else "+")
+    for x in range(346, 354):  # the glass tower with the slanted top
+        top = 7 - (x - 346) * 3 // 8
+        box(L, "far", x, top, 1, LH - top, "+" if x % 2 else "#")
+    box(L, "house", 371, 12, 3, 13)  # the slim clock tower and its point
+    taper(L, "house", 372, 9, 11, 1, 3)
+    put(L, "door", 372, 13)
+    # the capitol: wings, the steps and portico, the drum with its columns, the gold dome and its lantern
+    box(L, "house", 280, 21, 27, 5)
+    box(L, "house", 288, 19, 11, 2)
+    for x in range(281, 306, 2):
+        put(L, "door", x, 22)
+    box(L, "house", 287, 15, 13, 4)
+    for x in range(288, 299, 2):
+        box(L, "door", x, 16, 1, 2)
+    for y in range(9, 15):
+        half = round(5.6 * math.sqrt(max(0.0, 1 - ((15 - y) / 6.4) ** 2)))
+        box(L, "gold", 293 - half, y, 2 * half + 1, 1)
+        for x in (293 - half // 2 - 1, 293 + half // 2 + 1):
+            if half > 2:
+                put(L, "gold", x, y, "+")
+    box(L, "gold", 292, 6, 3, 3)
+    put(L, "gold", 293, 5)
+    put(L, "gold", 293, 7, "+")
     ground(L, 25)
+    canopy(L, 0, 280, 21, 168)  # the park's trees, the city's towers and dome above them
+    canopy(L, 306, LW, 21, 169)
     return L
 
 
@@ -565,10 +707,17 @@ CITIES = {
 }
 
 
+# A city with mountains close behind it draws them in the mid layer, darker than the far layer's pale
+# tones, which then take the city in front of them: its layers back to front, the snow over the mountains.
+ORDER = {c: ("mid", "cap", "far", "sea", "house", "gold", "door", "window", "near", "tree") for c in ("denver", "zurich")}
+
+
 def layers(cid: str) -> tuple[dict[str, Cells], tuple[str, ...]]:
     """A city's drawn layers and its roles back to front (the empty left out)."""
     drawn = CITIES[cid][1]()
-    return drawn, tuple(r for r in ROLES if drawn[r])
+    order = ORDER.get(cid, ROLES)
+    assert set(order) == set(ROLES), cid
+    return drawn, tuple(r for r in order if drawn[r])
 
 
 def city_svg(cid: str) -> str:
