@@ -66,18 +66,17 @@ def test_home_and_the_conversation_share_the_screen_at_every_width(app, width, s
     wide = width >= 900
     if wide:
         expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")  # the newest topic, beside Home
-        box = page.locator("#thread").bounding_box()
-        assert box["x"] > page.locator("#threads").bounding_box()["x"]
+        wait_for(lambda: page.locator("#thread").bounding_box()["x"] > page.locator("#threads").bounding_box()["x"] + 300)
     else:
         expect(page.locator("#messages")).to_be_hidden()
         expect(page.locator("#talk-last")).to_have_text("notes.pdf")
         expect(page.locator("#search-open .long")).to_be_hidden()
         page.click("#thread > .bar")
         expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
-        top = page.locator("#thread").bounding_box()["y"]
-        assert top >= page.locator("#channel-list").bounding_box()["y"] + 30  # under the colours
-        if width >= 594:
-            assert top >= WIDTHS[width] * 0.3  # Home stays in view above it
+        under = lambda: page.locator("#channel-list").bounding_box()["y"] + 30  # noqa: E731  (under the colours)
+        wait_for(lambda: page.locator("#thread").bounding_box()["y"] >= under())
+        if width >= 594:  # Home stays in view above it
+            wait_for(lambda: page.locator("#thread").bounding_box()["y"] >= WIDTHS[width] * 0.3)
         page.click("#back")
         expect(page.locator("#messages")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
@@ -224,7 +223,8 @@ def test_a_new_topic_that_names_a_project_offers_to_move_it_there(app):
     echoed(page, stub, "Where does the example project stand?")
     offer = page.locator("#messages .suggest")
     expect(offer).to_contain_text("This sounds like Example project.")
-    assert [p["channel"] for p in stub.posts] == [W.MAIN]  # nothing moved
+    page.wait_for_timeout(300)  # proving nothing happens: no move by itself
+    wait_for(lambda: [p["channel"] for p in stub.posts], equals=[W.MAIN])
     offer.get_by_role("button", name="Not now").click()
     expect(offer).to_have_count(0)
     page.click("#new-thread")
@@ -322,15 +322,12 @@ def test_more_holds_every_project_and_a_colour_s_menu_renames_archives_and_bring
 def test_a_long_press_on_a_colour_opens_its_menu_as_a_sheet_on_a_phone(app):
     from playwright.sync_api import expect
     page, stub, errors = open_at(app, 382)
-    chip = page.locator("#channel-list .chip.room").first
-    box = chip.bounding_box()
-    page.mouse.move(box["x"] + 20, box["y"] + 10)
+    expect(page.locator("#channel-list .chip.room").first).to_be_visible()
     page.evaluate("""() => { const el = document.querySelector('#channel-list .chip.room');
         el.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, clientX: 10, clientY: 10 })); }""")
     expect(page.locator("#room-menu")).to_be_visible()
     expect(page.locator("#room-menu h2")).to_have_text("example-project")
-    sheet = page.locator("#room-menu").bounding_box()
-    assert abs(sheet["y"] + sheet["height"] - WIDTHS[382]) < 2  # docked to the bottom
+    wait_for(lambda: abs((lambda b: b["y"] + b["height"])(page.locator("#room-menu").bounding_box()) - WIDTHS[382]) < 2)  # docked
     assert not errors, errors
 
 
@@ -354,4 +351,61 @@ def test_without_home_the_conversation_takes_the_screen(app):
     expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
     expect(page.locator("#back")).to_be_hidden()
     wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_name_the_owner_gave_titles_the_topic_in_earlier_and_the_header(app, width):
+    """A topic the owner named (`name this conversation`) shows the name in
+    Earlier and in the conversation's header; a topic that opens with a card
+    is no conversation, and Earlier leaves it out."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, width, home=None, home_src=None)
+    fig = next(m for m in stub.messages if m["text"] == "Here is the figure.")
+    stub.names[fig["thread_key"]] = "Spring retreat plans"
+    page.reload()
+    expect(page.locator("#thread-title")).to_have_text("Spring retreat plans")
+    page.click("#earlier")
+    expect(page.locator("#earlier-list .thread-item .t-title").first).to_have_text("Spring retreat plans")
+    expect(page.locator("#earlier-list")).not_to_contain_text("Open a room")  # a card's topic
+    assert not errors, errors
+
+
+def test_a_card_s_topic_in_the_dm_takes_taps_only_and_says_so(app):
+    """A topic of the DM opens beside Home with no box to type in: a line
+    says to ask in the conversation, with a link there."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    req = _request(stub, "Send this reply?")
+    page.evaluate(f"goTo({json.dumps(f'#/{W.DM}/{req['thread_key']}')})")
+    expect(page.locator("#talk-name")).to_have_text("Action requests")
+    expect(page.locator("#composer")).to_be_hidden()
+    off = page.locator("#composer-off")
+    expect(off).to_have_text("Here you only tap buttons. To ask Tacitus something, use the conversation.")
+    off.locator("a").click()
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#composer")).to_be_visible()
+    assert not errors, errors
+
+
+def test_a_waiting_request_counts_in_the_tab_title(app):
+    """The requests that wait for a tap count like unread messages in the
+    page's title, and leave it once answered."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 382, home=None, home_src=None)
+    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two unread replies
+    req = _request(stub, "Send this reply?")
+    expect(page).to_have_title("(3) Tacitus")
+    stub.change(req, "status", kind="status", text=":white_check_mark: Sent.")
+    expect(page).to_have_title("(2) Tacitus")
+    assert not errors, errors
+
+
+def test_debug_mode_off_leaves_the_health_room_out_of_the_colours(app):
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 1280, debug=False)
+    expect(page.locator("#channel-list .chip.room")).to_have_count(1)
+    expect(page.locator("#channel-list")).not_to_contain_text("health")
+    stub.set_debug(True) if hasattr(stub, "set_debug") else None
     assert not errors, errors

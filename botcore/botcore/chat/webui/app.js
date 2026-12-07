@@ -1722,7 +1722,7 @@ function itemBody(it) {
   part('brief', [x && b, x && x.error], x ? [...[b.what, b.asked, b.due].filter(Boolean).map((t) => h('p', {}, t)),
     (b.standing || []).length ? h('ul', {}, b.standing.map((t) => h('li', {}, t))) : null, b.next ? h('p', { class: 'h-then' }, b.next) : null,
     x.error ? h('p', { class: 'answer-failed', role: 'alert' }, x.error) : null] : h('p', { class: 'h-quiet' }, 'Loading...')),
-  c !== x ? part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff(), S.reqMore.has(r.id)], reqBody(r)) : null,
+  c !== x ? part('req', [r.updated_at, r.waiting, r.working, (r.lines || []).length, r.next, cardsOff()], reqBody(r)) : null,
   top ? deep : null, c && !none ? part('choices', [c.kind, c.choices, c.goto, cardsOff()], choiceRow(it, c)) : null,
   part('in', !step && m && [m.id, m.mode], !step && m ? inputRow(it, m) : null),
   x && x.note ? part('tell', [x.note, cardsOff()], tellPart(it, x)) : null, row ? null : saidLine(said),
@@ -2109,6 +2109,7 @@ async function route() {
   if (id) S.hit = { ch, tk, id, words: [] };
   const token = ++S.route, first = !S.placed;
   S.placed = true;
+  document.documentElement.dataset.placed = ''; // <html data-placed>: the first conversation is on its way
   S.channel = ch;
   S.thread = tk;
   if (!quiet && !first) openTalk();
@@ -4947,6 +4948,7 @@ async function init() {
   WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); });
   $('earlier').addEventListener('click', toggleEarlier);
   $('earlier-q').addEventListener('input', drawEarlier);
+  $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
   $('tag').addEventListener('click', tagPick);
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });
   $('to-claude').addEventListener('click', toClaude);

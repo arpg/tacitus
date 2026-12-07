@@ -40,7 +40,7 @@ def _open(app):
     """The app on http://localhost (a passkey needs a name, not a number)."""
     page, stub, errors = app(settings=["routing", "notify", "passkey"])
     page.goto(page.url.replace("127.0.0.1", "localhost"))
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     return page, stub, errors
 
 
@@ -109,7 +109,7 @@ def test_a_passkey_of_another_address_says_so_and_sends_nothing(app):
 def test_no_passkey_row_without_the_gate(app):
     from playwright.sync_api import expect
     page, stub, _errors = app(settings=["routing", "notify", "passkey"], setup=lambda s: s.passkey.update(gate=False))
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator("#go-routing")).to_be_visible()
     expect(page.locator("#passkey-row")).to_be_hidden()

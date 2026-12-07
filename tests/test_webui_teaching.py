@@ -66,7 +66,7 @@ def test_the_welcome_shows_once_and_again_from_the_drawer(app, size):
     wait_for(lambda: page.evaluate("localStorage.getItem('tacitus-welcome-seen')") == "1")  # on the close event
     # Closed once, it stays closed in this browser.
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#tour-again")).to_be_attached()
     page.wait_for_timeout(300)
     expect(dlg).to_be_hidden()
@@ -113,7 +113,7 @@ def test_no_new_room_button_in_a_mode_without_rooms(app):
     rooms false and the app shows no New room button."""
     from playwright.sync_api import expect
     page, _stub, errors = app(rooms=False)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#new-room")).to_be_hidden()
     page2, _stub2, _ = app(rooms=True)
     page2.wait_for_selector(".thread-item")
@@ -126,7 +126,7 @@ def test_new_room_asks_the_bot_in_the_ea_channel_and_opens_the_conversation(app,
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     _drawer(page, size)
     btn = page.locator("#new-room")
     expect(btn).to_have_text("New room")
@@ -182,7 +182,7 @@ def test_an_empty_list_says_what_the_place_is_for(app, size):
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     stub.messages[:] = [m for m in stub.messages if m["channel"] not in (W.DM, W.MAIN, W.SCHED, W.ROOM)]
     page.reload()
     empty = page.locator("#thread-list .empty")

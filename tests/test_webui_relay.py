@@ -70,7 +70,7 @@ def test_the_app_crypto_reproduces_the_python_vectors(app):
     what relay_crypto makes)."""
     v = json.loads(VECTORS.read_text())
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     out = _vector_check(page, v)  # settled: the app's code run as a function, nothing drawn
     assert out["hello"] == v["hello"]["frame"]
     assert out["h"] == v["hello"]["h"]
@@ -93,7 +93,7 @@ def test_the_qr_encoder_draws_codes_a_decoder_reads(app):
     the independent encoder too, so the 460-byte text is pinned only)."""
     import hashlib
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     grids = page.evaluate("(texts) => texts.map((t) => QR.encode(t).map((r) => r.map(Number).join('')))",
                           [QR_BASE[:n] for n in QR_PINNED])  # settled: the app's code run as a function, nothing drawn
     for (n, (sha, decodable)), rows in zip(QR_PINNED.items(), grids):
@@ -210,7 +210,7 @@ def test_a_forged_error_never_sends_a_message_twice(browser, relay_bot):
     contexts = []
     try:
         _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
-        page.locator("#channel-list .chan .c-name").first.click()  # a channel, not the Needs you entry
+        page.locator("#channel-list .chip .c-name").first.click()  # Everything: the EA channel's conversation
         forge = {"armed": False, "posts": 0}
 
         def relay_c(route):
@@ -285,7 +285,7 @@ def test_a_relayed_file_opens_only_as_a_raster_image(app):
     origin: an SVG or an HTML file is plain bytes there, and every link
     downloads instead of opening a page."""
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     out = page.evaluate("""async () => {
         const kept = T;
         const files = { svg: ['<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>', 'image/svg+xml'],
@@ -334,7 +334,7 @@ def test_the_app_crypto_reproduces_the_vectors_in_webkit(stub_factory):
             url, _stub = stub_factory()
             page = wk.new_page()
             page.goto(url)
-            page.wait_for_selector(".thread-item")
+            page.wait_for_selector("html[data-placed]", state="attached")
             v = json.loads(VECTORS.read_text())
             out = _vector_check(page, v)  # settled: the app's code run as a function, nothing drawn
             assert out["hello"] == v["hello"]["frame"] and out["session"] == v["session"]
@@ -417,7 +417,7 @@ def test_an_unpaired_browser_off_the_network_is_told_how_to_set_up(app):
     import re
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.route(re.compile(r".*/chat/api/.*"), lambda route: route.abort("connectionfailed"))
     page.reload(wait_until="load")
     expect(page.locator("#toast")).to_contain_text("reachable only on your own network", timeout=15000)

@@ -31,7 +31,7 @@ def rows(page):
 def test_the_box_names_each_kind_and_opens_a_message_at_its_hit(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#search-open")
     box = page.locator("dialog#find")
     expect(box).to_be_visible()
@@ -70,7 +70,7 @@ def test_the_box_names_each_kind_and_opens_a_message_at_its_hit(app):
 def test_a_typing_error_still_finds_and_a_state_word_filters(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.keyboard.press("Control+k")
     page.fill("#find-q", "bugdet")
     expect(page.locator(".f-row.f-items .f-title")).to_have_text("Travel budget estimate")
@@ -90,13 +90,13 @@ def test_a_place_and_a_conversation_open_in_their_pane(app):
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.keyboard.press("Control+k")
     page.keyboard.type("sched")
     expect(rows(page).first.locator(".f-title")).to_have_text("Scheduling")
     page.keyboard.press("Enter")
     expect(page.locator("dialog#find")).to_be_hidden()
-    page.wait_for_function("(ch) => decodeURIComponent(location.hash) === '#/' + ch", arg=W.SCHED)
+    page.wait_for_function("(ch) => decodeURIComponent(location.hash).startsWith('#/' + ch + '/')", arg=W.SCHED)  # its newest topic
     thread = next(m for m in stub.messages if "Draft a reply" in (m.get("text") or ""))
     page.keyboard.press("Control+k")
     page.keyboard.type("draft a reply")
@@ -117,7 +117,7 @@ def test_a_to_do_on_home_opens_there_and_another_starts_a_conversation(app):
     expect(row.locator(".f-title")).to_have_text("Send the workshop review")
     expect(row.locator(".f-tag")).to_have_text("Open")
     page.keyboard.press("Enter")
-    page.wait_for_function("() => location.hash === '#/home' && S.homeOpen === 'item:deadline-w1'")
+    page.wait_for_function("() => S.homeOpen === 'item:deadline-w1'")
     expect(page.locator('.h-block[data-ref="item:deadline-w1"]')).to_be_in_viewport()
     page.keyboard.press("Control+k")
     page.fill("#find-q", "travel")
@@ -131,7 +131,7 @@ def test_a_to_do_on_home_opens_there_and_another_starts_a_conversation(app):
 def test_a_person_shows_that_person_s_to_dos(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.keyboard.press("Control+k")
     page.fill("#find-q", "pat")
     who = page.locator(".f-row.f-people")
@@ -150,11 +150,11 @@ def test_the_last_row_hands_the_words_to_tacitus(app):
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     sent = len(stub.messages)
     page.keyboard.press("Control+k")
     page.keyboard.type("what is on tomorrow")
-    expect(rows(page).last.locator(".f-detail")).to_have_text("New conversation")
+    expect(rows(page).last.locator(".f-detail")).to_have_text("New topic")
     page.keyboard.press("ArrowUp")  # from the first row round to the last
     expect(rows(page).last).to_have_class(re.compile(r"\bon\b"))
     page.keyboard.press("Enter")
@@ -169,10 +169,8 @@ def test_the_last_row_hands_the_words_to_tacitus(app):
 def test_on_a_phone_the_box_is_the_whole_screen(app):
     from playwright.sync_api import expect
     page, stub, errors = app(**PHONE)
-    page.wait_for_selector(".thread-item")
-    page.click("#menu")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#search-open")
-    expect(page.locator("body")).not_to_have_class(re.compile("drawer"))
     page.fill("#find-q", "budget")
     expect(page.locator(".f-row.f-messages")).to_have_count(1)
     wait_for(lambda: list(page.locator("dialog#find").bounding_box().values()), equals=[0, 0, 390, 844])
@@ -180,8 +178,6 @@ def test_on_a_phone_the_box_is_the_whole_screen(app):
     page.locator(".f-row.f-messages").click()
     expect(page.locator("#thread")).to_be_visible()
     expect(page.locator("#messages .msg.hit")).to_have_count(1)
-    page.click("#back")
-    page.click("#menu")
     page.click("#search-open")
     page.click("dialog#find >> text=Close")
     expect(page.locator("dialog#find")).to_be_hidden()

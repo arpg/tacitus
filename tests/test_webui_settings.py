@@ -33,7 +33,7 @@ def test_pair_a_phone_offers_the_relay_on_this_machines_own_address(app):
     from playwright.sync_api import expect
     pytest.importorskip("cryptography")
     page, stub, errors = app(relay_pairing=True, sign=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     open_devices(page)
     expect(page.locator("#phone-note")).to_contain_text('This address does not open on a phone. Use "Phone not on your network" instead.')
     button = page.locator("#phone-relay")
@@ -74,7 +74,7 @@ def test_a_slow_list_of_devices_never_shows_an_approved_one_as_waiting(app):
             r.continue_()
     page.route("**/api/relay/devices", route)
     pumped = lambda: page.evaluate("true") and held  # noqa: E731 - a route reaches the test only inside a Playwright call
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     open_devices(page)
     phone, tablet = (page.locator(f"#phone-devices li[data-device='{n * 16}']") for n in "12")
     expect(tablet).to_contain_text("waits for approval")
@@ -108,7 +108,7 @@ def test_approve_sends_the_card_button_choice(app):
         {"id": "2" * 16, "name": "tablet", "paired_at": 1793400000, "origin": "relay", "pending": True,
          "code": "654321", "cards_allowed": False, "bundle_verified": False},
         {"id": "3" * 16, "name": "laptop", "paired_at": 1793400000, "origin": "own", "pending": False}]
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     open_devices(page)
     phone, tablet = (page.locator(f"#phone-devices li[data-device='{n * 16}']") for n in "12")
     expect(phone).to_contain_text("code 123 456, waits for approval")
@@ -137,7 +137,7 @@ def test_each_phone_is_stacked_at_phone_width(app):
     for width, stacked in ((390, True), (1280, False)):
         page, stub, errors = app(relay_pairing=True, viewport={"width": width, "height": 844})
         stub.devices[:] = [dict(device)]
-        page.wait_for_selector(".thread-item")
+        page.wait_for_selector("html[data-placed]", state="attached")
         if width < 900:
             page.click("#menu")
         open_devices(page)
@@ -164,7 +164,7 @@ def test_the_settings_screen_renders_the_rows_and_saves_the_table(app):
     follow it move with it."""
     from playwright.sync_api import expect
     page, stub, errors = app(settings=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     page.click("#go-routing")
     expect(page.locator("#settings-title")).to_have_text("Models")
@@ -337,7 +337,7 @@ def open_models(app, routing=None, ready=None, **kw):
     if routing is not None:
         stub.routing = routing
     stub.ready = dict(ready or {})
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     if page.locator("#menu").is_visible():
         page.click("#menu")
     page.click("#open-settings")
@@ -457,7 +457,7 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     from playwright.sync_api import expect
     page, _stub, errors = app(viewport={"width": 390, "height": 844}, settings=True, push=True, subscriptions=SUBS,
                               context={"has_touch": True, "is_mobile": True, "device_scale_factor": 3})
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#menu")
     page.click("#open-settings")
     dlg = page.locator("#settings")
@@ -498,7 +498,7 @@ def test_the_settings_menu_fits_a_phone_and_shows_only_what_the_bot_serves(app):
     expect(dlg).to_be_hidden()
     assert not errors, errors
     page, _stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "How Tacitus works"])
     assert not errors, errors
@@ -519,7 +519,7 @@ def test_notifications_say_where_they_go_and_whether_they_are_on_here(app):
             dict(SUBS[0], id="s5", host="wns2-par02p.notify.windows.com")]
     allowed = "Object.defineProperty(Notification, 'permission', { get: () => 'granted' });"  # headless Chromium says denied
     page, stub, errors = app(push=True, settings=True, subscriptions=subs, init=allowed)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     hint = page.locator("#settings-hint")
     expect(hint).to_have_text("Notifications off")  # this browser could get them, and does not
     page.click("#open-settings")
@@ -547,7 +547,7 @@ def test_notifications_say_where_they_go_and_whether_they_are_on_here(app):
     assert not errors, errors
     # Blocked: the reason, on the row and the page; the switch cannot turn them on.
     page, stub, errors = app(push=True, init="Object.defineProperty(Notification, 'permission', { get: () => 'denied' });")
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator("#notify-detail")).to_have_text("Blocked in the browser settings")
     page.click("#go-notify")
@@ -564,7 +564,7 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     stay hidden; without push the menu has no Notifications."""
     from playwright.sync_api import expect
     page, stub, errors = app(settings=True, push=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     page.click("#go-notify")
     expect(page.locator("#notify-settings")).to_be_visible()
@@ -599,7 +599,7 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     assert errors == ["Failed to load resource: the server responded with a status of 400 (Bad Request)"]
     # only the notify page: no Models
     page, _stub, errors = app(settings=["notify"], push=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator(SHOWN_ITEMS)).to_have_text(["Notifications", "Install as an app", "How Tacitus works"])
     page.click("#go-notify")
@@ -607,11 +607,11 @@ def test_notifications_in_settings_save_each_change_at_once(app):
     assert not errors, errors
     # push off: no Notifications, the Models page still there
     page, _stub, errors = app(settings=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "Models", "How Tacitus works"])
     page, _stub, errors = app(settings=["notify"])
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#open-settings")
     expect(page.locator(SHOWN_ITEMS)).to_have_text(["Install as an app", "How Tacitus works"])
     assert not errors, errors
@@ -699,7 +699,7 @@ def test_the_quick_answers_switch_saves_at_once_and_shows_only_where_the_bot_ser
     serves no such page shows no row."""
     from playwright.sync_api import expect
     page, stub, errors = app(quick=True)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.locator("#open-settings").click()
     row, box = page.locator("#quick-row"), page.locator("#quick")
     expect(row.locator(".s-label")).to_have_text("Answer done, cancel and try again at once")
@@ -715,7 +715,7 @@ def test_the_quick_answers_switch_saves_at_once_and_shows_only_where_the_bot_ser
     expect(box).not_to_be_checked()
     assert not errors, errors
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.locator("#open-settings").click()
     expect(page.locator("#tour-again")).to_be_visible()
     expect(page.locator("#quick-row")).to_be_hidden()

@@ -29,7 +29,7 @@ sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 import webui_stub_server as W  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, app, browser, drawer_drawn, settled, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, app, browser, first_drawn, settled, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -416,7 +416,7 @@ def test_the_deeper_briefing_keeps_working_while_the_owner_is_away_and_shows_on_
     ref = "item:deadline-w1"
     todo = opened(page, ref)
     expect(todo.locator(".req-busy")).to_have_text(BUSY)
-    drawer_drawn(page)
+    first_drawn(page)
     page.click("#channels .chan:has-text('Ask Tacitus')")
     expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
     page.click("#home-link")

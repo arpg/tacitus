@@ -62,7 +62,7 @@ def _sent_and_offered(app, width):
     phone = width < 600
     page, stub, errors = app(viewport={"width": width, "height": 844},
                              context={"has_touch": phone, "is_mobile": phone})
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     send = _request(stub, "Confirm send", fields=[{"label": "To", "value": SAM},
                                                   {"label": "Subject", "value": SUBJECT}],
                     actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},

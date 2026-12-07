@@ -55,7 +55,7 @@ def test_the_drawer_names_each_place_in_plain_words(app):
     a new conversation's box use the same names."""
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     links = page.locator("#channel-list > a.chan, #channel-list > .chan-row > a.chan")
     expect(links.locator(".c-name")).to_have_text(["Ask Tacitus", "Action requests", "Scheduling", "Mail digests",
                                                    "example-project"])  # the two places to talk, More by kind, rooms
@@ -75,7 +75,7 @@ def test_the_drawer_names_each_place_in_plain_words(app):
 
 def test_the_renderers_build_elements_and_keep_text_as_text(app):
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
 
     def md(text):
         return page.evaluate(
@@ -352,7 +352,7 @@ def test_a_thread_read_on_one_device_clears_its_count_on_the_other(browser, stub
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url)
-        page.wait_for_selector(".thread-item")
+        page.wait_for_selector("html[data-placed]", state="attached")
         pages.append(page)
     here, there = pages
     try:
@@ -391,7 +391,7 @@ def test_a_read_in_the_background_clears_nothing_and_coming_back_counts_again(ap
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     new = stub.emit_bot(W.MAIN, "A conversation the list does not hold")
     item = page.locator(".thread-item:has-text('A conversation the list does not hold')")
     expect(item.locator(".badge")).to_have_text("1")
@@ -447,7 +447,7 @@ def test_a_routine_reopen_reads_reconnecting_and_only_a_long_drop_not_connected(
     On the owner's own network a hidden page keeps its stream."""
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     expect(page.locator("#live.on")).to_be_attached()
     page.click("#open-settings")
     expect(page.locator("#settings-conn")).to_have_text("Connected on your own network.")

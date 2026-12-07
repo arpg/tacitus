@@ -65,7 +65,7 @@ def card(stub, title, **kw):
 def started(app, **kw):
     """(page, stub, errors) for the app once it has drawn its first list."""
     page, stub, errors = app(**kw)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     return page, stub, errors
 
 

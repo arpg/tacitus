@@ -17,7 +17,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS))
 import home_fixtures as F  # noqa: E402
 from webui_browser import (  # noqa: E402,F401  (the fixtures)
-    SIDEWAYS, SMALL_TARGETS, _request, app, browser, drawer_drawn, stub_factory, wait_for,
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, first_drawn, stub_factory, wait_for,
 )
 
 CLOCK = {"timezone_id": F.ZONE_NAME}
@@ -285,7 +285,7 @@ def test_the_question_of_the_day_opens_a_conversation_for_the_answer(app):
 def test_the_brand_and_the_home_row_lead_home(app):
     from playwright.sync_api import expect
     page, stub, errors = home_app(app)
-    drawer_drawn(page)
+    first_drawn(page)
     page.click("#channels .chan:has-text('Ask Tacitus')")
     expect(page.locator("#channel-name")).to_have_text("Ask Tacitus")
     page.click("#channels .brand")

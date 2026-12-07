@@ -42,7 +42,7 @@ IOS_APP = "Object.defineProperty(Navigator.prototype, 'standalone', { get: () =>
 def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
     from playwright.sync_api import expect
     page, stub, errors = app(viewport={"width": 390, "height": 844}, init=IOS_SAFARI)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#menu")
     line = page.locator("#install")
     expect(line).to_be_in_viewport()
@@ -54,14 +54,14 @@ def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
     wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
     wait_for(lambda: abs(page.evaluate("Number(localStorage.getItem('tacitus-install-hidden'))") / 1000 - time.time()) < 60)
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#menu")  # closed, the drawer shows nothing
     expect(page.locator("#channels")).to_be_in_viewport()
     expect(line).to_be_hidden()
     # Thirty days on, it is back.
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now() - 31 * 864e5))")
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.click("#menu")
     expect(line).to_be_visible()
     assert not errors, errors
@@ -70,7 +70,7 @@ def test_ios_safari_shows_the_install_line_until_it_is_hidden(app):
 def test_the_installed_app_shows_no_install_line(app):
     from playwright.sync_api import expect
     page, stub, errors = app(init=IOS_APP)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(FAKE_PROMPT)
     expect(page.locator("#install")).to_be_hidden()
     wait_for(lambda: page.evaluate(FOOT), equals=["open-settings"])
@@ -80,7 +80,7 @@ def test_the_installed_app_shows_no_install_line(app):
 def test_chrome_offers_an_install_button(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     line, button = page.locator("#install"), page.locator("#install-btn")
     expect(line).to_be_hidden()  # not iOS, and no offer from the browser yet
     assert page.evaluate(FAKE_PROMPT) is True  # settled: the offer answers as it is dispatched; the app's line replaces Chrome's own banner
@@ -120,11 +120,11 @@ def test_settings_always_says_how_to_install_in_this_browser(app, where, agent, 
     iPhone); in the installed app, that it is installed."""
     from playwright.sync_api import expect
     page, stub, errors = app(init=init, context={"user_agent": agent} if agent else None)
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     if where == "ios":
         page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
         page.reload()
-        page.wait_for_selector(".thread-item")
+        page.wait_for_selector("html[data-placed]", state="attached")
         expect(page.locator("#install")).to_be_hidden()  # the drawer's line hidden for 30 days
     page.click("#open-settings")
     expect(page.locator("#install-row .s-label")).to_have_text("Install as an app")
@@ -140,10 +140,10 @@ def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hi
     from playwright.sync_api import expect
     page, stub, errors = app(viewport={"width": 382, "height": 760},
                              context={"has_touch": True, "is_mobile": True})
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate("localStorage.setItem('tacitus-install-hidden', String(Date.now()))")
     page.reload()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate(FAKE_PROMPT)  # the browser's offer, which the app takes in place of its own banner
     expect(page.locator("#install")).to_be_hidden()
     page.click("#menu")
@@ -163,7 +163,7 @@ def test_settings_offers_the_browsers_install_prompt_while_the_drawer_line_is_hi
 def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     base = page.url.split("#")[0]
 
     def md(text):
@@ -239,7 +239,7 @@ def test_a_tapped_notification_keeps_its_route_on_another_copy(app):
     bot's own address, outside this copy, opens this copy at the url's #/
     route; anything else opens the app's start page."""
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     src = _function(read("bundle.js"), "appUrl")
     cases = {"https://copy.example.test/#/r1": "https://copy.example.test/#/r1",
              f"{BOT_URL}/#/stream%3A6/t%3A1/w1": "https://copy.example.test/#/stream%3A6/t%3A1/w1",
@@ -256,7 +256,7 @@ def test_a_tapped_notification_routes_the_open_window(app):
     to it when it is a route of this app and ignores anything else."""
     from playwright.sync_api import expect
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     base = page.url.split("#")[0]
     post = "(u) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: u } }))"
     for away in ("https://e.example/chat/#/stream%3A9", base + "api/files/f1#/stream%3A9", 42):
@@ -302,7 +302,7 @@ def test_the_composer_stays_above_the_keyboard(app):
 
 def test_the_service_worker_caches_no_api_response(app):
     page, stub, errors = app()
-    page.wait_for_selector(".thread-item")
+    page.wait_for_selector("html[data-placed]", state="attached")
     page.evaluate("navigator.serviceWorker.ready.then(() => true)")
     page.reload()
     open_thread(page, "Draft a reply")
