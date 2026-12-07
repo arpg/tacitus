@@ -491,10 +491,8 @@ def time_span(c: Candidate, tr: _tf.Transcript, tz) -> tuple[datetime | None, da
         start = day + timedelta(seconds=tr.clock_start)
         if start > saved + timedelta(minutes=5):
             start -= timedelta(days=1)
-        end = day + timedelta(seconds=tr.clock_end or tr.clock_start)
-        if end < start:
-            end += timedelta(days=1)
-        return start, end, "clock"
+        span = ((tr.clock_end if tr.clock_end is not None else tr.clock_start) - tr.clock_start) % 86400
+        return start, start + timedelta(seconds=span), "clock"
     start = saved - timedelta(seconds=dur) if dur else None
     return start, saved, "saved"
 
@@ -597,8 +595,10 @@ def match_meeting(events: list, start: datetime | None, end: datetime | None, ho
 # ── one pass ──────────────────────────────────────────────────────────
 
 def _safe_name(name: str) -> str:
-    keep = re.sub(r"[^A-Za-z0-9._ -]+", "_", name).strip(" .")[:120]
-    return keep or "transcript.txt"
+    """The copy's name: the file's own, in plain characters, never the
+    turns file's."""
+    keep = re.sub(r"[^A-Za-z0-9._ -]+", "_", name).strip(" .")[:120] or "transcript.txt"
+    return f"transcript-{keep}" if keep == _to.TURNS_NAME else keep
 
 
 def build_offer(c: Candidate, tr: _tf.Transcript, sha: str, now: float, tz) -> dict:
@@ -635,7 +635,7 @@ def copy_to_inbox(offer: dict, data: bytes, tr: _tf.Transcript) -> bool:
 
 @contextlib.contextmanager
 def _tick_lock():
-    """One pass at a time: None when another holds the lock."""
+    """One pass at a time: yields False when another pass holds the lock."""
     import fcntl
     priv = _private()
     _owner_trust.check_owner_dir(priv)
@@ -685,7 +685,7 @@ def _tick(cfg: dict, *, now: float, calendar, poster, dry_run: bool) -> dict:
     state = load_state()
     files, hashes = dict(state["files"]), dict(state["hashes"])
     folders_state: dict = {}
-    found: list[tuple[dict, bytes, _tf.Transcript]] = []
+    offers: list[dict] = []
     summary = {"folders": len(cfg["folders"]), "seen": 0, "waiting": 0, "offers": 0, "problems": {}}
     reads = 0
     for f in cfg["folders"]:
@@ -738,23 +738,54 @@ def _tick(cfg: dict, *, now: float, calendar, poster, dry_run: bool) -> dict:
                 continue
             files[key] = {**base, "sha256": sha, "outcome": "offered", "offer": offer["id"]}
             hashes[sha] = {"outcome": "offered", "offer": offer["id"], "at": _iso(now)}
-            found.append((offer, data, tr))
+            offers.append(offer)
         fstate.update(baselined=True, last_scan=_iso(now), error="", said=False)
         folders_state[raw] = fstate
-    offers = [o for o, _, _ in found]
     _match_all(offers, calendar, tz)
     summary["offers"] = len(offers)
     if dry_run:
         summary["would_offer"] = [_to.public(o) for o in offers]
         return summary
-    posts = _deliver(offers, cfg, now=now, poster=poster, tz=tz) if offers else []
+    groups = _batches(offers)
+    # The pass is recorded before anything is posted, so a pass cut off
+    # after a post never offers the same file twice.
     _save_pass(files, hashes, offers, folders_state, now)
-    _say_problems(folders_state, poster)
     if offers:
         _to.update_index(lambda idx: idx.update({o["id"]: _to.public(o) for o in offers}))
+    posts = _deliver(groups, cfg, now=now, poster=poster, tz=tz) if offers else []
+    if offers:
+        _record_offers(offers)
+    _say_problems(folders_state, poster)
     write_view(cfg, folders_state)
     summary["posts"] = posts
     return summary
+
+
+def _batches(offers: list[dict]) -> list[list[dict]]:
+    """The pass's offers by day, each day one batch with its own id."""
+    days: dict[str, list[dict]] = {}
+    for o in offers:
+        days.setdefault(o["day"], []).append(o)
+    groups = [group for _day, group in sorted(days.items())]
+    for group in groups:
+        batch = _to.new_id("b")
+        for o in group:
+            o["batch"] = batch
+    return groups
+
+
+def _record_offers(offers: list[dict]) -> None:
+    """How each offer went out, and an automatic import's outcome, into the
+    seen index and the offers index."""
+    keys = ("status", "how", "decided_at", "receipt")
+
+    def fn(st: dict) -> None:
+        for o in offers:
+            if o["id"] in st.setdefault("offers", {}):
+                st["offers"][o["id"]].update({k: o[k] for k in keys if k in o})
+    _update_json(STATE_NAME, fn, _default_state())
+    _to.update_index(lambda idx: [idx[o["id"]].update({k: o[k] for k in keys if k in o})
+                                  for o in offers if o["id"] in idx])
 
 
 def _match_all(offers: list[dict], calendar, tz) -> None:
@@ -823,18 +854,13 @@ def _stage_post(post: dict) -> None:
     _update_json(POSTS_NAME, fn, {"posts": []})
 
 
-def _deliver(offers: list[dict], cfg: dict, *, now: float, poster, tz) -> list[str]:
+def _deliver(groups: list[list[dict]], cfg: dict, *, now: float, poster, tz) -> list[str]:
     """Offer each day's new transcripts as one batch: a staged card for the
     bot, a plain post, or, with automatic import, the import's receipt."""
-    days: dict[str, list[dict]] = {}
-    for o in offers:
-        days.setdefault(o["day"], []).append(o)
     alive = bot_alive(now)
     out = []
-    for _day, group in sorted(days.items()):
-        batch = _to.new_id("b")
-        for o in group:
-            o["batch"] = batch
+    for group in groups:
+        batch = group[0]["batch"]
         if cfg.get("auto_import"):
             res = import_offers(group, how="auto", now=now)
             if res["upload"] and alive:
