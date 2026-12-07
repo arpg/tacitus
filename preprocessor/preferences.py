@@ -1677,12 +1677,21 @@ def _digest_lines(rules: list[dict], line) -> list[str]:
     return out
 
 
+def learned_changes(report: dict) -> list[dict]:
+    """The settings the learner moved since the last digest (provenance
+    `learned`): no one asked for them and there is nothing to act on, so
+    they go to the digest's log, not into the message (docs/webchat.md,
+    System notices)."""
+    return [c for c in report.get("settings") or [] if c.get("provenance") == "learned"]
+
+
 def render_digest(report: dict) -> str:
     """The digest as an assistant-voice message (STE), or '' when nothing
     changed. Every rule shapes what the EA surfaces or does, so the user
-    reviews new ones and can catch a rule he did not set."""
+    reviews new ones and can catch a rule he did not set. A setting the
+    learner moved is left out (learned_changes): the log has it."""
     added, retired = report.get("added") or [], report.get("retired") or []
-    changed = report.get("settings") or []
+    changed = [c for c in report.get("settings") or [] if c.get("provenance") != "learned"]
     if not added and not retired and not changed:
         return ""
     lines = [":memo: *Preferences changed.* Review these. Reply to correct any "

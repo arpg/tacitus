@@ -310,18 +310,17 @@ def test_to_read_lists_the_digests_and_opens_one_beside_home(app):
     assert not errors, errors
 
 
-def test_more_holds_every_project_and_a_colour_s_menu_renames_archives_and_brings_back(app):
-    """More lists the projects, the archived ones and New project; a
-    right-click on a colour opens its menu, which renames it, gives it a
-    colour, archives it after one question and brings it back."""
+def test_a_colour_s_menu_renames_archives_and_the_explorer_brings_back(app):
+    """A right-click on a colour opens its menu, which renames it, gives it a
+    colour and archives it after one question; Projects (from three
+    projects) lists the archived ones, and an archived one's menu brings it
+    back."""
     from playwright.sync_api import expect
     import webui_stub_server as W
-    page, stub, errors = open_at(app, 1280)
-    page.click("#all-rooms")
+    page, stub, errors = open_at(app, 1280, setup=lambda stub: [stub.add_room(n) for n in ("Grant renewal", "Lab onboarding")])
     menu = page.locator("#room-menu")
-    expect(menu.locator("h2")).to_have_text("Projects")
-    expect(menu.get_by_role("button", name="old-project")).to_be_visible()
-    menu.get_by_role("button", name="Example project").click()
+    page.locator("#channel-list .chip.room", has_text="Example project").click(button="right")
+    expect(menu.locator("h2")).to_have_text("Example project")
     menu.get_by_role("button", name="Rename").click()
     page.fill("#room-menu-name", "Ocean paper")
     menu.get_by_role("button", name="Save").click()
@@ -335,9 +334,10 @@ def test_more_holds_every_project_and_a_colour_s_menu_renames_archives_and_bring
     menu.get_by_role("button", name="Archive").click()
     expect(menu).to_contain_text("Archive Ocean paper?")
     menu.get_by_role("button", name="Archive").click()
-    expect(page.locator("#channel-list .chip.room")).to_have_count(0)
+    expect(page.locator("#channel-list .chip.room", has_text="Ocean paper")).to_have_count(0)
     page.click("#all-rooms")
-    menu.get_by_role("button", name="Ocean paper").click()
+    page.locator("#ex-by .chip-f", has_text="Archived").click()
+    page.locator("#explorer .ex-row", has_text="Ocean paper").get_by_role("button", name="Ocean paper: options").click()
     menu.get_by_role("button", name="Bring back").click()
     expect(page.locator("#channel-list .chip.room", has_text="Ocean paper")).to_be_visible()
     assert not errors, errors

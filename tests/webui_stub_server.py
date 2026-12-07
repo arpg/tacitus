@@ -1320,12 +1320,14 @@ class Stub:
         out.sort(key=lambda p: (p["state"] != "needs_you", -p.get("last_at", p["posted_at"])))
         return out[:200]
 
-    def add_room(self, project: str) -> dict:
-        """A new room for `project`, sent as a `channel` event."""
+    def add_room(self, project: str, status: str = "active", domain: str = "") -> dict:
+        """A new room for `project` (its store `status` and `domain`, as the
+        bot's room_projects gives them), sent as a `channel` event."""
         with self.cond:
             slug = re.sub(r"[^a-z0-9]+", "-", project.lower()).strip("-")
             row = {"id": f"r{len(self.channels) + 1}", "name": f"ea-{slug}", "kind": "room",
-                   "archived": False, "color": ROOM_COLORS[0], "project": {"id": slug, "name": project}}
+                   "archived": False, "color": ROOM_COLORS[0],
+                   "project": {"id": slug, "name": project, "status": status, "domain": domain}}
             self.channels[row["id"]] = row
             self.eseq += 1
             self.events.append((self.eseq, "channel", self.channel_event(row["id"])))
@@ -1343,6 +1345,11 @@ class Stub:
             if set(fields) == {"muted"}:
                 if row["kind"] in ("main", "dm"):
                     return 400, {"error": "Ask Tacitus and Direct messages cannot be muted."}
+            elif set(fields) == {"pinned"}:
+                if row["kind"] != "room":
+                    return 400, {"error": "Only a project can be pinned."}
+                if not isinstance(fields["pinned"], bool):
+                    return 400, {"error": "pinned is true or false."}
             elif set(fields) == {"color"}:
                 if row["kind"] != "room":
                     return 400, {"error": "Only a room has a color."}
@@ -2217,6 +2224,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self._body() or b"{}")
             if isinstance(body, dict) and set(body) == {"color"}:
                 return self._json(*self.stub.change_room(parts[1], color=str(body["color"] or "").upper()))
+            if isinstance(body, dict) and set(body) == {"pinned"}:
+                return self._json(*self.stub.change_room(parts[1], pinned=body["pinned"]))
             name = " ".join(str(body.get("name") or "").split())
             if not name:
                 return self._json(400, {"error": "Type a name for the room."})

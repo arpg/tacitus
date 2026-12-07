@@ -542,7 +542,7 @@ when a new poster under the `health` key or a digest is not in it):
 | A plugin whose files changed, which does not act | `plugin_registry.alert_integrity_failures` | alert |
 | Sealed mail that fails to seal or comes back unread in bulk | `ghost_week.tripwire` | alert |
 | A change in the ea-bot stores that steer later sessions | `scripts/persistence-digest.py` | alert |
-| A standing rule added or retired | `scripts/preferences-digest.py` | alert |
+| A standing rule added or retired, or a setting he or the assistant changed (a setting the learner moved, such as a commute weight, goes to the script's log) | `scripts/preferences-digest.py` | alert |
 | The list digests and the admissions digest | `remote_digests.py` | content |
 
 A loud alert (`alert.py`, a page watch), a card, the briefings and a
@@ -700,7 +700,7 @@ before):
 | An outbound review where a protection did not hold | `scripts/outbound-review.py` | light with Got it; a push once |
 | An outbound review with requests to look at | `scripts/outbound-review.py` | light with Got it ("Web requests to check"); no push |
 | The persistence watch | `scripts/persistence-digest.py` | light with Got it |
-| A standing rule added or retired | `scripts/preferences-digest.py` | still a post in Ask Tacitus (the owner answers it there) |
+| A standing rule added or retired, or a setting he or the assistant changed | `scripts/preferences-digest.py` | still a post in Ask Tacitus (the owner answers it there); a setting the learner moved is a line in the script's log, not a post |
 
 In debug mode every one of them posts to the health room as before (and
 the light shows the same state). On Slack nothing changes: there is no
@@ -2360,13 +2360,25 @@ whole-screen conversation stays right of it and Home left of it. The
 conversation's sheet and a sheet docked to a phone's foot keep inside the
 safe-area insets at the left and right.
 
-**Projects are colours.** Everything comes first, then each open project
-room as a chip with a square in its colour and its unread count (grey
-for a muted room, which leaves the title's count alone); the chips scroll
-sideways in their row and More stays at its end, outside the scroll. The
-picked colour is the only filled chip (a pointer over another changes its
-edge only), and the row scrolls to keep it in view after every redraw and
-every change of the window's size (`chipInView`). A
+**Projects are colours.** The top bar holds a few projects, never all
+of them (`renderChannels`): Everything first, then as many project chips
+as fit on one line, each whole, none scrolled. Which ones: the picked
+project always (its name shortened if the line is short), then one made
+while the app is open, then the pinned ones, then the ones where
+something waits on the owner (Home's items in the project, then its
+unread count), then the most recently used. They show in name order, so
+a chip never moves under the pointer; the bar fits again when the window
+changes width. Each chip has a square in its colour and its unread
+count (grey for a muted room, which leaves the title's count alone). The
+picked colour is the only filled chip (a pointer over another changes
+its edge only), and a redraw keeps the focus on its chip. Projects, at
+the row's end, opens the project explorer (below) and counts the
+projects the bar leaves out. With no project at all (the reviewer and
+assistant modes, a new install) there is no row and no Projects: the
+top bar is the name, Find or ask, the light and Settings, and the
+conversation beside Home is the EA channel's. With one or two projects
+the bar holds their chips alone, and Projects shows only when the line
+cannot hold them or an archived project waits in the explorer. A
 chip picks the project: Home narrows to it and its own conversation goes
 beside Home; the top bar takes the project's colour under it. Everything
 is the default and shows the EA channel's conversation. Picked, a
@@ -2377,7 +2389,7 @@ the project, with Show everything. The Everything chip counts them too,
 in grey, so a colour never hides work. A project room shows its
 project's name (the store's, "Ocean sensors paper") wherever the app
 names it: its chip, the conversation's header, the box ("Message
-<project>"), the tag's list, the move offer, More and Find, which finds
+<project>"), the tag's list, the move offer, the explorer and Find, which finds
 it by either name; a room with no project shows its own name with no
 `ea-`. A rename in its menu is the project's rename too (the bot's
 `project_rename`), so the chip takes the typed name at once, and a new
@@ -2386,17 +2398,36 @@ reads the channels again 3 and 15 seconds after the room's `channel`
 event, which carries no project). A request and a conversation in a room
 carry that project's name as their `project` too. An item is a project's when its
 `project` names the room's project (the room's row carries
-`project: {"id", "name"}`, the host's `room_projects`,
+`project: {"id", "name", "status", "domain"}`, the host's `room_projects`,
 `preprocessor/web_rooms.py`, as `briefing_rooms.rooms` counts a room: bound
 in the registry and named the same in the owner's record) or the room's
 own name, or when it is one of the room's own topics. Home's items carry
 the project their row or mail thread is filed under
-(`home_screen._filed`, as a request's block reads it). More lists every
-open project and the archived ones, and New project; a right-click on a
+(`home_screen._filed`, as a request's block reads it). The explorer lists
+every project, open and archived, with New project; a right-click on a
 colour opens its menu, and so does a long press (600 ms, held still) on a
 touch screen: the grid of colours, Rename, Mute, Archive after one
 question, and Bring back for an archived one (`PATCH` and the archive
 routes, as before).
+
+**The project explorer** (`openExplorer`). Projects opens it: a
+popover on a computer (Find's shape, under the top bar), the whole screen
+on a phone. Its search field has the focus and narrows the rows by
+either name of a project. Filters by the store's status
+(`project_store`'s `active`, `dormant`, `closed`, `completed`, on the
+room's `project` as `status`): Active (the default), Dormant, Closed
+(closed and completed) and Archived (the rooms put away), each with its
+count, a filter with none left out. A row per project: its colour, its
+name, what waits on the owner there, its unread count, when it last
+moved, a pin (☆, ★ pinned) that keeps it on the bar (`PATCH
+/api/channels/{id}` with `{"pinned"}`, kept on the room's row where its
+colour is, sent as a `channel` event) and its menu (⋯, the colour's
+menu). Waiting ones first, then the most recent; grouped by the store's
+domain (`domain`) when the rows use more than one, the ones with none
+last as Other. A tap or Enter picks the project (Home narrows, the
+conversation switches) and closes the explorer; the arrows move; Escape
+closes. New project is at its foot. It holds what More held: every
+project's options through its menu, the archived ones, New project.
 
 **A project's own conversation is its room.** The room (kind `room`) is
 the project's one conversation: its own long-lived session, its
@@ -2416,7 +2447,7 @@ the project (`_room_env`, `preprocessor/chatbot/turns.py`); the inbox scan lists
 the reply check reads a status claim back once. The new layout changes
 none of this. `#tmp-<id>` rooms (a mirrored session) are rooms too: they
 get a colour and a conversation like any project, archived rooms sit in
-More, and a room's rename and colour are its menu's.
+the explorer's Archived, and a room's rename and colour are its menu's.
 
 **Threads.** A conversation (the EA channel's, a project's room,
 Scheduling's, the digests') is a channel of threads, as Slack's. Its
@@ -2529,8 +2560,8 @@ puts the files in its box.
 | Recent | The conversation's rows, the newest by the box. |
 | Ask Tacitus | The conversation beside Home. |
 | Needs you | Home's Answer needed items (one list); its Older shelf is Still open at Home's foot, where Done with the N conversations (two or more) marks each one done after one question, as the shelf's Done for all did. |
-| Rooms, Archived | The colours, and More. |
-| New message, New room | The conversation's box starts a thread; New project in More and in the tag's list. |
+| Rooms, Archived | The colours that fit the top bar, and Projects (the explorer) for all of them. |
+| New message, New room | The conversation's box starts a thread; New project in the explorer and in the tag's list. |
 | Mark all as read | Gone: Home is the one list of what needs the owner, and the bar counts what is new. |
 | The menu's width, the phone's tab bar | Gone. |
 | The install line at the menu's foot | The top of Home; Settings has its row too. |

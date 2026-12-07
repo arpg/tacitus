@@ -5,7 +5,10 @@ Every preference rule shapes what the EA surfaces or does, and the resident
 can add one from a Slack message, so an email that steered the resident
 could add a rule the user never asked for ("never show me X"). This is the
 visibility layer: once a day it posts the rules added or retired since the
-last run, so the user reviews them and can catch one he did not set.
+last run, and the settings he or the assistant changed, so the user
+reviews them and can catch one he did not set. A setting the learner
+moved (a commute weight) goes to this script's log instead: he did not
+make it and has nothing to do about it.
 
 It advances a cursor (preferences.py digest), so it reports each change once
 and is silent when nothing changed. The first run seeds the cursor and posts
@@ -33,6 +36,10 @@ def main() -> int:
     seen = preferences.read_digest_cursor()
     report, new_seen = preferences.digest(data, seen)
     text = preferences.render_digest(report)
+    # A weight the learner moved (the commute's) is no one's request and asks
+    # nothing of the owner: its line goes to this script's log, not the chat.
+    for c in preferences.learned_changes(report):
+        print(f"preferences-digest: learned {c.get('key')} = {c.get('value')}")
 
     posted = True
     if text:

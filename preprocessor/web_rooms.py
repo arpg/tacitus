@@ -2,8 +2,8 @@
 beside the conversation): the web front end's room_projects and
 project_hint.
 
-- `projects()`: {room id: {"id", "name"}}, each project room's project,
-  read-only. A room counts as briefing_rooms.rooms counts it (bound to the
+- `projects()`: {room id: {"id", "name", "status", "domain"}}, each
+  project room's project, read-only. A room counts as briefing_rooms.rooms counts it (bound to the
   project in the registry, not archived, and named the same in the owner's
   own record), so nothing the resident writes alone names a room's
   project. The app narrows Home to the project a colour picks.
@@ -47,13 +47,15 @@ def projects() -> dict[str, dict]:
             return {}
         conn = project_store._get_db()
         try:
-            names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM projects")}
+            rows = {r["id"]: r for r in conn.execute("SELECT id, name, status, domain FROM projects")}
         finally:
             conn.close()
     except Exception as e:
         log.warning("rooms: the rooms' projects could not be read: %s", e)
         return {}
-    return {v["channel"]: {"id": pid, "name": names.get(pid) or pid} for pid, v in bound.items()}
+    return {v["channel"]: {"id": pid, "name": (rows[pid]["name"] if pid in rows else "") or pid,
+                           "status": (rows[pid]["status"] if pid in rows else "") or "active",
+                           "domain": (rows[pid]["domain"] if pid in rows else "") or ""} for pid, v in bound.items()}
 
 
 def hint(text: str) -> dict | None:

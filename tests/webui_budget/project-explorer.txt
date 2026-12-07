@@ -1,0 +1,4 @@
+# The top bar holds a few projects and the explorer holds them all (docs/webchat.md, Projects are colours; The project explorer); no colours with no project; More goes.
+
++125  the bar's fit (the order: picked, new, pinned, waiting, recent; the passes until Projects and the row agree; the picked one shortened; the focus kept on its chip), the explorer (its field, its filters by status with their counts, the rows with what waits, unread, when, a pin and a menu, the groups by domain, the keys), the pin's call, its styles and the no-project top bar
+-14   More's list in a project's menu, and the chip row's scroll and chipInView

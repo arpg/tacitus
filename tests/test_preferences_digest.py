@@ -112,3 +112,16 @@ def test_a_flood_of_rules_stays_readable():
     bullets = [ln for ln in text.splitlines() if ln.startswith("- ")]
     assert len(bullets) == P.DIGEST_MAX_LINES + 1
     assert bullets[-1].startswith("- 4 more.")
+
+
+def test_a_learned_setting_goes_to_the_log_not_the_message():
+    """A weight the learner moved is no one's request and asks nothing of
+    the owner: the digest's message leaves it out (the script logs it); a
+    setting he or the assistant changed stays."""
+    report = {"added": [], "retired": [], "settings": [
+        {"key": "commute.weight.plan", "value": 0.63, "provenance": "learned"},
+        {"key": "briefing.tone", "value": "dry", "provenance": "owner"}]}
+    text = P.render_digest(report)
+    assert "commute.weight.plan" not in text and "briefing.tone" in text
+    assert [c["key"] for c in P.learned_changes(report)] == ["commute.weight.plan"]
+    assert P.render_digest({"added": [], "retired": [], "settings": report["settings"][:1]}) == ""
