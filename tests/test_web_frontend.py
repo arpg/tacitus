@@ -858,6 +858,39 @@ def test_a_canned_send_carries_the_apps_tap_mark_to_the_core(fe):
     assert ev.wait(5) and got[-1].raw["typed"] == "the larger room"
 
 
+def test_a_room_row_names_its_project_and_a_new_topic_offers_its_room(fe):
+    """Home beside the conversation (docs/webchat.md): /api/channels gives a
+    project room its project ({"id", "name"}, the host's room_projects). A new topic in the EA channel whose words name
+    a project with an open room answers with `suggest` (the host's
+    project_hint), which the app offers as "Move this to <project>"; a reply,
+    another place, an archived room or a hint that fails carries none, and
+    the message is posted and handed in either way."""
+    got, ev = catcher(fe)
+    room = fe.create_private_room("ea-ocean-paper", "A made-up project")
+    fe.room_projects = lambda: {room.id: {"id": "ocean-paper", "name": "Ocean paper"}, "gone": {"name": "x"}}
+    fe.project_hint = lambda text: {"channel": room.id, "project": "ocean-paper", "name": "Ocean paper"} \
+        if "ocean" in text.lower() else None
+    rows = json.loads(owner(fe, "GET", "/api/channels")[2])
+    assert next(c for c in rows if c["id"] == room.id)["project"] == {"id": "ocean-paper", "name": "Ocean paper"}
+    assert not any("project" in c for c in rows if c["id"] != room.id)
+    s, _h, b = owner(fe, "POST", "/api/channels/main/messages", {"text": "Where does the ocean paper stand?"})
+    m = json.loads(b)
+    assert s == 200 and ev.wait(5)
+    assert m["suggest"] == {"channel": room.id, "project": "ocean-paper", "name": "Ocean paper"}
+    for path, body in (("/api/channels/main/messages", {"text": "And the ocean figures?", "thread_key": m["thread_key"]}),
+                       ("/api/channels/main/messages", {"text": "Lunch on Friday?"}),
+                       (f"/api/channels/{room.id}/messages", {"text": "The ocean paper again"})):
+        ev.clear()
+        s, _h, b = owner(fe, "POST", path, body)
+        assert s == 200 and ev.wait(5) and "suggest" not in json.loads(b), body
+    fe.archive(room.id)
+    assert "suggest" not in json.loads(owner(fe, "POST", "/api/channels/main/messages", {"text": "ocean"})[2])
+    fe.project_hint = lambda text: 1 / 0
+    fe.room_projects = lambda: 1 / 0
+    assert "suggest" not in json.loads(owner(fe, "POST", "/api/channels/main/messages", {"text": "ocean"})[2])
+    assert not any("project" in c for c in json.loads(owner(fe, "GET", "/api/channels")[2]))
+
+
 def test_a_send_with_a_nonce_is_taken_once_and_a_refused_hand_in_is_a_503(fe):
     """The browser retries a send the host did not answer, with the same
     nonce: the second post answers the first row and dispatches nothing.

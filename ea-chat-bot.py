@@ -135,6 +135,9 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         from preprocessor import web_requests as _web_requests
         _web.request_context = lambda items: _web_requests.context(
             items, payload_of=lambda v: _staged_button_payload(v, consume=False))
+        # Each project room's project, and the room a new topic names (web_rooms.py).
+        from preprocessor import web_rooms as _web_rooms
+        _web.room_projects, _web.project_hint = _web_rooms.projects, _web_rooms.hint
         # Opening a request's block in Action requests is the owner's look
         # at the work case its card names, as an open on Home is
         # (case_briefing.look: "Since you last looked" counts from it).

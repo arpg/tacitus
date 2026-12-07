@@ -197,7 +197,7 @@ ASK = {"id": "start", "label": "Ask"}
 START = dict(ASK, style="primary")
 DONE = {"id": "done", "label": "Done"}
 WAITING = {"id": "waiting", "label": "Later: waiting on them"}
-OPEN = {"id": "open", "label": "Open it in Action requests", "style": "primary"}
+OPEN = {"id": "open", "label": "Open its card", "style": "primary"}
 # The same for a card that lives in the conversation that asked for it
 # (Where you answer: in the conversation): its link goes there.
 OPEN_THERE = {"id": "open", "label": "Open it in its conversation", "style": "primary"}
@@ -875,10 +875,10 @@ def _next(f: Found, src=None) -> str:
         card = (f.request or {}).get("card") if isinstance((f.request or {}).get("card"), dict) else {}
         ck = str(card.get("kind") or "")
         if ck in ("send", "bulk", "schedule"):
-            return "Nothing goes out until you tap Send in Action requests."
+            return "Nothing goes out until you tap Send on its card."
         if ck in ("event", "event_update", "event_delete"):
-            return "Your calendar does not change until you tap its button in Action requests."
-        return "It waits for your tap in Action requests."
+            return "Your calendar does not change until you tap the button on its card."
+        return "It waits for your tap on its card."
     if kind == "question":
         if _decision(f):
             return f"Once you answer, {_brand.assistant()} writes the reply. You check it before it goes."
@@ -888,7 +888,7 @@ def _next(f: Found, src=None) -> str:
         if work:
             return WORK_NEXT[work]
         if queued.get("outcome") == "drafted":
-            return "Bring its draft back to Action requests for your Send."
+            return "Bring its draft back for your Send."
         sched = str(thread.get("scheduling") or reply.get("scheduling") or "none")
         if sched == "proposes-times" and thread.get("offered_times"):
             return "Draft a reply that takes one of the times they offered, if your calendar is free."
@@ -1920,7 +1920,7 @@ class Acts:
         home, fe = self.home, self.home.fe
         hooks = getattr(home, "hooks", None) or Hooks()
         if choice == "open":
-            return {"ok": True, "said": "Opening it in Action requests.", "goto": it.get("goto") or ""}, None
+            return {"ok": True, "said": "Opening its card.", "goto": it.get("goto") or ""}, None
         if choice == "outlook":
             link = str(f.item.get("link") or "")
             if not link and f.conv and hooks.outlook is not None:
@@ -2018,7 +2018,7 @@ class Acts:
                 return {"ok": False, "said": f"{_brand.assistant()} cannot start a draft from here."}, None
             got = hooks.draft(f.lid, words, answer) or {}
             out = {"ok": bool(got.get("ok")), "said": _plain(got.get("said"), 200) or
-                   ("Drafting the reply. Its Send card comes to Action requests." if got.get("ok")
+                   ("Drafting the reply. Its Send card comes here when it is ready." if got.get("ok")
                     else "The draft did not start. Try again in a minute.")}
             # one list: the item itself says what comes next (`home`), no link
             route = _route(fe, str(got.get("channel") or ""), str(got.get("id") or "")) \

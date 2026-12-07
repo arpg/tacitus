@@ -147,7 +147,7 @@ class Bot:
         self.drafts.append((rid, words, answer))
         self.fe.store.messages[("dm", "p1")] = {"channel": "dm", "id": "p1", "thread_key": "p1"}
         return {"ok": True, "channel": "dm", "id": "p1",
-                "said": "Drafting the reply. Its Send card comes to Action requests."}
+                "said": "Drafting the reply. Its Send card comes here when it is ready."}
 
     def not_needed(self, rid, note):
         self.closed.append((rid, note))
@@ -223,7 +223,7 @@ def test_what_tacitus_would_do_next_is_chosen_from_the_record_never_made_up():
     assert "They offered 2 times to meet." in it["brief"]["standing"]
     src.replies[0]["queued"] = {"outcome": "drafted", "draft_id": "d1"}
     assert I.item(src, "reply:response-r1")["brief"]["next"] == \
-        "Bring its draft back to Action requests for your Send."
+        "Bring its draft back for your Send."
     for state in F.STATES:  # no line says yes for the owner
         for x in F.payload(state)["left"]:
             assert "yes" not in I.item(F.sources(state), x["ref"])["brief"]["next"].lower()
@@ -279,11 +279,11 @@ def test_a_request_opens_in_action_requests_and_carries_no_token():
     assert ids(it) == ["open"] and it["goto"] == "#/dm/tw41/w41"
     assert it["brief"]["what"] == "Send email: Re: Lab budget, to Pat Example."
     assert it["brief"]["due"] == "Due tomorrow."
-    assert it["brief"]["next"] == "Nothing goes out until you tap Send in Action requests."
+    assert it["brief"]["next"] == "Nothing goes out until you tap Send on its card."
     raw = json.dumps(it)
     assert "token" not in raw and "confirm" not in raw
     ev = I.item(F.sources(), "request:w42")
-    assert ev["brief"]["next"] == "Your calendar does not change until you tap its button in Action requests."
+    assert ev["brief"]["next"] == "Your calendar does not change until you tap the button on its card."
 
 
 def test_so_far_today_opens_too():
@@ -374,7 +374,7 @@ def test_draft_a_reply_starts_the_replies_draft_turn_and_goes_where_send_comes()
     fe, h, bot, _c = home()
     out, after = h.act("reply:response-r2", "draft")
     assert bot.drafts == [("response-r2", "", "")] and after is None
-    assert out == {"ok": True, "said": "Drafting the reply. Its Send card comes to Action requests.",
+    assert out == {"ok": True, "said": "Drafting the reply. Its Send card comes here when it is ready.",
                    "goto": "#/dm/p1/p1"}
 
 
