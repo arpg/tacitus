@@ -11,8 +11,9 @@
 # wrong copy would hand ea-bot a credential or a send path is typed back, and
 # the rest take one yes. Nothing changes before that screen is confirmed.
 # Then each step says what it does and why before it runs, and runs only
-# when its check finds it missing, so a second run asks nothing. The steps,
-# each with its check:
+# when its check finds it missing, so a second run asks nothing and says
+# "all done" in one line (--plan lists each step as done). The steps, each
+# with its check:
 #
 #   service-account  dscl knows ea-bot, ~/.ea is a link into its home, its copy of the
 #                    code and its own Claude Code are there, and sudo -n -u ea-bot works
@@ -281,7 +282,9 @@ mac_install_steps(){
     mac_done "$u" && continue
     todo="$todo $u"; n=$((n + 1))
   done
-  if [ -z "$todo" ] && { [ -z "$PLAN_JSON" ] || [ "$(plan_get must)" = 0 ]; }; then
+  # Every step done: one line, except under --plan, which lists each step
+  # as done so the person sees what was checked.
+  if [ "$PLAN" != 1 ] && [ -z "$todo" ] && { [ -z "$PLAN_JSON" ] || [ "$(plan_get must)" = 0 ]; }; then
     grn "The install's root steps: all done."
     return 0
   fi
@@ -297,6 +300,7 @@ mac_install_steps(){
     red "  setup's config cannot be taken as it is: $(plan_get refusals)"
   fi
   if [ "$PLAN" = 1 ]; then
+    [ -z "$todo" ] && grn "  Every step is done."
     return 0
   fi
   profile="$(plan_get profile)"
