@@ -160,5 +160,7 @@ def test_the_release_smoke_and_ci_compile_every_part():
     update = (ROOT / "scripts" / "update.py").read_text(encoding="utf-8")
     smoke = update[update.index("def smoke("):update.index("\ndef ", update.index("def smoke(") + 1)]
     assert '(tree / "preprocessor" / "chatbot").glob("*.py")' in smoke
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "python3 -m py_compile ea-chat-bot.py preprocessor/chatbot/*.py" in ci
+    workflow = ROOT / ".github" / "workflows" / "ci.yml"
+    if workflow.exists():  # an installed tree and the container's copy carry no workflows
+        assert ("python3 -m py_compile ea-chat-bot.py preprocessor/chatbot/*.py"
+                in workflow.read_text(encoding="utf-8"))
