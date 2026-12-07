@@ -125,3 +125,9 @@ def test_run_agent_records_each_run_of_a_mode_on_its_way_out(private, tmp_path):
     assert entry["fails"] == 3 and entry["error"] == "ValueError: made-up failure"
     assert run("exit 0") == 0
     assert R.load()["intake-check"]["fails"] == 0
+    # a run that posted a status line in place of its work exits 0 and is
+    # recorded as failed, with that line
+    assert run('RUN_FAILED_WHY="Claude was unavailable (made-up limit)"; exit 0') == 0
+    entry = R.load()["intake-check"]
+    assert entry["fails"] == 1 and entry["error"] == "Claude was unavailable (made-up limit)"
+    assert run("exit 0") == 0 and R.load()["intake-check"]["fails"] == 0
