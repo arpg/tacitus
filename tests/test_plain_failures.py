@@ -182,8 +182,18 @@ def test_send_schedule_event_and_edit_failures_carry_a_plain_reason():
 
 
 def test_a_turn_that_fails_says_so_in_plain_words():
+    from preprocessor.chatbot.arms import _codex_fallback_notice
     ns = _ns()
-    assert "Error: {e}" not in _fn("handle_message_async")
-    assert '"error", TURN_FAILED_LINE,' in _fn("handle_message_async")  # _failed_line posts it
+    turn = _fn("handle_message_async")
+    assert "Error: {e}" not in turn
+    # _failed_line posts the line, after the hosted model's fallback notice when the turn fell back
+    assert '"error", codex_notice + TURN_FAILED_LINE,' in turn
     line = ns["TURN_FAILED_LINE"]
     assert "Ask me again" in line and _plain(line)
+    # the notice is empty or a fixed sentence for the harness's error, never the error itself
+    assert re.findall(r"^\s*codex_notice = ([^\s(]+)", turn, re.M) == ['""', "_codex_fallback_notice"]
+    for raw in (GRAPH_404, "Permission denied: /home/made-up/.claude/projects/x/abc.jsonl",
+                "401 Unauthorized for url: https://api.example.test/v1/responses", "codex exec exited 1"):
+        notice = _codex_fallback_notice(raw, "Codex")
+        assert _plain(notice) and "/home/" not in notice and "api.example" not in notice, notice
+        assert notice.startswith(":warning: ") and "Codex" in notice and "Claude" in notice

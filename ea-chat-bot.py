@@ -11034,8 +11034,10 @@ Reminders:
             if live_cr is None:
                 harness_error = str((codex_turn_rec or {}).get("harness_error") or "no answer")
                 arm_fallback = (f"{arm}:" + harness_error)[:160]
-                if arm == "codex":
-                    codex_notice = _codex_fallback_notice(harness_error) + "\n\n"
+                # The owner is told the turn fell back, and why, by the
+                # name of the hosted model it was for (any on this harness).
+                hosted = _routing.for_model(arm)
+                codex_notice = _codex_fallback_notice(harness_error, hosted.name if hosted else arm) + "\n\n"
                 log.warning(f"model arm: {arm_fallback}; Claude takes the turn on {MODEL}")
                 run_model, run_effort = MODEL, ""
             arm, arm_env = "claude", None
