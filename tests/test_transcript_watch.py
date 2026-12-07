@@ -505,3 +505,56 @@ def test_in_a_folder_of_many_recordings_the_newest_are_read_first(env, monkeypat
     # the watched folder and three subfolders fit; the newest recording is among them
     assert res["seen"] == 3
     assert str(env.folder / "rec-7" / "meta.json") in tw.load_state()["files"]
+
+
+# ── the Settings row (WebSettings, in the bot's process) ──────────────
+
+def test_the_settings_row_lists_adds_removes_and_sets_the_choice_as_the_owner(env):
+    """The web app's Settings row: the folders named so far with each one's
+    problem, then one change per save, applied in the owner's process with
+    `how` "settings"; a refusal is the folder check's own sentence."""
+    page = tw.WebSettings()
+    assert page.get() == {"folders": [], "auto_import": False, "max": tw.MAX_FOLDERS}
+    got = page.save({"add": "~/Documents/Zoom"}, who={"credential": "cred-made-up"})
+    assert got["saved"] is True and got["folders"] == [{"path": str(env.folder.resolve()), "problem": ""}]
+    assert tw.load_config()["folders"][0]["how"] == "settings"
+    (env.home / ".hidden-notes").mkdir()
+    with pytest.raises(ValueError, match="hidden folder"):
+        page.save({"add": str(env.home / ".hidden-notes")})
+    with pytest.raises(ValueError, match="full path"):
+        page.save({"add": "Documents/Zoom"})
+    assert page.save({"auto": True})["auto_import"] is True
+    for bad in ({}, {"add": ""}, {"auto": "yes"}, {"add": "~/a", "auto": True}, {"rename": "~/a"}, ["add"]):
+        with pytest.raises(ValueError):
+            page.save(bad)
+    assert page.save({"remove": str(env.folder.resolve())})["folders"] == []
+    with pytest.raises(ValueError, match="not on the list"):
+        page.save({"remove": str(env.folder.resolve())})
+    view = json.loads((env.ea / "state" / "transcript-folders.json").read_text())
+    assert view == {"folders": [], "auto_import": True}  # the resident's copy follows
+
+
+def test_the_settings_row_changes_nothing_from_a_resident_process(env, monkeypatch):
+    """The row's save runs the owner's functions, which refuse a resident
+    process: a chat turn can still only stage a change."""
+    monkeypatch.setattr(tw, "_owner", lambda: False)
+    page = tw.WebSettings()
+    assert page.get()["folders"] == []
+    for body in ({"add": str(env.folder)}, {"auto": True}):
+        with pytest.raises(ValueError, match="Only your own process"):
+            page.save(body)
+    monkeypatch.setattr(tw, "_owner", lambda: True)
+    assert tw.load_config() == {"folders": [], "auto_import": False}
+
+
+def test_home_s_settings_page_serves_the_row_beside_it(env):
+    """The bot's web wiring makes Home's Settings page, which registers the
+    row's page beside it once (`/api/settings/transcripts`)."""
+    import home_screen
+    fe = types.SimpleNamespace(settings_pages={}, cfg={}, home=None)
+    home_screen.HomeSettings(fe)
+    page = fe.settings_pages["transcripts"]
+    assert isinstance(page, tw.WebSettings)
+    home_screen.HomeSettings(fe)
+    assert fe.settings_pages["transcripts"] is page
+    home_screen.HomeSettings(types.SimpleNamespace(cfg={}, home=None))  # a front end with no pages: nothing

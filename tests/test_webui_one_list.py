@@ -207,9 +207,9 @@ def test_needs_you_is_part_of_home_with_one_count(app):
     block.locator("> button").click()
     expect(block.get_by_role("button", name="Tell Tacitus", exact=True)).to_be_disabled()             # the note's, empty
     block.get_by_role("link", name="Open it there").click()
-    expect(page.locator("#talk-name")).to_have_text("example-project")       # its room, its thread
+    expect(page.locator("#talk-name")).to_have_text("Example project")       # its room, its thread
     page.evaluate("location.hash = '#/needs'")
-    expect(page.locator("#talk-name")).to_have_text("example-project")       # no Needs you place: the conversation stays
+    expect(page.locator("#talk-name")).to_have_text("Example project")       # no Needs you place: the conversation stays
     expect(page.locator(".h-page")).to_be_visible()
     assert not errors, errors
 

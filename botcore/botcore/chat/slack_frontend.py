@@ -537,7 +537,7 @@ class SlackFrontend(ChatFrontend):
             "  _italic_ (underscore), :emoji_shortcodes: (not unicode)"),
         "confirm_location": "the Send button is in your DM",
         # The place where every card waits, as a sentence names it ("is in
-        # your DM"); the web chat's is "Action requests".
+        # your DM"); the web chat's is "your list on Home".
         "card_place": "your DM",
         "confirm_sentence": (
             "Every :lock: block (Send, Create, Schedule) is posted to the user's DM "

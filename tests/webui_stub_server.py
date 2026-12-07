@@ -73,8 +73,12 @@ does; `room_changes` records each. A fixed place answers 400 (the EA
 channel and the DM to a mute too), a name another room has 409. The
 digests start muted, as the bot's do.
 
-The room's row names its project ({"id", "name"}), as the bot's
-room_projects does, and a new topic posted in the EA channel whose words
+The room's row in /api/channels names its project ({"id", "name"}), as
+the bot's room_projects does; a `channel` event and a change's answer
+carry no project, as the bot's store gives them. A rename of a project
+room renames its project too (project_rename, a name typed with spaces),
+and a new room (add_room) is bound to its project in /api/channels. A
+new topic posted in the EA channel whose words
 hold a key of `hints` (by default "example project") answers with
 `suggest`, that room, as the bot's project_hint does.
 
@@ -116,7 +120,10 @@ Settings page `home` reads `home_settings` and records each change in
 bot's tick does. Beside Home, GET /api/settings/sky answers the sky's
 settings (`sky`, SKY unless a test gives its own; False: a bot without
 them) and POST changes them, each body in `sky_posts` (answered `sky_delay`
-seconds later); POST /api/home/here
+seconds later). With `transcripts` ({"folders": [{"path", "problem"}],
+"auto_import"}), GET /api/settings/transcripts answers the watched folders
+and POST makes one change (transcripts_change), each body in
+`transcript_posts`; POST /api/home/here
 (the tile's "Where am I?") records each body in `heres`. POST
 /api/home/commute (the commute card's prepare, start and Not today)
 records each body in `commute_posts` and answers `commute_delay` seconds
@@ -455,7 +462,7 @@ class Stub:
                  rooms: bool | None = None, debug: bool | None = None, status: dict | None = None,
                  home: dict | None = None, details: bool | None = None, home_src=None,
                  one_list: bool = False, sky: dict | bool | None = None, brand: dict | None = None,
-                 cards_in_thread: bool = False, quick: bool | None = None):
+                 cards_in_thread: bool = False, quick: bool | None = None, transcripts: dict | None = None):
         self.cond = threading.Condition()
         # /api/me's `brand` (docs/brand.md): None leaves it out, as a bot from before it did. With a
         # `manifest` the stub serves that file as the bot writes it: the app's web manifest with the
@@ -554,6 +561,11 @@ class Stub:
         self.quick_posts: list[dict] = []
         if quick is not None:
             self.settings.append("quick")
+        # The watched transcript folders' page (/api/settings/transcripts): None, a bot without it.
+        self.transcripts = dict(transcripts, folders=list(transcripts.get("folders") or [])) if transcripts is not None else None
+        self.transcript_posts: list[dict] = []
+        if transcripts is not None:
+            self.settings.append("transcripts")
         self.push = push
         self.subscriptions = list(subscriptions or [])
         self.routing = json.loads(json.dumps(ROUTING))
@@ -726,6 +738,32 @@ class Stub:
         waiting = ({"waiting": sum(self.waiting(cid).values()) + sum(1 for j in self.elsewhere() if j["waiting"])}
                    if self.channels[cid]["kind"] == "dm" else {})
         return {**self.channels[cid], "last_at": last, **self.counts(cid), **hidden, **waiting}
+
+    def transcripts_change(self, body: dict) -> tuple[int, dict]:
+        """One change to the watched folders, as transcript_watch.WebSettings
+        makes it: (status, the page or the refusal). A path that is not a full
+        one, or one with a hidden part, is refused in the bot's words."""
+        t, (key, value) = self.transcripts, (next(iter(body.items())) if len(body) == 1 else ("", None))
+        if key == "add" and isinstance(value, str) and value.strip():
+            path = value.strip()
+            if not path.startswith(("/", "~")):
+                return 400, {"error": "Give the folder's full path, such as ~/Documents/Zoom."}
+            if any(p.startswith(".") for p in path.split("/")[1:]):
+                return 400, {"error": "That is a hidden folder. Name a folder you can see in Finder or Files."}
+            if path not in [f["path"] for f in t["folders"]]:
+                t["folders"].append({"path": path, "problem": ""})
+        elif key == "remove" and isinstance(value, str):
+            t["folders"] = [f for f in t["folders"] if f["path"] != value]
+        elif key == "auto" and isinstance(value, bool):
+            t["auto_import"] = value
+        else:
+            return 400, {"error": "Name a folder to add or remove, or pick how new transcripts come."}
+        return 200, {**t, "max": 10, "saved": True}
+
+    def channel_event(self, cid: str) -> dict:
+        """A channel's `channel` event: its row with no `project`, as the
+        bot's store emits it (only /api/channels adds the room's project)."""
+        return {k: v for k, v in self.channel_row(cid).items() if k != "project"}
 
     def waiting(self, channel: str) -> dict:
         """{thread key: its cards whose buttons still act}, as the bot counts
@@ -1276,11 +1314,10 @@ class Stub:
         with self.cond:
             slug = re.sub(r"[^a-z0-9]+", "-", project.lower()).strip("-")
             row = {"id": f"r{len(self.channels) + 1}", "name": f"ea-{slug}", "kind": "room",
-                   "archived": False, "color": ROOM_COLORS[0]}
+                   "archived": False, "color": ROOM_COLORS[0], "project": {"id": slug, "name": project}}
             self.channels[row["id"]] = row
-            out = self.channel_row(row["id"])
             self.eseq += 1
-            self.events.append((self.eseq, "channel", out))
+            self.events.append((self.eseq, "channel", self.channel_event(row["id"])))
             self.cond.notify_all()
             return row
 
@@ -1309,11 +1346,13 @@ class Stub:
             self.room_changes.append({"id": cid, **fields})
             if any(row.get(k) != v for k, v in fields.items()):
                 row.update(fields)
-                out = self.channel_row(cid)
+                if name is not None and row.get("project"):
+                    # the project follows its room's name (project_rename, a name typed with spaces)
+                    row["project"] = {**row["project"], "name": name.removeprefix("ea-")}
                 self.eseq += 1
-                self.events.append((self.eseq, "channel", out))
+                self.events.append((self.eseq, "channel", self.channel_event(cid)))
                 self.cond.notify_all()
-            return 200, self.channel_row(cid)
+            return 200, self.channel_event(cid)
 
     def drop_streams(self, refuse: int = 0) -> None:
         """Close every open event stream; the next `refuse` stream
@@ -1761,6 +1800,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, s.home_settings)
         if parts == ["settings", "sky"] and s.sky is not None:
             return self._json(200, s.sky)
+        if parts == ["settings", "transcripts"] and s.transcripts is not None:
+            return self._json(200, {**s.transcripts, "max": 10})
         if parts == ["settings", "passkey"] and "passkey" in s.settings:
             return self._json(200, s.passkey)
         if parts == ["home"] and s.home is not None:
@@ -1978,6 +2019,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "vote is up or down, with the greeting's text"})
             s.votes.append(body)
             return self._json(200, {"ok": True, "vote": body["vote"]})
+        if parts == ["settings", "transcripts"] and s.transcripts is not None:
+            body = json.loads(self._body() or b"{}")
+            s.transcript_posts.append(body)
+            return self._json(*s.transcripts_change(body))
         if parts == ["settings", "home"] and "home" in s.settings:
             body = json.loads(self._body() or b"{}")
             s.home_posts.append(body)

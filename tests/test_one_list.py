@@ -292,7 +292,7 @@ def _fe(tmp_path, **home):
     return f
 
 
-def test_the_switch_is_on_with_home_and_off_in_shadow_or_when_the_block_says_so(tmp_path):
+def test_the_switch_is_on_with_home_and_off_in_shadow_whatever_the_block_says(tmp_path):
     f = _fe(tmp_path)
     assert f.one_list is False                                       # no Home: the cards stay
     f.home = object()
@@ -301,7 +301,7 @@ def test_the_switch_is_on_with_home_and_off_in_shadow_or_when_the_block_says_so(
     assert f.one_list is False                                       # a shadow: the primary's DM
     g = _fe(tmp_path / "b", one_list=False)
     g.home = object()
-    assert g.one_list is False
+    assert g.one_list is True                                        # the old In Action requests: no such list now
     from chat.shadow_frontend import ShadowFrontend
     assert ShadowFrontend.one_list.fget(None) is False
     from chat.base import ChatFrontend
@@ -331,8 +331,8 @@ def test_action_requests_and_its_count_leave_out_what_home_holds(tmp_path):
         assert f.store.channel("dm")["waiting"] == 2
         every = f.store.requests("dm", every=True)["waiting"]
         assert len(every) == 6                                       # the bot's own read sees them all
-        f.cfg["home"] = {"one_list": False}                          # Settings, In Action requests
-        assert len(f.requests()["waiting"]) == 6 and f.store.channel("dm")["waiting"] == 6
+        f.cfg["home"] = {"one_list": False}                          # the old In Action requests reads as one list
+        assert len(f.requests()["waiting"]) == 2 and f.store.channel("dm")["waiting"] == 2
     finally:
         f.stop()
 
@@ -600,7 +600,7 @@ def test_a_note_goes_to_the_conversation_and_done_is_its_mark_done_after_the_und
 
 def test_the_conversations_name_what_they_are_about(threads):
     """_needs: a thread's cards and id-shaped words, an item's own
-    conversation, its room."""
+    conversation, its room (by its project's name where it has one)."""
     item_threads.record("conv-r2", "main", "t3")
     item_threads.record("case:lc-1", "r1", "t4")
 
@@ -621,6 +621,11 @@ def test_the_conversations_name_what_they_are_about(threads):
     assert set(rows) == {"t3", "t4", "t5"}
     assert rows["t3"]["_convs"] == ["conv-r2"] and rows["t4"]["_ids"] == ["lc-1"]
     assert rows["t4"]["_room"] == "lab-budget" and "task-s2" in rows["t5"]["_ids"]
+    # a project room's conversation names its project, as the top bar's colour does
+    fe.projects_of_rooms = lambda: {"r1": {"id": "lab-budget", "name": "Lab budget 2027"}}
+    assert {r["thread_key"]: r for r in H._needs(fe)}["t4"]["_room"] == "Lab budget 2027"
+    fe.projects_of_rooms = lambda: 1 / 0  # unreadable: the room's own name
+    assert {r["thread_key"]: r for r in H._needs(fe)}["t4"]["_room"] == "lab-budget"
 
 
 # ── Edit stays in one conversation ───────────────────────────────────

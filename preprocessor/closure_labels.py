@@ -142,7 +142,7 @@ _CARD_TITLE_KINDS = (
 )
 # The one-line pointer to a card in the DM, which the web chat names
 # Action requests (thread_state.POINTER_RE reads its link).
-_POINTER_RE = re.compile(r"\bin (?:your DM|Action requests)\b", re.I)
+_POINTER_RE = re.compile(r"\bin (?:your DM|Action requests|your list on Home)\b", re.I)
 
 # The subject of an owner's ask, by the closure analysis's regexes over
 # the first owner message (scheduling intent wins over drafting).
@@ -189,6 +189,7 @@ _RULE_IDS = (
     ("phone waits", "2a-device-pending"),
     ("Its card in Direct messages waits", "2b-linked-card"),
     (_ts.CARD_WAITS, "2b-linked-card"),
+    (_ts.CARD_WAITS_LIST, "2b-linked-card"),
     ("Its card was handled", "2b-linked-card"),
     ("Its cards were handled", "2b-linked-card"),
     ("phone was approved", "2a-device-settled"),

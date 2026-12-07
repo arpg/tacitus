@@ -192,7 +192,7 @@ def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(
     wait_for(lambda: [t for t in empty.all_inner_texts() if JARGON.search(t)], equals=[])
     page.evaluate("location.hash = '#/r1'")
     expect(page.locator("#messages .empty")).to_have_text("Write your message below. It starts a new topic.")
-    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
     page.locator("#channel-list .chip").first.click()
     if size == "phone":
         wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])

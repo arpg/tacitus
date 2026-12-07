@@ -2984,7 +2984,7 @@ def main(argv=None) -> int:
         return _err("decline needs --quote with the owner's own words")
     if args.cmd == "decline" and not _is_owner() and _work_order_run(args.quote):
         return _err("A pasted return block cannot decline a case: the decline waits for the owner's tap "
-                    "on the case's card in Action requests. Tell the owner it is there.")
+                    "on the case's card on Home. Tell the owner it is there.")
     if args.cmd == "migrate" and not args.apply:
         # A dry run opens the ledger read-only: it writes nothing at all.
         led = _ledger()

@@ -1121,7 +1121,7 @@
    {
     "_case": "case-form-a143997b80",
     "ask": "About the form: Travel approval: ",
-    "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer in Action requests.",
+    "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer on its card.",
     "due": 1795676399.0,
     "fire": false,
     "id": "case:case-form-a143997b80",
@@ -1265,14 +1265,14 @@
     "steps": [],
     "text": "Now\n- Next due Wed, Nov 25, in 5 days: Travel approval.\n\nWhat was asked\n- Form: Travel approval.\n- You have not answered yet.\n\nThe forms\n- Travel approval: due Wed, Nov 25, not answered yet, how to send it is not known\n\nWhat came in\n- Nothing yet.\n\nStill missing\n- The answers.\n- How to send 1 form."
    },
-   "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer in Action requests.",
+   "detail": "asked Nov 20, due Wed Nov 25. Will you fill it in? Answer on its card.",
    "kept": "",
    "kind": "case",
    "label": "Form request",
    "ref": "case:case-form-a143997b80",
    "row_version": "",
    "title": "Will you fill it in? Form: Travel approval.",
-   "version": "757ae143f74affaa"
+   "version": "4bc850c32f4231d9"
   },
   "case:case-review-a70bab8ecd": {
    "brief": {

@@ -119,8 +119,9 @@ BRIEFING_PLACES = ("home", "post")
 DEFAULT_BRIEFING = "home"
 # Where a card a conversation asked for goes (Settings, Home, Where you
 # answer; the web block's `home.cards`): "thread", in that conversation
-# under the reply, or "dm", in Action requests with the bot's pointer in the
-# conversation. WebFrontend.cards_in_thread reads the same rule.
+# under the reply with Home's item linking to it, or "dm", in Home's item
+# itself with the bot's pointer in the conversation.
+# WebFrontend.cards_in_thread reads the same rule.
 CARD_PLACES = ("thread", "dm")
 DEFAULT_CARDS = "thread"
 # The item registry (item_registry.py): "off" runs nothing; "shadow" builds
@@ -3024,10 +3025,14 @@ class _Briefing:
 
 def card_place(block: dict | None, default: str = DEFAULT_CARDS) -> str:
     """Where a card a conversation asked for goes (CARD_PLACES): the block's
-    `cards`; with none, `default`, the front end's (cards_default: "thread"
-    for a new install, "dm" for one from before this choice, which keeps its
-    cards in Action requests until the owner picks)."""
+    `cards`; with none, `default`, the front end's (cards_default). A block
+    that says `"one_list": false` (the old answer In Action requests, a list
+    the app no longer has) reads as the default for a new install,
+    DEFAULT_CARDS, whatever `cards` it holds: the stored words stay until
+    the owner's next pick."""
     block = block if isinstance(block, dict) else {}
+    if block.get("one_list") is False:
+        return DEFAULT_CARDS
     if block.get("cards") in CARD_PLACES:
         return block["cards"]
     return default if default in CARD_PLACES else DEFAULT_CARDS
@@ -3046,13 +3051,13 @@ def cards_default(fe) -> str:
 def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
     """The web block's `home` settings with their defaults: {"tone", "push",
     "briefing", "one_list", "cards", "evening"}. `push` (LEVELS) is how hard
-    the line at the top pushes, plain unless the block says otherwise. `one_list` (true unless the
-    block says false) is where the owner answers: on Home, with Action
-    requests holding only what needs the lock (WebFrontend.one_list), or the
-    cards in Action requests as before. `cards` (card_place, with `cards`
-    the front end's default) is where a card a conversation asked for goes,
-    with one list on: "thread" puts it in that conversation
-    (WebFrontend.cards_in_thread). `evening` (true unless the block says false)
+    the line at the top pushes, plain unless the block says otherwise. `one_list` is
+    always true: the owner answers on Home (WebFrontend.one_list), and a
+    block's `"one_list": false` (the old In Action requests, a list the app
+    no longer has) reads as the default for a new install (card_place).
+    `cards` (card_place, with `cards` the front end's default) is where a
+    card a conversation asked for goes: "thread" puts it in that
+    conversation (WebFrontend.cards_in_thread). `evening` (true unless the block says false)
     is the short list after work (build, evening()). `registry`
     (REGISTRY_MODES) is there only when the block sets it to other than
     "off"; the Settings page never shows it and a save keeps it."""
@@ -3061,7 +3066,7 @@ def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
     tone = block.get("tone") if block.get("tone") in TONES else DEFAULT_TONE
     push = block.get("push") if block.get("push") in LEVELS else DEFAULT_LEVEL
     place = block.get("briefing") if block.get("briefing") in BRIEFING_PLACES else DEFAULT_BRIEFING
-    out = {"tone": tone, "push": push, "briefing": place, "one_list": block.get("one_list") is not False,
+    out = {"tone": tone, "push": push, "briefing": place, "one_list": True,
            "cards": card_place(block, cards), "evening": block.get("evening") is not False}
     if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
         out["registry"] = block["registry"]
@@ -3072,20 +3077,19 @@ def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
 
 # The Settings page's words for where the owner answers (a radio's value:
 # one list and where a conversation's card goes) and for after work, and
-# back.
-ANSWER_PLACES = {"thread": (True, "thread"), "home": (True, "dm"), "requests": (False, "dm")}
+# back. "requests" (In Action requests, from an older copy of the app) saves
+# as the default for a new install, as card_place reads a block that holds it.
+ANSWER_PLACES = {"thread": (True, "thread"), "home": (True, "dm"), "requests": (True, DEFAULT_CARDS)}
 EVENING_SHAPES = {"short": True, "whole": False}
 
 
 def _page(settings: dict) -> dict:
-    """The settings as the Settings page reads them: `answers` "thread",
-    "home" or "requests" for one list and the card's place, `evening`
-    "short" or "whole"; never `registry` or `commute`."""
+    """The settings as the Settings page reads them: `answers` "thread" or
+    "home" for the card's place, `evening` "short" or "whole"; never
+    `registry` or `commute`."""
     out = {k: v for k, v in settings.items()
            if k not in ("one_list", "cards", "registry", "evening", "commute")}
-    one = settings.get("one_list", True)
-    out["answers"] = ("requests" if not one else
-                      "thread" if settings.get("cards", DEFAULT_CARDS) == "thread" else "home")
+    out["answers"] = "thread" if settings.get("cards", DEFAULT_CARDS) == "thread" else "home"
     out["evening"] = "short" if settings.get("evening", True) else "whole"
     return out
 
@@ -3941,7 +3945,8 @@ def _needs(fe) -> list[dict]:
     listed them (WebStore.needs, named), each with what it names: the
     ledger ids and mail conversations of its cards and text
     (thread_state.link_keys), the keys of the items whose one conversation
-    it is (item_threads), and its room's name."""
+    it is (item_threads), and its room's project by name (else the room's
+    own name)."""
     store = fe.store
     rows = [r for r in store.needs() if r.get("state") == "needs_you"]
     named = getattr(fe, "named", None)
@@ -3978,6 +3983,7 @@ def _needs(fe) -> list[dict]:
         r["_asks"] = ts.asks_owner(msgs, now) if msgs is not None else {"at": now, "age": 0.0}
         found.append((r, list(ids), list(convs)))
     real = _real_ids({i for _r, ids, _c in found for i in ids})
+    projects = _room_projects(fe) if found else {}
     for r, ids, convs in found:
         ch, tk = str(r.get("channel") or ""), str(r.get("thread_key") or "")
         keys = by_thread.get((ch, tk), [])
@@ -3987,8 +3993,19 @@ def _needs(fe) -> list[dict]:
         r["_convs"] = convs + [k for k in keys if not k.startswith(("row:", "case:"))]
         chan = store.channel(ch) or {}
         if chan.get("kind") == "room":
-            r["_room"] = str(chan.get("name") or "").removeprefix("ea-")
+            r["_room"] = (projects.get(ch) or {}).get("name") or str(chan.get("name") or "").removeprefix("ea-")
     return rows
+
+
+def _room_projects(fe) -> dict:
+    """{room id: {"id", "name"}}: each project room's project, as the top
+    bar's colours name it (WebFrontend.projects_of_rooms); {} without it."""
+    got = getattr(fe, "projects_of_rooms", None)
+    try:
+        out = got() if callable(got) else {}
+    except Exception:
+        return {}
+    return out if isinstance(out, dict) else {}
 
 
 def _wait_s() -> float:
@@ -4132,10 +4149,23 @@ class HomeSettings:
     """The Home page of the web chat's Settings (/api/settings/home): the
     greeting's tone and push level, and where the briefing goes. A save writes the web
     block's `home` in the owner-private chat.json, as the Notifications page
-    does (web_notify_settings._rewrite)."""
+    does (web_notify_settings._rewrite). The bot's web wiring makes it; it
+    registers the watched transcript folders' page beside it
+    (transcript_watch.WebSettings, /api/settings/transcripts) where the
+    front end has none yet."""
 
     def __init__(self, fe) -> None:
         self.fe = fe
+        pages = getattr(fe, "settings_pages", None)
+        if isinstance(pages, dict) and "transcripts" not in pages:
+            try:
+                try:
+                    import transcript_watch as tw
+                except ModuleNotFoundError:
+                    from preprocessor import transcript_watch as tw
+                pages["transcripts"] = tw.WebSettings()
+            except Exception as e:
+                log.warning("home: the transcript folders' Settings page is not served: %s", e)
 
     def _home(self) -> Home | None:
         return getattr(self.fe, "home", None)
@@ -4163,7 +4193,7 @@ class HomeSettings:
                 changes[k] = v
             elif k == "answers":
                 if v not in ANSWER_PLACES:
-                    raise ValueError("You answer in the conversation, on Home or in Action requests.")
+                    raise ValueError("You answer in the conversation or on Home.")
                 changes["one_list"], changes["cards"] = ANSWER_PLACES[v]
             elif k == "evening":
                 if v not in EVENING_SHAPES:

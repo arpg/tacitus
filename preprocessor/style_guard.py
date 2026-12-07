@@ -51,16 +51,18 @@ def strip_em_dashes(text: str) -> tuple[str, int]:
 # ── where a card's button is: the bot's own pointer says it ──────────
 # The bot posts a one-line pointer to every :lock: card in the thread that
 # asked for it (ea-chat-bot._post_dm_breadcrumb). A reply that says where
-# the card is as well ("The Send button is on the card in Action requests.")
-# says it twice, so that clause goes; the rest of the reply stays.
+# the card is as well ("The Send button is on its card on Home.") says it
+# twice, so that clause goes; the rest of the reply stays. Action requests
+# is the name the place had while it was a list of its own.
 
-_PLACE = (r"(?:\*\*|_)?(?:Action requests|(?:[Yy]our|[Tt]he) DM(?: with the bot)?"
-          r"|[A-Z][\w.'-]*['’]s DM)(?:\*\*|_)?")
+_PLACE = (r"(?:\*\*|_)?(?:Action requests|(?:[Yy]our|[Tt]he) list on Home"
+          r"|(?:[Yy]our|[Tt]he) DM(?: with the bot)?|[A-Z][\w.'-]*['’]s DM)(?:\*\*|_)?")
 _THING = (r"(?:(?:[Tt]he|[Ee]ach|[Ii]ts|[Tt]heir|[Yy]our)\s+)?"
           r"(?:(?:\*\*|`)?[A-Za-z:]+(?:\*\*|`)?\s+(?:and\s+(?:\*\*|`)?[A-Za-z]+(?:\*\*|`)?\s+)?)?"
           r"(?:buttons?|cards?|blocks?)")
 _POINTER_CLAUSE = re.compile(
-    _THING + r"\s+(?:is|are|sits?|waits?)\s+(?:on\s+(?:the|its|their)\s+cards?\s+)?in\s+" + _PLACE)
+    _THING + r"\s+(?:is|are|sits?|waits?)\s+(?:on\s+(?:the|its|their)\s+cards?\s+)?"
+    r"(?:in\s+" + _PLACE + r"|on\s+(?:\*\*|_)?Home\b(?:\*\*|_)?)")
 # Where the clause may start: a sentence's start, or a joint inside it.
 _JOINT = re.compile(r"(?:[.!?]\s+|[;:]\s+|,?\s+and\s+|,\s+)")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")

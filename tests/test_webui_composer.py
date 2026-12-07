@@ -162,7 +162,7 @@ def test_a_draft_stays_with_its_conversation_and_goes_with_the_send(app):
     wait_for(lambda: page.input_value("#text"), equals="")
     page.fill("#text", "a new one")
     page.locator("#channel-list .chip.room").first.click()
-    expect(page.locator("#talk-name")).to_have_text("example-project")
+    expect(page.locator("#talk-name")).to_have_text("Example project")
     wait_for(lambda: page.input_value("#text"), equals="")
     page.locator("#channel-list .chip").first.click()
     expect(page.locator("#talk-name")).to_have_text("Tacitus")

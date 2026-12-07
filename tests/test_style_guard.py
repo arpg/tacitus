@@ -139,12 +139,19 @@ def test_the_reply_drops_its_own_sentence_about_where_the_send_button_is():
         ("Accepted Tuesday 3 PM, and the Create and Send buttons are in Sam's DM.", "Accepted Tuesday 3 PM."),
         (":email: I made a reply draft to Pat. The Send button is in Action requests. It offers Tuesday.",
          ":email: I made a reply draft to Pat. It offers Tuesday."),
+        # where the place is now: the cards are on Home
+        (":email: Draft created to Pat re: Budget.\nThe Send button is on its card on Home.",
+         ":email: Draft created to Pat re: Budget."),
+        ("Both drafts are ready. The **Send** and **Create** buttons are on **Home**.", "Both drafts are ready."),
+        ("I drafted the reply; the Send card is in your list on Home. It offers Tuesday.",
+         "I drafted the reply. It offers Tuesday."),
     ]:
         assert strip(text)[0] == want, text
     # a sentence with words of its own about the card stays, and so does code
     for text in ("The card in Action requests shows the old body, so I revised it.",
                  "I kept the draft (the Send button is in Action requests) as it was.",
                  "Use `The Send button is in Action requests.` as the test line.",
+                 "Home lists the card on top, so open it there.",
                  "Nothing to send today."):
         assert strip(text) == (text, 0), text
 
