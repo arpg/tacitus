@@ -3313,9 +3313,9 @@ function shape() {
   const b = document.body.classList, home = homeOn(), narrow = !WIDE.matches;
   const side = home && narrow && window.innerWidth >= 640 && bare > 0 && bare < window.innerWidth;
   if (side !== b.contains('side')) { b.toggle('side', side); if (side) b.remove('talk'); }
-  const inTalk = wasKeyboard && Boolean(lastField && lastField.isConnected && $('thread').contains(lastField));
-  const full = inTalk || (home && narrow && !side && bare < 480 && b.contains('talk'));
-  [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && wasKeyboard && !inTalk],
+  const holds = (pane) => wasKeyboard && Boolean(lastField && lastField.isConnected && $(pane).contains(lastField)); // a dialog's field: neither
+  const full = holds('thread') || (home && narrow && !side && bare < 480 && b.contains('talk'));
+  [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && holds('threads')],
     ['flat', side || full]].forEach(([c, on]) => b.toggle(c, on));
   const bar = $('channels').getBoundingClientRect();
   if (bar.height) document.body.style.setProperty('--sheet-top', `${Math.round(bar.bottom)}px`); // the sheet stops under the colours
