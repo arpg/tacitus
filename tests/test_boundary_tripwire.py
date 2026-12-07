@@ -296,6 +296,8 @@ UNLISTED = {
                                      "owner-private directory (_private_state)",
     "preprocessor/chatbot/replies.py": "its atomic writes are the Replies cards, the drafting turns and "
                                        "Home's notes, in the owner-private directory (_private_state)",
+    "preprocessor/chatbot/sched_dialogue.py": "its one atomic write is the scheduling dialogue's seen list, "
+                                              "in the owner-private directory (_private_state)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",
     "preprocessor/graph_client.py": "the --align --write path of its CLI, after a Graph sign-in",
     "preprocessor/gate_passkey_page.py": "its one atomic write is the passkey request, in the owner-private directory",

@@ -210,6 +210,21 @@ the one turn that reads each.""",
                "_open_project_channel", "_post_send_confirmation", "_proposal_mail_links",
                "_replace_buttons_with_status", "_resolve_dm_channel", "_rooms_on",
                "_verify_button_user", "handle_message_async"]),
+
+    dict(module="sched_dialogue", title="The proactive scheduling dialogue",
+         doc="""The proactive scheduling dialogue (docs/SCHEDULING.md): a scheduling
+request the scheduling check queued, opened as a conversation in the
+scheduling channel, with its acceptance and follow-up turns; the holds on
+the times a sent offer promised (offer_holds), and the invite a confirming
+reply leaves (invite_offer) with its Send invite button.""",
+         # The queue's path stays in the bot, which makes it from EA_DIR at its
+         # start; its section header stays above it.
+         spans=[dict(first="SCHED_PROACTIVE_SEEN", last="scheduling_proactive_loop", comments="stay")],
+         bind=["CHANNEL_ID", "FRONTEND", "SCHED_CHANNEL_ID", "SCHED_PROACTIVE_QUEUE", "_CARDS",
+               "_USER_FIRST_NAME", "_card_value", "_graph_json", "_load_button_payloads",
+               "_post_event_confirmation", "_post_staged_action", "_reject_if_stale_confirmation",
+               "_replace_buttons_with_status", "_resident_text", "_verify_button_user",
+               "handle_message_async"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
