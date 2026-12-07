@@ -1027,9 +1027,11 @@ function renderMsg(m) {
 /* -- Channels and threads ------------------------------------------- */
 
 const chan = (id) => S.channels.find((c) => c.id === id);
-const KIND_NAMES = { main: 'Ask Tacitus', dm: 'Action requests', sched: 'Scheduling', digest: 'Mail digests' }; // a room: its name, no "ea-"
+const KIND_NAMES = { main: 'Ask Tacitus', dm: 'Action requests', sched: 'Scheduling', digest: 'Mail digests' };
 const kindName = (kind) => (kind === 'main' ? `Ask ${B.assistant}` : KIND_NAMES[kind]); // Ask takes the assistant's own name
-const channelName = (c) => (c ? kindName(c.kind) || String(c.name || c.id).replace(/^ea-(?=.)/, '') : '');
+// A project room shows its project's name (the room row's `project`); a room with none, its own name with no "ea-".
+const roomSlug = (c) => String(c.name || c.id).replace(/^ea-(?=.)/, '');
+const channelName = (c) => (c ? kindName(c.kind) || (c.project || {}).name || roomSlug(c) : '');
 const hashFor = (ch, tk) => '#/' + enc(ch) + (tk ? '/' + enc(tk) : '');
 
 // The thread on screen shows no count while the page is in view: the owner is reading it (readSoon).
@@ -1160,13 +1162,19 @@ function talkHead() {
   $('tag').hidden = !c || c.kind !== 'main' || !(rooms().length || roomsOn());
   if (room && S.tag) setTag('');
 }
+// Earlier's filters, as the old thread list had them: a topic by its sticker, or one with messages not yet read.
+const EARLIER_BY = [['', 'All'], ['unread', 'Unread'], ['needs_you', 'Needs you'], ['waiting', 'Waiting'], ['done', 'Done']];
+const earlierFits = (p) => { const k = tkey(p.channel, threadOf(p));
+  return !S.earlierBy || (S.earlierBy === 'unread' ? countOf(k) > 0 : (S.states.get(k) || {}).state === S.earlierBy); };
 function drawEarlier() {
-  const terms = wordsOf(fold($('earlier-q').value.trim())), places = talkPlaces();
+  const terms = wordsOf(fold($('earlier-q').value.trim())), places = talkPlaces(), by = EARLIER_BY.find(([k]) => k === (S.earlierBy || ''));
   const rows = newest(places.flatMap((ch) => topicsOf(ch).map((p) => ({ ...p, channel: ch }))))
-    .filter((p) => !terms.length || fits(terms, threadTitle(p)));
+    .filter((p) => (!terms.length || fits(terms, threadTitle(p))) && earlierFits(p));
   const more = places.filter((ch) => (S.threads.get(ch) || {}).more);
+  $('earlier-by').replaceChildren(...EARLIER_BY.map(([k, label]) => h('button', { type: 'button', class: 'chip-f' + (k === by[0] ? ' on' : ''),
+    'aria-pressed': String(k === by[0]), onclick: () => { S.earlierBy = k; drawEarlier(); } }, label)));
   $('earlier-list').replaceChildren(...[...rows.map((p) => threadCard(p, p.channel, places.length > 1)),
-    rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : 'No topics yet.'),
+    rows.length ? null : h('p', { class: 'empty' }, terms.length ? 'No topic has those words.' : by[0] ? `No topic here is ${by[1].toLowerCase()}.` : 'No topics yet.'),
     more.length ? h('button', { type: 'button', class: 'btn plain more', onclick: () => more.forEach((ch) => loadThreads(ch, true)) }, 'Show older topics') : null].filter(Boolean));
 }
 function closeEarlier() {
@@ -1526,7 +1534,7 @@ function renderHome(box) {
   // What waits for later, folded at the bottom, in the server's words: what the evening or travel holds, then what the owner said Not done to.
   const f = x.fold;
   const held = f ? h('details', { class: 'h-card h-peek', open: was('h-peek') }, h('summary', {}, f.summary),
-    f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held')) : null;
+    f.line ? h('p', { class: 'h-fold-line' }, f.line) : null, items(x.held, f.label, 'held'), doneAll(x.held)) : null;
   const q = x.question;
   if (q) {
     main.push(h('section', { class: 'h-card h-question' }, h('h2', {}, `One question (${q.left} left)`), h('p', {}, q.text),
@@ -1554,10 +1562,13 @@ function renderHome(box) {
   side.push(cal.length ? h('details', { class: 'h-card h-cal', open: was('h-cal') }, h('summary', {}, `Today's calendar (${cal.length})`),
     h('ul', {}, cal.map((e) => h('li', { class: e.past ? 'past' : null }, h('time', {}, e.all_day ? 'All day' : `${hm(e.start)} to ${hm(e.end)}`), h('span', { class: 'h-title' }, e.title)))))
     : h('p', { class: 'h-card h-cal-none' }, 'Nothing on your calendar today.'));
-  // To read: the newest mail digests, each opening beside Home; a digest not yet read carries its count.
+  // To read: the newest mail digests, each opening beside Home; a digest not yet read carries its count. Its menu
+  // mutes or unmutes the digests, as a colour's menu does a project.
   const dg = S.channels.find((c) => c.kind === 'digest' && !c.archived && !c.hidden), reads = dg ? newest(topicsOf(dg.id)).slice(0, 4) : [];
   if (reads.length) {
-    side.push(h('section', { class: 'h-card h-read' }, h('h2', {}, 'To read'), h('ul', {}, reads.map((p) => {
+    side.push(h('section', { class: 'h-card h-read' }, h('div', { class: 'h-read-head' }, h('h2', {}, 'To read'), h('button', { type: 'button',
+      class: 'icon h-read-menu', 'aria-label': 'Mail digests: options', 'aria-haspopup': 'dialog', onclick: () => roomMenu(dg.id) }, '⋯')),
+    h('ul', {}, reads.map((p) => {
       const n = countOf(tkey(dg.id, threadOf(p)));
       return h('li', {}, h('a', { class: 'h-row' + (n ? ' unread' : ''), href: hashFor(dg.id, threadOf(p)) }, h('span', { class: 'h-title' }, threadTitle(p)),
         n ? h('span', { class: 'badge muted', 'aria-label': `${n} unread` }, String(n)) : h('time', {}, when(p.last_at || p.posted_at, true))));
@@ -1576,7 +1587,7 @@ function renderHome(box) {
 
 // An item is a project's when it names the room's project (or the room's own name), or it is a topic of the room.
 const keyOf = (t) => fold(t).replace(/[^\p{L}\p{N}]+/gu, '');
-const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name, channelName(room)].some((n) => n && keyOf(n) === keyOf(it.project)))
+const inLens = (it, room) => (Boolean(it.project) && [(room.project || {}).name, roomSlug(room)].some((n) => n && keyOf(n) === keyOf(it.project)))
   || (it.href || '').startsWith(`${hashFor(room.id)}/`);
 // One project's Home: its name in its colour, what is left for the owner in it (and anything overdue anywhere), what
 // waits for later and what got done in it today, and how many things wait outside it, a tap from Everything.
@@ -1971,6 +1982,22 @@ function onState(d) {
   stateShown();
 }
 
+// The conversations folded at Home's foot (Still open: a question older than the wait), done in one tap, asked once, as
+// Needs you's Older shelf did: each as its own Done does it. Nothing is sent or deleted.
+function doneAll(list) {
+  const talks = (list || []).filter((it) => it.kind === 'conversation' && /^#\/[^/]+\/[^/]+$/.test(it.href || ''));
+  if (talks.length < 2) return null;
+  return h('button', { type: 'button', id: 'done-talks', class: 'btn plain small', onclick: async (e) => {
+    if (!confirm(`Done with these ${talks.length} conversations? They leave Home. Nothing is sent or deleted.`)) return;
+    e.currentTarget.disabled = true;
+    for (const it of talks) {
+      const [ch, tk] = it.href.slice(2).split('/').map(decodeURIComponent);
+      try { await call('POST', `/threads/${enc(ch)}/${enc(tk)}/state`, { state: 'done' }); } catch (err) { toast(`Not changed: ${err.message}`); break; }
+    }
+    loadHome();
+  } }, `Done with the ${talks.length} conversations`);
+}
+
 // The owner's own state for a thread: done, or back to needing them. The
 // sticker changes at once; the bot's answer and its event confirm it.
 async function setState(ch, tk) {
@@ -2257,6 +2284,8 @@ function apply(type, data, seq = 0) {
   if (type === 'channel') {
     const i = S.channels.findIndex((c) => c.id === data.id);
     if (i >= 0) S.channels[i] = { ...S.channels[i], ...data }; else S.channels.push(data);
+    // A new room's event names no project: the list read once the bot has bound it gives its project's name.
+    if (i < 0 && data.kind === 'room') [3000, 15000].forEach((ms) => setTimeout(recount, ms));
     takeCounts(data.id, data);
     passed(data.id, seq);
     renderChannels();
@@ -2837,8 +2866,8 @@ function findPlaces(q) {
   while (FIND_STATES.includes(terms[0])) states.add(terms.shift());
   while (FIND_STATES.includes(terms.at(-1))) states.add(terms.pop());
   if (states.size && !states.has('archived')) return [];
-  return S.channels.filter((c) => !c.hidden && (!states.size || c.archived))
-    .map((c) => [terms.length ? fits(terms, channelName(c)) : 1, c]).filter(([n]) => n)
+  return S.channels.filter((c) => !c.hidden && c.kind !== 'dm' && (!states.size || c.archived)) // the DM is no place: its cards are on Home
+    .map((c) => [terms.length ? fits(terms, `${channelName(c)} ${c.kind === 'room' ? roomSlug(c) : ''}`) : 1, c]).filter(([n]) => n)
     .sort((a, b) => Number(a[1].archived) - Number(b[1].archived) || b[0] - a[0]).map(([, c]) => findPlace(c));
 }
 
@@ -2852,7 +2881,7 @@ function findRows() {
   };
   if (!q) {
     const shown = (c) => c && !c.archived && !c.hidden;
-    add('places', S.channels.filter(shown).sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
+    add('places', S.channels.filter((c) => shown(c) && c.kind !== 'dm').sort((a, b) => (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)
       || channelName(a).localeCompare(channelName(b))).map(findPlace));
     add('conversations', [...new Map([...S.threads.values()].flatMap((t) => t.list)
       .filter((r) => shown(chan(r.channel)) && conversation(r, chan(r.channel)))
@@ -4108,7 +4137,7 @@ const settingsShown = () => {
 // with Back, and Escape on a page goes back to the menu; Devices and the tour
 // are dialogs of their own, so the menu closes for them.
 const PAGES = { menu: ['settings-menu', 'Settings'], notify: ['notify-settings', 'Notifications'],
-  routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'] };
+  routing: ['routing-settings', 'Models'], home: ['home-settings', 'Home'], transcripts: ['transcript-settings', 'Meeting transcripts'] };
 
 // Settings, "Passkey for Send": shown where the Graph gate holds the mail
 // sign-in. A tap makes a passkey on this device; the owner installs its
@@ -4170,6 +4199,11 @@ async function settingsPage(page) {
     call('GET', '/settings/sky').then(renderSky, () => { $('sky-rows').hidden = true; }); // a bot without the sky has no page
     return;
   }
+  if (page === 'transcripts') {
+    $('tr-note').textContent = '';
+    call('GET', '/settings/transcripts').then(renderTranscripts, (e) => { $('tr-note').textContent = `Could not read the settings: ${e.message}`; });
+    return;
+  }
   $('settings-note').textContent = $('simple-note').textContent = '';
   $('settings-advanced').open = false;
   try { renderSettings(await call('GET', '/settings/routing')); } catch (e) { $('simple-note').textContent = `Could not read the settings: ${e.message}`; }
@@ -4192,12 +4226,15 @@ function settingsMenu() {
   $('go-notify').addEventListener('click', () => settingsPage('notify'));
   $('go-routing').addEventListener('click', () => settingsPage('routing'));
   $('go-home').addEventListener('click', () => settingsPage('home'));
+  $('go-transcripts').addEventListener('click', () => settingsPage('transcripts'));
+  $('tr-go').addEventListener('click', addFolder);
+  $('tr-rows').addEventListener('change', ({ target: t }) => { if (t.name === 'auto' && t.checked) saveTranscripts({ auto: t.value === 'auto' }); });
   $('home-rows').addEventListener('change', saveHomeSettings);
   $('sky-rows').addEventListener('change', ({ target: t }) => { if (t.type === 'checkbox' || t.checked) saveSky({ [t.name]: t.type === 'checkbox' ? t.checked : t.value }); });
   $('sky-save').addEventListener('click', skyPlace);
   $('sky-allow').addEventListener('click', () => located((c) => sendPlace(c).then(() => call('GET', '/settings/sky').then((d) => renderSky(d, false)), (e) => toast(`Not saved: ${e.message}`))));
   // Enter in a field never submits the dialog's form, which would close Settings; in the home place it saves the place.
-  $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); } });
+  $('settings').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (e.target.closest('#sky-place')) skyPlace(); if (e.target.id === 'tr-path') addFolder(); } });
   $('sky-here').addEventListener('click', () => located((c) => { $('sky-lat').value = c.latitude.toFixed(3); $('sky-lon').value = c.longitude.toFixed(3); }));
   $('settings').addEventListener('cancel', (e) => {
     if ($('settings').dataset.page !== 'menu') { e.preventDefault(); settingsPage('menu'); }
@@ -4261,6 +4298,34 @@ async function saveNotify(e) {
   } finally {
     inputs.forEach((i) => { i.disabled = false; });
   }
+}
+
+// The watched transcript folders (docs/transcripts.md, Settings): the folders named so far, each with its problem in plain
+// words and Remove; a field adds one; the choice says whether a new transcript is asked about or imported at once. Each
+// change is one save, which the bot's own process applies as the owner's (transcript_watch.WebSettings).
+function renderTranscripts(d) {
+  const list = d.folders || [];
+  $('tr-list').replaceChildren(...list.map((f) => h('li', {}, h('span', { class: 'tr-path' }, f.path),
+    h('button', { type: 'button', class: 'btn small plain', 'aria-label': `Stop watching ${f.path}`, onclick: () => saveTranscripts({ remove: f.path }) }, 'Remove'),
+    f.problem ? h('p', { class: 'tr-problem' }, f.problem) : null)), ...(list.length ? [] : [h('li', { class: 'tr-none' }, 'No folder yet.')]));
+  $('tr-path').disabled = $('tr-go').disabled = list.length >= (d.max || 10);
+  $('tr-rows').querySelectorAll('input[name="auto"]').forEach((el) => { el.checked = (d.auto_import ? 'auto' : 'ask') === el.value; });
+}
+const addFolder = () => { const path = $('tr-path').value.trim(); if (path) saveTranscripts({ add: path }); else $('tr-path').focus(); };
+async function saveTranscripts(body) {
+  const ctl = [...$('transcript-settings').querySelectorAll('input, button')];
+  ctl.forEach((el) => { el.disabled = true; }); // one save at a time: each answer is the whole row
+  $('tr-note').textContent = '';
+  let got = null;
+  try {
+    got = await call('POST', '/settings/transcripts', body);
+    if (body.add) $('tr-path').value = '';
+    $('tr-note').textContent = 'Saved.';
+  } catch (e) {
+    $('tr-note').textContent = `Not saved: ${e.message}`;
+    got = await call('GET', '/settings/transcripts').catch(() => null);
+  } finally { ctl.forEach((el) => { el.disabled = false; }); }
+  if (got) renderTranscripts(got);
 }
 
 // Home's page: how its greeting sounds and where the briefing goes, each saved on change (the web block's `home`).
@@ -4484,7 +4549,7 @@ async function markRead(c, btn) {
 // with a finger, and More lists every project, open and archived, with New project. It gives the room its colour,
 // renames it in place, mutes or unmutes it, archives it after one plain question, or brings an archived one back. The
 // answer redraws the colours at once, and the bot's `channel` event does in every other open app.
-const hasMenu = (c) => c.kind === 'room';
+const hasMenu = (c) => c.kind === 'room' || c.kind === 'digest'; // the digests' menu (To read) mutes them
 function newProject() {
   if ($('room-menu').open) $('room-menu').close();
   $('room-name').value = '';
@@ -4530,7 +4595,7 @@ function roomMenu(id, mode = 'menu') {
     },
   }[mode]();
   dlg.replaceChildren(h('form', { class: 'sheet', novalidate: true, 'data-mode': mode,
-    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title', class: c.id ? 'room' : null,
+    onsubmit: (e) => { e.preventDefault(); roomDo(c, mode); } }, h('h2', { id: 'room-menu-title', class: c.kind === 'room' && c.id ? 'room' : null,
     css: c.color ? { '--room-color': c.color } : null }, name), body));
   if (!dlg.open) { roomMenu.at = Date.now(); dlg.showModal(); }
   const field = $('room-menu-name');
@@ -4552,7 +4617,8 @@ async function roomDo(c, verb, color) {
   try {
     const row = body ? await call('PATCH', `/channels/${enc(c.id)}`, body)
       : await call('POST', `/channels/${enc(c.id)}/${verb}`);
-    if (row && row.id) apply('channel', row);
+    // A project room's rename is its project's too (the bot's project_rename): its name shows as typed at once.
+    if (row && row.id) apply('channel', verb === 'rename' && c.project ? { ...row, project: { ...c.project, name: body.name.replace(/^ea-/, '') } } : row);
     dlg.close();
   } catch (e) {
     $('room-menu-error').textContent = `Not changed: ${e.message}`;
@@ -4958,6 +5024,7 @@ async function boot() {
   $('notify-kinds').hidden = T.relay || !shown.notify; // the bot saves settings only from the owner's own copy
   $('go-routing').hidden = T.relay || !shown.routing;
   $('go-home').hidden = T.relay || !shown.home; // saved only from the owner's own copy
+  $('go-transcripts').hidden = T.relay || !((S.me && S.me.settings) || []).includes('transcripts'); // the owner's own copy
   $('passkey-row').hidden = true;
   if (!T.relay && shown.passkey && window.PublicKeyCredential) call('GET', '/settings/passkey').then(passkeyRow, () => {});
   $('open-settings').hidden = false;

@@ -148,20 +148,20 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
         ask = f"Ask {brand.assistant()}"
         if ea_config.web_sched_on(chat):
             channels = (f"Channels: `ea` (the EA channel, {ask} in the app), `dm` (the "
-                        f"DM, {web['card_place']} in the app) and `Scheduling` (the "
+                        f"DM, whose cards are items on Home in the app) and `Scheduling` (the "
                         "scheduling channel, where each scheduling request found in "
                         f"mail opens a conversation); {room_note}.")
         else:
             channels = (f"Channels: `ea` (the EA channel, {ask} in the app) and `dm` (the "
-                        f"DM, {web['card_place']} in the app); {room_note}. "
+                        f"DM, whose cards are items on Home in the app); {room_note}. "
                         "There is no scheduling channel: meeting requests come in `ea`.")
         lines.append(f"- Platform: the {web['platform']}, which the bot serves itself. "
                      + channels)
-        lines.append(f"- The DM is named {web['card_place']} here and takes button presses "
-                     f"only: the user types in {ask}, quick asks too. Where CLAUDE.md, a "
+        lines.append(f"- The DM takes button presses only, and each of its cards is an item "
+                     f"on Home: the user types in {ask}, quick asks too. Where CLAUDE.md, a "
                      f"skill or a guide says the user's DM, say {web['card_place']}.")
         lines.append(f"- Each confirmation card goes where the user's Where you answer setting "
-                     f"puts it: under your reply in the thread, or in {web['card_place']} with the "
+                     f"puts it: under your reply in the thread, or on Home with the "
                      "bot's own one-line pointer in the thread. Never write where the card is "
                      f"(\"{web['confirm_location']}\") yourself.")
     else:
@@ -191,8 +191,8 @@ def _chat_section(cfg: dict, profile: dict) -> list[str]:
 # The web chat's own phrases (WebFrontend.PROMPT_STRINGS), for a render
 # where the chat package does not load.
 _WEB_WORDING = {"platform": f"{brand.product()} web chat",
-                "confirm_location": "the Send button is on the card in Action requests",
-                "card_place": "Action requests"}
+                "confirm_location": "the Send button is on its card on Home",
+                "card_place": "your list on Home"}
 
 
 def _web_prompt_strings() -> dict:

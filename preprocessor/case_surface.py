@@ -915,10 +915,10 @@ def line(case: dict, today: date, *, lv: str = "full", news=None, w: Words | Non
         base += "."
     if f["new"]:
         q = w.question
-        base += (" Answer in Action requests." if q.lower().rstrip("?") in base.lower()
-                 else f" {q} Answer in Action requests.")
+        base += (" Answer on its card." if q.lower().rstrip("?") in base.lower()
+                 else f" {q} Answer on its card.")
     elif st == "undated" and _asks_date(case, today):
-        base += " Pick its date in Action requests."
+        base += " Pick its date on its card."
     if news:
         base += " " + news_words(news, lv)
     return base
@@ -2270,14 +2270,14 @@ def answer(case: dict, choice: str, *, dest: str = "", text: str = "", question:
         if not part:
             return {"ok": False, "said": f"Pick the {w.part} you {w.delivered_word}."}
         return done(run(["record-delivered", "--part", part, "--evidence",
-                         "the owner said so in Action requests"]), _said(w, "delivered"))
+                         "the owner said so on the case's card"]), _said(w, "delivered"))
     if choice == "all":
         opn = open_parts(case)
         if not opn:
             return {"ok": False, "said": "This changed since the card. Nothing was done."}
         for d in opn:
             got = done(run(["record-delivered", "--part", str(d.get("id") or ""), "--evidence",
-                            f"the owner said all are {w.delivered_word}, in Action requests"]), "")
+                            f"the owner said all are {w.delivered_word}, on the case's card"]), "")
             if not got["ok"]:
                 return got
         return {"ok": True, "said": _said(w, "all")}
@@ -2562,7 +2562,7 @@ def home_choices(case: dict, today: date, lv: str = "full") -> list[dict]:
                 {"id": f"{p}:date_pick", "label": "Another date",
                  "input": "date", **pick}] if prop else
                [{"id": f"{p}:date_pick", "label": "Pick the date", "style": "primary", "input": "date", **pick}])
-        return out + [{"id": "open", "label": "Open it in Action requests"}]
+        return out + [{"id": "open", "label": "Open its card"}]
     drafted = has_draft(case, f)
     if st == "ready":
         out = []
@@ -2573,12 +2573,12 @@ def home_choices(case: dict, today: date, lv: str = "full") -> list[dict]:
         if len(f["open"]) > 1:
             out.append({"id": f"{p}:all", "label": f"{w.delivered_word.capitalize()}: all"})
         out.append({"id": f"{p}:draft", "label": w.change, "input": "text"})
-        return out + [{"id": "open", "label": "Open it in Action requests"}]
+        return out + [{"id": "open", "label": "Open its card"}]
     by = D.do_by(case)
     out = [{"id": f"{p}:draft", "label": w.change if drafted else w.draft, "style": "primary", "input": "text"},
            {"id": f"{p}:date_pick", "label": "Change the date" if by else "Pick the date", "input": "date",
             **D.date_spec(today, by or prop)}]
-    return out + [{"id": "open", "label": "Open it in Action requests"}]
+    return out + [{"id": "open", "label": "Open its card"}]
 
 
 def home_choice(choice_id: str, prefixes=("letter", "case")) -> tuple[str, str]:

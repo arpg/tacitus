@@ -246,6 +246,13 @@ stopped moving:
   checks. `stub.slow["GET /settings/details"] = [0, 1.0]` holds an answer
   back (once per request, in order), and `stub.act_gate` holds Home's
   answers until the test sets it again.
+- A test that routes the page's requests (`page.route`, to hold or answer
+  one) opens its context with `service_workers="block"`
+  (`app(context={"service_workers": "block"})`, `request_home(app,
+  workers=False)`): once the app's service worker controls the page, a
+  request the worker passes on is no longer the page's, and the route
+  misses it by the worker's timing. The helpers refuse `page.route` on a
+  page whose context lets a worker run.
 - A click re-finds its element after a redraw; `scroll_into_view_if_needed`,
   `bounding_box` and element handles do not, so take them once the page
   is still.

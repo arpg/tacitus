@@ -208,7 +208,7 @@ def test_a_repeat_post_to_the_same_thread_is_dropped(tmp_path, monkeypatch, capl
     f.start()
     try:
         first = f.post("main", "opening")
-        line = "The Send button for this draft is in Action requests."
+        line = "The Send button for this draft is in your list on Home."
         a = f.post("main", line, thread_ts=first.thread_key)
         with caplog.at_level("INFO", logger="chat.web"):
             again = f.post("main", line, thread_ts=first.thread_key)
@@ -418,8 +418,8 @@ def test_prompt_strings_and_attributes(tmp_path):
     f = make(tmp_path)
     ps = f.prompt_strings()
     assert set(ps) == set(SLACK_LIKE_PROMPT_STRINGS)
-    assert ps["confirm_location"] == "the Send button is on the card in Action requests"
-    assert ps["card_place"] == "Action requests" and "Action requests" in ps["confirm_sentence"]
+    assert ps["confirm_location"] == "the Send button is on its card on Home"
+    assert ps["card_place"] == "your list on Home" and "on Home" in ps["confirm_sentence"]
     assert "web chat" in ps["platform"] and "Markdown" in ps["format_rule_main"]
     assert f.llm_tool_grants() == ""
     assert f.capabilities == {"buttons", "select", "files", "private_rooms", "reactions"}
@@ -1539,7 +1539,7 @@ def test_a_message_typed_to_action_requests_starts_a_conversation_in_ask_tacitus
     assert row["text"] == "make it shorter" and row["thread_key"] != req.thread_key
     opener, typed = fe.store.thread("main", row["thread_key"])
     assert typed["id"] == row["id"] and opener["author"] == "bot"
-    assert opener["text"].startswith("You wrote this about a request in Action requests: [Send this draft?](")
+    assert opener["text"].startswith("You wrote this about a card on Home: [Send this draft?](")
     assert "To: someone@example.test" in opener["text"] and f"#/dm/{req.thread_key}/{req.id}" in opener["text"]
     assert ev.wait(5)
     msg = got[-1]
@@ -1554,7 +1554,7 @@ def test_a_message_typed_to_action_requests_starts_a_conversation_in_ask_tacitus
     ev.clear()
     row = json.loads(owner(fe, "POST", "/api/channels/dm/messages", {"text": "what is on today?"})[2])
     opener = fe.store.thread("main", row["thread_key"])[0]
-    assert opener["text"] == "You wrote this in Action requests, which takes taps only, so it starts here."
+    assert opener["text"] == "You wrote this on a card, which takes taps only, so it starts here."
     assert ev.wait(5) and got[-1].channel == "main"
     # an upload goes the same way
     body, ctype = multipart({"text": "the figure", "file": ("fig.txt", "text/plain", b"bytes")})
@@ -1655,7 +1655,7 @@ def test_load_frontend_builds_the_web_frontend(tmp_path):
     assert f.store_path == tmp_path / "state" / "webchat.sqlite"
     assert f.base_path == "/c" and f.bind == "127.0.0.1"
     assert prompt_strings_for_config(ea)["confirm_location"] == \
-        "the Send button is on the card in Action requests"
+        "the Send button is on its card on Home"
     # ea-config.json is not the owner's file: built, but it serves nothing
     # (tests/test_web_hardening.py has the owner's block)
     assert f.trusted_config is False
@@ -3105,18 +3105,22 @@ def test_action_requests_counts_the_cards_that_wait_and_needs_you_leaves_them_to
 
 def test_each_front_end_names_the_place_where_cards_wait():
     """One source names the place: the front end's prompt strings
-    (`card_place`). The web chat says Action requests in its pointer, its
-    prompts and its states; Slack keeps "your DM"."""
+    (`card_place`). The web chat says the cards are on Home in its pointer,
+    its prompts and its states ("your list on Home"); Slack keeps "your DM".
+    The DM's own name in the app and the bot's index stays Action requests,
+    the two in step (test_bot_wiring)."""
     from chat.slack_frontend import SlackFrontend
     from chat import thread_state as ts
     web, slack = WebFrontend.PROMPT_STRINGS, SlackFrontend.PROMPT_STRINGS
-    assert web["card_place"] == ts.CARD_PLACE == "Action requests"
+    assert web["card_place"] == ts.CARD_PLACE == "your list on Home"
     assert slack["card_place"] == SLACK_LIKE_PROMPT_STRINGS["card_place"] == "your DM"
-    assert "Action requests" in web["confirm_location"] and "your DM" not in web["confirm_location"]
-    assert "Action requests" in web["confirm_sentence"] and "Action requests" in web["confirm_sentence_wrapped"]
-    assert "your DM" in slack["confirm_location"] and "Action requests" not in " ".join(slack.values())
-    assert ts.CARD_WAITS == "Its request in Action requests waits for you." and ts.LINKED_PLACE == ts.CARD_PLACE
-    assert "A card in Action requests" in ts.PROMPT and "Direct messages" not in ts.PROMPT + ts.BATCH_PROMPT
+    assert "on Home" in web["confirm_location"] and "your DM" not in web["confirm_location"]
+    assert "on Home" in web["confirm_sentence"] and "on\nHome" in web["confirm_sentence_wrapped"]
+    assert "Action requests" not in " ".join(web.values())
+    assert "your DM" in slack["confirm_location"] and "Home" not in " ".join(slack.values())
+    assert ts.CARD_WAITS == "Its card waits for you on Home." and ts.LINKED_PLACE == ts.CARD_PLACE
+    assert "A card in your list on Home" in ts.PROMPT and "Action requests" not in ts.PROMPT + ts.BATCH_PROMPT
+    assert "Direct messages" not in ts.PROMPT + ts.BATCH_PROMPT
     bot = bot_source.text()
     assert "place = _PS['card_place'] if in_dm else CARD_IN_CONVERSATION" in bot  # the pointer line takes the front end's name
     assert '"dm": "Action requests"' in bot
@@ -3127,15 +3131,15 @@ def test_each_front_end_names_the_place_where_cards_wait():
     expr = expr[:expr.index('["card_place"])') + len('["card_place"])')]
     web_fe = types.SimpleNamespace(dm_takes_text=False, prompt_strings=lambda: dict(web))
     slack_fe = types.SimpleNamespace(prompt_strings=lambda: dict(slack))
-    assert eval(expr, {"FRONTEND": web_fe}) == "Action requests"
+    assert eval(expr, {"FRONTEND": web_fe}) == "your list on Home"
     assert eval(expr, {"FRONTEND": slack_fe}) == "this DM"
     assert "in {_CARDS_HERE}." in bot and "in this DM." not in bot
 
 
 def test_the_posters_take_the_place_name_from_the_configured_front_end(tmp_path, monkeypatch):
     """chat_notify.card_place reads the configured front end's name for the
-    place: "your DM" on Slack (and with no chat block), "Action requests" on
-    the web chat. A scheduling turn's own line names no place: the bot's
+    place: "your DM" on Slack (and with no chat block), "your list on Home"
+    on the web chat. A scheduling turn's own line names no place: the bot's
     pointer under it says where the button is, once."""
     sys.path.insert(0, str(ROOT / "preprocessor"))
     import chat_notify
@@ -3146,20 +3150,21 @@ def test_the_posters_take_the_place_name_from_the_configured_front_end(tmp_path,
     monkeypatch.setenv("EA_PRIVATE_DIR", str(tmp_path / "private"))
     cfg = ea / "config" / "ea-config.json"
     seen = {}
-    for frontend, want in (("slack", "your DM"), ("web", "Action requests")):
+    for frontend, want in (("slack", "your DM"), ("web", "your list on Home")):
         cfg.write_text(json.dumps({"chat": {"frontend": frontend}}))
         monkeypatch.setattr(chat_notify, "_chat_cfg", lambda f=frontend: {"frontend": f})
         monkeypatch.setattr(chat_pkg.ea_config, "get_chat", lambda *a, f=frontend, **k: {"frontend": f, "web": {}})
         seen[frontend] = chat_notify.card_place()
         line = sched_agent.fallback_reply({"writes": [{"tool": "create-reply", "executed": True}]})
         assert line.startswith("I drafted the reply.") and want not in line, line
-    assert seen == {"slack": "your DM", "web": "Action requests"}
+    assert seen == {"slack": "your DM", "web": "your list on Home"}
 
 
 def test_the_requests_route_gives_each_request_its_block_and_urgency(fe):
     """GET /api/requests: every waiting card of the DM (most urgent first,
     then newest) with its folded words, its urgency and its project (the
-    host's, else the room its conversation is in); the rest (an answered
+    host's, else the project of the room its conversation is in, else that
+    room's name); the rest (an answered
     card, a notice) under `done`, newest first, at most `limit`. A host
     whose context fails gives no project and no deadline."""
     from dataclasses import asdict
@@ -3216,6 +3221,10 @@ def test_the_requests_route_gives_each_request_its_block_and_urgency(fe):
     out = json.loads(owner(fe, "GET", "/api/requests")[2])
     assert {j["id"]: j["project"] for j in out["waiting"]}[over.id] == "grant"  # the room still names it
     assert {j["id"]: j["urgency"] for j in out["waiting"]}[over.id] == "calm"  # no deadline known
+    # a project room names its project by the project's name, as the top bar's colour does
+    fe.room_projects = lambda: {room: {"id": "grant-2027", "name": "Grant report 2027"}}
+    out = json.loads(owner(fe, "GET", "/api/requests")[2])
+    assert {j["id"]: j["project"] for j in out["waiting"]}[over.id] == "Grant report 2027"
 
 
 def test_a_request_being_acted_on_stays_on_top_and_its_answer_links_on(fe):

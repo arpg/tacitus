@@ -381,7 +381,7 @@ class Hooks:
     link: Callable[[str, str], str]
     failures: Failures
     owner_id: str
-    card_place: str = "Action requests"
+    card_place: str = "your list on Home"
 
 
 @dataclass

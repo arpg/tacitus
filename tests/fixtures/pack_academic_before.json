@@ -70,12 +70,12 @@
   },
   "form": {
    "guides_only": {
-    "chars": 4381,
-    "sha256": "0eae7d2c156ef93defb156d7599c7772728cd84124af9c025918102182a21844"
+    "chars": 4380,
+    "sha256": "fd8010637f16a4017d99e6a8760b937ad294d9802464b757fe9b9fb2976ae42f"
    },
    "instructions": {
-    "chars": 29362,
-    "sha256": "bebd04e44fab4b643e8bd2ce46c1967bbf4e45c16283a6a9fd1ad33322a9a612"
+    "chars": 29361,
+    "sha256": "95c501900eb4f8557fd7fed1fa0de7bf762d4b4ee73b54741ce06b559f14b49b"
    },
    "modules": [
     "forms"
@@ -275,12 +275,12 @@
   },
   "report": {
    "guides_only": {
-    "chars": 4080,
-    "sha256": "4856ced03aaae4a0cf9963f1f8897eb182ee1fe2c621bbd6135b3eee86f76aa0"
+    "chars": 4079,
+    "sha256": "c5a6a0db74c90cdcecd46bf7ea48e81dc56bf780b21d7a92399a8f22e0865dd5"
    },
    "instructions": {
-    "chars": 29061,
-    "sha256": "205c2681e33d44e7f2856c6e4aae4e485be45707792b945c3879826836901c4e"
+    "chars": 29060,
+    "sha256": "3758a4211ba8e5ccce3186fbea6bdc338ba352e8ce84cbe45df40dc448036238"
    },
    "modules": [
     "reports"
@@ -290,12 +290,12 @@
   },
   "review": {
    "guides_only": {
-    "chars": 14577,
-    "sha256": "371b8ab2fe6d0d9be2d2906ead1535566b5f116ed5a090103cea3e4aede00b5f"
+    "chars": 14576,
+    "sha256": "91f4474e9860999788dca93da03f27955d02cb121d193d147f02f0e69e03bde5"
    },
    "instructions": {
-    "chars": 39558,
-    "sha256": "3f95698c5e467933111e5987b5678b723bbbe327a0d7514275506d7d6b9abba5"
+    "chars": 39557,
+    "sha256": "7652a98ffdd91a825a2119c6534fde8ad8badde97fa9737b5ff294bb49e37f77"
    },
    "modules": [
     "projects",
@@ -368,12 +368,12 @@
   },
   "triage": {
    "guides_only": {
-    "chars": 20112,
-    "sha256": "5d3db71534b44a367ee28c5c2ed02a732f11366a62fb165201f4c08a8ecdaeae"
+    "chars": 20103,
+    "sha256": "8a549b2d278a07c82c4ffd615561894d8afdbcf4b0c1f41878db7a34b1e125f8"
    },
    "instructions": {
-    "chars": 45093,
-    "sha256": "85c5bd091e580762c22cd228445e1668e141762f179b44fb50b7e0602946df6c"
+    "chars": 45084,
+    "sha256": "3a10f51c925dc5ba577aad1cc98a13c6bc3d904122e2abda7ca760bf95c9bf1b"
    },
    "modules": [
     "triage"

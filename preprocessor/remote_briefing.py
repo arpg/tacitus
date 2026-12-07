@@ -132,7 +132,7 @@ _DECLINE = re.compile(r"\b(declin\w*|turn (it|this|them) down|not able to|unable
 
 def _card_place() -> str:
     """Where the cards wait, as the chat front end names it
-    (chat_notify.card_place): "your DM" on Slack, "Action requests" on the
+    (chat_notify.card_place): "your DM" on Slack, "your list on Home" on the
     web chat."""
     import chat_notify
     return chat_notify.card_place()

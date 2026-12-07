@@ -181,7 +181,7 @@ HOSTED_PIN = (
     'Today is Tuesday 2026-03-10. Each conversation below opens with a line that gives its ref, then '
     'its channel and the items on the owner\'s task list it is linked to, if any. Its messages follow, '
     'oldest first. Each line gives the author, the time and the text. A card shows its title and what '
-    'happened to it. A card in Action requests is one this conversation asked for, posted where the '
+    'happened to it. A card in your list on Home is one this conversation asked for, posted where the '
     'owner\'s buttons wait.\n\n'
     '=== conversation c1 ===\nThe channel is "ea" (kind: main).\n\n'
     '[owner, 2026-03-10 06:01] ' + PLAIN_ASK + '\n[bot, 2026-03-10 06:02] ' + PLAIN_ANSWER + '\n\n'
@@ -355,11 +355,11 @@ def test_kept_cards_are_named_in_their_kept_form(world, store, no_local):
     assert info["hosted"] is False and info["named"] is True
     part = ts.batch_part("c1", msgs, ledger=[], linked=ctx["linked"], titles=info["titles"], now=NOW)
     assert "Applicant" not in part and "Jo Brandt" not in part
-    assert 'card "A reply to the kept message is ready." in Action requests: waiting for a button' in part
+    assert 'card "A reply to the kept message is ready." in your list on Home: waiting for a button' in part
     # a settled kept card shows its outcome in one word, never its status line
     done = {**ctx["linked"][0], "kind": "status", "text": ":outbox_tray: Sent to Jo Brandt."}
     line = ts._linked_line(done, NOW, info["titles"])[1]
-    assert line.endswith('card "A reply to the kept message is ready." in Action requests: handled')
+    assert line.endswith('card "A reply to the kept message is ready." in your list on Home: handled')
     status = {**msgs[-1], "kind": "status", "text": ":white_check_mark: Done. Jo Brandt is off your list."}
     assert ts._line(status, NOW, info["titles"]).endswith(
         'card "A kept message needs you. Open it in Outlook.": handled')

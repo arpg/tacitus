@@ -60,7 +60,7 @@ def test_a_slow_list_of_devices_never_shows_an_approved_one_as_waiting(app):
     first Approve answers after the one read after the second. The list
     shows both approved, as the newer read says."""
     from playwright.sync_api import expect
-    page, stub, errors = app(relay_pairing=True)
+    page, stub, errors = app(relay_pairing=True, context={"service_workers": "block"})  # it routes the page's requests
     stub.devices[:] = [{"id": n * 16, "name": name, "paired_at": 1793400000, "origin": "relay", "pending": True,
                         "code": code, "cards_allowed": False, "bundle_verified": False}
                        for n, name, code in (("1", "phone", "123456"), ("2", "tablet", "654321"))]
@@ -717,4 +717,87 @@ def test_the_quick_answers_switch_saves_at_once_and_shows_only_where_the_bot_ser
     page.locator("#open-settings").click()
     expect(page.locator("#tour-again")).to_be_visible()
     expect(page.locator("#quick-row")).to_be_hidden()
+    assert not errors, errors
+
+
+# ── Meeting transcripts (docs/transcripts.md, Settings) ───────────────
+
+TRANSCRIPTS = {"folders": [{"path": "~/Documents/Zoom", "problem": ""},
+                           {"path": "~/Downloads/Recorder", "problem": "Tacitus cannot read ~/Downloads/Recorder: permission denied."}],
+               "auto_import": False}
+TR_WIDTHS = {382: 800, 594: 820, 669: 820, 951: 700, 1280: 820}
+
+
+@pytest.mark.parametrize("width", list(TR_WIDTHS))
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_meeting_transcripts_lists_adds_removes_and_picks_how_new_ones_come(app, width, scheme):
+    """Settings, Meeting transcripts: one row with the folders named so far
+    (each with its problem and Remove), a field that adds one, and Ask me
+    first or Import at once. Each change is one save the bot applies as the
+    owner's; a refusal shows its sentence under the row. It fits the width,
+    and on a touch screen each control is a finger's 44px."""
+    from playwright.sync_api import expect
+    touch = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2} if width < 1000 else {}
+    page, stub, errors = app(viewport={"width": width, "height": TR_WIDTHS[width]}, transcripts=TRANSCRIPTS,
+                             context={"color_scheme": scheme, **touch})
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    page.click("#go-transcripts")
+    expect(page.locator("#settings-title")).to_have_text("Meeting transcripts")
+    rows = page.locator("#tr-list li")
+    expect(rows.locator(".tr-path")).to_have_text(["~/Documents/Zoom", "~/Downloads/Recorder"])
+    expect(rows.nth(1).locator(".tr-problem")).to_have_text("Tacitus cannot read ~/Downloads/Recorder: permission denied.")
+    expect(page.locator("#tr-rows input[value='ask']")).to_be_checked()
+    page.fill("#tr-path", "~/Documents/Notes")
+    page.click("#tr-go")
+    wait_for(lambda: stub.transcript_posts[-1:], equals=[{"add": "~/Documents/Notes"}])
+    expect(rows.locator(".tr-path")).to_have_text(["~/Documents/Zoom", "~/Downloads/Recorder", "~/Documents/Notes"])
+    expect(page.locator("#tr-path")).to_have_value("")
+    expect(page.locator("#tr-note")).to_have_text("Saved.")
+    page.fill("#tr-path", "~/.private-notes")
+    page.press("#tr-path", "Enter")  # Enter adds, and leaves Settings open
+    expect(page.locator("#tr-note")).to_have_text("Not saved: That is a hidden folder. Name a folder you can see in Finder or Files.")
+    expect(page.locator("#tr-path")).to_have_value("~/.private-notes")
+    expect(page.locator("#settings")).to_be_visible()
+    rows.nth(1).get_by_role("button", name="Stop watching ~/Downloads/Recorder").click()
+    wait_for(lambda: stub.transcript_posts[-1], equals={"remove": "~/Downloads/Recorder"})
+    expect(rows.locator(".tr-path")).to_have_text(["~/Documents/Zoom", "~/Documents/Notes"])
+    page.click("#tr-rows label:has-text('Import at once')")
+    wait_for(lambda: stub.transcript_posts[-1], equals={"auto": True})
+    expect(page.locator("#tr-rows input[value='auto']")).to_be_checked()
+    assert stub.transcripts["auto_import"] is True
+    wait_for(lambda: page.evaluate("$('settings').scrollWidth - $('settings').clientWidth"), equals=0)
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    if touch:
+        settled(page)
+        wait_for(lambda: page.evaluate(SETTINGS_SMALL), equals=[])
+    page.click("#settings-back")
+    expect(page.locator("#go-transcripts")).to_be_focused()
+    assert errors == ["Failed to load resource: the server responded with a status of 400 (Bad Request)"]
+
+
+def test_meeting_transcripts_shows_no_folder_yet_and_stops_at_ten(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app(transcripts={"folders": [], "auto_import": True})
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    page.click("#go-transcripts")
+    expect(page.locator("#tr-list")).to_have_text("No folder yet.")
+    expect(page.locator("#tr-rows input[value='auto']")).to_be_checked()
+    for i in range(10):
+        page.fill("#tr-path", f"~/Recordings/{i}")
+        page.click("#tr-go")
+        expect(page.locator("#tr-list .tr-path")).to_have_count(i + 1)
+    expect(page.locator("#tr-path")).to_be_disabled()
+    expect(page.locator("#tr-go")).to_be_disabled()
+    assert not errors, errors
+
+
+def test_meeting_transcripts_shows_only_where_the_bot_serves_it(app):
+    from playwright.sync_api import expect
+    page, _stub, errors = app(settings=True)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    page.click("#open-settings")
+    expect(page.locator("#settings-menu .s-item:visible .s-label")).not_to_contain_text(["Meeting transcripts"])
+    expect(page.locator("#go-transcripts")).to_be_hidden()
     assert not errors, errors

@@ -83,14 +83,30 @@ def throttled(page):
     return page
 
 
-class _Context:
-    """A browser context whose pages are throttled in the stress mode."""
+def _no_route(page):
+    """`page`, whose page.route refuses to run: the app registers its
+    service worker, and once the worker controls the page a request it lets
+    through to the network is no longer the page's, so a route on the page
+    sees some requests and misses others, by the worker's timing (a held
+    read that never comes). A test that routes the page's requests opens
+    its context with service_workers="block"."""
+    def refused(*_a, **_k):
+        raise AssertionError('page.route misses what a service worker passes on: open this context '
+                             'with service_workers="block" (app(context={"service_workers": "block"}))')
+    page.route = refused
+    return page
 
-    def __init__(self, ctx):
-        self._c = ctx
+
+class _Context:
+    """A browser context whose pages are throttled in the stress mode, and
+    whose pages refuse page.route while a service worker may run."""
+
+    def __init__(self, ctx, workers=True):
+        self._c, self._workers = ctx, workers
 
     def new_page(self):
-        return throttled(self._c.new_page())
+        page = throttled(self._c.new_page())
+        return _no_route(page) if self._workers else page
 
     def __getattr__(self, name):
         return getattr(self._c, name)
@@ -104,10 +120,11 @@ class _Browser:
         ctx = self._b.new_context(**kw)
         if not welcome:
             ctx.add_init_script(WELCOMED)
-        return _Context(ctx)
+        return _Context(ctx, workers=kw.get("service_workers", "allow") != "block")
 
     def new_page(self, **kw):
-        return throttled(self._b.new_page(**kw))
+        page = throttled(self._b.new_page(**kw))
+        return _no_route(page) if kw.get("service_workers", "allow") != "block" else page
 
     def __getattr__(self, name):
         return getattr(self._b, name)
@@ -552,12 +569,14 @@ def _kept(page, name):
 
 # -- a request's card on Home (Home beside the conversation) -------------
 
-def request_home(app, size="desktop"):
-    """The app on Home as the bot builds it, at a phone's width or a computer's."""
+def request_home(app, size="desktop", workers=True):
+    """The app on Home as the bot builds it, at a phone's width or a
+    computer's; with `workers` False no service worker runs, for a test
+    that routes the page's requests (_no_route)."""
     import home_fixtures as F
     import webui_stub_server as W
     kw = PHONE if size == "phone" else {}
-    ctx = {**kw.get("context", {}), "timezone_id": F.ZONE_NAME}
+    ctx = {**kw.get("context", {}), "timezone_id": F.ZONE_NAME, **({} if workers else {"service_workers": "block"})}
     return app(viewport=kw.get("viewport"), context=ctx, home=F.payload("normal", dm=W.DM, main=W.MAIN),
                home_src=lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
 
