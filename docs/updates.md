@@ -266,8 +266,8 @@ EA user's copy alone ("deploy skipped: managed by the updater").
    `.deployed-commit` (the short commit) beside the code.
 6. **Smoke.** `python3 tests/validate_config.py --ci` in the staged tree,
    and every entry point compiles: `ea-chat-bot.py`, `run-agent.sh`
-   (`bash -n`), `scripts/update.py`, `scripts/ea-doctor.py` and
-   `preprocessor/*.py`. A failure deletes the stage and holds the version
+   (`bash -n`), `scripts/update.py`, `scripts/ea-doctor.py`,
+   `preprocessor/*.py` and the bot's parts, `preprocessor/chatbot/*.py`. A failure deletes the stage and holds the version
    back.
 7. **Wait for idle.** No bot dispatch in flight (`~/.ea-private/bot-inflight.json`,
    the lanes other than `resident` and `deferred`, the rule the deploy

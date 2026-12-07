@@ -18,7 +18,8 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 import chat_notify  # noqa: E402
 
 NOW = 1_800_000_000.0
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _bot_fns(private: Path, frontend=None) -> dict:

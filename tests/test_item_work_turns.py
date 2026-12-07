@@ -606,7 +606,8 @@ def test_a_failing_store_never_reaches_the_caller(store, monkeypatch):
     assert iw.COUNTS["failed"] >= 1
 
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 FAKE = textwrap.dedent("""
     import json, sys
     sys.stdin.read()
@@ -637,9 +638,7 @@ def _runner_ns(tmp_path):
           "_note_rate_limits": lambda event, label: None,
           "_sudo_claude_cmd": lambda args, run_id="", extra_env=None: [sys.executable, str(fake), *args]}
 
-    def src(start, end):
-        i = BOT_SRC.index(start)
-        return BOT_SRC[i:BOT_SRC.index(end, i + len(start))]
+    src = bot_source.block
     code = src("@dataclass\nclass ClaudeResult", "\n\n\n_GMAIL_DRAFT_TOOLS") + "\n\n" + \
         src("def _run_claude_streaming(", "\n# ----")
     exec(compile(code, "ea-chat-bot.py[runner]", "exec"), ns)

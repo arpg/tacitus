@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from botcore.chat import action_requests as ar  # noqa: E402
 from botcore.chat import card_text  # noqa: E402
 from preprocessor import web_requests as wr  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOW = 1_800_000_000.0
 DAY = 86400
@@ -155,7 +156,7 @@ def test_a_ledger_that_cannot_be_read_gives_nothing(tmp_path):
 
 
 def test_the_bot_hands_the_web_chat_its_requests_context():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "_web.request_context = lambda items: _web_requests.context(" in bot
     assert "_staged_button_payload(v, consume=False)" in bot  # the staged event stays for its button
 

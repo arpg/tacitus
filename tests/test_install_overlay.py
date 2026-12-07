@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "preprocessor"))
 import install_overlay as io_  # noqa: E402
 import prompt_logic  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 @pytest.fixture
@@ -88,7 +89,7 @@ def test_build_leaves_out_what_the_run_discovers(ea):
 def _dispatch_helpers(code_dir: Path, tree: Path) -> dict:
     """The chat bot's prompt helpers, run against a code dir and a tree."""
     import claude_cli
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("\ndef _build_claude_md(")
     end = src.index("\ndef _presearch_inbox(")
     ns = {"_claude_cli": claude_cli, "build_claude_md": prompt_logic.build_claude_md,

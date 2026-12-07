@@ -47,7 +47,8 @@ import atomic_io as _atomic  # noqa: E402
 
 import chat as _chat  # noqa: E402
 
-BOT_SRC = (HERE.parent / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 # These tests rewire the shared graph_actions, draft_events and
 # draft_capture modules in place (a fake graph client, temp paths). A
@@ -77,9 +78,7 @@ if pytest is not None:
 
 
 def _exec_block(start_marker: str, end_marker: str, ns: dict) -> dict:
-    start = BOT_SRC.index(start_marker)
-    end = BOT_SRC.index(end_marker, start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[block]", "exec"), ns)
+    exec(compile(bot_source.block(start_marker, end_marker), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 
@@ -474,6 +473,8 @@ def _claim_ns(tmp: Path):
                                        error=lambda *a, **k: None)}
     _exec_block("# === staged-action claim protocol",
                 "def _handle_context_export", ns)
+    # The protocol's posting stays in the bot; its claims are a part.
+    _exec_block("def _staged_route(", "def _handle_context_export", ns)
     return ns
 
 

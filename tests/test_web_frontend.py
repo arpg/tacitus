@@ -1620,6 +1620,7 @@ def test_get_chat_defaults_the_web_block(tmp_path):
 
 sys.path.insert(0, str(ROOT / "tests"))
 from plain_words import JARGON  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 @pytest.fixture
@@ -1848,7 +1849,7 @@ def test_the_notify_page_refuses_in_plain_words_and_never_from_the_relay(fe, not
 
 
 def test_the_bot_registers_the_notify_page_beside_the_routing_table():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert '_web.settings_pages["notify"] = _web_notify_settings.NotifySettings(_web)' in bot
 
 
@@ -2102,7 +2103,7 @@ def test_the_owner_s_names_title_recent_threads_needs_and_search(fe):
 
 
 def test_the_bot_names_conversations_in_the_web_chat():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "_web.conversation_names = lambda: _conversation_names()" in bot
     assert "_NAMES_CACHE[0] = None" in bot  # a new name shows at the next read
 
@@ -2551,9 +2552,7 @@ def _scheduler_trace(tool_calls):
     import re as _re
     import tempfile
     import types
-    src = (ROOT / "ea-chat-bot.py").read_text()
-    start = src.index("_SCHEDULER_TOOL_PATTERNS = [")
-    block = src[start:src.index("\n\n\n# Track in-flight requests", start)]
+    block = bot_source.block("_SCHEDULER_TOOL_PATTERNS = [", "\n\n\n# Track in-flight requests")
     ns = {"re": _re, "json": json, "Path": Path, "EA_DIR": Path(tempfile.mkdtemp(prefix="ea-test-details-")),
           "log": types.SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None)}
     exec(compile(block, "ea-chat-bot.py", "exec"), ns)
@@ -2617,7 +2616,7 @@ def test_the_details_page_saves_the_switch_off_by_default(fe, notify_page, caplo
     assert status == 403 and "own web chat" in json.loads(raw)["error"]
     assert (priv / "chat.json").read_text() == before
     assert not [t for t in said if JARGON.search(t)]
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert '_web.settings_pages["details"] = _web_notify_settings.DetailsSettings()' in bot
 
 def test_a_relayed_device_that_may_chat_may_rename_and_archive(fe):
@@ -3043,7 +3042,7 @@ def test_each_front_end_names_the_place_where_cards_wait():
     assert "your DM" in slack["confirm_location"] and "Action requests" not in " ".join(slack.values())
     assert ts.CARD_WAITS == "Its request in Action requests waits for you." and ts.LINKED_PLACE == ts.CARD_PLACE
     assert "A card in Action requests" in ts.PROMPT and "Direct messages" not in ts.PROMPT + ts.BATCH_PROMPT
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "place = _PS['card_place'] if in_dm else CARD_IN_CONVERSATION" in bot  # the pointer line takes the front end's name
     assert '"dm": "Action requests"' in bot
     assert WebFrontend.dm_takes_text is False and SlackFrontend.dm_takes_text is True

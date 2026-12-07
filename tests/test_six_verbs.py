@@ -198,7 +198,10 @@ def _case_meaning(aid: str) -> str | None:
 
 def test_every_bot_card_label_is_in_its_verbs_words():
     bad, unknown = [], []
-    for aid, label in _scan(ROOT / "ea-chat-bot.py") + _scan(ROOT / "preprocessor" / "invite_offer.py"):
+    # the bot, its parts (docs/dev/bot-split.md) and the invite offer
+    bot = [ROOT / "ea-chat-bot.py", *sorted((ROOT / "preprocessor" / "chatbot").glob("*.py")),
+           ROOT / "preprocessor" / "invite_offer.py"]
+    for aid, label in [hit for path in bot for hit in _scan(path)]:
         if aid == "{}":
             continue  # a case's own button, from its spec (below)
         meaning = CARD_BY_LABEL.get((aid, _words(label))) or CARD.get(aid)
@@ -286,7 +289,8 @@ def test_a_case_card_and_its_home_item_speak_the_verbs(monkeypatch):
 def test_no_retired_label_comes_back():
     found = []
     for path in ("ea-chat-bot.py", "preprocessor/home_items.py", "preprocessor/case_surface.py",
-                 "preprocessor/home_deeper.py", "preprocessor/case_briefing.py"):
+                 "preprocessor/home_deeper.py", "preprocessor/case_briefing.py",
+                 *sorted(f"preprocessor/chatbot/{p.name}" for p in (ROOT / "preprocessor" / "chatbot").glob("*.py"))):
         found += [(path, label) for _aid, label in _scan(ROOT / path) if _words(label) in RETIRED]
     js = (ROOT / "botcore/botcore/chat/webui/app.js").read_text(encoding="utf-8")
     html = (ROOT / "botcore/botcore/chat/webui/index.html").read_text(encoding="utf-8")

@@ -22,6 +22,7 @@ import model_tiers as mt  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
 from plain_words import JARGON  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOTE = ("Your own model does not hold up in conversation yet. Talking with you and "
         "finding meeting times stay on Claude or Codex for now.")
@@ -227,7 +228,7 @@ def test_the_scheduling_agent_answers_no_turn_under_the_floor(monkeypatch):
 
 
 def test_the_bot_answers_a_floored_tag_and_pin_with_the_note():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     use = bot[bot.index('floor_note = _tiers.chat_floor_note(lane) if _cmd.get("tier") == "local" else ""'):]
     assert use.index('text = f":label: {floor_note}"') < use.index("elif _cmd[\"cmd\"] == \"use\":")
     assert use.index("elif _cmd[\"cmd\"] == \"use\":") < use.index("_arms.pin(")

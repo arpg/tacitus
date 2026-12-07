@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import turn_watch as tw  # noqa: E402
 
-BOT = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT = bot_source.text()
 
 
 def _watch(ceiling, stall, now):
@@ -79,7 +80,7 @@ def test_the_bot_runs_every_turn_on_the_two_clocks():
     how to stop a long turn; a batched hand-off has no clock of its own."""
     assert "\nSTALL_SECONDS = 600\n" in BOT and "\nTIMEOUT_SECONDS = 3600\n" in BOT
     assert "\nCANCEL_HINT_S = 540\n" in BOT
-    runner = BOT[BOT.index("\ndef _run_claude_streaming("):BOT.index("\n# ----", BOT.index("\ndef _run_claude_streaming("))]
+    runner = bot_source.block("\ndef _run_claude_streaming(", "\n# ----")
     assert 'stall: "float | None" = STALL_SECONDS' in runner
     assert "watchdog = _turn_watch.Watchdog(proc, timeout, stall, _stop_claude)" in runner
     assert "watchdog.alive()" in runner.split("for line in proc.stdout:")[1].split("line = line.strip()")[0]

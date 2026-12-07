@@ -27,7 +27,8 @@ import chat  # noqa: E402
 from chat import slack_frontend as slack  # noqa: E402
 from chat.web_frontend import WebFrontend  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 VALUE = json.dumps({"thread_ts": "T", "ea_channel": "C", "payload_ref": "k"})
 FP = "a" * 64
 

@@ -19,6 +19,7 @@ import codex_harness as cg  # noqa: E402
 import remote_llm  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import host_tools  # noqa: E402  (PATHs that never reach the host's crontab, systemctl, pip)
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 # Taken before conftest's stand-in replaces it for every test.
 _REAL_ENSURE_LANE_CWD = cg.ensure_lane_cwd
@@ -602,7 +603,7 @@ def test_the_live_lanes_ask_the_host_whether_it_runs_the_mediator(monkeypatch):
 # ── the wiring ───────────────────────────────────────────────────────
 
 def test_the_bot_and_the_lane_runner_hand_turns_to_the_ghost():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "def _codex_ghost_turn(" in bot
     assert 'if live_cr is None and _routing.is_base(arm) and remote_turn is None:\n            _codex_ghost_turn(' in bot
     assert '_cg.active("chat")' in bot and "threading.Thread(target=_cg.enqueue" in bot

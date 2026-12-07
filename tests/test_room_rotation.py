@@ -28,7 +28,8 @@ from preprocessor import ea_channels as ch  # noqa: E402
 from preprocessor import ea_config  # noqa: E402
 from preprocessor import session_registry as ss  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 CHANNEL = "C0ROOMROT01"
 MAIN = "C0MAINCHAN1"
 

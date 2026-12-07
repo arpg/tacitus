@@ -570,9 +570,11 @@ SURVEY_BRIEF = {
 
 def _escalation_prompt(brief: dict | None = SURVEY_BRIEF) -> str:
     """What the Claude session gets for one hand-off: the bot's own prompt
-    builder, executed from its source, with the row's thread brief."""
+    builder, executed from its source (the hand-offs are a part of the bot,
+    preprocessor/chatbot/handoffs.py), with the row's thread brief."""
     import re
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = "".join((REPO / name).read_text() + "\n"
+                  for name in ("ea-chat-bot.py", "preprocessor/chatbot/handoffs.py"))
 
     def fn(name):
         start = src.index(f"\ndef {name}(")

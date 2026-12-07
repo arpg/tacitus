@@ -23,6 +23,7 @@ import plugin_llm  # noqa: E402
 import plugin_registry  # noqa: E402
 import plugin_verbs  # noqa: E402
 import resident_netpolicy as NP  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 # ── mediation ─────────────────────────────────────────────────────────
@@ -263,16 +264,14 @@ def test_a_remote_post_is_checked_before_it_goes_out(monkeypatch):
 # ── the bot's claim protocol ──────────────────────────────────────────
 
 def _claim_ns(tmp: Path) -> dict:
-    src = (ROOT / "ea-chat-bot.py").read_text()
-    start = src.index("# === staged-action claim protocol")
-    end = src.index("def _handle_context_export")
+    block = bot_source.block("# === staged-action claim protocol", "def _handle_context_export")
     ns = {"re": re, "json": json, "os": __import__("os"), "time": __import__("time"),
           "uuid": __import__("uuid"), "Path": Path, "EA_DIR": tmp,
           "_chat": types.SimpleNamespace(private_dir=lambda: tmp / "private"),
           "log": types.SimpleNamespace(warning=lambda *a, **k: None,
                                        info=lambda *a, **k: None,
                                        error=lambda *a, **k: None)}
-    exec(compile(src[start:end], "ea-chat-bot.py", "exec"), ns)
+    exec(compile(block, "ea-chat-bot.py", "exec"), ns)
     return ns
 
 
@@ -304,6 +303,6 @@ def test_plugin_dirs_become_flags_for_the_chat_lanes(monkeypatch):
     assert claude_cli.plugin_dir_flags() == ["--plugin-dir", "/p/one", "--plugin-dir", "/p/two"]
     monkeypatch.setattr(plugin_registry, "claude_plugin_dirs", lambda lock=None: [])
     assert claude_cli.plugin_dir_flags() == []
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     body = src[src.index("def _claude_args_for"):src.index("run_kw = {\"extra_env\": arm_env")]
     assert "_claude_cli.plugin_dir_flags()" in body and '"--bare" not in args' in body

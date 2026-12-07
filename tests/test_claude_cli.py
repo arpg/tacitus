@@ -23,6 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import claude_cli  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 @pytest.fixture()
@@ -195,7 +196,7 @@ done
 
 
 def _bot_fn(name: str) -> str:
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index(f"\ndef {name}(")
     end = src.index("\ndef ", start + 1)
     return src[start:end]

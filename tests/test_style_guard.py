@@ -16,7 +16,8 @@ sys.path.insert(0, str(HERE.parent / "preprocessor"))
 
 from style_guard import strip_em_dashes  # noqa: E402
 
-BOT_SRC = (HERE.parent / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def test_em_dash_joint_becomes_comma():

@@ -38,7 +38,8 @@ sys.path.insert(1, str(ROOT))
 
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 CONV = "AAQkAQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAQAQQQQQQ="
 

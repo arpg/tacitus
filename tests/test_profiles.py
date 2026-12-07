@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
 import ea_config  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 FRAGMENT = ROOT / "scripts" / "disallowed-tools.no-drafting.txt"
 LAUNCHERS = ("run-agent.sh", "run-plugin.sh", "scripts/ea-bot-shell.sh",
@@ -186,8 +187,7 @@ def test_no_drafting_denies_every_drafting_verb_in_every_launcher():
         assert "disallowed-tools.no-drafting.txt" in src, launcher
         assert 'ea_config.py" feature drafting' in src, launcher
         assert "review-only" not in src, launcher
-    bot = (ROOT / "ea-chat-bot.py").read_text()
-    fn = bot[bot.index("def _load_disallowed_tools("):bot.index("_DISALLOWED_TOOLS = _load_disallowed_tools()")]
+    fn = bot_source.block("def _load_disallowed_tools(", "\ndef ")
     assert '"disallowed-tools.no-drafting.txt"' in fn and 'profile_features()["drafting"]' in fn
     assert not (ROOT / "scripts" / "disallowed-tools.review-only.txt").exists()
 

@@ -25,7 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _body(name: str) -> str:
@@ -39,9 +40,10 @@ def _poller_body() -> str:
 
 
 def _claim_section() -> str:
-    start = BOT_SRC.index("# === staged-action claim protocol")
-    end = BOT_SRC.index("# === end staged-action claim protocol", start)
-    return BOT_SRC[start:end]
+    """The protocol's claims (preprocessor/chatbot/staged_claims.py) and its
+    posting, which stays in the bot up to the section's end marker."""
+    return (bot_source.block("# === staged-action claim protocol", "# === end staged-action claim protocol")
+            + bot_source.block("def _staged_route(", "# === end staged-action claim protocol"))
 
 
 def test_poller_exists():
