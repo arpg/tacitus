@@ -680,8 +680,8 @@ class _Sync:
 
 def _bot(monkeypatch, case_list, store=None):
     src = bot_source.text()
-    start = src.index("_LETTER_CARDS = _private_state(")
-    end = src.index("# The Replies card: the replies that wait")
+    # Work cases (preprocessor/chatbot/cases.py), to the end of its file.
+    section = bot_source.block("_LETTER_CARDS = _private_state(", "# The Replies card: the replies that wait")
     from preprocessor import chat as _chat
     from preprocessor import letter_surface as PL
     monkeypatch.setattr(PL, "_letters", lambda: None)
@@ -721,7 +721,7 @@ def _bot(monkeypatch, case_list, store=None):
           "_post_card": post_card, "_replace_buttons_with_status": replace, "FRONTEND": Frontend(),
           "handle_message_async": lambda *a, session_key="": calls["turns"].append((a, session_key)),
           "_one_list": lambda: False}
-    exec(compile(src[start:end], "bot[letters]", "exec"), ns)
+    exec(compile(section, "bot[letters]", "exec"), ns)
     ns["_load_letter_cards"] = lambda: json.loads(json.dumps(store))
     ns["_letter_levels"] = lambda cs: {str(c["id"]): "full" for c in cs}
     return ns, calls, store

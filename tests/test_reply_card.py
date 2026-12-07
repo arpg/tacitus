@@ -71,8 +71,11 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
     """The Replies section of the bot on stand-ins. Returns (ns, calls).
     `closes` is what `ledger.py close` prints for a row id, `thread` the
     rows `ledger.py search --conversation-id` finds."""
-    start = BOT_SRC.index("_REPLY_CARDS = _private_state(")
-    end = BOT_SRC.index("def _toggle_quoted(")
+    # The Replies card and Home's items (preprocessor/chatbot/replies.py),
+    # then what stayed in the bot up to the quoted-thread toggle: where the
+    # Send cards are, the end of a drafting turn, the commute, Home's hooks.
+    section = (bot_source.block("_REPLY_CARDS = _private_state(", "def _toggle_quoted(")
+               + bot_source.block("# Where the Replies card's own lines say", "def _toggle_quoted("))
     from preprocessor import chat as _chat
     calls: dict = {"cards": [], "threads": [], "status": [], "cli": [], "turns": [], "posts": [],
                    "send_cards": [], "deleted": [], "marked": [], "actions": [], "sessions": []}
@@ -161,7 +164,7 @@ def _bot(queue: list | None, *, confirms: dict | None = None, journal: list | No
           "_one_list": lambda: False, "_brand": __import__("brand")}
     pv = BOT_SRC.index("def _press_value(")
     exec(compile(BOT_SRC[pv:BOT_SRC.index("def _case_card_failed(")], "bot[press]", "exec"), ns)
-    exec(compile(BOT_SRC[start:end], "bot[replies]", "exec"), ns)
+    exec(compile(section, "bot[replies]", "exec"), ns)
     ns["_load_reply_cards"] = lambda: store.get("d", {})
     # The owner's mail records are not here: every row reads unkept unless
     # a test says otherwise.
@@ -1667,7 +1670,9 @@ def test_home_not_needed_is_the_replies_cards_not_needed_with_homes_note():
 
 
 def test_homes_hooks_are_set_on_each_web_home():
-    hook = BOT_SRC[BOT_SRC.index("_HOME_TURNS: dict = {}"):BOT_SRC.index("def _toggle_quoted(")]
+    hook = bot_source.block('    _home_of = getattr(_web, "home", None)', "def _toggle_quoted(")
     for name in ("draft", "not_needed", "outlook"):
         assert f"_home_of.hooks.{name} = _home_{name}" in hook
-    assert "home_screen.Home(_web)" in BOT_SRC[:BOT_SRC.index("_HOME_TURNS: dict = {}")]
+    # The bot makes each web Home before it sets the hooks on it.
+    bot = bot_source.BOT.read_text(encoding="utf-8")
+    assert "home_screen.Home(_web)" in bot[:bot.index('    _home_of = getattr(_web, "home", None)')]

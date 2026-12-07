@@ -32,6 +32,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # relative to cwd, but pytest/__main__ runs from `tests/`. Put project
 # root on path so the import works.
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT / "tests"))
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 # Populated by the _bot_module fixture (pytest) or the standalone runner.
 _bot = None
@@ -509,7 +511,9 @@ def test_every_handler_is_in_the_registry_and_none_on_bolt():
         assert registry._find(key, registry._actions, registry._action_patterns), key
     for key in VIEWS:
         assert registry._find(key, registry._views, registry._view_patterns), key
-    src = (PROJECT_ROOT / "ea-chat-bot.py").read_text()
+    # The handlers in the bot and in its parts (preprocessor/chatbot/, which
+    # register on the bot's registry as they are imported: chatbot.app).
+    src = bot_source.text()
     assert src.count("\n" + "@app.action(") == len(ACTIONS)
     assert src.count("\n" + "@app.view(") == len(VIEWS)
     assert registry._message_handlers == [_bot.on_message]

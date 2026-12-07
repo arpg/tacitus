@@ -7,7 +7,11 @@ moved out of ea-chat-bot.py stays reachable and wired as it was.
 - a part never imports ea-chat-bot.py, and the parts import each other in
   one direction only;
 - each part's BOUND names are bound by one chatbot.bind call in the bot,
-  with the same names, each to the bot's object of that name;
+  with the same names, each to the bot's object of that name, after the
+  bot made each of them;
+- a part with handlers registers them on the bot's registry: it imports
+  `app` from the package, which the bot sets to its registry right where
+  it makes it, before it imports such a part;
 - every part imports, and the release smoke compiles it.
 """
 import ast
@@ -126,6 +130,72 @@ def test_each_bound_name_is_bound_once_with_the_bots_object_of_that_name():
     assert not calls, f"bind calls for no part: {sorted(calls)}"
 
 
+def _bot_line_of(pred) -> list:
+    return [n.lineno for n in BOT_TREE.body if pred(n)]
+
+
+def test_each_part_is_bound_after_the_bot_made_every_name_it_is_bound_to():
+    """A bind call can come after the part's import (docs/dev/bot-split.md,
+    a late bind): every name it gives is made by a statement above it."""
+    first_made = {}
+    for n in BOT_TREE.body:
+        targets = []
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            targets = [n.name]
+        elif isinstance(n, (ast.Assign, ast.AnnAssign)):
+            for tg in (n.targets if isinstance(n, ast.Assign) else [n.target]):
+                targets += [x.id for x in ast.walk(tg) if isinstance(x, ast.Name)]
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            targets = [(a.asname or a.name).split(".")[0] for a in n.names]
+        elif isinstance(n, (ast.If, ast.Try, ast.For, ast.With)):
+            targets = [x.id for x in ast.walk(n) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)]
+        for nm in targets:
+            first_made.setdefault(nm, n.lineno)
+    for n in BOT_TREE.body:
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == "_chatbot.bind":
+            part = ast.unparse(n.value.args[0])
+            assert first_made.get(part, 10 ** 9) < n.lineno, f"{part} is bound before it is imported"
+            for k in n.value.keywords:
+                assert first_made.get(k.arg, 10 ** 9) < n.lineno, (part, k.arg)
+
+
+def _handler_parts() -> list:
+    return [p for p in PARTS if any(isinstance(d, ast.Call) and ast.unparse(d.func).startswith("app.")
+                                    for n in _tree(p).body if hasattr(n, "decorator_list")
+                                    for d in n.decorator_list)]
+
+
+def test_a_part_with_handlers_registers_them_on_the_bots_registry():
+    """The decorators run as the part is imported: the part imports `app`
+    from the package, and the bot puts its registry there right after it
+    makes it, before it imports any part with handlers."""
+    if not _handler_parts():
+        return
+    (made,) = _bot_line_of(lambda n: isinstance(n, ast.Assign) and ast.unparse(n) == "app = FRONTEND.registry")
+    (shared,) = _bot_line_of(lambda n: isinstance(n, ast.Assign) and ast.unparse(n) == "_chatbot.app = app")
+    assert made < shared
+    assert all(not (made < ln < shared) for ln in _bot_line_of(lambda n: not isinstance(n, ast.Expr))), \
+        "the registry goes on the package right where the bot makes it"
+    for part in _handler_parts():
+        assert any(isinstance(n, ast.ImportFrom) and n.module == "preprocessor.chatbot"
+                   and [a.name for a in n.names] == ["app"] for n in _tree(part).body), part.stem
+        (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
+        assert imp.lineno > shared, f"{part.stem} is imported before the bot shares its registry"
+
+
+def test_bind_refuses_a_part_whose_handlers_are_on_another_registry():
+    from preprocessor import chatbot
+
+    class Part:
+        __name__ = "part"
+        BOUND = ()
+        app = object()
+    with pytest.raises(RuntimeError):
+        chatbot.bind(Part)
+    Part.app = chatbot.app
+    chatbot.bind(Part)
+
+
 def test_bind_takes_exactly_the_bound_names():
     from preprocessor import chatbot
 
@@ -141,12 +211,26 @@ def test_bind_takes_exactly_the_bound_names():
         chatbot.bind(Part, A=1, B=2, C=3)
 
 
-@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
-def test_every_part_imports_and_has_every_name_the_bot_imports(part):
-    """The imports a part makes resolve, as they do inside the bot
-    (preprocessor/ on sys.path, as ea-chat-bot.py puts it)."""
+@pytest.fixture(scope="module")
+def _store_paths(tmp_path_factory):
+    """A part that keeps a store makes its path as it is imported, with
+    private_state._private_state, which the bot binds its EA tree before it
+    imports any other part: here a scratch one, and a scratch owner-private
+    directory."""
     sys.path.insert(0, str(ROOT / "preprocessor"))
     sys.path.insert(0, str(ROOT))
+    scratch = tmp_path_factory.mktemp("parts")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("EA_PRIVATE_DIR", str(scratch / "private"))
+        from preprocessor.chatbot import private_state
+        mp.setattr(private_state, "EA_DIR", scratch / "ea")
+        yield
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_every_part_imports_and_has_every_name_the_bot_imports(part, _store_paths):
+    """The imports a part makes resolve, as they do inside the bot
+    (preprocessor/ on sys.path, as ea-chat-bot.py puts it)."""
     mod = importlib.import_module(f"preprocessor.chatbot.{part.stem}")
     (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
     missing = [a.name for a in imp.names if not hasattr(mod, a.name)]
