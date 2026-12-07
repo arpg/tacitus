@@ -156,7 +156,7 @@ def test_a_row_opens_its_thread_in_place_and_back_finds_the_list_where_it_was(ap
     page.evaluate(f"(el => {{ const box = $('messages'); box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 40; }})"
                   f"(document.querySelector(\"#messages .trow[data-thread='{older['thread_key']}']\"))")
     settled(page)
-    at = target.bounding_box()["y"]  # settled: the list scrolled to the row
+    at = target.bounding_box()["y"]  # where the row sits before it opens
     target.locator(".rline").click()
     expect(page.locator("#thread-title")).to_contain_text("Older question 11")
     expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
