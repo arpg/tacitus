@@ -36,7 +36,7 @@ CLOCK = {"timezone_id": F.ZONE_NAME}
 PHONE = {"viewport": {"width": 390, "height": 844},
          "context": {"has_touch": True, "is_mobile": True, "device_scale_factor": 3, **CLOCK}}
 BUSY = "Reading the messages..."
-WRITING = "Drafting the reply. Its Send card comes to Action requests."
+WRITING = "Drafting the reply. Its Send card comes here when it is ready."
 
 
 def sources(state="normal", decision=False):

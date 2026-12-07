@@ -1075,7 +1075,7 @@ class Stub:
         m = self.add(DM, ":hourglass_flowing_sand: Drafting the reply" + (f": {said}." if said else "."),
                      kind="status", event="status")
         return {"ok": True, "channel": DM, "id": m["id"],
-                "said": "Drafting the reply. Its Send card comes to Action requests."}
+                "said": "Drafting the reply. Its Send card comes here when it is ready."}
 
     def home_act(self, body: dict):
         """POST /api/home/act: (the answer, a call to run once it is sent)."""
