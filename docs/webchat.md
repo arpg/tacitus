@@ -1526,27 +1526,45 @@ needle, the volcano behind), Washington DC (the obelisk, the domed
 building), New York (the stepped tower, the crowned tower, the tall
 tapered one), Los Angeles (palms, the hills and the observatory, the
 round tower), Paris (the lattice tower, the hill church), London (the
-clock tower, the wheel, the glass spike), Rome (the arena, the great
-dome, umbrella pines), Zurich (the lake, the twin-towered church, the
-Alps), Tokyo (the red lattice tower, the volcano, the tall thin tower),
-Sydney (the shells, the arch bridge), Brisbane (the steel truss bridge
-on the river), Chicago (the black stepped tower, the braced tower),
-Boston (the cable bridge, brick rows, the clock tower), Denver (the
-mountains behind, the gold dome) and Singapore (the three towers with
-the deck across them, the wheel, the tree towers). Each file's root says
+clock tower, the wheel, the glass spike), Rome (the arena in tiers of
+arches, broken on one side, the great dome, umbrella pines), Zurich (the
+lake, the twin-towered church, the chain of the Alps), Tokyo (the red
+lattice tower, the volcano, the tall thin tower), Sydney (the shells,
+the arch bridge), Brisbane (the steel truss bridge on the river),
+Chicago (the black stepped tower, the braced tower), Boston (the cable
+bridge, brick row houses, the clock tower), Denver (the Front Range as
+one wall, its highest massif behind the capitol's gold dome and the
+flat-topped peak to the north; downtown's tower with the curved top,
+the tallest slab and the glass tower with the slanted top, above the
+park's trees) and Singapore (the three towers with the deck across them,
+the wheel, the tree towers). Where mountains stand close behind a city
+(Denver, Zurich) they are one continuous range, never single peaks, with
+their faces lit and in shade and snow under the crest; it is drawn in
+the city's mid layer and the city in front of it in the far layer's pale
+tones (`sky_cities.ORDER`), so the range stands out from a pale sky. A
+window drawn on a landmark shows on it (a clock face, a tower's lights
+at night). Each file's root says
 what the server needs: `data-look="city"` (coloured as a city),
 `data-group="Cities"` (Settings lists it under Cities, by name),
 `data-at` and `data-km` (where Match my place picks it), and
-`data-snow`. Each is 4 to 18 KB (1 to 4 KB gzipped), fetched only while
+`data-snow`. Each is 4 to 19 KB (1 to 5 KB gzipped), fetched only while
 it is shown.
+
+On a window 1200 px and wider the land repeats, each nearer copy
+mirrored (The app's side). A city's landmarks stand in the middle of its
+art (columns 280 to 430) and its edges hold only what reads the same
+mirrored: the range, low buildings, trees, water. So up to about
+2,400 px of Home's width the mirrored copies show no named thing; wider
+than that, the copies' outer parts begin to show a mirrored part of the
+skyline.
 
 **Where it never snows** (`data-snow="no"`: San Francisco, Los Angeles,
 Rome, Sydney, Brisbane and Singapore), the scene draws a report of snow
 or sleet as rain and of heavy snow as heavy rain (`sky.drawn_fall`, one
 step in `sky.tile`). The words stay the service's: "Snow all night" is
 still said. `webui/sky.css` colours
-each layer by its role (far, cap, sea, mid, near, tree, house, door,
-window, smoke): the scenery's own colours mixed toward the hour's tint,
+each layer by its role (far, cap, sea, mid, near, tree, house, gold,
+door, window, smoke; gold is a gilded dome): the scenery's own colours mixed toward the hour's tint,
 gray under a gray sky, lying snow when it snows. The light theme follows
 the hour; the dark theme is always evening, its day a dusk-toned sky with
 the sun low and dim, its night the night. The low clouds drift and snow

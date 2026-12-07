@@ -57,6 +57,7 @@
 .h-scene use[href$="#near"] { fill: var(--near); color: var(--near-top); }
 .h-scene use[href$="#tree"] { fill: var(--tree); color: var(--trunk); }
 .h-scene use[href$="#house"] { fill: var(--wall); color: var(--roof); }
+.h-scene use[href$="#gold"] { fill: var(--gold); color: var(--gold-2); } /* a gilded dome: its leaf and its ribs */
 .h-scene use[href$="#door"] { fill: var(--door); color: var(--mid-top); } /* its second tone: cables, spokes, braces */
 .h-scene use[href$="#window"] { fill: var(--window); color: var(--pane); }
 .h-scene use[href$="#smoke"] { fill: var(--smoke); }
@@ -77,7 +78,7 @@
 /* the city: the generic one and every named one of the city pack (its files' data-look) */
 .sc-city { --far0: #b6c4d4; --far20: #a3b3c6; --cap0: #eef3f8; --sea0: #8cb5cf; --sea20: #c4dceb; --mid0: #9aa8ba;
   --midtop0: #b4c0cf; --near0: #8aa48f; --neartop0: #a1b9a2; --tree0: #5d826a; --trunk0: #6b5a52; --wall0: #ece6da;
-  --roof0: #c0573f; --door0: #4f5563; --pane0: #6c7a8c; }
+  --roof0: #c0573f; --door0: #4f5563; --pane0: #6c7a8c; --gold0: #e2b33c; --gold20: #b98a2a; }
 .sc-desert { --far0: #d8b18d; --far20: #c49a75; --cap0: #e8cba9; --mid0: #e0c299; --midtop0: #ead1ab; --treefar0: #8fae7f;
   --near0: #d4ae86; --neartop0: #e0c097; --tree0: #6a9563; --trunk0: #557a50; --wall0: #d9a57b; --roof0: #b8875e;
   --door0: #87593f; --pane0: #7d6a5e; }
@@ -106,6 +107,8 @@
   --roof: color-mix(in oklab, var(--roof0), var(--tint) var(--k));
   --door: color-mix(in oklab, var(--door0), var(--tint) var(--k));
   --pane: color-mix(in oklab, var(--pane0), var(--tint) var(--k));
+  --gold: color-mix(in oklab, var(--gold0, #000), var(--tint) var(--k));
+  --gold-2: color-mix(in oklab, var(--gold20, #000), var(--tint) var(--k));
   --window: var(--pane); }
 /* fog: bands of the sky's own colour, a little lighter (light) or darker (dark), lying over the far land */
 .h-hello.scene { --fog: color-mix(in oklab, var(--s3), var(--fog-to) 35%); --fog-2: var(--s2); --fog-to: #fff; }

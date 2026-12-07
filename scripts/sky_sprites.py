@@ -20,7 +20,7 @@ one symbol of whole cells (2 CSS px a cell):
 
 A layer has two colours: `#` is its fill, `+` its second colour
 (currentColor), painted after the fill; sky.css gives both by the layer's role (a scenery's symbol
-ids: far, cap, sea, mid, tree-far, near, tree, house, door, window, smoke) and
+ids: far, cap, sea, mid, tree-far, near, tree, house, gold, door, window, smoke) and
 by the hour and the weather. `s` is a faint shade over the fill (the
 moon's seas). preprocessor/sky.py names the layers a sky draws; the app
 only stacks them.
