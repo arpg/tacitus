@@ -169,6 +169,14 @@ start, and are bound here.""",
          bind=["REMOTE_ESCALATIONS", "REMOTE_ESCALATIONS_SEEN", "FRONTEND", "CHANNEL_ID",
                "_resident_text", "_ledger_cli", "_note_turn_items", "_untrusted_field",
                "handle_message_async"]),
+
+    # Part 2 (docs/dev/bot-split.md).
+    dict(module="private_state", title="The owner-private stores",
+         doc="""The owner-private stores: the path of an owner-only store in the
+owner-only private directory, with the one-time copy of an older store
+from the resident's state directory. A part that keeps a store makes its
+path with it as the part is imported, so it is imported here, not bound.""",
+         spans=[("_private_state", "_private_state")], bind=["EA_DIR"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}

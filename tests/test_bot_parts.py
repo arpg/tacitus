@@ -211,12 +211,26 @@ def test_bind_takes_exactly_the_bound_names():
         chatbot.bind(Part, A=1, B=2, C=3)
 
 
-@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
-def test_every_part_imports_and_has_every_name_the_bot_imports(part):
-    """The imports a part makes resolve, as they do inside the bot
-    (preprocessor/ on sys.path, as ea-chat-bot.py puts it)."""
+@pytest.fixture(scope="module")
+def _store_paths(tmp_path_factory):
+    """A part that keeps a store makes its path as it is imported, with
+    private_state._private_state, which the bot binds its EA tree before it
+    imports any other part: here a scratch one, and a scratch owner-private
+    directory."""
     sys.path.insert(0, str(ROOT / "preprocessor"))
     sys.path.insert(0, str(ROOT))
+    scratch = tmp_path_factory.mktemp("parts")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("EA_PRIVATE_DIR", str(scratch / "private"))
+        from preprocessor.chatbot import private_state
+        mp.setattr(private_state, "EA_DIR", scratch / "ea")
+        yield
+
+
+@pytest.mark.parametrize("part", PARTS, ids=lambda p: p.stem)
+def test_every_part_imports_and_has_every_name_the_bot_imports(part, _store_paths):
+    """The imports a part makes resolve, as they do inside the bot
+    (preprocessor/ on sys.path, as ea-chat-bot.py puts it)."""
     mod = importlib.import_module(f"preprocessor.chatbot.{part.stem}")
     (imp,) = _bot_imports_of(f"preprocessor.chatbot.{part.stem}")
     missing = [a.name for a in imp.names if not hasattr(mod, a.name)]

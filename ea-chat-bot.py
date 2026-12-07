@@ -172,33 +172,18 @@ for _web in (FRONTEND, getattr(FRONTEND, "shadow", None)):
         _web.settings_pages["sky"] = _sky.SkySettings(_web)
 
 
-def _private_state(name: str) -> Path:
-    """The path of an owner-only store in the owner-only private dir, out of
-    the LLM user's reach (~/.ea/state is ea-bot-owned and group-writable).
-    When the store is not there yet but an older copy is in ~/.ea/state,
-    that copy is read once with the resident's access, taken only when it
-    is a JSON object, and written over (mode 0600); the move is logged and
-    the old file is left for the doctor to flag."""
-    new = _chat.private_dir() / name
-    old = EA_DIR / "state" / name
-    try:
-        if not new.exists():
-            text = _resident_io.read_text(old)
-            if text is not None:
-                if not isinstance(json.loads(text), dict):
-                    raise ValueError("not a JSON object")
-                new.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(text.encode("utf-8"))
-                logging.getLogger("ea-chat-bot").info(
-                    f"private state: copied {old} to {new}; remove the old copy")
-    except FileExistsError:
-        pass
-    except (OSError, ValueError) as e:
-        logging.getLogger("ea-chat-bot").warning(
-            f"private state: did not copy {old} to {new}: {e}")
-    return new
+# ── Moved to preprocessor/chatbot/private_state.py ────────────────────────
+# The owner-private stores.
+# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
+from preprocessor import chatbot as _chatbot  # noqa: E402
+from preprocessor.chatbot import private_state as _private_state_part  # noqa: E402
+_chatbot.bind(
+    _private_state_part,
+    EA_DIR=EA_DIR,
+)
+from preprocessor.chatbot.private_state import (  # noqa: E402,F401
+    _private_state,
+)
 
 
 def _resident_text(path) -> "str | None":
@@ -452,7 +437,6 @@ CLAUDE_BIN = _detect_claude_bin()
 # ── Moved to preprocessor/chatbot/claude_run.py ───────────────────────────
 # Running Claude as the resident.
 # Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.
-from preprocessor import chatbot as _chatbot  # noqa: E402
 from preprocessor.chatbot import claude_run as _claude_run_part  # noqa: E402
 _chatbot.bind(
     _claude_run_part,
