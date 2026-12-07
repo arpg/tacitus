@@ -2525,9 +2525,7 @@ function ingest(m, created = true, seq = 0) {
       row.last_at = Math.max(row.last_at || 0, m.posted_at || 0);
     }
     if (row.id !== m.id) { // the reply line and the cards that wait on the row
-      if (!row.last || (m.posted_at || 0) >= (row.last.at || 0) || row.last.id === m.id) {
-        row.last = { id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' };
-      }
+      if (!row.last || (m.posted_at || 0) >= (row.last.at || 0) || row.last.id === m.id) row.last = lastOf(m);
       row.cards = (row.cards || []).filter((x) => x.id !== m.id);
       if (liveCard(merged)) row.cards.push(merged);
     }
@@ -2581,7 +2579,9 @@ function rowFor(p, mine) {
 }
 
 // A message in a thread the list does not hold: read the thread so its
-// parent, not the newest reply, names it. A read marks nothing read.
+// parent, not the newest reply, names it, and its newest reply is its
+// reply line. A read marks nothing read.
+const lastOf = (m) => ({ id: m.id, author: m.author, kind: m.kind, at: m.posted_at, text: m.deleted ? '' : m.text || (m.card || {}).title || (m.file || {}).name || '' });
 async function fixParent(ch, tk) {
   try {
     const rows = await call('GET', `/channels/${enc(ch)}/threads/${enc(tk)}`);
@@ -2590,7 +2590,7 @@ async function fixParent(ch, tk) {
     for (const key of [ch, EVERY]) {
       const p = ((S.threads.get(key) || {}).list || []).find((x) => sameRow(x, ch, tk));
       if (!p) continue;
-      Object.assign(p, rows[0], { reply_count: rows.length - 1, last_at: rows[rows.length - 1].posted_at });
+      Object.assign(p, rows[0], { reply_count: rows.length - 1, last_at: rows.at(-1).posted_at, last: rows.length > 1 ? lastOf(rows.at(-1)) : undefined });
       if (key === listKey()) { renderThreads(); if (!inThread()) rowFor(p, false); }
     }
   } catch { /* the list keeps the message it has */ }
