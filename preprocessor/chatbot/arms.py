@@ -177,6 +177,23 @@ def _codex_turn_live(*, prompt, fresh_prompt, run_id, thread_ts, lane,
                         num_turns=rec["num_turns"], duration_ms=rec["duration_ms"]), rec
 
 
+def _codex_fallback_notice(error: str) -> str:
+    """Explain the fallback without posting raw provider or host errors."""
+    reason = error.lower()
+    if any(hint in reason for hint in ("usage limit", "rate limit", "weekly limit", "session limit",
+                                       "quota", "out of credits")):
+        detail = "Codex hit a usage limit."
+    elif any(hint in reason for hint in ("401", "unauthorized", "not logged in", "sign in")):
+        detail = "The bot’s Codex account could not sign in."
+    elif "permission denied" in reason:
+        detail = "Codex could not access a file it needed on the bot’s host."
+    elif "timed out" in reason:
+        detail = "Codex timed out."
+    else:
+        detail = "Codex could not complete the request. The bot log has the details."
+    return f":warning: {detail} The bot tried Claude as a fallback."
+
+
 # The turn runner of each hosted harness besides Claude Code's own, by
 # harness (model_routing.harness_of): a hosted arm whose harness is here
 # runs its turn there before the Claude run, which takes the turn when it

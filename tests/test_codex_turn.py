@@ -397,6 +397,28 @@ def test_the_context_files_are_the_ones_claude_code_finds_and_are_read_as_the_re
     assert _REAL_RESIDENT_TEXT(cwd / "CLAUDE.md") == "", "a failed read leaves the file out, never the turn"
 
 
+def test_private_user_instructions_are_discovered_as_the_resident(tmp_path, monkeypatch):
+    import resident_io
+
+    cwd = tmp_path / "tree"
+    cwd.mkdir()
+    home = tmp_path / "home"
+    user_file = home / ".claude" / "CLAUDE.md"
+    is_file = Path.is_file
+
+    def owner_is_file(path):
+        if path == user_file:
+            raise PermissionError(path)
+        return is_file(path)
+
+    monkeypatch.setattr(ct, "BOT_HOME", home)
+    monkeypatch.setattr(Path, "is_file", owner_is_file)
+    monkeypatch.setattr(ct, "context_files", _REAL_CONTEXT_FILES)
+    monkeypatch.setattr(ct, "_resident_text", _REAL_RESIDENT_TEXT)
+    monkeypatch.setattr(resident_io, "read_text", lambda path: "USER RULES" if path == user_file else None)
+    assert "USER RULES" in ct.context_block(cwd)
+
+
 def test_the_memory_folder_is_the_one_claude_code_keeps_for_the_directory():
     import session_registry
     assert ct.memory_dir(ct.BOT_TREE) == (ct.BOT_HOME / ".claude" / "projects"

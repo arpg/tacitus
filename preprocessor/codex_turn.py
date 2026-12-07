@@ -286,13 +286,9 @@ def memory_dir(claude_cwd) -> Path:
 
 
 def context_files(claude_cwd) -> list[Path]:
-    """The instruction files a Claude run started in `claude_cwd` loads by
-    itself, the most general first: the user's, then the ones on the path
-    from the root down (claude_cli.memory_on_path)."""
+    """The project instruction files, ordered from the root down."""
     import claude_cli
-    user = BOT_HOME / ".claude" / "CLAUDE.md"
-    found = [user] if user.is_file() else []
-    return found + list(reversed(claude_cli.memory_on_path(claude_cwd)))
+    return list(reversed(claude_cli.memory_on_path(claude_cwd)))
 
 
 def _resident_text(path: Path) -> str:
@@ -304,8 +300,6 @@ def _resident_text(path: Path) -> str:
     except Exception as e:
         log.warning("codex context: %s not read as the resident: %s", path, e)
         return ""
-    if not text:
-        log.warning("codex context: %s is empty or unreadable", path)
     return text
 
 
@@ -315,7 +309,10 @@ def context_block(claude_cwd=None) -> str:
     nothing."""
     cwd = claude_cwd or BOT_TREE
     parts = []
-    for f in context_files(cwd):
+    # Only the resident can search its private .claude directory. Let
+    # resident_io determine whether the optional user file can be read.
+    user_file = BOT_HOME / ".claude" / "CLAUDE.md"
+    for f in dict.fromkeys((user_file, *context_files(cwd))):
         text = _resident_text(f).strip()
         if text:
             parts.append(f"=== INSTRUCTIONS ({f}) ===\n{text}\n=== END INSTRUCTIONS ===")
