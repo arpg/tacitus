@@ -40,6 +40,7 @@ import home_items as I  # noqa: E402
 import home_screen as H  # noqa: E402
 import test_one_list as T  # noqa: E402
 from plain_words import JARGON  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 @pytest.fixture(autouse=True)
@@ -259,5 +260,5 @@ def test_the_bot_takes_no_tap_on_a_kept_item_an_unknown_tap_or_with_one_list_off
 
 
 def test_the_bot_wires_the_hook():
-    src = (Path(__file__).resolve().parent.parent / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     assert "_home_of.hooks.tap = _home_tap" in src

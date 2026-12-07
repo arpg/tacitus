@@ -23,7 +23,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 from preprocessor import turn_watch  # noqa: E402
 
@@ -43,8 +44,7 @@ FAKE = textwrap.dedent("""
 
 
 def _src(start: str, end: str) -> str:
-    i = BOT_SRC.index(start)
-    return BOT_SRC[i:BOT_SRC.index(end, i + len(start))]
+    return bot_source.block(start, end)
 
 
 @pytest.fixture

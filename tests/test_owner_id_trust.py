@@ -27,7 +27,8 @@ import draft_events as de  # noqa: E402
 PLAIN = "AAMkAQQQQQQQQQQQQQAQQQQQQQQQQQQQQQQQQQQQQQQQQQQQAAAAAAQQ_QQQQ-QQQQ="
 BAD = [PLAIN + "/send", PLAIN + "/attachments/x", "../events/x", PLAIN + " ", " " + PLAIN,
        PLAIN + "?x", PLAIN + "%2F", "", None, ["x"]]
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _fn_src(name: str) -> str:

@@ -22,7 +22,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+from preprocessor.chatbot.file_drop import filedrop_is_intake  # noqa: E402  (a drop with no conversation)
+BOT_SRC = bot_source.text()
 
 # Imported when a test runs, not at collection: the preprocessor modules
 # fix their paths from EA_DIR on import, and other test modules set EA_DIR
@@ -494,6 +496,7 @@ def _on_message_ns(monkeypatch):
                "_last_message_lock": threading.Lock(), "_last_message_time": 0.0,
                "_active_lock": threading.Lock(), "_active_threads": set(),
                "_is_bot_command": lambda t: False, "EA_DIR": Path("/nonexistent"),
+               "filedrop_is_intake": filedrop_is_intake,
                "handle_message_async": lambda *a: None})
     exec(compile(_fn_body("on_message"), "ea-chat-bot.py[on_message]", "exec"), ns)
     return ns, fe, dispatched
@@ -513,6 +516,21 @@ def test_only_the_owner_instructs_in_the_main_and_scheduling_channels(monkeypatc
         ns["on_message"](_msg(channel, "U_OWNER"))
         assert len(dispatched) == 1 and dispatched[0][0] == channel, channel
         dispatched.clear()
+
+
+def test_the_owners_drop_with_no_conversation_goes_to_the_filing_not_a_turn(monkeypatch):
+    """A file dropped with no conversation chosen (raw["intake"]) is filed
+    in code (file_drop.filedrop_start); no general turn starts. A
+    stranger's drop is refused at the owner gate, as any message is."""
+    ns, _, dispatched = _on_message_ns(monkeypatch)
+    started = []
+    ns["filedrop_start"] = lambda *a: started.append(a)
+    files = [_chat.FileRef(name="memo.txt", url="/api/files/f1", id="f1")]
+    msg = _msg("C_MAIN", "U_OWNER", text=" fyi ", files=files, raw={"source": "web", "intake": True})
+    ns["on_message"](msg)
+    assert dispatched == [] and started == [("C_MAIN", msg.msg_id, msg.msg_id, files, "fyi")]
+    ns["on_message"](_msg("C_MAIN", "U_COLLEAGUE", files=files, raw={"intake": True}))
+    assert len(started) == 1 and dispatched == []
 
 
 def test_no_owner_id_means_no_instructions(monkeypatch):

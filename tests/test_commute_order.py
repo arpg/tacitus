@@ -423,7 +423,8 @@ def test_a_registry_entry_reads_as_a_work_orders_run(env):
 
 # ── the bot's wiring (text-level: ea-chat-bot.py is not importable) ──
 
-BOT_SRC = (Path(__file__).resolve().parent.parent / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _body(name: str) -> str:

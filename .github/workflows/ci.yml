@@ -113,7 +113,7 @@ jobs:
         run: python3 tests/validate_config.py --ci
 
       - name: Python syntax check
-        run: python3 -m py_compile ea-chat-bot.py && echo "ea-chat-bot.py OK"
+        run: python3 -m py_compile ea-chat-bot.py preprocessor/chatbot/*.py && echo "ea-chat-bot.py OK"
 
       - name: Check preprocessor imports
         run: |

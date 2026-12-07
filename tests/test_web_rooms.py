@@ -39,7 +39,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "preprocessor"))
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+from preprocessor.chatbot.file_drop import filedrop_is_intake  # noqa: E402  (a drop with no conversation)
+BOT_SRC = bot_source.text()
 
 SID = "5f0c2a9e-7b1d-4c3e-9a8f-0d1e2f3a4b5c"
 LOGIN = "owner@example.test"
@@ -219,7 +221,8 @@ def bot(tmp_path, monkeypatch):
           "threading": types.SimpleNamespace(Thread=_Thread, Lock=threading.Lock),
           "_last_message_lock": threading.Lock(), "_last_message_time": 0.0,
           "_active_lock": threading.Lock(), "_active_threads": set(),
-          "_is_bot_command": lambda t: False, "handle_message_async": lambda *a: None}
+          "_is_bot_command": lambda t: False, "handle_message_async": lambda *a: None,
+          "filedrop_is_intake": filedrop_is_intake}
     for name in REGEXES:
         exec(compile(_stmt(name), f"ea-chat-bot.py[{name}]", "exec"), ns)
     for name in BOT_FNS:

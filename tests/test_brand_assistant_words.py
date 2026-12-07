@@ -76,8 +76,9 @@ RUN = textwrap.dedent(r"""
 
     # -- chat lines, card lines, push titles --------------------------------
     import ast, brand
-    src = (root / "ea-chat-bot.py").read_text()
-    tree = ast.parse(src)
+    # the bot and its parts (preprocessor/chatbot/, docs/dev/bot-split.md)
+    bot = [root / "ea-chat-bot.py", *sorted((root / "preprocessor" / "chatbot").glob("*.py"))]
+    tree = ast.Module(body=[n for f in bot for n in ast.parse(f.read_text()).body], type_ignores=[])
     keep = [n for n in tree.body
             if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "_ROOM_PICKER_FOOTER" for t in n.targets)
             or isinstance(n, ast.FunctionDef) and n.name == "_login_lost_message"]
@@ -229,7 +230,9 @@ COVERED = ["scripts/install/setup_questions.py", "preprocessor/onboarding.py", "
            "preprocessor/claude_usage.py", "preprocessor/doc_review.py", "preprocessor/doc_write.py",
            "preprocessor/google_signin.py", "preprocessor/mail_links.py", "preprocessor/persistence_digest.py",
            "preprocessor/project_rename.py", "preprocessor/publish_gate.py", "preprocessor/push_notify.py",
-           "ea-chat-bot.py"]
+           "ea-chat-bot.py",
+           # the bot's parts (docs/dev/bot-split.md)
+           *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "preprocessor" / "chatbot").glob("*.py"))]
 # Lines that keep "the EA" on purpose: what only the model reads (a prompt),
 # a log line or a startup failure on stderr.
 ON_PURPOSE = ("You are the EA agent", "direct message with the EA", "Layer 1 of the EA security model",

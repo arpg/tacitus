@@ -23,7 +23,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 import prompt_logic  # noqa: E402
 
@@ -808,7 +809,8 @@ def test_a_turn_stages_and_claims_under_its_sessions_token():
     assert "_staged_exists(f, stage_tok)" in hm
     bs = _fn_body("_backstop_remote_turn")
     assert "staged = _claim_event_actions(newer_than=run_started, token=stage_token)" in bs
-    note = BOT_SRC[BOT_SRC.index("STAGE_TOKEN_NOTE = ("):BOT_SRC.index("def _side_drafts_note")]
+    note_at = BOT_SRC.index("STAGE_TOKEN_NOTE = (")
+    note = BOT_SRC[note_at:BOT_SRC.index("OWNER_TEXT_RULE = (", note_at)]
     for name in ("pending-event.{token}.json", "pending-event-update.{token}.json",
                  "pending-event-delete.{token}.json", "pending-schedule-send.{token}.json"):
         assert name in note, name

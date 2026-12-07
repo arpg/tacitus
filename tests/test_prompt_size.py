@@ -27,7 +27,8 @@ sys.path.insert(0, str(REPO / "preprocessor"))
 import dispatch_log as dl  # noqa: E402
 import prompt_size as ps  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _nb(s: str) -> int:

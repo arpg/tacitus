@@ -283,6 +283,7 @@ subset and escapes everything else; it never injects HTML from text.
 | PATCH | `/api/messages/{ch}/{id}` | `{"text"}` → the message JSON with the new text, the old one kept in `edits`, `updated_at` raised and an `update` event; the owner's own text message only (403 for the bot's, 400 for a card or a file), in its first 15 minutes (409 after, with a plain error), 409 for a removed one |
 | DELETE | `/api/messages/{ch}/{id}` | → the message JSON, `deleted` true, text "" (`edits` and `owner_reactions` dropped), with an `update` event; the same rules as PATCH; a removed message answers as it is |
 | POST | `/api/channels/{ch}/files` | multipart `file` (one part, or up to 10 parts in order), optional `text`, `thread_key`, `nonce` → the stored `file` message of the first file, which carries the text; each other file is a `file` message of its own after it in the same thread (the stream brings them); dispatches one `InboundMessage` with `files=[FileRef, ...]`, every file in order. A `nonce` the browser sent before answers the same row and dispatches nothing, as for a message; 400 for more than 10 files |
+| POST | `/api/intake` | a file dropped with no conversation chosen (Filing a dropped file): multipart `file` (1 to 10 parts), optional `text`, `nonce`, no `thread_key` (400) → as `/api/channels/{main}/files` with no thread: the stored `file` message of the first file, a new conversation in the EA channel; the dispatched message carries `raw["intake"]`, and the bot answers in that conversation with one receipt per file. 503 with no EA channel |
 | GET | `/api/files/{id}` | the bytes, `Content-Disposition: attachment`; a file whose id starts with `owner-` (a commute's text for Copy for Claude, The commute) only to a request that may act on a card, 403 to a device below "all" |
 | POST | `/api/cards/{ch}/{id}/actions` | `{"action_id", "value"?, "selected"?, "text"?}` → `{"ok": true, "trigger"}`; dispatches an `ActionEvent` (`source` `button` or `select`); `text` is the owner's line, kept on one line of 300 characters at most and only for an action the card stored with `ask` |
 | GET | `/api/events` | SSE; `Last-Event-ID` or `?since=<seq>` replays from that seq; `id:` is the event seq; `event:` is the type; `data:` is the message JSON (`channel` events carry the channel row, `light` events the status light's summary as `GET /api/status` gives it, without `details` (Status light), `home` events `{"at"}` or `{"report"}` (Home changed; each app reads `/api/home` again for its own zone), `thread_state` events `{"channel", "thread_key", "state", "by", "reason", "at", "stale", "tap"}` (`tap`: the state says only that a card waits, Action requests), `release` events `{"bundle"}` when the bot signs a new release of the app, `read` events `{"channel", "thread_key", "unread", "unread_threads", "as_of"}` when a thread read on some device changes the channel's counts, `thread_key` "" for the whole channel); a `: ping` comment every 20 s |
@@ -2479,6 +2480,105 @@ new conversation in the EA channel with `About "<title>" (<state>): ` in
 the composer. A person puts the name in the field and shows that
 person's to-dos. The last row, "Ask Tacitus", opens a new conversation
 with the words in the composer; nothing is sent before the owner's Send.
+
+## Filing a dropped file
+
+The owner hands over a file the way he would forward it with "FYI": he
+drops it with no conversation chosen, and the bot works out what it is,
+files it with its project and keeps it as background. A meeting
+transcript also gives its decisions to the project's journal and its
+to-dos to the ledger.
+
+**The route.** `POST /api/intake` takes the upload's multipart form (1 to
+10 `file` parts, an optional `text` and `nonce`) and no `thread_key`. The
+files start a new conversation in the EA channel, exactly as an upload
+there would, and the message the core gets carries `raw["intake"]`
+(`WebFrontend.web_intake`). The answer is the first file's stored row:
+its `channel` and `thread_key` name the conversation the receipts come
+to. In shadow mode the mark does not cross to the primary, so the files
+arrive there as an ordinary upload.
+
+**Why the EA channel.** The receipt is something done in the owner's
+name, and the EA channel is where he reads what was done; a conversation
+of its own per drop keeps one topic per session, and "did you see that?"
+has a place to point to. The project's room gets only a transcript's
+turn, where the room's session holds the project's context.
+
+**The filing** (`preprocessor/chatbot/file_drop.py`, in code, no model).
+Each file is saved to `~/.ea/uploads/` and read as the resident
+(`file_intake.inspect_file`: `sudo -u ea-bot python3 -I file_intake.py
+inspect`), so the zip, XML and PDF readers never run in the owner's
+process; its answer is checked as data. The reading says the file's kind
+(a .vtt or .srt, or text where two speakers each speak twice with three
+timestamps, is a transcript; .xlsx .xlsm .csv .tsv a spreadsheet; an
+image; else a document, or unknown when nothing reads it) and gives a
+one-line gist. A transcript's cues are joined per speaker with the times
+dropped, into `<file>.turns.txt` beside it. The project match is
+`project_store.match_projects` over the file's salient part: its name,
+the words typed with it, the speakers, the title and the first 1,500
+characters, with the owner's own name taken out (he speaks in every
+meeting).
+
+| Best score | Lead over the next | What happens |
+|---|---|---|
+| 3 or more | 2 or more | filed under that project; the receipt names it, with Wrong project |
+| 3 or more | 0 or 1 | asked: the close projects as buttons |
+| 1 or 2 | any | asked: each project at 1 or more as a button, three at most |
+| none | | asked: the menu alone |
+
+A score of 3 is a deliberate signal (the project's id, a name-like alias,
+its full name) or three weaker ones (three of its people speaking). Every
+file is one row of `project_files` at once, under its project or under
+none while the owner chooses, so it is findable by date the moment it
+lands; nothing is placed in a project on a guess.
+
+**The receipts**, one per file in the drop's conversation:
+
+- `file_filed` (an `undo` card, no push): "Filed <name> under
+  <project>.", the gist, why it matched, where a transcript is being
+  read, and Wrong project, which asks again without that project.
+- `file_ask`: "Which project is this file for?" (no file name in the
+  title, which is the push), the name and gist, the closest projects as
+  buttons, No project, and every other active project in a menu. The
+  answer turns it into a status line.
+- A plain line for a file nothing can read, or one that did not save:
+  what went wrong, and that nothing was filed.
+
+A move (the owner's pick or a correction) takes with the file its journal
+entries (`journal --file-id`) and its ledger rows (`--set
+source_file=<id>`); to no project, the journal entries come off.
+
+**A transcript's turn.** Once a transcript has its project (a clear match,
+or the owner's pick), one model turn reads it with a fixed instruction
+(`filedrop_transcript_prompt`): in the project's room, a new thread
+opened by one line, when rooms are on and the project has one; else in
+the drop's conversation. It journals each decision under the project,
+adds a ledger row for each thing the owner agreed to do (a deadline when
+the meeting set one, else `--closes-on manual`) and a `waiting` row for
+each thing he asked of someone, ties the matching calendar event to the
+file (`link-file`, after a read of the calendars), and replies in five
+lines or fewer. It drafts no mail and stages no event. It runs on the tier
+any message in that conversation runs on (model_tiers.resolve for the
+room or main lane); the stakes rule reads the dispatch's text, which is
+the fixed instruction, not the transcript, and no keep level applies to
+an upload.
+
+**Did you see that?** A filed file is findable three ways: Find reaches
+its receipt (the card's text holds the name, the project and the gist;
+a file row's own text is only the words typed with it), the project's
+pack lists its recent files with each path and gist, and
+`project_store.py files --since <day>` or `--query "<words>"` lists them
+for any turn.
+
+**The app's part.** A drop on Home, or anywhere no conversation is open,
+posts the files to `/api/intake` as a FormData with the same `file`,
+`text` and `nonce` fields the composer's upload uses, and the same size
+and count checks (50 MB in all, 10 files). It shows the answer's
+conversation (or a line on Home naming the file) and the receipts as the
+stream brings them: rows whose `author` is the bot in that `channel` and
+`thread_key`, a card of kind `file_filed` or `file_ask`, or a plain
+message. The stub server answers the route the same way (`intake`; a
+name with `ask` in it gets the question, a `.bin` file the plain line).
 
 ## Unread
 

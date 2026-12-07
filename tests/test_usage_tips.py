@@ -31,6 +31,7 @@ import ledger  # noqa: E402
 import preferences as prefs  # noqa: E402
 import usage_tips as ut  # noqa: E402
 from chat.web_frontend import WebStore  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 CLI = [sys.executable, str(REPO / "preprocessor" / "usage_tips.py")]
 TZ = ZoneInfo("America/Denver")
@@ -543,7 +544,7 @@ def test_post_by_hand_on_a_profile_without_chat_posts_nothing(ea):
 # ── the wiring ────────────────────────────────────────────────────────
 
 def test_the_bot_answers_the_tip_words_before_anything_else():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("\ndef _handle_bot_command(")
     body = src[start:src.index("\ndef ", start + 1)]
     first = body.index("_handle_usage_tip_reply(")

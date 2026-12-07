@@ -36,7 +36,8 @@ import owner_trust  # noqa: E402
 import resident_io  # noqa: E402
 import sched_agent as sa  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 ME = "owner@example.edu"
 PEER = "sam.lind@partner.example.net"
 DRAFT_ID = "AAMkDraftOne=="

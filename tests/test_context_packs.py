@@ -36,6 +36,7 @@ import context_world as W  # noqa: E402
 import item_context as ic  # noqa: E402
 import item_registry as R  # noqa: E402
 import ledger  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 PANEL = 'On Mar 4 the user said: "Not joining the panel. No response please." No reply goes out.'
 ROOM = "On Mar 5 the user marked this as needing no reply."
@@ -176,7 +177,7 @@ def test_the_deeper_packet_carries_the_word_as_pinned(world):
 def _reply_owner_said():
     """ea-chat-bot.py's _reply_owner_said, on its own."""
     from preprocessor import chat as _chat
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("def _reply_owner_said(")
     ns = {"_chat": _chat}
     sys.modules.setdefault("preprocessor.item_context", ic)
@@ -262,7 +263,7 @@ def test_a_tap_in_his_evening_reads_as_his_day_in_every_pack(world):
     assert _reply_owner_said()(queue["response-eve2"], False).startswith(EVENING["draft"])
     assert reply_scan.owner_said(queue["response-eve2"]).startswith(EVENING["scan"])
     from preprocessor import chat as _chat
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("def _home_note_prompt(")
     ns = {"_chat": _chat, "_item_context": lambda *a, **k: "", "HOME_NOTE_CHARS": 600}
     exec(src[start:src.index("\ndef ", start + 10)], ns)

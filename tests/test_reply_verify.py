@@ -14,6 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "preprocessor"))
 
 import reply_verify as rv  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 TODAY = date(2026, 3, 10)
 USER = "owner@example.edu"
@@ -196,7 +197,7 @@ def test_a_slash_date_is_a_month_and_day_not_a_fraction():
 
 
 def test_bot_tries_code_before_the_second_pass():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     assert "code_read=lambda c: _reply_check_code(c, response, cr.tool_calls)" in src
     mod = (REPO / "preprocessor" / "reply_check_pass.py").read_text()
     i = mod.index("code = code_read(check)")

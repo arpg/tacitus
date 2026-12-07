@@ -42,7 +42,8 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 # The preprocessor modules fix their paths from EA_DIR on import: a scratch
 # tree of this file's own, never the live one.
 os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-rename-")
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 LOGIN = "owner@example.test"
 SID = "5f0c2a9e-7b1d-4c3e-9a8f-0d1e2f3a4b5c"

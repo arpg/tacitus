@@ -37,6 +37,7 @@ _CALENDARS.write_text(json.dumps({"ea_managed_calendar_id": "uma.thornbury68@exa
 os.chmod(_CALENDARS, 0o600)
 
 import mail_mediation as M  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _setup(td):
@@ -1292,7 +1293,7 @@ def test_resident_clis_parse_without_abbreviations():
     error there too, not a silent match."""
     import ast
     import re
-    bot = (HERE.parent / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     names = set(re.findall(r"preprocessor/([a-z_]+)\.py", bot)) | set(MEDIATED_TOOLS)
     missing = []
     for name in sorted(names):

@@ -279,7 +279,9 @@ def test_the_restricted_tasks_stay_on_claude_whatever_the_switch(owner):
 POLICY = ["preprocessor/model_routing.py", "preprocessor/ea_config.py", "preprocessor/model_tiers.py",
           "preprocessor/model_arms.py", "preprocessor/hosted_text.py", "preprocessor/mail_tagger.py",
           "preprocessor/sched_agent.py", "preprocessor/remote_briefing.py",
-          "preprocessor/ledger_reconcile.py", "preprocessor/web_thread_state.py", "ea-chat-bot.py"]
+          "preprocessor/ledger_reconcile.py", "preprocessor/web_thread_state.py", "ea-chat-bot.py",
+          # the bot's parts (docs/dev/bot-split.md)
+          *sorted(f"preprocessor/chatbot/{p.name}" for p in (REPO / "preprocessor" / "chatbot").glob("*.py"))]
 # Files that may still branch on a model's name, each with why. A harness
 # file builds and parses one harness's own run; a record file labels the
 # hosted side of a local-against-hosted measure and routes nothing.
@@ -306,6 +308,7 @@ BRANCH = re.compile(
 def _production_files() -> list[Path]:
     files = [REPO / "ea-chat-bot.py", REPO / "run-agent.sh"]
     files += sorted((REPO / "preprocessor").glob("*.py"))
+    files += sorted((REPO / "preprocessor" / "chatbot").glob("*.py"))
     files += sorted((REPO / "botcore" / "botcore").rglob("*.py"))
     files += sorted((REPO / "scripts").glob("*.py")) + sorted((REPO / "scripts").glob("*.sh"))
     return [f for f in files if f.is_file()]

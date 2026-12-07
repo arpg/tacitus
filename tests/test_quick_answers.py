@@ -35,7 +35,8 @@ import ea_config  # noqa: E402
 import quick_answers as qa  # noqa: E402
 import web_thread_state as wts  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 OWNER = "UOWNER1"
 
 

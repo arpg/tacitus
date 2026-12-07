@@ -62,7 +62,9 @@ def test_system_name_reads_tz_then_localtime(monkeypatch):
     "preprocessor/graph_actions.py", "preprocessor/graph_client.py",
     "preprocessor/poll_filler.py", "preprocessor/quiet_hours.py",
     "preprocessor/sched_agent.py", "preprocessor/sched_pipeline.py",
-    "preprocessor/scheduling_engine.py"])
+    "preprocessor/scheduling_engine.py",
+    # the bot's parts (docs/dev/bot-split.md)
+    *sorted(f"preprocessor/chatbot/{p.name}" for p in (REPO / "preprocessor" / "chatbot").glob("*.py"))])
 def test_no_hard_coded_home_zone(name):
     text = (REPO / name).read_text()
     assert '"America/Denver"' not in text and "'America/Denver'" not in text

@@ -20,7 +20,9 @@ post that asks for a room ("open a room for X") gets a new room, named
 from X, announced with a `channel` event, as the bot's reply says. An
 upload takes one `file` part or several, as the bot does: the first
 file's message carries the text, the others follow it in the same
-thread, and `uploads` records each request.
+thread, and `uploads` records each request. POST /api/intake (a drop with
+no conversation chosen) starts a conversation in the EA channel and
+answers it with the bot's receipts (`intake`), recorded in `intakes`.
 `emit_bot` (or POST /_stub/emit) posts a bot message from outside, and
 `--tick N` posts one every N seconds. `drop_streams` closes the open
 streams (and can refuse the next ones); `streams` records how each stream
@@ -616,6 +618,7 @@ class Stub:
         self.posts: list[dict] = []
         self.post_taps: list[bool] = []  # each message POST: whether the app marked it a tap
         self.uploads: list[dict] = []  # each POST .../files: its text, thread key, nonce and (name, bytes) per file
+        self.intakes: list[dict] = []  # each POST /api/intake: its text, nonce and (name, bytes) per file
         self.owner_actions: list[dict] = []  # each search, find, reaction, edit and removal
         self.finds: list[dict] | None = None  # Find or ask's to-dos and people; None: Home's items and FIND_EXTRA
         # (channel, thread key) -> {"state", "by", "reason", "at"}
@@ -1468,6 +1471,60 @@ class Stub:
                                                 "name": (room.get("project") or {}).get("name", room["name"])}}
         return self.view(m)
 
+    def intake(self, files: list[tuple[str, bytes]], text: str, nonce: str | None = None) -> dict:
+        """POST /api/intake as the bot answers it: the files start a new
+        conversation in the EA channel (the first carries the text), and
+        the bot files each one there with one receipt (file_drop.py): a
+        name with `ask` in it gets the question card (two projects and No
+        project), a `.bin` file the plain line that it could not be read,
+        any other the note that it was filed, with Wrong project."""
+        self.intakes.append({"text": text, "nonce": nonce, "files": list(files)})
+        refs = []
+        for fname, data in files:
+            fid = f"f{len(self.files) + 1}"
+            mime = "image/png" if data.startswith(b"\x89PNG") else "application/octet-stream"
+            self.files[fid] = (fname or "upload", mime, data)
+            refs.append({"id": fid, "name": fname, "url": "", "mimetype": mime, "size": len(data)})
+        first = self.add(MAIN, text, author="owner", kind="file", file=refs[0], event="file")
+        self.post_nonces.append(nonce)
+        for ref in refs[1:]:
+            self.add(MAIN, "", author="owner", kind="file", thread_key=first["thread_key"], file=ref, event="file")
+        tk = first["thread_key"]
+
+        def receipts():
+            self.change(first, "reaction", reactions=["eyes"])
+            for n, ref in enumerate(refs, 1):
+                name = ref["name"] or "upload"
+                if name.endswith(".bin"):
+                    self.add(MAIN, f":warning: I could not read *{name}*: I cannot read a .bin file. "
+                             "It is saved; nothing was filed.", thread_key=tk, event="message")
+                    continue
+                base = {"fields": [], "body": "", "quoted": "", "select": None, "footer": "",
+                        "thread_ts": tk, "ea_channel": MAIN, "content_fingerprint": "", "no_default": False}
+                if "ask" in name:
+                    card = {**base, "kind": "file_ask", "title": ":file_folder: Which project is this file for?",
+                            "lines": [f"*{name}*: A document, 120 words."],
+                            "actions": [{"id": "filedrop_pick", "label": p, "value": {"f": n, "p": pid},
+                                         "style": "", "word": "pick"}
+                                        for p, pid in (("Harbor survey", "harbor-survey"), ("Lab move", "lab-move"))]
+                            + [{"id": "filedrop_pick", "label": "No project", "value": {"f": n, "p": ""},
+                                "style": "", "word": "none"}],
+                            "select": {"id": "filedrop_pick_menu", "placeholder": "Another project…",
+                                       "options": [["Harbor survey", "harbor-survey"], ["Lab move", "lab-move"]]},
+                            "block_id": f"filedrop-pick::{n}", "fallback_text": f"Which project is {name} for?"}
+                else:
+                    card = {**base, "kind": "file_filed", "undo": True,
+                            "title": f":file_folder: Filed *{name}* under *Harbor survey*.",
+                            "lines": ["A document, 120 words. Matched by its people."],
+                            "actions": [{"id": "filedrop_wrong", "label": "Wrong project",
+                                         "value": {"f": n}, "style": "", "word": "wrong"}],
+                            "block_id": "", "fallback_text": f"Filed {name} under Harbor survey."}
+                self.add(MAIN, card["fallback_text"], kind="card", thread_key=tk, card=card, event="card")
+            self.change(first, "reaction", reactions=["white_check_mark"])
+        if self.echo:
+            threading.Timer(0.3, receipts).start()
+        return self.view(first)
+
     def search(self, q: str, limit: int = 50) -> list[dict]:
         """Every message that holds each word of `q`, newest first."""
         words = q.lower().split()
@@ -1808,6 +1865,19 @@ class Handler(BaseHTTPRequestHandler):
                           "line": rest[0]["title"] if len(rest) == 1 else f"{len(rest)} things need a look" if rest else "All good",
                           "cleared": [{**cond, "until": time.time(), "how": "read"}, *s.status.get("cleared", [])]})
             return self._json(200, s.status)
+        if parts == ["intake"]:
+            # A drop with no conversation chosen, as the bot takes it (web_intake).
+            got = self._parts()
+            fields = {name: (fname, data) for name, fname, data in got}
+            files = [(fname, data) for name, fname, data in got if name == "file"]
+            if not files or any(fname is None for fname, _d in files):
+                return self._json(400, {"error": "a file part is required"})
+            if len(files) > 10:
+                return self._json(400, {"error": "Send at most 10 files at once."})
+            if fields.get("thread_key", (None, b""))[1].strip():
+                return self._json(400, {"error": "An intake starts its own conversation; it takes no thread_key."})
+            return self._json(200, s.intake(files, fields.get("text", (None, b""))[1].decode(),
+                                            fields.get("nonce", (None, b""))[1].decode() or None))
         if len(parts) == 3 and parts[0] == "channels" and parts[2] in ("archive", "unarchive"):
             return self._json(*s.change_room(parts[1], archived=parts[2] == "archive"))
         if len(parts) == 3 and parts[0] == "channels" and parts[2] in ("mute", "unmute"):

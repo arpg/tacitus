@@ -263,12 +263,35 @@ WRITERS = [
     W("plugin_install", lambda m, p: m._place_agent(_plugin_ctx(m, p.parent.parent),
                                                     _plugin_release(), p.parent.name, []),
       name="plugins/x/plugin.json"),
+    # meeting transcripts from a watched folder (docs/transcripts.md): the
+    # one file copied into the uploads, the offers index, a skip that
+    # empties the copy, the resident's view of the folder list
+    W("transcript_watch", lambda m, p: m.copy_to_inbox(
+        {"copy": str(p), "turns_file": str(p.parent / "turns.json"),
+         "drop_copy": str(p.parent / "GMT20261204-140012_call.vtt")}, b"WEBVTT\n",
+        m._tf.Transcript("webvtt", [m._tf.Turn("Ana Ruiz", 0.0, 1.0, "Hello.")])),
+      name="uploads/transcripts/tr0123456789/call.md"),
+    W("transcript_offer", lambda m, p: m.update_index(
+        lambda idx: idx.update({"tr0123456789": {"id": "tr0123456789"}}), p.parents[2]),
+      name="uploads/transcripts/offers.json"),
+    W("transcript_offer", lambda m, p: m.erase_copy({"id": "tr0123456789", "copy": str(p)},
+                                                    p.parents[3]),
+      name="uploads/transcripts/tr0123456789/call.md"),
+    W("transcript_watch", lambda m, p: m.write_view({"folders": [], "auto_import": False}, {}, path=p),
+      name="state/transcript-folders.json", owner_seam="_owner"),
 ]
 
 # Modules with an owner write that no line above runs, and why.
 UNLISTED = {
     "ea-chat-bot.py": "its writers run inside the bot's event handlers "
                        "(tests/test_owner_writes_resident_space.py pins them)",
+    # The bot's code, moved out of ea-chat-bot.py (docs/dev/bot-split.md).
+    "preprocessor/chatbot/staged_claims.py": "the staged-file claim, run by the bot's sweepers and "
+                                             "turns (tests/test_owner_writes_resident_space.py pins it)",
+    "preprocessor/chatbot/turns.py": "its one atomic write is the bot's inflight mirror, in the "
+                                     "owner-private directory (tests/test_owner_writes_resident_space.py)",
+    "preprocessor/chatbot/handoffs.py": "its one atomic write is the hand-offs' seen list, in the "
+                                        "owner-private directory (the bot's _private_state)",
     "botcore/botcore/chat/slack_frontend.py": "downloads, written through chat.files (resident_io in the EA)",
     "preprocessor/graph_client.py": "the --align --write path of its CLI, after a Graph sign-in",
     "preprocessor/gate_passkey_page.py": "its one atomic write is the passkey request, in the owner-private directory",

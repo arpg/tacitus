@@ -23,11 +23,12 @@ from chat.text import (  # noqa: E402
     smart_chunk,
 )
 from chat.types import THREAD_KEY_RE, Status  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _old_smart_chunk():
     """The bot's own _smart_chunk, exec'd from its source."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     m = re.search(r"^def _smart_chunk\(.*?(?=^\S)", src, re.S | re.M)
     assert m, "_smart_chunk not found in ea-chat-bot.py"
     ns: dict = {}

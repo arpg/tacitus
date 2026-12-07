@@ -19,7 +19,8 @@ import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 GRAPH_404 = ("Could not fetch draft: 404 Client Error: Not Found for url: "
              "https://graph.microsoft.com/v1.0/me/messages/"

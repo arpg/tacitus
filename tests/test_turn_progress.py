@@ -9,6 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import turn_progress as tp  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 P = "python3 /home/ea-bot/ea-system/preprocessor/"
 
@@ -70,7 +71,7 @@ def test_codex_command_events_feed_the_same_tracker():
 
 
 def test_both_runners_feed_the_heartbeat():
-    bot = (ROOT / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "progress.begin(tool_name" in bot and "progress.end(tname" in bot, "the Claude runner feeds it"
     assert bot.count("progress=progress") >= 4, "every mono-lane Claude call and the Codex turn pass it"
     assert "progress.summary() or" in bot, "the heartbeat prefers the summary"

@@ -33,7 +33,8 @@ from chat.slack_frontend import SlackFrontend, render_card  # noqa: E402
 from chat.types import MessageRef  # noqa: E402
 
 GOLDEN = ROOT / "tests" / "fixtures" / "slack_cards"
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 ZOOM = "https://example.zoom.us/j/1234567890"
 JOIN_BLOCK = f"Join Zoom meeting\n{ZOOM}"

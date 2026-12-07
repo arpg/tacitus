@@ -34,6 +34,7 @@ import preferences as prefs  # noqa: E402
 import privacy_rules as pr  # noqa: E402
 import remote_llm as rl  # noqa: E402
 import resident_io  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 NOW = datetime(2026, 11, 3, 18, 0, tzinfo=timezone.utc)
 ME = "owner@example.edu"
@@ -492,7 +493,7 @@ def test_the_engaged_store_reads_a_year_of_sent_mail_once(env):
 # ── the bot's wiring ──────────────────────────────────────────────────
 
 def test_the_bot_keeps_the_typed_words_and_applies_after_every_turn():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     on_message = src[src.index("def on_message("):]
     on_message = on_message[:on_message.index("\n@app.")]
     # the words he typed (owner_words: none of a tap's text, none of a pasted block)

@@ -88,6 +88,7 @@ ea-system/                     # this repository
 ├── prompts/                   # the scheduling channel's operating files
 ├── preprocessor/              # Python that spends no model tokens
 │   ├── chat/                  # chat front end: the interface, the web and Slack adapters, cards
+│   ├── chatbot/               # the chat bot's parts, moved out of ea-chat-bot.py (docs/dev/bot-split.md)
 │   ├── preprocess.py          # mail and calendar delta engine, request detection
 │   ├── closure_scrubber.py    # closes ledger items from evidence before each briefing
 │   ├── ledger.py              # the obligations ledger (SQLite)

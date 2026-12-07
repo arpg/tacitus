@@ -33,6 +33,7 @@ import home_screen as H  # noqa: E402
 import item_threads  # noqa: E402
 import web_thread_state as wts  # noqa: E402
 from plain_words import JARGON  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 TODAY = datetime.now(F.ZONE).date()
 
@@ -626,7 +627,7 @@ def test_the_conversations_name_what_they_are_about(threads):
 
 def _edit_ns(one=True):
     """handle_edit_draft on the web chat (no windows), on stand-ins."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("def handle_edit_draft(")
     end = src.index("@app.view(\"edit_draft_modal\")")
     posts, kept = [], {}
@@ -970,7 +971,7 @@ def test_a_note_turn_that_ends_with_nothing_says_why():
 def test_the_items_mail_is_the_bots_own_read_as_the_send_cards_is():
     """Both reads run graph_actions as the owner's process (never the mail
     mediator, so neither the sealed view nor a model is in it)."""
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     for fn in ("def _graph_json(", "def _fetch_draft_body("):
         body = src[src.index(fn):src.index("\ndef ", src.index(fn) + 10)]
         assert '"preprocessor" / "graph_actions.py"' in body and "mail_actions" not in body, fn
