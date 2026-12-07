@@ -425,3 +425,17 @@ def test_a_read_goes_through_no_link_below_the_watched_folder(env):
     assert tw.read_file(env.folder, ("rec", "speaker-n.md")) is None
     (env.folder / "f.md").symlink_to(env.home / "private-notes" / "speaker-n.md")
     assert tw.read_file(env.folder, ("f.md",)) is None
+
+
+def test_in_a_folder_of_many_recordings_the_newest_are_read_first(env, monkeypatch):
+    monkeypatch.setattr(tw, "MAX_DIRS", 4)
+    tw.add_folder(str(env.folder))
+    for i in range(8):
+        _put(env.folder / f"rec-{i}", "meta.json", age_s=3600 * (10 - i))
+    old = time.time() - 3600 * 20
+    for i in range(7):
+        os.utime(env.folder / f"rec-{i}", (old + i, old + i))
+    res = _tick(env)
+    # the watched folder and three subfolders fit; the newest recording is among them
+    assert res["seen"] == 3
+    assert str(env.folder / "rec-7" / "meta.json") in tw.load_state()["files"]

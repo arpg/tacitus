@@ -102,7 +102,9 @@ VIEW_REL = ("state", "transcript-folders.json")
 STABLE_S = 60
 BACKFILL_S = 24 * 3600
 MAX_DEPTH = 2
-MAX_ENTRIES = 4000
+MAX_DIR_ENTRIES = 20000
+MAX_DIRS = 400
+MAX_CANDIDATES = 4000
 MAX_READS = 40
 BOT_FRESH_S = 300
 FILES_KEEP_S = 60 * 86400
@@ -370,14 +372,24 @@ class Candidate:
 def scan(folder: Path) -> tuple[list[Candidate], str]:
     """The files in `folder` and its subfolders (MAX_DEPTH deep) whose
     name may be a transcript's, and '' or why the folder could not be read.
-    No link is followed and no hidden entry is entered."""
+    No link is followed and no hidden entry is entered. Each directory is
+    read whole (MAX_DIR_ENTRIES at most) and its newest entries go first,
+    so in a recorder's folder of many recordings the new ones are always
+    within the pass's bounds (MAX_DIRS folders, MAX_CANDIDATES files)."""
     out: list[Candidate] = []
-    seen = 0
     stack = [(folder, 0)]
-    while stack:
-        d, depth = stack.pop()
+    dirs = 0
+    while stack and dirs < MAX_DIRS and len(out) < MAX_CANDIDATES:
+        d, depth = stack.pop(0)
+        dirs += 1
         try:
-            it = os.scandir(d)
+            with os.scandir(d) as it:
+                entries = []
+                for e in it:
+                    if len(entries) >= MAX_DIR_ENTRIES:
+                        break
+                    if not e.name.startswith("."):
+                        entries.append(e)
         except PermissionError:
             if d == folder:
                 return [], _permission_words(folder)
@@ -386,30 +398,29 @@ def scan(folder: Path) -> tuple[list[Candidate], str]:
             if d == folder:
                 return [], f"Tacitus cannot read {folder}: {e.strerror or e}."
             continue
-        with it:
-            for e in it:
-                seen += 1
-                if seen > MAX_ENTRIES:
-                    break
-                if e.name.startswith("."):
+        rows = []
+        for e in entries:
+            try:
+                if e.is_symlink():
                     continue
-                try:
-                    if e.is_symlink():
-                        continue
-                    if e.is_dir(follow_symlinks=False):
-                        if depth < MAX_DEPTH:
-                            stack.append((Path(e.path), depth + 1))
-                        continue
-                    if not e.is_file(follow_symlinks=False):
-                        continue
-                    st = e.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if _tf.name_refusal(e.name, st.st_size):
-                    continue
-                out.append(Candidate(Path(e.path), e.name, folder, st.st_size, st.st_mtime,
-                                     st.st_ctime, st.st_mtime_ns,
-                                     Path(e.path).relative_to(folder).parts))
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            rows.append((st.st_mtime, e, st))
+        rows.sort(key=lambda r: r[0], reverse=True)
+        subdirs = []
+        for _t, e, st in rows:
+            if stat.S_ISDIR(st.st_mode):
+                if depth < MAX_DEPTH:
+                    subdirs.append((Path(e.path), depth + 1))
+                continue
+            if not stat.S_ISREG(st.st_mode) or _tf.name_refusal(e.name, st.st_size):
+                continue
+            if len(out) >= MAX_CANDIDATES:
+                break
+            out.append(Candidate(Path(e.path), e.name, folder, st.st_size, st.st_mtime,
+                                 st.st_ctime, st.st_mtime_ns, Path(e.path).relative_to(folder).parts))
+        stack.extend(subdirs)
     return out, ""
 
 

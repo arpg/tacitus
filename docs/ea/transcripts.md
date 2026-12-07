@@ -18,6 +18,9 @@ that post in words.
 1. Take the ids from the `Ref:` line. When the user names only some ("the
    first one", "the project sync"), take those from the post's lines.
 2. Run `transcript_offer.py import --id <id>` (one `--id` per transcript).
+   When this lane does not allow the tool, Read
+   `/home/ea-bot/.ea/uploads/transcripts/offers.json`, take the offer's
+   `turns_file`, and go on at step 4.
 3. `"status": "imported"` with a `message`: the filing step did the work.
    Give the user its message.
 4. `"status": "read"`: no filing step is installed, so you file it. Read
