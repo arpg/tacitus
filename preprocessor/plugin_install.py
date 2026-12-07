@@ -39,6 +39,7 @@ except ModuleNotFoundError:  # imported as preprocessor.plugin_install
 
 RESIDENT_USER = "ea-bot"
 STAGING_DIRNAME = "plugins-staging"
+SECRETS_FILE = ".env.secrets"
 
 EXIT_OK, EXIT_PROBLEMS, EXIT_USAGE, EXIT_CONSENT, EXIT_BLOCKED = 0, 1, 2, 3, 4
 
@@ -255,8 +256,10 @@ def _remove_agent(ctx: Context, name: str) -> None:
 
 def _swap_agent(ctx: Context, src: Path, name: str, state_dirs) -> None:
     """Replace an installed agent plugin with the release in `src`: write
-    it beside the old one, move the state dirs across, then swap the two
-    names (resident_io moves within the plugins dir) and remove the old."""
+    it beside the old one, move the state dirs across, swap the two names
+    (resident_io moves within the plugins dir), move the secrets file
+    across and remove the old. The secrets file is the install's own, in
+    no release, so the old directory holds its one copy."""
     tag = os.urandom(4).hex()
     new, old = f".{name}.new-{tag}", f".{name}.old-{tag}"
     _place_agent(ctx, src, new, [])
@@ -271,6 +274,10 @@ def _swap_agent(ctx: Context, src: Path, name: str, state_dirs) -> None:
     if not _rio.move(ctx.agent_dir / new, ctx.agent_dir / name):
         _rio.move(ctx.agent_dir / old, ctx.agent_dir / name)
         raise PluginError(f"could not put the new {name} in place")
+    secrets = ctx.agent_dir / old / SECRETS_FILE
+    if os.path.isfile(secrets) and not os.path.islink(secrets):
+        if not _rio.move(secrets, ctx.agent_dir / name / SECRETS_FILE):
+            raise PluginError(f"could not keep {SECRETS_FILE}; it is at {secrets}")
     _remove_agent(ctx, old)
 
 
@@ -493,7 +500,7 @@ def verify(ctx: Context, names=()) -> dict:
         lp = R.LockedPlugin(name=name, zone=zone, dir=ctx.plugin_dir(name, zone),
                             manifest=entry["manifest"], entry=entry)
         problems = R.verify(lp, use_cache=False)
-        secrets = lp.dir / ".env.secrets"
+        secrets = lp.dir / SECRETS_FILE
         try:
             if secrets.exists() and os.stat(secrets).st_mode & 0o007:
                 problems.append(f"{secrets} is readable by other users: chmod o-rwx it")
