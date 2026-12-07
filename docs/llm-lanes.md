@@ -78,6 +78,7 @@ switched.
 | `briefing_rooms` | `true` `false` | unset: off on the web chat, on Slack | `true`: each briefing item that belongs to a project with a room (`#ea-<project>`) is also posted there, one message per room in a new topic, each thread once, with the project's other open rows; the EA post names those rooms in one line. Unset, the web chat posts no slice (Home lists every item, and a room keeps its conversations) and Slack posts them. `false`: no slice on any chat frontend. |
 | `audits` | `off` `remote` | `off` | `remote`: the Sunday audit is written by the remote model (remote_audit.py), with flagged items handed to one Claude session. `off`: the Claude lane on skills/weekly-audit.md. |
 | `reconcile` | `off` `nightly` | `nightly` | `nightly`: every open ledger row that changed since it was last judged (or a week ago) is judged against the remote model's thread records once a night, one tool-less Claude call per project (ledger_reconcile.py, section 2.19). It proposes closes, appends notes, gives id-less rows their thread and places rows in projects; it never closes a row. Needs `mail` at enforce. |
+| `housekeeping` | `off` `nightly` | `off` | `nightly`: after the night's reconcile, a few old ledger rows whose notes went out of date are read by the hosted model (the one the install runs on), which rewrites the notes, proposes a close or asks you one question (row_housekeeping.py, section 2.19). It needs no remote model. |
 | `work_record` | `off` `on` | `off` | `on`: every model call (its input, its answer and its settings), every turn in which a model used tools (its prompt, its instructions and the whole exchange), code's own choices, what code did with each answer and what you did next are kept on this machine, for good, in a store only you can read (section 2.20). Nothing you see changes. |
 | `item_context` | `off` `shadow` | `off` | `shadow`: the morning and afternoon briefings, and the web chat's conversation states, compare what they carry of your earlier word on each item with what the ledger says now; the conversation states also count where a conversation's state and its item's state disagree, and the conversations kept off the hosted model. Only the counts and scrambled ids stay, on this machine (docs/ARCHITECTURE.md, Item context). Nothing you see changes. |
 | `chat_reads` | `off` `full` | `off` | `full`: a chat turn you start reads any of your mail in full, mail kept on your machine too. `off` keeps the stricter rule: such a turn reads kept mail as the mail gate gives it. Only the item context module reads it so far (docs/ARCHITECTURE.md, Item context); the mail gate's own rule for chat reads does not change. |
@@ -2138,6 +2139,40 @@ rows are not read; a plugin's rows are its own. The run record
 row ids, never text. `run --dry-run` judges and writes nothing;
 `run --project <id>` does one project.
 
+#### Housekeeping (`housekeeping = nightly`)
+
+The reconcile reads a row when something happened to it. A row that
+nothing happened to is never read again, and its notes keep saying what
+was true the day they were written. `row_housekeeping.py` reads those
+rows after the night's reconcile, on the same cron line
+(`ledger_reconcile.main`), behind its own switch.
+
+A row is read when it is open, is not an item, a part or a kept-mail
+row, has had no work for 14 days (`STALE_DAYS`), and one of: its notes
+or last action name a day that lay ahead when they were written and has
+passed since (`date_passed`); its own date has passed (`overdue`); no
+work for 60 days (`old`). At most 10 rows a night (`ROWS`), in that
+order, the longest untouched first; a row read waits 21 days unless it
+changed. A row kept from hosted models below Summary is never sent.
+
+One tool-less hosted call per project (`hosted_text`, the `review` task)
+reads the rows, each with its thread's view and the project's journal
+since the row was last worked on, and gives each one action:
+
+| Action | What code does |
+|---|---|
+| `rewrite` | Writes the new notes at once. The copies of your word that lead the notes stay. The earlier notes stay on the row (metadata `housekeeping.was`); `row_housekeeping.py undo --id <row>` puts them back. No date, status or type changes, and the write is not work on the row. An empty rewrite, one over 900 characters, or one that drops most of a long note is refused. |
+| `close` | A close proposal under the signal `llm:housekeeping` (`closure.propose_or_promote`). Never a close. |
+| `ask` | One short question for you, at most three a night; a row whose question did not go is read again. |
+| `keep` | Nothing. |
+
+Apply and tell: one message in your EA channel names the notes
+rewritten, what looks done and the questions (`tell_text`); a night's
+post waits for the morning under the quiet hours. Nothing is posted
+when nothing changed. `row_housekeeping.py run --dry-run` prints what a
+night would do and writes nothing. The store
+(`remote-llm/housekeeping.jsonl`) keeps ids and counts.
+
 ### 2.20 The work record (`work_record = on`)
 
 The work record is a diary of the models' work for you: what each one was
@@ -2416,6 +2451,7 @@ Each row is independent. Turning back needs no code change and no restart.
 | `preprocessor/remote_briefing.py` | The briefings: candidates, the plan check, the rails, drafts, hand-offs, the render, the audit with Claude verdicts |
 | `preprocessor/item_work.py` | The work record: the store, the scrubber, the call hooks' entry points (`local_call`, `hosted_call`, `about`), `decision`, `verdict`, `shown`, the index, `close_month`, `verify`, `outcomes`, `replay`, `forget` |
 | `preprocessor/ledger_reconcile.py` | The nightly reconcile: `groups`, `candidate_threads`, `items_for`, `parse_verdicts`, `apply`, `run` |
+| `preprocessor/row_housekeeping.py` | Housekeeping: `stale`, `pick`, `groups`, `items_for`, `parse`, `refused`, `apply`, `undo`, `tell_text`, `night` |
 | `run-agent.sh` | The branch to `remote_briefing.py` for the two briefings; the Claude call, its retry and the Sonnet audit run only when it exits 3 |
 | `ea-chat-bot.py` | `_remote_escalation_tick` (one topic per briefing's hand-offs, the brief in its prompt), `_used_scheduling_tools` (the shadow's trigger), `_remote_scheduling_live` (the live branch in `handle_message_async`) |
 | `CLAUDE.md`, `prompts/CLAUDE-scheduling.md`, `skills/morning-briefing.md`, `docs/ea/drafting-voice.md`, `docs/ea/briefing-data.md` | The lane instructions: the writer first, the subagent on a fallback; no email text in the JSON |

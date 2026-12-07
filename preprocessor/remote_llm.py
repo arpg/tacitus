@@ -161,7 +161,7 @@ class NoSlotError(RemoteLLMError):
 def _off() -> dict:
     return {"endpoint": "", "model": "", "image_model": "", "shadow_until": "", "ghost": {},
             "mail": "off", "scheduling": "off", "drafting": "off", "digests": "off",
-            "briefings": "off", "audits": "off", "reconcile": "off",
+            "briefings": "off", "audits": "off", "reconcile": "off", "housekeeping": "off",
             "voice_examples": "off", "writer_sampling": "off", "work_record": "off",
             "item_context": "off", "chat_reads": "off", "handoff_reads": "off", "people": "off",
             "embed_endpoint": "", "embed_model": "",
@@ -197,6 +197,10 @@ def config() -> dict:
         return cfg
     if not isinstance(raw, dict):
         return cfg
+    # Housekeeping (row_housekeeping.py): `nightly` reads a few old rows a
+    # night and rewrites notes that went out of date. It runs on the
+    # hosted model, so it needs no endpoint here.
+    cfg["housekeeping"] = "nightly" if raw.get("housekeeping") == "nightly" else "off"
     endpoint = str(raw.get("endpoint") or "").strip().rstrip("/")
     model = str(raw.get("model") or "").strip()
     if not endpoint.startswith("https://") or not model:
@@ -799,6 +803,7 @@ SWITCHES = {"mail": ("off", "shadow", "enforce", "ghost", "sealed"),
             "drafting": ("off", "ab", "remote"), "digests": ("off", "remote"),
             "briefings": ("off", "remote"), "audits": ("off", "remote"),
             "reconcile": ("off", "nightly"),
+            "housekeeping": ("off", "nightly"),
             # The writer is shown the user's own emails closest to the brief
             # (sent_index.py, email_writer.voice_examples).
             "voice_examples": ("off", "on"),
@@ -976,7 +981,7 @@ def _status() -> dict:
         "shadow_until": cfg["shadow_until"], "ghost": cfg.get("ghost"),
         "mail": mode("mail", cfg), "scheduling": mode("scheduling", cfg),
         "drafting": cfg["drafting"], "digests": cfg["digests"], "briefings": cfg["briefings"],
-        "audits": cfg["audits"], "reconcile": cfg["reconcile"],
+        "audits": cfg["audits"], "reconcile": cfg["reconcile"], "housekeeping": cfg["housekeeping"],
         KEEP_KEY: cfg[KEEP_KEY],
         "key_present": bool(_owner() and api_key()),
         "store": files,
