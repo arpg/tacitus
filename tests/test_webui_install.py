@@ -172,8 +172,9 @@ def test_permalinks_stay_in_the_app_and_other_links_open_outside(app):
     # Another origin, and this origin's other paths (a stored file), open outside the app's window.
     wait_for(lambda: md(f"[file]({base}api/files/f1) [away](https://e.example/chat/#/x) {base}")
              .count('target="_blank" rel="noopener noreferrer"'), equals=3)
-    page.evaluate("(s) => $('messages').prepend(markdown(s))", f"[weekly]({base}#/stream%3A9)")
-    page.click("#messages a:has-text('weekly')")
+    page.evaluate("""(s) => { const d = h('div', { id: 'probe', css: { position: 'fixed', top: '0', left: '0', 'z-index': '99' } });
+        d.append(markdown(s)); document.body.append(d); }""", f"[weekly]({base}#/stream%3A9)")  # where no redraw reaches
+    page.click("#probe a:has-text('weekly')")
     expect(page.locator("#talk-name")).to_have_text("Tacitus")
     assert len(page.context.pages) == 1
     assert not errors, errors

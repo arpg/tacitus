@@ -180,8 +180,10 @@ def test_a_first_topic_offers_an_example_and_an_empty_project_says_how_to_start(
     import webui_stub_server as W
     page, stub, errors = app(**(PHONE if size == "phone" else {}))
     page.wait_for_selector("html[data-placed]", state="attached")
+    url = page.url.split("#")[0]
+    page.goto("about:blank")  # the first page's reads and read marks end with it
     stub.messages[:] = [m for m in stub.messages if m["channel"] not in (W.DM, W.MAIN, W.SCHED, W.ROOM)]
-    page.goto(page.url.split("#")[0])
+    page.goto(url)
     page.wait_for_selector("html[data-placed]", state="attached")
     empty = page.locator("#messages .empty")
     expect(empty.locator("p")).to_have_text("Ask for something. For example:")  # the EA channel opens first, on a new topic

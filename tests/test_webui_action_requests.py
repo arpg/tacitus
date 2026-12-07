@@ -248,6 +248,94 @@ def test_a_redraw_keeps_the_open_decision_its_answer_and_the_words_typed(app):
     assert not errors, errors
 
 
+ACTING = "document.querySelector('.card[data-acting]')"  # the card whose press is on its way
+
+
+def test_a_send_on_its_way_keeps_its_card_through_a_redraw_and_goes_once(app):
+    """Two requests on Home and the lower one open: its Send, held on its
+    way, keeps the card as it is while the requests and Home are read again
+    and the request itself gains a line (Working..., its buttons off, the
+    same card, with the focus gone to the page as a disabled button leaves
+    it). Once the answer comes the item draws what changed, and the press
+    went once, for that card."""
+    from playwright.sync_api import expect
+    import home_fixtures as F
+    import webui_stub_server as W
+    page, stub, errors = request_home(app)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    over, soon, calm, old = _requests(stub)
+    href = {m["id"]: f"#/{W.DM}/{m['thread_key']}/{m['id']}" for m in (over, calm)}
+    p = F.payload("normal", dm=W.DM, main=W.MAIN)
+    p["left"][0]["href"], p["left"][3]["href"] = href[over["id"]], href[calm["id"]]
+    stub.set_home(p)
+    for ref, m in (("request:w41", over), ("request:w42", calm)):
+        stub.items[ref] = {**stub.real.item(ref), "goto": href[m["id"]]}
+    wait_for(lambda: page.evaluate(f"Boolean(reqOf({href[calm['id']]!r}))"))
+    item = page.locator('.h-main .h-block[data-ref="request:w42"]')
+    item.locator(".h-item").click()
+    card = item.locator(".h-req .card")
+    send = card.locator("button:has-text('Send')")
+    expect(send).to_be_enabled()
+    held = []
+    page.route("**/actions", lambda route: held.append(route))
+    send.click()
+    wait_for(lambda: page.evaluate(f"Boolean({ACTING})") and held)
+    page.evaluate(f"{ACTING}.dataset.probe = 'the card pressed'")
+    # While it is on its way: the bot says a line on the request, a card comes (the requests are read again), and Home is new.
+    stub.emit_bot(W.DM, "The reply waits for your Send.", thread_key=calm["thread_key"])
+    other = _request(stub, "Send the agenda?")
+    p["left"][1]["title"] = "Data access form, signed"
+    stub.set_home(p)
+    wait_for(lambda: page.evaluate(f"Boolean(reqOf('#/{W.DM}/{other['thread_key']}/{other['id']}'))"))
+    wait_for(lambda: page.evaluate(f"(reqOf({href[calm['id']]!r}).lines || []).length"), equals=1)
+    expect(page.locator(".h-main")).to_contain_text("Data access form, signed")
+    expect(card).to_have_attribute("data-probe", "the card pressed")
+    expect(card.locator(".card-note")).to_have_text("Working...")
+    expect(send).to_be_disabled()
+    held[0].continue_()
+    expect(item.locator(".h-req")).to_contain_text("Done: send.")  # the answer, and the line it held back
+    expect(item.locator(".h-req .req-line")).to_have_text("The reply waits for your Send.")
+    wait_for(lambda: [(c["id"], c["action_id"]) for c in stub.clicks], equals=[(calm["id"], "send")])
+    assert not errors, errors
+
+
+def test_a_send_on_its_way_keeps_its_card_when_the_conversation_is_read_again(app):
+    """A card in its topic beside Home, pressed while the topic's read is
+    still on its way: the read's drawing keeps the pressed card as it is
+    until the press is answered."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = request_home(app)
+    page.wait_for_selector("html[data-placed]", state="attached")
+    tk, reads, held = "t-on-its-way", [], []
+    stub.add(W.DM, "The draft is below.", thread_key=tk)  # what only the topic's read brings
+    page.route(f"**/threads/{tk}*", lambda route: reads.append(route))
+    page.route("**/actions", lambda route: held.append(route))
+    page.evaluate("([c, t]) => goTo(hashFor(c, t))", [W.DM, tk])
+    wait_for(lambda: page.evaluate("0") == 0 and reads)  # the topic's read, held
+    m = stub.add(W.DM, "", kind="card", thread_key=tk, event="card", card={  # the card comes by the stream meanwhile
+        "kind": "send", "title": ":lock: *Send this reply?*", "fields": [], "lines": [], "body": "Tuesday works.",
+        "quoted": "", "actions": [{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},
+                                   "style": "primary", "word": "send"}],
+        "select": None, "block_id": "", "footer": "", "fallback_text": "Send", "thread_ts": "",
+        "ea_channel": W.MAIN, "content_fingerprint": "", "no_default": False})
+    msg = page.locator(f"#messages .msg[data-id='{m['id']}']")
+    send = msg.locator(".card button:has-text('Send')")
+    send.click()
+    wait_for(lambda: page.evaluate(f"Boolean({ACTING})") and held)
+    page.evaluate(f"{ACTING}.dataset.probe = 'the card pressed'")
+    for r in reads:
+        r.continue_()
+    expect(page.locator("#messages")).to_contain_text("The draft is below.")  # the read is drawn
+    expect(page.locator(f"#messages .msg[data-id='{m['id']}'] .card")).to_have_attribute("data-probe", "the card pressed")
+    expect(msg.locator(".card-note")).to_have_text("Working...")
+    expect(send).to_be_disabled()
+    held[0].continue_()
+    expect(page.locator("#messages")).to_contain_text("Done: approve_send.")
+    wait_for(lambda: [c["id"] for c in stub.clicks], equals=[m["id"]])
+    assert not errors, errors
+
+
 def test_a_draft_that_did_not_start_offers_try_again_with_the_answer_kept(app):
     from playwright.sync_api import expect
     page, stub, errors = request_home(app)

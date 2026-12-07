@@ -25,7 +25,9 @@ from webui_browser import (  # noqa: E402,F401  (the fixtures and helpers)
 # -- the state of a topic (docs/webchat.md, The web app) ------------------
 
 def _card(page, title):
-    """The topic's card in Earlier, which opens if it is shut."""
+    """The topic's card in Earlier, which opens if it is shut (once the first
+    route is done: a route shuts Earlier)."""
+    page.wait_for_selector("html[data-placed]", state="attached")
     if page.locator("#earlier-box").is_hidden():
         page.click("#earlier")
     return page.locator(f"#earlier-list .thread-item:has-text({json.dumps(title)})")

@@ -36,7 +36,9 @@ def open_at(app, width, scheme="light", **kw):
     ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {})}
     kw.setdefault("home", home())
     kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
-    return app(viewport={"width": width, "height": WIDTHS.get(width, 820)}, context=ctx, **kw)
+    page, stub, errors = app(viewport={"width": width, "height": WIDTHS.get(width, 820)}, context=ctx, **kw)
+    page.wait_for_selector("html[data-placed]", state="attached")  # a tap before then finds no place to go
+    return page, stub, errors
 
 
 def talk_open(page):

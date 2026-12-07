@@ -22,3 +22,8 @@
   are in Earlier. Action requests, Scheduling, Mail digests, Recent, Needs
   you and Mark all as read are no longer places of their own; their
   history stays reachable through Find.
+- **A card you pressed keeps saying Working... until the answer comes.**
+  When Home or the conversation drew again while a Send was on its way
+  (or while your phone asked for its passkey), the card could come back
+  with its Send button on and no note. It now stays as it is until the
+  answer arrives, and the press goes once.

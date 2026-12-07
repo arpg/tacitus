@@ -327,7 +327,7 @@ DM_NOTE = "Drafts, meetings and other requests wait here for your tap. Nothing g
 
 
 def _request(stub, title="Send this reply?", at=None, event="card", **card):
-    """A card in Action requests that waits for a tap, as the bot posts one."""
+    """A card in the DM that waits for a tap, as the bot posts one."""
     import webui_stub_server as W
     return stub.add(W.DM, "", kind="card", at=at, event=event, card={
         "kind": "send", "title": f":lock: *{title}*", "fields": [], "lines": [], "body": "Tuesday works.",

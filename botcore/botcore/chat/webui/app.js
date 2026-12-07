@@ -752,12 +752,17 @@ async function passkeySign(ask) {
     client_data_json: b64u(got.response.clientDataJSON), signature: b64u(got.response.signature) } };
 }
 
+// What a press got (its note, a device's prompt to answer again), by card: a redraw draws it until the card changes.
+Object.assign(S, { cardSaid: new Map() });
+const saidOf = (m) => { const x = S.cardSaid.get(m.id); return x && x.at === m.updated_at ? x : {}; };
 async function act(msg, body, box) {
   const controls = [...box.querySelectorAll('.card-actions button, .card-actions select, .card-actions input')];
   const note = box.querySelector('.card-note');
+  const say = (text, ask = null) => { note.textContent = text; box.proofAsk = ask; S.cardSaid.set(msg.id, { at: msg.updated_at, text, ask }); };
   const post = (b) => call('POST', `/cards/${enc(msg.channel)}/${enc(msg.id)}/actions`, b);
   controls.forEach((c) => { c.disabled = true; });
   note.textContent = 'Working...';
+  box.dataset.acting = ''; // on its way: a redraw keeps this card as it is (drawItem, renderThread)
   try {
     // A send with a passkey installed: the first answer is the request to
     // sign (428); the tap goes again with the device's answer. A device
@@ -780,23 +785,22 @@ async function act(msg, body, box) {
         note.textContent = 'Confirm on this device...';
         try { r = await post({ ...body, proof: await passkeySign(ask) }); } catch (e2) {
           if (e2.name !== 'NotAllowedError' && e2.name !== 'SecurityError') throw e2;
-          box.proofAsk = ask;
-          note.textContent = 'Nothing was sent. Tap again to confirm on this device.';
+          say('Nothing was sent. Tap again to confirm on this device.', ask);
           return;
         }
       }
     }
     if (r && r.pass) passSet(r.pass);
-    box.proofAsk = null;
-    note.textContent = `Received. The card updates when ${B.assistant} answers.`;
+    say(`Received. The card updates when ${B.assistant} answers.`);
     // A button that opens a window (Edit) answers it here once Tacitus has it.
     const w = r && r.trigger ? await call('GET', `/modals/${enc(r.trigger)}`) : null;
-    if (w && w.modal) { note.textContent = ''; openModal(r.trigger, w.modal); }
+    if (w && w.modal) { say(''); openModal(r.trigger, w.modal); }
   } catch (e) { // a refusal the bot words (a day out of its range) in its own words
-    box.proofAsk = null;
-    note.textContent = e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`;
+    say(e.status === 403 && T.relay ? noCards() : e.status === 400 ? e.message : `Nothing was done: ${e.message}`);
   } finally {
     controls.forEach((c) => { c.disabled = false; });
+    delete box.dataset.acting;
+    if (S.homeOpen) drawItem(S.homeOpen); // what changed while it was on its way
   }
 }
 
@@ -965,7 +969,8 @@ function renderCard(msg) {
   // origin) sees the buttons but cannot press them.
   const locked = Boolean(row.firstChild && S.me && S.me.card_actions === false);
   if (locked) row.querySelectorAll('button, select, input').forEach((c) => { c.disabled = true; });
-  box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : null));
+  box.append(h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null));
+  box.proofAsk = saidOf(msg).ask || null;
   if (c.footer) box.append(cardText(c.footer, 'card-footer'));
   return box;
 }
@@ -1144,6 +1149,7 @@ function openTalk(on = true) {
 function talkHead() {
   const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [];
   $('talk-name').textContent = !c || c.kind === 'main' ? B.assistant : channelName(c);
+  if (list[0]) $('thread-title').textContent = threadTitle(list[0]); // a name the owner gave may come with the list, later
   document.body.style.setProperty('--lens', (room && room.color) || 'var(--border-strong)');
   document.body.classList.toggle('lensed', Boolean(room));
   const last = list.filter((m) => !m.deleted && m.kind !== 'status').at(-1);
@@ -1260,7 +1266,7 @@ function answerCard(msg, send = (body, box) => act(msg, body, box)) {
     h('fieldset', { class: 'card-actions answer-ctl' }, h('legend', {}, 'Your answer'),
       chips.length ? h('div', { class: 'answer-picks', role: 'group', 'aria-label': 'Quick answers' }, chips) : null, field, go),
     more.length ? h('div', { class: 'card-actions answer-more' }, more) : null, ...days,
-    h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : null)].filter(Boolean));
+    h('div', { class: 'card-note', 'aria-live': 'polite' }, locked ? noCards() : saidOf(msg).text || null)].filter(Boolean));
   if (locked) box.querySelectorAll('button, input').forEach((x) => { x.disabled = true; });
   sync();
   return box;
@@ -1641,6 +1647,7 @@ function keepOpen(box, kids, sel) {
   patch(box, [...wrap.childNodes].map((n) => (n === B[B.length - 1] ? A[A.length - 1] : n)));
 }
 // One item drawn again where it is: its head, and each part of its row and its card whose data changed (`data-sig`).
+// A part with a card on its way (a Send, a device's prompt) stays as it is until the answer comes (act).
 function drawItem(ref) {
   const old = ref && itemLi(ref), it = old && listed(ref);
   if (!it) return;
@@ -1652,7 +1659,7 @@ function drawItem(ref) {
     sameAttrs(o, n);
     if (n.dataset.pane === 'head') o.replaceChildren(...n.childNodes);
     else patch(o, [...n.children].map((k) => [...o.children].find((x) => x.dataset.part && x.dataset.part === k.dataset.part
-      && x.dataset.sig === k.dataset.sig) || k));
+      && (x.dataset.sig === k.dataset.sig || Boolean(x.querySelector('[data-acting]')))) || k));
     return o;
   }));
 }
@@ -2012,14 +2019,16 @@ async function loadThreads(ch, older) {
     th.loading = false;
   }
   if ((chan(ch) || {}).kind === 'digest') renderThreads(); else if (!$('earlier-box').hidden) drawEarlier();
+  if (ch === S.channel) talkHead();
 }
 
 function renderThread() {
   const box = $('messages');
   const list = S.msgs.get(tkey(S.channel, S.thread)) || [];
+  const busy = box.querySelector('.msg:has([data-acting])'); // a card on its way stays as it is until its answer (act)
   S.nodes = new Map();
   box.replaceChildren(...list.map((m) => {
-    const el = renderMsg(m);
+    const el = busy && busy.dataset.id === m.id ? busy : renderMsg(m);
     S.nodes.set(m.id, el);
     return el;
   }));
@@ -2043,7 +2052,8 @@ async function openThread(ch, tk, token) {
   $('text').placeholder = kind === 'main' ? `Message ${B.assistant}` : kind === 'room' || isNew ? `Message ${channelName(chan(ch))}` : 'Reply';
   if (isNew) {
     $('thread-title').textContent = 'New topic';
-    box.replaceChildren(kind === 'main' && !topicsOf(ch).length ? h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'),
+    const first = kind === 'main' && S.threads.has(ch) && !S.threads.get(ch).loading && !topicsOf(ch).length; // its topics read: none
+    box.replaceChildren(first ? h('div', { class: 'empty' }, h('p', {}, 'Ask for something. For example:'),
       h('button', { type: 'button', class: 'example', onclick: (e) => prefill(e.currentTarget) }, 'Find me an hour with ', h('b', {}, 'Dana'), ' next week.'))
       : h('p', { class: 'empty' }, 'Write your message below. It starts a new topic.'));
     talkHead();
@@ -2102,7 +2112,9 @@ async function route() {
     if (!to) { $('messages').replaceChildren(h('p', { class: 'empty' }, 'Nothing here yet.')); return; }
     let top = home && to.id === S.channel && S.thread ? { thread_key: S.thread } : null;
     if (!top) {
+      const at = location.hash;
       if (!S.threads.has(to.id) || S.threads.get(to.id).loading) await loadThreads(to.id);
+      if (location.hash !== at) return; // a tap meanwhile (New topic, a colour) routed on: it wins
       top = newest(topicsOf(to.id))[0];
     }
     S.quiet = true;
