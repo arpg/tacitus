@@ -34,7 +34,8 @@ import invite_offer as io  # noqa: E402
 # No test reads a real calendar: the calendar read answers an empty view.
 io.graph_read = lambda argv: {"events": []}
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 OWNER = "robin.vale@example.edu"
 SAM = "sam.okafor@example.org"
 LEE = "lee.marsh@example.org"

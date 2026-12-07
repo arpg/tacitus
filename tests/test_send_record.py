@@ -30,7 +30,8 @@ os.environ.setdefault("EA_DIR", tempfile.mkdtemp(prefix="ea-test-send-record-"))
 import atomic_io as _atomic  # noqa: E402
 import send_record as sr  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 DRAFTED = ("Hi Morgan,\n\nThursday at 2 works for me. I will bring the figures and the "
            "revised budget.\n\nBest,\nKit")

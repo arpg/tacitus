@@ -44,7 +44,8 @@ import privacy_rules as pr  # noqa: E402
 import remote_llm as rl  # noqa: E402
 from test_mail_privacy import GOOD, _msg, _sealed, _store, priv  # noqa: E402,F401
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 TYPED, TAP, FORGED, OLD = "run-typed-1", "run-tap-1", "run-forged-1", "run-old-1"
 LANES_ON_THEIR_OWN = ("cron-morning-20261130", "cron-plugin-digest-20261130", TAP, FORGED, OLD)
 

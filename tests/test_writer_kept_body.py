@@ -37,6 +37,7 @@ import mail_actions as ma  # noqa: E402
 import mail_mediation as mm  # noqa: E402
 import owner_trust  # noqa: E402
 import resident_io  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 ME = "kit.owner@example.edu"
 PEER = "ren.okafor@partner.example.net"          # the keep list's domain
@@ -535,7 +536,7 @@ def test_the_resident_side_drops_an_earlier_runs_body_and_only_its_own_file(tmp_
 
 
 def test_the_bots_sweep_takes_every_old_body_and_brief_from_the_residents_state(tmp_path):
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start = src.index("STALE_BODY_S = ")
     end = src.index("def _tools_block(")
     state = tmp_path / "state"
@@ -552,7 +553,7 @@ def test_the_bots_sweep_takes_every_old_body_and_brief_from_the_residents_state(
 
 
 def test_the_draft_turns_keep_level_asks_the_shared_check(monkeypatch):
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     start, end = src.index("def _reply_keep_level("), src.index("def _reply_kept_context(")
     fake = types.SimpleNamespace(label_level=lambda r: "facts" if r.get("kept") else "full",
                                  levels=lambda rows, key: {"row": "local"})

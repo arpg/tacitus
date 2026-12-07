@@ -26,6 +26,7 @@ os.environ["EA_DIR"] = tempfile.mkdtemp(prefix="ea-test-bridge-")
 os.environ.setdefault("EA_PRIVATE_DIR", tempfile.mkdtemp(prefix="ea-test-bridge-priv-"))
 
 import resident_bridge as rb  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 
 def _assistant(blocks):
@@ -474,7 +475,7 @@ def test_rotation_deferral_is_bounded_by_hard_max():
     import resident_bridge as rb
     assert rb.ROTATE_HARD_MAX_BYTES > rb.ROTATE_MAX_BYTES
 
-    src = (HERE.parent / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     i = src.find("Resident rotation deferred")
     assert i != -1, "deferral branch missing from ea-chat-bot.py"
     window = src[max(0, i - 400):i]

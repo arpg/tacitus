@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "preprocessor"))
 
 import plugin_install as I  # noqa: E402
 import plugin_registry as R  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 FIX = HERE / "fixtures" / "plugins"
 NO_POLICY = {"trusted_sources": [], "blocked_sources": []}
@@ -180,7 +181,7 @@ def test_run_plugin_refuses_a_plugin_that_fails_the_check():
 
 
 def test_the_bot_alerts_when_the_grant_builder_finds_a_failure():
-    src = (ROOT / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     i = src.index("def _plugin_tool_grants")
     body = src[i:i + 1200]
     assert "integrity_failures()" in body and "alert_integrity_failures" in body

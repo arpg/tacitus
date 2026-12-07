@@ -5279,13 +5279,15 @@ class WebFrontend(ChatFrontend):
 
     def web_upload(self, channel: str, files: list[tuple[str, bytes, str]], text: str,
                    thread_key: str | None,
-                   nonce: str | None = None) -> tuple[dict, Callable[[], None] | None]:
+                   nonce: str | None = None, *,
+                   intake: bool = False) -> tuple[dict, Callable[[], None] | None]:
         """Store the owner's upload of one file or several, each (name,
         bytes, type), and build its dispatch, as web_message: the first
         file's row carries the text, each other file is a row of its own
         after it in the same thread, and the core gets one message with
         every file. The answer is the first row; the stream brings the
-        others."""
+        others. `intake`: a drop with no conversation chosen (web_intake),
+        marked `raw["intake"]` for the core."""
         seen = self._nonce_seen(nonce)
         if seen is not None:
             return seen, None
@@ -5293,10 +5295,13 @@ class WebFrontend(ChatFrontend):
         ch, key = self._target(channel, key)
         named = [(safe_name(name, "upload"), data, mt) for name, data, mt in files]
         files = [(name, data, self._mimetype(name, mt)) for name, data, mt in named]
+        raw: dict = {"source": "web"}
+        if intake:
+            raw["intake"] = True
         msg = InboundMessage(channel=channel, msg_id="", text=text, user_id=self.owner_id,
                              posted_at=time.time(), thread_key=key, is_reply=bool(key),
                              is_dm=ch["kind"] == "dm", subtype="file_share",
-                             raw={"source": "web"})
+                             raw=raw)
         if self.inbound is not None:
             row = self._upload_shadow(msg, files, text)
             self._nonce_keep(nonce, row)
@@ -5313,6 +5318,19 @@ class WebFrontend(ChatFrontend):
         self._nonce_keep(nonce, first)
         msg.msg_id, msg.thread_key, msg.posted_at = first["id"], first["thread_key"], first["posted_at"]
         return first, lambda: self._dispatch(msg)
+
+    def web_intake(self, files: list[tuple[str, bytes, str]], text: str,
+                   nonce: str | None = None) -> tuple[dict, Callable[[], None] | None]:
+        """A drop with no conversation chosen (POST /api/intake): the files
+        start a new conversation in the EA channel, as an upload there
+        would, marked for the core as an intake (`raw["intake"]`), which
+        files each one by its content and answers in that conversation. In
+        shadow mode the mark does not cross to the primary, so the files
+        arrive there as an ordinary upload. 503 with no EA channel."""
+        main = self.main_channel if self.store.channel(self.main_channel) else ""
+        if not main:
+            raise _HttpError(503, "There is no EA channel to file into yet.")
+        return self.web_upload(main, files, text, None, nonce, intake=True)
 
     def _upload_shadow(self, msg: InboundMessage, files: list[tuple[str, bytes, str]],
                        text: str) -> dict:
@@ -5969,6 +5987,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return after
             if n == 3 and segs[0] == "channels" and segs[2] == "files":
                 return self._upload(segs[1])
+            if segs == ["intake"]:
+                # A drop with no conversation chosen: a new conversation in
+                # the EA channel, filed by the core (web_intake). A chat
+                # action, like an upload.
+                return self._upload(None)
             if n == 3 and segs[0] == "channels" and segs[2] == "read":
                 # Mark all as read: every message of the channel is read
                 # (WebStore.mark_read), and the `read` event carries the
@@ -6860,9 +6883,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             attrs.append("Secure")
         self._json(200, {"ok": True}, (("Set-Cookie", "; ".join(attrs)),))
 
-    def _upload(self, channel: str) -> Callable[[], None] | None:
+    def _upload(self, channel: str | None) -> Callable[[], None] | None:
         """One `file` part or several (MAX_UPLOAD_FILES), with an optional
-        `text`, `thread_key` and `nonce`: one message of the owner's."""
+        `text`, `thread_key` and `nonce`: one message of the owner's.
+        `channel` None is POST /api/intake, a drop with no conversation
+        chosen (web_intake), which takes no `thread_key`."""
         ctype = self.headers.get("Content-Type") or ""
         try:
             parts = multipart_parts(ctype, self._read_body(MAX_UPLOAD_BYTES))
@@ -6884,9 +6909,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         nonce = text_of("nonce") or None
         if nonce is not None and len(nonce) > NONCE_MAX_CHARS:
             raise _HttpError(400, "nonce is a short string")
-        row, after = self.fe.web_upload(
-            channel, [(p["filename"] or "", p["data"], p.get("type") or "") for p in files], text,
-            self._key(text_of("thread_key").strip() or None), nonce)
+        named = [(p["filename"] or "", p["data"], p.get("type") or "") for p in files]
+        if channel is None:
+            if text_of("thread_key").strip():
+                raise _HttpError(400, "An intake starts its own conversation; it takes no thread_key.")
+            row, after = self.fe.web_intake(named, text, nonce)
+        else:
+            row, after = self.fe.web_upload(
+                channel, named, text, self._key(text_of("thread_key").strip() or None), nonce)
         self._json(200, row)
         return after
 

@@ -72,7 +72,8 @@ if _PRIV_BEFORE is None:
 else:
     os.environ["EA_PRIVATE_DIR"] = _PRIV_BEFORE
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 VICTIM_TEXT = '{"owner": "only"}\n'
 
 
@@ -504,8 +505,7 @@ def test_slack_download_replaces_a_link_instead_of_writing_through_it():
 # ── the bot ───────────────────────────────────────────────────────────
 
 def _bot_block(start: str, end: str, ns: dict) -> dict:
-    i = BOT_SRC.index(start)
-    exec(compile(BOT_SRC[i:BOT_SRC.index(end, i)], "ea-chat-bot.py[block]", "exec"), ns)
+    exec(compile(bot_source.block(start, end), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 

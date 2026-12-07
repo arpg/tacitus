@@ -28,7 +28,8 @@ import item_context as ic  # noqa: E402
 import ledger  # noqa: E402
 import remote_briefing as rb  # noqa: E402
 
-BOT_SRC = (REPO / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 NOW = W.NOW.isoformat()
 
 

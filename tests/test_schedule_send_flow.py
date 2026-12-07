@@ -52,7 +52,8 @@ import chat as _chat  # noqa: E402
 from chat.memory_frontend import MemoryFrontend  # noqa: E402
 from chat.slack_frontend import render_card  # noqa: E402
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 _SANDBOX = tempfile.mkdtemp(prefix="ea-schedule-send-tests-")
 os.environ["EA_DIR"] = _SANDBOX
@@ -87,9 +88,7 @@ def _handler_body(action_id: str) -> str:
 
 
 def _exec_block(start_marker: str, end_marker: str, ns: dict) -> dict:
-    start = BOT_SRC.index(start_marker)
-    end = BOT_SRC.index(end_marker, start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[block]", "exec"), ns)
+    exec(compile(bot_source.block(start_marker, end_marker), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 

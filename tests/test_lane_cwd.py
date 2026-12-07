@@ -13,6 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "preprocessor"))
 import claude_cli  # noqa: E402
 import session_registry as ss  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 ARGS = ["-p", "x", "--output-format", "json"]
 SID = "0f0e0d0c-0b0a-4908-8706-050403020100"
@@ -143,7 +144,7 @@ def test_a_session_keeps_the_directory_it_began_in(home):
 
 
 def test_the_bot_runs_the_lanes_in_their_directory():
-    src = (REPO / "ea-chat-bot.py").read_text()
+    src = bot_source.text()
     assert 'prompt_lane = "scheduling" if scheduling_only else "reply" if reply_only else ""' in src
     assert "prompt_cwd = _lane_cwd(prompt_lane) if prompt_lane else None" in src
     assert "text=True, cwd=str(cwd or EA_BOT_SCRIPT_DIR), env=_env," in src

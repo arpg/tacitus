@@ -34,7 +34,8 @@ import remote_audit as ra  # noqa: E402
 import chat_alerts  # noqa: E402
 from test_chat_notify import env, web_env  # noqa: E402,F401  (fixtures)
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 CONV = "AAQkConvWorkshop0001="
 ROW = "deadline-WorkshopRow1="
 NOW = datetime(2026, 3, 18, 18, 0, tzinfo=timezone.utc)

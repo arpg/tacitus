@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Take ea-chat-bot.py apart by moving code, unchanged, into part modules
+under preprocessor/chatbot/ (docs/dev/bot-split.md).
+
+    python3 scripts/dev/bot_split.py plan              # each part: its spans, lines and bound names
+    python3 scripts/dev/bot_split.py apply             # move every part in PARTS not moved yet
+    python3 scripts/dev/bot_split.py apply --parts 3   # the first three parts only
+    python3 scripts/dev/bot_split.py check             # prove the move changed no code
+    python3 scripts/dev/bot_split.py check --base <rev>
+
+A part is a list of spans of top-level statements of ea-chat-bot.py, named
+by the first and last name they define. A span starts at the first line
+after the statement before it that is not blank (so the comments above
+its first statement come along) and ends at its last statement, or at a
+comment line named by `start_at` and `end_at`; with `comments="stay"` it
+starts at its first statement and the comments above stay in the bot.
+The spans go into the part in the bot's order, or as listed with
+`in_order=False`. `apply` cuts the spans out
+of the work tree's ea-chat-bot.py, writes each part's module (its
+docstring, the imports its code needs in the form the bot made them, the
+names it is bound, then the spans as they were), and puts in the bot,
+where the part's first span was, the import of every name the part
+defines. A part whose names the bot no longer defines is done and is
+left alone, so `apply` runs again after a merge: take the other side's
+ea-chat-bot.py, run `apply`, and the parts are made again from it.
+
+`check` reads ea-chat-bot.py and the part modules at the base revision
+(the merge base with origin/main by default) and in the work tree. Every
+function and class must be in the work tree exactly once, with the same
+AST (decorators, signature and body); every other statement must be
+there as it was. What the move adds is listed by kind: the part
+modules' docstrings and imports, the logger, the BOUND names and their
+placeholders, and in the bot the imports and bind calls. Anything else,
+and every difference, is printed, and the exit status is 1.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import builtins
+import collections
+import subprocess
+import symtable
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+BOT = "ea-chat-bot.py"
+PKG = "preprocessor/chatbot"
+LOGGER = 'log = logging.getLogger("ea-chat-bot")'
+MOVED = "Moved from ea-chat-bot.py with every body unchanged (docs/dev/bot-split.md)."
+
+# The parts, in the order they are made: a part imports only from parts
+# before it. `bind` names the bot's own runtime objects the part reads
+# (chatbot.bind); `anchor` names the statement the bot's import goes
+# after, when it cannot go where the first span was.
+PARTS = [
+    dict(module="sched_trace", title="The scheduler trace",
+         doc="""The scheduler trace: which scheduling or calendar tool fired for an
+exchange, with its key arguments, result and time, as a footer on the
+reply and a JSON dump per exchange (docs/SCHEDULING.md).""",
+         spans=[("_SCHEDULER_TOOL_PATTERNS", "_write_scheduler_dump")], bind=[]),
+
+    dict(module="turns", title="A turn's clocks, what it carries and the turns running now",
+         doc="""A turn's clocks, the words the owner typed for it, and the registry of
+the turns running now: the in-flight message keys, one lock per session,
+and each dispatch with its run id, kept in memory and mirrored to the
+owner-private bot-inflight.json for a restart and the deploy hook.""",
+         spans=[("STALL_SECONDS", "ROOM_TIMEOUT_SECONDS"), ("_active_lock", "SESSION_WAIT_MAX_S"),
+                ("_session_lock", "_session_lock"), ("_dispatch_lock", "_prune_dispatches_locked"),
+                ("_inflight_file", "_mono_dispatches_active"),
+                ("_dispatches_active", "_dispatch_that_could_have_written"),
+                ("_TURN_WORDS", "_TURN_WORDS_MAX"), ("_keep_owner_words", "_keep_owner_words")],
+         bind=[]),
+
+    dict(module="claude_run", title="Running Claude as the resident",
+         doc="""Running Claude as the resident: the isolated command line (sudo -u
+ea-bot, the lane's environment), the streamed run with its tool log,
+retries and work record, the result, and stopping a thread's runs; and
+the mediator's checks the command line and the staged ids use. The
+isolation check itself stays in ea-chat-bot.py, which binds the user,
+home and binary it settles at its start (docs/SECURITY.md, Layer 1).""",
+         # The streamed run goes last, so its block ends where the file ends,
+         # as it ended at the logging section in the bot.
+         spans=[("_NOT_LOGGED_IN", "_login_lost_message"), ("_plain_mail_id", "_mediation_enabled"),
+                ("_note_rate_limits", "_note_rate_limits"), ("_cancel_thread_runs", "_cancel_thread_runs"),
+                ("_sudo_claude_cmd", "_turn_record_end")],
+         in_order=False,
+         bind=["EA_DIR", "SCRIPT_DIR", "EA_BOT_USER", "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "CLAUDE_BIN"]),
+
+    dict(module="turn_prompt", title="What a turn's prompt is made of",
+         doc="""What a turn's prompt is made of, outside the templates themselves: the
+skills and operating instructions it loads, the lane directories, the
+notes a thread turn reads, the mail it reads ahead, the briefing extract,
+the conversation and project indexes, the scheduling context, the tools a
+lane is granted and the tools text it reads.""",
+         spans=[("_read_file_safe", "_detect_skill"), ("SIDE_HISTORY_NOTE", "OWNER_TEXT_RULE"),
+                ("_STYLE_RULES", "_owner_staged"), ("ORDER_NOTE", "HANDOFF_KEPT_NOTE"),
+                ("_detect_skills_logic", "_load_briefing_extract"),
+                ("_CONV_INDEX_CACHE", "_load_disallowed_tools"), ("_MCP_TOOLS", "_tools_block")],
+         bind=["EA_DIR", "SCRIPT_DIR", "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "FRONTEND",
+               "REMOTE_ARM_ARGS", "_USER_GOOGLE_CALENDARS", "_resident_text"]),
+
+    dict(module="cards", title="Confirmation cards",
+         doc="""Confirmation cards: one pure function per card kind, from the
+builder's inputs to a ConfirmationCard, and _post_card, which posts one
+and records it in the card registry.""",
+         spans=[dict(first="_CARD_EMDASH", last="_card_ref", start_at="# ── Confirmation cards",
+                     end_at="# ── End confirmation cards")],
+         bind=["FRONTEND", "_CARDS"]),
+
+    dict(module="event_reads", title="Owner-side event reads",
+         doc="""Owner-side event reads: the bot's own read of an event a Reschedule or
+Delete card shows, as the owner, and the check at the click that the
+event still reads the same.""",
+         spans=[dict(first="_event_time_text", last="_recard_event_change",
+                     start_at="# ── Owner-side event reads",
+                     end_at="# ── End owner-side event reads")],
+         bind=["SCRIPT_DIR", "_post_event_update_confirmation", "_post_event_delete_confirmation"]),
+
+    dict(module="staged_claims", title="The staged-action claim protocol",
+         doc="""The staged-action claim protocol: the files a turn stages for a
+button, claimed by one consumer through an atomic rename, with the
+staging tokens and the recovery of claims a crash left behind; and the
+thread a staged action posts in.""",
+         spans=[dict(first="STAGED_ACTION_FILES", last="_web_thread_channel",
+                     start_at="# === staged-action claim protocol")],
+         bind=["EA_DIR", "FRONTEND"]),
+
+    dict(module="arms", title="The reply check and the turns of the other arms",
+         doc="""The reply check for project rooms, and the turns the arms beside Claude
+Code run: the Codex harness and its ghost window, the remote model's
+scheduling turns and pipeline, what a withheld turn puts back, and
+Claude's backstop of a remote turn.""",
+         # The section's header stays in the bot above the import.
+         spans=[dict(first="_REPLY_CHECK_LOG", last="_backstop_remote_turn", comments="stay")],
+         bind=["SCRIPT_DIR", "FRONTEND", "CHANNEL_ID", "SCHED_CHANNEL_ID", "_USER_EMAIL",
+               "_load_draft_confirms", "_draft_confirmation_state", "_replace_buttons_with_status",
+               "_channel_scope", "_fetch_draft_body", "_refresh_send_confirmation"]),
+
+    dict(module="handoffs", title="Hand-offs from the remote briefing",
+         doc="""Hand-offs from the remote briefing (docs/llm-lanes.md): the items the
+remote model queues for Claude, opened as one EA topic per batch with the
+threads' briefs in one Claude turn, and the loop that runs it. The queue's
+and the seen list's paths stay in ea-chat-bot.py, which makes them at its
+start, and are bound here.""",
+         spans=[("REMOTE_ESCALATION_INTERVAL_S", "remote_escalation_loop")],
+         bind=["REMOTE_ESCALATIONS", "REMOTE_ESCALATIONS_SEEN", "FRONTEND", "CHANNEL_ID",
+               "_resident_text", "_ledger_cli", "_note_turn_items", "_untrusted_field",
+               "handle_message_async"]),
+]
+
+BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
+
+
+# ── reading a module ──────────────────────────────────────────────────
+
+def top_statements(tree):
+    """(first line, last line, node) of each top-level statement, its
+    decorators included."""
+    out = []
+    for n in tree.body:
+        s = n.lineno
+        if getattr(n, "decorator_list", None):
+            s = min(d.lineno for d in n.decorator_list)
+        out.append((s, n.end_lineno, n))
+    return out
+
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda,
+           ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+
+
+def module_stores(n) -> list[str]:
+    """The names a statement stores in the module's own scope: not the
+    variables of a comprehension, a lambda or a nested def."""
+    out = []
+
+    def visit(x):
+        if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
+            out.append(x.id)
+        for child in ast.iter_child_nodes(x):
+            if isinstance(child, _SCOPES):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    out.append(child.name)
+                continue
+            visit(child)
+    visit(n)
+    return out
+
+
+def bound_names(n) -> list[str]:
+    """The names a top-level statement binds, in order."""
+    out = []
+    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        out.append(n.name)
+    elif isinstance(n, (ast.Import, ast.ImportFrom)):
+        out += [(a.asname or a.name).split(".")[0] for a in n.names]
+    else:
+        out += module_stores(n)
+    return list(dict.fromkeys(out))
+
+
+def free_names(text: str) -> list[str]:
+    """The global names code reads that it does not bind itself."""
+    st = symtable.symtable(text, "<part>", "exec")
+    defined, used = set(), set()
+    for sym in st.get_symbols():
+        if sym.is_assigned() or sym.is_imported():
+            defined.add(sym.get_name())
+        if sym.is_referenced():
+            used.add(sym.get_name())
+
+    def walk(t):
+        for sym in t.get_symbols():
+            if sym.is_global():
+                used.add(sym.get_name())
+        for ch in t.get_children():
+            walk(ch)
+    for ch in st.get_children():
+        walk(ch)
+    return sorted(used - defined - BUILTINS)
+
+
+def wrap_items(prefix: str, items, suffix: str, indent: str = "    ", width: int = 99) -> str:
+    """`prefix`, the items packed into lines of at most `width`, `suffix`."""
+    out, cur = [prefix], indent
+    for x in items:
+        piece = x + ","
+        if len(cur) + len(piece) + 1 > width and cur.strip():
+            out.append(cur.rstrip())
+            cur = indent
+        cur += piece + " "
+    if cur.strip():
+        out.append(cur.rstrip())
+    out.append(suffix)
+    return "\n".join(out) + "\n"
+
+
+# ── apply ─────────────────────────────────────────────────────────────
+
+class Bot:
+    """ea-chat-bot.py as text and statements."""
+
+    def __init__(self, text: str):
+        self.text = text
+        self.lines = text.splitlines(keepends=True)
+        self.tree = ast.parse(text)
+        self.stmts = top_statements(self.tree)
+        # The statement that first binds each name; the bot's imports of a
+        # part's names do not count, so a moved name is not found here.
+        self.first_def = {}
+        for i, (s, e, n) in enumerate(self.stmts):
+            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot"):
+                continue
+            for name in bound_names(n):
+                self.first_def.setdefault(name, i)
+        self.imports = {}     # name -> the import that binds it, as the bot wrote it
+        for s, e, n in self.stmts:
+            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot"):
+                continue
+            for a in getattr(n, "names", []) if isinstance(n, (ast.Import, ast.ImportFrom)) else []:
+                if isinstance(n, ast.Import):
+                    self.imports.setdefault((a.asname or a.name).split(".")[0], ("import", a.name, a.asname))
+                else:
+                    self.imports.setdefault(a.asname or a.name,
+                                            ("from", "." * n.level + (n.module or ""), a.name, a.asname))
+        self.stores = collections.defaultdict(list)   # name -> lines of the statements that set it
+        for s, e, n in self.stmts:
+            for name in bound_names(n):
+                self.stores[name].append(s)
+        self.globals_rebound = {x for sub in ast.walk(self.tree) if isinstance(sub, ast.Global)
+                                for x in sub.names}
+
+    def stmt_index(self, name: str) -> int:
+        if name not in self.first_def:
+            raise SystemExit(f"bot_split: ea-chat-bot.py defines no top-level {name!r}")
+        return self.first_def[name]
+
+    def span_lines(self, span) -> tuple[int, int]:
+        """The first and last line (1-based) of a span."""
+        if isinstance(span, tuple):
+            span = dict(first=span[0], last=span[1])
+        i, j = self.stmt_index(span["first"]), self.stmt_index(span["last"])
+        start = self.stmts[i - 1][1] + 1 if i else 1
+        while start < self.stmts[i][0] and not self.lines[start - 1].strip():
+            start += 1
+        end = self.stmts[j][1]
+        if span.get("comments") == "stay":
+            start = self.stmts[i][0]
+        if span.get("start_at"):
+            start = self._comment_line(span["start_at"], 1, self.stmts[i][0], last=True)
+        if span.get("end_at"):
+            nxt = self.stmts[j + 1][0] if j + 1 < len(self.stmts) else len(self.lines) + 1
+            end = self._comment_line(span["end_at"], end + 1, nxt)
+        return start, end
+
+    def _comment_line(self, prefix: str, lo: int, hi: int, last: bool = False) -> int:
+        hits = [ln for ln in range(lo, hi) if self.lines[ln - 1].startswith(prefix)]
+        if not hits:
+            raise SystemExit(f"bot_split: no line starts with {prefix!r} where the span needs it")
+        return hits[-1] if last else hits[0]
+
+
+def is_done(bot: Bot, part) -> bool:
+    span = part["spans"][0]
+    first = span[0] if isinstance(span, tuple) else span["first"]
+    return first not in bot.first_def
+
+
+def part_names(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {nm for s, e, n in top_statements(tree) for nm in bound_names(n)}
+
+
+def import_text(imports) -> list[str]:
+    """Import lines: the standard library first, then the project's, each
+    in the form the bot wrote it."""
+    def top(i):
+        return i[1].lstrip(".").split(".")[0]
+
+    uniq = sorted(set(imports), key=lambda i: (top(i) not in sys.stdlib_module_names,
+                                               i[0] != "import", top(i), i[1], str(i[2:])))
+    head, done = [], set()
+    for i in uniq:
+        if i[0] == "import":
+            head.append(f"import {i[1]}" + (f" as {i[2]}" if i[2] else ""))
+        elif i[1] not in done:
+            done.add(i[1])
+            names = sorted({j for j in uniq if j[0] == "from" and j[1] == i[1]},
+                           key=lambda j: (j[2].lower(), j[3] or ""))
+            items = [j[2] + (f" as {j[3]}" if j[3] else "") for j in names]
+            line = f"from {i[1]} import " + ", ".join(items)
+            if len(line) > 99:
+                line = wrap_items(f"from {i[1]} import (", items, ")").rstrip("\n")
+            head.append(line)
+    return head
+
+
+def apply(tree_root: Path, upto: int | None) -> dict:
+    bot_path = tree_root / BOT
+    bot = Bot(bot_path.read_text(encoding="utf-8"))
+    parts = PARTS[:upto] if upto else PARTS
+    todo = [p for p in parts if not is_done(bot, p)]
+    pkg = tree_root / PKG
+    done_names = {}       # name -> module of a part already made
+    for p in parts:
+        if p not in todo and (pkg / f"{p['module']}.py").exists():
+            for nm in part_names(pkg / f"{p['module']}.py"):
+                done_names.setdefault(nm, p["module"])
+
+    owner = {}            # bot line -> index in todo
+    for k, p in enumerate(todo):
+        for span in p["spans"]:
+            a, b = bot.span_lines(span)
+            for ln in range(a, b + 1):
+                if ln in owner:
+                    raise SystemExit(f"bot_split: line {ln} is in two spans")
+                owner[ln] = k
+    for s, e, n in bot.stmts:
+        if len({owner.get(ln) for ln in range(s, e + 1)}) > 1:
+            raise SystemExit(f"bot_split: a span cuts the statement at line {s} ({bound_names(n)})")
+
+    moved = {k: [] for k in range(len(todo))}
+    defined_by = {}
+    for s, e, n in bot.stmts:
+        k = owner.get(s)
+        if k is not None:
+            moved[k].append((s, e, n))
+            for nm in bound_names(n):
+                defined_by.setdefault(nm, k)
+    staying = {}
+    for s, e, n in bot.stmts:
+        if owner.get(s) is None:
+            for nm in bound_names(n):
+                staying.setdefault(nm, s)
+
+    modules, blocks, problems = {}, {}, []
+    for k, p in enumerate(todo):
+        listed = [bot.span_lines(sp) for sp in p["spans"]]
+        spans = sorted(listed)
+        text = "\n\n\n".join("".join(bot.lines[a - 1:b]).strip("\n")
+                              for a, b in (spans if p.get("in_order", True) else listed)) + "\n"
+        own = {nm for s, e, n in moved[k] for nm in bound_names(n)}
+        anchor = (bot.stmts[bot.stmt_index(p["anchor"])][1] + 1) if p.get("anchor") else spans[0][0]
+        imports, from_parts, binds, logger = [], {}, [], False
+        for nm in free_names(text):
+            if nm in own:
+                continue
+            if nm in p["bind"]:
+                binds.append(nm)
+            elif nm == "log":
+                logger = True
+            elif nm in bot.imports:
+                imports.append(bot.imports[nm])
+            elif nm in defined_by:
+                if defined_by[nm] > k:
+                    problems.append(f"{p['module']}: {nm} is in a later part, {todo[defined_by[nm]]['module']}")
+                from_parts.setdefault(todo[defined_by[nm]]["module"], set()).add(nm)
+            elif nm in done_names:
+                from_parts.setdefault(done_names[nm], set()).add(nm)
+            elif nm in staying:
+                problems.append(f"{p['module']}: {nm} (bot line {staying[nm]}) is read but not bound")
+            else:
+                problems.append(f"{p['module']}: {nm} is not defined anywhere")
+        for nm in sorted(set(p["bind"]) - set(binds)):
+            problems.append(f"{p['module']}: bind names {nm}, which the part does not read")
+        for nm in binds:
+            if nm not in staying:
+                problems.append(f"{p['module']}: bound {nm} is not a name the bot keeps")
+            elif staying[nm] >= anchor:
+                problems.append(f"{p['module']}: bound {nm} is made at line {staying[nm]}, after the "
+                                f"part's import at line {anchor}")
+            late = [ln for ln in bot.stores[nm] if ln >= anchor]
+            if late or nm in bot.globals_rebound:
+                problems.append(f"{p['module']}: bound {nm} is set again after the part's import "
+                                f"(line {late[0] if late else 'a global statement'})")
+        # Code that runs when the part is imported must not read a bound
+        # name: it is None until the bot binds it.
+        for s, e, n in moved[k]:
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                at_import = list(getattr(n, "decorator_list", []))
+                if hasattr(n, "args"):
+                    at_import += n.args.defaults + [d for d in n.args.kw_defaults if d is not None]
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                at_import = []
+            else:
+                at_import = [n]
+            for x in at_import:
+                read = {sub.id for sub in ast.walk(x) if isinstance(sub, ast.Name)} & set(binds)
+                if read:
+                    problems.append(f"{p['module']}: line {s} reads {sorted(read)} at import")
+        # Bot code between the part's first span and its import must not
+        # read the part's names when the bot is imported.
+        for s, e, n in bot.stmts:
+            if owner.get(s) is None and spans[0][0] <= s < anchor and not isinstance(
+                    n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                read = {sub.id for sub in ast.walk(n) if isinstance(sub, ast.Name)} & own
+                if read:
+                    problems.append(f"{p['module']}: bot line {s} reads {sorted(read)} before the import")
+
+        head = import_text(imports + ([("import", "logging", None)] if logger else []))
+        for mod in sorted(from_parts, key=lambda m: [q["module"] for q in PARTS].index(m)):
+            items = sorted(from_parts[mod])
+            line = f"from {PKG.replace('/', '.')}.{mod} import " + ", ".join(items)
+            if len(line) > 99:
+                line = wrap_items(f"from {PKG.replace('/', '.')}.{mod} import (", items, ")").rstrip("\n")
+            head.append(line)
+        out = ['"""' + p["doc"].strip("\n") + "\n\n" + MOVED + '\n"""\n', "\n".join(head) + "\n"]
+        if logger:
+            out.append("\n" + LOGGER + "\n")
+        if binds:
+            binds.sort()
+            bl = ["", "# Bound by ea-chat-bot.py when it imports this module (chatbot.bind):",
+                  "# the bot's own objects, made once at its start and never replaced."]
+            one = "BOUND = (" + ", ".join(f'"{b}"' for b in binds) + ("," if len(binds) == 1 else "") + ")"
+            bl.append(one if len(one) <= 99 else wrap_items("BOUND = (", [f'"{b}"' for b in binds],
+                                                             ")").rstrip("\n"))
+            bl += [f"{b} = None" for b in binds]
+            out.append("\n".join(bl) + "\n")
+        out.append("\n\n" + text)
+        modules[p["module"]] = "".join(out)
+        names = list(dict.fromkeys(nm for s, e, n in moved[k] for nm in bound_names(n)))
+        blocks[anchor] = (p, names, binds)
+    if problems:
+        raise SystemExit("bot_split: the parts cannot be made:\n  " + "\n  ".join(problems))
+
+    # The bot: each part's import where its first span was, the spans cut,
+    # at most two blank lines where code left.
+    bind_helper = "from preprocessor import chatbot as _chatbot"
+    have_helper = bind_helper in bot.text
+    items = []
+    for ln in range(1, len(bot.lines) + 1):
+        if ln in blocks:
+            p, names, binds = blocks[ln]
+            m = p["module"]
+            head = f"# ── Moved to {PKG}/{m}.py ".ljust(76, "─") + "\n"
+            blk = [head, f"# {p['title']}.\n",
+                   "# Moved unchanged (docs/dev/bot-split.md); every name it defines stays importable here.\n"]
+            if binds:
+                if not have_helper:
+                    blk.append(bind_helper + "  # noqa: E402\n")
+                    have_helper = True
+                blk.append(f"from preprocessor.chatbot import {m} as _{m}_part  # noqa: E402\n")
+                blk.append(wrap_items(f"_chatbot.bind(\n    _{m}_part,", [f"{b}={b}" for b in binds], ")"))
+            blk.append(wrap_items(f"from preprocessor.chatbot.{m} import (  # noqa: E402,F401",
+                                  names, ")"))
+            items += [("block", "".join(blk)), ("gap",)]
+        if ln in owner:
+            if not items or items[-1] != ("gap",):
+                items.append(("gap",))
+            continue
+        items.append(("line", bot.lines[ln - 1]))
+    out, i = [], 0
+    while i < len(items):
+        it = items[i]
+        if it[0] == "gap":
+            before = 0
+            while out and out[-1] == "\n":
+                out.pop()
+                before += 1
+            j = i + 1
+            while j < len(items) and items[j] == ("gap",):
+                j += 1
+            after = 0
+            while j < len(items) and items[j] == ("line", "\n"):
+                after += 1
+                j += 1
+            keep = min(max(before, after), 2)
+            if j < len(items) and items[j][0] == "block":
+                keep = max(keep, 1)
+            out += ["\n"] * keep
+            i = j
+            continue
+        if it[0] == "block" and out and out[-1] != "\n":
+            out.append("\n")
+        out.append(it[1])
+        i += 1
+    bot_path.write_text("".join(out), encoding="utf-8")
+    pkg.mkdir(exist_ok=True)
+    for m, t in modules.items():
+        (pkg / f"{m}.py").write_text(t, encoding="utf-8")
+    return {m: t.count("\n") for m, t in modules.items()}
+
+
+# ── check ─────────────────────────────────────────────────────────────
+
+def git_show(rev: str, path: str) -> str | None:
+    r = subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:{path}"],
+                       capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def git_parts(rev: str) -> dict[str, str]:
+    r = subprocess.run(["git", "-C", str(REPO), "ls-tree", "--name-only", f"{rev}:{PKG}"],
+                       capture_output=True, text=True)
+    names = [n for n in r.stdout.split() if n.endswith(".py") and n != "__init__.py"] \
+        if r.returncode == 0 else []
+    return {f"{PKG}/{n}": git_show(rev, f"{PKG}/{n}") or "" for n in names}
+
+
+def tree_parts(root: Path) -> dict[str, str]:
+    return {f"{PKG}/{p.name}": p.read_text(encoding="utf-8")
+            for p in sorted((root / PKG).glob("*.py")) if p.name != "__init__.py"} \
+        if (root / PKG).is_dir() else {}
+
+
+def dump(n) -> str:
+    return ast.dump(n, include_attributes=False)
+
+
+def inventory(files: dict[str, str]):
+    """Functions and classes by name, and the other statements, of each file."""
+    defs, others = collections.defaultdict(list), []
+    for path, text in files.items():
+        tree = ast.parse(text)
+        for s, e, n in top_statements(tree):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                defs[n.name].append((path, s, e - s + 1, dump(n)))
+            else:
+                others.append((path, s, n))
+    return defs, others
+
+
+def added_kind(path: str, n, part_bound: dict[str, set]) -> str | None:
+    """The kind of a statement the move adds, or None when it is not one."""
+    if isinstance(n, (ast.Import, ast.ImportFrom)):
+        return "import"
+    if path.startswith(PKG):
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str):
+            return "docstring"
+        if dump(n) == dump(ast.parse(LOGGER).body[0]):
+            return "logger"
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            name, bound = n.targets[0].id, part_bound.get(path, set())
+            if name == "BOUND":
+                return "BOUND"
+            if name in bound and isinstance(n.value, ast.Constant) and n.value.value is None:
+                return "placeholder"
+    elif isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == "_chatbot.bind":
+        return "bind"
+    return None
+
+
+def import_aliases(n):
+    """(module, name, alias) for each name an import binds."""
+    if isinstance(n, ast.Import):
+        return [(a.name, None, a.asname) for a in n.names]
+    return [("." * n.level + (n.module or ""), a.name, a.asname) for a in n.names]
+
+
+def import_problems(old: dict, new: dict, added_imports) -> list[str]:
+    """An import the move adds must bind a name as the base bot did (the
+    same module object), or be the bot's import of a part. The bot imports
+    from a part exactly the names the part's moved code defines, and binds
+    none of them anywhere else."""
+    out = []
+    base = {al for s, e, n in top_statements(ast.parse(old[BOT]))
+            if isinstance(n, (ast.Import, ast.ImportFrom)) for al in import_aliases(n)}
+    for path, s, n in added_imports:
+        for mod, name, alias in import_aliases(n):
+            if mod.startswith("preprocessor.chatbot") or (mod, name, alias) == ("preprocessor", "chatbot", "_chatbot"):
+                continue
+            if (mod, name, alias) not in base:
+                out.append(f"{path}:{s}: imports {name or mod} from {mod} as the base bot did not")
+    bot_tree = ast.parse(new[BOT])
+    binders = collections.Counter()
+    for s, e, n in top_statements(bot_tree):
+        if not (isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot.")):
+            binders.update(set(bound_names(n)))
+    for s, e, n in top_statements(bot_tree):
+        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("preprocessor.chatbot."):
+            path = n.module.replace(".", "/") + ".py"
+            defined = set()
+            for ps, pe, pn in top_statements(ast.parse(new.get(path, ""))):
+                if isinstance(pn, (ast.Import, ast.ImportFrom)) and pe < first_moved_line(new.get(path, "")):
+                    continue
+                if added_kind(path, pn, {path: part_bound_of(new.get(path, ""))}) in (
+                        "docstring", "logger", "BOUND", "placeholder"):
+                    continue
+                defined |= set(bound_names(pn))
+            got = {a.asname or a.name for a in n.names}
+            if got != defined:
+                out.append(f"{BOT}:{s}: imports from {n.module} {sorted(got - defined)} it does not "
+                           f"define, and leaves out {sorted(defined - got)}")
+            for nm in sorted(got):
+                if binders[nm]:
+                    out.append(f"{BOT}:{s}: {nm} comes from {n.module} and is bound again in the bot")
+    return out
+
+
+def part_bound_of(text: str) -> set:
+    for s, e, n in top_statements(ast.parse(text)):
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BOUND" for t in n.targets):
+            return set(ast.literal_eval(n.value))
+    return set()
+
+
+def first_moved_line(text: str) -> int:
+    """The first line of a part's moved code: after its docstring, header
+    imports, logger and BOUND names."""
+    tree = ast.parse(text)
+    bound = part_bound_of(text)
+    for s, e, n in top_statements(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            continue
+        if added_kind("preprocessor/chatbot/x.py", n, {"preprocessor/chatbot/x.py": bound}):
+            continue
+        return s
+    return 10 ** 9
+
+
+def check(base: str) -> int:
+    old_bot = git_show(base, BOT)
+    if old_bot is None:
+        raise SystemExit(f"bot_split: no {BOT} at {base}")
+    old = {BOT: old_bot, **git_parts(base)}
+    new = {BOT: (REPO / BOT).read_text(encoding="utf-8"), **tree_parts(REPO)}
+    old_defs, old_other = inventory(old)
+    new_defs, new_other = inventory(new)
+    bad = []
+    moved = collections.defaultdict(list)
+    for name, olds in sorted(old_defs.items()):
+        news = new_defs.get(name, [])
+        if len(olds) != len(news):
+            bad.append(f"{name}: {len(olds)} definition(s) at the base, {len(news)} now "
+                       f"({', '.join(f'{p}:{s}' for p, s, _, _ in news) or 'none'})")
+            continue
+        for (op, os_, ol, od), (np_, ns, nl, nd) in zip(sorted(olds, key=lambda x: x[3]),
+                                                        sorted(news, key=lambda x: x[3])):
+            if od != nd:
+                bad.append(f"{name}: the AST differs ({op}:{os_} -> {np_}:{ns})")
+            elif np_ != op:
+                moved[(op, np_)].append((name, nl))
+    for name in sorted(set(new_defs) - set(old_defs)):
+        bad.append(f"{name}: a new definition at {new_defs[name][0][0]}:{new_defs[name][0][1]}")
+
+    part_bound = {}
+    for path, text in new.items():
+        if path.startswith(PKG):
+            for s, e, n in top_statements(ast.parse(text)):
+                if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BOUND"
+                                                     for t in n.targets):
+                    part_bound[path] = set(ast.literal_eval(n.value))
+    left = collections.Counter(dump(n) for _, _, n in old_other)
+    added = collections.Counter()
+    added_imports = []
+    for path, s, n in new_other:
+        d = dump(n)
+        if left[d]:
+            left[d] -= 1
+            continue
+        kind = added_kind(path, n, part_bound)
+        if kind:
+            added[kind] += 1
+            if kind == "import":
+                added_imports.append((path, s, n))
+        else:
+            bad.append(f"{path}:{s}: a statement the base does not have: {ast.unparse(n)[:120]!r}")
+    gone = collections.Counter(left)
+    for path, s, n in old_other:
+        if gone[dump(n)] > 0:
+            gone[dump(n)] -= 1
+            bad.append(f"{path}:{s}: a statement that is gone: {ast.unparse(n)[:120]!r}")
+    bad += import_problems(old, new, added_imports)
+
+    old_lines = old_bot.count("\n")
+    new_lines = new[BOT].count("\n")
+    print(f"base {base}: {BOT} {old_lines} lines; now {new_lines} lines")
+    for (src, dst), items in sorted(moved.items()):
+        print(f"  {src} -> {dst}: {len(items)} functions and classes, {sum(n for _, n in items)} lines")
+    for path, text in new.items():
+        if path.startswith(PKG) and path not in old:
+            print(f"  {path}: {text.count(chr(10))} lines")
+    print("  statements the move adds: " + (", ".join(f"{v} {k}" for k, v in sorted(added.items())) or "none"))
+    if bad:
+        print(f"\n{len(bad)} difference(s):")
+        for b in bad:
+            print(f"  {b}")
+        return 1
+    print("every function and class is unchanged; every other statement is where the move put it")
+    return 0
+
+
+def plan() -> None:
+    bot = Bot((REPO / BOT).read_text(encoding="utf-8"))
+    for p in PARTS:
+        if is_done(bot, p):
+            print(f"{p['module']}: moved")
+            continue
+        spans = [bot.span_lines(sp) for sp in p["spans"]]
+        print(f"{p['module']}: {sum(b - a + 1 for a, b in spans)} lines in {len(spans)} span(s) "
+              f"{spans}; bound: {', '.join(p['bind']) or 'nothing'}")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="move ea-chat-bot.py's code into preprocessor/chatbot/")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("plan")
+    a = sub.add_parser("apply")
+    a.add_argument("--parts", type=int, help="make only the first N parts")
+    c = sub.add_parser("check")
+    c.add_argument("--base", help="the revision before the move (default: the merge base with origin/main)")
+    args = ap.parse_args(argv)
+    if args.cmd == "plan":
+        plan()
+        return 0
+    if args.cmd == "apply":
+        made = apply(REPO, args.parts)
+        print("made: " + (", ".join(f"{m} ({n} lines)" for m, n in made.items()) or "nothing"))
+        return 0
+    base = args.base or subprocess.run(["git", "-C", str(REPO), "merge-base", "HEAD", "origin/main"],
+                                       capture_output=True, text=True).stdout.strip()
+    return check(base)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

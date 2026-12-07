@@ -19,6 +19,7 @@ import ea_config  # noqa: E402
 import model_routing as mr  # noqa: E402
 import owner_trust  # noqa: E402
 import remote_llm as rl  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 TASKS = ("mail", "tagging", "drafting", "digests", "briefing", "audit", "scheduling", "chat",
          "thread_state", "review")
@@ -662,7 +663,7 @@ def test_the_web_page_saves_through_save_and_answers_the_screen(owner, monkeypat
 
 
 def test_the_bot_answers_routing_without_a_model_call():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     m = re.search(r"_ROUTING_RE = re\.compile\((r\".*?\")", bot)
     rx = re.compile(eval(m.group(1)), re.I)
     for said in ("routing", "/routing", "model routing", " Routing? "):

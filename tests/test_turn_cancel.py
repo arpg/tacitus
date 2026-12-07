@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "preprocessor"))
 import turn_cancel as tc  # noqa: E402
 
-BOT = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT = bot_source.text()
 
 
 @pytest.mark.parametrize("text", ["stop", "Cancel", "cancel that", "stop it", "abort", "never mind",

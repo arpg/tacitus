@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / "preprocessor"))
 import codex_harness as cg  # noqa: E402
 import codex_turn as ct  # noqa: E402
 import remote_llm  # noqa: E402
+import bot_source  # noqa: E402  (the bot's source, its parts included)
 
 _REAL_ENSURE_LIVE_CWD = ct._ensure_live_cwd
 _REAL_RESIDENT_TEXT = ct._resident_text
@@ -281,7 +282,7 @@ def test_a_codex_run_meets_the_same_gates_as_a_claude_run():
 
 
 def test_the_bot_wires_the_codex_arm_and_the_tier():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert "def _codex_turn_live(" in bot
     # the arm runs on its harness's turn runner, found by the arm's harness
     assert '_HARNESS_TURNS = {"codex": _codex_turn_live}' in bot
@@ -562,7 +563,7 @@ def test_a_live_chat_turn_may_ask_in_its_reply_and_writes_where_the_rules_say():
 
 
 def test_the_bot_hands_codex_the_directory_the_claude_run_would_use():
-    bot = (REPO / "ea-chat-bot.py").read_text()
+    bot = bot_source.text()
     assert bot.count("claude_cwd=str(prompt_cwd or EA_BOT_SCRIPT_DIR)") == 2, "the live arm and the ghost job"
     assert "fresh_prompt=fresh_prompt, lane=lane, claude_cwd=claude_cwd," in bot
     ghost = (REPO / "preprocessor" / "codex_harness.py").read_text()

@@ -788,6 +788,8 @@ def smoke(tree: Path, python: str | None = None) -> list[str]:
         problems.append("tests/validate_config.py is missing")
     files = [tree / "ea-chat-bot.py", tree / "scripts" / "update.py", tree / "scripts" / "ea-doctor.py"]
     files += sorted((tree / "preprocessor").glob("*.py"))
+    # The chat bot's parts, which ea-chat-bot.py imports (docs/dev/bot-split.md).
+    files += sorted((tree / "preprocessor" / "chatbot").glob("*.py"))
     for f in files:
         try:
             compile(f.read_bytes(), str(f), "exec", dont_inherit=True)

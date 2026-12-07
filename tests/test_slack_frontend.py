@@ -30,7 +30,8 @@ from chat.slack_frontend import SlackFrontend  # noqa: E402
 from chat.types import ActionEvent, FileRef, InboundMessage, MessageRef, Status, ViewEvent  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "slack"
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def fixture(name: str) -> dict:

@@ -256,7 +256,8 @@ def test_the_bot_refuses_a_card_the_owner_side_facts_refuse():
 
 # --- the bot and the lanes --------------------------------------------------
 
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 DENY = [ln.strip() for ln in (ROOT / "scripts" / "disallowed-tools.txt").read_text().splitlines()
         if ln.strip() and not ln.strip().startswith("#")]
 

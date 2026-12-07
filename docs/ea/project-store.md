@@ -93,6 +93,14 @@ about and who is in it".
   as PROJECT INDEX. A room is scoped to one project; the work is not
   always. When something belongs to another project, file or journal it
   there and say so.
+- A file the user drops with no conversation chosen is filed by the bot
+  in code: one row in `files`, under the project its content matched
+  clearly, or under none while he chooses. A project's recent files are
+  in its pack with each path and gist. "Did you see that?" about a file:
+  `files --since <day>` or `files --query "<words>"`, then read it at its
+  path. A file in the wrong project: `move-file --id <n> --project <id or
+  none>`; its journal entries (`journal --file-id <n>`) and its ledger
+  rows (`--set source_file=<n>`) go with it.
 
 The obligations ledger is SQLite-backed. Use the CLI tool to manage it:
 ```

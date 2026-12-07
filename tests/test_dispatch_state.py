@@ -28,13 +28,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-BOT_SRC = (ROOT / "ea-chat-bot.py").read_text()
+import bot_source  # noqa: E402  (the bot's source, its parts included)
+BOT_SRC = bot_source.text()
 
 
 def _exec_block(start_marker: str, end_marker: str, ns: dict) -> dict:
-    start = BOT_SRC.index(start_marker)
-    end = BOT_SRC.index(end_marker, start)
-    exec(compile(BOT_SRC[start:end], "ea-chat-bot.py[block]", "exec"), ns)
+    exec(compile(bot_source.block(start_marker, end_marker), "ea-chat-bot.py[block]", "exec"), ns)
     return ns
 
 
@@ -87,7 +86,8 @@ def _registry():
     ns = {"threading": threading, "time": time, "uuid": __import__("uuid"),
           "TIMEOUT_SECONDS": 600, "ROOM_TIMEOUT_SECONDS": 1200}
     # The watchdog globals are the next thing at module scope after the
-    # registry, so they are the end marker.
+    # registry, so they are the end marker; the registry is a part now
+    # (preprocessor/chatbot/turns.py) and ends with its file.
     _exec_block("# Dispatch run identity",
                 "# Watchdog: track last message received", ns)
     return ns
