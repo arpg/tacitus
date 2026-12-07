@@ -225,6 +225,18 @@ reply leaves (invite_offer) with its Send invite button.""",
                "_post_event_confirmation", "_post_staged_action", "_reject_if_stale_confirmation",
                "_replace_buttons_with_status", "_resident_text", "_verify_button_user",
                "handle_message_async"]),
+
+    dict(module="router", title="The resident router and the watchdog",
+         doc="""The resident router and the watchdog: the loop that delivers what the
+resident staged (its posts and files, the cards it asked for) and runs the
+minute sweeps, and the watchdog of a dead connection.""",
+         spans=[("WATCHDOG_INTERVAL", "watchdog_loop")],
+         bind=["CHANNEL_ID", "EA_DIR", "FRONTEND", "SCHED_CHANNEL_ID", "_SENT_FILES",
+               "_attach_reply_files", "_channel_scope", "_expire_close_cards", "_file_digest",
+               "_note_promoted_closes", "_note_resident_completion", "_post_close_proposals",
+               "_reconcile_vanished_drafts", "_resident_post_run_detection", "_resolve_dm_channel",
+               "_smart_chunk", "_sweep_invite_offers", "_sweep_late_resident_drafts",
+               "_sweep_offer_holds"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
