@@ -1880,7 +1880,15 @@ class WebStore:
         rows = self._all(self._STATE_ROWS.format(
             where="1 WHERE s.channel = ? AND s.thread_key = ?"), (channel, thread_key))
         got = self._state_rows(rows)
-        return got[0] if got else None
+        if not got:
+            return None
+        j = got[0]  # its reply line and the cards that wait on it, as threads() gives them
+        if j.get("reply_count"):
+            j.update({"last": v for v in self._last_replies(channel, [thread_key]).values()})
+        cards = [self._msg_json(r, 0) for r in self._live_cards(channel) if r["thread_key"] == thread_key and r["seq"] != j.get("seq")]
+        if cards:
+            j["cards"] = cards
+        return j
 
     # a conversation's cards in Action requests, the stale shelf, the nudge
 
