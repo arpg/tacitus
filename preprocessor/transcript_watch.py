@@ -239,7 +239,10 @@ def folder_refusal(path: Path) -> str:
         return "That folder is too wide. Name the folder the transcripts go into."
     if any(part.startswith(".") for part in path.parts[1:]):
         return "That is a hidden folder. Name a folder you can see in Finder or Files."
-    if any(_inside(path, Path(r)) for r in SYSTEM_ROOTS) and not _inside(path, home):
+    # A root is matched as named and as it resolves: on macOS /etc and /var
+    # are links into /private, and the path here is already resolved.
+    roots = {Path(r) for r in SYSTEM_ROOTS} | {Path(os.path.realpath(r)) for r in SYSTEM_ROOTS}
+    if any(_inside(path, r) for r in roots) and not _inside(path, home):
         if not str(path).startswith(("/Volumes/", "/mnt/", "/media/")):
             return "That is a system folder. Name a folder in your home or on a drive."
     roots = [Path(os.path.realpath(r)) for r in _owner_trust.resident_roots()]
