@@ -262,6 +262,7 @@ def test_a_request_s_card_opens_in_place_on_home_and_sends_from_there(app, width
     p["left"][0]["href"] = href
     stub.set_home(p)
     stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}
+    wait_for(lambda: page.evaluate("S.home.left[0].href"), equals=href)  # Home read again after its event, a moment later
     first = page.locator(".h-main .h-block").first
     first.locator(".h-item").click()
     expect(first.locator(".h-req .card")).to_contain_text("Send this reply?")
@@ -488,7 +489,7 @@ def test_a_file_given_to_a_bot_with_no_intake_goes_to_a_new_topic(app):
     page, stub, errors = open_at(app, 1280)
     page.evaluate(DROP, ["notes.txt", "Notes."])
     wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.MAIN, None)])
-    expect(page.locator("#messages .msg").last).to_contain_text("notes.txt")
+    expect(page.locator("#messages .msg", has_text="notes.txt")).to_be_visible()  # the bot's reply may follow it
     assert [e for e in errors if "404" not in e] == []
 
 
@@ -505,7 +506,7 @@ def test_with_a_colour_picked_a_dropped_file_goes_to_that_projects_conversation(
     tk = wait_for(lambda: page.evaluate(f"S.channel === {json.dumps(W.ROOM)} && S.thread"))
     page.evaluate(DROP, ["plan.txt", "The plan."])
     wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.ROOM, tk)])
-    expect(page.locator("#messages .msg").last).to_contain_text("plan.txt")
+    expect(page.locator("#messages .msg", has_text="plan.txt")).to_be_visible()  # the bot's reply may follow it
     assert given == []  # the intake route was never asked
     assert not errors, errors
 
