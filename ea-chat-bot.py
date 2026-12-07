@@ -15721,7 +15721,7 @@ from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
     FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES, _FILEDROP_PICK_BLOCK,
     filedrop_is_intake, filedrop_start, _filedrop_inert, _filedrop_post, _filedrop_run,
     _filedrop_resident, _filedrop_owner_names, _filedrop_project_name, _filedrop_project_room,
-    _filedrop_one, _filedrop_active_projects, filedrop_filed_card, filedrop_ask_card,
+    _filedrop_one, filedrop_file, _filedrop_active_projects, filedrop_filed_card, filedrop_ask_card,
     _filedrop_value, filedrop_pick, filedrop_pick_menu, filedrop_place, filedrop_wrong,
     filedrop_transcript_prompt, filedrop_transcript_turn,
 )
