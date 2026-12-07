@@ -2362,7 +2362,11 @@ safe-area insets at the left and right.
 
 **Projects are colours.** Everything comes first, then each open project
 room as a chip with a square in its colour and its unread count (grey
-for a muted room, which leaves the title's count alone), then More. A
+for a muted room, which leaves the title's count alone); the chips scroll
+sideways in their row and More stays at its end, outside the scroll. The
+picked colour is the only filled chip (a pointer over another changes its
+edge only), and the row scrolls to keep it in view after every redraw and
+every change of the window's size (`chipInView`). A
 chip picks the project: Home narrows to it and its own conversation goes
 beside Home; the top bar takes the project's colour under it. Everything
 is the default and shows the EA channel's conversation. Picked, a
@@ -2508,6 +2512,53 @@ install overlay. The DM keeps its name in the app's header (a topic of
 the DM, which only taps answer) and in the bot's conversation index, the
 two held equal by `tests/test_bot_wiring.py`, and Find no longer lists it
 as a place.
+
+## Popovers, menus and dialogs
+
+Every popover, menu and dialog lets go the same way (`popOpen`,
+`popovers` and `dialogs` in app.js). One popover or menu is open at a
+time: Earlier, the project tag's list, a message's options, a Home item's
+Later days or line, a card's day control. A click or a tap outside it
+closes it, Escape closes it, opening another (or a dialog) closes it, and
+the focus goes back to the control that opened it, or to its copy when a
+redraw replaced that control. Earlier and the tag's list hang over the
+conversation, so they dim the rest of the screen (`#scrim` over Home and
+the top bar, `#talk-scrim` over the conversation): the popover's edge is
+plain, and a tap on the dim only closes it, it presses nothing under it.
+Earlier hangs from the conversation's header, one row or two, and ends
+above the foot of what the screen shows (`fitEarlier`); its search field
+and filters keep their height and only its list scrolls. The tag's list
+stays under the header, or covers the whole dimmed header when the
+keyboard leaves too little room, never half of it.
+
+A dialog (More, a colour's menu, To read's menu, Settings, Find or ask,
+New project, Add a device, a card's form) closes with a press on its
+dimmed backdrop that starts there, and with Escape (a Settings page goes
+back to its menu first). One where words were typed (a rename, a card's
+form) keeps them: only Escape or its own buttons close it. A sheet docked
+at a phone's foot closes with a swipe down too, from its top or with its
+list scrolled to the top. Closing gives the focus back to the control
+that opened the dialog.
+
+The conversation's header is opaque: nothing that scrolls under it shows
+through its words.
+
+**The layout rules, as a class** (`tests/webui_layout.py`). The browser
+tests check the screen by geometry at a grid of sizes (a computer's
+windows 1187x857, 1440x900, 1024x700 and 1280x600; the phones 382x678,
+594x820, 669x380 and 867x587; and the keyboard-up sizes of the short
+screen) in every state a person reaches, on data that reaches the edges
+(thirty projects, one with a long name, a long topic title, a long reply
+scrolled halfway): no two controls share pixels and none is partly under
+another element, save one scrolling under an overlay above its scroller;
+a control is cut only along an axis its container scrolls and has room to
+show it whole; whatever is drawn over a scroller is opaque and above it;
+a popover lies inside the screen, has an edge a person can see, keeps its
+parts apart and, covering most of a pane, dims the rest; exactly one
+colour looks picked and it is in view (`tests/test_webui_no_overlap.py`).
+Each popover and menu is opened and let go by Escape, by a press outside
+and by opening another, and each docked sheet by a tap on the dim and a
+swipe down (`tests/test_webui_popovers.py`).
 
 ## Find or ask
 
