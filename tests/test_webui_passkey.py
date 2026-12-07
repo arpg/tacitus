@@ -129,11 +129,32 @@ def _made(page, stub):
             "origin": page.url.split("/chat")[0], "name": "test"}
 
 
-def _send(page, stub, n):
-    """Open the n-th waiting Send card and tap Send."""
-    block = page.locator("#thread-list .reqs:not(.done) > .req").nth(n)
+def _waiting(page, card_id):
+    """The waiting block of the card `card_id` (the stub's message id). By
+    its id, never by its place: an answered card leaves the waiting list
+    when the app reads the list again, 300 ms after its status line comes
+    (tapSoon), so from then on the n-th block is another card, or none."""
+    return page.locator(f"#thread-list .reqs:not(.done) > .req[data-id='{card_id}']")
+
+
+def _send(page, card_id):
+    """Open the waiting Send card `card_id` and tap Send: its block."""
+    block = _waiting(page, card_id)
     block.locator(".req-head").click()
     block.locator(".card button:has-text('Send')").click()
+    return block
+
+
+def _answered(page, card_id):
+    """Once the answered card `card_id` has left the waiting list: the bot's
+    status line came and the app drew the list again. The next Send waits
+    for this, as a person sees the list settle. A list drawn while a Send is
+    on its way replaces that card when another open card sits above it (a
+    disabled button loses the focus, so renderThreads keeps the first open
+    card): the card shows Send again and loses its note. Until the app keeps
+    the card in flight, no such drawing may land during the next Send."""
+    from playwright.sync_api import expect
+    expect(_waiting(page, card_id)).to_have_count(0)
 
 
 def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_nothing(app):
@@ -142,37 +163,42 @@ def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_noth
     the pass and no signature: the authenticator is taken away, so a prompt
     would fail. A pass the bot says has ended is dropped, and the device
     signs again."""
+    from playwright.sync_api import expect
     page, stub, errors = _open(app)
     cdp = _device(page)
     key = _made(page, stub)
     stub.day_pass = "the-pass-of-the-day-0123456789abcdefghijk"
     stub.proof_ask = {"challenge": pk.b64u(b"1" * 32), "timeout_s": 300, "pass_ok": True,
                       "keys": [{"id": key["id"], "rp_id": "localhost", "origin": key["origin"]}]}
-    for _ in range(3):
-        _request(stub, actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},
-                                 "style": "primary", "word": "send"}])
+    third, second, first = [_request(stub, actions=[{"id": "approve_send", "label": ":outbox_tray: Send", "value": {"d": 1},
+                                                     "style": "primary", "word": "send"}])["id"] for _ in range(3)]
     page.evaluate("location.hash = '#/stream%3A7'")
-    page.wait_for_selector("#thread-list .reqs:not(.done) > .req")
+    expect(page.locator("#thread-list .reqs:not(.done) > .req")).to_have_count(3)   # newest first: tapped top down
 
-    _send(page, stub, 0)                                           # the first: the device signs
+    _send(page, first)                                             # the first: the device signs
     wait_for(lambda: len(stub.clicks), equals=1)
+    assert stub.clicks[0]["id"] == first
     assert pk.verify(stub.clicks[0]["proof"]["assertion"], stub.proof_ask["challenge"], [key])
     wait_for(lambda: page.evaluate(HELD), equals=True)
     # sealed in IndexedDB with a key the page cannot export; Web Storage holds none of it
     wait_for(lambda: page.evaluate("JSON.stringify(Object.entries(localStorage)).includes('the-pass-of-the-day')"), equals=False)
     wait_for(lambda: page.evaluate("idb('readonly', (st) => st.get('send-pass')).then((r) => r.key.extractable)"), equals=False)
+    _answered(page, first)
 
     # No authenticator now: a Send that asked the device would fail.
     for a in cdp.send("WebAuthn.getCredentials", {"authenticatorId": _auth_id(cdp)})["credentials"]:
         cdp.send("WebAuthn.removeCredential", {"authenticatorId": _auth_id(cdp), "credentialId": a["credentialId"]})
-    _send(page, stub, 1)                                           # the second: the pass, no prompt
+    _send(page, second)                                            # the second: the pass, no prompt
     wait_for(lambda: len(stub.clicks), equals=2)
+    assert stub.clicks[1]["id"] == second
     assert stub.clicks[1]["proof"] == {"challenge": stub.proof_ask["challenge"], "pass": stub.day_pass}
+    _answered(page, second)
 
     # The bot ends the pass (the gate restarted): the app drops it and asks the device, which has no key now.
     stub.day_pass = "another-pass-0123456789abcdefghijklmnopqrs"
-    _send(page, stub, 2)
+    block = _send(page, third)
     wait_for(lambda: stub.passes_refused, equals=["the-pass-of-the-day-0123456789abcdefghijk"])
     wait_for(lambda: page.evaluate(HELD), equals=False)
-    wait_for(lambda: len(stub.clicks), equals=2)                   # nothing was sent on the ended pass
+    expect(block.locator(".card-note")).to_have_text("Nothing was sent. Tap again to confirm on this device.")
+    wait_for(lambda: len(stub.clicks), equals=2)                   # the Send is over: nothing went on the ended pass
     assert [e for e in errors if "428" not in e] == []
