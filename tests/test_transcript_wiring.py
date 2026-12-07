@@ -316,6 +316,39 @@ def test_a_pass_still_running_starts_no_second_one_and_a_failed_pass_lets_the_ne
     assert tp.transcripts_tick() is True                     # the lock was let go
 
 
+def test_a_card_the_chat_did_not_take_comes_the_next_minute_three_tries_in_all(bot, monkeypatch):
+    """Its file is in the seen index and never offered again, so a card
+    the chat refused is staged again, not lost; a card that never posts
+    stops after three tries."""
+    tw.add_folder(str(bot.folder))
+    bot.put(MEETING)
+    bot.later(61)
+    fails = {"left": 1}
+
+    def flaky(channel, card, thread_ts=None):
+        if fails["left"]:
+            fails["left"] -= 1
+            raise RuntimeError("the chat answered 504")
+        return bot.front.post_card(channel, card, thread_ts)
+    monkeypatch.setattr(tp, "_post_card", flaky)
+    tp.transcripts_tick()
+    assert _offer_cards(bot) == []
+    bot.later(61)
+    tp.transcripts_tick()
+    assert len(_offer_cards(bot)) == 1
+    bot.later(61)
+    tp.transcripts_tick()
+    assert len(_offer_cards(bot)) == 1                       # posted once
+
+    bot.put("second meeting.vtt", VTT.replace("the crew", "the van"))
+    bot.later(61)
+    fails["left"] = 99
+    for _ in range(4):
+        tp.transcripts_tick()
+        bot.later(61)
+    assert fails["left"] == 99 - tw.POST_TRIES and tw.claim_posts() == []
+
+
 def test_the_bot_runs_the_minute_and_checks_the_owner_and_one_press_per_card():
     src = bot_source.text()
     sweep = src[src.index("\ndef _pending_events_poller("):]

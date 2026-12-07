@@ -1076,7 +1076,7 @@ def beat(now: float | None = None) -> None:
 
 
 def claim_posts() -> list[dict]:
-    """The staged posts (cards and uploads), taken once."""
+    """The staged posts (cards and automatic imports), taken once."""
     taken: list[dict] = []
 
     def fn(doc: dict) -> None:
@@ -1087,6 +1087,21 @@ def claim_posts() -> list[dict]:
     except FileNotFoundError:
         return []
     return taken
+
+
+POST_TRIES = 3
+
+
+def restage_post(post: dict) -> bool:
+    """Put back a claimed post the bot could not post (the chat did not
+    answer), for its next minute: its file is in the seen index and is
+    never offered again, so a post lost here is an offer lost. POST_TRIES
+    in all. True when it was put back."""
+    tries = int(post.get("tries") or 0) + 1
+    if tries >= POST_TRIES:
+        return False
+    _stage_post({**post, "tries": tries})
+    return True
 
 
 def bot_tick(*, now: float | None = None, calendar=None) -> list[dict]:

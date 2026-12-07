@@ -11,7 +11,9 @@ and stages what the bot posts. This part is the bot's hook into it:
     a pass still running skips the next minute. With no folder named the
     pass returns at once and nothing is posted. Each staged card goes in
     the main conversation; an automatic import opens a conversation with
-    its line and files each transcript there;
+    its line and files each transcript there. A post the chat does not
+    take is staged again for the next minute (transcript_watch.restage_post),
+    as its file is never offered again;
   - transcripts_press(ev, which), from the bot's Import and Skip handlers,
     after they checked the owner and claimed the card: transcript_watch.act
     with the card's conversation, in a worker; the buttons give way to the
@@ -76,8 +78,9 @@ def _transcripts_pass() -> None:
             try:
                 transcripts_post(post)
             except Exception as e:
+                again = _tw.restage_post(post)
                 log.warning(f"transcripts: a {post.get('kind')!r} post for batch "
-                            f"{post.get('batch')!r} failed: {e}")
+                            f"{post.get('batch')!r} failed ({'tried again next minute' if again else 'given up'}): {e}")
     except Exception as e:
         log.warning(f"transcripts: the pass failed: {e}")
     finally:
@@ -107,7 +110,13 @@ def transcripts_post(post: dict) -> None:
     elif kind == "file":
         seed = FRONTEND.post(channel=CHANNEL_ID, text=str(post.get("text") or ""))
         thread = seed.thread_key or seed.id
-        res = _tw.act(post.get("value"), "import", channel=CHANNEL_ID, thread_ts=thread, how="auto")
+        # The line is up: from here a failure is said under it, never posted again.
+        try:
+            res = _tw.act(post.get("value"), "import", channel=CHANNEL_ID, thread_ts=thread, how="auto")
+        except Exception as e:
+            log.warning(f"transcripts: batch {post.get('batch')} did not import: {e}")
+            res = {"ok": False, "status": "", "upload": [],
+                   "message": "The import did not finish. Ask me about this transcript here."}
         log.info(f"transcripts: batch {post.get('batch')} imported on its own: {res.get('status')}")
         _transcripts_after(CHANNEL_ID, thread, res)
     else:

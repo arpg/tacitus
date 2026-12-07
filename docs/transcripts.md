@@ -255,6 +255,11 @@ by `ea-chat-bot.py` (docs/dev/bot-split.md, How a part is wired):
      conversation in the main channel, then `transcript_watch.act(value,
      "import", channel=, thread_ts=<that conversation>, how="auto")`,
      whose result is handled as a press's.
+
+   A post the chat does not take (an outage, a 5xx) is staged again for
+   the next minute, three tries in all (`transcript_watch.restage_post`):
+   its file is in the seen index and is never offered again, so a post
+   dropped there would be an offer lost.
 2. **The buttons.** `@app.action("transcript_import")` and
    `@app.action("transcript_skip")` check the owner (`_verify_button_user`)
    and claim the card once (`_claim_plugin_card`, the guard the publish
