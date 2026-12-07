@@ -415,3 +415,117 @@ def test_debug_mode_off_leaves_the_health_room_out_of_the_colours(app):
     expect(page.locator("#channel-list")).not_to_contain_text("health")
     stub.set_debug(True) if hasattr(stub, "set_debug") else None
     assert not errors, errors
+
+
+# A file dropped on Home, as a browser fires it: a drag over Home, then the drop.
+DROP = """([name, text]) => { const dt = new DataTransfer(); dt.items.add(new File([text], name, { type: 'text/plain' }));
+  const at = document.querySelector('#thread-list');
+  for (const type of ['dragover', 'drop']) at.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt })); }"""
+
+
+def _intake(page, given):
+    """The bot's intake route, as it answers: the files start a topic in the
+    EA channel, as an upload there with no topic does (a 404 here otherwise:
+    the stub has no such route). Each request's form goes to `given`."""
+    from urllib.parse import quote
+    import webui_stub_server as W
+
+    def answer(route):
+        given.append(route.request.post_data_buffer)
+        route.continue_(url=route.request.url.replace("/api/intake", f"/api/channels/{quote(W.MAIN, safe='')}/files"))
+    page.route("**/api/intake", answer)
+
+
+def _given(page, given, n):
+    """Once the route has had `n` requests: the page's calls run its handler."""
+    wait_for(lambda: (page.evaluate("0"), len(given))[1], equals=n)
+
+
+def _receipt(stub, m):
+    """The bot's receipt for the file `m`: filed, with Wrong project."""
+    import webui_stub_server as W
+    return stub.add(W.MAIN, "", kind="card", thread_key=m["thread_key"], event="card", card={
+        "kind": "file_filed", "title": f"Filed {m['file']['name']} under Example project.", "fields": [], "lines": [],
+        "body": "A call about the spring plan. Matched by its people.", "quoted": "",
+        "actions": [{"id": "filedrop_wrong", "label": "Wrong project", "value": {"f": 1}, "style": "", "word": "wrong"}],
+        "select": None, "block_id": "", "footer": "", "fallback_text": "Filed", "thread_ts": "",
+        "ea_channel": W.MAIN, "content_fingerprint": "", "no_default": True})
+
+
+def test_a_file_dropped_on_home_is_given_and_its_receipt_comes_beside_home(app):
+    """Under Everything a file dropped on Home goes to the intake route with
+    no topic named; the topic it starts in the EA channel opens beside Home
+    and the receipt comes there, Wrong project an ordinary card button. No
+    Give a file button where a drag works."""
+    import re
+    from urllib.parse import quote
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    expect(page.locator("#give-file")).to_be_hidden()
+    given = []
+    _intake(page, given)
+    page.evaluate(DROP, ["call.vtt", "WEBVTT"])
+    _given(page, given, 1)
+    wait_for(lambda: len(stub.uploads), equals=1)
+    assert b'name="thread_key"' not in given[0] and b'filename="call.vtt"' in given[0]
+    assert (stub.uploads[0]["channel"], stub.uploads[0]["thread_key"]) == (W.MAIN, None)
+    m = next(x for x in stub.messages if (x.get("file") or {}).get("name") == "call.vtt")
+    expect(page).to_have_url(re.compile(re.escape(f"#/{quote(W.MAIN, safe='')}/{m['thread_key']}") + "$"))
+    _receipt(stub, m)
+    card = page.locator("#messages .card")
+    expect(card).to_contain_text("Filed call.vtt under Example project.")
+    card.get_by_role("button", name="Wrong project").click()
+    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["filedrop_wrong"])
+    assert not errors, errors
+
+
+def test_a_file_given_to_a_bot_with_no_intake_goes_to_a_new_topic(app):
+    """A bot with no intake route answers 404: the file goes as an upload
+    in a new topic of the EA channel, on show after."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    page.evaluate(DROP, ["notes.txt", "Notes."])
+    wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.MAIN, None)])
+    expect(page.locator("#messages .msg").last).to_contain_text("notes.txt")
+    assert [e for e in errors if "404" not in e] == []
+
+
+def test_with_a_colour_picked_a_dropped_file_goes_to_that_projects_conversation(app):
+    """With a project's colour picked the owner has said which project: the
+    file goes to that project's conversation, the one on show, as an
+    ordinary upload, and never to the intake route."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    given = []
+    _intake(page, given)
+    page.locator("#channel-list .chip.room").first.click()
+    tk = wait_for(lambda: page.evaluate(f"S.channel === {json.dumps(W.ROOM)} && S.thread"))
+    page.evaluate(DROP, ["plan.txt", "The plan."])
+    wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.ROOM, tk)])
+    expect(page.locator("#messages .msg").last).to_contain_text("plan.txt")
+    assert given == []  # the intake route was never asked
+    assert not errors, errors
+
+
+def test_a_phone_gives_a_file_with_its_button(app):
+    """A phone has no drag: Home's top has Give a file, a full-size target,
+    and the file it picks is given as a drop is."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 382)
+    give = page.locator("#give-file")
+    expect(give).to_be_visible()
+    wait_for(lambda: give.bounding_box()["height"] >= 44)
+    given = []
+    _intake(page, given)
+    with page.expect_file_chooser() as chooser:
+        give.click()
+    chooser.value.set_files({"name": "scan.txt", "mimeType": "text/plain", "buffer": b"For the bench shuffle."})
+    _given(page, given, 1)
+    wait_for(lambda: [(u["channel"], u["thread_key"]) for u in stub.uploads], equals=[(W.MAIN, None)])
+    expect(page.locator("body.talk")).to_be_attached()  # the topic it started slides up
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    assert not errors, errors

@@ -2385,6 +2385,23 @@ shows one line under it: "This sounds like <project>." with Move this to
 project's conversation and shows it; nothing moves by itself. The offer
 lives in the page that sent the topic.
 
+**Give a file.** A file dropped anywhere on Home is given to the
+assistant, the way one forwards something with "FYI"; where there is no
+drag (below 900px, or a touch screen with no pointer that hovers) Home's
+top has a Give a file button. Under Everything the files go to
+`POST /api/intake` (the upload's form: 1 to 10 `file` parts and a
+`nonce`, never a `thread_key`), which starts a topic in the EA channel and
+files each one with its project by what it holds; that topic opens beside
+Home and its receipt comes there as a card (`file_filed` with Wrong
+project, or `file_ask` with the close projects, No project and a menu),
+whose buttons are ordinary card actions. With a project's colour picked
+the owner has said which project: the files go to that project's
+conversation (its room's newest topic, else a new one) as an ordinary
+upload. A bot with no intake route (it answers 404) takes them as an
+upload in a new topic of the EA channel. The same limits as the box hold:
+10 files, 50 MB, 10 MB away from home. A drop on the conversation still
+puts the files in its box.
+
 **Where the old places went.**
 
 | Before | Now |

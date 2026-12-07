@@ -27,3 +27,8 @@
   (or while your phone asked for its passkey), the card could come back
   with its Send button on and no note. It now stays as it is until the
   answer arrives, and the press goes once.
+- **Give a file to Tacitus from Home.** Drop a file anywhere on Home, or
+  tap Give a file on a phone: Tacitus files it with its project by what
+  it holds and says where it put it, with Wrong project if it guessed
+  wrong. With a project's colour picked, the file goes straight to that
+  project's conversation.

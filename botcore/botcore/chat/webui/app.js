@@ -2480,25 +2480,47 @@ function sent(place, text, files) {
 }
 
 // A file dragged over the open conversation rings it, and dropped there
-// waits in the composer. A drop anywhere else does nothing, so a near miss
-// never opens the file in the app's place.
+// waits in the composer; dropped on Home it is given to Tacitus (give). A
+// drop anywhere else does nothing, so a near miss never opens the file in
+// the app's place.
 function dropFiles() {
   const dragged = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes('Files');
-  const here = (e) => Boolean(e.target.closest && e.target.closest('#thread')) && !document.body.classList.contains('no-composer');
+  const on = (e, id) => Boolean(e.target.closest && e.target.closest(`#${id}`));
+  const here = (e) => on(e, 'thread') && !document.body.classList.contains('no-composer'), home = (e) => on(e, 'threads') && homeOn();
+  const ring = (e) => { $('thread').classList.toggle('dropping', Boolean(e && here(e))); $('threads').classList.toggle('dropping', Boolean(e && home(e))); };
   window.addEventListener('dragover', (e) => {
     if (!dragged(e)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = here(e) ? 'copy' : 'none';
-    $('thread').classList.toggle('dropping', here(e));
+    e.dataTransfer.dropEffect = here(e) || home(e) ? 'copy' : 'none';
+    ring(e);
     clearTimeout(S.dropTimer); // no dragleave to trust: the ring goes once the drag stops passing over
-    S.dropTimer = setTimeout(() => $('thread').classList.remove('dropping'), 200);
+    S.dropTimer = setTimeout(() => ring(null), 200);
   });
   window.addEventListener('drop', (e) => {
     if (!dragged(e)) return;
     e.preventDefault();
-    $('thread').classList.remove('dropping');
-    if (here(e)) attach(e.dataTransfer.files);
+    ring(null);
+    if (here(e)) attach(e.dataTransfer.files); else if (home(e)) give(e.dataTransfer.files);
   });
+}
+
+// A file given to Tacitus (dropped on Home, or Give a file where there is no drag) is filed with its project by what
+// it holds: POST /api/intake starts a topic in the EA channel, on show after, where its receipt comes as a card. With a
+// project's colour picked the project is said: an upload to that project's conversation. A bot with no intake route
+// (404) takes it as an upload in a new topic of the EA channel.
+async function give(list) {
+  const files = [...(list || [])], room = lensRoom(), main = mainChannel(), most = T.relay ? RELAY_MAX_BODY : MAX_BYTES;
+  if (!files.length || !main) return;
+  if (files.length > MAX_FILES || files.reduce((sum, f) => sum + f.size, 0) > most) { toast(`You can give at most ${MAX_FILES} files and ${size(most)} at once.`); return; }
+  const to = room ? await topicIn(room.id) : { ch: main.id, tk: null }, n = sendNonce();
+  const form = () => { const fd = new FormData(); files.forEach((f) => fd.append('file', f, f.name)); if (to.tk) fd.append('thread_key', to.tk); fd.append('nonce', n); return fd; };
+  const upload = () => call('POST', `/channels/${enc(to.ch)}/files`, form());
+  toast(`Giving ${files.length === 1 ? files[0].name : `${files.length} files`} to ${B.assistant}...`);
+  try {
+    const m = await sending(() => (room ? upload() : call('POST', '/intake', form()).catch((e) => { if (e.status === 404) return upload(); throw e; })));
+    if (m && m.id) ingest(m);
+    if (m && m.thread_key) goTo(hashFor(m.channel || to.ch, m.thread_key));
+  } catch (e) { toast(`Not given: ${e.message}`); }
 }
 
 // A send that the host did not take (the connection refused while the bot
@@ -4966,6 +4988,8 @@ async function init() {
   $('earlier').addEventListener('click', toggleEarlier);
   $('earlier-q').addEventListener('input', drawEarlier);
   $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
+  $('give-file').addEventListener('click', () => $('give-input').click());
+  $('give-input').addEventListener('change', (e) => { give(e.target.files); e.target.value = ''; });
   $('tag').addEventListener('click', tagPick);
   $('thread-state').addEventListener('click', () => { if (Date.now() - shown.at >= FLIP_GUARD_MS) setState(S.channel, S.thread); });
   $('to-claude').addEventListener('click', toClaude);
