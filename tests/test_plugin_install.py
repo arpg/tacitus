@@ -179,6 +179,24 @@ def test_update_asks_again_when_capabilities_change_and_keeps_state(tmp_path, ct
     assert I.verify(ctx) == {"example-notes": []}
 
 
+def test_an_update_keeps_the_secrets_file(tmp_path, ctx):
+    """The secrets file is in no release: the installed directory holds
+    its one copy, and an update replaces that directory."""
+    repo = _repo(tmp_path, "example-notes")
+    I.install(ctx, f"git:{repo}", accept=True, policy=NO_POLICY)
+    dest = ctx.agent_dir / "example-notes"
+    (dest / ".env.secrets").write_text("EXAMPLE_KEY=made-up-value\n")
+    os.chmod(dest / ".env.secrets", 0o640)
+
+    (repo / "skill.md").write_text("# Skill: changed wording only\n")
+    _commit(repo)
+    I.update(ctx, "example-notes", policy=NO_POLICY)
+    assert (dest / "skill.md").read_text().startswith("# Skill: changed")
+    assert (dest / ".env.secrets").read_text() == "EXAMPLE_KEY=made-up-value\n"
+    assert os.stat(dest / ".env.secrets").st_mode & 0o777 == 0o640
+    assert I.verify(ctx) == {"example-notes": []}
+
+
 def test_enable_disable_uninstall(tmp_path, ctx):
     I.install(ctx, f"git:{_repo(tmp_path, 'example-notes')}", accept=True, policy=NO_POLICY)
     I.set_enabled(ctx, "example-notes", False)
