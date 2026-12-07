@@ -247,3 +247,17 @@ def test_with_the_keyboard_up_a_dialog_sits_in_what_the_keyboard_leaves(app, wid
     keyboard(page, width, kb, field="#find-q", resize=False)
     wait_for(lambda: page.evaluate(inside, "#find") and page.evaluate(inside, "#find-q"))
     assert not errors, errors
+
+
+def test_a_stopped_app_reads_no_shape(app):
+    """Once the app stops on a notice (a copy it cannot check), the window
+    turning or the keyboard moving finds no panes to shape and throws
+    nothing."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 867, 587)
+    page.evaluate("halt('A notice.')")
+    expect(page.locator("h1")).to_have_text("Tacitus stopped")
+    page.set_viewport_size({"width": 587, "height": 867})
+    page.evaluate("__vv.width = 587; __vv.height = 867; __vv.dispatchEvent(new Event('resize'))")
+    wait_for(lambda: page.evaluate("bare"), equals=867)  # the resize was read
+    assert not errors, errors

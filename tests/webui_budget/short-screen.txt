@@ -1,3 +1,3 @@
 # A short screen: a phone on its side and the keyboard up (docs/webchat.md, A short screen).
 
-+80   the screen's shape (shape: side by side on a phone on its side, the whole screen for the pane that holds the field while the keyboard is up, one-row header, the colours in the top bar under 480px tall), the project tag's list fitted above the box with its own scroll, the dialogs and notes above the keyboard, the narrow pane's two-row header, the safe-area insets of the docked sheets, and the message strip kept in view
++81   the screen's shape (shape: side by side on a phone on its side, the whole screen for the pane that holds the field while the keyboard is up, one-row header, the colours in the top bar under 480px tall), the project tag's list fitted above the box with its own scroll, the dialogs and notes above the keyboard, the narrow pane's two-row header, the safe-area insets of the docked sheets, and the message strip kept in view

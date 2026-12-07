@@ -3310,6 +3310,7 @@ function fitViewport() {
 // the screen. With the keyboard up the pane that holds the field takes all the keyboard leaves (talk-full, home-full).
 // `flat`: below 900px the conversation is no sheet at Home's foot.
 function shape() {
+  if (S.halted) return; // the refusal took the page
   const b = document.body.classList, home = homeOn(), narrow = !WIDE.matches;
   const side = home && narrow && window.innerWidth >= 640 && bare > 0 && bare < window.innerWidth;
   if (side !== b.contains('side')) { b.toggle('side', side); if (side) b.remove('talk'); }
