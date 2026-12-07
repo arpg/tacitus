@@ -956,6 +956,8 @@ owner's tailscale devices and nowhere else; the PDF is how one leaves the
 tailnet. Installed by `deploy/enable-deck-builder.sh` (root: mounts,
 linger for ea-bot so servers outlive a bot restart, mediator restart).
 
+**Watched transcript folders cross the boundary one file at a time.** The owner can name folders where meeting transcripts land (docs/transcripts.md). The list lives in the owner-private directory; a chat turn can only stage a change, which the bot applies on the owner's own words naming the folder (`owner_staged.py`). An owner process lists each folder without following a link, refuses `/`, the home folder, hidden and system folders, the resident's space and the private directory, reads each file through directory descriptors opened without following a link, and copies a file into `~/.ea/uploads/transcripts/` with the resident's access only when it reads as a meeting transcript. The resident never reads the folder, and nothing it writes chooses which owner file is read.
+
 **Verified (2026-07-13 red-team, as ea-bot):** all six token files
 unreadable; `import graph_client` blocked at the token read; send-draft
 refused at the shim and via raw queue injection; `--body-file` path escapes

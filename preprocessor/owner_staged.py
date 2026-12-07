@@ -68,8 +68,10 @@ import resident_io as _resident_io  # noqa: E402
 EA_DIR = Path(os.environ.get("EA_DIR", Path.home() / ".ea"))
 STAGED_FILE = EA_DIR / "state" / "owner-staged.jsonl"
 LOG_FILE = "owner-staged.jsonl"           # in the owner-private directory
-SCRIPTS = {"preferences": "preferences.py", "onboarding": "onboarding.py", "autonomy": "autonomy_tiers.py"}
-VERBS = {"preferences": ("add", "retire"), "onboarding": ("answer",), "autonomy": ("promote", "inbox-completion")}
+SCRIPTS = {"preferences": "preferences.py", "onboarding": "onboarding.py", "autonomy": "autonomy_tiers.py",
+           "transcripts": "transcript_watch.py"}
+VERBS = {"preferences": ("add", "retire"), "onboarding": ("answer",), "autonomy": ("promote", "inbox-completion"),
+         "transcripts": ("add-folder", "remove-folder", "auto")}
 MIN_WORDS = 3
 STALE_S = 3600
 WORDS_CAP = 256
@@ -323,9 +325,28 @@ def _matcher_words(priv: dict | None) -> list[str]:
     return []
 
 
+def _folder_words(raw: str) -> list[str]:
+    """What names a watched folder in the owner's words: its path as given
+    (with `~` or the home spelled out) and its last part ("Zoom")."""
+    path = " ".join(str(raw or "").split()).rstrip("/").lower()
+    if not path:
+        return []
+    out = [path]
+    if path.startswith("~/"):
+        out.append(str(_owner_trust.owner_home()).lower() + path[1:])
+    last = path.rsplit("/", 1)[-1]
+    if len(last) >= 3 and last not in ("~",):
+        out.append(last)
+    return out
+
+
 def _subject_words(tool: str, argv: list) -> list[str]:
     """The words of which a record's quote must hold one."""
     verb = argv[0] if argv else ""
+    if tool == "transcripts" and verb == "auto":
+        return ["auto", "automatic", "import"]
+    if tool == "transcripts":
+        return _folder_words(_option(argv, "--path"))
     if tool == "autonomy" and verb == "inbox-completion":
         return list(_ARCHIVE_WORDS)
     if tool == "autonomy":
@@ -349,15 +370,16 @@ def _subject_words(tool: str, argv: list) -> list[str]:
 
 
 def names_subject(subject: list[str], quote: str) -> bool:
-    """Whether the quote names one of `subject`: an address or a domain as
-    it is, a word as the start of a word of the quote."""
+    """Whether the quote names one of `subject`: an address, a domain or a
+    path as it is, a word as the start of a word of the quote. A last
+    folder name with spaces ("meeting notes") stands as it is too."""
     q = _norm(quote)
     words = re.findall(r"[a-z0-9]+", q)
     for s in subject:
         s = str(s or "").lower()
         if not s:
             continue
-        if "@" in s or "." in s:
+        if "@" in s or "." in s or "/" in s or " " in s:
             if s in q:
                 return True
         elif any(w.startswith(s) for w in words):
@@ -595,6 +617,11 @@ _ARCHIVE_RULE = "closing an item when you archive its mail"
 
 def _what(rec: dict) -> str:
     tool, argv = rec.get("tool"), rec.get("argv") or []
+    if tool == "transcripts" and argv[:1] == ["auto"]:
+        return f"automatic import of meeting transcripts {_option(argv, '--enabled')}"
+    if tool == "transcripts":
+        verb = "watch" if argv[:1] == ["add-folder"] else "stop watching"
+        return f"{verb} {_option(argv, '--path')} for meeting transcripts"
     if tool == "autonomy" and argv[:1] == ["inbox-completion"]:
         return f"{_ARCHIVE_RULE} {_option(argv, '--enabled')}"
     if tool == "autonomy":
@@ -610,6 +637,16 @@ def _what(rec: dict) -> str:
 
 def _applied_line(rec: dict) -> str:
     out, tool = _output(rec), rec.get("tool")
+    if tool == "transcripts":
+        verb = (rec.get("argv") or [""])[0]
+        if verb == "auto":
+            on = (out.get("changed") or {}).get("auto_import")
+            return f":gear: Saved: automatic import of meeting transcripts is now {'on' if on else 'off'}."
+        if verb == "add-folder":
+            path = (out.get("added") or {}).get("path") or _option(rec.get("argv") or [], "--path")
+            return f":gear: Saved: I watch {path} for meeting transcripts."
+        path = (out.get("removed") or {}).get("path") or _option(rec.get("argv") or [], "--path")
+        return f":gear: Saved: I no longer watch {path}."
     if tool == "autonomy" and (rec.get("argv") or [""])[0] == "inbox-completion":
         on = (out.get("changed") or {}).get("inbox_as_completion")
         return f":gear: Saved: {_ARCHIVE_RULE} is now {'on' if on else 'off'}."

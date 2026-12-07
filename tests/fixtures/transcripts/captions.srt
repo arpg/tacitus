@@ -1,0 +1,23 @@
+1
+00:00:00,500 --> 00:00:04,000
+Welcome to the onboarding session for new lab members.
+
+2
+00:00:04,500 --> 00:00:09,000
+Today we cover safety, access cards and the booking system.
+
+3
+00:00:09,500 --> 00:00:20,000
+First, safety. Every new member completes the online course.
+
+4
+00:00:21,000 --> 00:00:40,000
+Second, access cards come from the front office.
+
+5
+00:00:41,000 --> 00:01:30,000
+Third, the booking system opens on Mondays at nine.
+
+6
+00:01:31,000 --> 00:03:10,000
+That is all. Questions go to the shared channel.
