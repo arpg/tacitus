@@ -762,6 +762,15 @@ _BASH_ONLY_TOOLS = (
     # The conversation index: what the other sessions on this host are
     # doing. Read-only over the ea-bot user's own transcripts.
     "Bash(python3 {script_dir}/preprocessor/session_index.py *),"
+    # Meeting transcripts from a watched folder (docs/ea/transcripts.md): the
+    # offers, and the folder verbs, which a resident process only stages for
+    # the owner's process to apply on his own words. Not `tick`: the pass
+    # runs as the owner.
+    "Bash(python3 {script_dir}/preprocessor/transcript_offer.py *),"
+    "Bash(python3 {script_dir}/preprocessor/transcript_watch.py add-folder *),"
+    "Bash(python3 {script_dir}/preprocessor/transcript_watch.py remove-folder *),"
+    "Bash(python3 {script_dir}/preprocessor/transcript_watch.py auto *),"
+    "Bash(python3 {script_dir}/preprocessor/transcript_watch.py status*),"
     # Deferred sends: ONLY the cancel verb. `add` parks a draft the */5 cron
     # later sends unattended, so it stays denied (scripts/disallowed-tools.txt)
     # behind the confirm-token'd schedule-send button. `cancel` only STOPS
