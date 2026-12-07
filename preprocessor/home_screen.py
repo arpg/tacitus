@@ -29,17 +29,19 @@ left or done (the tally under it says them), and never a card's sentence
 again (near_repeat, repeats: it may share a card's fact, in its own
 words). Code picks the lead by a ranked rule (leads, choose: a red light,
 something overdue, something due today, a trip or a vacation, the short
-list after work, what Tacitus did since the last look, nothing or one
-thing left, something due tomorrow, the calendar, rain or snow, what is
-first), and a lead the owner saw on an earlier visit today gives way to
-the next. The owner's own model writes the line when one is set up
-(remote_llm, a tool-less call on the `chat-home` purpose, the bot's small
-jobs' breaker) from the lead's facts alone (writer_facts: kinds and
-times, never a title, a name or mail); a line with a number the facts do
-not hold, a count of what is left, a card's sentence again, or longer
-than a line, is dropped. Until it answers, and with no model, the
-template's line shows. Facts only (the tone), a red light or anything
-overdue gives the plain line.
+list after work, an insight into the owner's own work (home_insight, one
+a day at most), the drafts Tacitus wrote since the last look, one thing
+left, something due tomorrow, the calendar, what is first, and last what
+Tacitus closed), and a lead the owner saw on an earlier visit today gives
+way to the next. With none, the line says nothing. The owner's own model
+writes the line when one is set up (remote_llm, a tool-less call on the
+`chat-home` purpose, the bot's small jobs' breaker) from the lead's facts
+alone (writer_facts: kinds, times and counts, never a title, a name or
+mail), at the owner's push level (gentle, plain or push); a line with a
+number the facts do not hold, a count of what is left, a card's sentence
+again, or longer than a line, is dropped. Until it answers, and with no
+model, the template's line shows. Facts only (the tone), a red light or
+anything overdue gives the plain line.
 
 The briefing post: on the web chat, with Home on (the web block's
 `home.briefing`, "home" by default), the morning briefing and the
@@ -92,11 +94,13 @@ log = logging.getLogger("chat.web.home")
 try:
     import brand as _brand
     import briefing_sections as _sections
+    import home_insight as _insight
     import sky as _sky
     import urgency as _u
 except ModuleNotFoundError:  # imported as preprocessor.home_screen
     from preprocessor import brand as _brand
     from preprocessor import briefing_sections as _sections
+    from preprocessor import home_insight as _insight
     from preprocessor import sky as _sky
     from preprocessor import urgency as _u
 
@@ -104,6 +108,11 @@ except ModuleNotFoundError:  # imported as preprocessor.home_screen
 # own model where one is set up; facts is always the plain line.
 TONES = ("breezy", "dry", "facts")
 DEFAULT_TONE = "breezy"
+# How hard the line pushes (Settings, Home, `home.push`): gentle, plain or
+# push. It changes the words only, never the fact; plain reads as the facts
+# tone (home_insight.lines, greeting_prompt).
+LEVELS = _insight.LEVELS
+DEFAULT_LEVEL = _insight.DEFAULT_LEVEL
 # What happens to the briefing on the web chat: Home shows it ("home") or
 # it posts in Ask Tacitus as before ("post").
 BRIEFING_PLACES = ("home", "post")
@@ -133,6 +142,11 @@ SHOWN_STATE = "work-shown"
 # Home's store record of last week's closing line and, beside it under
 # "checks", the reply check's line (Home.week_line).
 WEEK_STATE = "closure-week"
+# Home's store record of the insights the owner saw ({"said": [[day, key,
+# kind, at], ...]}, home_insight.fresh and noted), and how often the
+# insights' history is read from the ledger at most.
+INSIGHT_STATE = "insight-said"
+HISTORY_EVERY_S = 300
 # The agents whose report Home carries, and how Home names each.
 REPORTS = {"morning-briefing": "This morning's briefing", "afternoon-catchup": "This afternoon's update"}
 REPORT_PUSH = {"morning-briefing": "Your morning is ready.",
@@ -318,6 +332,8 @@ class Sources:
     checkin: dict = field(default_factory=dict)
     recent: list = field(default_factory=list)
     tone: str = DEFAULT_TONE
+    # The push level (LEVELS): the words of an insight and the model's push.
+    level: str = DEFAULT_LEVEL
     dm: str = "dm"
     # The refs of the items a choice on Home took off the list while its
     # undo window runs (home_items.Acts): left out of the payload.
@@ -374,6 +390,13 @@ class Sources:
     # builds Sources by hand), and nothing is Still open.
     showings: dict | None = None
     events: dict | None = None
+    # The insights (home_insight): the ledger's history as Home last read it
+    # (None: not read, and no insight), Home's record of the insights the
+    # owner saw, and each insight lead's fact key, by its lead_key, filled
+    # by leads() for build() and Home._saw.
+    history: Any = None
+    insight_said: list = field(default_factory=list)
+    insight_keys: dict = field(default_factory=dict)
 
 
 def _today(src: Sources) -> date:
@@ -1847,15 +1870,23 @@ def part_of_day(src: Sources) -> str:
 #   away          a trip or a vacation: what cannot wait, or that nothing does
 #   evening       after work: what the short list holds, in kind, and when
 #                 the rest comes back
-#   news          what Tacitus did since the visit before this one: the
-#                 items it closed, the drafts it wrote
-#   left          on a normal day, nothing left or one thing left
+#   insight       a pattern in the owner's own work, counted in code from
+#                 the ledger (home_insight: what closed today against what
+#                 is important and open, an important item passed over, a
+#                 streak, a faster week, small items against important
+#                 ones); one a day at most, on a normal day only
+#   news          the drafts Tacitus wrote since the visit before this one
+#                 (and the items it closed with them)
+#   left          on a normal day, one thing left
 #   due_tomorrow  something due tomorrow
 #   calendar      the calendar: in meetings until, the next meeting, a clear
 #                 run, an open rest of the day
-#   sky           rain or snow on the way, where the sky is on
 #   first         what is first on the list, in kind
-#   hello         no fact of its own, only when no other lead holds
+#   news          what Tacitus closed since the last look, with no draft:
+#                 a bare count, so only when nothing above holds
+#   hello         nothing holds: the line says nothing (better than filler)
+# Weather is the sky tile's to say, and nothing left is the clear card's:
+# neither leads the line.
 # The line may lead with a fact a card on the page also shows, in its own
 # words, as a colleague would; it never repeats a card almost word for
 # word (near_repeat, repeats): a lead says it another way, says the part
@@ -1865,9 +1896,9 @@ def part_of_day(src: Sources) -> str:
 # choose()), so a second look says something new; a red light and
 # something overdue (STICKY) never give way. The line never counts what is
 # left: Home's tally says that right under it. A count shows only where it
-# is the news: nothing left, one thing left, what Tacitus did, how many
-# are overdue or due.
-LEADS = ("problem", "overdue", "due", "away", "evening", "news", "left", "due_tomorrow", "calendar", "sky",
+# is the news: one thing left, what Tacitus did, how many are overdue or
+# due, an insight's own counts.
+LEADS = ("problem", "overdue", "due", "away", "evening", "insight", "news", "left", "due_tomorrow", "calendar",
          "first")
 STICKY = frozenset({"problem", "overdue"})
 # The most leads Home keeps of what the owner saw today (Home._saw).
@@ -1983,12 +2014,14 @@ def calendar_lead(src: Sources, evs: list[dict]) -> dict | None:
 
 
 def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve: dict, after: bool,
-          evs: list[dict], gone: list[dict], sky: dict | None = None) -> list[dict]:
+          evs: list[dict], gone: list[dict], listed: list[dict] | None = None) -> list[dict]:
     """Every lead that holds now, in LEADS order: {"lead", and its facts}.
     Kinds, times and the counts that are news only: never a title, a name
     or mail. `shown` is the list as Home draws it, `morning` what the
     evening holds for the morning, `gone` what got done since the visit
-    before this one (done()), `sky` the sky's tile."""
+    before this one (done()), `listed` everything Home lists for the owner
+    (the list, what the evening or a trip holds, Still open), the open set
+    an insight counts."""
     rows, out = src.rows or {}, []
     today = _today(src)
 
@@ -2021,7 +2054,12 @@ def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve
         if morning:
             ev["back"] = eve["back"]
         out.append(ev)
+    if md["kind"] == "normal":
+        ins = insight_lead(src, listed if listed is not None else shown + morning)
+        if ins:
+            out.append(ins)
     prev = _ts((src.checkin or {}).get("prev"))
+    news = None
     if prev and prev < src.now - 60:
         closed = sum(1 for d in gone if d.get("kind") == "closed" and d.get("by") == "tacitus")
         drafted = sum(1 for r in (src.requests or {}).get("waiting") or []
@@ -2029,20 +2067,49 @@ def leads(src: Sources, *, shown: list[dict], morning: list[dict], md: dict, eve
                       and str((r.get("card") if isinstance(r.get("card"), dict) else {}).get("kind") or "")
                       in DRAFT_KINDS and (_ts(r.get("posted_at")) or 0) > prev)
         if closed or drafted:
-            out.append({"lead": "news", "since": _since_words(prev, src), "closed": closed, "drafted": drafted})
-    if md["kind"] == "normal" and not after and len(shown) <= 1:
-        out.append({"lead": "left", "left": len(shown), **({"what": word(shown[0])} if shown else {})})
+            news = {"lead": "news", "since": _since_words(prev, src), "closed": closed, "drafted": drafted}
+    if news and news["drafted"]:
+        out.append(news)  # drafts wait for his Send: worth saying
+    if md["kind"] == "normal" and not after and len(shown) == 1:
+        out.append({"lead": "left", "left": 1, "what": word(shown[0])})
     soon = due_on(shown + morning, today + timedelta(days=1))
     if soon:
         out.append({"lead": "due_tomorrow", "due": len(soon), "what": word(soon[0])})
     if not after and md["kind"] != "vacation":
         out.extend(calendar_leads(src, evs))
-    # rain or snow now or on the way: the sky's line starts with what falls (sky.FALL_WORD)
-    if sky and sky.get("line") and str(sky["line"]).startswith(tuple(_sky.FALL_WORD.values())):
-        out.append({"lead": "sky", "weather": str(sky["line"])})
     if shown:
         out.append({"lead": "first", "what": word(shown[0])})
+    if news and not news["drafted"]:
+        out.append(news)  # a bare count of what closed: only when nothing above holds
     return out
+
+
+def insight_lead(src: Sources, listed: list[dict]) -> dict | None:
+    """The insight the line may lead with now (home_insight), or None: the
+    first that holds and that Home may show (one a day at most, never one
+    kind two days running), counted from the ledger's history in `src`
+    against what Home lists. Its fact key goes to `src.insight_keys`, never
+    into the lead the model reads."""
+    if src.history is None:
+        return None
+    ids = set()
+    for x in listed or []:
+        if x.get("_lid"):
+            ids.add(str(x["_lid"]))
+        if x.get("_case"):
+            ids.add(f"case:{x['_case']}")
+    try:
+        cands = _insight.candidates(src.history, now=src.now, zone=here(src), open_ids=ids)
+        got = _insight.fresh(cands, src.insight_said, today=_day(src),
+                             visit_start=_ts((src.checkin or {}).get("last")) or src.now)
+    except Exception as e:
+        log.warning("home: no insight: %s", e)
+        return None
+    if not got:
+        return None
+    ld = {k: v for k, v in got[0].items() if k != "_key"}
+    src.insight_keys[lead_key(ld)] = str(got[0].get("_key") or "")
+    return ld
 
 
 def lead_key(ld: dict) -> str:
@@ -2096,7 +2163,8 @@ def facts(src: Sources, todo: list[dict], got: list[dict], md: dict, gap: dict |
            "todos": sum(1 for x in shown if x["kind"] == "item"),
            "questions": sum(1 for x in shown if x["kind"] == "question"),
            "mode": md["kind"], "held": len(todo) - len(shown),
-           "light": src.light or "ok", "first_look": first_look(src)}
+           "light": src.light or "ok", "first_look": first_look(src),
+           "level": src.level if src.level in LEVELS else DEFAULT_LEVEL}
     if eve and eve.get("on"):
         out.update(shape="evening", when=eve["when"], back=eve["back"])
     if gap and gap.get("minutes"):
@@ -2225,8 +2293,6 @@ def lead_says(ld: dict, f: dict | None = None) -> set[tuple]:
         out |= {(k, ld[k]) for k in ("busy_until", "next_at", "last_starts_at", "meetings_end_at") if ld.get(k)}
         if ld.get("open") and (ld.get("busy_until") or not ld.get("next_at")):
             out.add(("day_open", True))
-    elif kind == "sky":
-        out.add(("weather", ld.get("weather")))
     if kind in ("overdue", "due", "due_tomorrow") and _rest(f):
         out.add(("back", f.get("back")))
     return out
@@ -2253,6 +2319,9 @@ def _lines(f: dict, tone: str, day_key: str) -> list[str]:
     voice = "facts" if tone == "facts" or quiet(f) else tone
     out = []
     for line in _LINES.get(ld["lead"], _line_first)(ld, f, voice, f"{day_key}:{ld['lead']}"):
+        if not line:
+            out.append(line)  # nothing to say: no greeting word either
+            continue
         if f.get("part_of_day") in ("evening", "night") and f.get("shape") != "evening" and f.get("back") \
                 and ld["lead"] in WAIT_LEADS and int(f.get("left") or 0) > 1:
             line += f" The list can wait {f['back']}."
@@ -2279,7 +2348,7 @@ def template(f: dict, tone: str, day_key: str) -> str:
 
 # The leads after which, in the evening or at night with the whole list
 # (no short list after work), the line says when the list comes back.
-WAIT_LEADS = frozenset({"news", "due_tomorrow", "calendar", "sky", "first"})
+WAIT_LEADS = frozenset({"news", "due_tomorrow", "calendar", "first"})
 
 
 def _working(f: dict) -> bool:
@@ -2383,13 +2452,9 @@ def _line_left(ld: dict, f: dict, voice: str, key: str) -> list[str]:
     if ld.get("left"):
         what = f": {ld['what']}" if ld.get("what") else ""
         return [f"Just one thing left{what}." if voice == "breezy" else f"One thing left{what}."]
-    if voice == "facts":
-        return ["Nothing waits for you.", "All clear."]
-    options = (["Nothing left. Enjoy it.", "Nothing left for you."] if voice == "dry" else
-               ["All clear. Go do something fun.", "You are done for today. Really.",
-                "Nothing left for you. Enjoy the quiet."])
-    first = _pick(options, key)
-    return [first] + [o for o in options if o != first]
+    # nothing left is the clear card's to say; facts from before leads still
+    # say it plainly, never with a cheer
+    return ["Nothing waits for you.", "All clear."]
 
 
 def _line_calendar(ld: dict, f: dict, voice: str, key: str) -> list[str]:
@@ -2411,14 +2476,9 @@ def _line_calendar(ld: dict, f: dict, voice: str, key: str) -> list[str]:
             else "Nothing is on your calendar today."]
 
 
-def _line_sky(ld: dict, f: dict, voice: str, key: str) -> list[str]:
-    weather = str(ld.get("weather") or "").rstrip(".")
-    out = [f"{weather}." + (" Dress for it." if voice == "breezy" else "")]
-    # the sky's own line ("Snow from 5 pm") said as a colleague would, for when the tile shows it
-    m = re.fullmatch(r".+? (from|until) (\d{1,2}(?::\d{2})?(?: [ap]m)?)", weather)
-    when = f" {'after' if m.group(1) == 'from' else 'before'} {m.group(2)}" if m else ""
-    out.append(f"Bring a coat if you head out{when}.")
-    return out
+def _line_insight(ld: dict, f: dict, voice: str, key: str) -> list[str]:
+    # the push level's words (home_insight.lines); after work a push reads as plain
+    return _insight.lines(ld, str(f.get("level") or DEFAULT_LEVEL), after=f.get("shape") == "evening")
 
 
 def _line_first(ld: dict, f: dict, voice: str, key: str) -> list[str]:
@@ -2431,20 +2491,13 @@ def _line_first(ld: dict, f: dict, voice: str, key: str) -> list[str]:
 
 
 def _line_hello(ld: dict, f: dict, voice: str, key: str) -> list[str]:
-    # the last fallback, when no other lead holds: no fact of its own
-    if voice == "facts":
-        return ["Nothing else to report."]
-    part = f.get("part_of_day")
-    if part == "night":
-        return ["Get some rest."]
-    if f.get("shape") == "evening" or part == "evening":
-        return ["Enjoy your evening." if part == "evening" else "Take it easy."]
-    return ["Have a good day." if part == "morning" else "Have a good rest of the day."]
+    # no lead holds: the line says nothing, which is better than filler
+    return [""]
 
 
 _LINES = {"problem": _line_problem, "overdue": _line_overdue, "due": _line_due, "due_tomorrow": _line_due,
-          "away": _line_away, "evening": _line_evening, "news": _line_news, "left": _line_left,
-          "calendar": _line_calendar, "sky": _line_sky, "first": _line_first, "hello": _line_hello}
+          "away": _line_away, "evening": _line_evening, "insight": _line_insight, "news": _line_news,
+          "left": _line_left, "calendar": _line_calendar, "first": _line_first, "hello": _line_hello}
 assert set(_LINES) == set(LEADS) | {"hello"}
 
 
@@ -2472,6 +2525,8 @@ _PART = {"reply": "replies", "replies": "replies", "answer": "replies", "answers
          "decisions": "questions",
          "draft": "drafted", "drafts": "drafted",
          "thing": "left", "things": "left", "item": "left", "items": "left",
+         # "the 2 important ones": counted where the clause names important or small items
+         "ones": "ones",
          # a bare count of what is left: "6 left", "6 to go", "6 are yours"
          "left": "left", "to go": "left", "remain": "left", "remaining": "left", "waiting": "left",
          "yours": "left", "on your list": "left"}
@@ -2484,10 +2539,18 @@ _COUNT_RE = re.compile(
 # nearer one winning ("closed 3 items and wrote 2 drafts").
 _DONE_RE = re.compile(r"\b(handled|done|did|finished|closed|cleared|sorted|answered|sent|took care|"
                       r"taken care|wrapped|knocked out|behind you)\b", re.I)
+# A verb of doing right after the counted noun ("31 newer items closed",
+# "2 replies were sent"), never further on ("3 things left to get done").
+_DONE_AFTER_RE = re.compile(r"^\s+(?:were\s+|was\s+|got\s+|have\s+been\s+|had\s+been\s+)?"
+                            r"(closed|done|finished|handled|cleared|sorted|answered|sent)\b", re.I)
 _DRAFTED_RE = re.compile(r"\b(drafted|wrote|written|drafts?)\b", re.I)
 _OVERDUE_RE = re.compile(r"\b(overdue|late|past due)\b", re.I)
 _DUE_RE = re.compile(r"\bdue\b", re.I)
 _HELD_RE = re.compile(r"\b(hold|holds|held|until you are back|when you are back|for later)\b", re.I)
+# An insight's clause about important items, or about the small or newer
+# ones beside them (home_insight): its count is that insight's.
+_IMPORTANT_RE = re.compile(r"\b(important|matters?|big|bigger)\b", re.I)
+_SMALL_RE = re.compile(r"\b(small|smaller|minor|newer)\b", re.I)
 _CLAUSE_RE = re.compile(r"[.;:!?,]|\bbut\b|\bwhile\b", re.I)
 
 
@@ -2500,23 +2563,30 @@ def _last(rx: re.Pattern, text: str) -> int:
 def counts_ok(line: str, f: dict) -> bool:
     """Whether every count of items in `line` is true to the facts, so a line
     never makes the list sound smaller or bigger than it is. The item the
-    lead names (its `what`, "a reply") is a name, not a count. A count after
-    a verb of doing is the day's done count, Tacitus's part or what it
-    closed since the last visit; after a verb of drafting, or of drafts,
-    the drafts it wrote; in a clause about what is overdue, due or held,
-    that count. Of what is left, a part (replies, taps, to-dos) is that
-    part's own count, and the line names the whole ("6 things") or parts
-    that add up to it. A vague count is refused."""
+    lead names (its `what`, "a reply") is a name, not a count. A count with
+    a verb of doing before it, or right after its noun ("12 newer items
+    closed"), is the day's done count, Tacitus's part, what it closed since
+    the last visit or what an insight counts closed; after a verb of
+    drafting, or of drafts, the drafts it wrote; in a clause about what is
+    overdue, due or held, that count; in a clause about important items, an
+    insight's count of them, and about small ones, its count of those. Of
+    what is left, a part (replies, taps, to-dos) is that part's own count,
+    and the line names the whole ("6 things") or parts that add up to it. A
+    vague count is refused."""
     left = int(f.get("left") or 0)
     parts_true = {"replies": f.get("replies"), "taps": f.get("taps"), "todos": f.get("todos"),
                   "questions": f.get("questions")}
-    done_true = {f.get(k) for k in ("done_today", "done_by_tacitus", "closed")} - {None}
+    done_true = {f.get(k) for k in ("done_today", "done_by_tacitus", "closed", "closed_since",
+                                    "important_closed", "each_day")} - {None}
+    important_true = {f.get(k) for k in ("important_left", "important_closed", "each_day")} - {None}
+    small_true = {f.get(k) for k in ("closed", "closed_since")} - {None}
     what = str(f.get("what") or "")
     if what:
         line = re.sub(rf"\b{re.escape(what)}\b", "it", line, flags=re.I)
     whole, parts = [], []
     for clause in _CLAUSE_RE.split(line):
         overdue, due, held = _OVERDUE_RE.search(clause), _DUE_RE.search(clause), _HELD_RE.search(clause)
+        big, small = _IMPORTANT_RE.search(clause), _SMALL_RE.search(clause)
         for m in _COUNT_RE.finditer(clause):
             word, part = m.group(1).lower(), _PART[m.group(2).lower()]
             if word in _VAGUE:
@@ -2524,6 +2594,8 @@ def counts_ok(line: str, f: dict) -> bool:
             n = int(word) if word.isdigit() else _COUNT_WORDS[word]
             before = clause[:m.start()]
             did, drafted = _last(_DONE_RE, before), _last(_DRAFTED_RE, before)
+            if did < 0 and drafted < 0 and part != "drafted" and _DONE_AFTER_RE.match(clause[m.end():]):
+                did = len(before)
             if part == "drafted" or drafted > did:
                 if n != f.get("drafted"):
                     return False
@@ -2539,7 +2611,13 @@ def counts_ok(line: str, f: dict) -> bool:
             elif held:
                 if n != f.get("held"):
                     return False
-            elif part == "left":
+            elif big:
+                if n not in important_true:
+                    return False
+            elif small:
+                if n not in small_true:
+                    return False
+            elif part in ("left", "ones"):
                 whole.append(n)
             else:
                 if n != parts_true.get(part):
@@ -2575,16 +2653,21 @@ def checked_line(text: str, f: dict) -> str:
 
 def greeting_prompt(f: dict, tone: str, liked: list[str], disliked: list[str]) -> str:
     """The prompt for the owner's model: the lead in plain words (the facts
-    tone's line) and writer_facts(), never the size of the list."""
+    tone's line at the plain push level) and writer_facts(), never the size
+    of the list, and how hard to push (the level, f["level"])."""
     voice = {"breezy": "friendly and light, a little cheeky, like a good assistant you run into at "
                        "the water cooler",
              "dry": "deadpan and short, a dry wit"}[tone]
+    level = f.get("level") if f.get("level") in LEVELS else DEFAULT_LEVEL
+    if f.get("shape") == "evening" and level == "push":
+        level = "plain"   # the work day is over: no push
     say = writer_facts(f) if isinstance(f.get("lead"), dict) else f
     lines = [
         "Write the one line that greets the owner on the Home screen of their assistant app.",
-        f"Tone: {voice}. Encouraging, never pushy.",
+        f"Tone: {voice}.",
+        _insight.LEVEL_WORDS[level],
         "Say one thing: the point below, the way a good assistant mentions it in passing.",
-        f"The point, in plain words: {template(f, 'facts', '')}",
+        f"The point, in plain words: {template({**f, 'level': DEFAULT_LEVEL}, 'facts', '')}",
         "Facts (the only things you may say; every number you write must be one of these):",
         json.dumps(say, sort_keys=True),
         "Right under your line the screen shows how many things are done and how many are left, and the "
@@ -2592,6 +2675,11 @@ def greeting_prompt(f: dict, tone: str, liked: list[str], disliked: list[str]) -
         "Rules: one line, at most 90 characters, plain words, no names, no emoji, no quotes, "
         "no dash between clauses. Do not invent a number, a meeting or a task.",
     ]
+    if _lead_of(f).get("lead") == "insight":
+        lines.append("The point is a pattern in the owner's own work, counted from the record: important "
+                     "items are the dated project work, the priority items, the letters and reviews, and "
+                     "the mail from the people he named; small items are the rest. Say it as a short "
+                     "observation with its numbers as given. Never blame him or anyone else.")
     if f.get("shape") == "evening":
         lines.append(f"The owner's work day is over: what is left is only what he can do in a minute or two "
                      f"{f.get('when', 'now')}, or what cannot wait. The rest waits {f.get('back', 'for the morning')}. "
@@ -2717,9 +2805,14 @@ def build(src: Sources) -> dict:
         f["back"] = back
     f["cards"] = cards
     day_key = f"{local.isoformat()}:{f['part_of_day']}"
-    cands = leads(src, shown=shown, morning=morning, md=md, eve=eve, after=after, evs=evs, gone=gone, sky=sky)
+    cands = leads(src, shown=shown, morning=morning, md=md, eve=eve, after=after, evs=evs, gone=gone,
+                  listed=todo + quiet_)
     f["lead"] = dict(choose(usable(cands, f, tone, day_key), src.seen))
-    plain = quiet(f) or tone == "facts"
+    if f["lead"]["lead"] == "insight":
+        # which fact it is (home_insight.fresh, Home._saw): never in what the model reads
+        f["insight"] = {"kind": f["lead"].get("kind"), "key": src.insight_keys.get(lead_key(f["lead"]), "")}
+    greet = template(f, tone, day_key)
+    plain = quiet(f) or tone == "facts" or not greet
     q = question(src)
     if (md["kind"] != "normal" or after) and q:
         q = None  # a question waits for a normal day, and for the work day
@@ -2739,7 +2832,8 @@ def build(src: Sources) -> dict:
         # "evening" after work: the app folds Since you last checked in and
         # So far today to a line each
         "shape": "evening" if after else "day",
-        "greeting": {"text": template(f, tone, day_key), "by": "code", "tone": tone, "plain": plain},
+        # "plain" with no text: nothing holds, the line says nothing and asks no model
+        "greeting": {"text": greet, "by": "code", "tone": tone, "plain": plain},
         "facts": f,
         "mode": mode_out,
         "tally": tally,
@@ -2950,8 +3044,9 @@ def cards_default(fe) -> str:
 
 
 def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
-    """The web block's `home` settings with their defaults: {"tone",
-    "briefing", "one_list", "cards", "evening"}. `one_list` (true unless the
+    """The web block's `home` settings with their defaults: {"tone", "push",
+    "briefing", "one_list", "cards", "evening"}. `push` (LEVELS) is how hard
+    the line at the top pushes, plain unless the block says otherwise. `one_list` (true unless the
     block says false) is where the owner answers: on Home, with Action
     requests holding only what needs the lock (WebFrontend.one_list), or the
     cards in Action requests as before. `cards` (card_place, with `cards`
@@ -2964,8 +3059,9 @@ def home_settings(cfg: dict | None, cards: str = DEFAULT_CARDS) -> dict:
     block = (cfg or {}).get("home") if isinstance(cfg, dict) else None
     block = block if isinstance(block, dict) else {}
     tone = block.get("tone") if block.get("tone") in TONES else DEFAULT_TONE
+    push = block.get("push") if block.get("push") in LEVELS else DEFAULT_LEVEL
     place = block.get("briefing") if block.get("briefing") in BRIEFING_PLACES else DEFAULT_BRIEFING
-    out = {"tone": tone, "briefing": place, "one_list": block.get("one_list") is not False,
+    out = {"tone": tone, "push": push, "briefing": place, "one_list": block.get("one_list") is not False,
            "cards": card_place(block, cards), "evening": block.get("evening") is not False}
     if block.get("registry") in REGISTRY_MODES and block["registry"] != DEFAULT_REGISTRY:
         out["registry"] = block["registry"]
@@ -3053,7 +3149,8 @@ class Home:
         now = self.clock()
         fe, store = self.fe, self.fe.store
         src = Sources(now=now, zone=zone, device_zone=device_zone if _valid_zone(device_zone) else "",
-                      tone=self.settings["tone"], dm=fe.dm_channel(fe.owner_id),
+                      tone=self.settings["tone"], level=self.settings.get("push", DEFAULT_LEVEL),
+                      dm=fe.dm_channel(fe.owner_id),
                       one_list=bool(getattr(fe, "one_list", False)),
                       evening=bool(self.settings.get("evening", True)))
         src.briefing = self._briefing.read()
@@ -3081,6 +3178,7 @@ class Home:
             src.open_ids = set(src.rows)
         except Exception as e:
             log.warning("home: the ledger could not be read: %s", e)
+        src.history = self.history(now)
         self.seen_items(src)
         try:
             src.travel = _travel()
@@ -3149,6 +3247,19 @@ class Home:
             src.room_not_now = self.rooms_not_now()
         except Exception as e:
             log.warning("home: the new projects could not be read: %s", e)
+
+    def history(self, now: float):
+        """The insights' history (home_insight.load: the ledger read-only, the
+        VIP list), read at most every HISTORY_EVERY_S; the last read while a
+        new one fails, None when none ever came."""
+        got = getattr(self, "_history", None)
+        if got is not None and now - got[0] < HISTORY_EVERY_S:
+            return got[1]
+        h = _insight.load(now, owner_signals=OWNER_SIGNALS)
+        if h is None:
+            return got[1] if got is not None else None
+        self._history = (now, h)
+        return h
 
     def week_line(self, src: Sources) -> None:
         """Last week's closing line into `src` (src.week) on a visit that
@@ -3258,6 +3369,8 @@ class Home:
         src.full = full
         src.commute = self.commute_card(src.now)
         src.seen = self._seen(src)
+        said = self._meta(INSIGHT_STATE).get("said")
+        src.insight_said = list(said) if isinstance(said, list) else []
         p = build(src)
         if not key and not full and self.settings.get("registry") == "shadow":
             self._registry_src = src
@@ -3290,7 +3403,15 @@ class Home:
         if not isinstance(ld, dict):
             return
         k = lead_key(ld)
+        ins = (p.get("facts") or {}).get("insight")
         with self._lock:
+            if isinstance(ins, dict) and ins.get("key") and p.get("date"):
+                # an insight shows once a day at most (home_insight.fresh)
+                said = self._meta(INSIGHT_STATE).get("said")
+                now_said = _insight.noted(said if isinstance(said, list) else [], day=date.fromisoformat(p["date"]),
+                                          key=str(ins["key"]), kind=str(ins.get("kind") or ""), at=self.clock())
+                if now_said is not None:
+                    self._meta_set(INSIGHT_STATE, {"said": now_said})
             got = self._meta("seen")
             kept = [x for x in got.get("leads") or [] if isinstance(x, (list, tuple)) and len(x) == 2] \
                 if got.get("day") == p.get("date") else []
@@ -3345,10 +3466,11 @@ class Home:
 
     @staticmethod
     def _greeting_key(p: dict) -> str:
-        """What the model's line was written for: the day, the tone and what
-        the model was given (writer_facts). The size of the list is not in
-        it: a line outlives a count it never says."""
-        return hashlib.sha1(json.dumps([p["date"], p["greeting"]["tone"], writer_facts(p["facts"])],
+        """What the model's line was written for: the day, the tone, the push
+        level and what the model was given (writer_facts). The size of the
+        list is not in it: a line outlives a count it never says."""
+        return hashlib.sha1(json.dumps([p["date"], p["greeting"]["tone"], (p.get("facts") or {}).get("level"),
+                                        writer_facts(p["facts"])],
                                        sort_keys=True, default=str).encode()).hexdigest()[:16]
 
     # the tick and the event
@@ -3548,11 +3670,11 @@ class Home:
 
     def vote(self, up: bool, text: str) -> dict:
         """The owner's thumbs up or down on the greeting: a calibration line
-        in the preferences store under the scope `home`, which the next
-        greeting reads."""
+        in the preferences store under the scope `home`, with the tone and
+        the push level it was written at, which the next greeting reads."""
         line = " ".join(str(text or "").split())[:GREETING_MAX * 2]
-        tone = self.settings["tone"]
-        note = (f'{"Liked" if up else "Did not like"} the Home greeting ({tone}): "{line}"')
+        tone, level = self.settings["tone"], self.settings.get("push", DEFAULT_LEVEL)
+        note = (f'{"Liked" if up else "Did not like"} the Home greeting ({tone}, push {level}): "{line}"')
         (self._calibrate or _calibrate)("home", note)
         if not up:
             self._meta_set("greeting", {})
@@ -4008,7 +4130,7 @@ def _calibrate(scope: str, note: str) -> None:
 
 class HomeSettings:
     """The Home page of the web chat's Settings (/api/settings/home): the
-    greeting's tone, and where the briefing goes. A save writes the web
+    greeting's tone and push level, and where the briefing goes. A save writes the web
     block's `home` in the owner-private chat.json, as the Notifications page
     does (web_notify_settings._rewrite)."""
 
@@ -4030,6 +4152,10 @@ class HomeSettings:
             if k == "tone":
                 if v not in TONES:
                     raise ValueError("The greeting takes Breezy, Dry or Facts only.")
+                changes[k] = v
+            elif k == "push":
+                if v not in LEVELS:
+                    raise ValueError("The line pushes Gentle, Plain or Push only.")
                 changes[k] = v
             elif k == "briefing":
                 if v not in BRIEFING_PLACES:

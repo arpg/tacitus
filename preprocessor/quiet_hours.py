@@ -384,7 +384,9 @@ def flush_if_clear(force: bool = False) -> int:
             tag = ":red_circle: " if item.get("priority") == "urgent" else ""
             parts.append(f"{tag}_(held {hhmm})_\n{item['text']}")
         digest = ("\n" + chat_alerts.SPLIT_MARKER + "\n").join(parts)
-        ok = chat_alerts.post_to_chat(channel_key, digest, _bypass_quiet=True)
+        # A system notice (system_notices, `held`): it stops counting as
+        # unread after a few days.
+        ok = chat_alerts.post_to_chat(channel_key, digest, _bypass_quiet=True, notice="held")
         if ok:
             flushed += n
             sent.extend(items)

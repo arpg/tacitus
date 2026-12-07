@@ -170,7 +170,7 @@
     "gmail_thread_id": null,
     "id": "priority-MSG-URGENT-1",
     "last_action": "Auto-added by response_needed check",
-    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "metadata": "{\"alert_triggers\": [\"importance\", \"kw:urgent\", \"kw:action required\"], \"closes_on_derived\": \"reply\"}",
     "notes": "Flags: urgent. Action required. Please send the signed form back today.",
     "parent_id": null,
     "priority": "high",
@@ -310,6 +310,7 @@
    }
   ],
   "result": {
+   "alert_mode": "all",
    "mail_gate": {
     "mode": "off"
    },
@@ -325,8 +326,14 @@
      "is_urgent": true,
      "is_vip": false,
      "message_id": "MSG-URGENT-1",
+     "reason": "the sender marked it important, and it says \"urgent\", \"action required\"",
      "received": "<ts>",
-     "subject": "Urgent: the room booking form"
+     "subject": "Urgent: the room booking form",
+     "triggers": [
+      "importance",
+      "kw:urgent",
+      "kw:action required"
+     ]
     }
    ],
    "teams_dms": []
@@ -346,7 +353,7 @@
     "gmail_thread_id": null,
     "id": "priority-MSG-URGENT-1",
     "last_action": "Auto-added by response_needed check",
-    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "metadata": "{\"alert_triggers\": [\"importance\", \"kw:urgent\", \"kw:action required\"], \"closes_on_derived\": \"reply\"}",
     "notes": "Flags: urgent. Action required. Please send the signed form back today.",
     "parent_id": null,
     "priority": "high",
@@ -508,7 +515,7 @@
     "gmail_thread_id": null,
     "id": "priority-MSG-URGENT-1",
     "last_action": "Auto-added by response_needed check",
-    "metadata": "{\"closes_on_derived\": \"reply\"}",
+    "metadata": "{\"alert_triggers\": [\"importance\", \"kw:urgent\", \"kw:action required\"], \"closes_on_derived\": \"reply\"}",
     "notes": "Flags: urgent. Action required. Please send the signed form back today.",
     "parent_id": null,
     "priority": "high",
