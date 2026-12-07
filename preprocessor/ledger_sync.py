@@ -255,10 +255,27 @@ def _load_env():
     owner_trust.load_owner_env()
 
 
-def _inbox_as_completion_enabled() -> bool:
-    """Check if inbox-as-completion is enabled in the autonomy tiers: the
-    owner's own tiers in an owner process (the cron), never the copy in
-    resident space."""
+# What the source mail can do to close its row (`close_on` in the
+# inbox_as_completion block): be read in the inbox, be moved out of it
+# (archived or filed) or be deleted. Without `close_on`, `enabled` means the
+# mail leaving the inbox, either way, as it always has.
+CLOSE_SIGNALS = ("read", "moved", "deleted")
+LEFT_INBOX = frozenset({"moved", "deleted"})
+
+
+def close_on_of(block) -> frozenset:
+    """The mail states that close a row, from an inbox_as_completion block."""
+    block = block if isinstance(block, dict) else {}
+    named = block.get("close_on")
+    if isinstance(named, list):
+        return frozenset(s for s in named if s in CLOSE_SIGNALS)
+    return LEFT_INBOX if block.get("enabled", True) else frozenset()
+
+
+def _inbox_completion_block() -> dict | None:
+    """The inbox_as_completion block of the autonomy tiers: the owner's own
+    tiers in an owner process (the cron), never the copy in resident space.
+    {} when there are no tiers (the default), None when they cannot be read."""
     if _owner_trust.is_owner_process():
         try:
             import autonomy_tiers
@@ -266,17 +283,46 @@ def _inbox_as_completion_enabled() -> bool:
             from preprocessor import autonomy_tiers
         try:
             if autonomy_tiers.read_store() is None and not AUTONOMY_FILE.exists():
-                return True  # Default: enabled
+                return {}
             config = autonomy_tiers.owner_load()
         except Exception as e:
             print(f"ledger_sync: the owner's tiers are unreadable ({str(e)[:120]}); "
                   "inbox-as-completion is off this run", file=sys.stderr)
-            return False
-        return (config.get("inbox_as_completion") or {}).get("enabled", True)
+            return None
+        return config.get("inbox_as_completion") or {}
     if not AUTONOMY_FILE.exists():
-        return True  # Default: enabled
-    config = json.loads(AUTONOMY_FILE.read_text())
-    return config.get("inbox_as_completion", {}).get("enabled", True)
+        return {}
+    return json.loads(AUTONOMY_FILE.read_text()).get("inbox_as_completion") or {}
+
+
+def _close_on() -> frozenset:
+    block = _inbox_completion_block()
+    return frozenset() if block is None else close_on_of(block)
+
+
+def _inbox_as_completion_enabled() -> bool:
+    """Check if inbox-as-completion is enabled in the autonomy tiers: any
+    mail state closes a row."""
+    return bool(_close_on())
+
+
+def _left_how(message_id) -> str:
+    """"deleted" when the mail is in Deleted Items (Trash on Gmail), else
+    "moved". A read that fails reads "moved", as the archive it was taken for."""
+    try:
+        mail = _graph()
+        folder = mail.get_message_fields(message_id, ("parentFolderId",)).get("parentFolderId")
+        return "deleted" if folder and folder == mail.get_folder("deleteditems")["id"] else "moved"
+    except Exception:
+        return "moved"
+
+
+def _is_read(message_id) -> bool | None:
+    """Whether the mail is read; None when the read fails."""
+    try:
+        return bool(_graph().get_message_fields(message_id, ("isRead",)).get("isRead"))
+    except Exception:
+        return None
 
 
 def _get_inbox_folder_id() -> str:
@@ -924,6 +970,7 @@ class _Tally:
         self.unresolved: list[dict] = []
         self.predated: list[str] = []
         self.held: list[str] = []
+        self.not_counted: list[str] = []
         self.ea_moved: list[str] = []
         self.proposed: list[str] = []
         self.healed = 0
@@ -941,6 +988,9 @@ class _Tally:
             out["held_ea_ids"] = self.held[:20]
         if self.ea_moved:
             out["moved_by_ea"] = self.ea_moved[:20]
+        if self.not_counted:
+            # close_on leaves out how this mail left the inbox.
+            out["not_counted"] = self.not_counted[:20]
         if self.proposed:
             out["proposed"] = self.proposed[:20]
         if self.unresolved:
@@ -952,7 +1002,8 @@ class _Tally:
         return out
 
 
-def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
+def _judge(row, state: str, live_id, note: str, t: _Tally,
+           close_on: frozenset = LEFT_INBOX) -> tuple[str, list]:
     """The arbitration of the module docstring for one row, given where its
     mail is: (the outcome, the writes it made). The outcome is unresolved,
     in_inbox, held, predated, ea_moved or settled:<closure.settle's
@@ -979,7 +1030,20 @@ def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
             writes.append("inbox_seen")
         if _clear_ea_move(row[0], msg_id, live_id, row[5], raw):
             writes.append("ea_move_cleared")
-        return "in_inbox", writes
+        if "read" not in close_on:
+            return "in_inbox", writes
+        # Read in the inbox closes only mail the sync saw unread before:
+        # a row made for mail already read is not answered by that read.
+        read = _is_read(live_id or msg_id)
+        if read is False:
+            if _set_metadata(row[0], raw, inbox_unread_seen=True):
+                writes.append("unread_seen")
+            return "in_inbox", writes
+        if not read or not _metadata(raw).get("inbox_unread_seen"):
+            return "in_inbox", writes
+        if not archive_heard(row[0]):
+            t.held.append(row[0])
+            return "held", writes
 
     if state == ARCHIVED and not archive_heard(row[0]):
         # Work the EA tracks: the archive is not the answer to it.
@@ -1000,15 +1064,26 @@ def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
         t.ea_moved.append(row[0])
         return "ea_moved", writes
 
-    # The user moved this row's own mail out of the inbox. The policy
-    # closes a detector row on it; each row is judged by its own mail,
-    # so a sibling whose mail is still in the inbox stays open.
+    if state == ARCHIVED and close_on != LEFT_INBOX:
+        how = _left_how(live_id or msg_id)
+        if how not in close_on:
+            # An install that closes on some of the mail's states only
+            # (close_on): this way of leaving the inbox is not one of them.
+            t.not_counted.append(row[0])
+            return "not_counted", writes
+
+    # The user moved this row's own mail out of the inbox (or, with
+    # close_on read, read it there). The policy closes a detector row on
+    # it; each row is judged by its own mail, so a sibling whose mail is
+    # still in the inbox stays open.
     entry_id = row[0]
     description = row[1]
     prev_action = row[3] or ""
     signal, what, why, wrote = "user_archived", "email archived from inbox by user", \
         "you archived its mail", ""
-    if not archive_closes(entry_id):
+    if state == IN_INBOX:
+        signal, what, why = "user_read", "email read by user", "you read its mail"
+    elif not archive_closes(entry_id):
         # Mail that owes work: the archive counts with the user's
         # own message in the thread, and is a question without one.
         wrote = _user_wrote_after(live_id or msg_id, conv_id_stored, row[5])
@@ -1028,7 +1103,8 @@ def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
                                    **({"sent": wrote} if wrote else {})},
                          evidence_ts=wrote, sweep=False)
     if res["action"] == "closed":
-        ledger_mod._mark_archived(db, entry_id)
+        if state == ARCHIVED:
+            ledger_mod._mark_archived(db, entry_id)
         t.closed.append(description)
         writes.append("close")
     elif res["action"] == "proposed":
@@ -1041,7 +1117,7 @@ def _judge(row, state: str, live_id, note: str, t: _Tally) -> tuple[str, list]:
 
 # An outcome that leaves a row as it is: a SKIP row agrees with its own
 # read only when the read ended in one of these and wrote nothing.
-UNCHANGED = ("held", "predated", "unresolved")
+UNCHANGED = ("held", "predated", "unresolved", "not_counted")
 
 
 def compare(rows, index: InboxIndex | None, inbox_id: str, seen: dict) -> dict:
@@ -1088,7 +1164,8 @@ def cmd_check(args):
     """Check inbox state for all active ledger items with message IDs."""
     _load_env()
 
-    if not _inbox_as_completion_enabled():
+    close_on = _close_on()
+    if not close_on:
         print(json.dumps({"skipped": True, "reason": "inbox_as_completion disabled"}))
         return
 
@@ -1157,7 +1234,7 @@ def cmd_check(args):
         else:
             state, live_id, note = _message_inbox_state(
                 row[2], inbox_id, (row[4] or "").strip() if len(row) > 4 else "")
-        outcome, writes = _judge(row, state, live_id, note, t)
+        outcome, writes = _judge(row, state, live_id, note, t, close_on)
         seen[row[0]] = (state, live_id, outcome, writes, _REQUESTS[0] - mark)
 
     out = t.report()
@@ -1218,7 +1295,7 @@ def cmd_status(args):
     _load_env()
 
     enabled = _inbox_as_completion_enabled()
-    print(f"inbox_as_completion: {'enabled' if enabled else 'disabled'}")
+    print(f"inbox_as_completion: {'closes on ' + ', '.join(sorted(_close_on())) if enabled else 'disabled'}")
 
     if not enabled:
         print("No checks performed (disabled).")

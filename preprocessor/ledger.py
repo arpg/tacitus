@@ -3304,6 +3304,73 @@ def _mark_archived(db, entry_id: str) -> None:
           conn=db)
 
 
+def _close_moves_mail() -> bool:
+    """Whether a close moves its mail out of the inbox (the default), or
+    only marks it read in place: `close_moves_mail: false` in the
+    inbox_as_completion block of the autonomy tiers, for an install where
+    read mail is done mail and nothing is archived."""
+    try:
+        try:
+            import ledger_sync as _sync
+        except ModuleNotFoundError:  # imported as preprocessor.<mod>
+            from preprocessor import ledger_sync as _sync
+        block = _sync._inbox_completion_block() or {}
+    except Exception:
+        return True
+    return block.get("close_moves_mail", True) is not False
+
+
+def _mark_read(message_id: str, gmail: bool) -> dict:
+    """Mark one message read in place (mediated CLIs); never moves it."""
+    if gmail:
+        try:
+            p = subprocess.run([sys.executable, str(Path(__file__).parent / "mail_actions.py"),
+                                "mark-read", "--provider", "gmail", "--message-id", message_id],
+                               capture_output=True, text=True, timeout=60)
+            out = p.stdout or ""
+            r = json.loads(out[out.find("{"):]) if "{" in out else {"error": (p.stderr or "")[:160]}
+        except Exception as e:
+            r = {"error": str(e)}
+    else:
+        r = _graph_cli("mark-read", "--message-id", message_id)
+    return {"marked_read": False, "error": r["error"]} if r.get("error") else {"marked_read": True}
+
+
+def _unread_through(conversation_id: str, message_id: str) -> list[str]:
+    """Ids of the unread received messages of a thread that came at or
+    before `message_id` (itself left out). A later message may be a new
+    ask, so it is left alone."""
+    r = _graph_cli("get-conversation", "--conversation-id", conversation_id, "--max-chars", "0")
+    if r.get("error"):
+        raise RuntimeError(r["error"])
+    msgs = [m for m in r.get("messages") or [] if not m.get("is_draft")]
+    cut = next((m.get("sent") or "" for m in msgs if m.get("id") == message_id), "")
+    if not cut:
+        return []
+    return [m["id"] for m in msgs if m.get("id") != message_id and not m.get("is_read")
+            and (m.get("sent") or "") <= cut]
+
+
+def _read_after_close(row) -> dict:
+    """A close on an install that keeps its mail in the inbox: the row's
+    mail, and the unread mail before it in its thread, is marked read."""
+    out: dict = {}
+    msg_id = row["source_message_id"]
+    if not msg_id:
+        return out
+    gmail = bool(row["gmail_thread_id"]) or str(row["id"] or "").startswith("gmail-")
+    out["email_read"] = _mark_read(msg_id, gmail)
+    conv = (row["conversation_id"] or "").strip()
+    if conv and not gmail:
+        try:
+            earlier = _unread_through(conv, msg_id)
+        except Exception as e:
+            earlier, out["thread_read_error"] = [], str(e)[:160]
+        if earlier:
+            out["thread_read"] = [{"message_id": m, **_mark_read(m, False)} for m in earlier]
+    return out
+
+
 def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
     """Move the closed rows' mail out of the inbox. The whole thread goes
     only when nothing open is left on it; otherwise only the closed rows'
@@ -3311,6 +3378,8 @@ def _archive_after_close(db, row, closed_ids: list[str], skip: bool) -> dict:
     out: dict = {}
     if skip:
         return out
+    if not _close_moves_mail():
+        return _read_after_close(row)
     msg_id = row["source_message_id"]
     if msg_id and not row["email_archived"]:
         res = _archive_email(msg_id)
@@ -6155,7 +6224,7 @@ def main():
     p_upd.add_argument("--surface", help=SURFACE_HELP)
 
     # close
-    p_close = sub.add_parser("close", help="Close/complete an entry (auto-archives email)", allow_abbrev=False)
+    p_close = sub.add_parser("close", help="Close/complete an entry (archives its email, or marks it read: close_moves_mail)", allow_abbrev=False)
     p_close.add_argument("--id", required=True)
     p_close.add_argument("--note", help="Closing reason/note")
     p_close.add_argument("--skip-archive", action="store_true",
