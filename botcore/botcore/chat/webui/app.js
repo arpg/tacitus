@@ -1115,7 +1115,8 @@ function renderChannels() {
   const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
   let room = 0, used = 0;
   const fit = () => { room = row.clientWidth; used = every ? every.offsetWidth : 0;
-    return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (used + w > room) return false; used += w; return true; }) : chips; };
+    let full = false; // in order: a chip that does not fit ends the line, so a later one never takes an earlier one's place
+    return room ? chips.filter((el) => { const w = (used ? gap : 0) + el.offsetWidth; if (full || used + w > room) { full = true; return false; } used += w; return true; }) : chips; };
   // One or two projects: their chips alone, unless the line cannot hold them; archived ones count, the explorer is where they wait.
   $('all-rooms').hidden = S.channels.filter((c) => c.kind === 'room' && !c.hidden).length < 3;
   const label = (left) => { $('all-rooms').replaceChildren('Projects', left ? h('span', { class: 'badge muted', 'aria-label': `${left} more` }, String(left)) : '');

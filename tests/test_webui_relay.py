@@ -211,7 +211,7 @@ def test_a_forged_error_never_sends_a_message_twice(browser, relay_bot):
     contexts = []
     try:
         _tail, page, errors, _asked = _pair_and_approve(browser, relay_bot, contexts)
-        page.locator("#channel-list .chip .c-name").first.click()  # Everything: the EA channel's conversation
+        page.locator("#channels .brand").click()  # Home: the EA channel's conversation beside it
         forge = {"armed": False, "posts": 0}
 
         def relay_c(route):

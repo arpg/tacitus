@@ -47,15 +47,15 @@ def projects() -> dict[str, dict]:
             return {}
         conn = project_store._get_db()
         try:
-            rows = {r["id"]: r for r in conn.execute("SELECT id, name, status, domain FROM projects")}
+            rows = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, status, domain FROM projects")}
         finally:
             conn.close()
     except Exception as e:
         log.warning("rooms: the rooms' projects could not be read: %s", e)
         return {}
-    return {v["channel"]: {"id": pid, "name": (rows[pid]["name"] if pid in rows else "") or pid,
-                           "status": (rows[pid]["status"] if pid in rows else "") or "active",
-                           "domain": (rows[pid]["domain"] if pid in rows else "") or ""} for pid, v in bound.items()}
+    return {v["channel"]: {"id": pid, "name": rows.get(pid, {}).get("name") or pid,
+                           "status": rows.get(pid, {}).get("status") or "active",
+                           "domain": rows.get(pid, {}).get("domain") or ""} for pid, v in bound.items()}
 
 
 def hint(text: str) -> dict | None:
