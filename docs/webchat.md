@@ -2179,7 +2179,19 @@ decisions that say most about the item, and what else is open on it in
 Home's words). The decisions are picked by structure: one that names the
 item's row, then the one made with the row, then the newest; they go
 only where the item reads at full. Never a mail's text, a link, a path,
-an attached file's text or a draft's words. Each item is read at its keep level (item_context's
+an attached file's text or a draft's words.
+
+A plan carries a reading in place of its raw notes, where its notes may
+leave the machine (the item at full, or `handoff_reads` at `full`; a
+project's own plan always): where it stands, the facts that bear on it,
+and what is left to decide, each with the fact from the notes that helps.
+The owner's local model makes it on this machine before the text is
+built (`make_plan_reading`), from the row's notes, the notes files they
+name in the assistant's own folders, and the project's summary, people,
+other open items and journal (every kind of entry, the newest 40). The
+reading is kept for the item as it is now and for that day, since the
+journal moves without the item. With no local model, or a call that
+fails, the text carries the notes as above. Each item is read at its keep level (item_context's
 `commute` purpose, the view of a lane on its own), or at full with the
 owner-side `handoff_reads` at `full` (his choice for his own install;
 remote-llm.json); a kept item is named in fixed words. Past the budget it

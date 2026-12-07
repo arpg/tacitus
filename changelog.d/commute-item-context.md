@@ -7,3 +7,9 @@
   name. When the items are done, the talk may go on to the other open
   work and to what is on your mind, and what you want kept comes back in
   the work order.
+- **Your own AI reads a plan's notes before the commute.** Where a plan's
+  notes may leave your machine, the text carries a short reading made
+  there: where the item stands, the facts that bear on it and what is
+  left to decide. It reads the notes on the item, the notes files they
+  name and the project's journal. With no AI of your own, the text
+  carries the notes themselves.

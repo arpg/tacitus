@@ -595,6 +595,106 @@ def test_a_project_plan_names_its_people_and_its_other_open_work(env):
            "A kept message." in item
 
 
+PLAN_READING = {"what": "The boat is booked for two days in the week of Dec 14. No one leads the second day yet.",
+                "facts": ["Ari Moss holds the boat and the permits.", "Mira Okafor is funded on the trial from January.",
+                          "See /srv/ea/docs/trial/notes.md and https://example.org/trial for more."],
+                "open": [{"point": "Who leads the second day?", "known": "Mira Okafor is funded from January."},
+                         {"point": "Does the trial move if the permit is late?", "known": ""}]}
+
+
+def _plan_model(seen):
+    def chat(convo, **kw):
+        seen.append((convo, kw))
+        return PLAN_READING, {}
+    return chat
+
+
+def test_a_plan_reading_is_made_here_from_the_notes_the_named_file_and_the_journal(env):
+    c, snap, ctxs = _plan_world()
+    docs = env / "ea" / "docs" / "trial"
+    docs.mkdir(parents=True)
+    (docs / "notes.md").write_text("Meeting notes: the second day is the long transect.\n")
+    ctxs["row:t-trial"].packed["row"]["notes"] = f"The boat is booked. Full notes: {docs / 'notes.md'}."
+    journal = lambda pid: [{"ts": "2026-11-20T10:00:00Z", "kind": "note",  # noqa: E731
+                            "text": "Mira Okafor is funded on the trial from January."}]
+    it, t, seen = c["items"][0], snap.things[0], []
+    got = C.make_plan_reading(it, t, snap, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL, journal=journal)
+    convo, kw = seen[0]
+    assert kw["purpose"] == "commute-plan-reading" and kw["schema"] is C.PLAN_SCHEMA and kw["cfg"] == MODEL
+    read = convo[1]["content"]
+    for part in ("Today is 2026-12-01.", "Title: Plan the field trial", "Due: 2026-12-14", "Notes: The boat is booked.",
+                 "=== Notes file: notes.md ===", "Meeting notes: the second day is the long transect.",
+                 "=== Its project: Field trial ===", "People: Ari Moss (Boat and permits); Mira Okafor (Student)",
+                 "Other open items: Send the permit form (due 2026-12-09); A kept message",
+                 "2026-11-20 [note] Mira Okafor is funded on the trial from January."):
+        assert part in read, part
+    assert "Order the batteries" not in read and "Robin" in convo[0]["content"]
+    # what comes back is cut to its bounds, with no path and no link
+    assert got["what"].startswith("The boat is booked") and got["open"][1] == {
+        "point": "Does the trial move if the permit is late?", "known": ""}
+    assert got["facts"][2] == "See a file and a link for more."
+    # no local model, nothing to read, a failed call: an error, never a raise
+    assert C.make_plan_reading(it, t, snap, context=ctxs.get, cfg={}) == {"error": "no local model"}
+    bare = C.Snap(today=TODAY, now=NOW, things=[C.Thing(key="row:t-trial", title="Plan the field trial")])
+    assert C.make_plan_reading(it, bare.things[0], bare, context=lambda k: None, cfg=MODEL,
+                               journal=lambda pid: []) == {"error": "no notes read"}
+
+    def down(convo, **kw):
+        raise RuntimeError("timed out")
+    assert "did not answer" in C.make_plan_reading(it, t, snap, context=ctxs.get, chat=down, cfg=MODEL,
+                                                   journal=journal)["error"]
+
+
+def test_a_plan_text_carries_its_reading_in_place_of_the_raw_notes(env):
+    c, snap, ctxs = _plan_world()
+    seen = []
+    assert C.readings_for(c, snap) == {}
+    assert C.ensure_readings(c, snap, NOW, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL,
+                             journal=lambda pid: []) == ["row:t-trial"]
+    assert C.ensure_readings(c, snap, NOW + 60, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL) == []
+    assert len(seen) == 1                                                    # kept for the item as it is now
+    readings = C.readings_for(c, snap)
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs, readings=readings)
+    item = text[text.index("THE ITEMS"):]
+    assert "The item, as Tacitus read its notes on this machine:" in item
+    assert "Where it stands: The boat is booked for two days in the week of Dec 14." in item
+    assert "What the notes say:\n- Ari Moss holds the boat and the permits." in item
+    assert "Left to decide:\n- Who leads the second day? The notes say: Mira Okafor is funded from January.\n" \
+           "- Does the trial move if the permit is late?\n" in item
+    assert "Also open on its project: Send the permit form (due Wed Dec 9); A kept message." in item
+    for raw in ("What Tacitus knows:", "Last step:", "Decided on it:", "People on it:"):
+        assert raw not in item
+    assert m["items"][0]["reading"] == "made" and "- For a plan, say where it stands" in text
+    assert C.versions(c, snap, readings)["row:t-trial"].endswith(":read")   # a text made before it is made again
+    # a plan's reading is its day's: the project's journal moves without the item
+    assert C.readings_for(dict(c, day="2026-12-02"), snap) == {}
+    # the item changed: no reading for it, and the text falls back to the notes
+    snap.things[0].version = "changed"
+    assert C.readings_for(c, snap) == {}
+    assert "What Tacitus knows: The boat is booked" in C.brief(c, snap, contexts=lambda keys: ctxs)[0]
+
+
+def test_a_plan_below_full_gets_no_reading_and_a_project_plan_gets_one(env):
+    c, snap, ctxs = _plan_world()
+    snap.things[0].level = "summary"
+    seen = []
+    assert not C.plan_readable(c["items"][0], snap.things[0], snap)
+    C.ensure_readings(c, snap, NOW, context=ctxs.get, chat=_plan_model(seen), cfg=MODEL)
+    assert seen == [] and C.readings_for(c, snap) == {}
+    assert C.load_record()["readings"]["row:t-trial"]["error"] == "its notes stay on this machine"
+    assert not C._wants_reading(c, C.load_record(), NOW + 60)               # noted: no check on every tick
+    assert C.plan_readable(c["items"][0], snap.things[0], dataclasses.replace(snap, full=True))   # his own choice
+    # a project's own plan: read from its journal, shown in its text
+    pc = dict(c, items=[{"label": "L1", "key": "project:p1", "kind": "plan", "level": "full", "minutes": 10}])
+    journal = lambda pid: [{"ts": "2026-11-20T10:00:00Z", "kind": "decision", "text": "Two days on site."}]  # noqa: E731
+    assert C.ensure_readings(pc, snap, NOW, chat=_plan_model(seen), cfg=MODEL, journal=journal) == ["project:p1"]
+    read = seen[0][0][1]["content"]
+    assert "a plan for the whole project Field trial" in read and "2026-11-20 [decision] Two days on site." in read
+    text, m = C.brief(pc, snap, readings=C.readings_for(pc, snap))
+    assert "Where it stands: The boat is booked" in text and m["items"][0]["reading"] == "made"
+    assert text.rstrip().endswith("Open: the next action and its date, the to-dos before it, and any decision.")
+
+
 def test_the_text_stays_within_its_budget_shedding_in_order(env):
     long = "The sender asks whether the shared instrument time can move to the spring, and why. " * 4
     things, items, ctxs = [], [], {}

@@ -1462,7 +1462,13 @@ commute"). Three steps, each code's:
    (`item_context.own_notes`, through `_plain`) and its project from the
    snapshot (`_project_lines`: summary, people, the decisions `_decided`
    ranks, the other open items). It sheds the background a level at a
-   time, then optional lines, then the last items.
+   time, then optional lines, then the last items. A `plan` item that is
+   `plan_readable` carries a reading in place of the notes and the
+   decisions: `make_plan_reading` asks the owner's local model (purpose
+   `commute-plan-reading`, `PLAN_SCHEMA`) from `_plan_input` (the row,
+   the files its notes name that doc_text may read, the project and its
+   journal through `_journal`); `ensure_readings` keeps it in the record
+   by item key, version and day, beside the documents' readings.
    A `talk_through` item (a review with a document) carries a reading
    instead: `make_reading` asks the owner's local model (remote_llm,
    purpose `commute-reading`) on this machine, from item_context's
