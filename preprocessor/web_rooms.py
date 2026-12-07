@@ -9,7 +9,8 @@ project_hint.
   project. The app narrows Home to the project a colour picks.
 - `hint(text)`: the room of the project a new topic's words name, by the
   same match and threshold the bot's turn uses to bring a project's pack
-  in (ea-chat-bot's _project_pack_for: project_store.match_projects, a
+  in (_project_pack_for, preprocessor/chatbot/turn_prompt.py:
+  project_store.match_projects, a
   best score of PACK_FLOOR or more). The app offers "Move this to
   <project>" under the reply; nothing moves by itself, and the turn itself
   is unchanged.

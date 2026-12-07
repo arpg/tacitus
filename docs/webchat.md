@@ -2344,13 +2344,14 @@ unchanged. Each turn there loads the project's context as a room's turn
 always has: the message reaches the bot prefixed with the room and its
 project (`[From the private #<room> channel, scoped to project
 '<id>' ...]`, ea-chat-bot's room scope); that prefix names the project's
-id, which the pack match (`_project_pack_for`, `project_store.match_projects`
-at a score of 3) takes as a deliberate signal, so the turn starts with
+id, which the pack match (`_project_pack_for` in
+`preprocessor/chatbot/turn_prompt.py`, `project_store.match_projects` at a
+score of 3) takes as a deliberate signal, so the turn starts with
 the project's pack (PROJECT CONTEXT); every topic in the room is bound to
 the room's specialist session (`_bind_room_session`, model and effort
 `room_specialist`, rotated when its transcript grows,
 `_maybe_rotate_room_session`); a ledger row the turn adds is filed under
-the project (`_room_env`); the inbox scan lists the project's replies; and
+the project (`_room_env`, `preprocessor/chatbot/turns.py`); the inbox scan lists the project's replies; and
 the reply check reads a status claim back once. The new layout changes
 none of this. `#tmp-<id>` rooms (a mirrored session) are rooms too: they
 get a colour and a conversation like any project, archived rooms sit in

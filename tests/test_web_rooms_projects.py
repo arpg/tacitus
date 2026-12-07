@@ -75,8 +75,9 @@ def test_a_hint_takes_the_pack_threshold_and_a_room(monkeypatch):
     _use(monkeypatch, bound=bound)
     assert rooms.hint("lunch") is None
     assert rooms.PACK_FLOOR == 3
+    pack = (ROOT / "preprocessor" / "chatbot" / "turn_prompt.py").read_text()
+    assert 'hits[0]["score"] < 3' in pack  # the bot's own pack threshold (_project_pack_for), which PACK_FLOOR repeats
     bot = (ROOT / "ea-chat-bot.py").read_text()
-    assert 'hits[0]["score"] < 3' in bot  # the bot's own pack threshold, which PACK_FLOOR repeats
     assert "_web.room_projects, _web.project_hint = _web_rooms.projects, _web_rooms.hint" in bot
 
 
