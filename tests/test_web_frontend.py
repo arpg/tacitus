@@ -1091,6 +1091,48 @@ def test_several_files_post_as_one_message_in_one_thread(fe, tmp_path, monkeypat
     assert status == 400 and json.loads(out)["error"] == f"Send at most {wf.MAX_UPLOAD_FILES} files at once."
 
 
+def test_an_intake_starts_a_conversation_in_the_ea_channel_marked_for_the_core(fe, tmp_path, monkeypatch):
+    """POST /api/intake (a file dropped with no conversation chosen): the
+    files start a new conversation in the EA channel, the first carrying
+    the text, and the core gets one file_share message marked
+    raw["intake"]. It takes no thread key; a nonce sent again answers the
+    same row; the upload limits hold; an ordinary upload is never marked."""
+    monkeypatch.setenv("EA_DIR", str(tmp_path / "ea"))
+    got, ev = catcher(fe)
+    body, ctype = multipart([("text", "fyi from the call"), ("nonce", "n-intake"),
+                             ("file", ("call.vtt", "text/vtt", b"WEBVTT\n\nmade-up")),
+                             ("file", ("memo.txt", "text/plain", b"made-up memo"))])
+    status, _h, out = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    row = json.loads(out)
+    assert status == 200 and row["channel"] == "main" and row["kind"] == "file"
+    assert row["text"] == "fyi from the call" and row["file"]["name"] == "call.vtt"
+    rows = json.loads(owner(fe, "GET", f"/api/channels/main/threads/{row['thread_key']}")[2])
+    assert [(r["file"]["name"], r["author"]) for r in rows] == [("call.vtt", "owner"), ("memo.txt", "owner")]
+    assert ev.wait(5)
+    msg = got[0]
+    assert (msg.channel, msg.msg_id, msg.subtype, msg.is_reply) == ("main", row["id"], "file_share", False)
+    assert msg.raw == {"source": "web", "intake": True}
+    assert [f.name for f in msg.files] == ["call.vtt", "memo.txt"]
+    ev.clear()
+    status, _h, again = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    assert status == 200 and json.loads(again)["id"] == row["id"]
+    assert not ev.wait(0.3) and len(got) == 1
+    # an intake is a conversation of its own
+    body, ctype = multipart([("thread_key", row["thread_key"]), ("file", ("x.txt", "text/plain", b"x"))])
+    status, _h, out = owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})
+    assert status == 400 and "no thread_key" in json.loads(out)["error"]
+    body, ctype = multipart({"text": "no file"})
+    assert owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 400
+    body, ctype = multipart([("file", (f"{n}.txt", "text/plain", b"x")) for n in range(wf.MAX_UPLOAD_FILES + 1)])
+    assert owner(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 400
+    body, ctype = multipart([("file", ("x.txt", "text/plain", b"x"))])
+    assert call(fe, "POST", "/api/intake", raw=body, headers={"Content-Type": ctype})[0] == 401
+    # an upload into a conversation stays unmarked
+    ev.clear()
+    assert owner(fe, "POST", "/api/channels/main/files", raw=body, headers={"Content-Type": ctype})[0] == 200
+    assert ev.wait(5) and got[-1].raw == {"source": "web"}
+
+
 def test_parse_multipart_keeps_every_part_of_a_repeated_name():
     body, ctype = multipart([("file", ("a.txt", "text/plain", b"1")), ("text", "hi"),
                              ("file", ("b.txt", "text/plain", b"2"))])
