@@ -1137,16 +1137,16 @@ function renderThreads() {
 // Earlier lists the topics of the place it shows (the EA channel's with Scheduling's), newest first, and finds them by
 // their words; New topic starts one. A place opens on its newest topic.
 const WIDE = matchMedia('(min-width: 900px)');
-const talkShown = () => WIDE.matches || !homeOn() || document.body.classList.contains('talk');
+const talkShown = () => WIDE.matches || !homeOn() || ['talk', 'side'].some((c) => document.body.classList.contains(c));
 const newest = (list) => [...list].sort((a, b) => (b.last_at || b.posted_at || 0) - (a.last_at || a.posted_at || 0));
 const topicsOf = (ch) => ((S.threads.get(ch) || {}).list || []).filter((p) => conversation(p, chan(ch) || {}));
 // The places Earlier lists: the project's room, else the EA channel and Scheduling (and the place on show, if another).
 const talkPlaces = () => (lensRoom() ? [S.channel] : [...new Set([(mainChannel() || {}).id,
   (S.channels.find((c) => c.kind === 'sched' && !c.archived) || {}).id, S.channel])].filter((id) => chan(id)));
 function openTalk(on = true) {
-  document.body.style.setProperty('--sheet-top', `${Math.round($('channels').getBoundingClientRect().bottom)}px`); // under the colours
-  document.body.classList.toggle('talk', on && homeOn());
+  document.body.classList.toggle('talk', on && homeOn() && !document.body.classList.contains('side'));
   if (!on) closeEarlier();
+  shape();
 }
 function talkHead() {
   const c = chan(S.channel), room = lensRoom(), list = S.msgs.get(tkey(S.channel, S.thread)) || [];
@@ -2674,8 +2674,18 @@ function tagPick() {
   draw();
   box.replaceChildren(...[h('p', { class: 'h-label' }, 'Send this to a project'), rooms().length > 6 ? q : null, list].filter(Boolean));
   box.hidden = false;
+  fitTag();
   $('tag').setAttribute('aria-expanded', 'true');
   (rooms().length > 6 ? q : list.querySelector('[aria-pressed="true"]') || list.firstChild).focus();
+}
+
+// The tag's list never runs past what the screen shows above the box: the conversation's top, or the keyboard's
+// visual viewport; its list scrolls under the search field.
+function fitTag() {
+  const box = $('tag-box'), vv = window.visualViewport;
+  if (box.hidden) return;
+  const top = Math.max($('thread').getBoundingClientRect().top, vv && vv.offsetTop > 0 ? vv.offsetTop : 0);
+  box.style.setProperty('--pop-room', `${Math.round($('composer').getBoundingClientRect().top - top)}px`);
 }
 
 // The bot's offer under a new topic whose words name a project with a room (the answer's `suggest`): Move this sends
@@ -2760,12 +2770,13 @@ function openStrip(el, keyboard) {
       'aria-label': word, 'aria-pressed': String(mine.has(k)), onclick: () => react(m, k) }, glyph))),
     acts.length ? h('div', { class: 'strip-row' }, acts) : null);
   document.body.append(strip);
-  // Above the message when there is room under the header, else below it, inside the window.
+  // Above the message when there is room under the header, else below it, inside what the screen shows of the conversation.
   const r = el.getBoundingClientRect(), s = strip.getBoundingClientRect();
-  const floor = $('thread').querySelector('.bar').getBoundingClientRect().bottom + 8;
-  const top = r.top - s.height - 8 >= floor ? r.top - s.height - 8 : Math.min(r.bottom + 8, innerHeight - s.height - 8);
+  const floor = $('thread').querySelector('.bar').getBoundingClientRect().bottom + 8, pane = $('thread').getBoundingClientRect();
+  const vv = window.visualViewport, foot = vv && vv.height > 0 ? Math.min(innerHeight, vv.offsetTop + vv.height) : innerHeight; // above a keyboard
+  const top = r.top - s.height - 8 >= floor ? r.top - s.height - 8 : Math.min(r.bottom + 8, foot - s.height - 8);
   strip.style.top = `${Math.max(8, top)}px`;
-  strip.style.left = `${Math.max(8, Math.min(m.author === 'owner' ? r.right - s.width : r.left, innerWidth - s.width - 8))}px`;
+  strip.style.left = `${Math.max(pane.left + 8, Math.min(m.author === 'owner' ? r.right - s.width : r.left, pane.right - s.width - 8))}px`;
   S.strip = { el: strip, from: keyboard ? document.activeElement : null };
   if (keyboard) strip.querySelector('button').focus();
 }
@@ -3245,6 +3256,8 @@ let lastEdit = 0; // when a text field last had the focus
 let full = { w: 0, h: 0 }; // the window with no keyboard, per width (a fold changes the width)
 let wasKeyboard = false;
 let keyboardNotes = 0;
+let bare = 0; // the window's height with no keyboard
+let lastField = null; // the text field the keyboard is for
 // The keyboard is up only while a text field has the focus: a screen that
 // reports a short visual viewport for another reason (a foldable open in
 // landscape) must not pin the app to that height.
@@ -3253,7 +3266,7 @@ function fitViewport() {
   const vv = window.visualViewport;
   const root = document.documentElement.style;
   const focused = editing();
-  if (focused) lastEdit = Date.now();
+  if (focused) { lastEdit = Date.now(); lastField = document.activeElement; }
   const recent = focused || Date.now() - lastEdit < 1000;
   // Only a plausible visual viewport counts: a foldable can report a negative or
   // huge height after a fold, and a stale one on the way to a new posture.
@@ -3270,6 +3283,7 @@ function fitViewport() {
   const keyboard = shorter && recent;
   if (keyboard) root.setProperty('--app-h', `${vv.height}px`);
   else root.removeProperty('--app-h');
+  bare = recent ? screen : window.innerHeight;
   // The page itself never scrolls: back to the top once the app fits the visual
   // viewport, or once the keyboard is gone; not while the browser is still
   // bringing the focused field into view.
@@ -3288,6 +3302,25 @@ function fitViewport() {
     if (!keyboard) flushDiag().catch(() => {});
   }
   wasKeyboard = keyboard;
+  shape();
+}
+
+// The screen's shape (docs/webchat.md, A short screen), from the window with no keyboard: a phone on its side 640px
+// wide and up has Home and the conversation side by side (side); under 480px tall (low) an open conversation takes
+// the screen. With the keyboard up the pane that holds the field takes all the keyboard leaves (talk-full, home-full).
+// `flat`: below 900px the conversation is no sheet at Home's foot.
+function shape() {
+  if (S.halted) return; // the refusal took the page
+  const b = document.body.classList, home = homeOn(), narrow = !WIDE.matches;
+  const side = home && narrow && window.innerWidth >= 640 && bare > 0 && bare < window.innerWidth;
+  if (side !== b.contains('side')) { b.toggle('side', side); if (side) b.remove('talk'); }
+  const holds = (pane) => wasKeyboard && Boolean(lastField && lastField.isConnected && $(pane).contains(lastField)); // a dialog's field: neither
+  const full = holds('thread') || (home && narrow && !side && bare < 480 && b.contains('talk'));
+  [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && holds('threads')],
+    ['flat', side || full]].forEach(([c, on]) => b.toggle(c, on));
+  const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
+  if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
+  fitTag();
 }
 
 /* -- The relay: crypto (relay_crypto.py is the reference) ------------ */
@@ -5009,6 +5042,7 @@ async function boot() {
   }
   S.ready = true;
   document.body.classList.toggle('no-home', !homeOn()); // a bot without Home: the conversation takes the screen
+  shape();
   S.queue.splice(0).forEach(([t, d, s]) => apply(t, d, s));
   renderChannels();
   route();
@@ -5051,7 +5085,7 @@ async function init() {
   $('back').addEventListener('click', (e) => { e.stopPropagation(); openTalk(false); });
   $('thread').querySelector('.bar').addEventListener('click', (e) => { if (!talkShown() && !e.target.closest('button')) openTalk(); });
   $('composer').addEventListener('focusin', () => { if (!talkShown()) openTalk(); });
-  WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); });
+  WIDE.addEventListener('change', () => { if (WIDE.matches) openTalk(false); else shape(); });
   $('earlier').addEventListener('click', toggleEarlier);
   $('earlier-q').addEventListener('input', drawEarlier);
   $('earlier-list').addEventListener('click', (e) => { if (e.target.closest('a')) closeEarlier(); }); // the topic on show too
@@ -5098,7 +5132,7 @@ async function init() {
   // A fold or a rotation settles its sizes over a few hundred milliseconds: fit again after each.
   const refit = () => { fitViewport(); [250, 600].forEach((ms) => setTimeout(fitViewport, ms)); };
   ['resize', 'orientationchange', 'pageshow', 'focus'].forEach((t) => window.addEventListener(t, refit));
-  ['focusin', 'focusout'].forEach((t) => document.addEventListener(t, () => setTimeout(fitViewport, 50)));
+  ['focusin', 'focusout'].forEach((t) => document.addEventListener(t, () => [50, 300, 700].forEach((ms) => setTimeout(fitViewport, ms)))); // the keyboard moves for a while
   // A window left at the keyboard's height after the field blurs (a home-screen
   // app on an older iOS): one forced layout brings it back, the thread's place kept.
   document.addEventListener('focusout', () => setTimeout(() => {
