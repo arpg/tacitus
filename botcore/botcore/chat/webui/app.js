@@ -2770,7 +2770,7 @@ function openStrip(el, keyboard) {
       'aria-label': word, 'aria-pressed': String(mine.has(k)), onclick: () => react(m, k) }, glyph))),
     acts.length ? h('div', { class: 'strip-row' }, acts) : null);
   document.body.append(strip);
-  // Above the message when there is room under the header, else below it, inside the window.
+  // Above the message when there is room under the header, else below it, inside what the screen shows of the conversation.
   const r = el.getBoundingClientRect(), s = strip.getBoundingClientRect();
   const floor = $('thread').querySelector('.bar').getBoundingClientRect().bottom + 8, pane = $('thread').getBoundingClientRect();
   const vv = window.visualViewport, foot = vv && vv.height > 0 ? Math.min(innerHeight, vv.offsetTop + vv.height) : innerHeight; // above a keyboard
@@ -3318,8 +3318,8 @@ function shape() {
   const full = holds('thread') || (home && narrow && !side && bare < 480 && b.contains('talk'));
   [['low', bare > 0 && bare < 480], ['kb', wasKeyboard], ['talk-full', full], ['home-full', home && holds('threads')],
     ['flat', side || full]].forEach(([c, on]) => b.toggle(c, on));
-  const bar = $('channels').getBoundingClientRect();
-  if (bar.height) document.body.style.setProperty('--sheet-top', `${Math.round(bar.bottom)}px`); // the sheet stops under the colours
+  const bar = $('channels').getBoundingClientRect(), top = `${Math.round(bar.bottom)}px`; // the sheet stops under the colours
+  if (bar.height && document.body.style.getPropertyValue('--sheet-top') !== top) document.body.style.setProperty('--sheet-top', top);
   fitTag();
 }
 
