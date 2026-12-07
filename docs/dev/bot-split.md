@@ -8,8 +8,8 @@ sessions and queues, and seven background loops. The code audit
 (work package 11) asks for it to come apart one area at a time, by moves
 that change no behavior, each deployed alone.
 
-This note is the plan and the record. Part 1 is done; parts 2 and after
-are listed at the end.
+This note is the plan and the record. Parts 1 and 2 are done; part 3 and
+after are listed at the end.
 
 ## The rule: a move changes no code
 
@@ -60,23 +60,63 @@ The parts are modules of the package `preprocessor/chatbot/`, beside
 - **Bound names.** A few of the bot's runtime objects cannot be imported:
   the chat front end (`FRONTEND`), the card registry (`_CARDS`), the
   resident's user, home and Claude binary that the isolation check settles
-  at start, values read from the profile at start, and functions still in
-  the bot. A part lists them in `BOUND`, holds `None` for each, and the bot
-  binds them (`chatbot.bind`) right after it imports the part, at the place
-  the part's code used to start. `bind` takes exactly the names in `BOUND`,
-  so a missing or extra name stops the bot at start. `bot_split.py apply`
-  refuses a bound name that the bot makes after that place or sets again
-  later (a `global` statement included), and a part whose import-time code
-  (a decorator, a default argument, a module-level statement) reads a bound
-  name. So from the binding on, the part and the bot hold the same object
-  for the whole run.
+  at start, values read from the profile at start, functions still in the
+  bot, and names another part defines that the bot imports further down. A
+  part lists them in `BOUND`, holds `None` for each, and the bot binds them
+  (`chatbot.bind`) right after it imports the part, at the place the
+  part's code used to start. `bind` takes exactly the names in `BOUND`, so
+  a missing or extra name stops the bot at start. `bot_split.py apply`
+  refuses a bound name that the bot sets again after the bind (a `global`
+  statement included), and a part whose import-time code (a decorator, a
+  default argument, a module-level statement) reads a bound name. So from
+  the binding on, the part and the bot hold the same object for the whole
+  run.
+- **A late bind.** When the bot makes a bound name below the part's import
+  (a function defined further down, `handle_message_async` above all, or a
+  name of a part the bot imports later), the bind goes right after the
+  statement that makes the last of them, after any binds of earlier parts
+  that stand there, so a rerun keeps the order of `PARTS`. The import stays
+  where the part's code began, so the bot's code below finds its names as
+  before. Between the import and the bind no code of the part may run while
+  the bot is imported: `apply` refuses a module-level statement there that
+  calls a function of the part, or a function of the bot or of a part that
+  reaches one (by the names each reads, transitively). Storing a reference
+  is allowed (Home's hooks, which the front end calls once it runs, from
+  `main`), and `INERT` names the calls known to run nothing they are given
+  (`chatbot.bind`, the commute's `set_hooks`, the room lock's decorator).
+- **Handlers.** A handler moves with its area, its decorator unchanged.
+  The decorator runs as the part is imported, so the part imports the
+  registry, `app`, from the package: the bot puts its registry there
+  (`_chatbot.app = app`) the line after it makes it, before it imports any
+  part with handlers, and each handler registers where it stood in the bot,
+  in the same order. `bind` refuses a part whose handlers went on another
+  registry (one imported before the bot set `app`), and a part imported
+  alone, in a test, registers on the package's own registry, which nothing
+  dispatches. This is the one pattern: `file_drop.py` and `transcripts.py`,
+  new code written before the registry was on the package, keep thin
+  `@app.action` wrappers in the bot that call into them; part 3 moves those
+  wrappers into their parts.
+- **What stays.** A statement that reads a bound name at import stays in
+  the bot and is bound to the part: a path made from `EA_DIR`, a value made
+  from the front end or the profile. So does a function that reads a name
+  the bot sets again (`_DRAINING`, `BOT_USER_ID`, which a `global` statement
+  sets): the part's copy would keep the old value. `apply` refuses a part
+  that imports from a part the bot imports later (that part and its
+  handlers would load at this part's import), a moved name a `global`
+  statement sets where the bot reads it, and moved code that reads
+  `__file__` or `__name__`.
 - **Patched names.** One test imports the whole bot
   (`tests/test_post_draft_hook.py`) and patches `_private_tmp`,
   `_remote_text` and `_replace_dashes` on it before it calls the dash
-  rewrite. None of those moved and no moved function reads them, so each
-  patch reaches the same code as before. No test patches a bound name.
-  Every other test reads the bot's source and runs slices of it with its
-  own names, which a move does not touch.
+  rewrite; `patch("subprocess.run")` replaces the module's attribute, which
+  every part reads too. None of the three moved and no moved function reads
+  them, so each patch reaches the same code as before. No test patches on
+  the bot a name that moved code reads; the tests of the new-code parts
+  (`file_drop.py`, `transcripts.py`) set the names those parts are bound on
+  the part itself, which no move touches. No module looks a moved name up
+  on the bot at run time (`transcript_offer` loads the file-drop part by
+  its module name). Every other test reads the bot's source and runs
+  slices of it with its own names, which a move does not touch.
 
 ## Part 1
 
@@ -150,6 +190,84 @@ reads the hand-off prompt builders from `handoffs.py`. `tests/test_post_draft_ho
 and `tests/test_update.py` still read `ea-chat-bot.py` itself: one counts
 the handlers, which stay there, the other the bot's own path.
 
+## Part 2
+
+Six parts, 3,780 lines and 152 functions and classes, 10 of them
+handlers: the Replies card and Home's cards (the plan's part 2), and three
+of the loops. `ea-chat-bot.py` goes from 16,120 lines to 12,436 (the
+imports back, the binds and the registry line add 179).
+
+| Part | What it holds | Lines moved | Defs | Handlers | Bound |
+|---|---|---|---|---|---|
+| `private_state.py` | The path of an owner-only store, with the one-time copy of an older one | 27 | 1 | 0 | 1 |
+| `cases.py` | Work cases: a new case's decision, a block per open case, the date ladder's loud rungs, the presses and their turns, Home's choices on a case | 583 | 25 | 3 | 12 |
+| `replies.py` | The Replies card, its taps and drafting turns with their record; Home's items opened in place and the owner's notes on one | 2,160 | 94 | 6 | 27 |
+| `sched_dialogue.py` | The proactive scheduling dialogue, the holds on offered times, the invite a confirming reply leaves | 598 | 22 | 1 | 16 |
+| `router.py` | The resident router and the watchdog | 298 | 5 | 0 | 19 |
+| `doc_review_watch.py` | The watcher of working documents under review | 114 | 5 | 0 | 9 |
+
+`private_state.py` comes first. A part that keeps a store makes its path
+with `_private_state` as it is imported, which a bound name (None until
+the bind) cannot do, so the parts import it; the bot imports and binds it
+where the function stood, before any of the bot's own code calls it.
+
+Where the order asked for more than a move:
+
+- Work cases and the Replies part call each other. The bot imports cases
+  first, where it stood above the Replies section, so the Replies part
+  imports the case cards and `_press_value` from it, and cases binds the
+  three Replies names it reads (the item conversations and
+  `_strip_slack_markup`). Both are bound right after `handle_message_async`,
+  and nothing between their imports and that bind runs their code: the
+  window holds Home's hooks, which store references.
+- The router reads the scheduling dialogue's two sweeps, which the bot
+  imports below it, and is bound right after that import.
+- Stayed in the bot: `_CARDS_HERE` (made from the front end),
+  `_reply_after_run` (reads `_DRAINING`) and the commute in the Replies
+  section; the scheduling queue's path (made from `EA_DIR`) with the
+  section's header; the review URL's pattern (made from the profile); the
+  catch-up (reads `BOT_USER_ID`).
+
+### The proof
+
+- `python3 scripts/dev/bot_split.py check --base <the revision before>`:
+  every function and class unchanged; the statements the move adds are 6
+  docstrings, 67 imports, 5 loggers, 6 `BOUND` lists, 84 placeholders, 6
+  bind calls and the registry line. A rerun of `apply` from the base bot,
+  all at once or one part at a time, makes the same files.
+- The registry: the bot imported as `tests/test_post_draft_hook.py`
+  imports it holds, before the move and after, the same 62 handlers in the
+  same registration order (51 actions by name, 4 by pattern, 3 views, 3
+  events, the message handler). After that import every global a part's
+  code reads is the very object the bot holds under that name (659 names).
+- `scripts/boundary_lint.py --all`: the same 13 hits before and after.
+- The prompt evals: 20/20, every assembled prompt byte-identical;
+  `tests/test_packs.py` passes unchanged.
+- The wall after each part's commit, its browser files and
+  `tests/webui_stress.py`; the diagnostic run that fails a slice crossing a
+  file's end is clean.
+- `tests/test_bot_parts.py`, which also passes in a copy of the tree with
+  no `.github` and no git, pins the new wiring: every bind comes after the
+  names it gives, a part with handlers imports `app` from the package
+  after the bot put its registry there, and `bind` refuses a part whose
+  handlers are on another registry.
+
+### What the tests needed
+
+- `tests/test_post_draft_hook.py` counts the handlers in
+  `bot_source.text()`.
+- `tests/test_reply_card.py` runs the Replies part's section and then what
+  stayed in the bot up to the quoted-thread toggle, the code one slice ran
+  before, and reads Home's hooks where the bot sets them.
+- `tests/test_case_surface.py`, `test_quiet_cases.py` and
+  `test_letter_surface.py` read the cases section from its part.
+- `tests/test_boundary_tripwire.py` lists the three parts with an owner
+  write, each in the owner-private directory.
+- `tests/test_bot_parts.py` binds `private_state.py` a scratch EA tree when
+  it imports a part alone, as the bot binds its own first.
+- `scripts/llm_lane_examples.py` reads the untrusted-field fence from
+  `sched_dialogue.py`.
+
 ## Rerunning a part after a merge
 
 A part is done when the bot no longer defines its first name. After a
@@ -157,28 +275,27 @@ merge that touches the bot, take the other side's `ea-chat-bot.py`, run
 `python3 scripts/dev/bot_split.py apply`, and every part is made again from
 it; `check` then proves the result.
 
-## Parts 2 and after
+## Part 3 and after
 
 Each part is one pull request, deployed alone, between feature work: it
 conflicts with any open pull request on the bot.
 
-1. **Part 2: the Replies card and Home's cards** (the reply queue card,
-   its taps and turns, Home notes, about 3,000 lines). Its handlers carry
-   `@app.action` decorators, which run when the part is imported, so the
-   part needs `app` before its import: the bot sets the registry on the
-   package (`chatbot.app`) when it makes it, and a handler part imports it
-   from there. `tests/test_post_draft_hook.py` then counts the handlers in
-   `bot_source.text()`.
-2. **Part 3: the staged posting and send execution**: the rest of the
-   claim section, the draft-confirmation registry, deferred sends, the
-   passkey for a send and `_execute_send`. The audit's third item.
-3. **Part 4: the loops**: the proactive scheduling dialogue, offer holds,
-   invite offers, the doc-review watcher, the watchdog, the catch-up, the
-   resident router and the pollers. The audit's fourth item.
-4. **Part 5: the rest of the handlers**: App Home, project rooms, publish
-   and plugin cards, close proposals, work cases, usage tips, quick
-   answers and the bot's own commands.
-5. **Part 6 and after: `handle_message_async`.** Not a move: it is one
+1. **Part 3: the staged posting and send execution**: the rest of the
+   claim section (`_staged_route`, `_post_staged_action`,
+   `_post_claimed_actions`), the draft-confirmation registry, deferred
+   sends, the passkey for a send, `_execute_send` and the Send card's
+   builders. The registry calls into the Replies part (a Send card tells
+   the Replies rows of its draft) and the Replies part reads the registry,
+   so one side binds the other's names; five of the Replies part's bound
+   names become imports. The `file_drop.py` and `transcripts.py` wrappers
+   move into their parts, so every handler follows the one pattern. The
+   audit's third item.
+2. **Part 4: the rest of the handlers and their pollers**: App Home and
+   its publisher, project rooms and their hygiene loop, publish and plugin
+   cards with the pending-events and plugin-card pollers, close proposals,
+   usage tips, quick answers, the draft edit and quoted-thread handlers,
+   the event approvals, the catch-up and the bot's own commands.
+3. **Part 5 and after: `handle_message_async`.** Not a move: it is one
    function, so cutting it changes bodies. It comes apart along its
    phases, one pull request each: the gate (draining, withdrawn messages,
    quick answers), the session and lane choice, the prompt, the run with
@@ -187,7 +304,7 @@ conflicts with any open pull request on the bot.
    prompt templates become builders in `turn_prompt.py` that take the
    turn's values; their proof is byte-identical prompts on the evals and
    `tests/test_prompt_size.py`.
-6. **Into botcore**, once front-end-neutral and free of EA state: the
+4. **Into botcore**, once front-end-neutral and free of EA state: the
    in-flight keys and session locks, the watchdog of a dead connection and
    the text chunking the bot still keeps beside botcore's own.
 
