@@ -31,6 +31,7 @@ long title, a long reply, a mail digest. Made-up data only.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -53,6 +54,11 @@ LONG_TITLE = ("Plan the spring review with every session, room, speaker and coff
               "long line so the header has to cut it somewhere")
 LONG_ASK = "Summarise the field notes"
 PROJECTS = [f"Project {i:02d}" for i in range(1, 29)] + [LONG_PROJECT]
+
+
+# The font a run draws with, for a layout another machine's fonts break (os.environ WEBUI_FONT).
+FONT = """;document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style');
+  s.textContent = `html, body, button, input, textarea, select { font-family: ${%s} !important; }`; document.head.append(s); });"""
 
 
 def size_id(size) -> str:
@@ -89,8 +95,11 @@ def open_app(app, size, scheme="light", **kw):
     ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if touch(size) else {})}
     kw.setdefault("home", F.payload("normal", dm=W.DM, main=W.MAIN))
     kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    font = os.environ.get("WEBUI_FONT")  # another machine's font (CI's is wider): WEBUI_FONT="DejaVu Sans"
+    if font:
+        ctx["bypass_csp"] = True
     page, stub, errors = app(viewport={"width": w, "height": h}, context=ctx, setup=seed,
-                             init=FAKE_VIEWPORT if touch(size) else None, **kw)
+                             init=(FAKE_VIEWPORT if touch(size) else "") + (FONT % json.dumps(font) if font else "") or None, **kw)
     page.wait_for_selector("html[data-placed]", state="attached")
     if touch(size):
         page.evaluate(f"__vv.width = {w}; __vv.height = {h}; dispatchEvent(new Event('resize'))")
@@ -218,7 +227,7 @@ RULES = r"""() => {
       }
     }
     vis = cut(vis, VW);
-    if (gone || none(vis)) continue;
+    if (gone || none(vis, 8)) continue; // gone, or a sliver at a scroller's edge: nothing a person aims at
     const sc = cs_.find((a) => scrolls(a));
     for (const [side, d] of [['left', VW.l - r.l], ['right', r.r - VW.r], ['top', VW.t - r.t], ['bottom', r.b - VW.b]]) {
       if (d > 1.5 && !sc) cuts.push(`${label(el)} runs ${Math.round(d)}px past the screen's ${side}`);

@@ -2638,7 +2638,7 @@ parts apart and, covering most of a pane, dims the rest; exactly one
 colour looks picked and it is in view (`tests/test_webui_no_overlap.py`).
 Each popover and menu is opened and let go by Escape, by a press outside
 and by opening another, and each docked sheet by a tap on the dim and a
-swipe down (`tests/test_webui_popovers.py`).
+swipe down (`tests/test_webui_popovers.py`). `WEBUI_FONT="DejaVu Sans"` runs the layout tests with another machine's font (the CI runners' is wider), the way a break that shows only there is found.
 
 ## Find or ask
 
