@@ -191,6 +191,25 @@ the choices Home runs on a case.""",
                "_keep_item_conversation", "_one_list", "_replace_buttons_with_status",
                "_resolve_dm_channel", "_strip_slack_markup", "_verify_button_user",
                "handle_message_async"]),
+
+    dict(module="replies", title="The Replies card and Home's items",
+         doc="""The Replies card and Home's items: the replies that wait, on one card a
+day or one request each, their taps and the turns that draft them, with
+the restart-safe record of each turn; Home's items opened in place, the
+choices only the bot runs for one, and the owner's notes on an item with
+the one turn that reads each.""",
+         # _reply_after_run stays in the bot: it reads _DRAINING, which the
+         # bot's SIGTERM handler sets again (a global statement).
+         spans=[("_REPLY_CARDS", "REPLY_LATER"), ("REPLY_ASK_SAY", "_reply_running"),
+                ("_reply_draft_carded", "_home_mail")],
+         bind=["CHANNEL_ID", "CLOSE_PROPOSAL_CHECK_S", "FRONTEND", "OWNER_USER_ID", "_CARDS",
+               "_CARDS_HERE", "_GMAIL_ACCOUNT", "_LEDGER_OPEN_STATUSES", "_reply_after_run",
+               "_build_send_confirmation", "_draft_confirmation_state", "_graph_json",
+               "_handled_delete_draft", "_home_push", "_item_context", "_ledger_cli",
+               "_load_draft_confirms", "_mark_draft_confirmation", "_one_list",
+               "_open_project_channel", "_post_send_confirmation", "_proposal_mail_links",
+               "_replace_buttons_with_status", "_resolve_dm_channel", "_rooms_on",
+               "_verify_button_user", "handle_message_async"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
