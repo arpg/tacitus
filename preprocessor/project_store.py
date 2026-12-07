@@ -26,7 +26,11 @@ Usage:
     python3 project_store.py move-ledger --ledger-id <id> --project <id|none> [--quote "<owner's words>"]
     python3 project_store.py placement --ledger-id <id>   # which rooms a row goes to, and why
     python3 project_store.py file-message --project survey-paper --conversation-id <id> --subject "..." [--gist "..."]
-    python3 project_store.py journal --project state-grant --text "Report submitted" [--kind milestone]
+    python3 project_store.py journal --project state-grant --text "Report submitted" [--kind milestone] [--file-id N]
+    python3 project_store.py files [--project <id|none>] [--since YYYY-MM-DD] [--query "..."]   # dropped files
+    python3 project_store.py file-document --path <file> [--project <id|none>] [--kind ...] [--gist "..."]
+    python3 project_store.py move-file --id N --project <id|none>   # with its journal entries and ledger rows
+    python3 project_store.py link-file --id N --event-id <id> [--event-title "..."]
     python3 project_store.py update-project --id survey-paper [--summary ...] [--next-actions ...] [--status dormant]
     python3 project_store.py get --project survey-paper | list [--domain teaching] | tree | people [--project x]
     python3 project_store.py pack --project survey-paper          # the monolithic read
@@ -140,8 +144,23 @@ CREATE TABLE IF NOT EXISTS project_links (
     added_at   TEXT NOT NULL,
     PRIMARY KEY (project_id, url)
 );
+CREATE TABLE IF NOT EXISTS project_files (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL,
+    name        TEXT DEFAULT '',
+    kind        TEXT DEFAULT '',
+    gist        TEXT DEFAULT '',
+    text_path   TEXT DEFAULT '',
+    event_id    TEXT DEFAULT '',
+    event_title TEXT DEFAULT '',
+    how         TEXT DEFAULT '',
+    received    TEXT DEFAULT '',
+    filed_at    TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_pmsg_conv ON project_messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_pevents ON project_events(project_id, ts);
+CREATE INDEX IF NOT EXISTS idx_pfiles ON project_files(project_id, received);
 """
 
 
@@ -153,6 +172,10 @@ def _now() -> str:
 MIGRATIONS = [
     "ALTER TABLE projects ADD COLUMN instructions TEXT DEFAULT ''",
     "ALTER TABLE projects ADD COLUMN horizon TEXT DEFAULT 'project'",
+    # The file a journal entry was written from (project_files.id), so the
+    # entry moves with the file when the owner says it is in the wrong
+    # project (move_file).
+    "ALTER TABLE project_events ADD COLUMN file_id INTEGER",
 ]
 
 # The PARA distinction the status column cannot express. A project has an
@@ -595,13 +618,190 @@ def cmd_journal(args) -> int:
     conn = _get_db()
     if not _project(conn, args.project):
         return _err(f"no project {args.project}")
+    file_id = getattr(args, "file_id", None)
+    if file_id is not None and get_file(conn, file_id) is None:
+        return _err(f"no file {file_id}; `project_store.py files` lists them")
     conn.execute(
-        "INSERT INTO project_events (project_id,ts,kind,text) VALUES (?,?,?,?)",
-        (args.project, _now(), args.kind or "note", args.text))
+        "INSERT INTO project_events (project_id,ts,kind,text,file_id) VALUES (?,?,?,?,?)",
+        (args.project, _now(), args.kind or "note", args.text, file_id))
     conn.execute("UPDATE projects SET updated_at=? WHERE id=?",
                  (_now(), args.project))
     conn.commit()
     return _out({"ok": True, "action": "journaled", "project": args.project})
+
+
+# ── Files the owner dropped (file_intake.py) ────────────────────────────
+#
+# A document, a spreadsheet, an image or a meeting transcript the owner
+# handed over with no conversation chosen. Each is one row whatever its
+# project: `project_id` '' while it waits for the owner's choice or when he
+# chose none, so a file is findable by date the moment it lands. `how`
+# says who placed it: `match` (the content matched one project clearly),
+# `owner` (his tap), `pending` (asked, no answer yet), `none` (nothing to
+# match: unreadable). Journal entries written from a file carry its id
+# (journal --file-id), and ledger rows the metadata key `source_file`, so
+# a correction moves them with it.
+
+FILE_HOWS = ("match", "owner", "pending", "none")
+
+
+def _file_dict(row) -> dict:
+    return dict(row) if row is not None else None
+
+
+def get_file(conn, file_id) -> dict | None:
+    try:
+        fid = int(file_id)
+    except (TypeError, ValueError):
+        return None
+    return _file_dict(conn.execute("SELECT * FROM project_files WHERE id=?", (fid,)).fetchone())
+
+
+def file_document(conn, *, path: str, name: str = "", kind: str = "", gist: str = "",
+                  project: str = "", text_path: str = "", how: str = "",
+                  received: str = "") -> dict:
+    """Record one file. `project` '' (or "none") keeps it with no project.
+    Returns {"ok", "id", "project"} or {"ok": False, "error"}. The caller
+    commits."""
+    target = "" if (project or "").strip().lower() in ("", "none") else project.strip()
+    if target:
+        err = project_error(conn, target)
+        if err:
+            return {"ok": False, "error": err}
+    if not str(path or "").strip():
+        return {"ok": False, "error": "a file needs its path"}
+    how = how if how in FILE_HOWS else ("match" if target else "none")
+    cur = conn.execute(
+        "INSERT INTO project_files (project_id,path,name,kind,gist,text_path,how,received,"
+        "filed_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (target, str(path), (name or Path(str(path)).name)[:200], (kind or "")[:20],
+         (gist or "")[:300], str(text_path or ""), how, received or _now(), _now()))
+    if target:
+        conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (_now(), target))
+    return {"ok": True, "id": cur.lastrowid, "project": target}
+
+
+def move_file(conn, file_id, project: str, *, how: str = "owner", quote: str = "") -> dict:
+    """Put a file in `project` ('' or "none": in none), with what was
+    written from it: its journal entries move to the new project (with no
+    project they are taken out: they were read from a file the owner says
+    is not that project's), and the ledger rows whose `source_file` names
+    it are moved with move_ledger. Returns {"ok", "id", "from", "to",
+    "journal", "rows"} or {"ok": False, "error"}. The caller commits."""
+    row = get_file(conn, file_id)
+    if row is None:
+        return {"ok": False, "error": f"no file {file_id}"}
+    target = "" if (project or "").strip().lower() in ("", "none") else project.strip()
+    if target:
+        err = project_error(conn, target)
+        if err:
+            return {"ok": False, "error": err}
+    fid = row["id"]
+    conn.execute("UPDATE project_files SET project_id=?, how=? WHERE id=?",
+                 (target, how if how in FILE_HOWS else "owner", fid))
+    if target:
+        journal = conn.execute("UPDATE project_events SET project_id=? WHERE file_id=?",
+                               (target, fid)).rowcount
+        conn.execute("UPDATE projects SET updated_at=? WHERE id=?", (_now(), target))
+    else:
+        journal = conn.execute("DELETE FROM project_events WHERE file_id=?", (fid,)).rowcount
+    moved = []
+    try:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM ledger WHERE json_valid(metadata) AND "
+            "CAST(json_extract(metadata, '$.source_file') AS TEXT)=?", (str(fid),))]
+    except sqlite3.OperationalError:
+        ids = []  # no ledger table yet (a fresh install)
+    for lid in ids:
+        out = move_ledger(conn, lid, target or "none", quote=quote, actor="file-drop")
+        if out.get("ok"):
+            moved.append(lid)
+    return {"ok": True, "id": fid, "from": row["project_id"], "to": target,
+            "journal": journal, "rows": moved}
+
+
+def link_file_event(conn, file_id, event_id: str, title: str = "") -> dict:
+    """Name the calendar event a file (a meeting's transcript) belongs to.
+    The id is kept as data, never put into a request. The caller commits."""
+    row = get_file(conn, file_id)
+    if row is None:
+        return {"ok": False, "error": f"no file {file_id}"}
+    eid = str(event_id or "").strip()
+    if not eid or len(eid) > 400 or any(c.isspace() for c in eid):
+        return {"ok": False, "error": "an event id is one word"}
+    conn.execute("UPDATE project_files SET event_id=?, event_title=? WHERE id=?",
+                 (eid, str(title or "")[:200], row["id"]))
+    return {"ok": True, "id": row["id"], "event_id": eid}
+
+
+def list_files(conn, *, project: str | None = None, since: str = "", query: str = "",
+               limit: int = 20) -> list[dict]:
+    """The files the owner dropped, newest first: `project` one project's
+    ("none" for those with none), `since` received on or after a day
+    (YYYY-MM-DD), `query` words that must all be in the name, the gist or
+    the meeting's title."""
+    q = "SELECT * FROM project_files WHERE 1=1"
+    vals: list = []
+    if project is not None:
+        q += " AND project_id=?"
+        vals.append("" if project.strip().lower() == "none" else project.strip())
+    if since:
+        q += " AND received >= ?"
+        vals.append(since)
+    for word in _words(query):
+        q += " AND LOWER(name || ' ' || gist || ' ' || event_title) LIKE ?"
+        vals.append(f"%{word}%")
+    q += " ORDER BY received DESC, id DESC LIMIT ?"
+    vals.append(max(1, min(int(limit or 20), 200)))
+    return [dict(r) for r in conn.execute(q, vals)]
+
+
+def file_line(f: dict) -> str:
+    """One line for a pack or a list: the day, the name, the kind, the gist,
+    the meeting and the path."""
+    bits = f"- {str(f.get('received') or '')[:10]} {f.get('name') or ''}"
+    if f.get("kind"):
+        bits += f" ({f['kind']})"
+    if f.get("gist"):
+        bits += f": {str(f['gist'])[:120]}"
+    if f.get("event_title"):
+        bits += f" [meeting: {str(f['event_title'])[:60]}]"
+    return bits + f" [{f.get('text_path') or f.get('path')}]"
+
+
+def cmd_file_document(args) -> int:
+    conn = _get_db()
+    out = file_document(conn, path=args.path, name=args.name or "", kind=args.kind or "",
+                        gist=args.gist or "", project=args.project or "",
+                        text_path=args.text_path or "", how="owner" if args.project else "none")
+    if not out.get("ok"):
+        return _err(out["error"])
+    conn.commit()
+    return _out({**out, "action": "filed"})
+
+
+def cmd_move_file(args) -> int:
+    conn = _get_db()
+    out = move_file(conn, args.id, args.project, quote=args.quote or "")
+    if not out.get("ok"):
+        return _err(out["error"])
+    conn.commit()
+    return _out({**out, "action": "moved"})
+
+
+def cmd_link_file(args) -> int:
+    conn = _get_db()
+    out = link_file_event(conn, args.id, args.event_id, args.event_title or "")
+    if not out.get("ok"):
+        return _err(out["error"])
+    conn.commit()
+    return _out({**out, "action": "linked"})
+
+
+def cmd_files(args) -> int:
+    conn = _get_db()
+    return _out(list_files(conn, project=args.project, since=args.since or "",
+                           query=args.query or "", limit=args.limit))
 
 
 # ── Reads ───────────────────────────────────────────────────────────────
@@ -704,7 +904,7 @@ def _tone_line(email: str, turn=None) -> str:
 
 
 def build_pack(pid: str, conn=None, max_messages: int = 8,
-               max_events: int = 10, *, turn=None) -> dict | None:
+               max_events: int = 10, *, turn=None, max_files: int = 5) -> dict | None:
     """The project's whole context for a model. `turn` is the owner's
     proof for a pack built into a chat turn he typed (_tone_line)."""
     conn = conn or _get_db()
@@ -741,6 +941,10 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
     links = [dict(r) for r in conn.execute(
         "SELECT url, title FROM project_links WHERE project_id=? "
         "ORDER BY added_at", (pid,))]
+    try:
+        files = list_files(conn, project=pid, limit=max_files)
+    except sqlite3.OperationalError:
+        files = []  # a connection opened before the files table
 
     lines = [f"# {d['name']} ({d['domain']}"
              + (f", {d['kind']}" if d.get("kind") else "") + ")"]
@@ -790,9 +994,12 @@ def build_pack(pid: str, conn=None, max_messages: int = 8,
             lines.append(f"- {str(m['received'])[:10]} {arrow} "
                          f"{m['from_email']}: {m['subject'][:70]}"
                          + (f" — {m['gist'][:90]}" if m["gist"] else ""))
+    if files:
+        lines += ["", "Files the user dropped (read one at its path):"]
+        lines += [file_line(f) for f in files]
     return {"project": pid, "brief": "\n".join(lines),
             "people": people, "open_items": open_items,
-            "events": events, "messages": messages, "links": links}
+            "events": events, "messages": messages, "links": links, "files": files}
 
 
 def cmd_pack(args) -> int:
@@ -1418,7 +1625,42 @@ def main() -> int:
     p.add_argument("--text", required=True)
     p.add_argument("--kind", choices=("note", "decision", "milestone",
                                       "status"), default="note")
+    p.add_argument("--file-id", dest="file_id", type=int,
+                   help="the dropped file the entry was read from (`files` lists them)")
     p.set_defaults(func=cmd_journal)
+
+    p = sub.add_parser("file-document", allow_abbrev=False,
+                       help="record a file the user handed over, under a project or none")
+    p.add_argument("--path", required=True)
+    p.add_argument("--project", help="a project id, or none")
+    p.add_argument("--name")
+    p.add_argument("--kind", choices=("transcript", "document", "spreadsheet", "image",
+                                      "unknown"))
+    p.add_argument("--gist", help="one line: what it is")
+    p.add_argument("--text-path", dest="text_path", help="its text, when kept apart")
+    p.set_defaults(func=cmd_file_document)
+
+    p = sub.add_parser("files", allow_abbrev=False,
+                       help="the files the user dropped, newest first")
+    p.add_argument("--project", help="one project's, or none for those with no project")
+    p.add_argument("--since", help="received on or after YYYY-MM-DD")
+    p.add_argument("--query", help="words in the name, the gist or the meeting")
+    p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_files)
+
+    p = sub.add_parser("move-file", allow_abbrev=False,
+                       help="put a file, its journal entries and its ledger rows in another project")
+    p.add_argument("--id", required=True, type=int)
+    p.add_argument("--project", required=True, help="a project id, or none")
+    p.add_argument("--quote", help="the owner's words that asked for the move")
+    p.set_defaults(func=cmd_move_file)
+
+    p = sub.add_parser("link-file", allow_abbrev=False,
+                       help="name the calendar event a transcript belongs to")
+    p.add_argument("--id", required=True, type=int)
+    p.add_argument("--event-id", dest="event_id", required=True)
+    p.add_argument("--event-title", dest="event_title")
+    p.set_defaults(func=cmd_link_file)
 
     p = sub.add_parser("get", allow_abbrev=False)
     p.add_argument("--project", required=True)
