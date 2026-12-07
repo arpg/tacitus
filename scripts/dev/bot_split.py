@@ -237,6 +237,16 @@ minute sweeps, and the watchdog of a dead connection.""",
                "_reconcile_vanished_drafts", "_resident_post_run_detection", "_resolve_dm_channel",
                "_smart_chunk", "_sweep_invite_offers", "_sweep_late_resident_drafts",
                "_sweep_offer_holds"]),
+
+    dict(module="doc_review_watch", title="Working documents under review",
+         doc="""Working documents under review (docs/ea/doc-review.md): the watcher that
+polls the open reviews and hands a submitted one to the EA in the
+document's own conversation; a merge gets one line there.""",
+         # The review URL's pattern stays in the bot, which makes it from the
+         # profile's review repository at its start.
+         spans=[("DOC_REVIEW_INTERVAL_S", "_doc_review_cli"), ("_doc_review_event", "doc_review_loop")],
+         bind=["CHANNEL_ID", "EA_BOT_HOME", "EA_BOT_SCRIPT_DIR", "EA_DIR", "FRONTEND",
+               "_DOC_REVIEW_URL_RE", "_USER_FIRST_NAME", "_channel_scope", "handle_message_async"]),
 ]
 
 BUILTINS = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__conditional_annotations__"}
