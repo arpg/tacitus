@@ -263,6 +263,21 @@ WRITERS = [
     W("plugin_install", lambda m, p: m._place_agent(_plugin_ctx(m, p.parent.parent),
                                                     _plugin_release(), p.parent.name, []),
       name="plugins/x/plugin.json"),
+    # meeting transcripts from a watched folder (docs/transcripts.md): the
+    # one file copied into the uploads, the offers index, a skip that
+    # empties the copy, the resident's view of the folder list
+    W("transcript_watch", lambda m, p: m.copy_to_inbox(
+        {"copy": str(p), "turns_file": str(p.parent / "turns.json")}, b"WEBVTT\n",
+        m._tf.Transcript("webvtt", [m._tf.Turn("Ana Ruiz", 0.0, 1.0, "Hello.")])),
+      name="uploads/transcripts/tr0123456789/call.vtt"),
+    W("transcript_offer", lambda m, p: m.update_index(
+        lambda idx: idx.update({"tr0123456789": {"id": "tr0123456789"}}), p.parents[2]),
+      name="uploads/transcripts/offers.json"),
+    W("transcript_offer", lambda m, p: m.erase_copy({"id": "tr0123456789", "copy": str(p)},
+                                                    p.parents[3]),
+      name="uploads/transcripts/tr0123456789/call.md"),
+    W("transcript_watch", lambda m, p: m.write_view({"folders": [], "auto_import": False}, {}, path=p),
+      name="state/transcript-folders.json", owner_seam="_owner"),
 ]
 
 # Modules with an owner write that no line above runs, and why.
