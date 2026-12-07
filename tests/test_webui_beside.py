@@ -381,7 +381,8 @@ def test_a_card_s_topic_in_the_dm_takes_taps_only_and_says_so(app):
     import webui_stub_server as W
     page, stub, errors = open_at(app, 1280)
     req = _request(stub, "Send this reply?")
-    page.evaluate(f"goTo({json.dumps(f'#/{W.DM}/{req['thread_key']}')})")
+    to = f"#/{W.DM}/{req['thread_key']}"
+    page.evaluate(f"goTo({json.dumps(to)})")
     expect(page.locator("#talk-name")).to_have_text("Action requests")
     expect(page.locator("#composer")).to_be_hidden()
     off = page.locator("#composer-off")
