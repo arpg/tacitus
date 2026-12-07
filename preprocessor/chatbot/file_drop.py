@@ -14,9 +14,9 @@ answered there with one receipt:
   - a file nothing can read gets a plain line that says so.
 
 A meeting transcript, once it has its project (or none), gets one model
-turn with a fixed instruction (filedrop_transcript_prompt): in the project's room,
-whose session holds the project's context, or in the drop's conversation
-when the project has no room or there is none. That turn records the
+turn with a fixed instruction (filedrop_transcript_prompt): in the
+project's room, whose session holds the project's context, or in the
+drop's conversation when the project has no room or there is none. That turn records the
 decisions in the project's journal and the obligations in the ledger, ties
 the meeting on the calendar to the file, and answers in five lines or
 fewer. It runs on the tier any message in that conversation runs on.
@@ -74,8 +74,8 @@ def filedrop_is_intake(msg) -> bool:
 
 
 def filedrop_start(channel: str, thread_ts: str, ts: str, files: list, typed: str) -> bool:
-    """File each dropped file on a thread of its own, off the event loop.
-    True: the message is handled here (also when it already was)."""
+    """File the dropped files in a worker, off the event loop. True: the
+    message is handled here (also when it already was)."""
     with _active_lock:
         if ts in _active_threads:
             return True
