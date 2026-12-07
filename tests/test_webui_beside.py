@@ -110,7 +110,7 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
     wait_for(lambda: page.evaluate("document.body.classList.contains('lensed')"))
     left = len(stub.home["left"])
     expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(left))
-    expect(page.locator(".h-shape")).to_contain_text(f"{left} more things wait outside this project.")
+    expect(page.locator(".h-shape")).to_contain_text(f"{left} things wait outside this project.")
     talk_open(page)
     expect(page.locator("#messages .msg")).to_contain_text(["Project notes live here."])
     expect(page.locator("#text")).to_have_attribute("placeholder", "Message Example project")
@@ -127,7 +127,8 @@ def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, wid
 def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     """An item belongs to a project when its project names the room's
     project (the bot's room row carries it) or the room itself; an overdue
-    item shows under every colour."""
+    item shows under every colour, in a list of its own under the
+    project's, so the project's count is the explorer's."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     p = home()
@@ -137,9 +138,10 @@ def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
     page, stub, errors = open_at(app, 1280, home=p)
     expect(page.locator(".h-greet")).to_be_visible()
     page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
-    rows = page.locator(".h-lens .h-items > li .h-title")
-    expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"], p["left"][3]["title"]])
-    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(f"{p['heads']['left']} (3)")
+    rows = page.locator(".h-lens .h-list:not(.h-late) .h-items > li .h-title")
+    expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"]])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text([f"{p['heads']['left']} (2)", "Overdue elsewhere (1)"])
+    expect(page.locator(".h-lens .h-late .h-items > li .h-title")).to_have_text([p["left"][3]["title"]])
     assert not errors, errors
 
 
@@ -148,16 +150,18 @@ def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     """The conversation is a channel of threads, as Slack's: each thread
     once, as its first message, oldest at the top and the newest by the box,
     with a reply line (how many replies, who wrote last, one line of it);
-    the header's search narrows the rows; a tap on a row opens its thread in
-    the pane with a row back; the channel's box starts a thread, and a
-    thread's box replies in it."""
+    under Everything the rooms' threads too, each with its project, and
+    Scheduling's only where they wait on the owner; the header's search
+    narrows the rows; a tap on a row opens its thread in the pane with a
+    row back; the channel's box starts a thread, and a thread's box replies
+    in it."""
     from playwright.sync_api import expect
     import webui_stub_server as W
     page, stub, errors = open_at(app, width)
     talk_open(page)
     firsts = {}
     for m in stub.messages:
-        if m["channel"] == W.MAIN:
+        if m["channel"] in (W.MAIN, W.ROOM):
             firsts.setdefault(m["thread_key"], m)
     order = [m["thread_key"] for m in sorted(firsts.values(), key=lambda m: (m["posted_at"], m["seq"]))]
     rows = page.locator("#messages .trow")
@@ -166,7 +170,10 @@ def test_the_conversation_lists_each_thread_once_and_a_row_opens_it(app, width):
     weekly = page.locator(f"#messages .trow[data-thread='{W.WEEKLY}']")
     expect(weekly.locator(".rline .r-n")).to_have_text("2 replies")
     expect(weekly.locator(".rline .r-text")).to_have_text("Wednesday has a review.")
-    expect(page.locator("#messages")).not_to_contain_text("Finding a time for the review.")  # Scheduling's: its own place
+    expect(page.locator("#messages")).not_to_contain_text("Finding a time for the review.")  # Scheduling's waits on the other side
+    notes = next(m for m in stub.messages if m["text"] == "Project notes live here.")
+    expect(page.locator(f"#messages .trow[data-thread='{notes['thread_key']}'] .r-proj")).to_have_text("Example project")
+    expect(weekly.locator(".r-proj")).to_have_count(0)  # the EA channel's own: no tag
     page.click("#talk-find")
     page.fill("#talk-q", "weekly plan")
     expect(rows).to_have_count(1)

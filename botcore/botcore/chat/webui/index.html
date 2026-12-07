@@ -54,6 +54,7 @@
     </button>
     <div class="t-heads"><span id="talk-name"></span>
       <button type="button" id="to-channel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="channel-back-name"></span></button>
+      <a id="thread-proj" class="room" href="#/" hidden></a>
       <h2 id="thread-title" hidden></h2><span id="talk-last"></span></div>
     <input id="talk-q" type="search" placeholder="Search this conversation" autocomplete="off" aria-label="Search this conversation">
     <span id="talk-count" class="badge" hidden></span>
@@ -63,6 +64,7 @@
   </header>
   <div id="talk-scrim" class="scrim" hidden></div>
   <div id="messages" class="scroll" aria-live="polite"></div>
+  <div id="active" role="group" aria-label="Active now" hidden></div>
   <form id="composer" autocomplete="off">
     <div id="editing" hidden><span>Editing your message</span>
       <button type="button" id="edit-cancel" class="btn small plain">Cancel</button></div>

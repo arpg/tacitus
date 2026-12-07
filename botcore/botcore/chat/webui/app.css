@@ -247,6 +247,22 @@ body.lensed #to-channel span::before { content: ""; display: inline-block; width
 .rline.unread .r-n { font-weight: 700; }
 .rline .badge { margin-left: auto; }
 .empty.first { display: grid; gap: 8px; justify-items: start; max-width: 520px; margin: 24px auto; }
+/* Everything (docs/webchat.md, Everything): a row's project as a small tag in its first message's line; an open
+   thread's project in its header, a tap that picks it; Active now, one line above the box. */
+.r-proj { min-width: 0; max-width: 55%; overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+#thread-proj { display: inline-flex; align-items: center; justify-self: start; min-width: 0; max-width: 100%; min-height: 28px; padding: 0 10px;
+  border: 1px solid var(--border-strong); border-radius: 999px; color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none; }
+#thread-proj span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#thread-proj[hidden] { display: none; }
+#thread.away .t-heads { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } #thread.away #thread-title { grid-column: 1 / -1; }
+#active { display: flex; align-items: center; gap: 6px; padding: 6px 8px 0; overflow: hidden; border-top: 1px solid var(--border); background: var(--panel); }
+#active[hidden], body:is(.kb, .low) #active { display: none; }
+#active .act, #act-all { flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--panel); color: var(--text); font: inherit; font-size: 13px; text-decoration: none; white-space: nowrap; cursor: pointer; }
+#active .act { max-width: 12em; } #active .act span { overflow: hidden; text-overflow: ellipsis; }
+#act-all { color: var(--muted); font-weight: 600; } #act-all[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+#act-all .n { margin-left: 4px; }
+@media (pointer: coarse) { #active .act, #act-all, #thread-proj { min-height: 44px; } }
 /* A popover over the conversation dims the rest of the screen: the conversation under it, and Home and the top bar
    beside it. A tap on the dim closes the popover (app.js, popOpen). */
 .scrim { background: var(--dim); }
@@ -712,7 +728,7 @@ a.file-link .file-name { color: var(--accent); }
   body:not(.no-home):not(.flat) #thread > .bar::before { content: ""; position: absolute; top: 5px; left: calc(50% - 20px); width: 40px; height: 4px;
     border-radius: 2px; background: var(--border-strong); }
   body:not(.no-home):not(.talk):not(.flat) #thread > .bar { cursor: pointer; border-bottom: 0; }
-  body:not(.no-home):not(.talk):not(.flat) :is(#messages, #thread-state, #to-claude, #thread-title, #to-channel, #talk-find) { display: none; }
+  body:not(.no-home):not(.talk):not(.flat) :is(#messages, #thread-state, #to-claude, #thread-title, #to-channel, #thread-proj, #talk-find, #active) { display: none; }
   body:not(.no-home):not(.talk):not(.flat) #talk-last { display: block; }
   body:not(.no-home):not(.talk):not(.flat) #composer { border-top: 0; }
   body.talk:not(.flat) #thread { top: var(--sheet-top, 120px); }
@@ -779,6 +795,7 @@ body.talk-full #thread > .bar { position: absolute; height: var(--bar-h); flex-w
 body.talk-full .t-heads { flex-basis: auto; }
 /* One row: an open thread's way back and its title side by side. */
 body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; gap: 6px; } body.talk-full #to-channel { flex: none; max-width: 45%; } body.talk-full #thread-title { flex: 1; min-width: 0; }
+body.talk-full #to-channel { flex-shrink: 1; min-width: 0; } body.talk-full #thread-proj { flex: 0 1 auto; max-width: 35%; }
 body.talk-full #messages { padding-top: calc(var(--bar-h) + 4px); }
 body.home-full #threads { grid-area: 1 / 1 / -1 / -1; }
 html:has(> body.talk-full) { background: var(--panel); }
