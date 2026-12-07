@@ -1,0 +1,357 @@
+"""Home beside the conversation (docs/webchat.md, Home beside the
+conversation), as a person sees it: the top bar with the projects' colours,
+Home at the left and the one conversation beside it (on a phone, a bar at
+Home's foot that slides up), each project's own conversation and Home
+narrowed to it, Earlier and New topic, the project tag on a new message,
+the bot's offer to move a topic, a request's card opened in place on Home,
+To read, and a project's menu. At the owner's widths (382, 594, 669 and 951,
+a folded phone) and a computer's, in light and dark. Made-up data only."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS))
+import home_fixtures as F  # noqa: E402
+from webui_browser import (  # noqa: E402,F401  (the fixtures)
+    SIDEWAYS, SMALL_TARGETS, _request, app, browser, echoed, settled, stub_factory, wait_for,
+)
+
+WIDTHS = {382: 800, 594: 820, 669: 820, 951: 700, 1280: 820}
+TOUCH = {"has_touch": True, "is_mobile": True, "device_scale_factor": 2}
+
+
+def home():
+    import webui_stub_server as W
+    return F.payload("normal", dm=W.DM, main=W.MAIN)
+
+
+def open_at(app, width, scheme="light", **kw):
+    """The app on Home as the bot builds it, at `width` (a touch screen below 1000px)."""
+    import webui_stub_server as W
+    ctx = {"timezone_id": F.ZONE_NAME, "color_scheme": scheme, **(TOUCH if width < 1000 else {})}
+    kw.setdefault("home", home())
+    kw.setdefault("home_src", lambda tz: F.sources("normal", dm=W.DM, main=W.MAIN))
+    return app(viewport={"width": width, "height": WIDTHS.get(width, 820)}, context=ctx, **kw)
+
+
+def talk_open(page):
+    """The conversation in view: beside Home on a wide screen, slid up on a narrow one."""
+    from playwright.sync_api import expect
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
+    if not page.evaluate("talkShown()"):
+        page.click("#thread > .bar")
+    expect(page.locator("#messages")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", list(WIDTHS))
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_home_and_the_conversation_share_the_screen_at_every_width(app, width, scheme):
+    """Home is the main screen with the conversation beside it from 900px,
+    and below that a bar at Home's foot (the conversation's name, its last
+    line, its box) that slides up with a tap and down with the chevron. The
+    top bar has the colours, Find or ask, the light and Settings. Nothing
+    scrolls sideways, and on a touch screen each control is 44px high."""
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, width, scheme)
+    expect(page.locator(".h-greet")).to_be_visible()
+    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    expect(page.locator("#text")).to_be_visible()
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message Tacitus")
+    wide = width >= 900
+    if wide:
+        expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")  # the newest topic, beside Home
+        box = page.locator("#thread").bounding_box()
+        assert box["x"] > page.locator("#threads").bounding_box()["x"]
+    else:
+        expect(page.locator("#messages")).to_be_hidden()
+        expect(page.locator("#talk-last")).to_have_text("notes.pdf")
+        expect(page.locator("#search-open .long")).to_be_hidden()
+        page.click("#thread > .bar")
+        expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
+        top = page.locator("#thread").bounding_box()["y"]
+        assert top >= page.locator("#channel-list").bounding_box()["y"] + 30  # under the colours
+        if width >= 594:
+            assert top >= WIDTHS[width] * 0.3  # Home stays in view above it
+        page.click("#back")
+        expect(page.locator("#messages")).to_be_hidden()
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    if width < 1000:
+        settled(page)
+        wait_for(lambda: page.evaluate(SMALL_TARGETS), equals=[])
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_colour_narrows_home_and_opens_the_project_s_own_conversation(app, width):
+    """A project's colour turns Home to that project (its name in its
+    colour, its items, anything overdue) and puts its own conversation (the
+    room, its newest topic) beside it; the Everything chip counts what waits
+    outside, and Show everything goes back."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    expect(page.locator(".h-greet")).to_be_visible()
+    room = page.locator("#channel-list .chip.room", has_text="example-project")
+    room.click()
+    topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
+    expect(page).to_have_url(f"{page.url.split('#')[0]}#/{W.ROOM}/{topic['thread_key']}")  # the room's newest topic
+    expect(page.locator(".h-lens .h-greet")).to_have_text("example-project")
+    expect(room).to_have_attribute("aria-current", "true")
+    expect(page.locator("#talk-name")).to_have_text("example-project")
+    wait_for(lambda: page.evaluate("document.body.classList.contains('lensed')"))
+    left = len(stub.home["left"])
+    expect(page.locator("#channel-list .chip").first.locator(".badge")).to_have_text(str(left))
+    expect(page.locator(".h-shape")).to_contain_text(f"{left} more things wait outside this project.")
+    talk_open(page)
+    expect(page.locator("#messages .msg")).to_contain_text(["Project notes live here."])
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    expect(page.locator("#tag")).to_be_hidden()  # a message here is the project's already
+    if width < 900:
+        page.click("#back")
+    page.get_by_role("link", name="Show everything").click()
+    expect(page.locator("#channel-list .chip.on")).to_have_text("Everything")
+    expect(page.locator(".h-lens")).to_have_count(0)
+    expect(page.locator("#talk-name")).to_have_text("Tacitus")
+    assert not errors, errors
+
+
+def test_home_narrows_to_the_items_of_the_project_by_its_name(app):
+    """An item belongs to a project when its project names the room's
+    project (the bot's room row carries it) or the room itself; an overdue
+    item shows under every colour."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    p = home()
+    p["left"][1]["project"] = "Example project"  # the room's project, by the store's name
+    p["left"][2]["project"] = "example-project"  # the room's own name
+    p["left"][3]["urgency"] = "overdue"
+    page, stub, errors = open_at(app, 1280, home=p)
+    expect(page.locator(".h-greet")).to_be_visible()
+    page.goto(page.url.split("#")[0] + f"#/{W.ROOM}")
+    rows = page.locator(".h-lens .h-items > li .h-title")
+    expect(rows).to_have_text([p["left"][1]["title"], p["left"][2]["title"], p["left"][3]["title"]])
+    expect(page.locator(".h-lens .h-list-head h2")).to_have_text(f"{p['heads']['left']} (3)")
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_earlier_lists_the_topics_finds_them_and_new_topic_starts_one(app, width):
+    """Earlier lists the conversation's topics (the EA channel's with
+    Scheduling's under Everything, the room's in a project), newest first;
+    its box finds them by their words; one opens beside Home. New topic
+    starts an empty one, which the first message names."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    talk_open(page)
+    page.click("#earlier")
+    rows = page.locator("#earlier-list .thread-item")
+    expect(rows.first).to_contain_text("Here is the figure.")
+    expect(page.locator("#earlier-list")).to_contain_text("Finding a time for the review.")  # Scheduling's
+    expect(page.locator("#earlier-list .t-chan").first).to_be_visible()
+    page.fill("#earlier-q", "weekly plan")
+    expect(rows).to_have_count(1)
+    rows.first.click()
+    expect(page.locator("#earlier-box")).to_be_hidden()
+    expect(page.locator("#messages .msg").first).to_contain_text("Weekly plan")
+    expect(page.locator("#thread-title")).to_contain_text("Weekly plan")
+    page.click("#new-thread")
+    expect(page.locator("#thread-title")).to_have_text("New topic")
+    expect(page.locator("#text")).to_be_focused()
+    page.fill("#text", "A new thing to ask")
+    page.press("#text", "Enter")
+    echoed(page, stub, "A new thing to ask")
+    wait_for(lambda: stub.posts[-1], equals={"channel": W.MAIN, "text": "A new thing to ask", "thread_key": None, "file": None})
+    expect(page.locator("#thread-title")).to_have_text("A new thing to ask")
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_tagged_message_goes_to_the_project_s_conversation(app, width):
+    """The tag beside the box sends a new message to a project's
+    conversation (its room's newest topic), where its turn has the
+    project's context; that conversation is on show after, and the tag is
+    back to No project. New project asks the bot for a room."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    talk_open(page)
+    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: none. Pick one")
+    page.click("#tag")
+    box = page.locator("#tag-box")
+    expect(box.get_by_role("button", name="New project")).to_be_visible()
+    box.get_by_role("button", name="example-project").click()
+    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: example-project. Change it")
+    expect(page.locator("#text")).to_have_attribute("placeholder", "Message example-project")
+    page.fill("#text", "Add the field notes to the paper")
+    page.press("#text", "Enter")
+    room_topic = next(m for m in stub.messages if m["channel"] == W.ROOM and m["text"] == "Project notes live here.")
+    wait_for(lambda: stub.posts[-1], equals={"channel": W.ROOM, "text": "Add the field notes to the paper",
+                                             "thread_key": room_topic["thread_key"], "file": None})
+    expect(page.locator("#talk-name")).to_have_text("example-project")
+    expect(page.locator("#messages .msg").last).to_contain_text("Stub reply to: Add the field notes")
+    expect(page.locator("#text")).to_have_value("")
+    page.locator("#channel-list .chip").first.click()
+    expect(page.locator("#tag")).to_have_attribute("aria-label", "Project: none. Pick one")
+    talk_open(page)
+    page.click("#tag")
+    page.locator("#tag-box").get_by_role("button", name="New project").click()
+    expect(page.locator("#room")).to_be_visible()
+    page.fill("#room-name", "Spring workshop")
+    page.click("#room-open")
+    wait_for(lambda: stub.posts[-1]["text"], equals="open a room for Spring workshop")
+    expect(page.locator("#channel-list .chip.room", has_text="spring-workshop")).to_be_visible()
+    assert not errors, errors
+
+
+def test_a_new_topic_that_names_a_project_offers_to_move_it_there(app):
+    """When a new topic's words name a project with a room (the bot's own
+    pack match), the reply carries one offer: Move this sends the topic's
+    words to that project's conversation; Not now leaves it. Nothing moves
+    by itself."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    page.click("#new-thread")
+    page.fill("#text", "Where does the example project stand?")
+    page.press("#text", "Enter")
+    echoed(page, stub, "Where does the example project stand?")
+    offer = page.locator("#messages .suggest")
+    expect(offer).to_contain_text("This sounds like Example project.")
+    assert [p["channel"] for p in stub.posts] == [W.MAIN]  # nothing moved
+    offer.get_by_role("button", name="Not now").click()
+    expect(offer).to_have_count(0)
+    page.click("#new-thread")
+    page.fill("#text", "And the example project budget?")
+    page.press("#text", "Enter")
+    echoed(page, stub, "And the example project budget?")
+    page.locator("#messages .suggest").get_by_role("button", name="Move this to example-project").click()
+    wait_for(lambda: stub.posts[-1]["channel"], equals=W.ROOM)
+    assert stub.posts[-1]["text"] == "And the example project budget?"
+    expect(page.locator("#talk-name")).to_have_text("example-project")
+    page.click("#new-thread")  # in the room: no offer for a topic there
+    page.fill("#text", "The example project again")
+    page.press("#text", "Enter")
+    echoed(page, stub, "The example project again")
+    expect(page.locator("#messages .suggest")).to_have_count(0)
+    assert not errors, errors
+
+
+@pytest.mark.parametrize("width", [382, 1280])
+def test_a_request_s_card_opens_in_place_on_home_and_sends_from_there(app, width):
+    """A request that waits for a tap is an item on Home; a tap opens its
+    card there, in place, with the same buttons on the card's own route.
+    A link to the card (the bot's pointer) opens the item."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, width)
+    card = _request(stub, "Send this reply?")
+    p = home()
+    href = f"#/{W.DM}/{card['thread_key']}/{card['id']}"
+    p["left"][0]["href"] = href
+    stub.set_home(p)
+    stub.items["request:w41"] = {**stub.real.item("request:w41"), "goto": href}
+    first = page.locator(".h-main .h-block").first
+    first.locator(".h-item").click()
+    expect(first.locator(".h-req .card")).to_contain_text("Send this reply?")
+    expect(first.get_by_role("link", name="Open its card")).to_have_count(0)
+    first.locator(".h-req .card").get_by_role("button", name="Send").click()
+    wait_for(lambda: [c["action_id"] for c in stub.clicks], equals=["send"])
+    first.locator(".h-item").click()
+    expect(first.locator(".h-body")).to_be_hidden()
+    page.evaluate(f"goTo({json.dumps(href)})")
+    expect(first.locator(".h-item")).to_have_attribute("aria-expanded", "true")
+    assert not errors, errors
+
+
+def test_to_read_lists_the_digests_and_opens_one_beside_home(app):
+    """Mail digests are To read at the side of Home, newest first, each
+    opening beside Home with the line that says the bot reads no reply."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    stub.emit_bot(W.DIGEST, ":newspaper: Your morning digest: two worth a look.")
+    read = page.locator(".h-read")
+    expect(read.locator(".h-title").first).to_contain_text("Your morning digest: two worth a look.")
+    read.locator("a.h-row").first.click()
+    expect(page.locator("#talk-name")).to_have_text("Mail digests")
+    expect(page.locator("#composer-off")).to_have_text("Tacitus posts your mail digests here; it does not read replies.")
+    expect(page.locator("#composer")).to_be_hidden()
+    assert not errors, errors
+
+
+def test_more_holds_every_project_and_a_colour_s_menu_renames_archives_and_brings_back(app):
+    """More lists the projects, the archived ones and New project; a
+    right-click on a colour opens its menu, which renames it, gives it a
+    colour, archives it after one question and brings it back."""
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    page.click("#all-rooms")
+    menu = page.locator("#room-menu")
+    expect(menu.locator("h2")).to_have_text("Projects")
+    expect(menu.get_by_role("button", name="old-project")).to_be_visible()
+    menu.get_by_role("button", name="example-project").click()
+    menu.get_by_role("button", name="Rename").click()
+    page.fill("#room-menu-name", "Ocean paper")
+    menu.get_by_role("button", name="Save").click()
+    wait_for(lambda: stub.room_changes[-1], equals={"id": W.ROOM, "name": "ea-Ocean paper"})
+    chip = page.locator("#channel-list .chip.room", has_text="Ocean paper")
+    expect(chip).to_be_visible()
+    chip.click(button="right")
+    menu.get_by_role("button", name="Color 7 of 29").click()
+    wait_for(lambda: stub.room_changes[-1], equals={"id": W.ROOM, "color": "#00A2FF"})
+    chip.click(button="right")
+    menu.get_by_role("button", name="Archive").click()
+    expect(menu).to_contain_text("Archive Ocean paper?")
+    menu.get_by_role("button", name="Archive").click()
+    expect(page.locator("#channel-list .chip.room")).to_have_count(0)
+    page.click("#all-rooms")
+    menu.get_by_role("button", name="Ocean paper").click()
+    menu.get_by_role("button", name="Bring back").click()
+    expect(page.locator("#channel-list .chip.room", has_text="Ocean paper")).to_be_visible()
+    assert not errors, errors
+
+
+def test_a_long_press_on_a_colour_opens_its_menu_as_a_sheet_on_a_phone(app):
+    from playwright.sync_api import expect
+    page, stub, errors = open_at(app, 382)
+    chip = page.locator("#channel-list .chip.room").first
+    box = chip.bounding_box()
+    page.mouse.move(box["x"] + 20, box["y"] + 10)
+    page.evaluate("""() => { const el = document.querySelector('#channel-list .chip.room');
+        el.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, clientX: 10, clientY: 10 })); }""")
+    expect(page.locator("#room-menu")).to_be_visible()
+    expect(page.locator("#room-menu h2")).to_have_text("example-project")
+    sheet = page.locator("#room-menu").bounding_box()
+    assert abs(sheet["y"] + sheet["height"] - WIDTHS[382]) < 2  # docked to the bottom
+    assert not errors, errors
+
+
+def test_a_muted_project_shows_a_grey_count_and_leaves_the_title_alone(app):
+    from playwright.sync_api import expect
+    import webui_stub_server as W
+    page, stub, errors = open_at(app, 1280)
+    stub.change_room(W.ROOM, muted=True)
+    chip = page.locator("#channel-list .chip.room").first
+    stub.emit_bot(W.ROOM, "A note for the project.")
+    expect(chip.locator(".badge")).to_have_class("badge muted")
+    expect(page).to_have_title("(2) Tacitus")  # the weekly plan's two replies alone
+    assert not errors, errors
+
+
+def test_without_home_the_conversation_takes_the_screen(app):
+    from playwright.sync_api import expect
+    page, stub, errors = app(viewport={"width": 382, "height": 800}, context=TOUCH)
+    expect(page.locator("body")).to_have_class("no-home")
+    expect(page.locator("#threads")).to_be_hidden()
+    expect(page.locator("#messages .msg").last).to_contain_text("notes.pdf")
+    expect(page.locator("#back")).to_be_hidden()
+    wait_for(lambda: page.evaluate(SIDEWAYS), equals=[0, 0])
+    assert not errors, errors

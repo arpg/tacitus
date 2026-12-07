@@ -221,7 +221,14 @@ def key_of(stub, title):
 
 
 def open_thread(page, title):
-    page.click(f".thread-item:has-text({json.dumps(title)})")
+    """Opens, beside Home, the topic whose card in Earlier starts with
+    `title`: the conversation slid up first on a narrow screen."""
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
+    if not page.evaluate("talkShown()"):
+        page.click("#thread > .bar")
+    if page.locator("#earlier-box").is_hidden():
+        page.click("#earlier")
+    page.click(f"#earlier-list .thread-item:has-text({json.dumps(title)})")
     page.wait_for_selector("#messages .msg")
 
 
@@ -244,11 +251,10 @@ def frames(page):
 
 
 def drawer_drawn(page):
-    """Once the drawer is drawn with Recent. The app reads Recent 300 ms
-    after it starts (recentSoon) and draws the drawer again, which replaces
-    every row in it; a step that holds a row (scroll_into_view_if_needed,
-    a bounding box) taken before then fails with the row detached."""
-    wait_for(lambda: page.evaluate("S.recentAsOf >= 0"))
+    """Once the app has drawn its first screen (the colours, Home and the
+    conversation beside it) and no call is on its way: a step that holds an
+    element (scroll_into_view_if_needed, a bounding box) waits for this."""
+    wait_for(lambda: page.evaluate("S.ready && S.placed"))
     settled(page)
 
 
@@ -289,7 +295,7 @@ SUBS = [{"id": "s1", "host": "push.example.com", "created_at": 1767225600, "last
 
 # The controls a finger presses, and the ones under 44px of the visible ones.
 SMALL_TARGETS = """() => [...document.querySelectorAll(
-    'button, select, textarea, summary, a.chan, a.thread-item, label.toggle')].filter((el) => {
+    'button, select, textarea, summary, #channel-list .chip, a.thread-item, label.toggle')].filter((el) => {
   const r = el.getBoundingClientRect();
   if (!r.width || getComputedStyle(el).visibility === 'hidden' || r.bottom < 0 || r.top > innerHeight) return false;
   return r.height < 44 || (el.classList.contains('icon') && r.width < 44);
