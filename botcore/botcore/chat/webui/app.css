@@ -794,8 +794,8 @@ body.talk-full #thread { --bar-h: calc(max(4px, env(safe-area-inset-top)) + 49px
 body.talk-full #thread > .bar { position: absolute; height: var(--bar-h); flex-wrap: nowrap; padding: max(4px, env(safe-area-inset-top)) 8px 4px; border-radius: 0; }
 body.talk-full .t-heads { flex-basis: auto; }
 /* One row: an open thread's way back and its title side by side. */
-body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; gap: 6px; } body.talk-full #to-channel { flex: none; max-width: 45%; } body.talk-full #thread-title { flex: 1; min-width: 0; }
-body.talk-full #to-channel { flex-shrink: 1; min-width: 0; } body.talk-full #thread-proj { flex: 0 1 auto; max-width: 35%; }
+body.talk-full #thread.in-thread .t-heads { display: flex; align-items: center; gap: 6px; } body.talk-full #to-channel { flex: 0 1 auto; min-width: 0; max-width: 45%; }
+body.talk-full #thread-title { flex: 1; min-width: 0; } body.talk-full #thread-proj { flex: 0 1 auto; max-width: 35%; }
 body.talk-full #messages { padding-top: calc(var(--bar-h) + 4px); }
 body.home-full #threads { grid-area: 1 / 1 / -1 / -1; }
 html:has(> body.talk-full) { background: var(--panel); }

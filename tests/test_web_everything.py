@@ -104,7 +104,7 @@ def test_active_now_holds_what_waits_and_what_the_order_buries(tmp_path):
     stale_reply = _say(s, "main", "Long ago.", now - 30 * DAY)
     _say(s, "main", "Also long ago.", now - 29 * DAY, key=stale_reply["thread_key"], author="bot")
     active = [(r["channel"], r["thread_key"]) for r in s.everything()["active"]]
-    assert active == [("r1", old["thread_key"]), ("r1", hour["thread_key"])]  # newest move first
+    assert active == [("r1", hour["thread_key"]), ("r1", old["thread_key"])]  # what waits first, then what a reply woke
 
 
 def test_the_route_answers_the_list_with_hidden_rooms_left_out(tmp_path):

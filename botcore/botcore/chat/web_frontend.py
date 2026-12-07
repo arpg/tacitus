@@ -1622,7 +1622,8 @@ class WebStore:
         card in `live`), and the ones begun before the last ACTIVE_S with a
         reply in it, which a channel's order leaves where they began (one
         begun since is at the list's foot); Scheduling's only for the
-        first. Newest move first, ACTIVE_CAP at most, each a thread row."""
+        first. What waits first, then newest move first, ACTIVE_CAP at most,
+        each a thread row."""
         moved: dict[tuple[str, str], float] = {}
         for r in self._all("SELECT channel, thread_key, MAX(posted_at) AS t FROM messages "
                            "WHERE posted_at > ? GROUP BY channel, thread_key", (time.time() - ACTIVE_S,)):
@@ -1638,7 +1639,7 @@ class WebStore:
         for r in live:
             moved[(r["channel"], r["thread_key"])] = max(moved.get((r["channel"], r["thread_key"]), 0.0), r["posted_at"] or 0.0)
         out, since = [], time.time() - ACTIVE_S
-        for (ch, key), _t in sorted(moved.items(), key=lambda kv: -kv[1]):
+        for (ch, key), _t in sorted(moved.items(), key=lambda kv: (kv[0] not in waits, -kv[1])):
             if len(out) >= ACTIVE_CAP:
                 break
             got = self._all(self._THREAD_ROW, (ch, key))

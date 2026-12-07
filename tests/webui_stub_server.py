@@ -1199,8 +1199,8 @@ class Stub:
         hidden), and Scheduling's that wait on the owner (needs you, or a
         card that waits), newest first message first, a page before
         `before`; `active` (the first page only) the ones that wait on the
-        owner, or begun before the last day with a reply in it, newest move
-        first."""
+        owner, then the ones begun before the last day with a reply in it,
+        the newest move first in each."""
         with self.cond:
             rows, now = [], time.time()
             for cid, c in self.channels.items():
@@ -1211,10 +1211,10 @@ class Stub:
                     if c["kind"] != "sched" or waits:
                         rows.append((p, c["kind"], waits and not (p["state"] == "needs_you" and p["stale"] and not p["waiting"])))
             page = sorted([p for p, _k, _w in rows if before is None or p["seq"] < before], key=lambda p: -p["seq"])[:limit]
-            moved = [p for p, k, w in rows if w or (k != "sched" and p["reply_count"] and p["last_at"] > now - 86400
-                                                    and p["posted_at"] < now - 86400)]
-            moved.sort(key=lambda p: -p["last_at"])
-            return {"threads": page, "active": moved[:30] if before is None else [], "as_of": self.eseq}
+            moved = [(not w, -p["last_at"], p) for p, k, w in rows if w or (
+                k != "sched" and p["reply_count"] and p["last_at"] > now - 86400 and p["posted_at"] < now - 86400)]
+            moved.sort(key=lambda x: x[:2])
+            return {"threads": page, "active": [p for *_k, p in moved[:30]] if before is None else [], "as_of": self.eseq}
 
     def recent(self, limit: int = 20) -> dict:
         """The drawer's Recent list in one snapshot, as the bot gives it."""

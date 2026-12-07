@@ -2510,14 +2510,15 @@ function ingest(m, created = true, seq = 0) {
   }
   // Its thread's row, in its channel's list and in Everything's (a conversation's thread, or Scheduling's that waits).
   const rows = new Map(), c = chan(m.channel);
-  for (const key of [m.channel, EVERY]) {
-    const th = S.threads.get(key);
+  for (const list of [m.channel, EVERY]) {
+    const th = S.threads.get(list);
     if (!th) continue;
     let row = th.list.find((x) => sameRow(x, m.channel, tk));
-    if (!row && key === EVERY && !(everyPlace(c) && (c.kind !== 'sched' || liveCard(merged)))) continue;
+    if (!row && list === EVERY && !(everyPlace(c) && (c.kind !== 'sched' || liveCard(merged)))) continue;
+    if (!row && list === EVERY && rows.has(m.channel)) { th.list.push(row = { ...rows.get(m.channel) }); rows.set(EVERY, row); continue; }
     if (!row) {
       th.list.push(row = { ...m, reply_count: 0, last_at: m.posted_at });
-      if (m.id !== tk && (key === m.channel || !S.threads.has(m.channel))) fixParent(m.channel, tk);
+      if (m.id !== tk && (list === m.channel || !S.threads.has(m.channel))) fixParent(m.channel, tk);
     } else {
       if (row.id === m.id) Object.assign(row, m, { reply_count: m.reply_count ?? row.reply_count });
       else if (isNew) row.reply_count = (row.reply_count || 0) + 1;
@@ -2530,7 +2531,7 @@ function ingest(m, created = true, seq = 0) {
       row.cards = (row.cards || []).filter((x) => x.id !== m.id);
       if (liveCard(merged)) row.cards.push(merged);
     }
-    rows.set(key, row);
+    rows.set(list, row);
   }
   const viewing = m.channel === S.channel && tk === S.thread;
   // A message counts once, when the bot's counts do not take it in yet (a post's answer, an event after them), as the
