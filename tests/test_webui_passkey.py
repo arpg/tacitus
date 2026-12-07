@@ -137,6 +137,13 @@ def _send(page, req):
     return card
 
 
+def _answered(page, req):
+    """Once the bot's status line for the card `req` is drawn in its place:
+    the next Send waits for it, as a person sees the card answered."""
+    from playwright.sync_api import expect
+    expect(page.locator(f"#messages .msg[data-id='{req['id']}']")).to_contain_text("Done: approve_send.")
+
+
 def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_nothing(app):
     """The first Send is signed by the device and its answer carries the
     day pass, which the app keeps on the device. The second Send carries
@@ -162,6 +169,7 @@ def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_noth
     # sealed in IndexedDB with a key the page cannot export; Web Storage holds none of it
     wait_for(lambda: page.evaluate("JSON.stringify(Object.entries(localStorage)).includes('the-pass-of-the-day')"), equals=False)
     wait_for(lambda: page.evaluate("idb('readonly', (st) => st.get('send-pass')).then((r) => r.key.extractable)"), equals=False)
+    _answered(page, reqs[0])
 
     # No authenticator now: a Send that asked the device would fail.
     for a in cdp.send("WebAuthn.getCredentials", {"authenticatorId": _auth_id(cdp)})["credentials"]:
@@ -170,6 +178,7 @@ def test_one_signed_send_gives_the_device_a_day_pass_and_the_next_send_asks_noth
     wait_for(lambda: len(stub.clicks), equals=2)
     assert stub.clicks[1]["id"] == reqs[1]["id"]
     assert stub.clicks[1]["proof"] == {"challenge": stub.proof_ask["challenge"], "pass": stub.day_pass}
+    _answered(page, reqs[1])
 
     # The bot ends the pass (the gate restarted): the app drops it and asks the device, which has no key now.
     stub.day_pass = "another-pass-0123456789abcdefghijklmnopqrs"
