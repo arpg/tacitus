@@ -152,7 +152,7 @@ body.lensed #channels { box-shadow: inset 0 -3px 0 var(--lens); }
 }
 /* The conversation scrolls under its header, which is opaque: nothing that scrolls beneath it shows through its
    words. The header names the conversation (the assistant, or the project in its colour) over its topic. */
-#thread > .bar { position: absolute; inset: 0 0 auto; z-index: 2; height: var(--bar-h); padding-top: 4px; }
+#thread > .bar { position: absolute; inset: 0 0 auto; z-index: 2; flex: none; height: var(--bar-h); padding-top: 4px; } /* in a column it never shrinks under its buttons */
 .bar h1, .bar h2 {
   flex: 1;
   margin: 0;
@@ -470,6 +470,7 @@ a.file-link .file-name { color: var(--accent); }
   background: var(--panel);
 }
 #composer.busy { opacity: .7; }
+#text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* a long project's name: one line */
 #text {
   flex: 1;
   min-width: 0;

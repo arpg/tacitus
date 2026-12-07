@@ -2451,6 +2451,7 @@ function note(text) { $('composer-note').textContent = text || ''; }
 
 function grow() {
   const ta = $('text');
+  if (!ta.value) { ta.style.height = ''; return; } // empty: one row, however long the box's hint
   ta.style.height = 'auto';
   ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
 }
