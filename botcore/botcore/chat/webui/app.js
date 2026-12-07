@@ -1200,6 +1200,7 @@ function fitEarlier() {
   const foot = Math.min(pane.bottom, vv && vv.height > 0 ? vv.offsetTop + vv.height : innerHeight);
   box.style.top = `${Math.round(bar.bottom - pane.top)}px`; // flush with the header: nothing of the conversation between
   box.style.setProperty('--pop-room', `${Math.max(120, Math.round(foot - bar.bottom - 8))}px`);
+  box.classList.toggle('short', foot - bar.bottom < 300); // too short for a list under the field: the whole box scrolls
 }
 function closeEarlier() {
   if (POP.open && POP.open.from === $('earlier')) { popClose(false); return; }
@@ -2416,6 +2417,7 @@ function note(text) { $('composer-note').textContent = text || ''; }
 
 function grow() {
   const ta = $('text');
+  if (!ta.value) { ta.style.height = ''; return; } // empty: one row, however long the box's hint
   ta.style.height = 'auto';
   ta.style.height = Math.min(ta.scrollHeight, 200) + 'px';
 }
