@@ -8887,6 +8887,9 @@ def _pending_events_poller():
              + PUBLISH_ACTION_FILES + GOOGLE_SIGNIN_ACTION_FILES + BROWSER_ACTION_FILES)
     threads_runs = _run_posts_recorded()
     while True:
+        # The watched transcript folders' minute (preprocessor/chatbot/transcripts.py):
+        # their pass runs in a worker of its own, so it never holds this sweep.
+        transcripts_tick()
         try:
             if threads_runs and _scheduled_run_active():
                 time.sleep(60)  # its cards wait for the post it makes at its end
@@ -15721,7 +15724,7 @@ from preprocessor.chatbot.file_drop import (  # noqa: E402,F401
     FILEDROP_FILED_CARD, FILEDROP_ASK_CARD, FILEDROP_USER, FILEDROP_MAX_FILES, _FILEDROP_PICK_BLOCK,
     filedrop_is_intake, filedrop_start, _filedrop_inert, _filedrop_post, _filedrop_run,
     _filedrop_resident, _filedrop_owner_names, _filedrop_project_name, _filedrop_project_room,
-    _filedrop_one, _filedrop_active_projects, filedrop_filed_card, filedrop_ask_card,
+    _filedrop_one, filedrop_file, _filedrop_active_projects, filedrop_filed_card, filedrop_ask_card,
     _filedrop_value, filedrop_pick, filedrop_pick_menu, filedrop_place, filedrop_wrong,
     filedrop_transcript_prompt, filedrop_transcript_turn,
 )
@@ -15755,6 +15758,43 @@ def on_filedrop_wrong(ev: "_chat.ActionEvent"):
         filedrop_wrong(ev)
     except Exception as e:
         log.warning(f"filedrop_wrong failed: {e}")
+
+
+# ── preprocessor/chatbot/transcripts.py ───────────────────────────────────
+# Meeting transcripts from a watched folder (docs/transcripts.md): the event
+# sweeper's minute runs the owner's pass (transcripts_tick) and posts its
+# cards; Import and Skip come here, from the owner only, one press per card.
+from preprocessor.chatbot import transcripts as _transcripts_part  # noqa: E402
+_chatbot.bind(
+    _transcripts_part,
+    CHANNEL_ID=CHANNEL_ID, FRONTEND=FRONTEND, _replace_buttons_with_status=_replace_buttons_with_status,
+    handle_message_async=handle_message_async,
+)
+from preprocessor.chatbot.transcripts import (  # noqa: E402,F401
+    TRANSCRIPTS_USER, TRANSCRIPTS_BUSY, _TRANSCRIPTS_PASS, transcripts_tick, _transcripts_pass,
+    transcripts_card, transcripts_post, _transcripts_value, transcripts_press, _transcripts_act,
+    _transcripts_after, transcripts_upload_turn,
+)
+
+
+@app.action("transcript_import")
+def on_transcript_import(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
+        return
+    try:
+        transcripts_press(ev, "import")
+    except Exception as e:
+        log.warning(f"transcript_import failed: {e}")
+
+
+@app.action("transcript_skip")
+def on_transcript_skip(ev: "_chat.ActionEvent"):
+    if not _verify_button_user(ev) or not _claim_plugin_card(ev):
+        return
+    try:
+        transcripts_press(ev, "skip")
+    except Exception as e:
+        log.warning(f"transcript_skip failed: {e}")
 
 
 # --- Working documents under review (docs/ea/doc-review.md) -----------------

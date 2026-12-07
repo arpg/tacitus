@@ -323,6 +323,7 @@ def test_skip_empties_the_copy_and_the_file_is_never_offered_again(env):
     res = tw.act(value, "skip", now=env.now)
     assert res["ok"] and res["status"] == ":white_check_mark: Skipped."
     assert Path(o["copy"]).read_bytes() == b"" and json.loads(Path(o["turns_file"]).read_text()) == []
+    assert o["drop_copy"] != o["copy"] and Path(o["drop_copy"]).read_bytes() == b""  # the rendering too
     assert _offers(env)[o["id"]]["status"] == "skipped"
     assert tw.load_state()["offers"][o["id"]]["status"] == "skipped"
     assert _tick(env)["offers"] == 0
@@ -360,6 +361,21 @@ def test_automatic_import_in_the_bots_step_goes_through_the_dropped_file_path(en
     assert res["ok"] and len(calls) == 1 and calls[0]["thread_ts"] == "1800.1"
     (o,) = _offers(env).values()
     assert o["status"] == "imported" and o["how"] == "auto"
+
+
+def test_a_cron_pass_while_the_bot_runs_its_step_leaves_the_automatic_import_to_the_bot(env):
+    """A cron line kept from before the bot's step: its pass, with no filing
+    step in its own process, stages the import for the bot, which files it
+    through the dropped file's path."""
+    tw.add_folder(str(env.folder))
+    tw.set_auto(True)
+    tw.beat(env.now)
+    _put(env.folder, "speaker-n.md")
+    res = _tick(env)
+    assert res["posts"] == ["file"] and not env.posts
+    assert {o["status"] for o in _offers(env).values()} == {"offered"}
+    (post,) = tw.claim_posts()
+    assert post["kind"] == "file" and set(post["value"]) == {"batch", "offers"}
 
 
 def test_the_bots_step_runs_a_pass_and_returns_the_card(env):

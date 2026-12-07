@@ -21,6 +21,10 @@ decisions in the project's journal and the obligations in the ledger, ties
 the meeting on the calendar to the file, and answers in five lines or
 fewer. It runs on the tier any message in that conversation runs on.
 
+A meeting transcript imported from a watched folder (docs/transcripts.md)
+takes the same path from the step after the download: filedrop_file, which
+transcript_offer.hand_to_intake calls in the bot's process.
+
 New code, not a move (docs/dev/bot-split.md). The bot calls filedrop_start
 from its message handler and the three button handlers from its own
 @app.action handlers; it binds what this part reads of its own objects.
@@ -167,6 +171,16 @@ def _filedrop_one(channel: str, thread_ts: str, f, typed: str) -> None:
         _filedrop_post(channel, thread_ts, f":warning: I could not save {_filedrop_inert(name)}, so "
                                            "nothing was filed. Drop it again.")
         return
+    filedrop_file(channel, thread_ts, local, name, typed)
+
+
+def filedrop_file(channel: str, thread_ts: str, local, name: str, typed: str = "") -> None:
+    """File one file already in the uploads, with its receipt in the
+    conversation (channel, thread_ts): read it, match its project, record
+    it, post the receipt, and give a transcript its turn. A dropped file
+    comes here after its download; a meeting transcript imported from a
+    watched folder comes here from transcript_offer.hand_to_intake, with
+    the matched meeting's subject as `typed`."""
     uploads = Path(EA_DIR) / "uploads"
     info = _intake.inspect_file(local, name, resident=_filedrop_resident(), uploads=uploads,
                                 ea_dir=Path(EA_DIR))

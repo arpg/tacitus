@@ -38,10 +38,11 @@ cron line, and:
   8. offers the day's new transcripts as one batch: a card with Import and
      Skip that the bot posts in the main conversation (staged in
      `<private_dir>/transcript-posts.json`, claimed by bot_tick()), or,
-     with no bot step seen in BOT_FRESH_S, the same offer as a plain post
-     that the owner answers in words. With automatic import on
-     (`auto_import`), each is handed to the filing step at once and the
-     post is its receipt.
+     with no bot step seen in BOT_FRESH_S (an install that runs the pass
+     from cron alone), the same offer as a plain post that the owner
+     answers in words. With automatic import on (`auto_import`), the bot
+     files each one at once under a line that is its receipt; with no bot
+     step the line says where the copy is.
 
 A press runs act() in the bot's process: Import files each transcript of
 the batch as a dropped file is filed (transcript_offer.hand_to_intake: the
@@ -897,9 +898,10 @@ def _deliver(groups: list[list[dict]], cfg: dict, *, now: float, poster, tz) -> 
     out = []
     for group in groups:
         batch = group[0]["batch"]
-        if cfg.get("auto_import") and alive and _to.drop_path() is not None:
-            # The bot's process, with the dropped-file filing: the bot posts
-            # the line, then files each one with its receipt under it.
+        if cfg.get("auto_import") and alive:
+            # The bot runs its step, and its process holds the dropped-file
+            # filing (this pass may be the bot's or a cron line's): the bot
+            # posts the line, then files each one with its receipt under it.
             _stage_post({"kind": "file", "batch": batch,
                          "value": {"batch": batch, "offers": [o["id"] for o in group]},
                          "text": auto_receipt(group, {"messages": [], "upload": []}, now, tz),
@@ -909,14 +911,9 @@ def _deliver(groups: list[list[dict]], cfg: dict, *, now: float, poster, tz) -> 
             out.append("file")
             continue
         if cfg.get("auto_import"):
-            res = import_offers(group, how="auto", now=now)
-            if res["upload"] and alive:
-                _stage_post({"kind": "upload", "batch": batch, "text": upload_turn_text(res["upload"]),
-                             "files": res["upload"], "staged_at": _iso(now)})
-                out.append("upload")
-            else:
-                _post(poster, auto_receipt(group, res, now, tz))
-                out.append("auto")
+            # No bot step: an install that runs the pass from cron alone.
+            _post(poster, auto_receipt(group, import_offers(group, how="auto", now=now), now, tz))
+            out.append("auto")
             continue
         if alive:
             _stage_post({**_to.card(batch, group, datetime.fromtimestamp(now, timezone.utc), tz),
@@ -1079,7 +1076,7 @@ def beat(now: float | None = None) -> None:
 
 
 def claim_posts() -> list[dict]:
-    """The staged posts (cards and uploads), taken once."""
+    """The staged posts (cards and automatic imports), taken once."""
     taken: list[dict] = []
 
     def fn(doc: dict) -> None:
@@ -1092,15 +1089,30 @@ def claim_posts() -> list[dict]:
     return taken
 
 
+POST_TRIES = 3
+
+
+def restage_post(post: dict) -> bool:
+    """Put back a claimed post the bot could not post (the chat did not
+    answer), for its next minute: its file is in the seen index and is
+    never offered again, so a post lost here is an offer lost. POST_TRIES
+    in all. True when it was put back."""
+    tries = int(post.get("tries") or 0) + 1
+    if tries >= POST_TRIES:
+        return False
+    _stage_post({**post, "tries": tries})
+    return True
+
+
 def bot_tick(*, now: float | None = None, calendar=None) -> list[dict]:
-    """The bot's step each minute (owner process): note the bot is up, run
-    one pass when folders are named, and return what to post: cards
+    """The bot's step each minute (owner process; preprocessor/chatbot/
+    transcripts.py): note the bot is up, run one pass when folders are
+    named, and return what this pass or a cron line's staged: cards
     ({"kind": "card", "card_kind", "batch", "title", "fields", "lines",
-    "actions", "fallback"}), automatic imports to file ({"kind": "file",
+    "actions", "fallback"}) and automatic imports to file ({"kind": "file",
     "batch", "text", "value"}: post the text as a new conversation, then
     act(value, "import", channel=, thread_ts=, how="auto") files each one
-    with its receipt there) and uploads ({"kind": "upload", "batch",
-    "text", "files"}). Never raises."""
+    with its receipt there). Never raises."""
     if not _owner():
         return []
     try:

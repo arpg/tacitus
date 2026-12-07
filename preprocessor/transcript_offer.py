@@ -346,15 +346,17 @@ def set_status(ids: list[str], status: str, *, how: str = "", receipt: str = "",
 
 
 def erase_copy(offer: dict, base: Path | None = None) -> bool:
-    """Empty a skipped offer's copy and turns file in the uploads (with the
-    resident's access), so the assistant keeps no text of it. The paths
-    must lie inside the offer's own folder."""
+    """Empty a skipped offer's copy, its turns file and its WebVTT rendering
+    in the uploads (with the resident's access), so the assistant keeps no
+    text of it. The paths must lie inside the offer's own folder."""
     folder = inbox_dir(base) / str(offer.get("id") or "")
     ok = True
-    for key, empty in (("copy", b""), ("turns_file", b"[]\n")):
+    done = set()
+    for key, empty in (("copy", b""), ("turns_file", b"[]\n"), ("drop_copy", b"")):
         p = offer.get(key)
-        if not p:
+        if not p or p in done:
             continue
+        done.add(p)
         try:
             inside = Path(os.path.realpath(p)).parent == Path(os.path.realpath(folder))
         except (OSError, ValueError):
