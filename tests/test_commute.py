@@ -1293,6 +1293,63 @@ def test_a_trip_clears_no_mark(env):
 STAMPED = "2026-11-30T15:00:00Z"
 
 
+def test_with_two_texts_the_rules_are_one_and_the_items_another(env):
+    c, snap, ctxs = _plan_world(notes="The boat is booked for two days and the crew is three. " * 12)
+    c["items"].append({"label": "L2", "key": "row:t-permit", "kind": "put_off", "level": "full", "minutes": 3})
+    ctxs["row:t-permit"] = ctxs["row:t-trial"]
+    one, m1 = C.brief(c, snap, contexts=lambda keys: ctxs)
+    assert m1["cut"] == 0 and m1["texts"] == 1 and C.texts_of(one, m1) == [one] and m1["shed"] == ["background"]
+    text, m = C.brief(c, snap, contexts=lambda keys: ctxs, texts=2)
+    how, notes = C.texts_of(text, m)
+    assert m["texts"] == 2 and m["shed"] == [] and "\x00" not in text      # the items have their own bound
+    assert how.startswith("TACITUS COMMUTE for Robin, Tue Dec 1: What to say in 2 replies.")
+    assert "- This is part 1 of 2." in how and "Ready for the notes." in how
+    assert how.rstrip().splitlines()[-1].startswith("DO is one of: plan (the to-dos and the next action), ")
+    assert "THE ITEMS" not in how and "TACITUS RETURN" in how and "TACITUS RETURN" not in notes
+    assert notes.startswith("TACITUS COMMUTE for Robin, Tue Dec 1: the notes on the items, part 2 of 2.\n\nTHE ITEMS\n"
+                            "L1. Plan the field trial. Due Mon Dec 14.")
+    assert len(how) <= C.TEXT_CHARS and len(notes) <= C.TEXT_CHARS and "part 1 of 2" not in one
+    # the setting: 1 unless he asks for two
+    assert C.settings()["texts"] == 1 and P.check_value("commute.texts", 2) == 2
+
+
+def test_two_texts_are_two_files_and_the_card_walks_him_through_both(env, monkeypatch):
+    cfg = {**C.settings(), "texts": 2}
+    monkeypatch.setattr(C, "settings", lambda: cfg)
+    store = Store()
+    C.tick("on", now=NOW, build=lambda **kw: _snap(_things()))
+    got = C.prepare(1, now=NOW, store=store, channel="D-owner", snap=_snap(_things()), contexts=lambda keys: {})
+    assert got["file"]["name"] == "commute-letter-points-2026-12-01.txt"
+    assert got["file2"]["name"] == "commute-letter-points-2026-12-01-notes.txt" and len(store.files) == 2
+    how, notes = (store.files[got[k]["id"]][2].decode() for k in ("file", "file2"))
+    assert "TACITUS RETURN" in how and notes.split("\n")[2] == "THE ITEMS"
+    c = C.today_commutes(NOW)[0]
+    assert c["brief"]["texts"] == 2 and c["brief"]["cut"] == len(how) and c["file2"]["id"] == got["file2"]["id"]
+    # made already for the same work: the same two, not made again
+    again = C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {}, tap=True)
+    assert (again["file"], again["file2"]["id"], store.added) == (got["file"], got["file2"]["id"], 2)
+    card = C.card(NOW, cfg=cfg)
+    assert card["next"] is None and card["lines"][0]["file"]["id"] == got["file"]["id"]
+    assert card["lines"][0]["copied"] == "Copied. Paste it into Claude, then come back for the notes."
+    C.act(1, "start", now=NOW)
+    card = C.card(NOW, cfg=cfg)
+    assert card["said"][1] == ("Paste it into Claude. Then come back, copy the notes and paste them too. "
+                               "Then start voice.")
+    assert card["next"] == {"n": 1, "file": c["file2"], "button": "Copy the notes",
+                            "copied": "Copied. Paste it into Claude too, then start voice."}
+    assert card["again"]["button"] == "Copy part 1 again" and card["again"]["file"]["id"] == got["file"]["id"]
+    # back to one text: made again as one, the second file out of the store
+    cfg["texts"] = 1
+    C.update_record(lambda r: r["commutes"][c["id"]].update(state="prepared"))
+    one = C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {}, tap=True)
+    assert one["file2"] is None and list(store.files) == [one["file"]["id"]]
+    assert "file2" not in C.today_commutes(NOW)[0]
+    # both texts leave the store with the window
+    cfg["texts"] = 2
+    C.prepare(1, now=NOW, store=store, snap=_snap(_things()), contexts=lambda keys: {})
+    assert len(store.files) == 2 and len(C.sweep(_at(11, 30), store)) == 2 and store.files == {}
+
+
 def _stores(env, monkeypatch):
     """A made-up ledger with one reply row, one letter case with an open
     question, and one project, as the stores keep them."""

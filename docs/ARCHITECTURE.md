@@ -1468,7 +1468,10 @@ commute"). Three steps, each code's:
    `commute-plan-reading`, `PLAN_SCHEMA`) from `_plan_input` (the row,
    the files its notes name that doc_text may read, the project and its
    journal through `_journal`); `ensure_readings` keeps it in the record
-   by item key, version and day, beside the documents' readings.
+   by item key, version and day, beside the documents' readings. With
+   the `commute.texts` setting at 2, `brief` bounds the items alone and
+   its manifest's `cut` splits the text (`texts_of`); `prepare` stores
+   two files (`file`, `file2`) and `card` gives the second as `next`.
    A `talk_through` item (a review with a document) carries a reading
    instead: `make_reading` asks the owner's local model (remote_llm,
    purpose `commute-reading`) on this machine, from item_context's

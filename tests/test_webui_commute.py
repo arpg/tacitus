@@ -246,6 +246,36 @@ def test_once_copied_the_card_says_where_to_paste_and_where_the_work_order_goes(
     assert not errors, errors
 
 
+def test_two_texts_are_copied_one_after_the_other(app):
+    from playwright.sync_api import expect
+    cid = f"commute-{DAY.isoformat()}-1"
+    files = [{"id": fid(n), "name": f"commute-plan-{DAY}{tail}.txt", "mimetype": "text/plain; charset=utf-8",
+              "size": len(BODY)} for n, tail in ((1, ""), (2, "-notes"))]
+
+    def two(state):
+        rec = {"days": {DAY.isoformat(): {"batches": [cid]}},
+               "commutes": {cid: {"id": cid, "day": DAY.isoformat(), "kind": "plan", "line": LINES[0], "state": state,
+                                  "items": [], "file": files[0], "file2": files[1]}}}
+        return C.card(at(7, 30), rec, {**CFG, "texts": 2})
+    page, stub, errors = open_home(app, home(two("prepared")))
+    stub.files[fid(2)] = ("notes.txt", "text/plain; charset=utf-8", b"THE NOTES")
+    stub.commute_answer = lambda body: (stub.set_home(home(two("started"))), {"ok": True, "said": ""})[1]
+    box = page.locator(".h-commute")
+    page.wait_for_timeout(200)
+    box.get_by_role("button", name="Copy for Claude").click()
+    wait_for(lambda: page.evaluate("window.__copied"), equals=[{"tap": True, "text": BODY}])
+    expect(page.locator("#toast")).to_have_text("Copied. Paste it into Claude, then come back for the notes.")
+    expect(box.get_by_role("button")).to_have_text(["Copy the notes", "Copy part 1 again"])
+    expect(box.locator("p").nth(1)).to_have_text("Paste it into Claude. Then come back, copy the notes and paste "
+                                                 "them too. Then start voice.")
+    page.wait_for_timeout(200)                               # the notes came when the card drew
+    box.get_by_role("button", name="Copy the notes").click()
+    wait_for(lambda: page.evaluate("window.__copied"),
+             equals=[{"tap": True, "text": BODY}, {"tap": True, "text": "THE NOTES"}])
+    expect(page.locator("#toast")).to_have_text("Copied. Paste it into Claude too, then start voice.")
+    assert not errors, errors
+
+
 SIZES = """() => [...document.querySelectorAll('.h-commute button, #commute-sheet button')]
   .filter((b) => b.getClientRects().length && b.getBoundingClientRect().height < 44).map((b) => b.textContent)"""
 

@@ -13,3 +13,7 @@
   left to decide. It reads the notes on the item, the notes files they
   name and the project's journal. With no AI of your own, the text
   carries the notes themselves.
+- **A commute can be copied as two texts.** Tell Tacitus "copy my commute
+  as two texts". Copy for Claude then copies how to run the talk; after
+  you paste it, the card shows Copy the notes for the second paste. The
+  notes on your items get twice the room. One text stays the default.
