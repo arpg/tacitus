@@ -1301,20 +1301,20 @@ function readRowsSoon() {
     }
   }, 400);
 }
-// Active now (Everything's list): the threads it holds that wait on the owner (Needs you, off the shelf, or a card), and
+// Active now (Everything's list): the threads it holds that wait on the owner (Needs you, off the shelf, or a card), then
 // the ones begun before the last day with a reply in it, which the list's order leaves where they began (one begun since
-// is at its foot already). Newest move first, as many as fit one line above the box, each a tap into its thread. The
-// list never moves for them. Its first button counts them and narrows the list to them, and back.
+// is at its foot already); newest move first in each. As many as fit one line above the box, each a tap into its thread.
+// The list never moves for them. Its first button counts them and narrows the list to them, and back.
 const ACTIVE_S = 86400;
 const movedAt = (p) => Math.max((p.last || {}).at || 0, p.last_at || 0, p.posted_at || 0);
+const waitsOn = (p) => { const st = S.states.get(tkey(p.channel, threadOf(p))) || {}; return (p.cards || []).some(liveCard) || (st.state === 'needs_you' && !st.stale); };
 function isActive(p) {
-  const c = chan(p.channel) || {}, st = S.states.get(tkey(p.channel, threadOf(p))) || {}, since = Date.now() / 1000 - ACTIVE_S;
-  return everyPlace(c) && ((p.cards || []).some(liveCard) || (st.state === 'needs_you' && !st.stale)
-    || (c.kind !== 'sched' && p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since));
+  const c = chan(p.channel) || {}, since = Date.now() / 1000 - ACTIVE_S;
+  return everyPlace(c) && (waitsOn(p) || (c.kind !== 'sched' && p.reply_count > 0 && movedAt(p) > since && (p.posted_at || 0) < since));
 }
 function drawActive() {
   const box = $('active'), th = S.threads.get(EVERY), on = listKey() === EVERY && !inThread() && th && !th.loading;
-  const list = on ? th.list.filter(isActive).sort((a, b) => movedAt(b) - movedAt(a)) : [];
+  const list = on ? th.list.filter(isActive).sort((a, b) => Number(waitsOn(b)) - Number(waitsOn(a)) || movedAt(b) - movedAt(a)) : [];
   if (!list.length) S.actOnly = false;
   box.hidden = !list.length;
   const all = h('button', { type: 'button', id: 'act-all', 'aria-pressed': String(Boolean(S.actOnly)),
@@ -2241,8 +2241,13 @@ const nearBottom = () => {
 const toBottom = () => { const box = $('messages'); box.scrollTop = box.scrollHeight; };
 
 // The channel: its rows from the list of its threads, read first when it has none yet. Back from a thread finds the list
-// where it was left.
-Object.assign(S, { feet: new Map() }); // list -> how far its view was from its foot when a thread opened from it
+// where it was left: the opened row where it was on screen, else as far from the foot.
+Object.assign(S, { feet: new Map() }); // list -> {ch, tk, top: the row's place in the view, foot} as a thread opened from it
+const rowEl = (ch, tk) => $('messages').querySelector(`.trow[data-channel="${CSS.escape(ch)}"][data-thread="${CSS.escape(tk)}"]`);
+function keepPlace(ch, tk) {
+  const box = $('messages'), el = rowEl(ch, tk);
+  S.feet.set(listKey(), { ch, tk, top: el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top : null, foot: box.scrollHeight - box.scrollTop });
+}
 async function openChannel(ch, token, back = false) {
   const kind = (chan(ch) || {}).kind, key = listKey();
   $('text').placeholder = S.tag && chan(S.tag) ? `Message ${channelName(chan(S.tag))}` : `Message ${kind === 'main' ? B.assistant : channelName(chan(ch))}`;
@@ -2253,9 +2258,10 @@ async function openChannel(ch, token, back = false) {
   }
   if (token !== S.route) return;
   drawRows();
-  const foot = back ? S.feet.get(key) : undefined, box = $('messages');
+  const was = back ? S.feet.get(key) : undefined, box = $('messages'), el = was && was.top !== null && rowEl(was.ch, was.tk);
   S.feet.delete(key);
-  if (foot !== undefined) box.scrollTop = box.scrollHeight - foot;
+  if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - was.top;
+  else if (was) box.scrollTop = box.scrollHeight - was.foot;
   else if (!showHit()) toBottom();
 }
 
@@ -2321,7 +2327,7 @@ async function route() {
   }
   if (id) S.hit = { ch, tk, id, words: [] };
   const token = ++S.route, first = !S.placed, back = S.placed && inThread() && (!tk || tk === NEW_THREAD);
-  if (S.placed && !inThread() && tk && tk !== NEW_THREAD) S.feet.set(listKey(), $('messages').scrollHeight - $('messages').scrollTop); // its place, for Back
+  if (S.placed && !inThread() && tk && tk !== NEW_THREAD) keepPlace(ch, tk);
   S.placed = true;
   document.documentElement.dataset.placed = ''; // <html data-placed>: the first conversation is on its way
   const left = S.channel !== ch;
@@ -2341,7 +2347,7 @@ async function route() {
   swapDraft();
   stateShown();
   talkHead();
-  if (first || S.lens !== (lensRoom() || {}).id) { S.lens = (lensRoom() || {}).id; renderThreads(); $('thread-list').scrollTop = 0; }
+  if (first || S.lens !== (lensRoom() || {}).id) { S.lens = (lensRoom() || {}).id; S.actOnly = false; renderThreads(); $('thread-list').scrollTop = 0; }
   if (first && homeOn()) enterHome();
   if (!inThread()) { await openChannel(ch, token, back); return; }
   if (!S.threads.has(ch)) loadThreads(ch);
@@ -2563,7 +2569,7 @@ function ingest(m, created = true, seq = 0) {
 // the list's pages waits for its page (drawRows); Active now takes it in meanwhile.
 function rowFor(p, mine) {
   const box = $('messages'), tk = threadOf(p), ch = p.channel || S.channel, th = S.threads.get(listKey()) || {};
-  const old = box.querySelector(`.trow[data-channel="${CSS.escape(ch)}"][data-thread="${CSS.escape(tk)}"]`);
+  const old = rowEl(ch, tk);
   if ($('talk-q').value.trim() || S.actOnly || (!old && box.querySelector('.empty'))) { drawRows(); return; }
   if (!old && th.more && (p.seq || 0) < (th.floor || 0)) { talkHead(); drawActive(); return; }
   const stick = nearBottom(), el = threadRow(p);

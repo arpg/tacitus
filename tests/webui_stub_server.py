@@ -220,6 +220,12 @@ the bot's rules would; each change is a `thread_state` event. A state
 carries `stale` as the bot's stale shelf sets it; `add_stale` adds made-up
 threads whose state is days old and on the shelf.
 
+GET /api/everything pages Everything's list as the bot does
+(WebStore.everything): the threads of the main channel and of each room
+that is not archived (nor hidden), and Scheduling's that wait on the
+owner, with Active now beside the first page; `everything_gets` records
+each read's `before`.
+
 GET /api/recent lists the latest conversations of every channel that is
 neither archived nor muted, newest first, as the bot does (is_conversation:
 a thread the owner wrote in, in a talk place, or a briefing the bot opened

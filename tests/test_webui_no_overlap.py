@@ -1,7 +1,8 @@
 """Nothing on the web app's screen collides, as a class (tests/webui_layout.py,
 RULES): at every size of the grid (a computer's windows, the phones'
-screens, the keyboard up) and in every state a person reaches (Home, a
-project picked, its threads and one open, each popover, menu and dialog
+screens, the keyboard up) and in every state a person reaches (Home,
+Everything's list and Active now narrowed, a project's thread opened from
+Everything, a project picked, its threads and one open, each popover, menu and dialog
 open, a long title, a long project name, thirty projects, a long reply
 scrolled halfway, a card that waits on its thread's row), no two
 controls share pixels, no control is cut where it cannot scroll into view,
@@ -64,6 +65,20 @@ def _states(page, stub, size):
         L.go(page, f"#/{W.ROOM}")
         L.talk(page)
         page.wait_for_selector("#messages .trow")
+
+    long_woke = next(m["thread_key"] for m in stub.messages if m["text"] == L.LONG_ASK + " for the long project")
+
+    def from_everything():
+        L.go(page, "#/home")
+        L.go(page, f"#/{long_room}/{long_woke}")
+        L.talk(page)
+        page.wait_for_selector("#thread-proj:not([hidden])")
+
+    def active_now():  # where the screen shows it (not under 480px tall)
+        main_talk()
+        if page.evaluate("Boolean($('act-all')) && getComputedStyle($('active')).display !== 'none'"):
+            page.click("#act-all")
+            page.wait_for_selector("#act-all[aria-pressed='true']")
 
     def search():
         project()
@@ -134,12 +149,14 @@ def _states(page, stub, size):
         return go
 
     if kb:
-        return [("conversation", keyed(main_talk)), ("long title", keyed(long_title)),
+        return [("conversation", keyed(main_talk)), ("a project's thread from everything", keyed(from_everything)),
+                ("long title", keyed(long_title)),
                 ("long project", keyed(project_long)), ("a project's threads", keyed(project)),
                 ("long reply halfway", keyed(notes_half)), ("project tag", keyed(tag)),
                 ("the project explorer", keyed(more, "#ex-q"))]
     states = [("home", home), ("conversation", main_talk), ("long title", long_title),
               ("long project", project_long), ("a project's threads", project), ("long reply halfway", notes_half),
+              ("a project's thread from everything", from_everything), ("active now, narrowed", active_now),
               ("search in a conversation", search), ("project tag", tag),
               ("the project explorer", more), ("the explorer, searched", more_found), ("a colour's menu", colour), ("to read's menu", to_read),
               ("settings", settings()), ("settings: notifications", settings("notify")),

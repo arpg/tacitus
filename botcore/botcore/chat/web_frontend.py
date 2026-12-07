@@ -170,6 +170,11 @@ briefing's slice in a room the owner has not answered, a notice and
 anything in Action requests (the DM) but a thread the owner opened there
 are not. A hidden channel's (Debug mode) are left out by the app.
 
+Everything (docs/webchat.md, Everything): `/api/everything` pages the
+threads of every conversation (the EA channel's and every open room's,
+and Scheduling's that wait on the owner) in a channel's order, with
+Active now beside the first page, in one snapshot (WebStore.everything).
+
 Action requests (docs/webchat.md, Action requests): the DM channel takes
 button presses only. Its row carries `waiting`, the cards whose buttons
 still act there (thread_state._live), and its threads rows `waiting` per

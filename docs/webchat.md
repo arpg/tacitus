@@ -212,7 +212,7 @@ under a ShadowFrontend the composite switches the shadow off
   every message is read; `thread_reads(channel TEXT, thread_key TEXT,
   seq INT, PK(channel, thread_key))`: each thread's read mark above it
   (Unread). The index `messages_author(channel, author, seq)` serves the
-  counts.
+  counts; `messages_posted(posted_at)` serves Active now's last day.
 - `files(id TEXT PK, channel TEXT, name TEXT, path TEXT, mimetype TEXT, size INT, at REAL)`;
   uploads land under `<store dir>/webchat-files/`.
 - `scheduled_posts(id INTEGER PK AUTOINCREMENT, channel TEXT, text TEXT,
@@ -273,6 +273,7 @@ subset and escapes everything else; it never injects HTML from text.
 | POST | `/api/channels/{ch}/archive`, `/api/channels/{ch}/unarchive` | `{}` → the room's row with `archived` set or cleared; a room in that state already is answered as it is. 400 for a fixed place, 404 for an unknown room. A chat action, as the rename |
 | POST | `/api/channels/{ch}/mute`, `/api/channels/{ch}/unmute` | `{}` → the channel's row with `muted` set or cleared; a channel in that state already is answered as it is. 400 for the EA channel and the DM, 404 for an unknown channel. A chat action, as the rename (Muted channels) |
 | GET | `/api/channels/{ch}/threads?limit=50&before=<seq>` | thread parents, newest first, each with `reply_count`, `last_at` and the thread's state: `state`, `state_by`, `state_reason`, `state_at`, `stale` (State); `title` on a conversation the owner named (Recent); `waiting`, the cards there that wait for a tap, and `cards`, those cards whole; `last` on a thread with replies, its newest one (`author`, `kind`, one line of it as `text`, `at`), for the reply line (Threads) |
+| GET | `/api/everything?limit=50&before=<seq>` | `{"threads": [...], "active": [...], "as_of"}`: Everything's list (Home beside the conversation, Everything), one snapshot. `threads` is the threads of the EA channel and of every room that is not archived (a muted one too), and Scheduling's that wait on the owner (`needs_you`, or a card that waits for a tap), never the DM's, the digests' or a room debug mode hides; each a threads row (with its `channel`), newest first message first, `limit` (1 to 200) of them before the first message `before`. `active` (on the first page only) is Active now: the threads of the same places that wait on the owner (`needs_you` not on the shelf, or a card), then those begun before the last day with a reply in it, each a threads row, at most 30. It moves no read mark |
 | GET | `/api/recent?limit=20` | `{"threads": [...], "as_of"}`: the bot's Recent list (the app no longer shows it), conversations only, one snapshot whose `as_of` is the last event it takes in; each a threads row with `channel_name` and `unread` (the thread's count); `limit` 1 to 50 (Recent). It moves no read mark |
 | GET | `/api/requests?limit=40` | `{"waiting": [...], "done": [...], "as_of"}`: Action requests as blocks, one snapshot. Each a message JSON (a card, a status line, or a thread's first plain message) with `waiting`, the folded words `action`, `who`, `what`, `when`, `urgency` (`overdue`, `soon`, `calm`) with `why` (`due`, `starts`, `expires`, `waited`, "") and `at`, `project`, and `origin` (`{"channel", "thread_key", "kind", "name"}`) for a card that names its conversation; `working` for a status line that says Tacitus is acting on the press (listed with the waiting ones, never counted as waiting), `next` for one that links to another request in the place, and `lines`, the bot's lines that belong to it (`{"id", "text", "posted_at"}`, by tag); waiting ones (at work first) by urgency, then newest first; `done` newest first, `limit` (1 to 200) at most. It moves no read mark (Action requests) |
 | GET | `/api/needs` | `{"threads": [...]}`: the conversations whose state is `needs_you` or `waiting` in channels that are not archived, less what waits on a tap (Action requests), each a threads row with `channel_name` (and `title`, as there); `needs_you` first, then newest first; at most 200; it moves no read mark (State). `needs` is never a channel id |
@@ -2369,7 +2370,8 @@ chevron slides it down. A link to a topic opens the bar; Home's own link
 phone spanned) splits at its centre, and at the hinge where the viewport
 segments API names it. A bot without Home gives the conversation the
 whole screen. The address names the conversation on show
-(`#/<place>/<topic>`); Home is always drawn.
+(`#/<place>/<topic>`); Home is always drawn, and which colour is picked is
+the page's own (Everything, below).
 
 **A short screen.** The app reads the screen's height with no keyboard
 (`shape` in app.js: while a field has the focus, the tallest window seen
@@ -2417,12 +2419,18 @@ the bar holds their chips alone, and Projects shows only when the line
 cannot hold them or an archived project waits in the explorer. A
 chip picks the project: Home narrows to it and its own conversation goes
 beside Home; the top bar takes the project's colour under it. Everything
-is the default and shows the EA channel's conversation. Picked, a
-project's Home is its name in its colour, what is left for the owner in
-it, what waits for later and what got done in it today; anything overdue
-shows under every colour, and a line says how many things wait outside
-the project, with Show everything. The Everything chip counts them too,
-in grey, so a colour never hides work. A project room shows its
+is the default and lists the threads of every conversation (Everything,
+below). Picked, a project's Home is its name in its colour, what is left
+for the owner in it, what waits for later and what got done in it today;
+anything overdue elsewhere shows under every colour, in a list of its own
+(Overdue elsewhere) under the project's, and a line says how many things
+wait outside the project, with Show everything. The Everything chip
+counts them too, in grey, so a colour never hides work. One rule says
+what waits in a project (`waitingIn`: Home's items whose project is the
+room's, `inLens`), so the counts agree: the project's list on its Home and
+its row in the explorer count the same items, and the Everything chip and
+the line count the rest (`waitingOut`); a project's chip, its explorer row
+and its rows in Everything's list count the same unread messages. A project room shows its
 project's name (the store's, "Ocean sensors paper") wherever the app
 names it: its chip, the conversation's header, the box ("Message
 <project>"), the tag's list, the move offer, the explorer and Find, which finds
@@ -2526,6 +2534,62 @@ on screen, so where a message goes is never in doubt. With a one-row
 header (the keyboard up, a screen under 480px tall) the way back and the
 thread's title share the row.
 
+**Everything.** With Everything picked, the conversation beside Home is
+one list of the threads of every conversation the owner has, so a thread
+he wrote in an hour ago in a project is there, under a chip whose name
+promises it. It holds the EA channel's threads and every room's that is
+not archived. A muted room's threads stay: a mute quiets a room's counts
+and its notices, not the owner's own conversations. Scheduling's threads
+join only while they wait on him (Needs you, or a card that waits for a
+tap), since Home already lists each meeting as an item and the rest of
+Scheduling's threads are the bot's own work. The DM's cards are Home's
+items, and the digests are reading (To read on Home) the bot takes no
+reply to, so neither is in the list; nor is a room debug mode hides.
+`GET /api/everything` pages it (`WebStore.everything`): the newest 50 by
+first message, then 50 before the oldest one shown, read from the
+messages newest first so a page costs the same however large the store
+(about 8 ms on a made-up store of 50 rooms and 10,000 threads).
+
+The list is in a channel's order: each thread once, by its first message,
+the newest by the box, each row as a channel's (its first message, the
+cards that wait on it, its reply line), and a project's row has the
+project's colour and name as a small tag by the first message's time; the
+EA channel's own rows have none. A reply in an old thread moves no row, so
+nothing jumps under the owner's eyes. What a channel's order can bury is
+in **Active now**, one line above the box: the threads that wait on him
+(Needs you not on the shelf, or a card that waits), then the ones begun
+before the last day with a reply in it, newest move first, as many as fit,
+each a tap into its thread. A thread begun in the last day is at the
+list's foot already, with its reply line, so it is in Active now only when
+it waits on him. Its first button counts them and narrows the list to them
+(and back). Active now is the list's: it leaves with an open thread and
+with the keyboard up or a screen under 480px tall. The other way, Everything
+in order of the latest reply (Slack's Threads view), was tried and left: a
+row's time is its first message's, so the times on screen run out of
+order, a reply moves a row while the owner reads, and Back could not find
+the row he left.
+
+A row opens its thread in place, with Everything still picked and Home
+not narrowed; the header names the thread's project in its colour, and a
+tap on it picks the project (the chip, Home and its list), as the chip
+would. The row back reads the assistant's name and goes to Everything's
+list, where the row he opened is where it was on screen. The thread's box
+replies in it. Under Everything the box starts a thread in the EA channel
+("Message <assistant>"), or in the tagged project ("Message <project>")
+when the tag is set, which then shows that project's own list, as
+before.
+
+**The picked colour is the page's own**, apart from the conversation on
+show (`S.pick`). A place names its own (a room picks its project, the EA
+channel Everything); a thread keeps the colour that holds it, since
+Everything holds every thread, and moves it only from a project the
+thread is not in (to the thread's project, or to Everything for the EA
+channel's). So a link to a project's thread (a notification, a card's
+pointer, Find) opens it under Everything from Everything and under the
+project from the project; a fresh page opens it under Everything. Each
+history entry keeps the colour it showed (`history.state`), so Back,
+forward and a reload show it again.
+
 **Sessions follow threads, as before.** The bot's side is unchanged. In
 the EA channel each thread is its own session (`chat_sessions`, default
 `per-topic`): a new message in the channel starts a session of its own,
@@ -2591,7 +2655,7 @@ puts the files in its box.
 | Before | Now |
 |---|---|
 | Action requests | Each request that waits for a tap is an item on Home (as one list made it); a tap opens its card in place in the item, with the same buttons on the card's own route and the same rules (`reqBody` in the item, from `GET /api/requests`). A link to a card (the bot's pointer, a notification) opens its item; one Home does not list opens its thread beside Home. A topic of the DM shows no box, and a line says to ask in the conversation. Answered requests stay reachable through Find. |
-| Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Scheduling's threads. |
+| Scheduling | Home's meeting items (Reply with times, Send an invite); a link opens its thread beside Home, and the row back shows Everything's list, which holds Scheduling's threads while they wait on the owner. |
 | Mail digests | To read, at the side of Home: the newest four, each opening beside Home with the line that says the bot reads no reply. The menu on its heading (⋯) mutes or unmutes the digests, the sheet a colour's menu uses. |
 | Recent | The conversation's rows, the newest by the box. |
 | Ask Tacitus | The conversation beside Home. |
