@@ -25,7 +25,8 @@
 # wrong copy would hand ea-bot a credential or a send path is typed back, and
 # the rest take one yes. The hardening seed then takes the confirmed values.
 # On an install where every one of these is done (every update), this part
-# says so in one line and asks nothing.
+# says so in one line and asks nothing; --plan lists each step as done, so
+# the person sees what was checked.
 #
 # Then it runs the daily boundary audit (scripts/boundary-audit.py) as you,
 # takes each warning or failure whose fix is one of the root scripts below,
@@ -61,12 +62,15 @@ ORDER="harden-permissions enable-mail-mediation pin-auth-dir enable-resident-net
 # writes, and five of the six scripts have no macOS form: they call systemctl,
 # nft, bind mounts, the sshd drop-in directory or /proc, and stop part-way or
 # change the wrong thing. Here only mail mediation runs; the audit's findings
-# for the others are printed as not available, not as steps. The install's
-# own root steps have a macOS order of their own (deploy/apply-host-macos.sh),
-# whose services step is the macOS form of the hardening.
+# for the others are printed as not available, not as steps, except a
+# hardening line about the services, whose macOS fix is printed to do by
+# hand. The install's own root steps have a macOS order of their own
+# (deploy/apply-host-macos.sh), whose services step is the macOS form of the
+# hardening.
 OS="$(uname -s)"
+OS_LABEL="$OS"
 RUNNABLE="$ORDER"
-[ "$OS" = Darwin ] && RUNNABLE="enable-mail-mediation"
+[ "$OS" = Darwin ] && { RUNNABLE="enable-mail-mediation"; OS_LABEL=macOS; }
 what(){
   case "$1" in
     harden-permissions)        echo "runs your services from /opt with your private settings files, and denies cron to $PRODUCT's user, ea-bot" ;;
@@ -274,7 +278,7 @@ install_steps(){
     unit_done "$u" && continue
     todo="$todo $u"; n=$((n + 1))
   done
-  if [ -z "$todo" ] && [ "$(plan_get must)" -eq 0 ] 2>/dev/null || { [ -z "$todo" ] && [ -z "$PLAN_JSON" ]; }; then
+  if [ "$PLAN" != 1 ] && [ -z "$todo" ] && { [ "$(plan_get must)" -eq 0 ] 2>/dev/null || [ -z "$PLAN_JSON" ]; }; then
     grn "The install's root steps: all done."
     return 0
   fi
@@ -290,6 +294,7 @@ install_steps(){
     red "  setup's config cannot be taken as it is: $(plan_get refusals)"
   fi
   if [ "$PLAN" = 1 ]; then
+    [ -z "$todo" ] && grn "  Every step is done."
     return 0
   fi
   profile="$(plan_get profile)"
@@ -334,8 +339,9 @@ audit_json(){
   sudo -u "$REAL_USER" -H python3 "$CODE/scripts/boundary-audit.py" --dry-run --json 2>/dev/null
 }
 
-# Each non-passing check: its status, name, and which root script fixes it
-# ("-" when the fix is not one of ours).
+# Each non-passing check: its status, which root script fixes it ("-" when
+# the fix is not one of ours), its name, its fix and what it found, one
+# line each, tab-separated.
 findings(){
   python3 -c '
 import json, re, sys
@@ -349,9 +355,18 @@ for r in results:
         continue
     m = re.search(r"deploy/([a-z-]+)\.sh", r.get("fix") or "")
     name = m.group(1) if m and m.group(1) in order else "-"
-    print("\t".join([r["status"], name, r.get("name", ""), (r.get("fix") or "").replace("\n", " ")]))
+    one = lambda v: " ".join(str(v or "").split())
+    print("\t".join([r["status"], name, one(r.get("name")), one(r.get("fix")), one(r.get("detail"))]))
 ' "$ORDER"
 }
+
+# Each audit line for root script s as "<pre><its label>: what it found",
+# the label being its name up to the first colon: the name says what the
+# check wants, the detail what it found. With no detail, its name.
+FOUND='$2 == s {l = $3; sub(/:.*/, "", l); print pre ($5 != "" ? l ": " $5 : $3)}'
+# A line no root script here fixes: its status and name, what it found, and
+# the audit's fix.
+BY_HAND='{print "  " $1 ": " $3; if ($5 != "") print "      found: " $5; if ($4 != "") print "      fix: " $4}'
 
 # The exit code: 1 when an install step above failed.
 finish(){ [ -z "$INSTALL_FAILED" ] || { red "failed:$INSTALL_FAILED"; exit 1; }; exit "${1:-0}"; }
@@ -361,6 +376,16 @@ before="$(audit_json | findings)" || { red "the audit did not run: try  python3 
 if [ -z "$before" ]; then
   grn "Every check passes. Nothing to do."
   finish 0
+fi
+# On macOS, deploy/macos/install-services.sh is the Mac form of the hardening
+# for the services and the settings they trust; only ea-bot's own scheduling
+# (its cron jobs, its user units) has no Mac form. So a line that names
+# harden-permissions for anything else is a step by hand there, with that fix.
+if [ "$OS" = Darwin ]; then
+  before="$(printf '%s\n' "$before" | awk -F'\t' -v OFS='\t' '
+    $2 == "harden-permissions" && $3 !~ /^resident (cron|units):/ {
+      $2 = "-"; $4 = "sudo bash deploy/macos/install-services.sh, from your checkout (the Mac form of this fix)" }
+    { print }')"
 fi
 
 todo=""
@@ -378,22 +403,24 @@ if [ -n "$todo" ]; then
   bold "Steps to run"
   for s in $todo; do
     echo "  $s: $(what "$s")"
-    printf '%s\n' "$before" | awk -F'\t' -v s="$s" '$2 == s {print "      because: " $3}'
+    printf '%s\n' "$before" | awk -F'\t' -v s="$s" -v pre="      because: " "$FOUND"
   done
 fi
+# Only on macOS: the lines whose fix has no macOS form. Each says what its
+# audit line found, not all that the Linux script does, and the note says
+# why they stay without pointing at anything else on the screen.
 if [ -n "$unavailable" ]; then
-  bold "Not available on $OS (no macOS form of these scripts yet)"
+  bold "Not available on $OS_LABEL yet"
   for s in $unavailable; do
-    echo "  $s: $(what "$s")"
-    printf '%s\n' "$before" | awk -F'\t' -v s="$s" '$2 == s {print "      the audit says: " $3}'
+    printf '%s\n' "$before" | awk -F'\t' -v s="$s" -v pre="  " "$FOUND"
   done
-  echo "  On macOS the services and their hardening are the install step above"
-  echo "  (deploy/macos/install-services.sh); the audit's warnings for these are expected."
+  echo "  The scripts that fix these are written for Linux and do not run on a Mac."
+  echo "  Every Mac shows these lines for now, and this command does not fail on them."
 fi
 manual="$(printf '%s\n' "$before" | awk -F'\t' '$2 == "-"')"
 if [ -n "$manual" ]; then
   bold "Not fixed by this command (do these by hand)"
-  printf '%s\n' "$manual" | awk -F'\t' '{print "  " $1 ": " $3; if ($4 != "") print "      fix: " $4}'
+  printf '%s\n' "$manual" | awk -F'\t' "$BY_HAND"
 fi
 [ "$PLAN" = 1 ] && { echo; echo "  (--plan: nothing changed)"; exit 0; }
 if [ -z "$todo" ]; then
@@ -416,7 +443,7 @@ after="$(audit_json | findings)" || after="?"
 if [ -z "$after" ]; then
   grn "Every check passes."
 else
-  printf '%s\n' "$after" | awk -F'\t' '{print "  " $1 ": " $3; if ($4 != "") print "      fix: " $4}'
+  printf '%s\n' "$after" | awk -F'\t' "$BY_HAND"
 fi
 [ -z "$failed" ] || { red "failed:$failed"; exit 1; }
 [ -z "$after" ] || finish 1
